@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Drawer } from '#ui';
+import { DrawerPanel } from '#ui';
 import { ResourceView } from './ResourceView';
 
 export function ActionResultDrawer(props: {
@@ -8,13 +8,13 @@ export function ActionResultDrawer(props: {
   onClose: () => void;
 }): ReactElement {
   return (
-    <Drawer
+    <DrawerPanel
       title={props.title ?? 'Action Result'}
       open={props.result !== null}
-      onClose={props.onClose}
+      onDismiss={props.onClose}
       width={760}
     >
       <ResourceView value={props.result} />
-    </Drawer>
+    </DrawerPanel>
   );
 }

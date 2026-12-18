@@ -3,7 +3,7 @@ import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, Drawer, Modal, Segmented, Select, Space, Tooltip, useAppearance, BodyText } from '#ui';
+import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, Tooltip, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
@@ -106,7 +106,7 @@ export function ChatList(props: {
     <Segmented aria-label="Current or former" value={filters.when} onChange={value => props.onFilters({ when: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'current', label: 'Current' }, { value: 'former', label: 'Former' }]} />
     <BodyText strong>State</BodyText>
-    <Select aria-label="State" className="full-width" allowClear placeholder="Any state" value={filters.state || undefined}
+    <ComboBox aria-label="State" className="full-width" clearable placeholder="Any state" value={filters.state || undefined}
       onChange={value => props.onFilters({ state: value ?? '' })}
       options={[{ value: 'left', label: 'Left' }, { value: 'removed', label: 'Kicked out' }, { value: 'dismantled', label: 'Dismantled' },
         { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} />
@@ -141,8 +141,8 @@ export function ChatList(props: {
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
       listClassName="conversation-list" aria-label="Chats and people" />
     {count && <div className="conversation-adwaita-count">{count}</div>}
-    {!phone && props.filtersOpen && <Modal title="Filters" open footer={null} onCancel={() => props.onFiltersOpen(false)}>{filterPanel}</Modal>}
-    {phone && <Drawer title="Filters" placement="bottom" height="auto" open={props.filtersOpen} onClose={() => props.onFiltersOpen(false)}
-      extra={<Button variant="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</Drawer>}
+    {!phone && props.filtersOpen && <DialogPanel title="Filters" open onDismiss={() => props.onFiltersOpen(false)}>{filterPanel}</DialogPanel>}
+    {phone && <DrawerPanel title="Filters" side="bottom" height="auto" open={props.filtersOpen} onDismiss={() => props.onFiltersOpen(false)}
+      headerActions={<Button variant="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</DrawerPanel>}
   </aside>;
 }

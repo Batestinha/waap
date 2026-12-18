@@ -20,7 +20,7 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBi
   setResult: (value: unknown | null) => void;
   runAction: <T = unknown>(options: OperatorActionRunOptions<T>) => Promise<T | null>;
 } {
-  const { message, modal } = useFeedback();
+  const { toast, dialogs } = useFeedback();
   const [result, setResult] = useState<unknown | null>(null);
 
   const runAction = useCallback(async <T = unknown,>(options: OperatorActionRunOptions<T>): Promise<T | null> => {
@@ -34,14 +34,14 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBi
           throw new Error(validationError);
         }
         setResult(payload);
-        message.success(options.successMessage ?? 'Action completed.');
+        toast.success(options.successMessage ?? 'Action completed.');
         options.onSuccess?.(payload);
         if (options.refreshOnSuccess !== false) defaultOnSuccess?.();
         return payload;
       } catch (error) {
         const text = errorMessage(error);
         setResult({ error: text });
-        message.error(text);
+        toast.error(text);
         return null;
       }
     };
@@ -51,17 +51,16 @@ export function useOperatorActionRunner(defaultOnSuccess?: () => void, runtimeBi
     }
 
     return new Promise<T | null>((resolve) => {
-      modal.confirm({
+      dialogs.confirm({
         title: options.confirmTitle ?? 'Confirm action',
         content: options.confirmContent ?? 'This action changes operator-console state.',
-        okButtonProps: { destructive: true },
-        onOk: async () => {
+        confirm: { destructive: true, onPress: async () => {
           resolve(await execute());
-        },
-        onCancel: () => resolve(null)
+        } },
+        onDismiss: () => resolve(null)
       });
     });
-  }, [defaultOnSuccess, message, modal, runtimeBindingId]);
+  }, [defaultOnSuccess, toast, dialogs, runtimeBindingId]);
 
   return { result, setResult, runAction };
 }

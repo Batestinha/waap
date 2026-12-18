@@ -3,7 +3,7 @@ import { PageViewSelector } from '../../components/PageViewSelector';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { ConsoleExtensionPicker, InstallationExtensionPage } from '../plugins/ConsoleExtensions';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
-import { Alert, Button, Modal, Select, Space, BodyText, Heading } from '#ui';
+import { Alert, Button, DialogPanel, ComboBox, Space, BodyText, Heading } from '#ui';
 import { Package, Settings2 } from "lucide-react";
 import { ChevronLeft } from "#ui/icons";
 import type { ReactElement } from 'react';
@@ -146,8 +146,8 @@ function EditablePluginSettings(props: RoutedPageProps) {
   </div> : null;
   const settings = <div className="m-page">
     {installationSettings}
-    {!runtimeBindingId ? <Alert type="info" showIcon message="Choose a bot at the top of the page." /> : <>
-      {scopeId && scopes.data && !validScope ? <Alert type="warning" showIcon message="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
+    {!runtimeBindingId ? <Alert tone="info" withIcon title="Choose a bot at the top of the page." /> : <>
+      {scopeId && scopes.data && !validScope ? <Alert tone="warning" withIcon title="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
       {!phone && profileSwitch}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor desktopChrome key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
         pluginId={pluginId} pluginName={props.page.title} profileReplies={profileReplies} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
@@ -158,7 +158,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
           return <AsyncBoundary state={selectedSettings}>{() => instance?.enabled === true
             ? <ConsoleExtensionPicker {...props} pages={pages} inlinePanel={{ panel, controls: data.controls }}
                 pluginId={pluginId} runtimeBindingId={runtimeBindingId} scopeId={scopeId} profileName={activeProfile ?? scopeId} />
-            : <Alert type="info" message="This plugin is disabled in this profile." />}</AsyncBoundary>;
+            : <Alert tone="info" title="This plugin is disabled in this profile." />}</AsyncBoundary>;
         }}
         onChanged={() => {}} controls={data.controls.filter(control => !toolControls.has(control.descriptor.id))} reloadControls={controls.reload} />}</AsyncBoundary>
         : !scopeId ? <EmptyState icon={<Package size={22} />} title={profileReplies ? "Choose whose replies to edit" : "Choose where these settings apply"} description={profileReplies ? "Select a Bot Profile to see its replies and notices." : "Plugins are set up separately for each Bot Profile, and apply to chats using that profile."} /> : null}
@@ -171,18 +171,18 @@ function EditablePluginSettings(props: RoutedPageProps) {
         {!phone && <span className="plugin-scope-name">{activeProfile ?? <>{isPlugin ? 'Choose scope' : 'Bot Profile'}</>}</span>}
       </Button>
     } />}
-    {contextOpen && <Modal title={isPlugin ? 'Plugin and Bot Profile' : 'Choose a Bot Profile'}
-      open footer={null} onCancel={() => setContextOpen(false)}>
+    {contextOpen && <DialogPanel title={isPlugin ? 'Plugin and Bot Profile' : 'Choose a Bot Profile'}
+      open onDismiss={() => setContextOpen(false)}>
       {isPlugin && <>
         {profilesPage && <Button icon={<ChevronLeft size={15} />} onClick={() => navigate(withQueryParams(profilesPage.path,
           { runtimeBindingId, scopeId }))}>Profile plugins</Button>}
-        <Select className="plugin-config-switch" aria-label="Plugin" showSearch value={props.page.path}
+        <ComboBox className="plugin-config-switch" aria-label="Plugin" searchable value={props.page.path}
           options={plugins.map(page => ({ label: page.title, value: page.path }))}
-          filterOption={(query, option) => [option?.label, option?.value].join(' ').toLowerCase().includes(query.trim().toLowerCase())}
+          filter={(query, option) => [option?.label, option?.value].join(' ').toLowerCase().includes(query.trim().toLowerCase())}
           onChange={path => navigate(withQueryParams(path, { runtimeBindingId, scopeId }))} />
       </>}
       {profilePicker}
-    </Modal>}
+    </DialogPanel>}
     {phone && (profileSwitch || isPlugin && extensions.length > 0) && <div className="plugin-profile-bar">
       {profileSwitch}
       {isPlugin && extensions.length > 0 && <Button onClick={() => changeView(tab === 'extensions' ? 'settings' : 'extensions')}
@@ -192,12 +192,12 @@ function EditablePluginSettings(props: RoutedPageProps) {
       options={[{ value: 'settings', label: 'Settings' }, { value: 'extensions', label: 'Extensions' }]} />}
     {tab === 'extensions' && isPlugin ? <Space direction="vertical" className="full-width">
         {installationExtensions.map(page => <Link key={page.id} to={page.path}>{page.title}</Link>)}
-        {profileExtensions.length > 0 && (!scopeId ? <Alert type="info" message="Choose a Bot Profile to open its extensions." /> :
-          !validScope ? <Alert type="warning" message="Choose an available Bot Profile." /> :
+        {profileExtensions.length > 0 && (!scopeId ? <Alert tone="info" title="Choose a Bot Profile to open its extensions." /> :
+          !validScope ? <Alert tone="warning" title="Choose an available Bot Profile." /> :
           <AsyncBoundary state={selectedSettings}>{() => instance?.enabled === true
             ? <ConsoleExtensionPicker key={runtimeBindingId + ':' + scopeId} {...props} pages={profileExtensions} pluginId={pluginId}
                 runtimeBindingId={runtimeBindingId} scopeId={scopeId} profileName={scopeOptions.find(row => row.value === scopeId)?.label ?? scopeId} />
-            : <Alert type="info" message="This plugin is disabled in this profile." />}</AsyncBoundary>)}
+            : <Alert tone="info" title="This plugin is disabled in this profile." />}</AsyncBoundary>)}
       </Space> : settings}
   </div>;
 }

@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, ControlScope, Dropdown, Tooltip } from '#ui';
+import { Button, ControlScope, ActionMenu, Tooltip } from '#ui';
 import { ExternalLink, Expand, Maximize2, Minimize2, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone } from "lucide-react";
 import { ChevronUp, Minus, X } from "#ui/icons";
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -330,15 +330,15 @@ function WhatsAppWebFloatingWindow(props: {
         </span>
         <div className="whatsapp-web-floating-tools" ref={setToolbarTarget} hidden={overlay.minimized} />
         <div className="whatsapp-web-floating-controls">
-          {!overlay.minimized ? <Dropdown trigger={['click']} menu={{ items: [
+          {!overlay.minimized ? <ActionMenu actions={[
             { key: 'layout', icon: overlay.layout === 'phone' ? <Monitor size={16} /> : <Smartphone size={16} />,
               label: overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to mobile layout',
               onClick: () => { setRestore(null); setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 })); } },
             { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
             { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => props.onOpenInWorkspace(restore ?? overlay, props.status.display) }
-          ] }}>
+          ]}>
             <Button variant="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="WhatsApp Remote window options" />
-          </Dropdown> : null}
+          </ActionMenu> : null}
           {!overlay.minimized ? control('Open full page', <Expand size={16} />, () => props.onOpenInWorkspace(restore ?? overlay, props.status.display), 'workspace',
             'Open in WhatsApp Remote workspace (a shortcut there brings you back here)') : null}
           {control(overlay.minimized ? 'Restore WhatsApp Remote overlay' : 'Minimize WhatsApp Remote overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (WhatsApp Remote keeps running)')}

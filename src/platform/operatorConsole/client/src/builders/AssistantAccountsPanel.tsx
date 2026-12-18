@@ -1,6 +1,6 @@
 import {
-  useWatch, useForm, Field, useFeedback, Alert, Button, Drawer, Form, Input, InputNumber, Modal, Popconfirm,
-  Select, Space, Switch, Table, Tag, type TableColumnsType, BodyText, TextLink, PasswordField, ButtonGroup,
+  useFormValue, useFormController, Field, useFeedback, Alert, Button, DrawerPanel, Form, Input, InputNumber, DialogPanel, ConfirmationDialog, ConfirmAction,
+  ComboBox, Space, Switch, DataTable, Tag, type DataColumns, BodyText, TextLink, PasswordField, ButtonGroup,
 } from "#ui";
 
 import { ActionIcon } from '../components/ActionIcon';
@@ -127,24 +127,24 @@ function ModelSelect(props: { account: AssistantAccount; tier: ModelTier; disabl
     .map((model) => ({ value: model.id, label: model.label === model.id ? model.id : `${model.label} (${model.id})` }));
   if (/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(search) && !options.some(o => o.value === search)) options.push({ value: search, label: search });
   return (
-    <Select
+    <ComboBox
       size="small"
-      onSearch={setSearch}
-      showSearch
-      optionFilterProp="label"
+      onQueryChange={setSearch}
+      searchable
+      searchField="label"
       style={{ minWidth: 180, maxWidth: '100%' }}
-      popupMatchSelectWidth={false}
+      menuWidth={false}
       aria-label={`${props.tier} model for ${account.label}`}
-      placeholder="Automatic" allowClear
+      placeholder="Automatic" clearable
       value={account.disabledTiers?.includes(props.tier) ? '__disabled__' : chosen || '__auto__'}
       disabled={props.disabled}
       loading={loading}
       options={[{ value: '__auto__', label: 'Automatic' }, { value: '__disabled__', label: 'Disabled' }, ...options]}
       onOpenChange={open => { setSearch(''); load(open); }}
       onChange={value => props.onSelect(value === '__disabled__' ? null : value ?? '__auto__')}
-      dropdownRender={(menu) => (
+      renderMenu={(menu) => (
         <>
-          {error ? <Alert type="error" showIcon message={error} style={{ margin: 4, maxWidth: 360 }} /> : null}
+          {error ? <Alert tone="error" withIcon title={error} style={{ margin: 4, maxWidth: 360 }} /> : null}
           {menu}
         </>
       )}
@@ -170,10 +170,10 @@ function EffortSelect(props: { account: AssistantAccount; disabled: boolean; onS
     return <BodyText type="secondary">No effort setting on this model</BodyText>;
   }
   return (
-    <Select
+    <ComboBox
       size="small"
       style={{ minWidth: 150 }}
-      popupMatchSelectWidth={false}
+      menuWidth={false}
       aria-label={`Reasoning effort for ${account.label}`}
       value={account.reasoningEffort ?? 'scope'}
       disabled={props.disabled}
@@ -251,15 +251,12 @@ interface AccountHandlers {
 }
 
 function RemoveButton(props: { account: AssistantAccount; busy: boolean; onRemove: () => void; label?: string }): ReactElement {
-  return <Popconfirm
+  return <ConfirmAction confirm={{ label: "Remove", onPress: props.onRemove, destructive: true }}
     title={`Remove ${props.account.label}?`}
-    description="This deletes its stored credential. It cannot be undone."
-    okText="Remove"
-    okButtonProps={{ destructive: true }}
-    onConfirm={props.onRemove}
+    detail="This deletes its stored credential. It cannot be undone."
   >
     <Button size="small" destructive icon={<Trash2 size={14} />} disabled={props.busy}>{props.label ?? 'Remove'}</Button>
-  </Popconfirm>;
+  </ConfirmAction>;
 }
 
 /** What needs the operator, if anything: the one exception worth reading on the account's line. */
@@ -330,8 +327,8 @@ function ServiceSettings(props: { account: AssistantAccount; index: number; tota
     ...(account.lastErrorCode ? [['Last error', account.lastErrorCode] as [string, string]] : []),
     ['Endpoint', account.endpoint || 'Provider default']
   ];
-  return <Drawer open title={account.label} onClose={props.onClose} placement={phone ? 'bottom' : 'right'} width={400}
-    {...(phone ? { height: '85dvh' } : {})} className="ai-service-settings" destroyOnClose>
+  return <DrawerPanel open title={account.label} onDismiss={props.onClose} side={phone ? 'bottom' : 'right'} width={400}
+    {...(phone ? { height: '85dvh' } : {})} className="ai-service-settings" unmountOnClose>
     <div className="ai-settings">
       <section className="ai-settings-group">
         <h4 className="ai-settings-heading"><>Use</></h4>
@@ -368,7 +365,7 @@ function ServiceSettings(props: { account: AssistantAccount; index: number; tota
         </div>
       </section>
     </div>
-  </Drawer>;
+  </DrawerPanel>;
 }
 
 interface LoginState {
@@ -381,7 +378,7 @@ interface LoginState {
 
 /** Runs one sign-in: shows the provider's link and code, and polls until it ends. */
 function SignInModal(props: { account: AssistantAccount; onClose: () => void }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const path = `${BASE}/${encodeURIComponent(props.account.id)}/login`;
   const [login, setLogin] = useState<LoginState | null>(null);
   const [code, setCode] = useState('');
@@ -404,7 +401,7 @@ function SignInModal(props: { account: AssistantAccount; onClose: () => void }):
   }, [path, login, finished]);
   useEffect(() => {
     if (login?.status === 'succeeded') {
-      message.success(`${props.account.label} is signed in.`);
+      toast.success(`${props.account.label} is signed in.`);
       props.onClose();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -420,10 +417,10 @@ function SignInModal(props: { account: AssistantAccount; onClose: () => void }):
       .catch((failure: unknown) => setError(errorMessage(failure)));
   };
   return (
-    <Modal title={`Sign in: ${props.account.label}`} open footer={<Button onClick={cancel}>{finished ? 'Close' : 'Cancel'}</Button>} onCancel={cancel}>
+    <DialogPanel title={`Sign in: ${props.account.label}`} open actions={<Button onClick={cancel}>{finished ? 'Close' : 'Cancel'}</Button>} onDismiss={cancel}>
       <Space direction="vertical" className="full-width">
-        {error ? <Alert type="error" showIcon message={error} /> : null}
-        {login?.status === 'failed' ? <Alert type="error" showIcon message={`Sign-in failed: ${login.errorCode ?? 'unknown error'}`} /> : null}
+        {error ? <Alert tone="error" withIcon title={error} /> : null}
+        {login?.status === 'failed' ? <Alert tone="error" withIcon title={`Sign-in failed: ${login.errorCode ?? 'unknown error'}`} /> : null}
         {!error && !finished && !login?.verificationUri ? <BodyText type="secondary">Waiting for the provider&apos;s link…</BodyText> : null}
         {login?.verificationUri ? (
           <TextLink href={login.verificationUri} target="_blank" rel="noreferrer">Open the sign-in page</TextLink>
@@ -436,7 +433,7 @@ function SignInModal(props: { account: AssistantAccount; onClose: () => void }):
           </ButtonGroup>
         ) : null}
       </Space>
-    </Modal>
+    </DialogPanel>
   );
 }
 
@@ -466,30 +463,29 @@ function InventoryDialog({ account, onClose, reload }: { account: AssistantAccou
       await reload();
     } catch (error) { setStatus(errorMessage(error)); } finally { setBusy(false); }
   }
-  return <Modal title={'Model inventory · ' + account.label} open onCancel={onClose} footer={null}>
+  return <DialogPanel title={'Model inventory · ' + account.label} open onDismiss={onClose}>
     <Space direction="vertical" className="full-width">
       <Space wrap><Button icon={<ActionIcon name="refresh" />} busy={busy} onClick={() => void act('refresh')}>{account.provider === 'ollama' && selected ? 'Refresh model controls' : 'Refresh catalog'}</Button>
         <BodyText type="secondary">{account.inventorySource === 'suggested' ? 'Suggested by provider' :
           account.inventoryCheckedAt ? 'Checked ' + new Date(account.inventoryCheckedAt).toLocaleString() : 'Awaiting discovery'}</BodyText></Space>
       <Form layout="vertical">
-        <Field label="Model"><Select showSearch optionFilterProp="label" placeholder="Choose a model" {...(model && { value: model })}
+        <Field label="Model"><ComboBox searchable searchField="label" placeholder="Choose a model" {...(model && { value: model })}
           options={(account.inventory ?? []).map(m => ({ value: m.id, label: m.label === m.id ? m.id : m.label + ' (' + m.id + ')' }))}
           onChange={value => { setModel(value); setEffort(account.inventory?.find(m => m.id === value)?.efforts?.[0] ?? (account.accessType === 'subscription' ? 'low' : 'default')); setStatus(''); }} /></Field>
         {selected && <><Space wrap>{selected.profiles.length ? selected.profiles.map(p => <Tag key={p.effort}>{p.effort} · {p.tier ?? 'Unqualified'} · {p.source}</Tag>) : <Tag>Unclassified</Tag>}</Space>
-          <Field label="Reasoning effort"><Select value={effort} onChange={setEffort} options={levels.map(value => ({
+          <Field label="Reasoning effort"><ComboBox value={effort} onChange={setEffort} options={levels.map(value => ({
             value, label: verified.includes(value) ? value : value + ' (benchmark required)' }))} /></Field>
-          <Field label="Tier to assign or evaluate"><Select value={tier} onChange={setTier} options={modelTiers.map(value => ({ value, label: value }))} /></Field>
+          <Field label="Tier to assign or evaluate"><ComboBox value={tier} onChange={setTier} options={modelTiers.map(value => ({ value, label: value }))} /></Field>
           <Space wrap><Button disabled={busy || !verified.includes(effort)} onClick={() => void act('assign')}>Assign tier</Button>
-            <Popconfirm title="Run three synthetic model calls?" description={account.accessType === 'subscription' ? 'Uses up to three requests from this subscription and its AI budget.' : 'Uses this account and its AI budget. Each response is capped at 1,024 output tokens.'}
-              onConfirm={() => act('benchmark')}><Button disabled={busy || !levels.includes(effort)} icon={<Play size={14} />}>Benchmark</Button></Popconfirm></Space></>}
+            <ConfirmAction confirm={{ onPress: () => act('benchmark') }} title="Run three synthetic model calls?" detail={account.accessType === 'subscription' ? 'Uses up to three requests from this subscription and its AI budget.' : 'Uses this account and its AI budget. Each response is capped at 1,024 output tokens.'}><Button disabled={busy || !levels.includes(effort)} icon={<Play size={14} />}>Benchmark</Button></ConfirmAction></Space></>}
       </Form>
       {status && <BodyText role="status">{status}</BodyText>}
     </Space>
-  </Modal>;
+  </DialogPanel>;
 }
 
 export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accounts' | 'usage'; onShowUsage?: () => void }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [accounts, setAccounts] = useState<AssistantAccount[]>([]);
   const [budget, setBudget] = useState<AssistantBudget | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -501,8 +497,8 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
   const [inventoryId, setInventoryId] = useState<string>();
   const inventoryAccount = accounts.find(account => account.id === inventoryId);
   const [signingIn, setSigningIn] = useState<AssistantAccount | null>(null);
-  const [form] = useForm();
-  const accessType = useWatch('accessType', form) as string | undefined;
+  const form = useFormController();
+  const accessType = useFormValue('accessType', form) as string | undefined;
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   const load = useCallback(async () => {
@@ -522,7 +518,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     try {
       await action();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setBusy(false);
       await load();
@@ -542,12 +538,16 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
   };
   const test = (account: AssistantAccount) => run(async () => {
     const result = await api<{ answered: boolean; failureCode?: string; failureDetail?: string }>(`${BASE}/${encodeURIComponent(account.id)}/test`, { method: 'POST', bodyJson: {} });
-    if (result.answered) message.success(`${account.label} answered.`);
-    else message.error(`${account.label} failed: ${result.failureDetail ?? result.failureCode ?? 'unknown error'}`, 10);
+    if (result.answered) toast.success(`${account.label} answered.`);
+    else toast.post({
+      tone: 'error',
+      text: `${account.label} failed: ${result.failureDetail ?? result.failureCode ?? 'unknown error'}`,
+      timeoutMs: 10_000,
+    });
   });
   const openEditor = (target: AssistantAccount | 'new') => {
-    form.resetFields();
-    form.setFieldsValue(target === 'new'
+    form.reset();
+    form.patchValues(target === 'new'
       ? { accessType: 'api', provider: 'openai', conversationEnabled: true }
       : { label: target.label, model: target.tierModels ? target.tierModels.balanced : target.model, endpoint: target.endpoint, conversationEnabled: target.conversationEnabled ?? true,
         monthlyCallLimit: target.monthlyCallLimit ?? null, monthlyTokenLimit: target.monthlyTokenLimit ?? null,
@@ -555,7 +555,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     setEditing(target);
   };
   const submit = async () => {
-    const values = await form.validateFields() as Record<string, string | number | boolean | null | undefined>;
+    const values = await form.validate() as Record<string, string | number | boolean | null | undefined>;
     const body = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined && value !== ''));
     await run(async () => {
       if (editing === 'new') {
@@ -576,7 +576,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
         monthlyTokenLimit: budget.installation.monthlyTokenLimit,
         [field]: value
       } });
-      message.success(value === null ? 'Monthly limit removed.' : 'Monthly limit saved.');
+      toast.success(value === null ? 'Monthly limit removed.' : 'Monthly limit saved.');
     });
   };
   const budgetInput = (field: 'monthlyCallLimit' | 'monthlyTokenLimit', label: string) => (
@@ -594,7 +594,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
           const text = event.target.value.replace(/[^0-9]/g, '');
           saveBudget(field, text ? Number(text) : null);
         }}
-        onPressEnter={(event) => (event.target as HTMLInputElement).blur()}
+        onEnter={(event) => (event.target as HTMLInputElement).blur()}
       />
     </label>
   );
@@ -609,11 +609,11 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     onSignIn: () => setSigningIn(account),
     onEffort: (reasoningEffort) => void run(async () => {
       await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: { reasoningEffort } });
-      message.success(`${account.label} effort saved. Press Test to check it.`);
+      toast.success(`${account.label} effort saved. Press Test to check it.`);
     }),
     onModel: (tier, model) => void run(async () => {
       await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'PATCH', bodyJson: model === '__auto__' ? { automaticTier: tier } : { tierModels: { [tier]: model } } });
-      message.success(`${tier} model saved.`);
+      toast.success(`${tier} model saved.`);
     }),
     onRemove: () => void run(async () => {
       await api(`${BASE}/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
@@ -624,8 +624,8 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
   const editingSubscription = editing === 'new' ? accessType === 'subscription' : editing?.accessType === 'subscription';
   const usage = budget?.installation.usage;
   const failureAlert = usage && failureTone(usage) === 'high'
-    ? <Alert type="error" showIcon message={`${count(usage.failedCalls)} of ${count(usage.calls)} model calls failed this month (${percent(usage.failedCalls, usage.calls)}).`}
-      description={props.view === 'accounts' ? 'The Usage tab shows which features and accounts fail.' : 'The tables below list the failing features first.'}
+    ? <Alert tone="error" withIcon title={`${count(usage.failedCalls)} of ${count(usage.calls)} model calls failed this month (${percent(usage.failedCalls, usage.calls)}).`}
+      detail={props.view === 'accounts' ? 'The Usage tab shows which features and accounts fail.' : 'The tables below list the failing features first.'}
       action={props.view === 'accounts' && props.onShowUsage ? <Button size="small" onClick={props.onShowUsage}>See where</Button> : undefined} />
     : null;
 
@@ -641,7 +641,7 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
         {budgetInput('monthlyCallLimit', 'calls')}
         {budgetInput('monthlyTokenLimit', 'tokens')}
       </div>
-      {installationReached ? <Alert type="warning" showIcon message="The monthly limit for all accounts is reached. New model calls are blocked until the counts restart or the limit is raised." /> : null}
+      {installationReached ? <Alert tone="warning" withIcon title="The monthly limit for all accounts is reached. New model calls are blocked until the counts restart or the limit is raised." /> : null}
     </section>
     <section className="m-section ai-accounts" aria-labelledby="ai-accounts-title">
       <div className="m-section-header">
@@ -651,8 +651,8 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
         </div>
         <div className="m-section-actions"><Button variant="primary" icon={<Plus size={16} />} onClick={() => openEditor('new')}>Add account</Button></div>
       </div>
-      {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
-      {!loadError && budget && accounts.length === 0 ? <Alert type="warning" showIcon message="Add an account to make models available to AI features." /> : null}
+      {loadError ? <Alert tone="error" withIcon title={loadError} /> : null}
+      {!loadError && budget && accounts.length === 0 ? <Alert tone="warning" withIcon title="Add an account to make models available to AI features." /> : null}
       {accounts.length === 0 ? null : <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVerticalAxis]} onDragEnd={onDragEnd}>
         <SortableContext items={accounts.map((account) => account.id)} strategy={verticalListSortingStrategy}>
           <ul className="ai-services" aria-label="Accounts in order of preference">
@@ -681,42 +681,42 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     calls: task.usage.calls, failed: task.usage.failedCalls, rate: task.usage.failedCalls / Math.max(task.usage.calls, 1),
     tokens: tokensOf(task.usage), usage: task.usage }));
   const anyFailed = featureRows.some(row => row.failed > 0);
-  const numberColumns = <T extends FeatureRow>(): TableColumnsType<T> => [
-    { key: 'calls', title: 'Calls', dataIndex: 'calls', align: 'right', sorter: (a, b) => a.calls - b.calls, defaultSortOrder: anyFailed ? undefined : 'descend', render: (value: number) => count(value) },
-    { key: 'failed', title: 'Failed', dataIndex: 'failed', align: 'right', sorter: (a, b) => a.failed - b.failed, render: (_: number, row: T) => <FailedCount usage={row.usage} /> },
-    { key: 'rate', title: 'Failure rate', dataIndex: 'rate', align: 'right', sorter: (a, b) => a.rate - b.rate, defaultSortOrder: anyFailed ? 'descend' : undefined,
+  const numberColumns = <T extends FeatureRow>(): DataColumns<T> => [
+    { key: 'calls', title: 'Calls', field: 'calls', align: 'right', compare: (a, b) => a.calls - b.calls, initialSort: anyFailed ? undefined : 'descend', render: (value: number) => count(value) },
+    { key: 'failed', title: 'Failed', field: 'failed', align: 'right', compare: (a, b) => a.failed - b.failed, render: (_: number, row: T) => <FailedCount usage={row.usage} /> },
+    { key: 'rate', title: 'Failure rate', field: 'rate', align: 'right', compare: (a, b) => a.rate - b.rate, initialSort: anyFailed ? 'descend' : undefined,
       render: (_: number, row: T) => <span className="ai-failed" data-tone={failureTone(row.usage)}>{percent(row.failed, row.calls)}</span> },
-    { key: 'tokens', title: 'Tokens', dataIndex: 'tokens', align: 'right', sorter: (a, b) => a.tokens - b.tokens, render: (value: number) => count(value) }
+    { key: 'tokens', title: 'Tokens', field: 'tokens', align: 'right', compare: (a, b) => a.tokens - b.tokens, render: (value: number) => count(value) }
   ];
   const usageView = <>
     {failureAlert}
     {budget ? <UsageSummary budget={budget} /> : null}
-    {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
+    {loadError ? <Alert tone="error" withIcon title={loadError} /> : null}
     <section className="m-section ai-usage" aria-labelledby="ai-usage-features">
       <div className="m-section-header"><div className="m-section-heading">
         <h3 className="m-section-title" id="ai-usage-features"><>By feature</></h3>
         <p className="m-section-description">Every feature that called a model this month.</p>
       </div></div>
-      <Table<FeatureRow> size="small" rowKey="key" pagination={false} dataSource={featureRows}
-        locale={{ emptyText: 'No model calls this month.' }}
+      <DataTable<FeatureRow> size="small" getRowKey="key" records={featureRows}
+        emptyMessage={'No model calls this month.'}
         rowClassName={(row) => failureTone(row.usage) === 'high' ? 'ai-row-failing' : ''}
-        columns={[{ key: 'feature', title: 'Feature', dataIndex: 'feature', sorter: true }, ...numberColumns<FeatureRow>()]} />
+        columns={[{ key: 'feature', title: 'Feature', field: 'feature', compare: true }, ...numberColumns<FeatureRow>()]} />
     </section>
     <section className="m-section ai-usage" aria-labelledby="ai-usage-tasks">
       <div className="m-section-header"><div className="m-section-heading">
         <h3 className="m-section-title" id="ai-usage-tasks"><>By task and model</></h3>
         <p className="m-section-description">Which account and model served each task, at which tier. An arrow means a different tier served than the task asked for.</p>
       </div></div>
-      <Table<TaskRow> size="small" rowKey="key" pagination={false} dataSource={taskRows} scroll={{ x: 900 }}
-        locale={{ emptyText: 'No model calls this month.' }}
+      <DataTable<TaskRow> size="small" getRowKey="key" records={taskRows} minTableWidth={900}
+        emptyMessage={'No model calls this month.'}
         rowClassName={(row) => failureTone(row.usage) === 'high' ? 'ai-row-failing' : ''}
         columns={[
-          { key: 'feature', title: 'Feature', dataIndex: 'feature', sorter: true },
-          { key: 'task', title: 'Task', dataIndex: 'task', sorter: true },
-          { key: 'tier', title: 'Tier', dataIndex: 'tier', sorter: true },
-          { key: 'account', title: 'Account', dataIndex: 'account', sorter: true },
-          { key: 'model', title: 'Model', dataIndex: 'model', sorter: true },
-          { key: 'effort', title: 'Effort', dataIndex: 'effort' },
+          { key: 'feature', title: 'Feature', field: 'feature', compare: true },
+          { key: 'task', title: 'Task', field: 'task', compare: true },
+          { key: 'tier', title: 'Tier', field: 'tier', compare: true },
+          { key: 'account', title: 'Account', field: 'account', compare: true },
+          { key: 'model', title: 'Model', field: 'model', compare: true },
+          { key: 'effort', title: 'Effort', field: 'effort' },
           ...numberColumns<TaskRow>()
         ]} />
     </section>
@@ -726,29 +726,25 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
     <div className="ai-panel">
       {props.view === 'usage' ? usageView : accountsView}
       {inventoryAccount && <InventoryDialog account={inventoryAccount} onClose={() => setInventoryId(undefined)} reload={load} />}
-      <Modal
+      <ConfirmationDialog confirm={{ label: "Save", onPress: () => void submit(), busy: busy }}
         title={newAccount ? 'Add account' : 'Edit account'}
         open={editing !== null}
-        okText="Save"
-        confirmLoading={busy}
-        onOk={() => void submit()}
-        onCancel={() => setEditing(null)}
-        destroyOnHidden
-        forceRender
+        onDismiss={() => setEditing(null)}
+        unmountOnClose
       >
-        <Form form={form} layout="vertical">
+        <Form controller={form} layout="vertical">
           {newAccount ? (
             <>
               <Field name="accessType" label="Access" rules={[{ required: true }]}>
-                <Select
+                <ComboBox
                   options={[{ value: 'api', label: 'API key' }, { value: 'subscription', label: 'Subscription sign-in' }]}
                   onChange={(value: string) => {
-                    if (value === 'subscription' && !SUBSCRIPTION_PROVIDERS.includes(String(form.getFieldValue('provider')))) form.setFieldValue('provider', 'openai');
+                    if (value === 'subscription' && !SUBSCRIPTION_PROVIDERS.includes(String(form.getValue('provider')))) form.setValue('provider', 'openai');
                   }}
                 />
               </Field>
               <Field name="provider" label="Provider" rules={[{ required: true }]}>
-                <Select options={Object.entries(PROVIDER_LABELS)
+                <ComboBox options={Object.entries(PROVIDER_LABELS)
                   .filter(([value]) => accessType !== 'subscription' || SUBSCRIPTION_PROVIDERS.includes(value))
                   .map(([value, label]) => ({ value, label }))} />
               </Field>
@@ -758,12 +754,12 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
             name="label"
             label="Name"
             rules={[{ max: 120 }]}
-            extra={newAccount ? 'Optional. Subscription accounts take the signed-in email; others are named after the provider.' : undefined}
+            description={newAccount ? 'Optional. Subscription accounts take the signed-in email; others are named after the provider.' : undefined}
           ><Input autoComplete="off" /></Field>
-          <Field name="conversationEnabled" label="Use for conversational replies" valuePropName="checked">
+          <Field name="conversationEnabled" label="Use for conversational replies" bindChecked>
             <Switch />
           </Field>
-          <Field name="model" label="Balanced model" extra={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
+          <Field name="model" label="Balanced model" description={newAccount ? 'Leave empty for the provider default. You can pick from the account\'s models after adding it.' : 'Use this for a model the list does not show.'}
             rules={[{ pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/, message: 'That is not a model name.' }]}
           ><Input autoComplete="off" /></Field>
           {!editingSubscription ? (
@@ -772,23 +768,23 @@ export function AssistantAccountsPanel(props: { refreshKey: number; view: 'accou
                 name="apiKey"
                 label={newAccount ? 'API key' : 'Replace API key'}
                 rules={newAccount ? [{ required: true }] : []}
-                extra={newAccount ? undefined : 'Leave empty to keep the current key.'}
+                description={newAccount ? undefined : 'Leave empty to keep the current key.'}
               ><PasswordField autoComplete="new-password" /></Field>
-              <Field name="endpoint" label="Endpoint" extra="Optional. Leave empty for the provider default."><Input /></Field>
+              <Field name="endpoint" label="Endpoint" description="Optional. Leave empty for the provider default."><Input /></Field>
             </>
           ) : null}
-          <Field name="monthlyCallLimit" label="Monthly call limit" extra="Optional. When reached, routed AI requests skip this account until next month.">
+          <Field name="monthlyCallLimit" label="Monthly call limit" description="Optional. When reached, routed AI requests skip this account until next month.">
             <InputNumber {...LIMIT_INPUT} placeholder="No limit" />
           </Field>
-          <Field name="monthlyTokenLimit" label="Monthly token limit" extra="Optional. Input and output tokens together, as the provider reports them.">
+          <Field name="monthlyTokenLimit" label="Monthly token limit" description="Optional. Input and output tokens together, as the provider reports them.">
             <InputNumber {...LIMIT_INPUT} placeholder="No limit" />
           </Field>
           <Field name="contextTokens" label="Context size (tokens)"
-            extra="Optional. The largest prompt this model takes. Leave empty for 2,048 on a local model or 128,000 on a cloud one; requests that do not fit skip the account.">
+            description="Optional. The largest prompt this model takes. Leave empty for 2,048 on a local model or 128,000 on a cloud one; requests that do not fit skip the account.">
             <InputNumber min={256} max={10_000_000} precision={0} style={{ width: 180 }} placeholder="Default" />
           </Field>
         </Form>
-      </Modal>
+      </ConfirmationDialog>
       {signingIn ? <SignInModal account={signingIn} onClose={() => { setSigningIn(null); void load(); }} /> : null}
     </div>
   );

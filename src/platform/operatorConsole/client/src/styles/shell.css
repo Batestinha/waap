@@ -89,13 +89,13 @@
   background: var(--console-accent-soft); color: var(--console-on-accent-soft); font-size: 15px; font-weight: 600; letter-spacing: .5px; }
 .profile-avatar.is-small { width: 28px; height: 28px; font-size: 11px; margin-right: 4px; }
 .profile-summary { margin: 0; color: var(--console-text-soft); }
-.profile-plugin-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--ui-surface-container-highest, var(--console-surface-3)); color: var(--console-text-faint); }
+.profile-plugin-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--ui-hover-bg, var(--console-surface-3)); color: var(--console-text-faint); }
 .profile-plugin-icon.is-on { background: var(--console-accent-soft); color: var(--console-on-accent-soft); }
 .profile-plugin-controls { align-items: center; }
 .scope-hierarchy-row-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
 /* Archive objects read as what they were in the chat (USER 12-14). */
-.object-event { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--ui-radius-md, 12px); background: var(--ui-surface-container, var(--console-surface-2)); }
+.object-event { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--ui-radius-md, 12px); background: var(--ui-card-bg, var(--console-surface-2)); }
 .object-event-head { display: flex; flex-direction: column; gap: 2px; }
 .object-event-kind { color: var(--console-text-soft); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
 .object-event.is-cancelled .object-event-kind { color: var(--console-critical); }

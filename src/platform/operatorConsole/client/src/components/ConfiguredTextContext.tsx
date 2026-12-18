@@ -1,6 +1,6 @@
 import type { PluginTextVariableSetOffer } from '../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
-import { Alert, Collapse, Select, Space, BodyText, BodyParagraph } from '#ui';
+import { Alert, Accordion, ComboBox, Space, BodyText, BodyParagraph } from '#ui';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import type { OperatorControlBuilderSaveOptions } from '../builders/operatorControlBuilderRegistry';
 import type { ControlValueResponse } from '../types';
@@ -37,8 +37,8 @@ export function TranslationPreview(props: { values: Record<string, string>; sour
   const selected = languages.includes(locale) ? locale : languages[0] ?? props.source;
   return <Space direction="vertical" className="full-width">
     {props.communityLocale === props.source ? <BodyText type="secondary">The community uses your original wording unchanged.</BodyText> : null}
-    {languages.length ? <Collapse size="small" items={[{ key: 'translation', label: 'Wording by language', children: <Space direction="vertical" className="full-width">
-      <Select aria-label="Translation preview language" value={selected} onChange={setLocale}
+    {languages.length ? <Accordion size="small" sections={[{ key: 'translation', label: 'Wording by language', children: <Space direction="vertical" className="full-width">
+      <ComboBox aria-label="Translation preview language" value={selected} onChange={setLocale}
         options={languages.map(value => ({ value, label: `${languageName(value)}${value === props.communityLocale ? ' · Community language' : ''}` }))} />
       <BodyParagraph style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{selected ? props.values[selected] ?? props.values[props.source] : ''}</BodyParagraph>
       <BodyText type="secondary">Original language: {languageName(props.source)}.</BodyText>
@@ -89,12 +89,12 @@ export function OriginalLanguageControl(props: { path: TextPath; disabled?: bool
   };
   return <Space direction="vertical" className="full-width">
     <Space wrap><BodyText>Original language</BodyText>
-      <Select aria-label="Original language" showSearch optionFilterProp="label" onSearch={setSearch}
+      <ComboBox aria-label="Original language" searchable searchField="label" onQueryChange={setSearch}
         value={value.defaultLocale} loading={saving} disabled={props.disabled || saving}
         options={[...locales].map(locale => ({ value: locale, label: languageName(locale) }))}
         onChange={locale => void change(locale)} style={{ minWidth: 220 }} /></Space>
     <BodyText type="secondary">Choose the language you wrote in. Your edits appear as written in every language.</BodyText>
-    {error ? <Alert type="error" message="Original language was not saved" description={error} /> : null}
+    {error ? <Alert tone="error" title="Original language was not saved" detail={error} /> : null}
   </Space>;
 }
 

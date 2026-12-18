@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Empty, List, Space, Spin, Tag, BodyText, ListRow, SearchField } from '#ui';
+import { Alert, Empty, RecordList, Space, LoadingIndicator, Tag, BodyText, ListRow, SearchField } from '#ui';
 import { api, errorMessage } from '../../api/client';
 import { CollectionPreview } from '../../components/CollectionPreview';
 
@@ -29,8 +29,8 @@ export function useProfileUsage(botProfileId: string): { usage: ProfileUsage | n
 export function ProfileUsagePanel(props: { botProfileId: string }): ReactElement {
   const { usage, error } = useProfileUsage(props.botProfileId);
   const [query, setQuery] = useState('');
-  if (error) return <Alert type="error" showIcon message={error} />;
-  if (!usage) return <Spin />;
+  if (error) return <Alert tone="error" withIcon title={error} />;
+  if (!usage) return <LoadingIndicator />;
   if (!usage.bots.length && !usage.crewRules) return <Empty compact description="No bot uses this profile yet." />;
   const needle = query.trim().toLocaleLowerCase();
   const crews = [...new Set(usage.bots.map(bot => bot.crewId))].map(crewId => {
@@ -45,7 +45,7 @@ export function ProfileUsagePanel(props: { botProfileId: string }): ReactElement
     return { crewId, title, bots };
   }).filter(crew => crew.bots.length > 0);
   return <Space direction="vertical" size="middle" className="full-width">
-    {!!usage.crewRules && <Alert type="info" message={`Used in ${usage.crewRules} crew assignments, including future eligible members.`} />}
+    {!!usage.crewRules && <Alert tone="info" title={`Used in ${usage.crewRules} crew assignments, including future eligible members.`} />}
     {usage.bots.reduce((total, bot) => total + bot.chats.length, 0) > 8 || query ? <SearchField allowClear
       aria-label="Search chats using this profile" placeholder="Search chats by name or ID"
       value={query} onChange={event => setQuery(event.target.value)} /> : null}
@@ -62,7 +62,7 @@ export function ProfileUsagePanel(props: { botProfileId: string }): ReactElement
               {bot.privatePeople ? ` · private-only for ${bot.privatePeople} ${bot.privatePeople === 1 ? 'person' : 'people'}` : ''}</BodyText>
           </Space>
           <CollectionPreview key={needle} rows={chats} label={`chats for ${bot.name}`} previewSize={4}>
-            {rows => <List size="small" dataSource={rows} rowKey="chatId" renderItem={chat => <ListRow>
+            {rows => <RecordList size="small" records={rows} getRowKey="chatId" renderRow={chat => <ListRow>
               <Space wrap><Link to={'/chats?' + new URLSearchParams({ runtimeBindingId: bot.bindingId, as: bot.bindingId, chatId: chat.chatId, panel: 'settings', info: 'bots' })}>{chat.displayName}</Link>
                 {chat.derived && !chat.direct ? <Tag color="purple">Follows the community</Tag> : null}
                 {!chat.acts ? <Tag>Not acting</Tag> : null}

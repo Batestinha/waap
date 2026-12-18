@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Collapse, Dropdown, Space, Switch, BodyText } from "#ui";
+import { useFeedback, Alert, Button, Accordion, ActionMenu, Space, Switch, BodyText } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
@@ -94,7 +94,7 @@ function AccountBotCard(props: {
   runtimeContext: RuntimeContextSelection;
   onChanged: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [busyAction, setBusyAction] = useState<LifecycleAction | null>(null);
   const [savingBootStart, setSavingBootStart] = useState(false);
   const [savingAlwaysOn, setSavingAlwaysOn] = useState(false);
@@ -131,11 +131,11 @@ function AccountBotCard(props: {
       await api(`/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/always-on`, {
         method: 'PATCH', bodyJson: { enabled }
       });
-      message.success(enabled ? 'Always on recovery enabled.' : 'Always on recovery disabled.');
+      toast.success(enabled ? 'Always on recovery enabled.' : 'Always on recovery disabled.');
       props.onChanged();
     } catch (error) {
       setAlwaysOnDraft(null);
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setSavingAlwaysOn(false);
     }
@@ -148,9 +148,9 @@ function AccountBotCard(props: {
     setBusyAction(action);
     try {
       await api(`/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/${action}`, { method: 'POST' });
-      message.success(lifecycleSuccessMessage(action));
+      toast.success(lifecycleSuccessMessage(action));
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setBusyAction(null);
       props.onChanged();
@@ -171,11 +171,11 @@ function AccountBotCard(props: {
           value: enabled
         }
       });
-      message.success(enabled ? 'Bot will start on Operator Console boot.' : 'Bot will stay manual on Operator Console boot.');
+      toast.success(enabled ? 'Bot will start on Operator Console boot.' : 'Bot will stay manual on Operator Console boot.');
       props.onChanged();
     } catch (error) {
       setBootStartDraft(null);
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setSavingBootStart(false);
     }
@@ -187,13 +187,13 @@ function AccountBotCard(props: {
       <Section
         title={runtimeBotLabel(props.account)}
         description={props.lifecycleActionsAvailable ? undefined : 'This bot is started and stopped by the host release.'}
-        actions={props.lifecycleActionsAvailable ? <Dropdown trigger={['click']} menu={{ items: [
+        actions={props.lifecycleActionsAvailable ? <ActionMenu actions={[
           { key: 'start', label: 'Start', icon: <Play size={16} />, disabled: !canStart, onClick: () => void requestRuntimeAction('start') },
           { key: 'stop', label: 'Stop', icon: <Square size={16} />, disabled: !canStop, onClick: () => void requestRuntimeAction('stop') },
           { key: 'restart', label: 'Restart', icon: <RotateCw size={16} />, disabled: !canRestart, onClick: () => void requestRuntimeAction('restart') },
-        ] }}>
+        ]}>
           <Button variant="text" icon={<ActionIcon name="overflow" />} aria-label={`Actions for ${runtimeBotLabel(props.account)}`} />
-        </Dropdown> : undefined}
+        </ActionMenu> : undefined}
       >
         <Space wrap>
           <StatusLabel tone={statusTone(status)}>{status === 'running' ? 'Running' : status === 'stopped' ? 'Stopped' : 'Not set up'}</StatusLabel>
@@ -203,13 +203,13 @@ function AccountBotCard(props: {
         {lifecycle && !lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
         {runtime && props.lifecycleActionsAvailable ? <div className="runtime-start-options">
         <SettingRow label="Always on" help="Start the bot again by itself if it stops unexpectedly.">
-          <Switch checked={alwaysOnEnabled} loading={savingAlwaysOn} aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`} onChange={(enabled) => void setAlwaysOn(enabled)} />
+          <Switch checked={alwaysOnEnabled} busy={savingAlwaysOn} aria-label={`Always on recovery for ${runtimeBotLabel(props.account)}`} onChange={(enabled) => void setAlwaysOn(enabled)} />
         </SettingRow>
         <SettingRow label="Start with the console" help="Start this bot whenever the operator console starts.">
-          <Switch checked={bootStartEnabled} loading={savingBootStart} aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`} onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)} />
+          <Switch checked={bootStartEnabled} busy={savingBootStart} aria-label={`Start ${runtimeBotLabel(props.account)} on Operator Console boot`} onChange={(enabled) => void setStartOnOperatorConsoleBoot(enabled)} />
         </SettingRow>
         </div> : null}
-        <Collapse ghost size="small" className="runtime-details" items={[{ key: 'details', label: 'Runtime details', children: <>
+        <Accordion flat size="small" className="runtime-details" sections={[{ key: 'details', label: 'Runtime details', children: <>
         <FactList facts={[
           { label: 'Automatic recovery', value: runtime ? recoveryText(runtime) : null },
           { label: 'Last recovery attempt', value: runtime?.recovery?.lastAttemptAt ? formatWhen(runtime.recovery.lastAttemptAt) : null },
@@ -223,8 +223,8 @@ function AccountBotCard(props: {
           {lifecycle && lifecycleResolved ? <LifecycleNotice lifecycle={lifecycle} /> : null}
         </> }]} />
       </Section>
-      {runtime && !selectedInConsole ? <Alert type="info" showIcon message="The console is showing another bot."
-        action={<Button size="small" icon={<Settings size={15} />} onClick={() => { props.runtimeContext.setSelectedRuntimeBindingId(runtime.runtimeBindingId); message.success(`${runtimeBotLabel(props.account)} selected.`); }}>Use this bot</Button>} /> : null}
+      {runtime && !selectedInConsole ? <Alert tone="info" withIcon title="The console is showing another bot."
+        action={<Button size="small" icon={<Settings size={15} />} onClick={() => { props.runtimeContext.setSelectedRuntimeBindingId(runtime.runtimeBindingId); toast.success(`${runtimeBotLabel(props.account)} selected.`); }}>Use this bot</Button>} /> : null}
     </div>
   );
 }
@@ -245,10 +245,10 @@ function LifecycleNotice(props: {
         : 'info';
   return (
     <Alert
-      showIcon
-      type={type}
-      message={`${lifecycleActionLabel(lifecycle.action)}: ${lifecycleStatusLabel(lifecycle.status)}`}
-      description={(
+      withIcon
+      tone={type}
+      title={`${lifecycleActionLabel(lifecycle.action)}: ${lifecycleStatusLabel(lifecycle.status)}`}
+      detail={(
         <Space direction="vertical" size={0}>
           <BodyText>{lifecycle.message}</BodyText>
           <BodyText type="secondary">

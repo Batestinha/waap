@@ -1,4 +1,4 @@
-import { Field, AutoComplete, Button, Form, Modal, Select, Space, BodyText, Heading } from "#ui";
+import { Field, SuggestionInput, Button, Form, DialogPanel, ComboBox, Space, BodyText, Heading } from "#ui";
 import { useState } from 'react';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageChrome } from '../../components/PageSearch';
@@ -87,23 +87,23 @@ function RoutePreview(props: RoutedPageProps) {
   }
   return <Space direction="vertical" size="middle" className="full-width">
     <PageChrome actions={<Button variant="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure</Button>} />
-    {configOpen && <Modal title="Configure route preview" open footer={null} onCancel={() => setConfigOpen(false)}>
+    {configOpen && <DialogPanel title="Configure route preview" open onDismiss={() => setConfigOpen(false)}>
       <Space wrap>
-        <Select showSearch allowClear aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
-          style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filterOption={filter}
+        <ComboBox searchable clearable aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
+          style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filter={filter}
           options={bots.map(bot => ({ label: bot.label, value: bot.runtimeBindingId }))}
           onChange={value => choose({ previewBot: value || '', scopeId: '' })} />
-        {binding && <Select showSearch allowClear aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
-          loading={scopes.loading} style={{ minWidth: 210 }} filterOption={filter}
+        {binding && <ComboBox searchable clearable aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
+          loading={scopes.loading} style={{ minWidth: 210 }} filter={filter}
           options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
           onChange={value => choose({ scopeId: value || '' })} />}
       </Space>
-      <Form key={sourceLocale + '/' + targetLocale} layout="vertical" initialValues={{ sourceLocale, targetLocale }} onFinish={values => { choose(values); setConfigOpen(false); }}>
-        <Field label="Translate from" name="sourceLocale" rules={languageRules}><AutoComplete aria-label="Source language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Field>
-        <Field label="To" name="targetLocale" rules={languageRules}><AutoComplete aria-label="Target language" style={{ width: 150 }} popupMatchSelectWidth={270} options={languages} filterOption={filter} /></Field>
+      <Form key={sourceLocale + '/' + targetLocale} layout="vertical" defaultValues={{ sourceLocale, targetLocale }} onValidSubmit={values => { choose(values); setConfigOpen(false); }}>
+        <Field label="Translate from" name="sourceLocale" rules={languageRules}><SuggestionInput aria-label="Source language" style={{ width: 150 }} options={languages} filter={filter} /></Field>
+        <Field label="To" name="targetLocale" rules={languageRules}><SuggestionInput aria-label="Target language" style={{ width: 150 }} options={languages} filter={filter} /></Field>
         <Button type="submit">Preview direction</Button>
       </Form>
-    </Modal>}
+    </DialogPanel>}
     {binding && !scopeId && <BodyText type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</BodyText>}
     {scopes.error && <BodyText type="danger">{scopes.error}</BodyText>}
     <AsyncBoundary state={preview}>{data => <Space direction="vertical" size="small" className="full-width">

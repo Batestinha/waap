@@ -1,4 +1,4 @@
-import { Field, Alert, Button, Form, Input, Spin, PasswordField } from "#ui";
+import { Field, Alert, Button, Form, Input, LoadingIndicator, PasswordField } from "#ui";
 import { platformName, platformExpansion } from '../../../brand';
 import { useEffect, useState, type ReactElement } from 'react';
 
@@ -30,7 +30,7 @@ export function LoginPage({ signedOut = false }: { signedOut?: boolean }): React
   }, []);
   if (descriptor?.provider === 'local') return <LocalSignIn descriptor={descriptor} signedOut={signedOut} />;
   if (descriptor || descriptorFailed) return <CentralSignIn signedOut={signedOut} />;
-  return <LoginShell><Spin /></LoginShell>;
+  return <LoginShell><LoadingIndicator /></LoginShell>;
 }
 
 function LoginShell({ children }: { children: ReactElement | ReactElement[] }): ReactElement {
@@ -54,10 +54,10 @@ function CentralSignIn({ signedOut }: { signedOut: boolean }): ReactElement {
     if (!stopped && !autoSignIn('/api')) setBlocked(true);
   }, [stopped]);
   return <LoginShell>
-    {refused ? <Alert type="error" showIcon className="login-local-alert"
-      message={authenticationLocale() === 'en' ? 'Sign-in did not succeed. This account may not be allowed to operate this console.' : 'A entrada não foi concluída. Esta conta pode não ter permissão para operar esta consola.'} /> : <></>}
+    {refused ? <Alert tone="error" withIcon className="login-local-alert"
+      title={authenticationLocale() === 'en' ? 'Sign-in did not succeed. This account may not be allowed to operate this console.' : 'A entrada não foi concluída. Esta conta pode não ter permissão para operar esta consola.'} /> : <></>}
     {!stopped && !blocked ? <>
-      <Spin />
+      <LoadingIndicator />
       <p>{text.checking}</p>
     </> : <>
       <p>{refused ? '' : stopped ? text.signedOut : text.loop}</p>
@@ -101,22 +101,22 @@ function LocalSignIn({ descriptor, signedOut }: { descriptor: OperatorConsoleAut
   }
   return <LoginShell>
     <p>{setup ? text.setupIntro : stopped ? text.signedOut : text.intro}</p>
-    {error ? <Alert type="error" showIcon message={error} className="login-local-alert" /> : <></>}
-    <Form<LocalSignInValues> layout="vertical" className="login-local-form" requiredMark={false} onFinish={(values) => void submit(values)} disabled={busy}>
-      {setup ? <Field name="setupCode" label={text.setupCode} extra={text.setupCodeHelp} rules={[{ required: true, message: text.required }]}>
+    {error ? <Alert tone="error" withIcon title={error} className="login-local-alert" /> : <></>}
+    <Form<LocalSignInValues> layout="vertical" className="login-local-form" showRequired={false} onValidSubmit={(values) => void submit(values)} disabled={busy}>
+      {setup ? <Field name="setupCode" label={text.setupCode} description={text.setupCodeHelp} rules={[{ required: true, message: text.required }]}>
         <Input autoComplete="one-time-code" autoFocus />
       </Field> : <></>}
       <Field name="username" label={text.username} rules={[{ required: true, message: text.required }]}>
         <Input autoComplete="username" autoFocus={!setup} />
       </Field>
-      <Field name="password" label={text.password} extra={setup ? text.passwordHelp : undefined}
+      <Field name="password" label={text.password} description={setup ? text.passwordHelp : undefined}
         rules={[{ required: true, message: text.required }, ...(setup ? [{ min: 12, message: text.passwordHelp }] : [])]}>
         <PasswordField autoComplete={setup ? 'new-password' : 'current-password'} />
       </Field>
-      {setup ? <Field name="confirm" label={text.confirm} dependencies={['password']} rules={[
+      {setup ? <Field name="confirm" label={text.confirm} revalidateOn={['password']} rules={[
         { required: true, message: text.required },
-        ({ getFieldValue }) => ({ validator: async (_rule, value) => {
-          if (value && value !== getFieldValue('password')) throw new Error(text.mismatch);
+        ({ getValue }) => ({ validator: async (_rule, value) => {
+          if (value && value !== getValue('password')) throw new Error(text.mismatch);
         } })
       ]}>
         <PasswordField autoComplete="new-password" />

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { Button } from "./button.js";
-import { Dropdown, useMediaQuery, type MenuItem } from "./overlays.js";
+import { ActionMenu, useMediaQuery, type ActionMenuItem } from "./overlays.js";
 
 export interface PageActionSpec {
   id: string;
@@ -15,7 +15,7 @@ export interface PageActionSpec {
 export function PageActionToolbar({ primary, secondary = [], menu = [], overflowLabel = "More actions" }: {
   primary?: PageActionSpec | undefined;
   secondary?: readonly PageActionSpec[] | undefined;
-  menu?: readonly MenuItem[] | undefined;
+  menu?: readonly ActionMenuItem[] | undefined;
   overflowLabel?: string | undefined;
 }) {
   const compact = useMediaQuery("(max-width: 760px)");
@@ -31,8 +31,8 @@ export function PageActionToolbar({ primary, secondary = [], menu = [], overflow
   return <div data-ui="page-action-toolbar">
     {primary && direct(primary, true)}
     {secondary.slice(0, compact ? 1 : 2).map(action => direct(action))}
-    {overflow.length > 0 && <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: overflow }}>
+    {overflow.length > 0 && <ActionMenu placement="bottomRight" actions={overflow}>
       <Button variant="text" aria-label={overflowLabel} icon={<Ellipsis size={18} />} />
-    </Dropdown>}
+    </ActionMenu>}
   </div>;
 }

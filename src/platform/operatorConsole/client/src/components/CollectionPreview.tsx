@@ -1,5 +1,5 @@
 import { useId, useState, type ReactElement, type ReactNode } from 'react';
-import { Button, Pagination, BodyText } from '#ui';
+import { Button, Pager, BodyText } from '#ui';
 
 export function CollectionPreview<Row>(props: {
   rows: Row[];
@@ -29,8 +29,7 @@ export function CollectionPreview<Row>(props: {
         {showPages ? 'Collapse' : 'Browse all'}
       </Button>
       {showPages && rows.length > pageSize ? <nav aria-label={`Pagination for ${label}`}>
-        <Pagination size="small" simple current={currentPage} pageSize={pageSize} total={rows.length}
-          showSizeChanger={false} onChange={setPage} />
+        <Pager compact page={currentPage} pageSize={pageSize} total={rows.length} onPageChange={setPage} />
       </nav> : null}
     </div> : null}
     <div id={listId}>{props.children(visibleRows, start)}</div>

@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Checkbox, Input, Select, Space, BodyText } from "#ui";
+import { useFeedback, Alert, Button, Checkbox, Input, ComboBox, Space, BodyText } from "#ui";
 import { useState } from 'react';
 
 import { api, errorMessage } from '../../api/client';
@@ -15,7 +15,7 @@ export function CommunitySuggestions(props: {
   canReview: boolean;
   onChanged: () => void;
 }) {
-  const { modal, message } = useFeedback();
+  const { dialogs, toast } = useFeedback();
   const [hint, setHint] = useState(props.hintChoices[0]?.value);
   const [suggestions, setSuggestions] = useState<Suggestion[]>();
   const [busy, setBusy] = useState(false);
@@ -45,45 +45,44 @@ export function CommunitySuggestions(props: {
   }
 
   function decide(value: Suggestion, approve: boolean) {
-    modal.confirm({
+    dialogs.confirm({
       title: approve ? 'Approve this group suggestion?' : 'Reject this group suggestion?',
-      okButtonProps: { destructive: !approve },
-      onOk: async () => {
+      confirm: { destructive: !approve, onPress: async () => {
         const result = await run<{ linked?: boolean }>({
           kind: approve ? 'approve-subgroup-suggestion' : 'reject-subgroup-suggestion',
           groupId: value.childGroupJid, creatorId: value.creatorJid
         }, true);
-        if (approve && result.linked !== true) void message.info('WhatsApp accepted the suggestion. The group link is awaiting confirmation.');
+        if (approve && result.linked !== true) void toast.info('WhatsApp accepted the suggestion. The group link is awaiting confirmation.');
         props.onChanged();
         await load();
-      }
+      } },
     });
   }
 
   function propose(existing: boolean) {
     let candidate = '';
     let hidden = false;
-    modal.confirm({
+    dialogs.confirm({
       title: existing ? 'Suggest an existing group' : 'Suggest a new group',
       content: <Space direction="vertical" className="full-width">
         <Input aria-label={existing ? 'Group WhatsApp ID' : 'Group name'} placeholder={existing ? 'Group WhatsApp ID' : 'Group name'}
           onChange={event => { candidate = event.target.value; }} />
         <Checkbox onChange={event => { hidden = event.target.checked; }}>Visible to group members only</Checkbox>
       </Space>,
-      onOk: async () => {
+      confirm: { onPress: async () => {
         if (!candidate.trim()) throw new Error('Enter a group.');
         await run(existing
           ? { kind: 'suggest-existing-subgroup', groupId: candidate.trim(), hidden }
           : { kind: 'suggest-new-subgroup', title: candidate.trim(), hidden }, true);
-        void message.success('Suggestion sent to community admins.');
-      }
+        void toast.success('Suggestion sent to community admins.');
+      } }
     });
   }
 
   return <Space direction="vertical" className="full-width">
-    <Select aria-label="Joined community subgroup" placeholder="Choose a group you already joined"
-      value={hint} options={props.hintChoices} onChange={value => { setHint(value); setSuggestions(undefined); }} showSearch optionFilterProp="label" />
-    {failure ? <Alert type="error" showIcon message={failure} /> : null}
+    <ComboBox aria-label="Joined community subgroup" placeholder="Choose a group you already joined"
+      value={hint} options={props.hintChoices} onChange={value => { setHint(value); setSuggestions(undefined); }} searchable searchField="label" />
+    {failure ? <Alert tone="error" withIcon title={failure} /> : null}
     <Space wrap>
       <Button disabled={!hint} onClick={() => propose(false)}>Suggest new group</Button>
       <Button disabled={!hint} onClick={() => propose(true)}>Suggest existing group</Button>

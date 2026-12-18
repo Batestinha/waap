@@ -1,7 +1,7 @@
 import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Button, Form, Modal } from '#ui';
+import { Alert, Button, Form, DialogPanel } from '#ui';
 import { Gauge } from "lucide-react";
 import { Check, ChevronDown, ChevronRight } from "#ui/icons";
 import { PageChrome } from '../../components/PageSearch';
@@ -30,7 +30,7 @@ export function ControlsPage(props: RoutedPageProps): ReactElement {
   const state = useOptionalPageData<{ controls: ControlValueResponse[] }>(controlsPath, props.refreshKey, props.onAuthLost);
   return <div className="m-page m-page-narrow controls-page">
     {requiresRuntime && !runtimeBindingId
-      ? <Alert type="info" showIcon message="Choose a bot at the top of the page to edit these settings." />
+      ? <Alert tone="info" withIcon title="Choose a bot at the top of the page to edit these settings." />
       : <AsyncBoundary state={state}>{(data) => <ConfiguredControls key={runtimeBindingId ?? 'console'}
           controls={data.controls.filter((control) => controlMatchesFilter(control, props.page.controlFilter))}
           layout={props.page.rendererOptions as ControlLayout | undefined}
@@ -39,7 +39,7 @@ export function ControlsPage(props: RoutedPageProps): ReactElement {
 }
 
 function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: ControlLayout | undefined; runtimeBindingId?: string | undefined }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [controls, setControls] = useState(props.controls);
   const [saving, setSaving] = useState(false);
   const [presetOpen, setPresetOpen] = useState(false);
@@ -68,15 +68,15 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
       {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
       preferenceRows={preferenceRows}
       showSectionTitles={!props.layout?.groups}
-      onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void message[type](text)} />;
+      onSaved={saved} onChanged={() => undefined} onMessage={(type, text) => void toast[type](text)} />;
     return preferenceRows ? <div className="operator-preferences">{fields}</div>
-      : <Form layout="vertical" component="div" className="settings-form">{fields}</Form>;
+      : <Form layout="vertical" asGroup className="settings-form">{fields}</Form>;
   };
   const groups = props.layout?.groups;
   const content = <>
     {presets.length > 0 && <PageChrome actions={<Button variant="text" icon={<Gauge size={17} />}
       aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} onClick={() => setPresetOpen(true)}><>Speed</></Button>} />}
-    {presetOpen && <Modal title="Speed preset" open footer={null} onCancel={() => setPresetOpen(false)}>
+    {presetOpen && <DialogPanel title="Speed preset" open onDismiss={() => setPresetOpen(false)}>
       <p>{selected?.description ?? 'Choose a preset to replace your custom pacing values.'}</p>
       <div className="pacing-preset-list" role="group" aria-label="Speed presets">
         {presets.map(preset => {
@@ -88,8 +88,8 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
           </button>;
         })}
       </div>
-      {error && <Alert type="error" showIcon message={error} />}
-    </Modal>}
+      {error && <Alert tone="error" withIcon title={error} />}
+    </DialogPanel>}
     {groups ? groups.map((group) => {
       const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
       return group.collapsed

@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Card, Empty, Modal, Segmented, Space, Spin, Switch, Tag, BodyText, BodyParagraph } from "#ui";
+import { useFeedback, Alert, Button, Card, Empty, DialogPanel, Segmented, Space, LoadingIndicator, Switch, Tag, BodyText, BodyParagraph } from "#ui";
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -79,7 +79,7 @@ export function StickerGalleryPanel(props: {
   refreshKey: number;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [filter, setFilter] = useState<GalleryFilter>('all');
   const [page, setPage] = useState<GalleryResponse | null>(null);
   const [stickers, setStickers] = useState<GallerySticker[]>([]);
@@ -112,7 +112,7 @@ export function StickerGalleryPanel(props: {
     try {
       await props.onConfigSaved({ ...props.config, favoriteOnBotAccount: checked }, checked ? 'New stickers will be added to the bot account favourites.' : 'Stickers are no longer added to the bot account favourites.');
     } catch (cause) {
-      message.error(errorMessage(cause));
+      toast.error(errorMessage(cause));
     } finally {
       setSavingToggle(false);
     }
@@ -126,14 +126,14 @@ export function StickerGalleryPanel(props: {
   }), []);
 
   if (!ready) {
-    return <Alert type="info" showIcon message="Choose a bot and a Bot Profile to see the collected stickers." />;
+    return <Alert tone="info" withIcon title="Choose a bot and a Bot Profile to see the collected stickers." />;
   }
   return (
     <Card
       title="Bot favourites"
       extra={<Space>
         <BodyText type="secondary">Add to bot favourites</BodyText>
-        <Switch checked={favoritesOn} loading={savingToggle} onChange={(checked) => void toggleFavorites(checked)} aria-label="Add to bot favourites" />
+        <Switch checked={favoritesOn} busy={savingToggle} onChange={(checked) => void toggleFavorites(checked)} aria-label="Add to bot favourites" />
       </Space>}
     >
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
@@ -147,20 +147,20 @@ export function StickerGalleryPanel(props: {
           <Tag color={page.counts.pending ? 'orange' : 'default'}>{page.counts.pending} waiting</Tag>
           {page.favoriteState.attempts > 0 && !waiting ? <Tag>{page.favoriteState.attempts} retries</Tag> : null}
         </Space> : null}
-        {waiting && page ? <Alert type="warning" showIcon icon={<Smartphone size={16} />}
-          message={`Favourites are waiting on the primary device since ${formatWhen(page.favoriteState.failingSince)}`}
-          description={<Space direction="vertical" size={4}>
+        {waiting && page ? <Alert tone="warning" withIcon icon={<Smartphone size={16} />}
+          title={`Favourites are waiting on the primary device since ${formatWhen(page.favoriteState.failingSince)}`}
+          detail={<Space direction="vertical" size={4}>
             <span>Open the bot's account in WhatsApp on its primary device and keep it in the foreground for a minute so it can answer the repair request. The bot retries by itself{page.favoriteState.nextRetryAt ? `, next at ${formatWhen(page.favoriteState.nextRetryAt)}` : ''}.</span>
             {page.favoriteState.lastError ? <BodyText type="secondary" style={{ fontSize: 12 }}>Last attempt ({formatWhen(page.favoriteState.lastErrorAt)}): {page.favoriteState.lastError}</BodyText> : null}
           </Space>} /> : null}
-        {page && !page.favoritesEnabled && page.counts.pending > 0 ? <Alert type="info" showIcon
-          message="Favourites are off" description="Collected stickers are kept and delivered, but not added to the bot account until the switch above is on." /> : null}
-        {error ? <Alert type="error" showIcon message={error} /> : null}
+        {page && !page.favoritesEnabled && page.counts.pending > 0 ? <Alert tone="info" withIcon
+          title="Favourites are off" detail="Collected stickers are kept and delivered, but not added to the bot account until the switch above is on." /> : null}
+        {error ? <Alert tone="error" withIcon title={error} /> : null}
         <Space wrap style={{ justifyContent: 'space-between', width: '100%' }}>
           <Segmented options={FILTERS.map((option) => ({ ...option }))} value={filter} onChange={(value) => { setFilter(value as GalleryFilter); setStickers([]); }} />
           <Button icon={<ActionIcon name="refresh" />} onClick={() => void load(0)} busy={loading}>Refresh</Button>
         </Space>
-        <Spin spinning={loading && !stickers.length}>
+        <LoadingIndicator busy={loading && !stickers.length}>
           {stickers.length ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }} data-testid="sticker-gallery">
             {stickers.map((sticker) => (
               <div key={sticker.id} style={tileStyle} role="button" tabIndex={0} title={sticker.favoritedAt ? `Favourited ${formatWhen(sticker.favoritedAt)}` : 'Waiting to be favourited'}
@@ -172,10 +172,10 @@ export function StickerGalleryPanel(props: {
               </div>
             ))}
           </div> : !loading ? <Empty description={filter === 'pending' ? 'No stickers are waiting.' : 'No stickers collected yet.'} /> : null}
-        </Spin>
+        </LoadingIndicator>
         {hasMore ? <Button onClick={() => void load(stickers.length)} busy={loading}>Show more ({page ? page.total - stickers.length : 0} left)</Button> : null}
       </Space>
-      <Modal open={Boolean(selected)} onCancel={() => setSelected(null)} footer={null} title={selected ? `Sticker ${selected.id}` : undefined} destroyOnHidden>
+      <DialogPanel open={Boolean(selected)} onDismiss={() => setSelected(null)} title={selected ? `Sticker ${selected.id}` : undefined} unmountOnClose>
         {selected ? <Space direction="vertical" size="middle" style={{ width: '100%', alignItems: 'center' }}>
           <img src={stickerImageUrl(selected, props.runtimeBindingId)} alt={`Sticker ${selected.id}`} style={{ maxWidth: '100%', maxHeight: 360 }} />
           <Space direction="vertical" size={2} style={{ alignSelf: 'stretch' }}>
@@ -184,7 +184,7 @@ export function StickerGalleryPanel(props: {
             <BodyText type="secondary">{selected.animated ? 'Animated' : 'Still'} {selected.mimeType}, {selected.width && selected.height ? `${selected.width}×${selected.height}, ` : ''}{formatBytes(selected.sizeBytes)}.</BodyText>
           </Space>
         </Space> : null}
-      </Modal>
+      </DialogPanel>
     </Card>
   );
 }

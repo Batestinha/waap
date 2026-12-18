@@ -1,4 +1,4 @@
-import { useForm, Field, Alert, Form, Modal, message, PasswordField } from "#ui";
+import { useFormController, Field, Alert, Form, ConfirmationDialog, toast, PasswordField } from "#ui";
 
 import { useState, type ReactElement } from 'react';
 
@@ -9,7 +9,7 @@ interface Values { currentPassword: string; newPassword: string; confirm: string
 
 /** Built-in sign-in only: change the signed-in account's password (other sessions sign out). */
 export function ChangePasswordModal(props: { open: boolean; onClose: () => void }): ReactElement {
-  const [form] = useForm<Values>();
+  const form = useFormController<Values>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const text = copy();
@@ -18,8 +18,8 @@ export function ChangePasswordModal(props: { open: boolean; onClose: () => void 
     setError('');
     try {
       await api('/api/v1/auth/local/password', { method: 'POST', bodyJson: { currentPassword: values.currentPassword, newPassword: values.newPassword } });
-      void message.success(text.done);
-      form.resetFields();
+      void toast.success(text.done);
+      form.reset();
       props.onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -27,26 +27,25 @@ export function ChangePasswordModal(props: { open: boolean; onClose: () => void 
       setBusy(false);
     }
   }
-  return <Modal title={text.title} open={props.open} onCancel={props.onClose} okText={text.save} confirmLoading={busy}
-    onOk={() => form.submit()} destroyOnClose>
-    {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} /> : null}
-    <Form<Values> form={form} layout="vertical" requiredMark={false} onFinish={(values) => void save(values)}>
+  return <ConfirmationDialog confirm={{ label: text.save, onPress: () => form.submit(), busy: busy }} title={text.title} open={props.open} onDismiss={props.onClose} unmountOnClose>
+    {error ? <Alert tone="error" withIcon title={error} style={{ marginBottom: 16 }} /> : null}
+    <Form<Values> controller={form} layout="vertical" showRequired={false} onValidSubmit={(values) => void save(values)}>
       <Field name="currentPassword" label={text.current} rules={[{ required: true, message: text.required }]}>
         <PasswordField autoComplete="current-password" />
       </Field>
-      <Field name="newPassword" label={text.next} extra={text.help} rules={[{ required: true, message: text.required }, { min: 12, message: text.help }]}>
+      <Field name="newPassword" label={text.next} description={text.help} rules={[{ required: true, message: text.required }, { min: 12, message: text.help }]}>
         <PasswordField autoComplete="new-password" />
       </Field>
-      <Field name="confirm" label={text.confirm} dependencies={['newPassword']} rules={[
+      <Field name="confirm" label={text.confirm} revalidateOn={['newPassword']} rules={[
         { required: true, message: text.required },
-        ({ getFieldValue }) => ({ validator: async (_rule, value) => {
-          if (value && value !== getFieldValue('newPassword')) throw new Error(text.mismatch);
+        ({ getValue }) => ({ validator: async (_rule, value) => {
+          if (value && value !== getValue('newPassword')) throw new Error(text.mismatch);
         } })
       ]}>
         <PasswordField autoComplete="new-password" />
       </Field>
     </Form>
-  </Modal>;
+  </ConfirmationDialog>;
 }
 
 function copy() {

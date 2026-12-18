@@ -1,7 +1,7 @@
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, Drawer, Empty, Popover, Space, Spin, BodyText } from '#ui';
+import { Alert, Badge, Button, DrawerPanel, Empty, Popover, Space, LoadingIndicator, BodyText } from '#ui';
 import { Bell } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
@@ -99,9 +99,9 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   );
   const items = (
     <div className="notification-popover-list">
-      {error || summary?.collection?.stale ? <Alert type="warning" showIcon message="Notifications are temporarily delayed" /> : null}
+      {error || summary?.collection?.stale ? <Alert tone="warning" withIcon title="Notifications are temporarily delayed" /> : null}
       {preview === null
-        ? (error ? <Empty compact description="Notifications unavailable" /> : <Spin aria-label="Loading notifications" />)
+        ? (error ? <Empty compact description="Notifications unavailable" /> : <LoadingIndicator aria-label="Loading notifications" />)
         : preview.length === 0
           ? <Empty compact description="No unread notifications" />
           : preview.map(notification => (
@@ -128,10 +128,10 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
   if (props.isMobile) {
     return <>
       {bell}
-      <Drawer placement="bottom" height="auto" rootClassName="notification-drawer" title={heading} footer={actions}
-        open={open} onClose={() => changeOpen(false)}>
+      <DrawerPanel side="bottom" height="auto" rootClassName="notification-drawer" title={heading} actions={actions}
+        open={open} onDismiss={() => changeOpen(false)}>
         {items}
-      </Drawer>
+      </DrawerPanel>
     </>;
   }
   return (

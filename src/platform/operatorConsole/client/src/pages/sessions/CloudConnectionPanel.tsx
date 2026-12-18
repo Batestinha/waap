@@ -1,5 +1,5 @@
 import {
-  useForm, Field, useFeedback, Alert, Button, Checkbox, Form, Input, Modal, Space, BodyText, Heading,
+  useFormController, Field, useFeedback, Alert, Button, Checkbox, Form, Input, ConfirmationDialog, Space, BodyText, Heading,
   BodyParagraph, PasswordField,
 } from "#ui";
 
@@ -34,8 +34,8 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [hookToken, setHookToken] = useState('');
-  const [form] = useForm();
-  const { modal, message } = useFeedback();
+  const form = useFormController();
+  const { dialogs, toast } = useFeedback();
   const mounted = useRef(false);
   const reload = async () => {
     const result = bindingState.safeParse(await api<unknown>(base));
@@ -71,8 +71,8 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
   };
   const edit = () => {
     setHookToken('');
-    form.resetFields();
-    form.setFieldsValue({
+    form.reset();
+    form.patchValues({
       wabaId: state?.wabaId,
       phoneNumberId: state?.phoneNumberId,
       graphVersion: state?.graphVersion ?? 'v27.0',
@@ -82,13 +82,13 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
     setEditing(true);
   };
   const save = async () => {
-    const fields = await form.validateFields();
+    const fields = await form.validate();
     await act(async () => {
       const result = await api<{ webhookVerifyToken?: string }>(base, {
         method: 'PUT',
         bodyJson: { ...fields, revision: state?.revision ?? 0 }
       });
-      form.resetFields();
+      form.reset();
       setEditing(false);
       setHookToken(result.webhookVerifyToken ?? '');
     });
@@ -148,18 +148,18 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
         )}
         {hookToken && (
           <Alert
-            type="info"
-            message={t(
+            tone="info"
+            title={t(
               'Copy the verification token into your Meta webhook settings now.',
               'Copia o token de verificação para as definições do webhook na Meta.'
             )}
-            description={
+            detail={
               <BodyText code copyable>
                 {hookToken}
               </BodyText>
             }
-            closable
-            onClose={() => setHookToken('')}
+            dismissible
+            onDismiss={() => setHookToken('')}
           />
         )}
         <Space wrap>
@@ -176,7 +176,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
               onClick={() =>
                 void act(async () => {
                   await api(base + '/verify', { method: 'POST', bodyJson: {} });
-                  message.success(
+                  toast.success(
                     t('Meta verified the number.', 'A Meta verificou o número.')
                   );
                 })
@@ -190,14 +190,13 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
               destructive
               disabled={busy}
               onClick={() =>
-                modal.confirm({
+                dialogs.confirm({
                   title: t('Disconnect Meta Cloud?', 'Desligar a Meta Cloud?'),
-                  okButtonProps: { destructive: true },
-                  onOk: () =>
+                  confirm: { destructive: true, onPress: () =>
                     act(async () => {
                       await api(base, { method: 'DELETE', bodyJson: { revision: state.revision } });
                       setHookToken('');
-                    })
+                    }) },
                 })
               }
             >
@@ -208,18 +207,15 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
         {business && connected && (
           <NativeActionsPanel key={state.revision} runtimeBindingId={binding} cloudOnly />
         )}
-        {error && !editing && <Alert type="error" message={error} />}
+        {error && !editing && <Alert tone="error" title={error} />}
       </Space>
-      <Modal
+      <ConfirmationDialog confirm={{ label: t('Verify and save', 'Verificar e guardar'), onPress: () => void save().catch(() => {}), busy: busy }}
         open={editing}
         title={t('Connect Meta Cloud', 'Ligar à Meta Cloud')}
-        okText={t('Verify and save', 'Verificar e guardar')}
-        confirmLoading={busy}
-        onOk={() => void save().catch(() => {})}
-        onCancel={() => {
+        onDismiss={() => {
           if (!busy) {
             setEditing(false);
-            form.resetFields();
+            form.reset();
           }
         }}
       >
@@ -229,7 +225,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
             'Na tua aplicação Meta, abre WhatsApp → Configuração da API para obteres os dois IDs e um token com permissões de gestão e mensagens do WhatsApp. O segredo da aplicação fica em Definições da aplicação → Básico.'
           )}
         </BodyParagraph>
-        <Form layout="vertical" form={form} autoComplete="off">
+        <Form layout="vertical" controller={form} autoComplete="off">
           <Field
             name="wabaId"
             label={t('WhatsApp Business Account ID', 'ID da conta WhatsApp Business')}
@@ -268,15 +264,15 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
             <StringListInput placeholder={t('Add a number', 'Adicionar um número')} />
           </Field>
           {connected && (
-            <Field name="rotateWebhook" valuePropName="checked">
+            <Field name="rotateWebhook" bindChecked>
               <Checkbox>
                 {t('Replace the webhook verification token', 'Substituir o token de verificação do webhook')}
               </Checkbox>
             </Field>
           )}
         </Form>
-        {error && <Alert type="error" message={error} />}
-      </Modal>
+        {error && <Alert tone="error" title={error} />}
+      </ConfirmationDialog>
     </section>
   );
 }

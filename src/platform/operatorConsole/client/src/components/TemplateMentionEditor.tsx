@@ -388,7 +388,7 @@ class MentionOption extends MenuOption {
 }
 function MentionChoices(props: { choices: MentionChoice[]; loading: boolean; error: string; onSelect(choice: MentionChoice): void }): ReactElement {
   return <><BodyText type="secondary">{props.loading ? 'Searching…' : !props.choices.length ? 'No matching mentions' : 'Choose a person, group or dynamic target'}</BodyText>
-    {props.error ? <Alert type="error" message={props.error} /> : null}
+    {props.error ? <Alert tone="error" title={props.error} /> : null}
     {props.choices.map(choice => <Button key={serializeTemplateMention(choice.reference)} variant="text" className="template-mention-option" onClick={() => props.onSelect(choice)}>
       <span>{choice.label}</span>{choice.description ? <small>{choice.description}</small> : null}
     </Button>)}</>;

@@ -1,4 +1,4 @@
-import { Select, Space, BodyText } from '#ui';
+import { ComboBox, Space, BodyText } from '#ui';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AI_ROUTING_PATH } from '../../../aiRoutingContract';
@@ -21,7 +21,7 @@ export function AssistantReplyMode(props: OperatorControlBuilderProps) {
   }
   return <Space wrap>
     <label htmlFor="assistant-reply-mode"><BodyText strong>Reply mode</BodyText></label>
-    <Select id="assistant-reply-mode" value={value} disabled={saving || !props.control.descriptor.configurable}
+    <ComboBox id="assistant-reply-mode" value={value} disabled={saving || !props.control.descriptor.configurable}
       options={[{ value: 'deterministic', label: 'Deterministic replies' }, { value: 'accounts', label: 'Routed AI' }]}
       onChange={provider => void save(provider)} style={{ minWidth: 180 }} />
     <Link to={withQueryParams(AI_ROUTING_PATH, { tab: 'preview', previewBot: stringValue(props.context.runtimeBindingId),

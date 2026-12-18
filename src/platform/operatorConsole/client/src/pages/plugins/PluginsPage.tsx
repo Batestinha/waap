@@ -1,6 +1,6 @@
 import {
-  Field, useFeedback, Alert, Button, Card, Switch, Checkbox, DirectoryItem, Drawer, Dropdown, Empty, Form,
-  Input, List, ListDetail, ListSearch, Modal, Select, Space, Tag, WorkspaceCollection, BodyText, Heading,
+  Field, useFeedback, Alert, Button, Card, Switch, Checkbox, DirectoryItem, DrawerPanel, ActionMenu, Empty, Form,
+  Input, RecordList, ListDetail, ListSearch, DialogPanel, ComboBox, Space, Tag, WorkspaceCollection, BodyText, Heading,
   BodyParagraph, TextLink, ListRowContent, ListRow, SearchField,
 } from "#ui";
 
@@ -83,7 +83,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       const next = new URLSearchParams(search);
       next.delete('view');
       if (selected.installed) return <Navigate replace to={installedPluginsPath + '?' + next} />;
-      return <Alert type="info" message="This plugin is not installed." action={<Link to={waapsPath + '?' + next}>View in WAAPS</Link>} />;
+      return <Alert tone="info" title="This plugin is not installed." action={<Link to={waapsPath + '?' + next}>View in WAAPS</Link>} />;
     }
     const split = !machineRead && Boolean(selectedPluginId);
     const detail = split ? <Space direction="vertical" size="large" className="full-width">
@@ -118,9 +118,9 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       key: 'sideload', label: 'Sideload plugin…', icon: <Plus size={16} />,
       onClick: () => updateQuery({ [sideloadQuery]: '1' }),
     }] : [];
-    const filterButton = <Dropdown trigger={['click']} menu={{ items: [...catalogFilters, ...sideloadAction] }}>
+    const filterButton = <ActionMenu actions={[...catalogFilters, ...sideloadAction]}>
       <Button variant="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
-    </Dropdown>;
+    </ActionMenu>;
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
       {!management && <BodyText type="secondary">{storeExpansion[typeof document === 'undefined' ? 'en' : authenticationLocale()]}</BodyText>}
       {management && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
@@ -132,7 +132,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         policyPath={stringValue(updates.policyPath)} updateAllPath={stringValue(updates.updateAllPath)} refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
-        {management && data.runtimeActivation?.failed ? <Alert showIcon type="error" message="A plugin could not activate" description="Open Operations → Diagnostics for runtime status." /> : null}
+        {management && data.runtimeActivation?.failed ? <Alert withIcon tone="error" title="A plugin could not activate" detail="Open Operations → Diagnostics for runtime status." /> : null}
         {(desktop ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={filterButton} />
           : <header className="plugin-store-toolbar" aria-label="Plugin list tools">
             <ListSearch aria-label="Search plugins" placeholder="Search plugins"
@@ -147,9 +147,9 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           machineRead ? <div className="plugin-store-grid">{filtered.map(storeCard)}</div> :
           <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} />}
       </>}
-      {management && sideloadQuery ? <Drawer title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onClose={() => updateQuery({[sideloadQuery]:null})} width={560} destroyOnClose>
+      {management && sideloadQuery ? <DrawerPanel title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onDismiss={() => updateQuery({[sideloadQuery]:null})} width={560} unmountOnClose>
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); packagesChanged(); }} />
-      </Drawer> : null}
+      </DrawerPanel> : null}
     </Space>;
     return <ListDetail className="plugin-directory-workspace" list={directory} detail={detail} selected={split} />;
   }}</AsyncBoundary>;
@@ -275,12 +275,12 @@ function PluginInventory({plugins, skipped, search}: {
           </span>
         </div>
         <div className="inventory-actions">
-          <Dropdown trigger={['click']} menu={{ items: [
+          <ActionMenu actions={[
             { key: 'manage', label: 'Manage ' + name, onClick: () => navigate(path) },
             { key: 'health', label: 'Package health', onClick: () => navigate(path + '&tab=health') },
-          ] }}>
+          ]}>
             <Button variant="text" icon={<ActionIcon name="overflow" />} tabIndex={-1} data-plugin-row-menu aria-label={'Actions for ' + name} aria-keyshortcuts="Shift+F10" />
-          </Dropdown>
+          </ActionMenu>
         </div>
         {reasons.get(id) && <div className="inventory-issue">{reasons.get(id)}</div>}
       </li>;
@@ -296,10 +296,10 @@ export function PluginRuntimeActivationPanel(props: {
     return (
       <Card title="Plugin runtime activation">
         <Alert
-          showIcon
-          type="info"
-          message="Activation tracking is waiting for a plugin runtime to start."
-          description="Installed packages are visible here, but no desired runtime revision has been recorded yet."
+          withIcon
+          tone="info"
+          title="Activation tracking is waiting for a plugin runtime to start."
+          detail="Installed packages are visible here, but no desired runtime revision has been recorded yet."
         />
       </Card>
     );
@@ -337,16 +337,16 @@ export function PluginRuntimeActivationPanel(props: {
   return (
     <Card title="Plugin runtime activation" extra={<Tag>Revision {summary.desiredRevision}</Tag>}>
       <Space direction="vertical" size="middle" className="full-width">
-        <Alert showIcon type={alert.type} message={alert.message} description={alert.description} />
+        <Alert withIcon tone={alert.type} title={alert.message} detail={alert.description} />
         <BodyText type="secondary">
           {summary.reason || 'Plugin inventory changed'}
           {summary.requestedAt ? ` · requested ${formatActivationTime(summary.requestedAt)}` : ''}
           {summary.activateAfter ? ` · eligible ${formatActivationTime(summary.activateAfter)}` : ''}
         </BodyText>
-        <List
-          dataSource={summary.consumers}
-          locale={{ emptyText: 'No runtime consumers have reported.' }}
-          renderItem={(consumer) => (
+        <RecordList
+          records={summary.consumers}
+          emptyMessage={'No runtime consumers have reported.'}
+          renderRow={(consumer) => (
             <ListRow extra={<StatusTag value={consumer.running ? consumer.state : 'NOT RUNNING'} />}>
               <ListRowContent
                 title={consumer.label}
@@ -385,23 +385,23 @@ function formatActivationTime(value: string): string {
 }
 
 function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () => void }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [addOpen, setAddOpen] = useState(false);
   const registries = asArray(props.data.registries).map(asRecord);
   return (
     <Space direction="vertical" size="large" className="full-width">
       <PageActions primary={{ id: 'add-source', label: 'Add plugin source', icon: <Plus size={18} />, run: () => setAddOpen(true) }} />
-      {addOpen && <Modal title="Add plugin source" open footer={null} onCancel={() => setAddOpen(false)}>
+      {addOpen && <DialogPanel title="Add plugin source" open onDismiss={() => setAddOpen(false)}>
       <Form
         layout="vertical"
-        onFinish={async (values) => {
+        onValidSubmit={async (values) => {
           try {
             await api('/api/v1/plugin-store/registries', { method: 'POST', bodyJson: { ...values, enabled: true } });
-            message.success('Plugin source added.');
+            toast.success('Plugin source added.');
             setAddOpen(false);
             props.onChanged();
           } catch (error) {
-            message.error(errorMessage(error));
+            toast.error(errorMessage(error));
           }
         }}
       >
@@ -410,7 +410,7 @@ function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () =
         <Field name="trustLabel" label="Trust label"><Input /></Field>
         <Button type="submit" icon={<Plus size={15} />}>Add plugin source</Button>
       </Form>
-      </Modal>}
+      </DialogPanel>}
       <WorkspaceCollection>
         {registries.map((registry, index) => <PluginRegistryCard key={stringValue(registry.id, String(index))} registry={registry} onChanged={props.onChanged} />)}
         {!registries.length ? <BodyText type="secondary">No plugin sources configured.</BodyText> : null}
@@ -420,7 +420,7 @@ function RegistriesPanel(props: { data: Record<string, unknown>; onChanged: () =
 }
 
 function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void }): ReactElement {
-  const { message, modal } = useFeedback();
+  const { toast, dialogs } = useFeedback();
   const id = stringValue(props.registry.id);
   const mutable = props.registry.mutable !== false;
   const sourceName = !mutable && id === 'official' ? 'WAAPS' : stringValue(props.registry.name);
@@ -438,30 +438,29 @@ function PluginRegistryCard(props: { registry: JsonRecord; onChanged: () => void
     if (!id || !mutable) return;
     try {
       await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'PATCH', bodyJson });
-      message.success('Plugin source saved.');
+      toast.success('Plugin source saved.');
       props.onChanged();
     } catch (error) {
       if (typeof bodyJson.enabled === 'boolean') setEnabled(props.registry.enabled !== false);
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
   const check = async () => {
     try {
       await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}/check`, { method: 'POST' });
-      message.success('Plugin source checked.');
+      toast.success('Plugin source checked.');
       props.onChanged();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
-  const remove = () => modal.confirm({
+  const remove = () => dialogs.confirm({
     title: 'Delete plugin source',
     content: `Delete ${name || url || id}?`,
-    okButtonProps: { destructive: true },
-    onOk: async () => {
+    confirm: { destructive: true, onPress: async () => {
       await api(`/api/v1/plugin-store/registries/${encodeURIComponent(id)}`, { method: 'DELETE' });
       props.onChanged();
-    }
+    } },
   });
   const title = name || url || id;
   return <ItemDetails title={title} label="Source settings" actions={[
@@ -525,9 +524,9 @@ function PluginDetailPage(props: {
               {settings && <Link to={withQueryParams(settings.path, {
                 runtimeBindingId: props.runtimeBindingId, scopeId: params.get('scopeId'), returnTo
               })}>Configure in Bots</Link>}
-              <List dataSource={profiles} locale={{emptyText: 'No profiles have enabled this plugin.'}}
-                pagination={profiles.length > 8 ? {pageSize: 8, size: 'small'} : false}
-                renderItem={profile => {
+              <RecordList records={profiles} emptyMessage={'No profiles have enabled this plugin.'}
+                pager={profiles.length > 8 ? { pageSize: 8 } : undefined}
+                renderRow={profile => {
                   const label = [stringValue(profile.name, 'Bot Profile'), stringValue(profile.botName)].filter(Boolean).join(' · ');
                   const runtimeBindingId = stringValue(profile.runtimeBindingId) || props.runtimeBindingId;
                   return <ListRow>{settings && runtimeBindingId && profile.kind !== 'GLOBAL'
@@ -544,7 +543,7 @@ function PluginDetailPage(props: {
 }
 
 function PluginPackagePanel(props: { management: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void; openDetails?: boolean }): ReactElement {
-  const { message, modal } = useFeedback();
+  const { toast, dialogs } = useFeedback();
   const pluginId = stringValue(props.plugin.pluginId);
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
   const [forceRemove, setForceRemove] = useState(false);
@@ -569,40 +568,37 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
       if (result.kind === 'removing') {
         const consumers = asArray(result.pendingConsumers).length;
         const accounts = asArray(result.pendingAccounts).length;
-        message.warning(`Plugin removal is pending ${consumers} runtime drain acknowledgement(s) and ${accounts} account cleanup acknowledgement(s).`);
+        toast.warning(`Plugin removal is pending ${consumers} runtime drain acknowledgement(s) and ${accounts} account cleanup acknowledgement(s).`);
       } else {
-        message.success(success);
+        toast.success(success);
       }
       props.onChanged();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
-  const remove = () => modal.confirm({
+  const remove = () => dialogs.confirm({
     title: props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin',
     content: props.plugin.removalPending === true
       ? `Check whether ${pluginId} has drained and finalize its removal?`
       : `Remove ${pluginId}${forceRemove ? ' and disable it and its dependents in affected Bot Profiles' : ''}?`,
-    okButtonProps: { destructive: true },
-    onOk: () => run('/api/v1/plugins/remove', {
+    confirm: { destructive: true, onPress: () => run('/api/v1/plugins/remove', {
       pluginId,
       force: forceRemove,
       purgeData: props.plugin.removalPending === true ? props.plugin.removalPurgeData === true : purgeData
-    }, 'Plugin removed.')
+    }, 'Plugin removed.') },
   });
-  const abandon = (consumers: JsonRecord[]) => modal.confirm({
+  const abandon = (consumers: JsonRecord[]) => dialogs.confirm({
     title: `Abandon ${consumers.length} runtime drain acknowledgement${consumers.length === 1 ? '' : 's'}?`,
     content: 'This audited recovery action is only safe after verifying that every exact process listed is no longer able to write plugin data.',
-    okText: 'Abandon drain proof',
-    okButtonProps: { destructive: true },
-    onOk: () => run('/api/v1/plugins/removal/abandon-batch', {
+    confirm: { label: 'Abandon drain proof', destructive: true, onPress: () => run('/api/v1/plugins/removal/abandon-batch', {
       pluginId,
       consumers: consumers.map((consumer) => ({
         consumerKey: stringValue(consumer.consumerKey),
         processInstanceId: stringValue(consumer.expectedProcessInstanceId)
       })),
       confirmation: 'CONFIRM'
-    }, 'Selected runtime drain acknowledgements abandoned.')
+    }, 'Selected runtime drain acknowledgements abandoned.') },
   });
   const safety = asRecord(props.detail.safetyReview);
   const skipped = asArray(props.detail.skippedRuntimePlugins);
@@ -662,10 +658,10 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             </>
           : <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />}
       </section>
-      {props.management && manageOpen ? <Modal title="Manage plugin" open footer={null} onCancel={() => setManageOpen(false)}>
+      {props.management && manageOpen ? <DialogPanel title="Manage plugin" open onDismiss={() => setManageOpen(false)}>
         <div className="plugin-more-body">
           <label className="plugin-more-row"><span>Trust level</span>
-            <Select value={trustLevel} style={{ minWidth: 160 }} options={TRUST_LEVELS.map((value) => ({ value, label: trustLabels[value] ?? value }))} onChange={setTrustLevel} />
+            <ComboBox value={trustLevel} style={{ minWidth: 160 }} options={TRUST_LEVELS.map((value) => ({ value, label: trustLabels[value] ?? value }))} onChange={setTrustLevel} />
             <Button onClick={() => void run('/api/v1/plugins/trust', { pluginId, trustLevel }, 'Plugin trust saved.')}>Set trust</Button></label>
           <div className="plugin-more-row plugin-more-remove">
             <Checkbox checked={forceRemove} onChange={(event) => setForceRemove(event.target.checked)}>Also disable this plugin and its dependents in Bot Profiles</Checkbox>
@@ -673,7 +669,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             <Button destructive icon={<Trash2 size={15} />} onClick={remove}>Remove</Button>
           </div>
         </div>
-      </Modal> : null}
+      </DialogPanel> : null}
       <details className="plugin-more" open={props.openDetails || undefined}>
         <summary><>Technical details</></summary>
         <dl className="plugin-facts">
@@ -693,12 +689,12 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         <section className="plugin-about plugin-removal"><h3 className="plugin-about-title"><>Removal is waiting</> · {pendingConsumers.length} pending</h3>
           <Space direction="vertical" size="middle" className="full-width">
             <Alert
-              showIcon
-              type={removalStatus.readyToFinalize === true ? 'success' : 'warning'}
-              message={removalStatus.readyToFinalize === true
+              withIcon
+              tone={removalStatus.readyToFinalize === true ? 'success' : 'warning'}
+              title={removalStatus.readyToFinalize === true
                 ? 'All durable drain proofs are satisfied.'
                 : 'Plugin removal is waiting for exact runtime or account acknowledgements.'}
-              description={removalStatus.readyToFinalize === true
+              detail={removalStatus.readyToFinalize === true
                 ? 'Use Continue plugin removal to finalize the non-running package cleanup.'
                 : `${pendingConsumers.length} runtime process(es) and ${pendingAccounts.length} account cleanup(s) remain.`}
             />
@@ -718,11 +714,11 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
                 >
                   Abandon all {visiblePendingConsumers.length} filtered drain proofs
                 </Button>
-                <List
-                  dataSource={visiblePendingConsumers}
-                  pagination={visiblePendingConsumers.length > 10 ? { pageSize: 10, showSizeChanger: false } : false}
-                  locale={{ emptyText: 'No pending runtime drain proofs match this search.' }}
-                  renderItem={(consumer) => (
+                <RecordList
+                  records={visiblePendingConsumers}
+                  pager={visiblePendingConsumers.length > 10 ? { pageSize: 10 } : undefined}
+                  emptyMessage={'No pending runtime drain proofs match this search.'}
+                  renderRow={(consumer) => (
                     <ListRow
                       actions={[
                         <Button

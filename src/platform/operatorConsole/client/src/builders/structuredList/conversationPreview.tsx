@@ -64,7 +64,7 @@ export function ConversationPreview(props: {
       <Button size="small" disabled={!inputs.length} onClick={() => { setInputs([]); setReply(''); }}>Restart</Button>
       {loading ? <span role="status">Updating preview…</span> : null}
     </Space>
-    {error ? <Alert type="error" message="Preview unavailable" description={error}
+    {error ? <Alert tone="error" title="Preview unavailable" detail={error}
       action={<Button onClick={() => setRetry(value => value + 1)}>Retry</Button>} /> : null}
     <div className="conversation-preview-transcript" ref={transcript} role="log" aria-label="Simulated conversation">
       {result?.messages.map((message, index) => {

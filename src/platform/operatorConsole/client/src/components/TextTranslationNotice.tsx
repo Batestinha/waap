@@ -73,8 +73,8 @@ export function TextTranslationNotice(props: { controlId: string; runtimeBinding
   if (!status?.pending) return null;
   if (status.attempts) {
     const next = status.dueAt ? new Date(status.dueAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-    return <Alert type="warning" showIcon message="Translations are waiting"
-      description={`${status.lastError ?? 'The translation failed.'} Your saved text is already in use; other languages keep the previous translation.${next ? ` Next try at ${next}.` : ''}`}
+    return <Alert tone="warning" withIcon title="Translations are waiting"
+      detail={`${status.lastError ?? 'The translation failed.'} Your saved text is already in use; other languages keep the previous translation.${next ? ` Next try at ${next}.` : ''}`}
       action={<Button size="small" onClick={() => void flushTextTranslation({ controlId, runtimeBindingId, scopeId }, true).then(show).catch(() => undefined)}>Try now</Button>} />;
   }
   return <BodyText type="secondary" role="status">{textTranslationNoticeText(status)}</BodyText>;

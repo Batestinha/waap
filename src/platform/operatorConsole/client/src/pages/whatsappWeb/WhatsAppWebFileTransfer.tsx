@@ -1,4 +1,4 @@
-import { useFeedback, Button, Modal, Popover, Space, Spin, BodyText, BodyParagraph } from "#ui";
+import { useFeedback, Button, DialogPanel, Popover, Space, LoadingIndicator, BodyText, BodyParagraph } from "#ui";
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { Upload } from "lucide-react";
@@ -11,7 +11,7 @@ import type { WhatsAppWebStatus } from '../../types';
 export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = false }: {
   files: WhatsAppWebStatus['files']; viewerId: string; enabled: boolean; android?: boolean;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [busy, setBusy] = useState(false);
   const chooser = enabled && files?.chooser?.viewerId === viewerId ? files.chooser : null;
   const androidInput = useRef<HTMLInputElement | null>(null);
@@ -36,7 +36,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
     return () => { active = false; window.clearTimeout(timer); };
   }, [android, enabled, viewerId]);
   const downloads = enabled ? (android ? androidFiles : files)?.downloads.filter(d => d.viewerId === viewerId) ?? [] : [];
-  useEffect(() => { if (files?.error) message.error(files.error); }, [files?.error, message]);
+  useEffect(() => { if (files?.error) toast.error(files.error); }, [files?.error, toast]);
   async function complete(id: string, cancel: boolean): Promise<void> {
     await viewerApi(viewerId, '/api/v1/whatsapp-web/files/complete', { method: 'POST', bodyJson: { viewerId, requestId: id, cancel } });
   }
@@ -45,7 +45,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
     const id = chooser.id;
     const list = [...selected];
     if (list.length > 10 || list.some(f => f.size > 100 * 1024 * 1024) || list.reduce((n, f) => n + f.size, 0) > 200 * 1024 * 1024) {
-      message.error('Choose up to 10 files, 100 MB each and 200 MB in total.');
+      toast.error('Choose up to 10 files, 100 MB each and 200 MB in total.');
       return;
     }
     setBusy(true);
@@ -55,7 +55,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
       });
       await complete(id, false);
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
       await complete(id, true).catch(() => undefined);
     } finally { setBusy(false); }
   }
@@ -86,23 +86,23 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
       if (!items.length) return;
       setBusy(true);
       void dropViewerFiles(viewerId, items, { x: 0, y: 0 })
-        .then(() => message.info('Attach the files from WhatsApp Remote in the Android document picker.'))
-        .catch(error => message.error(errorMessage(error))).finally(() => setBusy(false));
+        .then(() => toast.info('Attach the files from WhatsApp Remote in the Android document picker.'))
+        .catch(error => toast.error(errorMessage(error))).finally(() => setBusy(false));
     }} />
       <Button variant="text" size="small" busy={busy} icon={<Upload size={15} />} aria-label="Upload files to Primary"
         onClick={() => androidInput.current?.click()} /></>}
-    <Modal title="Choose files for WhatsApp" open={Boolean(chooser)} footer={null} onCancel={() => chooser && void complete(chooser.id, true).catch(error => message.error(errorMessage(error)))}>
+    <DialogPanel title="Choose files for WhatsApp" open={Boolean(chooser)} onDismiss={() => chooser && void complete(chooser.id, true).catch(error => toast.error(errorMessage(error)))}>
       <Space direction="vertical" style={{ width: '100%' }}>
         <BodyParagraph>Select files to open in WhatsApp. You can review them there before sending.</BodyParagraph>
         <input key={chooser?.id} type="file" aria-label="Choose WhatsApp files" multiple={chooser?.multiple} accept={chooser?.accept || undefined} disabled={busy} onChange={event => void select(event.target.files)} style={{ maxWidth: '100%' }} />
-        {busy ? <Spin tip="Uploading files" /> : <BodyText type="secondary">Up to 10 files, 100 MB each.</BodyText>}
+        {busy ? <LoadingIndicator label="Uploading files" /> : <BodyText type="secondary">Up to 10 files, 100 MB each.</BodyText>}
       </Space>
-    </Modal>
+    </DialogPanel>
     {downloads.length || (android && enabled) ? <Popover title="WhatsApp downloads" trigger="click" content={<Space direction="vertical" style={{ maxWidth: 280 }}>
-      {downloads.map(d => d.ready ? <Button key={d.id} variant="link" onClick={() => void download(d.id, d.name).catch(error => message.error(errorMessage(error)))}>{d.name}</Button> : <BodyText key={d.id}>Downloading {d.name}…</BodyText>)}
+      {downloads.map(d => d.ready ? <Button key={d.id} variant="link" onClick={() => void download(d.id, d.name).catch(error => toast.error(errorMessage(error)))}>{d.name}</Button> : <BodyText key={d.id}>Downloading {d.name}…</BodyText>)}
       {android && downloads.filter(file => /\.(png|jpe?g|webp|gif)$/i.test(file.name)).map(file =>
         <Button variant="text" key={'copy:' + file.id} onClick={() => void download(file.id, file.name, true)
-          .catch(error => message.error(errorMessage(error)))}>Copy {file.name}</Button>)}
+          .catch(error => toast.error(errorMessage(error)))}>Copy {file.name}</Button>)}
       <BodyText type="secondary">{android ? 'Share a file to WhatsApp Remote in Android to download it here.' :
         'Available for 30 minutes while you control this viewer.'}</BodyText>
     </Space>}><Button variant="text" size="small" icon={<Download size={16} />} aria-label="WhatsApp downloads" /></Popover> : null}

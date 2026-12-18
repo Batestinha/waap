@@ -61,7 +61,7 @@ export function WhatsAppWebTools({ viewerId, controller, imageClipboard, surface
       if (document.fullscreenElement === surface) await document.exitFullscreen();
       else await surface?.requestFullscreen();
     })}>Fullscreen</Button>}
-    {error && <Alert type="warning" message={error} />}
+    {error && <Alert tone="warning" title={error} />}
   </Space>}><Button variant="text" size="small" aria-label="Viewer tools" icon={<Settings size={16} />} /></Popover>;
 }
 

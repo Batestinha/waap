@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
 import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
 import type { PluginStoreResponse } from '../../types';
-import { Button, Collapse, Space, BodyText } from '#ui';
+import { Button, Accordion, Space, BodyText } from '#ui';
 import { useNavigate } from 'react-router-dom';
 import { Activity, AlertTriangle, Bell, Database, Puzzle, Server, Smartphone, Unplug } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
@@ -96,7 +96,7 @@ function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost
         { label: 'Installed plugins', value: summary.installedPlugins },
         { label: 'Plugin updates', value: summary.pluginUpdates }
       ]} />
-      <Collapse destroyOnHidden items={[{key:'runtime', label:'Plugin runtime status',
+      <Accordion sections={[{key:'runtime', label:'Plugin runtime status',
         children:<PluginRuntimeStatus refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />}]} />
     </div>
   );

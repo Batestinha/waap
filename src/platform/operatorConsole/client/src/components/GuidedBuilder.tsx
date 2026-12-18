@@ -5,8 +5,7 @@ import { TemplateBuilderCapabilitiesContext, TemplateMentionEditor, type Templat
 import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Select, Space, Tooltip, BodyText, Heading, TextArea } from '#ui';
-import type { TextAreaRef } from '#ui';
+import { Alert, Button, Checkbox, Input, ComboBox, Space, Tooltip, BodyText, Heading, TextArea } from '#ui';
 import { HelpCircle } from "lucide-react";
 import { Pencil, Plus, Trash2 } from "#ui/icons";
 import {
@@ -149,7 +148,7 @@ function TokenSubstitutionTemplateInput(props: BuilderTokenTemplateInputProps): 
         className="guided-token-button" disabled={props.disabled} onMouseDown={event => event.preventDefault()}
         onClick={() => { editor.current?.insert(`{${variable.token}}`); setPicker(false); setQuery(''); }}>{variable.label}</Button>)}</div>
     </div>}
-    {tooLong && <Alert type="error" message={`Template must be ${props.maxLength} characters or fewer.`} />}
+    {tooLong && <Alert tone="error" title={`Template must be ${props.maxLength} characters or fewer.`} />}
     <div className="guided-template-preview">
       <BodyText strong>Preview</BodyText>
       <div className="template-preview-output" aria-live="polite">{preview}</div>
@@ -159,7 +158,7 @@ function TokenSubstitutionTemplateInput(props: BuilderTokenTemplateInputProps): 
 }
 
 function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactElement {
-  const inputRef = useRef<TextAreaRef | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const selectionRef = useRef({ start: props.value.length, end: props.value.length });
   const [focused, setFocused] = useState(false);
   const [conditionDraft, setConditionDraft] = useState<TemplateConditionDraft | undefined>();
@@ -168,7 +167,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
 
   useOperatorDraftActivity({ focused });
 
-  const textArea = () => inputRef.current?.resizableTextArea?.textArea;
+  const textArea = () => inputRef.current;
   const rememberSelection = (target = textArea()) => {
     if (!target) {
       return;
@@ -400,17 +399,17 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
         <div className="template-preview-output" aria-live="polite">{samplePreview}</div>
         <TextSurfaceCounter surface={props.surface} text={samplePreview} />
       </div> : props.surface && !conditionDraft && !guidedPreview ? <TextSurfaceCounter surface={props.surface} text={props.value} /> : null}
-      {validationIssue ? <Alert type="error" showIcon message="Template needs attention" description={validationIssue} /> : null}
+      {validationIssue ? <Alert tone="error" withIcon title="Template needs attention" detail={validationIssue} /> : null}
       {conditionDraft ? (
         <BuilderItemCard>
           <Space direction="vertical" size="small" className="full-width">
             <BodyText strong>{conditionDraft.mode === 'add' ? 'Add conditional text' : 'Edit conditional text'}</BodyText>
             <label className="guided-field">
               <span>When this value is available</span>
-              <Select
+              <ComboBox
                 autoFocus
-                showSearch={conditionVariables.length > 8}
-                optionFilterProp="searchText"
+                searchable={conditionVariables.length > 8}
+                searchField="searchText"
                 value={conditionDraft.token || null}
                 options={conditionVariables.map((variable) => ({
                   value: variable.token,
@@ -453,7 +452,7 @@ function LegacyTokenTemplateInput(props: BuilderTokenTemplateInputProps): ReactE
                 </Button>
               ))}
             </div>
-            {conditionDraftIssue ? <Alert type="error" showIcon message={conditionDraftIssue} /> : null}
+            {conditionDraftIssue ? <Alert tone="error" withIcon title={conditionDraftIssue} /> : null}
             <Space wrap>
               <Button variant="primary" disabled={Boolean(conditionDraftIssue)} onClick={applyConditionDraft}>Apply condition</Button>
               <Button onClick={() => setConditionDraft(undefined)}>Cancel</Button>

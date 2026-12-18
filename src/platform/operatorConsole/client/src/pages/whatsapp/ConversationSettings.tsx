@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Select, Space, BodyText } from "#ui";
+import { useFeedback, Alert, Button, ComboBox, Space, BodyText } from "#ui";
 import { useEffect, useState } from 'react';
 
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -33,7 +33,7 @@ export function ConversationSettings(props: {
   chatId: string;
   isDirect: boolean;
 }) {
-  const { message, modal } = useFeedback();
+  const { toast, dialogs } = useFeedback();
   const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
   const [detail, setDetail] = useState<ConversationDetails>();
   const [revision, setRevision] = useState(0);
@@ -72,7 +72,7 @@ export function ConversationSettings(props: {
       if (result.completed === false) throw new Error('WhatsApp declined the change.');
       after?.();
       setRevision(value => value + 1);
-      void message.success(result.status === 'requested' ? 'Change requested. Refresh to check the native value.' : 'WhatsApp accepted the change.');
+      void toast.success(result.status === 'requested' ? 'Change requested. Refresh to check the native value.' : 'WhatsApp accepted the change.');
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -93,10 +93,10 @@ export function ConversationSettings(props: {
 
   return <Section title="Notifications and chat settings">
     <Space wrap>{panels.map(([panel, label]) => <Button key={panel} href={nativeLink(panel!)}>{label}</Button>)}</Space>
-    {error ? <Alert type="error" showIcon message={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
+    {error ? <Alert tone="error" withIcon title={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
     <div className="m-setting-rows">
       <SettingRow label="Mute notifications" help={muteLabel}>
-        <Select aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
+        <ComboBox aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
           options={MUTE_OPTIONS} onChange={(choice: string) => {
             const hours = choice === 'eight-hours' ? 8 : choice === 'one-week' ? 168 : 0;
             void apply({ kind: 'mute', ...(hours ? { until: Date.now() + hours * 3600000 } : {}) });
@@ -105,7 +105,7 @@ export function ConversationSettings(props: {
       </SettingRow>
       {props.isDirect ? <SettingRow label="Disappearing messages"
         help={detail?.disappearingSeconds !== undefined ? 'Read from WhatsApp' : duration === undefined ? 'Current timer unknown' : 'Last change requested from WAAP'}>
-        <Select aria-label="Disappearing messages" placeholder="Choose a timer" value={detail?.disappearingSeconds ?? duration ?? null} options={TIMER_OPTIONS}
+        <ComboBox aria-label="Disappearing messages" placeholder="Choose a timer" value={detail?.disappearingSeconds ?? duration ?? null} options={TIMER_OPTIONS}
           disabled={busy} onChange={(value: number) => void apply({ kind: 'disappearing', durationSeconds: value }, () => setDuration(value))} />
       </SettingRow> : null}
       {props.isDirect ? <SettingRow label="Advanced Chat Privacy"
@@ -144,15 +144,14 @@ export function ConversationSettings(props: {
     <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} />
     {canLabel ? <Button disabled={busy} onClick={() => {
       let labelIds: string[] = [];
-      modal.confirm({ title: 'WhatsApp Business labels', content: <StringListInput placeholder="Label IDs" onChange={values => { labelIds = values; }} />,
-        okText: 'Save labels', onOk: () => apply({ kind: 'labels', labelIds }) });
+      dialogs.confirm({ title: 'WhatsApp Business labels', content: <StringListInput placeholder="Label IDs" onChange={values => { labelIds = values; }} />,
+        confirm: { label: 'Save labels', onPress: () => apply({ kind: 'labels', labelIds }) },});
     }}>Business labels</Button> : null}
     <Space wrap>
-      {(['clear', 'delete'] as const).map(kind => <Button destructive key={kind} disabled={busy} onClick={() => modal.confirm({
+      {(['clear', 'delete'] as const).map(kind => <Button destructive key={kind} disabled={busy} onClick={() => dialogs.confirm({
         title: kind === 'clear' ? 'Clear WhatsApp messages?' : 'Delete WhatsApp chat?',
         content: 'This changes the chat on this WhatsApp account. WAAP keeps its saved history.',
-        okButtonProps: { destructive: true },
-        onOk: () => apply({ kind }, undefined, true)
+        confirm: { destructive: true, onPress: () => apply({ kind }, undefined, true) },
       })}>{kind === 'clear' ? 'Clear chat' : 'Delete chat'}</Button>)}
     </Space>
   </Section>;

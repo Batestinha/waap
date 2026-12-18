@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
 import { StandInText } from './StandInText';
 import { markStandIn, standsIn, withoutStandInMarks } from './standIn';
-import { Alert, Button, Checkbox, Drawer, Input, Space, BodyText, useBreakpoint } from '#ui';
+import { Alert, Button, Checkbox, DrawerPanel, Input, Space, BodyText, useBreakpoint } from '#ui';
 import { Braces } from "lucide-react";
 import { Plus } from "#ui/icons";
 import { useOperatorDraftActivity } from '../app/editActivity';
@@ -202,12 +202,12 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       <ValueTemplateBuilder {...props} fragment={false} hidePreview surface={undefined} label="Then show" value={draft.truthySource} multiline onChange={truthySource => setDraft({ ...draft, truthySource })} onCommit={undefined} />
       <Checkbox checked={draft.hasElse} onChange={event => setDraft({ ...draft, hasElse: event.target.checked })}>Add otherwise text</Checkbox>
       {draft.hasElse ? <ValueTemplateBuilder {...props} fragment={false} hidePreview surface={undefined} label="Otherwise show" value={draft.falsySource} multiline onChange={falsySource => setDraft({ ...draft, falsySource })} onCommit={undefined} /> : null}
-      {draftIssue ? <Alert type="error" message={draftIssue} /> : <div className="guided-template-preview" aria-live="polite">
+      {draftIssue ? <Alert tone="error" title={draftIssue} /> : <div className="guided-template-preview" aria-live="polite">
         <BodyText strong>Condition preview</BodyText>
         <BodyText type="secondary">{draftMatches ? 'Sample follows Then' : draft.hasElse ? 'Sample follows Otherwise' : 'Sample skips this condition'}</BodyText>
         <div className="template-preview-output">{rulePreview ? <StandInText text={rulePreview} /> : 'No text from this condition'}</div>
       </div>}
-      {draft.original !== props.value ? <Alert type="warning" message="The text changed. Reopen this rule." /> : null}
+      {draft.original !== props.value ? <Alert tone="warning" title="The text changed. Reopen this rule." /> : null}
       <Space wrap className="template-rule-buttons"><Button variant="primary" disabled={Boolean(draftIssue) || draft.original !== props.value} onClick={() => {
         if (draft.range) {
           const value = props.value.slice(0, draft.range.start) + block + props.value.slice(draft.range.end);
@@ -270,8 +270,8 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       <Input size="small" allowClear placeholder="Find a field" aria-label="Find a field" value={paletteFilter} onChange={event => setPaletteFilter(event.target.value)} />
       <div className="guided-token-palette">{fieldButtons}</div>
     </div> : null}
-    {issues[0] ? <Alert type="error" showIcon message="Template needs attention" description={issues[0].message} /> : null}
-    {draft && phone ? <Drawer open placement="bottom" height="85dvh" onClose={() => setDraft(undefined)}>{conditionForm}</Drawer> : conditionForm}
+    {issues[0] ? <Alert tone="error" withIcon title="Template needs attention" detail={issues[0].message} /> : null}
+    {draft && phone ? <DrawerPanel open side="bottom" height="85dvh" onDismiss={() => setDraft(undefined)}>{conditionForm}</DrawerPanel> : conditionForm}
     {!props.fragment && !props.hidePreview && <div className="guided-template-preview"><BodyText strong>Preview</BodyText>
       {fields.filter(field => used.has(field.token)).map(field => <div key={field.token} className="template-preview-field">
         <BodyText>{field.label}</BodyText>
@@ -282,8 +282,8 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       <div className="template-preview-output" aria-live="polite">{preview ? <StandInText text={preview} /> : props.emptyResult === 'reject' ? 'No output — this message cannot be sent' : 'No output — message is suppressed'}</div>
       {surface ? <BodyText type={previewLength > surface.maxCodepoints ? 'danger' : 'secondary'} className="template-length" data-text-surface={props.surface}>
         {previewLength} / {surface.maxCodepoints} characters · {surface.label}</BodyText> : null}
-      {surface && !ownWordsIssue && previewLength > surface.maxCodepoints ? <Alert type="warning" showIcon message={`Longer than a ${surface.label} allows with these sample values`}
-        description={`WhatsApp keeps ${surface.maxCodepoints} characters; the bot shortens longer text to fit and ends it with “…”.`} /> : null}
+      {surface && !ownWordsIssue && previewLength > surface.maxCodepoints ? <Alert tone="warning" withIcon title={`Longer than a ${surface.label} allows with these sample values`}
+        detail={`WhatsApp keeps ${surface.maxCodepoints} characters; the bot shortens longer text to fit and ends it with “…”.`} /> : null}
     </div>}
   </div>;
 }

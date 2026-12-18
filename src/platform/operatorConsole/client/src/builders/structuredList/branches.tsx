@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Button, Popconfirm, Select, Space, Switch, BodyText, Heading, BodyParagraph } from '#ui';
+import { Button, ConfirmAction, ComboBox, Space, Switch, BodyText, Heading, BodyParagraph } from '#ui';
 import { ArrowDown, ArrowUp, GitBranch } from "lucide-react";
 import { Plus, Trash2 } from "#ui/icons";
 import {
@@ -53,10 +53,9 @@ export function BranchInspector(props: {
         <div className="structured-question-kicker"><BodyText type="secondary"><GitBranch size={14} aria-hidden /> Branch{depth ? ` (inside another, level ${depth + 1})` : ''}</BodyText></div>
         <Heading level={5}>If / Else If / Else</Heading>
       </div>
-      <Popconfirm title="Remove this branch?" description={`Its ${noun}s stay where they are and are asked whatever the answer.`}
-        okText="Remove branch" okButtonProps={{ destructive: true }} onConfirm={props.onRemove}>
+      <ConfirmAction confirm={{ label: "Remove branch", onPress: props.onRemove, destructive: true }} title="Remove this branch?" detail={`Its ${noun}s stay where they are and are asked whatever the answer.`}>
         <Button size="small" destructive icon={<Trash2 size={14} />}>Remove branch</Button>
-      </Popconfirm>
+      </ConfirmAction>
     </header>
     <Space wrap className="branch-local-actions">
       {props.onInline && <Button onClick={props.onInline}>Convert to inline condition</Button>}
@@ -76,7 +75,7 @@ export function BranchInspector(props: {
     </BodyParagraph>
     <label className="structured-branch-field">
       <BodyText strong>Answer used by simple comparisons</BodyText>
-      <Select showSearch value={branch.on || null} placeholder="Choose an earlier answer" aria-label="Depends on the answer to" optionFilterProp="search"
+      <ComboBox searchable value={branch.on || null} placeholder="Choose an earlier answer" aria-label="Depends on the answer to" searchField="search"
         options={props.variables.map((variable) => ({ value: variable.token, search: `${variable.label} ${variable.token}`,
           label: <span className="structured-branch-option">{variable.label} <BodyText type="secondary">{`{${variable.token}}`}</BodyText></span> }))}
         onChange={(on: string) => props.onChange({ ...branch, on, arms: branch.arms.map((arm) => ({ ...arm, values: [] })) })} />
@@ -133,6 +132,6 @@ export function RowPathSelect(props: {
   })];
   return <label className="structured-row-path">
     <BodyText strong>Branch path</BodyText>
-    <Select value={props.arm ?? ''} aria-label="Branch path" options={options} onChange={(value: string) => props.onChange(value || undefined)} />
+    <ComboBox value={props.arm ?? ''} aria-label="Branch path" options={options} onChange={(value: string) => props.onChange(value || undefined)} />
   </label>;
 }

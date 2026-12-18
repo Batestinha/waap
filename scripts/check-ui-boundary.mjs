@@ -12,11 +12,14 @@ const isConsole = manifest.name === "waap";
 const kit = isConsole ? "vendor/topomare-ui" : "packages/ui";
 const retired = /@(?:m3(?:-ui)?|ant-design|ant-design-vue)\/|\b(?:antd|m3-ui|materialcn|material[- ](?:design|3)|material-symbols|breeze)\b|(?:^|[\s"'\x60.])ant-[a-z]|--(?:m3|ant)-|data-skin\b|dataset\.skin\b/i;
 const retiredComponent = /\b(?:Form\.Item|Typography\.(?:Text|Title|Paragraph|Link)|List\.Item|Descriptions\.Item|Empty\.PRESENTED_IMAGE_SIMPLE|Input\.(?:TextArea|Password|Search)|App\.useApp|ConfigProvider)\b/;
+const retiredApi = /\b(?:confirmLoading|okButtonProps|cancelButtonProps|destroyOnHidden|destroyOnClose|optionLabelProp|labelInValue|dropdownRender|valuePropName|validateFields|showUploadList|showSizeChanger|resizableTextArea)\b|\bmode\s*=\s*["'](?:tags|multiple)["']/;
+const retiredToken = /--ui-(?:on-surface|surface-container|primary-container)|\btext-headline-(?:sm|md|lg)\b/;
 const source = /\.(?:[cm]?[jt]sx?|css|scss|less|html?|json|md|ftl|ya?ml|sh|sql)$|(?:^|\/)Dockerfile(?:\.|$)/;
 let count = 0;
 function check(name, content) {
   count++;
-  const match = retired.exec(name) ?? retired.exec(content) ?? retiredComponent.exec(content);
+  const match = retired.exec(name) ?? retired.exec(content) ?? retiredComponent.exec(content) ??
+    (/\.(?:tsx?|jsx?|m?js|css)$/.test(name) ? retiredApi.exec(content) ?? retiredToken.exec(content) : null);
   if (match) {
     console.error(name + " contains retired UI syntax " + JSON.stringify(match[0]));
     process.exitCode = 1;
@@ -54,7 +57,7 @@ if (isConsole) {
   const digest = createHash("sha256").update(readFileSync(file)).digest("hex");
   if (manifest.dependencies["@topomare/archive-ui"] !== "file:" + file || digest !== pin.sha256 ||
       !pin.tarball.endsWith("." + digest.slice(0, 12) + ".tgz")) throw new Error("Archive pin differs from dependency");
-  check(file, execFileSync("tar", ["-xOzf", file], { encoding: "utf8", maxBuffer: 32 << 20 }));
+  check(file + ".js", execFileSync("tar", ["-xOzf", file], { encoding: "utf8", maxBuffer: 32 << 20 }));
 } else {
   execFileSync(process.execPath, ["scripts/sync-identity-theme.mjs", "--check"]);
 }

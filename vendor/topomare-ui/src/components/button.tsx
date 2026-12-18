@@ -11,23 +11,24 @@ export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonE
   busy?: boolean | undefined;
   destructive?: boolean | undefined;
   fullWidth?: boolean | undefined;
-  ghost?: boolean | undefined;
+  flat?: boolean | undefined;
 
   type?: "button" | "submit" | "reset" | undefined;
   href?: string | undefined;
   target?: string | undefined;
   rel?: string | undefined;
-  shape?: "default" | "circle" | "round" | undefined;
+  circular?: boolean | undefined;
+  pill?: boolean | undefined;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement | HTMLAnchorElement, ButtonProps>(function Button(
-  { variant = "default", size = "middle", icon, busy, destructive = false, fullWidth, ghost = false, type = "button", href, target, rel,
-    shape, className, children, disabled, onClick, ...rest },
+  { variant = "default", size = "middle", icon, busy, destructive = false, fullWidth, flat = false, type = "button", href, target, rel,
+    circular, pill, className, children, disabled, onClick, ...rest },
   ref,
 ) {
   const onlyIcon = !!icon && (children === undefined || children === null || children === false || children === "");
-  const classes = cn("adw-button", fullWidth && "w-full", ghost && "adw-flat",
-    shape === "circle" && "adw-circular", shape === "round" && "adw-pill", className);
+  const classes = cn("adw-button", fullWidth && "w-full", flat && "adw-flat",
+    circular && "adw-circular", pill && "adw-pill", className);
   const content = (
     <>
       {busy ? <Loader2 aria-hidden className="shrink-0" /> : icon}

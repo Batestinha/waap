@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Collapse, Space, BodyText, BodyParagraph, SearchField } from "#ui";
+import { useFeedback, Alert, Button, Accordion, Space, BodyText, BodyParagraph, SearchField } from "#ui";
 import { useLinkedPanel } from '../whatsapp/useLinkedPanel';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { CollectionPreview } from '../../components/CollectionPreview';
@@ -18,7 +18,7 @@ export function GroupMembershipActivity(props: {
   requestsLinked: boolean;
   contacts: { wid: string; displayName?: string }[];
 }) {
-  const { modal } = useFeedback();
+  const { dialogs } = useFeedback();
   const [past, setPast] = useState<PastMember[]>();
   const [requests, setRequests] = useState<JoinRequest[]>();
   const [error, setError] = useState('');
@@ -71,20 +71,19 @@ export function GroupMembershipActivity(props: {
   const name = (wid: string) => props.contacts.find(contact => contact.wid === wid)?.displayName ?? wid;
   const rows = joinRequestRows(requests ?? [], policies);
   const visible = rows.filter(row => [name(row.wid), row.wid, ...row.labels].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-  const decide = (wid: string, approve: boolean) => modal.confirm({
+  const decide = (wid: string, approve: boolean) => dialogs.confirm({
     title: approve ? 'Approve join request?' : 'Reject join request?',
     content: name(wid),
-    okButtonProps: { destructive: !approve },
-    onOk: async () => {
+    confirm: { destructive: !approve, onPress: async () => {
       await call({ kind: approve ? 'approve-request' : 'reject-request', participantWid: wid }, true);
       await load('group-requests');
-    }
+    } },
   });
 
   return <Space direction="vertical" className="full-width">
-    {error ? <Alert type="error" showIcon message={error} /> : null}
-    {props.requestsLinked && !available && <Alert type="info" message="Join requests are unavailable for this group and account." />}
-    <div ref={target}><Collapse key={linked ? 'requests' : 'local'} defaultActiveKey={linked ? ['requests'] : []} items={[
+    {error ? <Alert tone="error" withIcon title={error} /> : null}
+    {props.requestsLinked && !available && <Alert tone="info" title="Join requests are unavailable for this group and account." />}
+    <div ref={target}><Accordion key={linked ? 'requests' : 'local'} defaultValue={linked ? ['requests'] : []} sections={[
       { key: 'past', label: 'Past members', children: <>
         <BodyParagraph type="secondary">Departures and removals observed in the last 60 days</BodyParagraph>
         <Button busy={busy} onClick={() => void load('past-members')}>{past ? 'Refresh' : 'Load past members'}</Button>

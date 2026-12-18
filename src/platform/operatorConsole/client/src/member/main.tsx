@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useMemo, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Alert, Button, Application, AppearanceProvider, Result, Select, Spin } from '#ui';
+import { Alert, Button, Application, AppearanceProvider, Result, ComboBox, LoadingIndicator } from '#ui';
 import { LogIn, LogOut, Link2 } from 'lucide-react';
 import { ArchiveBrowser, type ArchiveAdapter } from '@topomare/archive-ui';
 import './ui.css';
@@ -119,16 +119,16 @@ function App(): ReactElement {
     window.location.replace('/');
   };
 
-  const languagePicker = <Select aria-label="Language / Idioma" size="small" value={language} onChange={setLanguage} style={{ minWidth: 110 }}
+  const languagePicker = <ComboBox aria-label="Language / Idioma" size="small" value={language} onChange={setLanguage} style={{ minWidth: 110 }}
     options={[{ value: 'pt', label: 'Português' }, { value: 'en', label: 'English' }]} />;
 
   if (error) return <Result status="error" title={error} />;
-  if (!session) return <div className="member-splash"><Spin size="large" tip={text.loading} /></div>;
+  if (!session) return <div className="member-splash"><LoadingIndicator size="large" label={text.loading} /></div>;
   if (!session.signedIn) {
     return <main className="member-signin">
       <section className="member-signin-panel">
         <h1>{text.signInTitle}</h1>
-        {reason && text.reasons[reason] ? <Alert type={reason === 'required' ? 'info' : 'warning'} showIcon message={text.reasons[reason]} /> : null}
+        {reason && text.reasons[reason] ? <Alert tone={reason === 'required' ? 'info' : 'warning'} withIcon title={text.reasons[reason]} /> : null}
         <p>{text.signInHelp}</p>
         {session.oidc ? <Button variant="primary" size="large" fullWidth icon={<LogIn size={17} />} href="/auth/oidc/start?mode=signin">
           {text.signInWith(session.oidc.label)}</Button> : null}
@@ -146,7 +146,7 @@ function App(): ReactElement {
         <Button icon={<LogOut size={16} />} onClick={() => void signOut()}>{text.signOut}</Button>
       </div>
     </header>
-    {params.get('connected') === '1' ? <Alert type="success" showIcon closable message={text.connected} className="member-notice" /> : null}
+    {params.get('connected') === '1' ? <Alert tone="success" withIcon dismissible title={text.connected} className="member-notice" /> : null}
     <ArchiveBrowser adapter={adapter} language={language} colorMode="dark" locationSearch={search} onNavigate={onNavigate} />
   </div>;
 }

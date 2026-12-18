@@ -6,7 +6,7 @@ export * from "./components/form-context.js";
 export * from "./components/inputs.js";
 export * from "./components/form.js";
 export * from "./components/overlays.js";
-export * from "./components/select.js";
+export * from "./components/combo-box.js";
 export * from "./components/data.js";
 export * from "./components/app.js";
 export { cn } from "./lib/cn.js";

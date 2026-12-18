@@ -1,7 +1,7 @@
 import { StringListInput } from '../../components/SchemaForm';
 import { useState } from 'react';
 import { Trash2 } from "#ui/icons";
-import { Button, Checkbox, Input, Select, Space, TextArea, ButtonGroup, RadioGroup, CheckboxGroup } from '#ui';
+import { Button, Checkbox, Input, ComboBox, Space, TextArea, ButtonGroup, RadioGroup, CheckboxGroup } from '#ui';
 import type { InlineForm } from '../../../../../whatsappControls/nativeContent';
 
 export const formLabel = (en: string, pt: string) =>
@@ -196,9 +196,9 @@ export function FormAnswerFields({
                 onChange={event => change(f.id, event.target.value)} />
               {current && <Button variant="link" size="small" onClick={() => change(f.id, undefined)}>{t('Clear answer', 'Limpar resposta')}</Button>}</>
           : f.customAnswer || f.multiple
-            ? <StringListInput ariaLabel={f.label} mode={f.customAnswer ? 'tags' : 'multiple'} value={values} allowClear
+            ? <StringListInput ariaLabel={f.label} optionsOnly={!f.customAnswer} value={values} allowClear
                 maxCount={f.multiple ? 10 : 1} options={options} onChange={v => change(f.id, f.multiple ? v : v[0])} />
-            : <Select<string> aria-label={f.label} className="full-width" allowClear showSearch optionFilterProp="label"
+            : <ComboBox<string> aria-label={f.label} className="full-width" clearable searchable searchField="label"
                 value={values[0] ?? null} options={options} onChange={v => change(f.id, v)} />}
         </fieldset>;
       })}

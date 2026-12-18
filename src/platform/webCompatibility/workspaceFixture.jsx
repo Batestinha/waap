@@ -1,7 +1,7 @@
 // The console overlay updates this browser entry point together with workspaceBrowser.cjs.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Application, ControlScope, AppearanceProvider, Tabs } from '@topomare/ui';
+import { Application, ControlScope, AppearanceProvider, ViewTabs } from '@topomare/ui';
 import { BrowserRouter, Routes, Route, Link, useNavigate } from 'react-router-dom';
 import { AccountContextProvider } from '../operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../operatorConsole/client/src/layout/OperatorLayout';
@@ -28,8 +28,8 @@ function MessagesFixture() {
     control, controls: [control], context: {}, communityLocale: 'en',
     config: { messages: { defaultLocale: 'en', catalogs: { en: { 'example.0': 'Sample message' } } } },
   }} />;
-  return <div className="m-page"><Tabs className="plugin-config-tabs" tabPosition={window.innerWidth < 761 ? 'top' : 'left'}
-    items={[{ key: 'messages', label: 'Messages', children: editor }, { key: 'settings', label: 'Settings', children: 'Settings' }]} /></div>;
+  return <div className="m-page"><Tabs className="plugin-config-tabs" orientation={window.innerWidth < 761 ? "horizontal" : "vertical"}
+    views={[{ key: 'messages', label: 'Messages', children: editor }, { key: 'settings', label: 'Settings', children: 'Settings' }]} /></div>;
 }
 
 function NavigationProbe() { window.fixtureNavigate = useNavigate(); return null; }

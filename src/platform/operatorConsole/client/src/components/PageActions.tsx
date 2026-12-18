@@ -1,5 +1,5 @@
 import { ActionIcon } from './ActionIcon';
-import { Button, Dropdown, PageActionToolbar, type MenuItem, type PageActionSpec } from '#ui';
+import { Button, ActionMenu, PageActionToolbar, type ActionMenuItem, type PageActionSpec } from '#ui';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '#ui';
 import { useContext } from 'react';
 import type { ReactNode } from 'react';
@@ -9,7 +9,7 @@ import { HeaderSlotContext, useDismissHeaderMenu, useHeaderSlot } from '../layou
 export function PageActions({ primary, secondary, menu, extra }: {
   primary?: PageActionSpec | undefined;
   secondary?: readonly PageActionSpec[] | undefined;
-  menu?: readonly MenuItem[] | undefined;
+  menu?: readonly ActionMenuItem[] | undefined;
   extra?: ReactNode;
 }) {
   const toolbar = useHeaderSlot('actions');
@@ -36,9 +36,9 @@ export function PageActions({ primary, secondary, menu, extra }: {
       </DropdownMenu>}
     </>, toolbar)}
     {createPortal(<>
-      {menu?.length ? <Dropdown trigger={['click']} menu={{ items: [...menu], onClick: dismissMenu }}>
+      {menu?.length ? <ActionMenu actions={[...menu]} onAction={dismissMenu}>
         <Button variant="text" icon={<ActionIcon name="overflow" />}>More page actions</Button>
-      </Dropdown> : null}
+      </ActionMenu> : null}
       {extra}
     </>, menuSlot)}
   </>;

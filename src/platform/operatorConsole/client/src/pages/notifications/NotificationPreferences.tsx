@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, List, Space, Spin, Switch, BodyParagraph, ListRowContent, ListRow } from '#ui';
+import { Alert, RecordList, Space, LoadingIndicator, Switch, BodyParagraph, ListRowContent, ListRow } from '#ui';
 import { api, errorMessage } from '../../api/client';
 import { notificationsChanged } from '../../api/notificationEvents';
 import type { NotificationPreferencesResponse } from '../../types';
@@ -25,10 +25,10 @@ export function NotificationPreferences(props: { apiPath: string }): ReactElemen
   };
   return <Space direction="vertical" size="middle" className="full-width">
     <BodyParagraph type="secondary">Choose which activity needs your attention. Changes apply across this console. Enabling a category does not replay old activity.</BodyParagraph>
-    {error ? <Alert type="error" showIcon message={error} /> : null}
-    {!data && !error ? <Spin /> : null}
-    {data ? <List dataSource={data.categories} renderItem={(category) => <ListRow extra={
-      <Switch aria-label={category.label} checked={category.enabled} disabled={Boolean(saving)} loading={saving === category.id} onChange={(checked) => void save(category.id, checked)} />
+    {error ? <Alert tone="error" withIcon title={error} /> : null}
+    {!data && !error ? <LoadingIndicator /> : null}
+    {data ? <RecordList records={data.categories} renderRow={(category) => <ListRow extra={
+      <Switch aria-label={category.label} checked={category.enabled} disabled={Boolean(saving)} busy={saving === category.id} onChange={(checked) => void save(category.id, checked)} />
     }><ListRowContent title={category.label} description={category.description} /></ListRow>} /> : null}
   </Space>;
 }

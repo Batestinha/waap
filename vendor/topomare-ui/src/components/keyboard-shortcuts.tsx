@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from './button.js';
-import { Modal } from './overlays.js';
+import { DialogPanel } from './overlays.js';
 import { isVisibleControl } from './roving-focus.js';
 
 export function showKeyboardShortcuts() {
@@ -62,9 +62,9 @@ export function KeyboardShortcuts({ language = 'en', canSend = false, onDismiss 
     };
   }, [onDismiss, open]);
   const text = copy[language];
-  return open && <Modal open title={text.title} onCancel={() => setOpen(false)}
-    footer={<Button variant="primary" onClick={() => setOpen(false)}>{text.done}</Button>}>
+  return open && <DialogPanel open title={text.title} onDismiss={() => setOpen(false)}
+    actions={<Button variant="primary" onClick={() => setOpen(false)}>{text.done}</Button>}>
     <dl data-ui="keyboard-shortcuts">{text.rows.filter(([keys]) => canSend || keys !== 'Ctrl+Enter').map(([keys, action]) =>
       <div key={keys}><dt><kbd>{keys}</kbd></dt><dd>{action}</dd></div>)}</dl>
-  </Modal>;
+  </DialogPanel>;
 }

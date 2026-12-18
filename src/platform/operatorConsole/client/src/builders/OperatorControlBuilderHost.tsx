@@ -4,7 +4,7 @@ import { MessageCatalogBuilder } from './MessageCatalogBuilder';
 import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Collapse, Empty, Input, Radio, Space, Tooltip } from '#ui';
+import { Alert, Button, Checkbox, Accordion, Empty, Input, Radio, Space, Tooltip } from '#ui';
 import { ShieldAlert, Upload } from "lucide-react";
 import { Search } from "#ui/icons";
 import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
@@ -56,7 +56,7 @@ export function OperatorControlBuilderHost(props: {
       const builderId = control.descriptor.ui.builderId;
       const Builder = builderId ? operatorControlBuilder(builderId) : undefined;
       if (!builderId) return null;
-      if (!Builder) return <Alert key={control.descriptor.id} type="error" message={"This editor requires a compatible platform version."} description={control.descriptor.label} />;
+      if (!Builder) return <Alert key={control.descriptor.id} tone="error" title={"This editor requires a compatible platform version."} detail={control.descriptor.label} />;
       return (
         <TemplateBuilderCapabilitiesContext.Provider key={operatorControlBuilderKey(builderId, props.context)} value={{
           dialect: control.descriptor.ui.builderTemplateDialect, mentions: control.descriptor.ui.builderTemplateMentions

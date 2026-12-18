@@ -3,7 +3,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { UnitWorkspace } from '../groups/UnitWorkspace';
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Alert, Empty, Select, Button, Space, Spin, Tag, Tooltip, BodyText, BodyParagraph } from '#ui';
+import { Alert, Empty, ComboBox, Button, Space, LoadingIndicator, Tag, Tooltip, BodyText, BodyParagraph } from '#ui';
 import { Bot, KeyRound, Languages, Puzzle } from 'lucide-react';
 import { withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
@@ -123,11 +123,11 @@ function PluginSettingsContent({ section, context }: { section: ChatSurfaceSetti
   const links = selected?.links ?? section.links ?? [];
   const rows = state.data?.rows ?? section.rows;
   return <div className="plugin-settings-section">
-      {choices.length > 1 ? <Select aria-label="Community or Bot Profile" placeholder="Choose a community or Bot Profile"
-        className="full-width" optionFilterProp="label" showSearch value={selected?.key ?? null}
+      {choices.length > 1 ? <ComboBox aria-label="Community or Bot Profile" placeholder="Choose a community or Bot Profile"
+        className="full-width" searchField="label" searchable value={selected?.key ?? null}
         options={choices.map(choice => ({ value: choice.key, label: choice.label }))} onChange={setPicked} /> : null}
-      {state.loading ? <Spin /> : null}
-      {state.error ? <Alert showIcon type="error" message="Plugin details are unavailable" description={state.error}
+      {state.loading ? <LoadingIndicator /> : null}
+      {state.error ? <Alert withIcon tone="error" title="Plugin details are unavailable" detail={state.error}
         action={<Button onClick={state.reload}>Retry</Button>} /> : null}
       {state.data?.summary ? <BodyParagraph>{state.data.summary}</BodyParagraph> : null}
       {section.description ? <BodyParagraph type="secondary">{section.description}</BodyParagraph> : null}

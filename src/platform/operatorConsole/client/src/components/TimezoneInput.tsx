@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Select } from '#ui';
+import { ComboBox } from '#ui';
 
 export function TimezoneInput(props: {
   value: string | null;
@@ -9,11 +9,11 @@ export function TimezoneInput(props: {
 }) {
   const options = useMemo(() => [...new Set(['UTC', ...Intl.supportedValuesOf('timeZone'), ...(props.value ? [props.value] : [])])]
     .sort().map((timezone) => ({ value: timezone, label: timezone.replaceAll('_', ' ') })), [props.value]);
-  return <Select
+  return <ComboBox
     aria-label="Bot Profile time zone"
-    showSearch
-    allowClear
-    optionFilterProp="label"
+    searchable
+    clearable
+    searchField="label"
     placeholder="Inherit timezone"
     style={{ minWidth: 280 }}
     value={props.value ?? undefined}

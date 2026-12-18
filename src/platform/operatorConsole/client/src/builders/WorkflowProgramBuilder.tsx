@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Input, Select, Space, BodyText } from '#ui';
+import { Alert, Button, Card, Input, ComboBox, Space, BodyText } from '#ui';
 import { Plus, Trash2 } from "#ui/icons";
 import { SchemaValueInput, StringListInput } from '../components/SchemaForm';
 import { asRecord, type JsonRecord } from '../components/value';
@@ -37,13 +37,13 @@ export function WorkflowProgramBuilder(props: {
   return <Card size="small" title="Actions after the result">
     <Space direction="vertical" className="full-width">
       <BodyText type="secondary">Actions are validated for the requester when the poll is created. The requester chooses automatic application or confirmation in chat. Option references use option:1, option:2, etc., or an exact option label.</BodyText>
-      {!props.actions.length ? <Alert type="info" message="No plugins enabled in this Bot Profile provide poll outcome actions." /> : null}
+      {!props.actions.length ? <Alert tone="info" title="No plugins enabled in this Bot Profile provide poll outcome actions." /> : null}
       {nodes.map((node) => {
         const action = props.actions.find((action) => action.actionId === node.actionId && action.version === node.version);
         return <Card size="small" key={node.id} title={`${node.id} · ${action?.label ?? node.actionId}`} extra={<Button variant="text" destructive
           aria-label={`Delete ${node.id}`} icon={<Trash2 size={14} />} onClick={() => remove(node.id)} />}>
           <Space direction="vertical" className="full-width">
-            {!action ? <Alert type="warning" message="This action provider is unavailable. Its saved configuration is retained." /> : <>
+            {!action ? <Alert tone="warning" title="This action provider is unavailable. Its saved configuration is retained." /> : <>
               <BodyText type="secondary">{action.description}</BodyText>
               <ActionInputFields schema={action.inputSchema} input={node.input} onChange={(input, commit) => update(node.id, (current) => ({ ...current, input }), commit)} />
             </>}
@@ -53,10 +53,10 @@ export function WorkflowProgramBuilder(props: {
               const change = (patch: Partial<typeof condition>, commit = true) => update(node.id, (current) => ({ ...current,
                 conditions: current.conditions.map((entry, i) => i === index ? { ...entry, ...patch } : entry) }), commit);
               return <Space key={index} wrap align="start">
-                <Select aria-label="Result field" value={condition.path.join('.')} style={{ minWidth: 190 }} options={resultFields.map((field) => ({ value: field.path.join('.'), label: field.label }))}
+                <ComboBox aria-label="Result field" value={condition.path.join('.')} style={{ minWidth: 190 }} options={resultFields.map((field) => ({ value: field.path.join('.'), label: field.label }))}
                   onChange={(value) => { const next = resultFields.find((field) => field.path.join('.') === value)!;
                     change({ path: next.path, operator: value === 'selectedOptionIds' ? 'includes' : 'eq', value: next.values?.[0] ?? (next.type === 'boolean' ? true : next.type === 'number' ? 0 : '') }); }} />
-                <Select aria-label="Condition comparison" value={condition.operator} options={(condition.path[0] === 'selectedOptionIds' ? ['includes'] : field.type === 'number' ? ['eq', 'gt', 'gte', 'lt', 'lte'] : ['eq']).map((value) => ({ value, label: ({ eq: 'equals', includes: 'includes', gt: '>', gte: '≥', lt: '<', lte: '≤' } as Record<string, string>)[value] }))}
+                <ComboBox aria-label="Condition comparison" value={condition.operator} options={(condition.path[0] === 'selectedOptionIds' ? ['includes'] : field.type === 'number' ? ['eq', 'gt', 'gte', 'lt', 'lte'] : ['eq']).map((value) => ({ value, label: ({ eq: 'equals', includes: 'includes', gt: '>', gte: '≥', lt: '<', lte: '≤' } as Record<string, string>)[value] }))}
                   onChange={(operator) => change({ operator })} />
                 <SchemaValueInput schema={schemaFor(field)} value={condition.value} onChange={(value) => change({ value }, false)} onCommit={(value) => change({ value })} />
                 <Button variant="text" destructive aria-label="Delete condition" icon={<Trash2 size={14} />} onClick={() => update(node.id, (current) => ({ ...current, conditions: current.conditions.filter((_entry, i) => i !== index) }))} />
@@ -81,7 +81,7 @@ export function WorkflowProgramBuilder(props: {
           </Space>
         </Card>;
       })}
-      <Space wrap><Select showSearch optionFilterProp="label" placeholder="Choose an action" style={{ minWidth: 240 }} value={actionId}
+      <Space wrap><ComboBox searchable searchField="label" placeholder="Choose an action" style={{ minWidth: 240 }} value={actionId}
         options={props.actions.map((action) => ({ value: action.actionId, label: action.label }))} onChange={setActionId} />
         <Button icon={<Plus size={14} />} disabled={!actionId || nodes.length >= 64} onClick={() => {
           const action = props.actions.find((action) => action.actionId === actionId)!;
@@ -111,9 +111,9 @@ function RoutingRules(props: {
     <Space direction="vertical" className="full-width">
       <BodyText type="secondary">Answers without a matching route continue to the next question or to review at the end.</BodyText>
       {props.nodes.map(node => <Space key={node.id} wrap>
-        <Select aria-label="When the answer is" value={match(node)} options={available(node)} style={{ minWidth: 180 }}
+        <ComboBox aria-label="When the answer is" value={match(node)} options={available(node)} style={{ minWidth: 180 }}
           onChange={value => props.onUpdate(node.id, current => ({ ...current, conditions: condition(value) }))} />
-        <Select aria-label="Continue to" placeholder="Choose a destination" value={node.input.destination as string | undefined || undefined}
+        <ComboBox aria-label="Continue to" placeholder="Choose a destination" value={node.input.destination as string | undefined || undefined}
           options={props.routing.destinations} style={{ minWidth: 200 }}
           onChange={destination => props.onUpdate(node.id, current => ({ ...current, input: { destination } }))} />
         <Button variant="text" destructive aria-label="Remove route" icon={<Trash2 size={14} />} onClick={() => props.onRemove(node.id)} />
@@ -152,7 +152,7 @@ function ActionInputFields(props: { schema: JsonRecord; input: JsonRecord; onCha
     {fields.filter((field) => at(props.input, field.path) !== undefined).map((field) => <label key={field.path.join('.')}>
       <span>{field.label}</span><SchemaValueInput schema={schemaFor(field)} value={at(props.input, field.path)} onChange={(value) => set(field, value, false)} onCommit={(value) => set(field, value, true)} />
     </label>)}
-    <Space wrap><Select aria-label="Field to configure" showSearch optionFilterProp="label" value={fieldPath} onChange={setFieldPath} style={{ minWidth: 230 }}
+    <Space wrap><ComboBox aria-label="Field to configure" searchable searchField="label" value={fieldPath} onChange={setFieldPath} style={{ minWidth: 230 }}
       options={[...fields.map((field) => ({ value: field.path.join('.'), label: field.label })), ...records.map((field) => ({ value: field.path.join('.') + '.*', label: `${field.label}: add a field` }))]} />
       {fieldPath?.endsWith('.*') ? <Input aria-label="Custom field name" placeholder="Field name from the provider" value={recordKey} onChange={(event) => setRecordKey(event.target.value)} /> : null}
       <Button icon={<Plus size={14} />} disabled={!fieldPath || (fieldPath.endsWith('.*') && !recordKey.trim())} onClick={() => {
@@ -173,11 +173,11 @@ function BindingEditor(props: { binding: WorkflowBinding; fields: WorkflowFormFi
   const source = sources.find((entry) => entry.key === sourceKey);
   return <Card size="small" extra={<Button variant="text" destructive aria-label="Delete mapping" icon={<Trash2 size={14} />} onClick={props.onDelete} />}>
     <Space direction="vertical" className="full-width"><Space wrap>
-      <Select showSearch optionFilterProp="label" aria-label="Target field" value={binding.inputPath.join('.')} options={props.fields.map((field) => ({ value: field.path.join('.'), label: field.label }))}
+      <ComboBox searchable searchField="label" aria-label="Target field" value={binding.inputPath.join('.')} options={props.fields.map((field) => ({ value: field.path.join('.'), label: field.label }))}
         onChange={(value) => props.onChange({ ...binding, inputPath: value.split('.') }, true)} />
-      <Select showSearch optionFilterProp="label" aria-label="Source value" value={sourceKey} options={sources.map((entry) => ({ value: entry.key, label: `${entry.source.kind === 'node' ? entry.source.nodeId + ': ' : ''}${entry.field.label}` }))}
+      <ComboBox searchable searchField="label" aria-label="Source value" value={sourceKey} options={sources.map((entry) => ({ value: entry.key, label: `${entry.source.kind === 'node' ? entry.source.nodeId + ': ' : ''}${entry.field.label}` }))}
         onChange={(value) => props.onChange({ ...binding, source: sources.find((entry) => entry.key === value)!.source }, true)} />
-      <Select aria-label="Mapping mode" value={binding.mapping ? 'mapped' : 'direct'} options={[{ value: 'mapped', label: 'Map values' }, { value: 'direct', label: 'Use value directly' }]}
+      <ComboBox aria-label="Mapping mode" value={binding.mapping ? 'mapped' : 'direct'} options={[{ value: 'mapped', label: 'Map values' }, { value: 'direct', label: 'Use value directly' }]}
         onChange={(value) => { const next = { ...binding }; if (value === 'mapped') next.mapping = []; else delete next.mapping; props.onChange(next, true); }} />
     </Space>
     {(binding.mapping ?? []).map((entry, index) => {

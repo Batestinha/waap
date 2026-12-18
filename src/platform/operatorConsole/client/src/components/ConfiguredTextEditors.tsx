@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Collapse, Space, BodyText } from '#ui';
+import { Alert, Button, Accordion, Space, BodyText } from '#ui';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import type { PluginTextDefinition } from '../../../../../../packages/plugin-sdk/src/controls-types';
 import type { ControlValueResponse } from '../types';
@@ -15,7 +15,7 @@ export function ConfiguredTextControl({ control }: { control: ControlValueRespon
   if (!context || storage.kind !== 'plugin-scope-config') return null;
   const path = storage.path.split('.');
   const value = textAt(context.config, path);
-  if (!isLocalizedText(value)) return <Alert type="error" message="This field has no saved source text." />;
+  if (!isLocalizedText(value)) return <Alert tone="error" title="This field has no saved source text." />;
   return <SavedTextEditor id={control.descriptor.id} label={control.descriptor.label} control={control}
     path={[...path, '$text', value.defaultLocale]} values={value.$text} locale={value.defaultLocale}
     variables={control.descriptor.ui.templateVariables ?? []} />;
@@ -42,11 +42,11 @@ export function ConfiguredTextSlot(props: { owners: ControlValueResponse[]; sect
   }, [context?.target, selected?.definition.key]);
   if (!context || !definitions.length) return null;
   const groups = [...new Set(definitions.map(row => row.definition.placement!.groupId))];
-  return <Collapse activeKey={open} onChange={keys => setOpen(Array.isArray(keys) ? keys : [keys])} items={groups.map(groupId => {
+  return <Accordion value={open} onValueChange={keys => setOpen(Array.isArray(keys) ? keys : [keys])} sections={groups.map(groupId => {
     const rows = definitions.filter(row => row.definition.placement!.groupId === groupId);
     return { key: groupId, label: `${rows[0]!.definition.placement!.groupLabel} (${rows.length})`, children: <Space direction="vertical" className="full-width">
       <BodyText type="secondary">Applies to all profiles in this community/group.</BodyText>
-      <Collapse activeKey={entries} onChange={keys => setEntries(Array.isArray(keys) ? keys : [keys])} items={rows.map(({ control, definition }) => ({
+      <Accordion value={entries} onValueChange={keys => setEntries(Array.isArray(keys) ? keys : [keys])} sections={rows.map(({ control, definition }) => ({
         key: definition.key, label: definition.label,
         children: <div id={`text-${definition.key}`}><CatalogTextEditor control={control} definition={definition} /></div>
       }))} />
@@ -115,7 +115,7 @@ function SavedTextEditor(props: { id: string; label: string; control: ControlVal
       templateActivation={ui.templateActivation} mentions={ui.templateMentions} mentionSupport={Boolean(ui.templateMentions)} multiline
       surface={ui.textSurface} integrationSets={ui.templateIntegrationSets}
       onCommit={() => void save()} onChange={value => { context.drafts.set(key, { value, baseline: baseline.current, error }); setDraft(value); }} />
-    {error ? <Alert type="error" message="Draft kept; text has not been saved" description={error}
+    {error ? <Alert tone="error" title="Draft kept; text has not been saved" detail={error}
       action={<Button onClick={() => void save(true)}>Retry</Button>} />
       : <BodyText role="status" type="secondary">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'}</BodyText>}
     {props.path.at(-2) === '$text' ? <OriginalLanguageControl path={props.path.slice(0, -2)} disabled={dirty || saving} /> : null}

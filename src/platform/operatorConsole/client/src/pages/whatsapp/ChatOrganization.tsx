@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Checkbox, Collapse, Input, Space, BodyText } from "#ui";
+import { useFeedback, Alert, Button, Checkbox, Accordion, Input, Space, BodyText } from "#ui";
 import { useState } from 'react';
 
 import { api, errorMessage } from '../../api/client';
@@ -10,7 +10,7 @@ interface ChatList {
 }
 
 export function ChatOrganization(props: { runtimeBindingId: string; chatId: string }) {
-  const { modal } = useFeedback();
+  const { dialogs } = useFeedback();
   const [favorite, setFavorite] = useState<boolean>();
   const [lists, setLists] = useState<ChatList[]>();
   const [error, setError] = useState('');
@@ -40,15 +40,14 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
 
   function edit(list?: ChatList) {
     let name = list?.name ?? '';
-    modal.confirm({
+    dialogs.confirm({
       title: list ? 'Rename chat list' : 'Create chat list',
-      okText: 'Save',
-      content: <Input aria-label="List name" defaultValue={name} onChange={event => { name = event.target.value; }} />,
-      onOk: async () => {
+      confirm: { label: 'Save', onPress: async () => {
         if (!name.trim()) throw new Error('Enter a list name.');
         await operate({ kind: list ? 'rename-chat-list' : 'create-chat-list', name, ...(list ? { listId: list.id } : {}) });
         await loadLists();
-      }
+      } },
+      content: <Input aria-label="List name" defaultValue={name} onChange={event => { name = event.target.value; }} />,
     });
   }
 
@@ -61,7 +60,7 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
       <Button busy={busy} onClick={() => void run(loadLists)}>{lists ? 'Refresh lists' : 'Load chat lists'}</Button>
       <Button disabled={busy} onClick={() => edit()}>New list</Button>
     </Space>
-    {error ? <Alert type="info" showIcon message={error} /> : null}
+    {error ? <Alert tone="info" withIcon title={error} /> : null}
     {lists?.length === 0 ? <BodyText type="secondary">No personal chat lists</BodyText> : null}
     {lists?.map(list => <div key={list.id} className="m-row">
       <Checkbox checked={list.member} disabled={busy} onChange={event => {
@@ -73,10 +72,9 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
       }}>{list.name}</Checkbox>
       <Space wrap>
         <Button size="small" disabled={busy} onClick={() => edit(list)}>Rename</Button>
-        <Button size="small" destructive disabled={busy} onClick={() => modal.confirm({
+        <Button size="small" destructive disabled={busy} onClick={() => dialogs.confirm({
           title: 'Delete ' + list.name + '?', content: 'This removes the list from WhatsApp.',
-          okButtonProps: { destructive: true },
-          onOk: async () => { await operate({ kind: 'delete-chat-list', listId: list.id }, true); await loadLists(); }
+          confirm: { destructive: true, onPress: async () => { await operate({ kind: 'delete-chat-list', listId: list.id }, true); await loadLists(); } },
         })}>Delete list</Button>
       </Space>
     </div>)}
@@ -84,5 +82,5 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
 }
 
 export function ChatOrganizationSection(props: { runtimeBindingId: string; chatId: string }) {
-  return <Collapse items={[{ key: 'lists', label: 'Favorites and custom lists', children: <ChatOrganization {...props} /> }]} />;
+  return <Accordion sections={[{ key: 'lists', label: 'Favorites and custom lists', children: <ChatOrganization {...props} /> }]} />;
 }

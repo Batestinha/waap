@@ -1,4 +1,4 @@
-import { Button, Input, InputNumber, Select, Space, BodyText } from '#ui';
+import { Button, Input, InputNumber, ComboBox, Space, BodyText } from '#ui';
 import { Plus, Trash2 } from "#ui/icons";
 import { useSyncExternalStore, type ReactElement } from 'react';
 import { StringListInput } from './SchemaForm';
@@ -43,7 +43,7 @@ function PredicateFields(props: {
   const first = fields[0];
   if (!first) return <BodyText>No condition fields are available.</BodyText>;
   if (value.kind === 'all' || value.kind === 'any' || value.kind === 'none') return <div className="template-rule-group">
-    <Select aria-label="Match rules" value={value.kind} options={[{ value: 'all', label: 'All rules (AND)' }, { value: 'any', label: 'Any rule (OR)' }, { value: 'none', label: 'None of the rules' }]}
+    <ComboBox aria-label="Match rules" value={value.kind} options={[{ value: 'all', label: 'All rules (AND)' }, { value: 'any', label: 'Any rule (OR)' }, { value: 'none', label: 'None of the rules' }]}
       onChange={(kind: 'all' | 'any' | 'none') => props.onChange({ ...value, kind })} />
     {value.rules.map((rule, index) => <div className="template-rule" key={index}>
       <TemplatePredicateInput value={rule} fields={fields} depth={(props.depth ?? 0) + 1}
@@ -63,9 +63,9 @@ function PredicateFields(props: {
   if (field.optional || !field.valueType || value.kind === 'available' || value.kind === 'unavailable') operators.push({ value: 'available' as TemplateComparisonOperator, label: 'is available' }, { value: 'unavailable' as TemplateComparisonOperator, label: 'is unavailable' });
   if (value.kind === 'legacy-presence') operators.unshift({ value: 'legacy-presence' as TemplateComparisonOperator, label: 'has a value (existing condition)' });
   return <div className="template-rule-fields">
-    <Select aria-label="Condition field" showSearch optionFilterProp="label" value={field.token} options={fields.map(item => ({ value: item.token, label: item.label }))}
+    <ComboBox aria-label="Condition field" searchable searchField="label" value={field.token} options={fields.map(item => ({ value: item.token, label: item.label }))}
       onChange={token => props.onChange(defaultTemplatePredicate(fields.find(item => item.token === token)!))} />
-    <Select aria-label="Condition operator" value={operator} options={operators} onChange={next => {
+    <ComboBox aria-label="Condition operator" value={operator} options={operators} onChange={next => {
       if (next === 'available' || next === 'unavailable' || next === 'legacy-presence') props.onChange({ kind: next, token: field.token });
       else {
         const scalar = value.kind === 'compare' ? Array.isArray(value.value) ? value.value[0]! : value.value
@@ -80,10 +80,10 @@ function PredicateFields(props: {
 }
 export function TemplateComparisonValue(props: { field: TemplateConditionVariable; disabled?: boolean | undefined; value: TemplateScalar | TemplateScalar[]; onChange(value: TemplateScalar | TemplateScalar[]): void }): ReactElement {
   if (Array.isArray(props.value)) return <StringListInput value={props.value.map(String)} options={props.field.options ?? []} onChange={props.onChange} onCommit={props.onChange} />;
-  if (props.field.valueType === 'enum' || props.field.valueType === 'boolean') return <Select {...(props.disabled !== undefined ? { disabled: props.disabled } : {})} aria-label={`${props.field.label} value`} showSearch optionFilterProp="label" value={String(props.value)}
+  if (props.field.valueType === 'enum' || props.field.valueType === 'boolean') return <ComboBox {...(props.disabled !== undefined ? { disabled: props.disabled } : {})} aria-label={`${props.field.label} value`} searchable searchField="label" value={String(props.value)}
     options={props.field.valueType === 'boolean' ? [{ value: 'true', label: 'True' }, { value: 'false', label: 'False' }] : props.field.options ?? []}
     onChange={value => props.onChange(props.field.valueType === 'boolean' ? value === 'true' : value)} />;
-  if (props.field.valueType === 'number') return <InputNumber aria-label={`${props.field.label} value`} value={typeof props.value === 'number' ? props.value : null} addonAfter={props.field.unit}
+  if (props.field.valueType === 'number') return <InputNumber aria-label={`${props.field.label} value`} value={typeof props.value === 'number' ? props.value : null} trailingAddon={props.field.unit}
     onChange={value => { if (value !== null) props.onChange(value); }} />;
   return <Input aria-label={`${props.field.label} value`} value={String(props.value)} onChange={event => props.onChange(event.target.value)} />;
 }

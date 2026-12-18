@@ -1,6 +1,6 @@
 import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Modal, Select, BodyText } from '#ui';
+import { Alert, Button, DialogPanel, ComboBox, BodyText } from '#ui';
 import { Bell, Calendar, CloudSun, FileText, ListChecks, MapPin, Newspaper, Puzzle, Sparkles } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
@@ -79,14 +79,14 @@ export function PluginComposerTool(props: {
   };
   const missingRequired = fields.some(([name, schema]) =>
     schema.required && (typeof values[name] !== 'string' || !values[name].trim()));
-  return <Modal className="conversation-dialog" open onCancel={props.onClose}
+  return <DialogPanel className="conversation-dialog" open onDismiss={props.onClose}
     title={<div className="plugin-tool-head">
       <span className="plugin-tool-icon"><ComposerToolIconView icon={tool.icon} size={18} /></span>
       <span className="plugin-tool-title"><strong>{tool.label}</strong>{tool.description ? <span>{tool.description}</span> : null}</span>
       <PluginAttribution name={tool.pluginName} />
     </div>}
-    width={720} styles={{ body: { padding: '4px' } }}
-    footer={result ? [
+    width={720} bodyStyle={{ padding: '4px' }}
+    actions={result ? [
       <Button key="answers" onClick={() => setResult(null)}>Change answers</Button>,
       <Button key="use" variant="primary" onClick={() => props.onUse(result.draft)}>Put in message box</Button>
     ] : [
@@ -96,31 +96,31 @@ export function PluginComposerTool(props: {
         onClick={() => void prepare()}>Prepare message</Button>
     ]}>
     <section className="plugin-tool-panel plugin-frame" aria-label={`${tool.pluginName}: ${tool.label}`}>
-      {tool.contextChoices?.length ? <Select aria-label="Community or Bot Profile" placeholder="Choose a community or Bot Profile"
-        showSearch optionFilterProp="label" value={contextKey || null} onChange={selectContext}
+      {tool.contextChoices?.length ? <ComboBox aria-label="Community or Bot Profile" placeholder="Choose a community or Bot Profile"
+        searchable searchField="label" value={contextKey || null} onChange={selectContext}
         options={tool.contextChoices.map(({ key, label }) => ({ value: key, label }))} /> : null}
       {result ? <div className="plugin-tool-result">
         <DraftPreview draft={result.draft} />
         {result.note ? <BodyText type="secondary" className="plugin-tool-note">{result.note}</BodyText> : null}
       </div> : <div className="plugin-tool-form">
-        {optionState.error ? <Alert showIcon type="error" message="Draft choices are unavailable" description={optionState.error}
+        {optionState.error ? <Alert withIcon tone="error" title="Draft choices are unavailable" detail={optionState.error}
           action={<Button onClick={optionState.reload}>Retry</Button>} /> : null}
-        {!hasChoices ? <Alert showIcon type="info" message="There are no eligible choices for this draft." /> : null}
+        {!hasChoices ? <Alert withIcon tone="info" title="There are no eligible choices for this draft." /> : null}
         {fields.map(([name, schema]) => {
           const choices = optionState.data?.choices[name];
           const change = (value: unknown) => setAnswers(current => ({ ...current, [name]: value }));
           return <label key={name} className="plugin-tool-field">
             <span>{schema.label ?? name}{schema.required ? ' *' : ''}</span>
-            {choices ? <Select aria-label={schema.label ?? name} value={typeof values[name] === 'string' ? values[name] as string : null}
-              options={choices} showSearch optionFilterProp="label" disabled={busy || !choices.length} onChange={change} />
+            {choices ? <ComboBox aria-label={schema.label ?? name} value={typeof values[name] === 'string' ? values[name] as string : null}
+              options={choices} searchable searchField="label" disabled={busy || !choices.length} onChange={change} />
               : <SchemaValueInput schema={schema} value={values[name]} path={[name]} onChange={change} onCommit={change} />}
           </label>;
         })}
       </div>}
-      {failure ? <Alert showIcon type="error" message={failure} /> : null}
+      {failure ? <Alert withIcon tone="error" title={failure} /> : null}
       <footer className="plugin-tool-foot">{tool.pluginName} prepares the message{props.senderName ? ` for ${props.senderName}` : ''}. Nothing is sent until you press Send.</footer>
     </section>
-  </Modal>;
+  </DialogPanel>;
 }
 
 function DraftPreview(props: { draft: ComposerDraft }): ReactElement {

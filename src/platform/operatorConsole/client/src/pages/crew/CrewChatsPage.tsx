@@ -4,7 +4,7 @@ import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
-  Alert, Button, Card, Collapse, Empty, Modal, Segmented, Select, Space, Spin, Table, Tabs, Tag, Tooltip,
+  Alert, Button, Card, Accordion, Empty, DialogPanel, Segmented, ComboBox, Space, LoadingIndicator, DataTable, ViewTabs, Tag, Tooltip,
   BodyText, Heading, useBreakpoint,
 } from '#ui';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -73,9 +73,9 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
     props.refreshKey, props.onAuthLost);
   const profiles = useMemo(() => namedProfiles(profileList.data), [profileList.data]);
 
-  if (!crew) return <Alert type="info" showIcon message="Choose a crew or solo bot." />;
-  if (error) return <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>Retry</Button>} />;
-  if (!data) return <Spin />;
+  if (!crew) return <Alert tone="info" withIcon title="Choose a crew or solo bot." />;
+  if (error) return <Alert tone="error" withIcon title={error} action={<Button onClick={() => void load()}>Retry</Button>} />;
+  if (!data) return <LoadingIndicator />;
 
   const needle = search.toLocaleLowerCase();
   const everyChat = [...data.communities.flatMap(unit => unit.chats), ...data.groups];
@@ -113,10 +113,10 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
     key: bot.bindingId, width: '24%',
     render: (_: unknown, chat: CrewChat) => <ProfileCell cell={chat.cells[bot.bindingId]} unitName={unitName} />
   }));
-  const chatTable = (chats: CrewChat[], unit: CrewUnit | null) => <Table<CrewChat> size="small" rowKey="chatId" dataSource={chats}
-    pagination={chats.length > 15 ? { pageSize: 15, size: 'small' } : false} scroll={{ x: 'max-content' }}
+  const chatTable = (chats: CrewChat[], unit: CrewUnit | null) => <DataTable<CrewChat> size="small" getRowKey="chatId" records={chats}
+    pager={chats.length > 15 ? { pageSize: 15 } : undefined} minTableWidth={'max-content'}
     rowClassName={chat => chat.chatId === selectedId ? 'crew-row-selected' : ''}
-    onRow={chat => ({ onClick: () => select(chat.chatId), style: { cursor: 'pointer' } })}
+    rowProps={chat => ({ onClick: () => select(chat.chatId), style: { cursor: 'pointer' } })}
     columns={[
       { title: 'Chat', key: 'chat', className: 'crew-chat-identity', width: 184, render: (_, chat) => <div className="crew-chat-name">
         <Space size={4} wrap><BodyText strong>{chat.displayName}</BodyText>
@@ -138,7 +138,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
     const dismantled = former.filter(chat => chat.dismantled).length;
     return <>
       {chatTable(current, unit)}
-      <Collapse ghost size="small" className="crew-former" defaultActiveKey={former.some(chat => chat.chatId === selectedId) ? ['former'] : []} items={[{
+      <Accordion flat size="small" className="crew-former" defaultValue={former.some(chat => chat.chatId === selectedId) ? ['former'] : []} sections={[{
         key: 'former', label: <BodyText type="secondary">{`Former chats · ${former.length}${dismantled ? ` (${dismantled} dismantled)` : ''}`}</BodyText>,
         children: chatTable(former, unit)
       }]} />
@@ -165,7 +165,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
   </div> : <Empty compact description="No people match these filters." />;
 
   const forAccount = data.bots.find(bot => bot.bindingId === (params.get('forAccount') ?? crew.bindingId));
-  const accountChoice = <Select<string> className="full-width" aria-label="Account for this conversation" value={forAccount?.bindingId ?? null}
+  const accountChoice = <ComboBox<string> className="full-width" aria-label="Account for this conversation" value={forAccount?.bindingId ?? null}
     placeholder="Choose an account" options={data.bots.map(bot => ({ value: bot.bindingId, label: bot.name }))}
     onChange={id => updateQuery('forAccount', id)} />;
   const panel = selectedChat || selectedPerson ? <aside className="crew-chat-panel" aria-label="Selected chat">
@@ -181,10 +181,10 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
       <div><dt>Primary device address book</dt><dd>No device readback available</dd></div>
       <div><dt>Wrote privately to</dt><dd>{data.bots.filter(bot => selectedPerson.privateInboundTo.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No recorded inbound message'}</dd></div>
     </dl> : null}
-    <Tabs activeKey={params.get('detailTab') ?? 'profiles'} onChange={tab => updateQuery('detailTab', tab)} items={[
+    <ViewTabs value={params.get('detailTab') ?? 'profiles'} onValueChange={tab => updateQuery('detailTab', tab)} views={[
       { key: 'profiles', label: 'Management unit', children: selectedChat
         ? <Space direction="vertical" className="full-width">
-            {selectedChat.chat.former ? <Alert type="info" showIcon message={formerLine(selectedChat.chat, data.bots)} /> : null}
+            {selectedChat.chat.former ? <Alert tone="info" withIcon title={formerLine(selectedChat.chat, data.bots)} /> : null}
             <ChatFixtureControl key={`fixture-${selectedId}`} chatId={selectedId} status={selectedChat.chat.fixture}
               inCommunity={selectedChat.unit?.kind === 'COMMUNITY' && selectedChat.unit.rootChatId !== selectedId}
               communityRoot={selectedChat.unit?.kind === 'COMMUNITY' && selectedChat.unit.rootChatId === selectedId} onChanged={() => void load()} />
@@ -225,8 +225,8 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
         if (peopleOnly) updateQuery('filters', 'open'); else setDirectoryFiltersOpen(true);
       }} />
     } />
-    {(peopleOnly ? filtersOpen : directoryFiltersOpen) && <Modal title="Crew directory filters" open footer={null}
-      onCancel={() => { if (peopleOnly) updateQuery('filters', ''); else setDirectoryFiltersOpen(false); }}>
+    {(peopleOnly ? filtersOpen : directoryFiltersOpen) && <DialogPanel title="Crew directory filters" open
+      onDismiss={() => { if (peopleOnly) updateQuery('filters', ''); else setDirectoryFiltersOpen(false); }}>
       <Space direction="vertical" className="crew-filters">
         {peopleOnly ? <>
           <PeopleFilters bots={data.bots} profiles={profiles} state={profileList}
@@ -245,7 +245,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
         <div className="crew-filter-scroll"><Segmented<When> aria-label="Current or former chats" value={when} onChange={setWhen} options={[
           { value: 'current', label: `Current ${counts.current}` }, { value: 'former', label: `Former ${counts.former}` }, { value: 'both', label: 'Both' }]} /></div></>}
       </Space>
-    </Modal>}
+    </DialogPanel>}
     <div className={`crew-chats-layout${panel ? ' has-panel' : ''}`}>
       <div className="crew-chats-list">
         {show('communities') ? communities.map(unit => <Card key={unit.id ?? unit.name} size="small" className="crew-section"

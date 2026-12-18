@@ -7,50 +7,50 @@
 
 :root {
 
-  --ui-text-headline-lg: 1.6875rem;
-  --ui-text-headline-lg--line-height: 1.4;
-  --ui-text-headline-md: 1.5rem;
-  --ui-text-headline-md--line-height: 1.4;
-  --ui-text-headline-sm: 1.25rem;
-  --ui-text-headline-sm--line-height: 1.4;
-  --ui-text-title-lg: 1.125rem;
-  --ui-text-title-lg--line-height: 1.4;
-  --ui-text-title-md: 1rem;
-  --ui-text-title-md--line-height: 1.4;
-  --ui-text-title-sm: 0.9375rem;
-  --ui-text-title-sm--line-height: 1.4;
-  --ui-text-body-lg: 0.9375rem;
-  --ui-text-body-lg--line-height: 1.4;
-  --ui-text-body-md: 0.875rem;
-  --ui-text-body-md--line-height: 1.4;
-  --ui-text-body-sm: 0.8125rem;
-  --ui-text-body-sm--line-height: 1.4;
-  --ui-text-label-lg: 0.875rem;
-  --ui-text-label-lg--line-height: 1.4;
-  --ui-text-label-md: 0.8125rem;
-  --ui-text-label-md--line-height: 1.4;
-  --ui-text-label-sm: 0.75rem;
-  --ui-text-label-sm--line-height: 1.4;
+  --ui-text-title-1: 1.6875rem;
+  --ui-text-title-1--line-height: 1.4;
+  --ui-text-title-2: 1.5rem;
+  --ui-text-title-2--line-height: 1.4;
+  --ui-text-title-3: 1.25rem;
+  --ui-text-title-3--line-height: 1.4;
+  --ui-text-title-4: 1.125rem;
+  --ui-text-title-4--line-height: 1.4;
+  --ui-text-heading: 1rem;
+  --ui-text-heading--line-height: 1.4;
+  --ui-text-row-heading: 0.9375rem;
+  --ui-text-row-heading--line-height: 1.4;
+  --ui-text-row-text: 0.9375rem;
+  --ui-text-row-text--line-height: 1.4;
+  --ui-text-body: 0.875rem;
+  --ui-text-body--line-height: 1.4;
+  --ui-text-body-small: 0.8125rem;
+  --ui-text-body-small--line-height: 1.4;
+  --ui-text-control: 0.875rem;
+  --ui-text-control--line-height: 1.4;
+  --ui-text-caption: 0.8125rem;
+  --ui-text-caption--line-height: 1.4;
+  --ui-text-caption-small: 0.75rem;
+  --ui-text-caption-small--line-height: 1.4;
 }
 
 @theme inline {
-  --color-foreground: var(--ui-on-surface);
-  --color-muted-foreground: var(--ui-on-surface-variant);
-  --color-background: var(--ui-surface);
-  --color-surface: var(--ui-surface);
-  --color-surface-low: var(--ui-surface-container-low);
-  --color-surface-container: var(--ui-surface-container);
-  --color-surface-high: var(--ui-surface-container-high);
-  --color-surface-highest: var(--ui-surface-container-highest);
-  --color-on-surface: var(--ui-on-surface);
-  --color-on-surface-variant: var(--ui-on-surface-variant);
-  --color-muted: var(--ui-on-surface-muted);
-  --color-outline: var(--ui-outline);
-  --color-outline-variant: var(--ui-outline-variant);
-  --color-primary: var(--ui-primary);
-  --color-on-primary: var(--ui-on-primary);
-  --color-primary-container: var(--ui-primary-container);
-  --color-on-primary-container: var(--ui-on-primary-container);
+  --color-foreground: var(--ui-window-fg);
+  --color-muted-foreground: var(--ui-dim-fg);
+  --color-background: var(--ui-window-bg);
+  --color-window-bg: var(--ui-window-bg);
+  --color-view-bg: var(--ui-view-bg);
+  --color-card-bg: var(--ui-card-bg);
+  --color-popover-bg: var(--ui-popover-bg);
+  --color-hover-bg: var(--ui-hover-bg);
+  --color-window-fg: var(--ui-window-fg);
+  --color-dim-fg: var(--ui-dim-fg);
+  --color-muted: var(--ui-muted-fg);
+  --color-frame: var(--ui-frame);
+  --color-divider: var(--ui-divider);
+  --color-accent: var(--ui-accent);
+  --color-accent-fg: var(--ui-accent-fg);
+  --color-accent-tint: var(--ui-accent-tint);
+  --color-accent-ink: var(--ui-accent-ink);
   --color-error: var(--ui-error);
   --color-warning: var(--ui-warning);
   --color-success: var(--ui-success);
@@ -66,40 +66,40 @@
   --radius-lg: var(--adw-radius-lg);
   --radius-xl: var(--adw-radius-xl);
 
-  --text-headline-lg: var(--ui-text-headline-lg);
-  --text-headline-lg--line-height: var(--ui-text-headline-lg--line-height);
-  --text-headline-md: var(--ui-text-headline-md);
-  --text-headline-md--line-height: var(--ui-text-headline-md--line-height);
-  --text-headline-sm: var(--ui-text-headline-sm);
-  --text-headline-sm--line-height: var(--ui-text-headline-sm--line-height);
-  --text-title-lg: var(--ui-text-title-lg);
-  --text-title-lg--line-height: var(--ui-text-title-lg--line-height);
-  --text-title-md: var(--ui-text-title-md);
-  --text-title-md--line-height: var(--ui-text-title-md--line-height);
-  --text-title-sm: var(--ui-text-title-sm);
-  --text-title-sm--line-height: var(--ui-text-title-sm--line-height);
-  --text-body-lg: var(--ui-text-body-lg);
-  --text-body-lg--line-height: var(--ui-text-body-lg--line-height);
-  --text-body-md: var(--ui-text-body-md);
-  --text-body-md--line-height: var(--ui-text-body-md--line-height);
-  --text-body-sm: var(--ui-text-body-sm);
-  --text-body-sm--line-height: var(--ui-text-body-sm--line-height);
-  --text-label-lg: var(--ui-text-label-lg);
-  --text-label-lg--line-height: var(--ui-text-label-lg--line-height);
-  --text-label-md: var(--ui-text-label-md);
-  --text-label-md--line-height: var(--ui-text-label-md--line-height);
-  --text-label-sm: var(--ui-text-label-sm);
-  --text-label-sm--line-height: var(--ui-text-label-sm--line-height);
+  --text-title-1: var(--ui-text-title-1);
+  --text-title-1--line-height: var(--ui-text-title-1--line-height);
+  --text-title-2: var(--ui-text-title-2);
+  --text-title-2--line-height: var(--ui-text-title-2--line-height);
+  --text-title-3: var(--ui-text-title-3);
+  --text-title-3--line-height: var(--ui-text-title-3--line-height);
+  --text-title-4: var(--ui-text-title-4);
+  --text-title-4--line-height: var(--ui-text-title-4--line-height);
+  --text-heading: var(--ui-text-heading);
+  --text-heading--line-height: var(--ui-text-heading--line-height);
+  --text-row-heading: var(--ui-text-row-heading);
+  --text-row-heading--line-height: var(--ui-text-row-heading--line-height);
+  --text-row-text: var(--ui-text-row-text);
+  --text-row-text--line-height: var(--ui-text-row-text--line-height);
+  --text-body: var(--ui-text-body);
+  --text-body--line-height: var(--ui-text-body--line-height);
+  --text-body-small: var(--ui-text-body-small);
+  --text-body-small--line-height: var(--ui-text-body-small--line-height);
+  --text-control: var(--ui-text-control);
+  --text-control--line-height: var(--ui-text-control--line-height);
+  --text-caption: var(--ui-text-caption);
+  --text-caption--line-height: var(--ui-text-caption--line-height);
+  --text-caption-small: var(--ui-text-caption-small);
+  --text-caption-small--line-height: var(--ui-text-caption-small--line-height);
 }
 
 /* Tinted containers derived from the palette (mixes of existing colours, no new hues). */
 :root {
-  --ui-error-container: color-mix(in srgb, var(--ui-error) 16%, var(--ui-surface));
-  --ui-warning-container: color-mix(in srgb, var(--ui-warning) 16%, var(--ui-surface));
-  --ui-success-container: color-mix(in srgb, var(--ui-success) 16%, var(--ui-surface));
-  --ui-info-container: color-mix(in srgb, var(--ui-info) 16%, var(--ui-surface));
+  --ui-error-container: color-mix(in srgb, var(--ui-error) 16%, var(--ui-window-bg));
+  --ui-warning-container: color-mix(in srgb, var(--ui-warning) 16%, var(--ui-window-bg));
+  --ui-success-container: color-mix(in srgb, var(--ui-success) 16%, var(--ui-window-bg));
+  --ui-info-container: color-mix(in srgb, var(--ui-info) 16%, var(--ui-window-bg));
   --ui-scrim: color-mix(in srgb, #000 55%, transparent);
-  --ui-focus: var(--ui-primary);
+  --ui-focus: var(--ui-accent);
   --ui-field-height: 34px;
   --ui-control-height: 34px;
 
@@ -156,15 +156,15 @@
     gap: 12px;
     min-height: var(--ui-field-height);
     padding-inline: 10px;
-    border: 1px solid var(--ui-outline);
+    border: 1px solid var(--ui-frame);
     border-radius: var(--adw-radius-xs);
     background: transparent;
-    color: var(--ui-on-surface);
-    font-size: var(--text-body-lg);
-    line-height: var(--text-body-lg--line-height);
+    color: var(--ui-window-fg);
+    font-size: var(--text-row-text);
+    line-height: var(--text-row-text--line-height);
   }
-  .ui-field:hover:not([data-disabled]) { border-color: var(--ui-on-surface); }
-  .ui-field:focus-within { border-color: var(--ui-primary); box-shadow: inset 0 0 0 1px var(--ui-primary); }
+  .ui-field:hover:not([data-disabled]) { border-color: var(--ui-window-fg); }
+  .ui-field:focus-within { border-color: var(--ui-accent); box-shadow: inset 0 0 0 1px var(--ui-accent); }
   .ui-field[data-invalid] { border-color: var(--ui-error); }
   .ui-field[data-invalid]:focus-within { box-shadow: inset 0 0 0 1px var(--ui-error); }
   .ui-field[data-disabled] { opacity: 0.38; }
@@ -180,7 +180,7 @@
     padding-block: 6px;
   }
   .ui-field input::placeholder,
-  .ui-field textarea::placeholder { color: var(--ui-on-surface-muted); }
+  .ui-field textarea::placeholder { color: var(--ui-muted-fg); }
 
   .ui-menu {
     min-width: 160px;
@@ -188,8 +188,8 @@
     overflow: auto;
     padding-block: 8px;
     border-radius: var(--radius-xs);
-    background: var(--ui-surface-container-high);
-    color: var(--ui-on-surface);
+    background: var(--ui-popover-bg);
+    color: var(--ui-window-fg);
     box-shadow: var(--adw-popup-shadow);
     z-index: 1050;
   }
@@ -200,13 +200,13 @@
     min-height: 34px;
     padding-inline: 12px;
     cursor: pointer;
-    font-size: var(--text-label-lg);
-    line-height: var(--text-label-lg--line-height);
+    font-size: var(--text-control);
+    line-height: var(--text-control--line-height);
     outline: 0;
     user-select: none;
   }
   .ui-menu-item[data-highlighted] { background: var(--ui-hover); }
-  .ui-menu-item[data-selected] { background: var(--ui-selected); color: var(--ui-on-primary-container); }
+  .ui-menu-item[data-selected] { background: var(--ui-selected); color: var(--ui-accent-ink); }
   .ui-menu-item[data-disabled] { opacity: 0.38; cursor: default; }
   @media (pointer: coarse) {
     .ui-menu-item { min-height: 34px; }
@@ -215,8 +215,8 @@
   .ui-popup {
 
     border-radius: var(--radius-xs);
-    background: var(--ui-surface-container-high);
-    color: var(--ui-on-surface);
+    background: var(--ui-popover-bg);
+    color: var(--ui-window-fg);
     box-shadow: var(--adw-popup-shadow);
     z-index: 1050;
   }
@@ -238,8 +238,8 @@
   max-inline-size: min(20rem, calc(100vw - 16px));
   padding: 4px 8px;
   border-radius: 4px;
-  background: var(--ui-on-surface);
-  color: var(--ui-surface);
+  background: var(--ui-window-fg);
+  color: var(--ui-window-bg);
   font-size: 13px;
   line-height: 20px;
   pointer-events: none;

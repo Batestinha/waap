@@ -24,14 +24,15 @@ export function AdwaitaWindowTitle({ title, subtitle }: { title: string; subtitl
   </div>;
 }
 
-export function AdwaitaNavigation({ destinations, label, variant = "sidebar", trailing }: {
+export function AdwaitaNavigation({ destinations, label, variant = "sidebar", trailing, className }: {
   destinations: readonly WorkspaceDestination[];
   label: string;
   variant?: "sidebar" | "inline" | "bottom";
   trailing?: ReactNode;
+  className?: string | undefined;
 }) {
   if (!destinations.length && !trailing) return null;
-  return <nav data-roving-list data-ui="adwaita-navigation" data-variant={variant} aria-label={label}>
+  return <nav className={className} data-roving-list data-ui="adwaita-navigation" data-variant={variant} aria-label={label}>
     {destinations.map(({ id, href, active, icon, label: name, onClick }) =>
       <a key={id} data-roving-item href={href} aria-current={active ? "page" : undefined} onClick={onClick}>
         {icon && <span className="adwaita-navigation-icon" aria-hidden="true">{icon}</span>}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Input, Popconfirm, Select, Space, Switch } from '#ui';
+import { Alert, Button, Input, ConfirmAction, ComboBox, Space, Switch } from '#ui';
 import { Link } from 'react-router-dom';
 import { Play, Square } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -59,17 +59,17 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
   }
   const edit = { action: 'edit', botId: bot.id, revision: bot.revision, name: bot.name };
   return <div className="m-page">
-    {error && <Alert type="error" message={error} />}
+    {error && <Alert tone="error" title={error} />}
     {notice && <span role="status">{notice}</span>}
     <Section title={bot.name} description={availability(account)}>
       <Space wrap>
         <Link to={withQueryParams(accountPath, { account: bot.whatsAppAccountId, runtimeBindingId: account?.bindingId, tab: 'overview' })}>Accounts &amp; Devices</Link>
-        {account?.envFile && <Popconfirm title={(account.running ? 'Stop ' : 'Start ') + bot.name + '?'} onConfirm={lifecycle}>
+        {account?.envFile && <ConfirmAction confirm={{ onPress: lifecycle }} title={(account.running ? 'Stop ' : 'Start ') + bot.name + '?'}>
           <Button disabled={busy} icon={account.running ? <Square size={15} /> : <Play size={15} />}>{account.running ? 'Stop' : 'Start'}</Button>
-        </Popconfirm>}
+        </ConfirmAction>}
       </Space>
-        {bot.syncStatus === 'pending' && <Alert type="info" message="WhatsApp profile update pending" />}
-        {bot.syncStatus === 'failed' && <Alert type="warning" message="WhatsApp profile update failed"
+        {bot.syncStatus === 'pending' && <Alert tone="info" title="WhatsApp profile update pending" />}
+        {bot.syncStatus === 'failed' && <Alert tone="warning" title="WhatsApp profile update failed"
           action={<Button disabled={busy} onClick={() => void change(edit)}>Retry</Button>} />}
         <SettingRow label="Name" help="This name is applied to the linked WhatsApp account."><Input key={bot.id + bot.name} aria-label="Name" defaultValue={bot.name} maxLength={100}
           onBlur={event => { if (event.target.value.trim() !== bot.name) void change({ ...edit, name: event.target.value }); }} /></SettingRow>
@@ -87,14 +87,13 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
             }} />
         </SettingRow>
         <SettingRow label={account?.name ?? 'Account unavailable'} help="Stop both senders and transfer any managed communities first. The bot’s name and picture will carry over when the new account connects.">
-          <Select aria-label="Replacement account" placeholder="Choose a linked account" className="full-width" showSearch optionFilterProp="label"
+          <ComboBox aria-label="Replacement account" placeholder="Choose a linked account" className="full-width" searchable searchField="label"
             value={replacement || undefined} onChange={setReplacement} disabled={busy}
             options={data.accounts.filter(a => a.ready && !data.bots.some(b => b.whatsAppAccountId === a.id)).map(option)} />
-          {target && <Popconfirm title={'Use ' + target.name + ' for ' + bot.name + '?'}
-            description="The previous account will be retired. Restore it in Accounts & Devices to use it again. Crew rules will apply to eligible chats on the new account."
-            onConfirm={() => change({ action: 'account', botId: bot.id, revision: bot.revision, accountId: target.id, confirm: true })}>
+          {target && <ConfirmAction confirm={{ onPress: () => change({ action: 'account', botId: bot.id, revision: bot.revision, accountId: target.id, confirm: true }) }} title={'Use ' + target.name + ' for ' + bot.name + '?'}
+            detail="The previous account will be retired. Restore it in Accounts & Devices to use it again. Crew rules will apply to eligible chats on the new account.">
             <Button disabled={busy}>Replace account</Button>
-          </Popconfirm>}
+          </ConfirmAction>}
         </SettingRow>
     </Section>
       {Object.entries(surfaceNames).filter(([surface]) => surface !== 'public_pm').map(([surface, label]) => {

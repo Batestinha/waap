@@ -1,5 +1,5 @@
 import {
-  useFeedback, Alert, Button, Collapse, Drawer, Empty, Input, ListDetail, Segmented, Space, useMediaQuery,
+  useFeedback, Alert, Button, Accordion, DrawerPanel, Empty, Input, ListDetail, Segmented, Space, useMediaQuery,
   BodyParagraph,
 } from "#ui";
 import { AccountEvidence } from '../runtime/AccountEvidence';
@@ -87,12 +87,12 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   return <AsyncBoundary state={context.state}>
     {() => <ListDetail className="account-directory-workspace" selected={Boolean(account)}
       list={<>
-        {scoped && !account ? <Alert type="warning" message="This account is unavailable." /> : null}
+        {scoped && !account ? <Alert tone="warning" title="This account is unavailable." /> : null}
         <AccountLifecycle {...props} page={accountPage} accounts={context.accounts} selectedId={account?.id} compact={Boolean(account)}
           activeTab={tab} linkedDevice={tab === 'linked' ? (usesWebViewer(tab, params) ? 'web' : 'bot') : undefined} connect={params.get('connect')} onCloseConnect={back}
-          onConnect={number => <Drawer title="Connect account" open onClose={back} destroyOnHidden>
+          onConnect={number => <DrawerPanel title="Connect account" open onDismiss={back} unmountOnClose>
             <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
-          </Drawer>} />
+          </DrawerPanel>} />
         {!account && <AccountEvidence refreshKey={props.refreshKey} onChanged={context.refresh} />}
       </>}
       detail={account && <div className="account-settings-workspace">
@@ -198,7 +198,7 @@ function ManualLinkForm(props: {
   initialNumber?: string;
   onStarted: (sessionId: string) => void;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [phoneNumber, setPhoneNumber] = useState(props.initialNumber ?? '');
   const [starting, setStarting] = useState(false);
   return (
@@ -219,10 +219,10 @@ function ManualLinkForm(props: {
               method: 'POST',
               bodyJson: phoneNumber.trim() ? { phoneNumber: phoneNumber.trim() } : {}
             });
-            message.success('Linking started. Finish connecting on the primary device.');
+            toast.success('Linking started. Finish connecting on the primary device.');
             props.onStarted(linked.session.whatsAppSessionId);
           } catch (error) {
-            message.error(errorMessage(error));
+            toast.error(errorMessage(error));
           } finally {
             setStarting(false);
           }
@@ -235,31 +235,33 @@ function ManualLinkForm(props: {
 }
 
 function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: () => void }): ReactElement {
-  const { message, modal } = useFeedback();
+  const { toast, dialogs } = useFeedback();
   const deleteAccount = () => {
     if (!props.account.whatsAppAccountId) {
       return;
     }
     const label = props.account.displayLabel;
-    modal.confirm({
+    dialogs.confirm({
       title: `Delete ${label}?`,
       content: props.account.runningRuntimes > 0
         ? `The running bot for ${label} is stopped first. Its device links and settings are removed from WAAP.`
         : `This removes ${label}, its device links and its bot from WAAP.`,
-      okText: 'Delete account',
-      okType: 'danger',
-      async onOk() {
-        try {
-          await api(`/api/v1/whatsapp-accounts/${encodeURIComponent(props.account.whatsAppAccountId ?? '')}`, {
-            method: 'DELETE',
-            bodyJson: { confirm: true, stopRunningRuntime: props.account.runningRuntimes > 0 }
-          });
-          message.success('WhatsApp account deleted.');
-          props.onDeleted();
-        } catch (error) {
-          message.error(errorMessage(error));
-        }
-      }
+      confirm: {
+        label: 'Delete account',
+        destructive: true,
+        async onPress() {
+          try {
+            await api(`/api/v1/whatsapp-accounts/${encodeURIComponent(props.account.whatsAppAccountId ?? '')}`, {
+              method: 'DELETE',
+              bodyJson: { confirm: true, stopRunningRuntime: props.account.runningRuntimes > 0 }
+            });
+            toast.success('WhatsApp account deleted.');
+            props.onDeleted();
+          } catch (error) {
+            toast.error(errorMessage(error));
+          }
+        },
+      },
     });
   };
   return <Button destructive icon={<Trash2 size={14} />} onClick={deleteAccount}>Delete account</Button>;
@@ -304,7 +306,7 @@ function SessionLinkingPanel(props: {
   onAuthLost: () => void;
   onChanged: () => void;
 }): ReactElement {
-  const { message, modal } = useFeedback();
+  const { toast, dialogs } = useFeedback();
   const device = isDeviceAccountView(props.deviceState.data) ? props.deviceState.data : null;
   const [deviceJob, setDeviceJob] = useState<OnboardingView | null>(null);
   const [deviceLinkStarting, setDeviceLinkStarting] = useState(false);
@@ -322,7 +324,7 @@ function SessionLinkingPanel(props: {
       setDeviceJob(await startDeviceLink(props.account.whatsAppSessionId, props.primary ? undefined : 'bot'));
       props.linkState.reload();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setDeviceLinkStarting(false);
     }
@@ -358,13 +360,11 @@ function SessionLinkingPanel(props: {
   const confirmExternalLinkerRuntimeStop = (action: string): Promise<boolean> => new Promise((resolve) => {
     const reason = 'Linking starts a separate linker process that owns the WhatsApp credentials until login completes.';
     const botText = props.account.runningRuntimes === 1 ? 'running bot' : 'running bots';
-    modal.confirm({
+    dialogs.confirm({
       title: `Stop ${botText} for ${action}?`,
       content: `${reason} The ${botText} for this account will be stopped first.`,
-      okText: `Stop and ${action}`,
-      okButtonProps: { destructive: true },
-      onOk: () => resolve(true),
-      onCancel: () => resolve(false)
+      confirm: { label: `Stop and ${action}`, destructive: true, onPress: () => resolve(true) },
+      onDismiss: () => resolve(false)
     });
   });
 
@@ -378,10 +378,10 @@ function SessionLinkingPanel(props: {
           ...(stopRunningRuntime ? { stopRunningRuntime: true } : {})
         }
       });
-      message.success('Linking started.');
+      toast.success('Linking started.');
       refresh();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
 
@@ -398,10 +398,10 @@ function SessionLinkingPanel(props: {
   const cancelLinking = async () => {
     try {
       await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/link`, { method: 'DELETE' });
-      message.success('WhatsApp linking canceled.');
+      toast.success('WhatsApp linking canceled.');
       refresh();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
 
@@ -413,10 +413,10 @@ function SessionLinkingPanel(props: {
     setRuntimeRecoveryAction(action);
     try {
       await api(`/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}/${action}`, { method: 'POST' });
-      message.success(action === 'start' ? 'Bot start requested.' : 'Bot restart requested.');
+      toast.success(action === 'start' ? 'Bot start requested.' : 'Bot restart requested.');
       refresh();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setRuntimeRecoveryAction(null);
     }
@@ -461,23 +461,25 @@ function SessionLinkingPanel(props: {
     const externalStopText = props.account.runningRuntimes > 0
       ? ` The ${props.account.runningRuntimes === 1 ? 'running bot' : 'running bots'} for this account will be stopped first because an external unlinker needs exclusive session ownership.`
       : '';
-    modal.confirm({
+    dialogs.confirm({
       title: 'Unlink the WhatsApp connection?',
       content: `This logs the bot's linked device out of WhatsApp and clears the account WID. The bot cannot reach WhatsApp until it is linked again.${externalStopText}`,
-      okText: 'Unlink',
-      okButtonProps: { destructive: true },
-      async onOk() {
-        try {
-          await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${CONNECTION_PROVIDER_ID}`, {
-            method: 'DELETE',
-            bodyJson: { confirm: true, stopRunningRuntime: props.account.runningRuntimes > 0 }
-          });
-          message.success('Unlink requested.');
-          refresh();
-        } catch (error) {
-          message.error(errorMessage(error));
-        }
-      }
+      confirm: {
+        label: 'Unlink',
+        destructive: true,
+        async onPress() {
+          try {
+            await api(`/api/v1/whatsapp-sessions/${encodeURIComponent(props.account.whatsAppSessionId)}/providers/${CONNECTION_PROVIDER_ID}`, {
+              method: 'DELETE',
+              bodyJson: { confirm: true, stopRunningRuntime: props.account.runningRuntimes > 0 }
+            });
+            toast.success('Unlink requested.');
+            refresh();
+          } catch (error) {
+            toast.error(errorMessage(error));
+          }
+        },
+      },
     });
   };
 
@@ -515,7 +517,7 @@ function SessionLinkingPanel(props: {
               onUnlink={unlinkConnection}
               onRequestPairingCode={(phoneNumber) => requestPairingCode(phoneNumber, data.session.active)}
             />
-            {data.session?.lastError && !stale && !linked ? <Alert type="error" showIcon message={data.session.lastError} /> : null}
+            {data.session?.lastError && !stale && !linked ? <Alert tone="error" withIcon title={data.session.lastError} /> : null}
           </Space>
         );
       }}
@@ -529,10 +531,10 @@ function BindingConfigDriftAlert(props: { account: WhatsAppAccountGroup }): Reac
   if (!drifted.length) return null;
   return (
     <Alert
-      type="error"
-      showIcon
-      message="This bot's configuration file and its stored settings disagree."
-      description={drifted.map((runtime) => `${runtime.runtimeBindingDisplayName ?? runtime.runtimeBindingId}: `
+      tone="error"
+      withIcon
+      title="This bot's configuration file and its stored settings disagree."
+      detail={drifted.map((runtime) => `${runtime.runtimeBindingDisplayName ?? runtime.runtimeBindingId}: `
         + `${runtime.bindingConfigDrift!.keys.join(', ')}. The bot follows the stored settings while its launcher follows the file, `
         + 'so a role such as login codes or the workspace connector can be missing. Starting it from the console is refused until they agree.').join(' ')}
     />
@@ -547,20 +549,20 @@ function AccountRuntimeAlert(props: {
   if (props.deviceLinking) {
     return (
       <Alert
-        type="info"
-        showIcon
-        message="The primary device is linking this account."
-        description="It enters the pairing code itself: there is nothing to scan. The bot starts again when the account is linked."
+        tone="info"
+        withIcon
+        title="The primary device is linking this account."
+        detail="It enters the pairing code itself: there is nothing to scan. The bot starts again when the account is linked."
       />
     );
   }
   if (props.session.active) {
     return (
       <Alert
-        type="info"
-        showIcon
-        message="Linking the WhatsApp connection is in progress."
-        description="The bot stays stopped until linking finishes."
+        tone="info"
+        withIcon
+        title="Linking the WhatsApp connection is in progress."
+        detail="The bot stays stopped until linking finishes."
       />
     );
   }
@@ -570,10 +572,10 @@ function AccountRuntimeAlert(props: {
   }
   return (
     <Alert
-      type={props.account.runtimeCount > 0 ? 'warning' : 'info'}
-      showIcon
-      message={readiness.message}
-      description={readiness.description}
+      tone={props.account.runtimeCount > 0 ? 'warning' : 'info'}
+      withIcon
+      title={readiness.message}
+      detail={readiness.description}
     />
   );
 }
@@ -633,18 +635,18 @@ export function WhatsAppConnectionPanel(props: {
       ]} />
       {props.stale ? (
         <Alert
-          type="warning"
-          showIcon
-          message="Linking stopped before it finished."
-          description={props.session.session.lastError ?? 'Start linking again to get a fresh QR code.'}
+          tone="warning"
+          withIcon
+          title="Linking stopped before it finished."
+          detail={props.session.session.lastError ?? 'Start linking again to get a fresh QR code.'}
         />
       ) : null}
       {props.provider.status === 'logged_out' && !providerActive ? (
         <Alert
-          type="error"
-          showIcon
-          message="WhatsApp logged this linked device out."
-          description={props.provider.message ?? (deviceLink
+          tone="error"
+          withIcon
+          title="WhatsApp logged this linked device out."
+          detail={props.provider.message ?? (deviceLink
             ? 'Restarting the bot will not reconnect it: link it with the primary device.'
             : 'Restarting the bot will not reconnect it: link the primary device again.')}
         />
@@ -652,13 +654,13 @@ export function WhatsAppConnectionPanel(props: {
       {linked && !providerActive ? (
         <>
           {ready ? (
-            <Alert type="success" showIcon message="Linked and connected to WhatsApp." />
+            <Alert tone="success" withIcon title="Linked and connected to WhatsApp." />
           ) : (
             <Alert
-              type="info"
-              showIcon
-              message="The primary device is linked."
-              description={linkedConnectionDescription(props.account, props.session.session.active)}
+              tone="info"
+              withIcon
+              title="The primary device is linked."
+              detail={linkedConnectionDescription(props.account, props.session.session.active)}
             />
           )}
           <Space wrap>
@@ -701,7 +703,7 @@ export function WhatsAppConnectionPanel(props: {
         </Space>
       ) : null}
       {providerActive && deviceLink?.linking ? (
-        <Alert type="info" showIcon message="The primary device is entering the pairing code." description="Nothing to scan: the connection shows as linked when WhatsApp has logged it in." />
+        <Alert tone="info" withIcon title="The primary device is entering the pairing code." detail="Nothing to scan: the connection shows as linked when WhatsApp has logged it in." />
       ) : null}
       {providerActive && !deviceLink?.linking ? (
         <ActiveLinkingPanel
@@ -732,8 +734,8 @@ function sentenceLabel(value: string): string {
 
 /** The QR-code and pairing-code path, folded away while the primary device can link the account. */
 function LinkByHand(props: { children: ReactNode }): ReactElement {
-  return <Collapse ghost size="small" className="link-by-hand"
-    items={[{ key: 'manual', label: 'Link by hand (QR code or pairing code)', children: props.children }]} />;
+  return <Accordion flat size="small" className="link-by-hand"
+    sections={[{ key: 'manual', label: 'Link by hand (QR code or pairing code)', children: props.children }]} />;
 }
 
 function ActiveLinkingPanel(props: {
@@ -777,7 +779,7 @@ function ActiveLinkingPanel(props: {
           disabled={!props.provider.canRequestPairingCode}
           onRequestPairingCode={props.onRequestPairingCode}
         />
-        {props.error ? <Alert type="error" showIcon message="The pairing code could not be requested" description={props.error} /> : null}
+        {props.error ? <Alert tone="error" withIcon title="The pairing code could not be requested" detail={props.error} /> : null}
         <Space wrap>
           {props.canCancel ? (
             <Button icon={<Square size={15} />} onClick={() => void props.onCancelLinking()}>Cancel linking</Button>
@@ -845,7 +847,7 @@ function PairingCodeRequestForm(props: {
   successMessage: string;
   onRequestPairingCode: (phoneNumber: string) => Promise<PairingCodeRequestResult | void>;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [phoneNumber, setPhoneNumber] = useState(props.phoneNumber ?? '');
   const [requestedCode, setRequestedCode] = useState('');
   const [requesting, setRequesting] = useState(false);
@@ -861,17 +863,17 @@ function PairingCodeRequestForm(props: {
         return;
       }
       if (result?.pending) {
-        message.info('Pairing code request accepted. The code will appear here automatically.');
+        toast.info('Pairing code request accepted. The code will appear here automatically.');
         return;
       }
       if (result?.linked) {
-        message.success('Linked; no pairing code was needed.');
+        toast.success('Linked; no pairing code was needed.');
         return;
       }
       setRequestedCode(result?.code ?? '');
-      message.success(props.successMessage);
+      toast.success(props.successMessage);
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setRequesting(false);
     }

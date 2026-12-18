@@ -21,7 +21,7 @@ interface CommonTextProps extends Omit<React.HTMLAttributes<HTMLElement>, "title
 }
 
 const tone: Record<NonNullable<TextType>, string> = {
-  secondary: "text-on-surface-variant",
+  secondary: "text-dim-fg",
   success: "text-success",
   warning: "text-warning",
   danger: "text-error",
@@ -48,7 +48,7 @@ function CopyButton({ text, onCopy }: { text: string; onCopy?: (() => void) | un
       data-ui="copy"
       aria-label={copied ? "Copied" : "Copy"}
       title={copied ? "Copied" : "Copy"}
-      className="ui-state ms-1 inline-flex size-6 items-center justify-center rounded-full align-middle text-primary [&_svg]:size-3.5"
+      className="ui-state ms-1 inline-flex size-6 items-center justify-center rounded-full align-middle text-accent [&_svg]:size-3.5"
       onClick={(event) => {
         event.stopPropagation();
         void navigator.clipboard?.writeText(text).then(() => { setCopied(true); onCopy?.(); });
@@ -61,7 +61,7 @@ function CopyButton({ text, onCopy }: { text: string; onCopy?: (() => void) | un
 
 function decorate(props: CommonTextProps, children: React.ReactNode): { className: string; content: React.ReactNode } {
   let content = children;
-  if (props.code) content = <code className="rounded-xs bg-surface-high px-1 py-0.5 font-mono text-[0.9em]">{content}</code>;
+  if (props.code) content = <code className="rounded-xs bg-popover-bg px-1 py-0.5 font-mono text-[0.9em]">{content}</code>;
   if (props.mark) content = <mark className="bg-warning/30 text-inherit">{content}</mark>;
   if (props.delete) content = <del>{content}</del>;
   if (props.underline) content = <u>{content}</u>;
@@ -96,7 +96,7 @@ function Text(props: TextProps) {
   const { children, className: own, title, ...rest } = strip(props);
   const ellipsisTitle = props.ellipsis && title === undefined ? textContent(children) : title;
   return (
-    <span data-ui="text" data-type={props.type} title={ellipsisTitle} className={cn("text-body-md", className, own)} {...rest}>
+    <span data-ui="text" data-type={props.type} title={ellipsisTitle} className={cn("text-body", className, own)} {...rest}>
       {content}
       {copyNode(props.copyable, children)}
     </span>
@@ -108,7 +108,7 @@ function Paragraph(props: ParagraphProps) {
   const { className, content } = decorate(props, props.children);
   const { children, className: own, ...rest } = strip(props);
   return (
-    <p data-ui="paragraph" className={cn("mb-4 mt-0 text-body-md last:mb-0", className, own)} {...rest}>
+    <p data-ui="paragraph" className={cn("mb-4 mt-0 text-body last:mb-0", className, own)} {...rest}>
       {content}
       {copyNode(props.copyable, children)}
     </p>
@@ -117,11 +117,11 @@ function Paragraph(props: ParagraphProps) {
 
 export interface TitleProps extends CommonTextProps { level?: 1 | 2 | 3 | 4 | 5 | undefined }
 const titleClass: Record<number, string> = {
-  1: "text-headline-lg font-bold",
-  2: "text-headline-md font-bold",
-  3: "text-headline-sm font-bold",
-  4: "text-title-lg font-bold",
-  5: "text-title-md font-medium",
+  1: "text-title-1 font-bold",
+  2: "text-title-2 font-bold",
+  3: "text-title-3 font-bold",
+  4: "text-title-4 font-bold",
+  5: "text-heading font-medium",
 };
 function Title(props: TitleProps) {
   const { level = 1, ...textProps } = props;
@@ -129,7 +129,7 @@ function Title(props: TitleProps) {
   const { children, className: own, ...rest } = strip(textProps);
   const Tag = `h${level}` as "h1";
   return (
-    <Tag data-ui="title" className={cn("mb-2 mt-0 text-on-surface", titleClass[level], className, own)} {...rest}>
+    <Tag data-ui="title" className={cn("mb-2 mt-0 text-window-fg", titleClass[level], className, own)} {...rest}>
       {content}
       {copyNode(props.copyable, children)}
     </Tag>
@@ -142,7 +142,7 @@ function Link({ className, disabled, strong, ...rest }: LinkProps) {
     <a
       data-ui="link"
       aria-disabled={disabled || undefined}
-      className={cn("text-primary no-underline hover:underline", strong && "font-semibold", disabled && "pointer-events-none opacity-38", className)}
+      className={cn("text-accent no-underline hover:underline", strong && "font-semibold", disabled && "pointer-events-none opacity-38", className)}
       {...rest}
     />
   );

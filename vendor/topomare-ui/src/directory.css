@@ -10,8 +10,8 @@
 [data-ui="directory-section"] { min-inline-size: 0; }
 [data-ui="directory-heading"] {
   align-items: center;
-  background: var(--ui-surface);
-  color: var(--ui-primary);
+  background: var(--ui-window-bg);
+  color: var(--ui-accent);
   display: flex;
   font-size: 14px;
   font-weight: 600;

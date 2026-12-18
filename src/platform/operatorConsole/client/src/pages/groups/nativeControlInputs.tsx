@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Avatar, Button, Select, Slider, Space, BodyText } from '#ui';
+import { Avatar, Button, ComboBox, Slider, Space, BodyText } from '#ui';
 import { useOptionalPageData } from '../../app/hooks';
 import { errorMessage, withQueryParams } from '../../api/client';
 import type { JsonRecord } from '../../components/value';
@@ -84,11 +84,11 @@ export function GroupPhotoInput(props: { disabled: boolean; onChange: (value: un
     {preview ? <>
       <Avatar src={preview} size={88} alt="Group photo preview" />
       <label>Zoom <Slider aria-label="Crop zoom" min={1} max={3} step={0.05} value={zoom}
-        onChange={value => setZoom(value)} onChangeComplete={value => crop(value, horizontal, vertical)} /></label>
+        onChange={value => setZoom(value)} onCommit={value => crop(value, horizontal, vertical)} /></label>
       <label>Horizontal position <Slider aria-label="Horizontal crop position" value={horizontal}
-        onChange={setHorizontal} onChangeComplete={value => crop(zoom, value, vertical)} /></label>
+        onChange={setHorizontal} onCommit={value => crop(zoom, value, vertical)} /></label>
       <label>Vertical position <Slider aria-label="Vertical crop position" value={vertical}
-        onChange={setVertical} onChangeComplete={value => crop(zoom, horizontal, value)} /></label>
+        onChange={setVertical} onCommit={value => crop(zoom, horizontal, value)} /></label>
     </> : null}
     <Space>
       <Button disabled={props.disabled} busy={loading} onClick={() => fileInput.current?.click()}>Choose photo</Button>
@@ -129,8 +129,8 @@ export function NativeTargetPicker(props: {
       ).map(group => ({ value: group.chatId, label: [group.displayName, group.chatId].join(' · ') }));
   const label = props.kind === 'message' ? 'Message' : 'Group';
   return <>
-    <Select disabled={props.disabled} aria-label={label} placeholder={'Choose a ' + label.toLowerCase()}
-      showSearch allowClear optionFilterProp="label" options={options} loading={result.loading}
+    <ComboBox disabled={props.disabled} aria-label={label} placeholder={'Choose a ' + label.toLowerCase()}
+      searchable clearable searchField="label" options={options} loading={result.loading}
       onFocus={() => setLoad(true)} onChange={props.onChange} />
     {result.error ? <BodyText type="danger">{result.error}</BodyText> : null}
   </>;

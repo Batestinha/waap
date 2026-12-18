@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, List, Modal, Space, Tag, BodyText, ListRowContent, ListRow, RadioGroup } from '#ui';
+import { Alert, Button, RecordList, DialogPanel, Space, Tag, BodyText, ListRowContent, ListRow, RadioGroup } from '#ui';
 import { structuredBranches, structuredGet, type StructuredListLayout } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { parseTemplatePredicate, templatePredicateUsesValue } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import {
@@ -85,7 +85,7 @@ export function SafeDeleteDialog(props: {
   const [decisions, setDecisions] = useState(new Map<string, ConditionDecision>());
   useEffect(() => setDecisions(new Map()), [props.plan]);
   const plan = props.plan;
-  if (!plan) return <Modal open={false} footer={null} />;
+  if (!plan) return <DialogPanel open={false} />;
   const noun = plan.request.item.noun.toLowerCase();
   const name = plan.target?.label ?? String(structuredGet(plan.request.row, plan.request.item.labelPath) || noun);
   const blocking = plan.uses.filter((use) => use.kind === 'select');
@@ -106,8 +106,8 @@ export function SafeDeleteDialog(props: {
       <BodyText type="secondary">{plan.target?.kind === 'variable' ? `“${name}” is taken out; conditions on it read as unanswered.` : 'Reads the same for every answer still possible.'}</BodyText>
     </Space>;
   };
-  return <Modal open title={`Remove “${name}”?`} onCancel={props.onCancel} width={640}
-    footer={<Space>
+  return <DialogPanel open title={`Remove “${name}”?`} onDismiss={props.onCancel} width={640}
+    actions={<Space>
       <Button onClick={props.onCancel}>Cancel</Button>
       <Button variant="primary" destructive disabled={blocking.length > 0 || undecided.length > 0} onClick={() => props.onConfirm(decisions)}>
         {fixable ? `Update ${fixable === 1 ? 'it' : `these ${fixable}`} and remove` : `Remove ${noun}`}</Button>
@@ -115,13 +115,13 @@ export function SafeDeleteDialog(props: {
     <Space direction="vertical" size="middle" className="full-width">
       {plan.uses.length ? <BodyText>“{name}” is used in {plan.uses.length === 1 ? 'one place' : `${plan.uses.length} places`}:</BodyText>
         : <BodyText>Nothing else uses this {noun}.</BodyText>}
-      {plan.uses.length ? <List size="small" dataSource={plan.uses} renderItem={(use) => <ListRow
+      {plan.uses.length ? <RecordList size="small" records={plan.uses} renderRow={(use) => <ListRow
         actions={[<Button key="go" size="small" variant="link" onClick={() => props.onGoTo(use.site)}>Go to</Button>]}>
         <ListRowContent title={siteLabel(use.site, props.layout)} description={describe(use)} />
       </ListRow>} /> : null}
-      {otherLanguages.length ? <Alert type="info" showIcon
-        message={`Your edits will also appear as written in ${otherLanguages.map(language).join(', ')}.`} /> : null}
-      {blocking.length ? <Alert type="warning" showIcon message={`Choose another ${noun} where this one is selected, then remove it.`} /> : null}
+      {otherLanguages.length ? <Alert tone="info" withIcon
+        title={`Your edits will also appear as written in ${otherLanguages.map(language).join(', ')}.`} /> : null}
+      {blocking.length ? <Alert tone="warning" withIcon title={`Choose another ${noun} where this one is selected, then remove it.`} /> : null}
     </Space>
-  </Modal>;
+  </DialogPanel>;
 }

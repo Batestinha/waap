@@ -1,6 +1,6 @@
 import { ActionIcon } from './ActionIcon';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Avatar, Button, Dropdown, Heading, BodyParagraph } from '#ui';
+import { Avatar, Button, ActionMenu, Heading, BodyParagraph } from '#ui';
 import { ArrowLeft, Info, Puzzle, Smartphone, type LucideIcon } from "lucide-react";
 import { ChevronRight } from "#ui/icons";
 import { PluginContribution } from './PluginContribution';
@@ -145,15 +145,12 @@ export function WhatsAppInfoPane(props: {
             {props.description}
           </BodyParagraph> : null}
         </div>
-        <Dropdown trigger={['click']} menu={{
-          items: [
+        <ActionMenu actions={[
             { key: 'refresh', icon: <ActionIcon name="refresh" />, label: 'Refresh from WhatsApp', disabled: Boolean(props.loading) },
             { key: 'technical', icon: <Info size={16} />, label: 'Technical details' }
-          ],
-          onClick: ({ key }) => key === 'refresh' ? props.refresh() : open(key)
-        }}>
+          ]} onAction={(key) => key === 'refresh' ? props.refresh() : open(key)}>
           <Button variant="text" data-info-page="technical" aria-label="Settings options" icon={<ActionIcon name="overflow" />} />
-        </Dropdown>
+        </ActionMenu>
       </header>
       {BLOCKS.map(block => {
         const rows = ownPages.filter(page => (page.origin === 'contextual' ? 'plugin' : page.origin ?? 'native') === block.origin);

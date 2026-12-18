@@ -42,17 +42,17 @@ export function NativeOperationStatus(props: OperationTarget) {
   const operation = nativeControlOperationProgress(result);
   useEffect(() => { props.onStatus?.(operation?.status); }, [operation?.status, props.onStatus]);
   if (!operation && !error) {
-    return operationId ? <Alert type="info" message="Loading operation…" /> : null;
+    return operationId ? <Alert tone="info" title="Loading operation…" /> : null;
   }
   const status = operation?.status;
   const label = controlId === 'community.dismantle' ? 'Community dismantling' : 'Dismantling';
   return <Space direction="vertical" className="full-width">
-    {operation ? <Alert showIcon type={status === 'failed' ? 'error' : status === 'succeeded' ? 'success' : 'info'}
-      message={`${label} · ${status}`} description={operation.error}
+    {operation ? <Alert withIcon tone={status === 'failed' ? 'error' : status === 'succeeded' ? 'success' : 'info'}
+      title={`${label} · ${status}`} detail={operation.error}
       action={chatId ? <Button size="small" href={withQueryParams('/operations/activity', {
         runtimeBindingId, operationId: operation.operationId
       })}>View in Activity</Button> : null} /> : null}
-    {error ? <Alert type="warning" message="Could not read the operation" description={error}
+    {error ? <Alert tone="warning" title="Could not read the operation" detail={error}
       action={<Button size="small" onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
     {result ? <OperationResultSummary result={result} /> : null}
   </Space>;

@@ -3,9 +3,9 @@
   --console-ink: var(--wa-foreground);
   --console-bg: var(--wa-background);
   --console-surface: var(--wa-card);
-  --console-surface-2: var(--ui-surface-container);
-  --console-surface-3: var(--ui-surface-container-low);
-  --console-raised: var(--ui-surface-container-highest);
+  --console-surface-2: var(--ui-card-bg);
+  --console-surface-3: var(--ui-view-bg);
+  --console-raised: var(--ui-hover-bg);
   --console-header: var(--wa-sidebar);
   --console-hover: var(--wa-hover);
   --console-selected: var(--wa-secondary);

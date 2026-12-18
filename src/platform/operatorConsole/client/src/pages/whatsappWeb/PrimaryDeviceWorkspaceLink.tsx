@@ -63,20 +63,20 @@ export function PrimaryDeviceWorkspaceLink(props: { whatsAppSessionId: string; o
     {linking ? 'Linking with the primary device' : 'Link with the primary device'}
   </Button>;
   const outcome = error
-    ? <Alert type="error" showIcon message={error} />
+    ? <Alert tone="error" withIcon title={error} />
     : link?.state === 'linked'
-      ? <Alert type="success" showIcon message="The primary device linked WhatsApp Web to this account." />
+      ? <Alert tone="success" withIcon title="The primary device linked WhatsApp Web to this account." />
       : link?.state === 'failed'
-        ? <Alert type="error" showIcon message="The primary device could not link WhatsApp Web" description={link.detail} />
+        ? <Alert tone="error" withIcon title="The primary device could not link WhatsApp Web" detail={link.detail} />
         : linking
-          ? <Alert type="info" showIcon message="The primary device is entering WhatsApp's link code. This takes a minute or two; WhatsApp Web closes and opens again." />
+          ? <Alert tone="info" withIcon title="The primary device is entering WhatsApp's link code. This takes a minute or two; WhatsApp Web closes and opens again." />
           : null;
   if (props.banner) {
     // A strip above the viewer on wide screens only: on a phone it would push the viewer down (the session
     // information popover keeps the same button there).
-    return <Alert type="info" showIcon className="whatsapp-web-primary-device-banner"
-      message="Showing a QR code? The account's primary device can link WhatsApp Web, no scan needed."
-      description={outcome}
+    return <Alert tone="info" withIcon className="whatsapp-web-primary-device-banner"
+      title="Showing a QR code? The account's primary device can link WhatsApp Web, no scan needed."
+      detail={outcome}
       action={button} />;
   }
   return <div className="whatsapp-web-primary-device-link">{button}{outcome}</div>;

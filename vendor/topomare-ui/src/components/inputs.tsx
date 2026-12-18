@@ -10,17 +10,16 @@ const fieldSize = (size: Size) => (size === "small" ? "small" : size === "large"
 
 /* Input --------------------------------------------------------------------------------------- */
 
-export interface InputRef { focus: () => void; blur: () => void; input: HTMLInputElement | null; select: () => void }
 
 export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, "size" | "prefix"> {
   size?: Size;
   prefix?: React.ReactNode | undefined;
   suffix?: React.ReactNode | undefined;
   allowClear?: boolean | undefined;
-  addonBefore?: React.ReactNode | undefined;
-  addonAfter?: React.ReactNode | undefined;
+  leadingAddon?: React.ReactNode | undefined;
+  trailingAddon?: React.ReactNode | undefined;
   status?: "error" | "warning" | undefined;
-  onPressEnter?: ((event: React.KeyboardEvent<HTMLInputElement>) => void) | undefined;
+  onEnter?: ((event: React.KeyboardEvent<HTMLInputElement>) => void) | undefined;
   showCount?: boolean | undefined;
   count?: TextCount | undefined;
 }
@@ -50,16 +49,11 @@ function setNativeValue(input: HTMLInputElement | HTMLTextAreaElement, value: st
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, ref) {
+const InputBase = React.forwardRef<HTMLInputElement, InputProps>(function Input(props, ref) {
   const control = useFormItemControl(props);
-  const { size, prefix, suffix, allowClear, addonBefore, addonAfter, status, onPressEnter, onKeyDown, className, style, disabled, showCount, count, maxLength, ...rest } = control;
+  const { size, prefix, suffix, allowClear, leadingAddon, trailingAddon, status, onEnter, onKeyDown, className, style, disabled, showCount, count, maxLength, ...rest } = control;
   const inner = React.useRef<HTMLInputElement>(null);
-  React.useImperativeHandle(ref, () => ({
-    focus: () => inner.current?.focus(),
-    blur: () => inner.current?.blur(),
-    select: () => inner.current?.select(),
-    get input() { return inner.current; },
-  }));
+  React.useImperativeHandle(ref, () => inner.current!);
   const value = rest.value === undefined || rest.value === null ? undefined : String(rest.value);
   const [countedText, handleChange] = useCountedText<HTMLInputElement>(rest.value, rest.defaultValue, rest.onChange);
   const field = (
@@ -67,40 +61,40 @@ const InputBase = React.forwardRef<InputRef, InputProps>(function Input(props, r
       data-ui="input"
 
 
-      className={cn("ui-field", addonBefore || addonAfter ? "min-w-0 flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs" : "", className)}
+      className={cn("ui-field", leadingAddon || trailingAddon ? "min-w-0 flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs" : "", className)}
       data-size={fieldSize(size)}
       data-disabled={disabled || undefined}
       data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
-      style={addonBefore || addonAfter ? undefined : style}
+      style={leadingAddon || trailingAddon ? undefined : style}
     >
-      {prefix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-5">{prefix}</span> : null}
+      {prefix ? <span className="flex shrink-0 text-dim-fg [&_svg]:size-5">{prefix}</span> : null}
       <input
         ref={inner}
         disabled={disabled}
         maxLength={maxLength}
-        onKeyDown={(event) => { onKeyDown?.(event); if (event.key === "Enter") onPressEnter?.(event); }}
+        onKeyDown={(event) => { onKeyDown?.(event); if (event.key === "Enter") onEnter?.(event); }}
         {...rest}
         onChange={handleChange}
         value={value ?? (rest.value === null ? "" : undefined)}
       />
       {allowClear && value ? (
-        <button type="button" data-ui="input-clear" aria-label="Clear" tabIndex={-1} className="flex shrink-0 text-on-surface-variant [&_svg]:size-4"
+        <button type="button" data-ui="input-clear" aria-label="Clear" tabIndex={-1} className="flex shrink-0 text-dim-fg [&_svg]:size-4"
           onClick={() => { if (inner.current) { setNativeValue(inner.current, ""); inner.current.focus(); } }}>
           <X aria-hidden />
         </button>
       ) : null}
       {countLabel(countedText, showCount, count, maxLength) !== null
-        ? <span data-ui="input-count" className="shrink-0 text-body-sm text-on-surface-variant">{countLabel(countedText, showCount, count, maxLength)}</span> : null}
-      {suffix ? <span className="flex shrink-0 text-on-surface-variant [&_svg]:size-5">{suffix}</span> : null}
+        ? <span data-ui="input-count" className="shrink-0 text-body-small text-dim-fg">{countLabel(countedText, showCount, count, maxLength)}</span> : null}
+      {suffix ? <span className="flex shrink-0 text-dim-fg [&_svg]:size-5">{suffix}</span> : null}
     </span>
   );
-  if (!addonBefore && !addonAfter) return field;
-  const addon = "flex shrink-0 items-center whitespace-nowrap border border-outline bg-surface-high px-3 text-body-md text-on-surface-variant";
+  if (!leadingAddon && !trailingAddon) return field;
+  const addon = "flex shrink-0 items-center whitespace-nowrap border border-frame bg-popover-bg px-3 text-body text-dim-fg";
   return (
     <span data-ui="input-group" className="flex w-full items-stretch" style={style}>
-      {addonBefore ? <span className={cn(addon, "rounded-s-xs border-e-0")}>{addonBefore}</span> : null}
+      {leadingAddon ? <span className={cn(addon, "rounded-s-xs border-e-0")}>{leadingAddon}</span> : null}
       {field}
-      {addonAfter ? <span className={cn(addon, "rounded-e-xs border-s-0")}>{addonAfter}</span> : null}
+      {trailingAddon ? <span className={cn(addon, "rounded-e-xs border-s-0")}>{trailingAddon}</span> : null}
     </span>
   );
 });
@@ -109,22 +103,15 @@ export interface TextAreaProps extends Omit<React.TextareaHTMLAttributes<HTMLTex
   autoSize?: boolean | { minRows?: number | undefined; maxRows?: number | undefined } | undefined;
   showCount?: boolean | undefined;
   count?: TextCount | undefined;
-  allowClear?: boolean | undefined;
   status?: "error" | "warning" | undefined;
   size?: Size;
 }
 
-export interface TextAreaRef { focus: () => void; blur: () => void; resizableTextArea: { textArea: HTMLTextAreaElement } | undefined; nativeElement: HTMLTextAreaElement | null }
-const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(props, ref) {
+const TextArea = React.forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(props, ref) {
   const control = useFormItemControl(props);
-  const { autoSize, showCount, count, allowClear: _clear, status, size, className, style, disabled, rows, ...rest } = control;
+  const { autoSize, showCount, count, status, size, className, style, disabled, rows, ...rest } = control;
   const inner = React.useRef<HTMLTextAreaElement>(null);
-  React.useImperativeHandle(ref, () => ({
-    focus: () => inner.current?.focus(),
-    blur: () => inner.current?.blur(),
-    get resizableTextArea() { return inner.current ? { textArea: inner.current } : undefined; },
-    get nativeElement() { return inner.current; },
-  }), []);
+  React.useImperativeHandle(ref, () => inner.current!);
   const value = rest.value === undefined || rest.value === null ? undefined : String(rest.value);
   const [countedText, handleChange] = useCountedText<HTMLTextAreaElement>(rest.value, rest.defaultValue, rest.onChange);
   const min = typeof autoSize === "object" ? autoSize.minRows ?? 2 : 2;
@@ -143,12 +130,12 @@ const TextArea = React.forwardRef<TextAreaRef, TextAreaProps>(function TextArea(
       data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined} style={style}>
       <textarea ref={inner} disabled={disabled} rows={autoSize ? min : rows ?? 4} className="resize-y px-4" {...rest} onChange={handleChange} value={value ?? (rest.value === null ? "" : undefined)} />
       {countLabel(countedText, showCount, count, rest.maxLength) !== null
-        ? <span data-ui="input-count" className="self-end px-4 pb-1 text-body-sm text-on-surface-variant">{countLabel(countedText, showCount, count, rest.maxLength)}</span> : null}
+        ? <span data-ui="input-count" className="self-end px-4 pb-1 text-body-small text-dim-fg">{countLabel(countedText, showCount, count, rest.maxLength)}</span> : null}
     </span>
   );
 });
 
-const Password = React.forwardRef<InputRef, InputProps & { visibilityToggle?: boolean | undefined }>(function Password({ visibilityToggle = true, ...props }, ref) {
+const Password = React.forwardRef<HTMLInputElement, InputProps & { visibilityToggle?: boolean | undefined }>(function Password({ visibilityToggle = true, ...props }, ref) {
   const [visible, setVisible] = React.useState(false);
   return (
     <InputBase
@@ -166,10 +153,8 @@ const Password = React.forwardRef<InputRef, InputProps & { visibilityToggle?: bo
 
 export interface SearchProps extends InputProps {
   onSearch?: ((value: string, event?: React.SyntheticEvent) => void) | undefined;
-  enterButton?: React.ReactNode | boolean | undefined;
-  loading?: boolean | undefined;
 }
-const Search = React.forwardRef<InputRef, SearchProps>(function Search({ onSearch, enterButton: _enter, loading: _loading, onPressEnter, prefix, onChange, ...props }, ref) {
+const Search = React.forwardRef<HTMLInputElement, SearchProps>(function Search({ onSearch, onEnter, prefix, onChange, ...props }, ref) {
   return (
     <InputBase
       ref={ref}
@@ -177,7 +162,7 @@ const Search = React.forwardRef<InputRef, SearchProps>(function Search({ onSearc
       prefix={prefix ?? <SearchIcon aria-hidden />}
       {...props}
       onChange={(event) => { onChange?.(event); if (event.target.value === "" ) onSearch?.("", event); }}
-      onPressEnter={(event) => { onPressEnter?.(event); onSearch?.(event.currentTarget.value, event); }}
+      onEnter={(event) => { onEnter?.(event); onSearch?.(event.currentTarget.value, event); }}
     />
   );
 });
@@ -195,13 +180,12 @@ export interface InputNumberProps extends Omit<React.InputHTMLAttributes<HTMLInp
   step?: number | undefined;
   precision?: number | undefined;
   size?: Size;
-  addonAfter?: React.ReactNode | undefined;
-  addonBefore?: React.ReactNode | undefined;
+  trailingAddon?: React.ReactNode | undefined;
+  leadingAddon?: React.ReactNode | undefined;
   prefix?: React.ReactNode | undefined;
   controls?: boolean | undefined;
-  onPressEnter?: ((event: React.KeyboardEvent<HTMLInputElement>) => void) | undefined;
+  onEnter?: ((event: React.KeyboardEvent<HTMLInputElement>) => void) | undefined;
   status?: "error" | "warning" | undefined;
-  stringMode?: boolean | undefined;
 }
 
 function clampRound(n: number, min: number | undefined, max: number | undefined, precision: number | undefined): number {
@@ -215,8 +199,8 @@ function clampRound(n: number, min: number | undefined, max: number | undefined,
 /** Number field: typing is free, the value is parsed, clamped and rounded on blur or Enter. */
 export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(function InputNumber(props, ref) {
   const control = useFormItemControl(props);
-  const { value, defaultValue, onChange, min, max, step = 1, precision, size, addonAfter, addonBefore, prefix, controls = true, onPressEnter,
-    status, className, style, disabled, onBlur, onKeyDown, stringMode: _s, ...rest } = control;
+  const { value, defaultValue, onChange, min, max, step = 1, precision, size, trailingAddon, leadingAddon, prefix, controls = true, onEnter,
+    status, className, style, disabled, onBlur, onKeyDown, ...rest } = control;
   const controlled = value !== undefined;
   const toText = (v: number | string | null | undefined) => (v === null || v === undefined || v === "" ? "" : String(v));
   const [text, setText] = React.useState(toText(controlled ? value : defaultValue));
@@ -236,10 +220,10 @@ export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(
   };
   const field = (
     <span data-ui="input-number"
-      className={cn("ui-field pe-1", (addonAfter || addonBefore) && "min-w-0 flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs", className)}
+      className={cn("ui-field pe-1", (trailingAddon || leadingAddon) && "min-w-0 flex-1 rounded-none first:rounded-s-xs last:rounded-e-xs", className)}
       data-size={fieldSize(size)} data-disabled={disabled || undefined} data-invalid={status === "error" || control["aria-invalid"] ? "" : undefined}
-      style={addonAfter || addonBefore ? undefined : style}>
-      {prefix ? <span className="flex shrink-0 text-on-surface-variant">{prefix}</span> : null}
+      style={trailingAddon || leadingAddon ? undefined : style}>
+      {prefix ? <span className="flex shrink-0 text-dim-fg">{prefix}</span> : null}
       <input
         ref={ref}
         inputMode={precision === 0 ? "numeric" : "decimal"}
@@ -254,7 +238,7 @@ export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(
         onBlur={(event) => { commit(event.target.value); onBlur?.(event); }}
         onKeyDown={(event) => {
           onKeyDown?.(event);
-          if (event.key === "Enter") { commit(event.currentTarget.value); onPressEnter?.(event); }
+          if (event.key === "Enter") { commit(event.currentTarget.value); onEnter?.(event); }
           if (event.key === "ArrowUp") { event.preventDefault(); stepBy(1); }
           if (event.key === "ArrowDown") { event.preventDefault(); stepBy(-1); }
         }}
@@ -266,19 +250,19 @@ export const InputNumber = React.forwardRef<HTMLInputElement, InputNumberProps>(
       />
       {controls && !disabled ? (
         <span className="flex shrink-0 items-center">
-          <button type="button" tabIndex={-1} aria-label="Decrease" className="ui-state inline-flex size-7 items-center justify-center rounded-full text-on-surface-variant [&_svg]:size-4" onClick={() => stepBy(-1)}><Minus aria-hidden /></button>
-          <button type="button" tabIndex={-1} aria-label="Increase" className="ui-state inline-flex size-7 items-center justify-center rounded-full text-on-surface-variant [&_svg]:size-4" onClick={() => stepBy(1)}><Plus aria-hidden /></button>
+          <button type="button" tabIndex={-1} aria-label="Decrease" className="ui-state inline-flex size-7 items-center justify-center rounded-full text-dim-fg [&_svg]:size-4" onClick={() => stepBy(-1)}><Minus aria-hidden /></button>
+          <button type="button" tabIndex={-1} aria-label="Increase" className="ui-state inline-flex size-7 items-center justify-center rounded-full text-dim-fg [&_svg]:size-4" onClick={() => stepBy(1)}><Plus aria-hidden /></button>
         </span>
       ) : null}
     </span>
   );
-  if (!addonAfter && !addonBefore) return field;
-  const addon = "flex shrink-0 items-center whitespace-nowrap border border-outline bg-surface-high px-3 text-body-md text-on-surface-variant";
+  if (!trailingAddon && !leadingAddon) return field;
+  const addon = "flex shrink-0 items-center whitespace-nowrap border border-frame bg-popover-bg px-3 text-body text-dim-fg";
   return (
     <span data-ui="input-group" className="inline-flex w-full items-stretch" style={style}>
-      {addonBefore ? <span className={cn(addon, "rounded-s-xs border-e-0")}>{addonBefore}</span> : null}
+      {leadingAddon ? <span className={cn(addon, "rounded-s-xs border-e-0")}>{leadingAddon}</span> : null}
       {field}
-      {addonAfter ? <span className={cn(addon, "rounded-e-xs border-s-0")}>{addonAfter}</span> : null}
+      {trailingAddon ? <span className={cn(addon, "rounded-e-xs border-s-0")}>{trailingAddon}</span> : null}
     </span>
   );
 });
@@ -299,14 +283,14 @@ const box = "adw-check peer";
 const GroupContext = React.createContext<{ value: unknown[]; toggle: (value: unknown, checked: boolean) => void; disabled?: boolean | undefined } | null>(null);
 
 function CheckboxRoot(props: CheckboxProps) {
-  const control = useFormItemControl({ ...props, valuePropName: "checked" });
+  const control = useFormItemControl(props);
   const { checked, defaultChecked, indeterminate, onChange, value, className, children, style, disabled, ...rest } = control;
   const group = React.useContext(GroupContext);
   const ref = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => { if (ref.current) ref.current.indeterminate = !!indeterminate; }, [indeterminate]);
   const isChecked = group ? group.value.includes(value) : checked;
   return (
-    <label data-ui="checkbox" className={cn("inline-flex min-h-8 cursor-pointer items-center gap-2 text-body-md has-[:disabled]:cursor-default", className)} style={style}>
+    <label data-ui="checkbox" className={cn("inline-flex min-h-8 cursor-pointer items-center gap-2 text-body has-[:disabled]:cursor-default", className)} style={style}>
       <span className="relative inline-flex shrink-0 items-center justify-center">
         <input
           ref={ref}
@@ -321,7 +305,7 @@ function CheckboxRoot(props: CheckboxProps) {
           }}
           {...rest}
         />
-        <svg aria-hidden viewBox="0 0 18 18" className="pointer-events-none absolute size-[18px] text-on-primary opacity-0 peer-checked:opacity-100 peer-indeterminate:opacity-100">
+        <svg aria-hidden viewBox="0 0 18 18" className="pointer-events-none absolute size-[18px] text-accent-fg opacity-0 peer-checked:opacity-100 peer-indeterminate:opacity-100">
           {indeterminate ? <path d="M4 9h10" stroke="currentColor" strokeWidth="2" /> : <path d="M3.5 9.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" strokeWidth="2" />}
         </svg>
       </span>
@@ -376,15 +360,15 @@ function RadioRoot({ value, className, children, disabled, checked, onChange, ..
   const off = disabled ?? group?.disabled;
   if (group?.button) {
     return (
-      <label data-ui="radio-button" className={cn("ui-state relative inline-flex h-10 cursor-pointer items-center gap-2 border border-outline px-4 text-label-lg -ms-px first:ms-0 first:rounded-s-md last:rounded-e-md",
-        isChecked && "bg-primary-container text-on-primary-container", off && "cursor-default opacity-38", className)}>
+      <label data-ui="radio-button" className={cn("ui-state relative inline-flex h-10 cursor-pointer items-center gap-2 border border-frame px-4 text-control -ms-px first:ms-0 first:rounded-s-md last:rounded-e-md",
+        isChecked && "bg-accent-tint text-accent-ink", off && "cursor-default opacity-38", className)}>
         <input type="radio" className="sr-only" name={group.name} checked={isChecked} disabled={off} onChange={() => group.select(value)} {...rest} />
         {children}
       </label>
     );
   }
   return (
-    <label data-ui="radio" className={cn("inline-flex min-h-8 cursor-pointer items-center gap-2 text-body-md", off && "cursor-default opacity-38", className)}>
+    <label data-ui="radio" className={cn("inline-flex min-h-8 cursor-pointer items-center gap-2 text-body", off && "cursor-default opacity-38", className)}>
       <span className="relative inline-flex shrink-0 items-center justify-center">
         <input
           type="radio"
@@ -395,7 +379,7 @@ function RadioRoot({ value, className, children, disabled, checked, onChange, ..
           onChange={(event) => { group?.select(value); onChange?.({ target: { value, checked: event.target.checked } }); }}
           {...rest}
         />
-        <span className="pointer-events-none absolute size-2 rounded-full bg-on-primary opacity-0 peer-checked:opacity-100" />
+        <span className="pointer-events-none absolute size-2 rounded-full bg-accent-fg opacity-0 peer-checked:opacity-100" />
       </span>
       {children !== undefined ? <span className="min-w-0">{children}</span> : null}
     </label>
@@ -407,20 +391,18 @@ export interface RadioGroupProps extends Omit<React.HTMLAttributes<HTMLDivElemen
   defaultValue?: unknown;
   onChange?: ((event: RadioChangeEvent) => void) | undefined;
   options?: Array<{ label: React.ReactNode; value: string | number | boolean; disabled?: boolean | undefined } | string> | undefined;
-  optionType?: "default" | "button" | undefined;
-  buttonStyle?: "outline" | "solid" | undefined;
+  appearance?: "segmented" | undefined;
   disabled?: boolean | undefined;
-  size?: Size;
   name?: string | undefined;
 }
 function RadioGroup(props: RadioGroupProps) {
   const control = useFormItemControl(props);
-  const { value, defaultValue, onChange, options, optionType, buttonStyle: _b, disabled, size: _size, name, className, children, ...rest } = control;
+  const { value, defaultValue, onChange, options, appearance, disabled, name, className, children, ...rest } = control;
   const [inner, setInner] = React.useState<unknown>(defaultValue);
   const fallbackName = React.useId();
   const current = value !== undefined ? value : inner;
   const select = (next: unknown) => { if (value === undefined) setInner(next); onChange?.({ target: { value: next, checked: true } }); };
-  const button = optionType === "button";
+  const button = appearance === "segmented";
   return (
     <RadioGroupContext.Provider value={{ value: current, select, name: name ?? fallbackName, disabled, button }}>
       <div data-ui="radio-group" role="radiogroup" className={cn(button ? "inline-flex" : "flex flex-wrap gap-x-6", className)} {...rest}>
@@ -443,24 +425,24 @@ export interface SwitchProps extends Omit<React.HTMLAttributes<HTMLButtonElement
   defaultChecked?: boolean | undefined;
   onChange?: ((checked: boolean, event: Event) => void) | undefined;
   disabled?: boolean | undefined;
-  loading?: boolean | undefined;
+  busy?: boolean | undefined;
   size?: "small" | "default" | undefined;
-  checkedChildren?: React.ReactNode | undefined;
-  unCheckedChildren?: React.ReactNode | undefined;
+  labels?: { on: React.ReactNode; off: React.ReactNode } | undefined;
   id?: string | undefined;
 }
 export function Switch(props: SwitchProps) {
-  const control = useFormItemControl({ ...props, valuePropName: "checked" });
-  const { checked, defaultChecked, onChange, disabled, loading, size, checkedChildren, unCheckedChildren, className, ...rest } = control;
+  const control = useFormItemControl(props);
+  const { checked, defaultChecked, onChange, disabled, busy, size, labels, className, ...rest } = control;
   const small = size === "small";
   const [on, setOn] = React.useState(!!defaultChecked);
   const isOn = checked ?? on;
-  const label = isOn ? checkedChildren : unCheckedChildren;
+  const label = isOn ? labels?.on : labels?.off;
   return (
     <span data-ui="switch" className={cn("inline-flex items-center gap-2 align-middle", className)}>
       <BaseSwitch.Root
         checked={isOn}
-        disabled={disabled || loading}
+        disabled={disabled || busy}
+        aria-busy={busy || undefined}
         onCheckedChange={(next: boolean, details: { event: Event }) => { if (checked === undefined) setOn(next); onChange?.(next, details.event); }}
         className="adw-switch"
         data-size={small ? "small" : "regular"}
@@ -468,7 +450,7 @@ export function Switch(props: SwitchProps) {
       >
         <BaseSwitch.Thumb className="adw-switch-thumb" />
       </BaseSwitch.Root>
-      {label !== undefined ? <span className="text-label-md text-on-surface-variant">{label}</span> : null}
+      {label !== undefined ? <span className="text-caption text-dim-fg">{label}</span> : null}
     </span>
   );
 }
@@ -479,16 +461,14 @@ export interface SliderProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
   value?: number | undefined;
   defaultValue?: number | undefined;
   onChange?: ((value: number) => void) | undefined;
-  onChangeComplete?: ((value: number) => void) | undefined;
+  onCommit?: ((value: number) => void) | undefined;
+  valueText?: ((value: number) => string) | undefined;
   min?: number | undefined;
   max?: number | undefined;
   step?: number | null | undefined;
   marks?: Record<number, React.ReactNode> | undefined;
-  tooltip?: { formatter?: ((value?: number) => React.ReactNode) | null | undefined; open?: boolean | undefined } | undefined;
-  included?: boolean | undefined;
-  ariaLabelForHandle?: string | undefined;
 }
-export function Slider({ value, defaultValue, onChange, onChangeComplete, min = 0, max = 100, step = 1, marks, tooltip: _t, included: _i, ariaLabelForHandle, className, style, ...rest }: SliderProps) {
+export function Slider({ value, defaultValue, onChange, onCommit, min = 0, max = 100, step = 1, marks, valueText, className, style, ...rest }: SliderProps) {
   const [inner, setInner] = React.useState(defaultValue ?? min);
   const current = value ?? inner;
   const percent = ((current - min) / (max - min || 1)) * 100;
@@ -500,16 +480,16 @@ export function Slider({ value, defaultValue, onChange, onChangeComplete, min = 
         max={max}
         step={step ?? (marks && Object.keys(marks).every((k) => Number.isInteger(Number(k))) ? 1 : "any")}
         value={current}
-        aria-label={ariaLabelForHandle ?? rest["aria-label"]}
+        aria-valuetext={valueText?.(current)}
         onChange={(event) => { const v = Number(event.target.value); if (value === undefined) setInner(v); onChange?.(v); }}
-        onPointerUp={(event) => onChangeComplete?.(Number((event.target as HTMLInputElement).value))}
-        onKeyUp={(event) => onChangeComplete?.(Number((event.target as HTMLInputElement).value))}
+        onPointerUp={(event) => onCommit?.(Number((event.target as HTMLInputElement).value))}
+        onKeyUp={(event) => onCommit?.(Number((event.target as HTMLInputElement).value))}
         className="adw-scale"
-        style={{ background: `linear-gradient(to right, var(--ui-primary) ${percent}%, var(--adw-divider) ${percent}%) center / 100% 4px no-repeat` }}
+        style={{ background: `linear-gradient(to right, var(--ui-accent) ${percent}%, var(--adw-divider) ${percent}%) center / 100% 4px no-repeat` }}
         {...rest}
       />
       {marks ? (
-        <div className="relative h-5 text-label-sm text-on-surface-variant">
+        <div className="relative h-5 text-caption-small text-dim-fg">
           {Object.entries(marks).map(([mark, label]) => (
             <span key={mark} className="absolute -translate-x-1/2" style={{ left: `${((Number(mark) - min) / (max - min || 1)) * 100}%` }}>{label}</span>
           ))}
@@ -551,7 +531,7 @@ export function Segmented<V extends SegmentedValue = SegmentedValue>({ options, 
     target?.click();
   }
   return (
-    <div data-ui="segmented" role="radiogroup" className={cn("inline-flex max-w-full overflow-x-auto rounded-md border border-outline", block && "flex w-full", className)} {...rest}>
+    <div data-ui="segmented" role="radiogroup" className={cn("inline-flex max-w-full overflow-x-auto rounded-md border border-frame", block && "flex w-full", className)} {...rest}>
       {normalized.map((option, index) => {
         const selected = option.value === current;
         const off = disabled || option.disabled;
@@ -567,10 +547,10 @@ export function Segmented<V extends SegmentedValue = SegmentedValue>({ options, 
             disabled={off}
             data-selected={selected || undefined}
             className={cn(
-              "ui-state inline-flex min-w-12 grow shrink-0 items-center justify-center gap-2 whitespace-nowrap px-3 text-label-lg font-medium text-on-surface",
+              "ui-state inline-flex min-w-12 grow shrink-0 items-center justify-center gap-2 whitespace-nowrap px-3 text-control font-medium text-window-fg",
               size === "small" ? "h-8" : "h-10", "pointer-coarse:min-h-12",
-              index > 0 && "border-s border-outline",
-              selected && "bg-selected text-on-surface",
+              index > 0 && "border-s border-frame",
+              selected && "bg-selected text-window-fg",
               off && "opacity-38",
               "[&_svg]:size-[18px]",
             )}

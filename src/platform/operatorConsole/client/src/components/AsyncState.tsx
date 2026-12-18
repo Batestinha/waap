@@ -16,26 +16,26 @@ export function AsyncBoundary<T>(props: {
 }): ReactElement {
   const view = asyncStateView(props.state);
   if (view === 'loading') {
-    return <Skeleton active paragraph={{ rows: 6 }} />;
+    return <Skeleton paragraph={{ rows: 6 }} />;
   }
   if (view === 'error') {
-    return <Alert type="error" showIcon message="Unable to load data" description={props.state.error} />;
+    return <Alert tone="error" withIcon title="Unable to load data" detail={props.state.error} />;
   }
   if (view === 'empty') {
-    return <Alert type="info" showIcon message="No data returned" />;
+    return <Alert tone="info" withIcon title="No data returned" />;
   }
   const data = props.state.data;
   if (data === null) {
-    return <Alert type="info" showIcon message="No data returned" />;
+    return <Alert tone="info" withIcon title="No data returned" />;
   }
   if (view === 'stale') {
     return (
       <>
         <Alert
-          type="warning"
-          showIcon
-          message="Using last loaded data"
-          description={props.state.error}
+          tone="warning"
+          withIcon
+          title="Using last loaded data"
+          detail={props.state.error}
           action={<Button size="small" icon={<ActionIcon name="refresh" />} onClick={props.state.reload}>Retry</Button>}
           style={{ marginBottom: 12 }}
         />

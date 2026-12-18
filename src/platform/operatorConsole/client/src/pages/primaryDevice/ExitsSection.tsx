@@ -1,6 +1,6 @@
 import {
-  useWatch, useForm, Field, useFeedback, Alert, Button, Form, Input, Modal, Popconfirm, Radio, Select, Space,
-  Upload, BodyText, BodyParagraph, TextArea, FileDrop, RadioGroup,
+  useFormValue, useFormController, Field, useFeedback, Alert, Button, Form, Input, DialogPanel, ConfirmAction, Radio, ComboBox, Space,
+  BodyText, BodyParagraph, TextArea, FileDrop, RadioGroup,
 } from "#ui";
 
 import type { ReactElement } from 'react';
@@ -44,18 +44,18 @@ function removeRefusal(exit: ExitView): string | null {
 
 /** Says what the host answered, and reloads the page. */
 function useResult(reload: () => void): (result: ExitResult, done: string) => boolean {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   return (result, done) => {
     reload();
     if (result.message === null) {
-      message.info('Asked. The host takes it at its next pass; this page shows the result.');
+      toast.info('Asked. The host takes it at its next pass; this page shows the result.');
       return true;
     }
     if (result.ok) {
-      message.success(done);
+      toast.success(done);
       return true;
     }
-    message.error(result.message);
+    toast.error(result.message);
     return false;
   };
 }
@@ -67,7 +67,7 @@ function useResult(reload: () => void): (result: ExitResult, done: string) => bo
  */
 export function ExitsSection(props: { exits: ExitsView; reload: () => void }): ReactElement {
   const { exits } = props;
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -77,15 +77,15 @@ export function ExitsSection(props: { exits: ExitsView; reload: () => void }): R
     try {
       answered(await api<ExitResult>(`${EXITS_API}/${encodeURIComponent(name)}`, { method: 'DELETE' }), `${name} removed.`);
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setRemoving(null);
     }
   };
   if (!exits.reported) {
     return <Section title="Exits">
-      <Alert type="info" showIcon message="The host does not report exits"
-        description="silver-rabbit-net reports its exits here once it has the console's folder (console = … in silver-rabbit-net.toml). Until then exits are set up on the host." />
+      <Alert tone="info" withIcon title="The host does not report exits"
+        detail="silver-rabbit-net reports its exits here once it has the console's folder (console = … in silver-rabbit-net.toml). Until then exits are set up on the host." />
     </Section>;
   }
   return <>
@@ -110,11 +110,10 @@ export function ExitsSection(props: { exits: ExitsView; reload: () => void }): R
             title={exit.name}
             subtitle={exitText(exit)}
             meta={<StatusLabel tone={tone}>{exit.problem ? 'Problem' : exit.up ? 'Up' : 'Down'}</StatusLabel>}
-            trailing={<Popconfirm title={`Remove ${exit.name}?`} description="Its WireGuard link goes down; the host keeps its config aside." okText="Remove"
-              okButtonProps={{ destructive: true }} disabled={Boolean(refusal)} onConfirm={() => remove(exit.name)}>
+            trailing={<ConfirmAction confirm={{ label: "Remove", onPress: () => remove(exit.name), destructive: true }} title={`Remove ${exit.name}?`} detail="Its WireGuard link goes down; the host keeps its config aside." disabled={Boolean(refusal)}>
               <Button size="small" destructive icon={<Trash2 size={14} />} disabled={Boolean(refusal)} title={refusal ?? undefined}
                 busy={removing === exit.name} aria-label={`Remove ${exit.name}`}>Remove</Button>
-            </Popconfirm>} />;
+            </ConfirmAction>} />;
         })}
         {!exits.exits.length ? <BodyText type="secondary">No exits yet.</BodyText> : null}
       </div>
@@ -145,23 +144,23 @@ interface AddForm {
 }
 
 function AddExitModal(props: { exits: ExitsView; onClose: () => void; answered: (result: ExitResult, done: string) => boolean }): ReactElement {
-  const { message } = useFeedback();
-  const [form] = useForm<AddForm>();
+  const { toast } = useFeedback();
+  const form = useFormController<AddForm>();
   const [saving, setSaving] = useState(false);
   const [making, setMaking] = useState(false);
   const [keys, setKeys] = useState(props.exits.keys);
-  const name = (useWatch('name', form) ?? '').trim();
-  const keySource = useWatch('key', form) ?? 'config';
+  const name = (useFormValue('name', form) ?? '').trim();
+  const keySource = useFormValue('key', form) ?? 'config';
   const madeKey = keys.find((key) => key.name === name);
   const makeKey = async () => {
     setMaking(true);
     try {
       const result = await api<ExitResult>(`${EXITS_API}/keys`, { method: 'POST', bodyJson: { name } });
       setKeys(result.exits.keys);
-      if (result.message === null) message.info('Asked. The host makes the key at its next pass; open this again to see it.');
-      else if (!result.ok) message.error(result.message);
+      if (result.message === null) toast.info('Asked. The host makes the key at its next pass; open this again to see it.');
+      else if (!result.ok) toast.error(result.message);
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setMaking(false);
     }
@@ -172,20 +171,20 @@ function AddExitModal(props: { exits: ExitsView; onClose: () => void; answered: 
       const result = await api<ExitResult>(EXITS_API, { method: 'POST', bodyJson: { name: values.name.trim(), config: values.config } });
       if (props.answered(result, `${values.name.trim()} added. It comes up within a pass.`)) props.onClose();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setSaving(false);
     }
   };
-  return <Modal open title="Add an exit" onCancel={props.onClose} destroyOnHidden width={640}
-    footer={[
+  return <DialogPanel open title="Add an exit" onDismiss={props.onClose} unmountOnClose width={640}
+    actions={[
       <Button key="cancel" onClick={props.onClose}>Cancel</Button>,
       <Button key="save" variant="primary" busy={saving} disabled={!props.exits.canSeal || (keySource === 'host' && !madeKey)} onClick={() => form.submit()}>Add exit</Button>
     ]}>
-    {!props.exits.canSeal ? <Alert type="warning" showIcon className="primary-device-identity-alert" message="The host cannot open sealed configs"
-      description="It needs python3-cryptography. No config is sent until it can." /> : null}
-    <Form<AddForm> form={form} layout="vertical" initialValues={{ name: '', key: 'config', config: '' }} onFinish={(values) => void save(values)}>
-      <Field name="name" label="Name" extra="Letters, digits, dots, dashes and underscores, such as the provider's server name."
+    {!props.exits.canSeal ? <Alert tone="warning" withIcon className="primary-device-identity-alert" title="The host cannot open sealed configs"
+      detail="It needs python3-cryptography. No config is sent until it can." /> : null}
+    <Form<AddForm> controller={form} layout="vertical" defaultValues={{ name: '', key: 'config', config: '' }} onValidSubmit={(values) => void save(values)}>
+      <Field name="name" label="Name" description="Letters, digits, dots, dashes and underscores, such as the provider's server name."
         rules={[{ required: true, message: 'Give the exit a name.' }, { pattern: NAME_PATTERN, message: 'Letters, digits, ".", "_" and "-", starting with a letter or digit, 64 at most.' },
           { validator: async (_rule, value: string) => { if (props.exits.exits.some((exit) => exit.name === (value ?? '').trim())) throw new Error('An exit has this name already.'); } }]}>
         <Input maxLength={64} autoComplete="off" />
@@ -200,24 +199,24 @@ function AddExitModal(props: { exits: ExitsView; onClose: () => void; answered: 
       </Field>
       {keySource === 'host' ? <div className="primary-device-exit-make">
         {madeKey
-          ? <Alert type="success" showIcon message="Register this public key with the provider, then paste the config it gives you (without PrivateKey)"
-            description={<BodyText code copyable>{madeKey.publicKey}</BodyText>} />
+          ? <Alert tone="success" withIcon title="Register this public key with the provider, then paste the config it gives you (without PrivateKey)"
+            detail={<BodyText code copyable>{madeKey.publicKey}</BodyText>} />
           : <Button icon={<KeyRound size={15} />} busy={making} disabled={!NAME_PATTERN.test(name)} onClick={() => void makeKey()}>Make the key</Button>}
       </div> : null}
-      <Field name="config" label="The WireGuard config" extra="A wg-quick config: [Interface] with Address and DNS, [Peer] with PublicKey, AllowedIPs = 0.0.0.0/0 and Endpoint. Drop the .conf file or paste it."
+      <Field name="config" label="The WireGuard config" description="A wg-quick config: [Interface] with Address and DNS, [Peer] with PublicKey, AllowedIPs = 0.0.0.0/0 and Endpoint. Drop the .conf file or paste it."
         rules={[{ required: true, message: 'Add the config.' }, { max: 16384, message: 'A config is 16 KiB at most.' }]}>
         <TextArea rows={8} spellCheck={false} autoComplete="off" className="primary-device-exit-config" placeholder={'[Interface]\nAddress = …\nDNS = …\n\n[Peer]\nPublicKey = …\nAllowedIPs = 0.0.0.0/0\nEndpoint = …'} />
       </Field>
-      <FileDrop accept=".conf,text/plain" maxCount={1} showUploadList={false}
-        beforeUpload={(file) => {
-          void file.text().then((text) => form.setFieldsValue({ config: text, ...(form.getFieldValue('name') ? {} : { name: file.name.replace(/\.conf$/i, '').slice(0, 64) }) }));
-          return false;
+      <FileDrop accept=".conf,text/plain" limit={1}
+        onFiles={([file]) => {
+          if (!file) return;
+          void file.text().then((text) => form.patchValues({ config: text, ...(form.getValue('name') ? {} : { name: file.name.replace(/\.conf$/i, '').slice(0, 64) }) }));
         }}>
-        <p className="m-0 flex justify-center text-primary"><UploadIcon size={22} /></p>
-        <p className="m-0 mt-2 text-body-md">Drop a .conf file here, or click to choose one</p>
+        <p className="m-0 flex justify-center text-accent"><UploadIcon size={22} /></p>
+        <p className="m-0 mt-2 text-body">Drop a .conf file here, or click to choose one</p>
       </FileDrop>
     </Form>
-  </Modal>;
+  </DialogPanel>;
 }
 
 interface SettingsForm {
@@ -226,8 +225,8 @@ interface SettingsForm {
 }
 
 function ExitSettingsModal(props: { exits: ExitsView; onClose: () => void; answered: (result: ExitResult, done: string) => boolean }): ReactElement {
-  const { message } = useFeedback();
-  const [form] = useForm<SettingsForm>();
+  const { toast } = useFeedback();
+  const form = useFormController<SettingsForm>();
   const [saving, setSaving] = useState(false);
   const any = '';
   const save = async (values: SettingsForm) => {
@@ -237,21 +236,21 @@ function ExitSettingsModal(props: { exits: ExitsView; onClose: () => void; answe
       const result = await api<ExitResult>(`${EXITS_API}/settings`, { method: 'PUT', bodyJson: { whenFull: values.whenFull, assign } });
       if (props.answered(result, 'Exit settings saved. An assigned exit applies at the app\'s next start.')) props.onClose();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setSaving(false);
     }
   };
   const names = props.exits.exits.filter((exit) => !exit.system).map((exit) => exit.name);
-  return <Modal open title="Exit settings" onCancel={props.onClose} destroyOnHidden
-    footer={[
+  return <DialogPanel open title="Exit settings" onDismiss={props.onClose} unmountOnClose
+    actions={[
       <Button key="cancel" onClick={props.onClose}>Cancel</Button>,
       <Button key="save" variant="primary" busy={saving} onClick={() => form.submit()}>Save</Button>
     ]}>
-    <Form<SettingsForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
-      initialValues={{ whenFull: props.exits.whenFull ?? 'refuse', assign: Object.fromEntries(props.exits.apps.map((key) => [key, props.exits.assign[key] ?? any])) }}>
+    <Form<SettingsForm> controller={form} layout="vertical" onValidSubmit={(values) => void save(values)}
+      defaultValues={{ whenFull: props.exits.whenFull ?? 'refuse', assign: Object.fromEntries(props.exits.apps.map((key) => [key, props.exits.assign[key] ?? any])) }}>
       <Field name="whenFull" label="Host allocation fallback"
-        extra="The Separate identities setting governs account placement. New dedicated accounts use free exits from this pool.">
+        description="The Separate identities setting governs account placement. New dedicated accounts use free exits from this pool.">
         <RadioGroup>
           <Space direction="vertical">
             <Radio value="refuse">Waits: its app does not start until an exit is free</Radio>
@@ -262,9 +261,9 @@ function ExitSettingsModal(props: { exits: ExitsView; onClose: () => void; answe
       <BodyText strong>Assigned exits</BodyText>
       <BodyParagraph type="secondary">An app with an assigned exit leaves through it from its next start, and does not start while that exit is down. Apps on the host's address are set on the host.</BodyParagraph>
       {props.exits.apps.map((key) => <Field key={key} name={['assign', key]} label={identityKeyText(key)}>
-        <Select options={[{ value: any, label: 'Any free exit' }, ...names.map((name) => ({ value: name, label: name }))]} />
+        <ComboBox options={[{ value: any, label: 'Any free exit' }, ...names.map((name) => ({ value: name, label: name }))]} />
       </Field>)}
       {!props.exits.apps.length ? <BodyText type="secondary">No app has an identity of its own yet.</BodyText> : null}
     </Form>
-  </Modal>;
+  </DialogPanel>;
 }

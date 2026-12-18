@@ -1,7 +1,7 @@
 import { useFeedback } from "#ui";
 import { ActionIcon } from './ActionIcon';
 import type { ReactElement } from 'react';
-import { Button, Popconfirm, Space, Tooltip } from '#ui';
+import { Button, ConfirmAction, Space, Tooltip } from '#ui';
 import { ExternalLink, Eye, Play, RotateCw, Square } from "lucide-react";
 import { Settings } from "#ui/icons";
 import { useNavigate } from 'react-router-dom';
@@ -16,17 +16,17 @@ export function OperatorConsoleActions(props: {
   confirmationDescription?: string | undefined;
 }): ReactElement | null {
   const navigate = useNavigate();
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   if (!props.actions.length) {
     return null;
   }
   const run = async (action: Extract<OperatorConsoleOverviewAction, { kind: 'request' }>) => {
     try {
       await api(action.path, { method: action.method, bodyJson: {} });
-      message.success(`${action.label} completed.`);
+      toast.success(`${action.label} completed.`);
       props.reload();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
   return (
@@ -52,15 +52,13 @@ export function OperatorConsoleActions(props: {
         );
         if (action.kind === 'request' && action.confirm) {
           return (
-            <Popconfirm
+            <ConfirmAction confirm={{ label: "Run", onPress: () => void run(action) }}
               key={`${action.kind}-${action.label}-${action.path}`}
               title={action.label}
-              description={props.confirmationDescription ?? 'Confirm this runtime action.'}
-              okText="Run"
-              onConfirm={() => void run(action)}
+              detail={props.confirmationDescription ?? 'Confirm this runtime action.'}
             >
               {button}
-            </Popconfirm>
+            </ConfirmAction>
           );
         }
         return button;

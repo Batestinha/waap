@@ -1,6 +1,6 @@
 import {
-  Field, AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, Select,
-  Space, Switch, Tooltip, modal, BodyText,
+  Field, AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, ComboBox,
+  Space, Switch, Tooltip, dialogs, BodyText,
 } from "#ui";
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
@@ -10,7 +10,7 @@ import { useRowKeys } from './rowKeys';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { SelectProps } from '#ui';
+import type { ComboBoxProps } from '#ui';
 
 import { ArrowDown, ArrowUp, CircleHelp } from "lucide-react";
 import { Plus, Trash2 } from "#ui/icons";
@@ -41,7 +41,7 @@ export function SchemaForm(props: {
       : left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order), [props.controls, props.sectionOrder]);
 
   if (!visible.length) {
-    return <Alert type="info" showIcon message="No configurable controls are registered for this page." />;
+    return <Alert tone="info" withIcon title="No configurable controls are registered for this page." />;
   }
 
   const sections = new Map<string, ControlValueResponse[]>();
@@ -121,7 +121,7 @@ function ControlField(props: {
     if (descriptor.dangerous) {
       confirming.current = true;
       const accepted = await new Promise<boolean>(resolve => {
-        void modal.confirm({ title: `Apply ${descriptor.label}?`, content: descriptor.confirmation?.message, okText: 'Apply', okType: 'danger' }).then(resolve);
+        void dialogs.confirm({ title: `Apply ${descriptor.label}?`, content: descriptor.confirmation?.message, confirm: { label: 'Apply', destructive: true },}).then(resolve);
       });
       confirming.current = false;
       if (!accepted) {
@@ -220,11 +220,10 @@ function ControlField(props: {
   }
   return (
     <Field
-      colon={false}
       label={<ControlLabel label={descriptor.label} tooltip={tooltip} />}
       className={`schema-form-item${inline ? ' schema-form-item-inline' : ''}`}
-      validateStatus={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
-      help={feedback}
+      status={saveError ? 'error' : props.control.validationWarnings.length ? 'warning' : ''}
+      message={feedback}
       {...(help ? { extra: <BodyText type="secondary">{help}</BodyText> } : {})}
     >
       {editor}
@@ -277,7 +276,7 @@ function renderControlInput(input: {
     </Space>;
   }
   if (descriptor.ui.widget === 'builder') {
-    return <Alert type="info" showIcon message="This setting is edited through a dedicated builder." />;
+    return <Alert tone="info" withIcon title="This setting is edited through a dedicated builder." />;
   }
   return (
     <SchemaValueInput
@@ -344,7 +343,7 @@ export function SchemaValueInput(props: {
       return (
         <StringListInput
           value={arrayDraft(props.value).map(String)}
-          mode={props.ui?.widget === 'entity-picker' ? 'multiple' : 'tags'}
+          optionsOnly={props.ui?.widget === 'entity-picker'}
           disabled={Boolean(props.disabled)}
           options={stringOptions}
           autoCommit={props.autoCommitStringLists}
@@ -395,12 +394,12 @@ export function SchemaValueInput(props: {
   }
   if (props.ui?.widget === 'select' || props.ui?.widget === 'segmented' || props.schema.type === 'enum') {
     return (
-      <Select
+      <ComboBox
         disabled={Boolean(props.disabled)}
         value={props.value === '' ? undefined : String(props.value)}
         placeholder="Unset"
-        showSearch={options.length > 8}
-        optionFilterProp="label"
+        searchable={options.length > 8}
+        searchField="label"
         // Never wider than its column: a narrow grid cell must not push the select into its neighbour.
         style={{ minWidth: 'min(260px, 100%)', width: '100%', maxWidth: 480 }}
         options={options.map((option) => ({ value: option.value, label: option.label }))}
@@ -418,7 +417,7 @@ export function SchemaValueInput(props: {
       <StringListInput
         value={values}
         disabled={Boolean(props.disabled)}
-        mode="multiple"
+        optionsOnly
         allowClear
         maxCount={1}
         options={stringOptionsWithCurrent(stringOptions, current)}
@@ -436,7 +435,7 @@ export function SchemaValueInput(props: {
         value={typeof props.value === 'number' ? props.value : Number(props.value)}
         onChange={(value) => props.onChange(value)}
         onBlur={() => props.onCommit(props.value)}
-        {...(props.schema.unit ? { addonAfter: unitLabel(props.schema.unit) } : {})}
+        {...(props.schema.unit ? { trailingAddon: unitLabel(props.schema.unit) } : {})}
         {...(props.schema.min !== undefined ? { min: props.schema.min } : {})}
         {...(props.schema.max !== undefined ? { max: props.schema.max } : {})}
       />
@@ -563,24 +562,18 @@ export function StringListInput(props: {
   disabled?: boolean | undefined;
   placeholder?: string | undefined;
   options?: StringListInputOption[] | undefined;
-  mode?: 'multiple' | 'tags' | undefined;
+  optionsOnly?: boolean | undefined;
   allowClear?: boolean | undefined;
   loading?: boolean | undefined;
   className?: string | undefined;
   maxCount?: number | undefined;
-  maxTagCount?: SelectProps<string[]>['maxTagCount'] | undefined;
-  optionFilterProp?: string | undefined;
-  optionLabelProp?: string | undefined;
-  popupMatchSelectWidth?: boolean | number | undefined;
-  tokenSeparators?: string[] | undefined;
-  optionRender?: SelectProps<string[]>['optionRender'] | undefined;
+  separators?: string[] | undefined;
+  optionRender?: ComboBoxProps<string[]>['renderOption'] | undefined;
   autoCommit?: boolean | undefined;
   onChange?: ((value: string[]) => void) | undefined;
   onCommit?: ((value: string[]) => void) | undefined;
 }): ReactElement {
-  const mode = props.mode ?? 'tags';
   const className = ['full-width', props.className].filter(Boolean).join(' ');
-  const optionFilterProp = props.optionFilterProp ?? 'searchText';
   const options = props.options?.map((option) => ({
     value: option.value,
     label: option.label,
@@ -589,25 +582,21 @@ export function StringListInput(props: {
     ...(option.disabled !== undefined ? { disabled: option.disabled } : {})
   }));
   return (
-    <Select
+    <ComboBox multiple allowCustomValues={!props.optionsOnly}
       {...(props.id !== undefined ? { id: props.id } : {})}
       aria-label={props.ariaLabel}
-      mode={mode}
       disabled={Boolean(props.disabled)}
       value={props.value ?? []}
-      {...(props.allowClear !== undefined ? { allowClear: props.allowClear } : {})}
+      clearable={props.allowClear}
       {...(props.loading !== undefined ? { loading: props.loading } : {})}
       {...(options ? { options } : {})}
-      {...(props.maxCount !== undefined ? { maxCount: props.maxCount } : {})}
-      {...(props.maxTagCount !== undefined ? { maxTagCount: props.maxTagCount } : {})}
-      showSearch
-      optionFilterProp={optionFilterProp}
-      optionLabelProp={props.optionLabelProp ?? 'label'}
-      {...(props.popupMatchSelectWidth !== undefined ? { popupMatchSelectWidth: props.popupMatchSelectWidth } : {})}
-      {...(mode === 'tags' ? { tokenSeparators: props.tokenSeparators ?? [',', '\n'] } : {})}
+      selectionLimit={props.maxCount}
+      searchable
+      searchField="searchText"
+      separators={props.optionsOnly ? undefined : props.separators ?? [',', '\n']}
       placeholder={props.placeholder ?? 'Add values'}
       className={className}
-      optionRender={props.optionRender ?? defaultStringListOptionRender}
+      renderOption={props.optionRender ?? defaultStringListOptionRender}
       onChange={(value) => {
         const next = value.map((item) => item.trim()).filter(Boolean);
         props.onChange?.(next);
@@ -619,7 +608,7 @@ export function StringListInput(props: {
   );
 }
 
-const defaultStringListOptionRender: NonNullable<SelectProps<string[]>['optionRender']> = (option) => {
+const defaultStringListOptionRender: NonNullable<ComboBoxProps<string[]>['renderOption']> = (option) => {
   const data = option.data as Partial<StringListInputOption> | undefined;
   const label = data?.label ?? option.label;
   const reference = data?.reference?.trim();

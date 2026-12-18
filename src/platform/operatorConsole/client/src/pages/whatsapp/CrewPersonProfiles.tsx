@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Empty, List, Popconfirm, Space, Switch, Tag, BodyText, ListRow } from "#ui";
+import { useFeedback, Alert, Button, Empty, RecordList, ConfirmAction, Space, Switch, Tag, BodyText, ListRow } from "#ui";
 import { ConversationRule } from '../runtime/CrewRuleEditor';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
@@ -29,22 +29,22 @@ export function CrewPersonProfiles(props: {
   runtimeBindingId: string;
   profiles: Array<{ value: string; label: string; kind?: string }>;
 }): ReactElement | null {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [adding, setAdding] = useState<Record<string, string | undefined>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(async () => {
     try { setOverview(await run<Overview>('person.crew.overview', { bindingId: props.runtimeBindingId, chatId: props.chatId })); }
-    catch (failure) { void message.error(errorMessage(failure)); }
-  }, [message, props.chatId, props.runtimeBindingId]);
+    catch (failure) { void toast.error(errorMessage(failure)); }
+  }, [toast, props.chatId, props.runtimeBindingId]);
   useEffect(() => { void load(); }, [load]);
   if (!overview) return null;
   if (!overview.identityId) return <Empty compact description="This chat is not with a known person yet." />;
 
   const change = async (bot: Bot, body: Record<string, unknown>, done: string) => {
     setBusy(`${bot.bindingId}:${String(body.kind)}`);
-    try { await run('person.crew.profiles', { bindingId: bot.bindingId, chatId: props.chatId, change: body }); void message.success(done); await load(); }
-    catch (failure) { void message.error(errorMessage(failure)); }
+    try { await run('person.crew.profiles', { bindingId: bot.bindingId, chatId: props.chatId, change: body }); void toast.success(done); await load(); }
+    catch (failure) { void toast.error(errorMessage(failure)); }
     finally { setBusy(null); }
   };
   const library = props.profiles.filter(profile => profile.kind !== 'GLOBAL');
@@ -59,19 +59,18 @@ export function CrewPersonProfiles(props: {
         <Space wrap align="center" className="full-width" style={{ justifyContent: 'space-between' }}>
           <Space wrap><BodyText strong>{bot.name}</BodyText></Space>
           <Space>
-            <Switch size="small" checked={!bot.standsAside} loading={busy === `${bot.bindingId}:stand-aside` || busy === `${bot.bindingId}:resume`}
+            <Switch size="small" checked={!bot.standsAside} busy={busy === `${bot.bindingId}:stand-aside` || busy === `${bot.bindingId}:resume`}
               aria-label={`${bot.name} acts in this private chat`}
               onChange={on => void change(bot, { kind: on ? 'resume' : 'stand-aside' }, on ? `${bot.name} acts here again.` : `${bot.name} no longer acts here.`)} />
             <BodyText>Acts here</BodyText>
           </Space>
         </Space>
         {bot.standsAside ? <BodyText type="secondary">{bot.name} does nothing in this private chat, whatever the person's groups.</BodyText>
-          : <List size="small" dataSource={bot.contexts} locale={{ emptyText: 'No profile with this person: today\'s behaviour.' }}
-            renderItem={context => <ListRow actions={context.source === 'PRIVATE' ? [
-              <Popconfirm key="remove" title="Take this private-only profile away?" okText="Remove" okButtonProps={{ destructive: true }}
-                onConfirm={() => void change(bot, { kind: 'remove', botProfileId: context.botProfileId }, 'Private-only profile removed.')}>
+          : <RecordList size="small" records={bot.contexts} emptyMessage={'No profile with this person: today\'s behaviour.'}
+            renderRow={context => <ListRow actions={context.source === 'PRIVATE' ? [
+              <ConfirmAction confirm={{ label: "Remove", onPress: () => void change(bot, { kind: 'remove', botProfileId: context.botProfileId }, 'Private-only profile removed.'), destructive: true }} key="remove" title="Take this private-only profile away?">
                 <Button size="small" destructive icon={<Trash2 size={14} />} aria-label="Remove" />
-              </Popconfirm>] : []}>
+              </ConfirmAction>] : []}>
               <Space wrap><Tag>{SOURCE[context.source]}</Tag>{context.label}
                 {context.source === 'PRIVATE' && <Tag>{bot.privateProfiles.find(p => p.id === context.botProfileId)?.origin === 'CREW'
                   ? 'Inherited from crew' : 'Individual override'}</Tag>}</Space>
@@ -83,7 +82,7 @@ export function CrewPersonProfiles(props: {
             {bot.overlaps.some(overlap => overlap.choice) ? <Button size="small" busy={busy === `${bot.bindingId}:forget-choices`}
               onClick={() => void change(bot, { kind: 'forget-choices' }, `${bot.name} will ask again.`)}>Forget the answers</Button> : null}
           </Space>
-          <List size="small" dataSource={bot.overlaps} renderItem={overlap => <ListRow>
+          <RecordList size="small" records={bot.overlaps} renderRow={overlap => <ListRow>
             <Space direction="vertical" size={0}>
               <BodyText strong>{pluginName(overlap.pluginId)}</BodyText>
               <div className="crew-tags">{overlap.contexts.map(label => <Tag key={label} {...(overlap.choice?.label === label ? { color: 'green' } : {})}>{label}</Tag>)}</div>

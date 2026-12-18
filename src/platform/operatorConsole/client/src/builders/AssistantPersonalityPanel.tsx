@@ -1,6 +1,6 @@
 import { ActionIcon } from '../components/ActionIcon';
 import { useEffect, useId, useState } from 'react';
-import { Alert, Button, Collapse, Input, Popconfirm, Select, Skeleton, Space, Switch, BodyText, ButtonGroup } from '#ui';
+import { Alert, Button, Accordion, Input, ConfirmAction, ComboBox, Skeleton, Space, Switch, BodyText, ButtonGroup } from '#ui';
 import { History, RotateCcw } from "lucide-react";
 import { Settings, Trash2 } from "#ui/icons";
 import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState } from '../../../types';
@@ -32,12 +32,12 @@ function UnitPicker({ list, render }: { list: string; render: (unit: string) => 
       .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)); });
     return () => controller.abort();
   }, [list]);
-  if (error) return <Alert type="error" message={error} />;
-  if (!units) return <Skeleton active />;
-  if (!units.length) return <Alert type="info" message="This bot has no units using this profile." />;
+  if (error) return <Alert tone="error" title={error} />;
+  if (!units) return <Skeleton />;
+  if (!units.length) return <Alert tone="info" title="This bot has no units using this profile." />;
   const selected = choice ?? units[0]!.id;
-  return <><SettingRow label="Management unit"><Select className="full-width" aria-label="Management unit" showSearch
-    optionFilterProp="label" value={selected} onChange={setChoice} options={units.map(u => ({ value: u.id, label: u.name }))} /></SettingRow>
+  return <><SettingRow label="Management unit"><ComboBox className="full-width" aria-label="Management unit" searchable
+    searchField="label" value={selected} onChange={setChoice} options={units.map(u => ({ value: u.id, label: u.name }))} /></SettingRow>
     {render(selected)}</>;
 }
 
@@ -103,9 +103,9 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
       <Button icon={<ActionIcon name="refresh" />} busy={loading && Boolean(state)} disabled={saving || loading}
         onClick={() => setRefresh(value => value + 1)}>Refresh</Button>
     </Space>}>
-    {error && <Alert type="error" showIcon message={error} />}
-    {loading && !state && <Skeleton active paragraph={{ rows: 3 }} />}
-    {state && (!state.bot.identityId ? <Alert type="info" message="Connect this bot to WhatsApp to establish its identity." /> : <>
+    {error && <Alert tone="error" withIcon title={error} />}
+    {loading && !state && <Skeleton paragraph={{ rows: 3 }} />}
+    {state && (!state.bot.identityId ? <Alert tone="info" title="Connect this bot to WhatsApp to establish its identity." /> : <>
       {state.voice && <Section title={state.voice.name ?? 'Voice for this bot and unit'}>
         <ButtonGroup className="full-width personality-actions"><Input placeholder="Personality name" aria-label="Personality name" value={voiceName} maxLength={100}
           onChange={event => setVoiceName(event.target.value)} />
@@ -114,7 +114,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
         </ButtonGroup>
         {state.expected && state.voice.fields.map(field => {
           const current = state.voice!.style && typeof state.voice!.style === 'object' ? state.voice!.style as Record<string, string> : {};
-          return <SettingRow key={field.key} label={field.label}><Select className="full-width" aria-label={field.label} disabled={disabled}
+          return <SettingRow key={field.key} label={field.label}><ComboBox className="full-width" aria-label={field.label} disabled={disabled}
             value={current[field.key] ?? 'default'} options={field.options} onChange={value => void change('VOICE_STYLE', { style: { ...current, [field.key]: value } })} /></SettingRow>;
         })}
       </Section>}
@@ -123,7 +123,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
         {state.conversationLearning.scanned.toLocaleString()} archive records checked · {state.historyGroupIds.length.toLocaleString()} {state.historyGroupIds.length === 1 ? 'group selected' : 'groups selected'}
       </p>}
       {notice && <BodyText role="status">{notice}</BodyText>}
-      <Collapse ghost className="personality-settings" items={[
+      <Accordion flat className="personality-settings" sections={[
         ...(state.semanticHumour ? [{
           key: 'humour', label: 'Humour recognition',
           children: <PersonalitySemanticHumour key={refresh} state={state.semanticHumour} disabled={disabled} change={change} />
@@ -132,7 +132,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
           key: 'learning', label: <span><Settings size={15} />Learning settings</span>,
           children: <div className="m-setting-rows">
             <SettingRow label="Learning mode" htmlFor={id + '-mode'}>
-              <Select id={id + '-mode'} className="full-width" value={state.mode} loading={saving} disabled={disabled}
+              <ComboBox id={id + '-mode'} className="full-width" value={state.mode} loading={saving} disabled={disabled}
                 onChange={mode => void change(mode)}
                 options={[...(state.mode === 'OFF' ? [{ value: 'OFF', label: 'Off', disabled: true }] : []),
                   ...modes.map(mode => ({ ...mode, disabled: mode.value === 'PAUSED' && !state.expected }))]} />
@@ -145,8 +145,8 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
             </SettingRow>
             <SettingRow label="Source groups" htmlFor={id + '-groups'} stacked
               help="Choose enrolled or retired groups for automatic learning and manual history imports.">
-              <StringListInput id={id + '-groups'} mode="multiple" disabled={disabled}
-                value={state.historyGroupIds} maxCount={PERSONALITY_HISTORY_GROUP_LIMIT} maxTagCount="responsive"
+              <StringListInput id={id + '-groups'} optionsOnly disabled={disabled}
+                value={state.historyGroupIds} maxCount={PERSONALITY_HISTORY_GROUP_LIMIT}
                 options={state.groups.map(group => ({
                   value: group.id, label: group.retired ? group.label + ' (Retired)' : group.label, reference: group.id
                 }))} onChange={groupIds => void change('SAVE_HISTORY_GROUPS', { groupIds })} />
@@ -161,18 +161,14 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
         {
           key: 'reset', label: <span><RotateCcw size={15} />Reset learning</span>,
           children: <Space wrap>
-            <Popconfirm title={`Start fresh in ${state.scope.name}?`}
-              description="Clear learned habits and history imports, then learn again from new eligible activity. Your reply style settings are kept."
-              okText="Start fresh" okButtonProps={{ destructive: true }} disabled={disabled}
-              onConfirm={() => change('START_FRESH', { confirm: true })}>
+            <ConfirmAction confirm={{ label: "Start fresh", onPress: () => change('START_FRESH', { confirm: true }), destructive: true }} title={`Start fresh in ${state.scope.name}?`}
+              detail="Clear learned habits and history imports, then learn again from new eligible activity. Your reply style settings are kept." disabled={disabled}>
               <Button icon={<RotateCcw size={14} />} disabled={disabled}>Start fresh</Button>
-            </Popconfirm>
-            <Popconfirm title={`Forget learning in ${state.scope.name}?`}
-              description="Clear habits and evidence for this bot and unit and turn learning off."
-              okText="Forget learning" okButtonProps={{ destructive: true }} disabled={!state.expected || disabled}
-              onConfirm={() => change('FORGET', { confirm: true })}>
+            </ConfirmAction>
+            <ConfirmAction confirm={{ label: "Forget learning", onPress: () => change('FORGET', { confirm: true }), destructive: true }} title={`Forget learning in ${state.scope.name}?`}
+              detail="Clear habits and evidence for this bot and unit and turn learning off." disabled={!state.expected || disabled}>
               <Button destructive icon={<Trash2 size={14} />} disabled={!state.expected || disabled}>Forget learning</Button>
-            </Popconfirm>
+            </ConfirmAction>
           </Space>
         }
       ]} />

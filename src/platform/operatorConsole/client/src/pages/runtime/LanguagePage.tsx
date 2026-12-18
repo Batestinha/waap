@@ -1,8 +1,8 @@
-import { useWatch } from "#ui";
-import { useForm } from "#ui";
+import { useFormValue } from "#ui";
+import { useFormController } from "#ui";
 import { Field } from "#ui";
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Select, Space, Switch, WorkspaceCollection } from '#ui';
+import { Alert, Button, Checkbox, DrawerPanel, Form, Input, DialogPanel, ComboBox, Space, Switch, WorkspaceCollection } from '#ui';
 import { FileCog, PackageCheck } from "lucide-react";
 import { Plus, Trash2 } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
@@ -36,7 +36,7 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
   const actions = useOperatorActionRunner(panel.reload, runtimeBindingId);
   const [generateOpen, setGenerateOpen] = useState(false);
   if (!runtimeBindingId) {
-    return <Alert type="info" showIcon message="Choose a bot at the top of the page to manage its language." />;
+    return <Alert tone="info" withIcon title="Choose a bot at the top of the page to manage its language." />;
   }
   return (
     <>
@@ -55,10 +55,10 @@ export function LanguagePage(props: RoutedPageProps): ReactElement {
               <DefaultLanguageSection data={data} runAction={actions.runAction} />
             </div>}
       </AsyncBoundary>
-      {generateOpen && <Modal title="Create a language pack" open footer={null} onCancel={() => setGenerateOpen(false)}>
+      {generateOpen && <DialogPanel title="Create a language pack" open onDismiss={() => setGenerateOpen(false)}>
         <GeneratePackSection account={props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === runtimeBindingId)?.label ?? 'selected account'}
           runAction={actions.runAction} />
-      </Modal>}
+      </DialogPanel>}
       {mode === 'tools' ? <LanguageResult result={actions.result} onClose={() => actions.setResult(null)} />
         : <ActionResultDrawer result={actions.result} onClose={() => actions.setResult(null)} />}
     </>
@@ -71,16 +71,16 @@ function LanguageResult(props: { result: unknown; onClose: () => void }): ReactE
   const missing = Number(counts.missingTranslations ?? 0);
   const stale = Number(counts.staleTranslations ?? 0);
   const coverage = typeof counts.missingTranslations === 'number';
-  return <Drawer open={props.result !== null} onClose={props.onClose} title={coverage ? 'Translation coverage' : 'Language pack result'} width={640}>
+  return <DrawerPanel open={props.result !== null} onDismiss={props.onClose} title={coverage ? 'Translation coverage' : 'Language pack result'} width={640}>
     {coverage ? <>
-      {missing || stale ? <Alert type="warning" showIcon message="Translations need attention"
-        description={[missing ? `${missing} missing` : null, stale ? `${stale} outdated` : null].filter(Boolean).join(' · ')} />
-        : <Alert type="success" showIcon message="No missing or outdated translations found" />}
+      {missing || stale ? <Alert tone="warning" withIcon title="Translations need attention"
+        detail={[missing ? `${missing} missing` : null, stale ? `${stale} outdated` : null].filter(Boolean).join(' · ')} />
+        : <Alert tone="success" withIcon title="No missing or outdated translations found" />}
       <details className="language-pack-options"><summary><>Check details</></summary>
         <ResourceView value={props.result} />
       </details>
     </> : <ResourceView value={props.result} />}
-  </Drawer>;
+  </DrawerPanel>;
 }
 
 function localeLabel(data: JsonRecord, locale: string): string {
@@ -106,7 +106,7 @@ function DefaultLanguageSection(props: { data: JsonRecord; runAction: RunAction 
   return (
     <SettingsSection title="Sender fallback" description="Used for this account when no person, group or Bot Profile language applies.">
       <SettingRow label="Default language" help={`Built in: ${localeLabel(props.data, builtIn)}. Install more languages under Platform → Language packs.`}>
-        <Select
+        <ComboBox
           aria-label="Default language"
           value={current}
           options={localeChoices(props.data, current).map((locale) => ({ value: locale, label: `${localeLabel(props.data, locale)} (${locale})` }))}
@@ -132,7 +132,7 @@ export function ConversationLanguage(props: {
   return <><AsyncBoundary state={panel}>{data => {
     const current = asArray(data.preferences).map(asRecord).find(row => row.subjectKind === props.subjectKind && row.subjectId === props.subjectId);
     return <SettingRow stacked label={'Language for ' + props.name}>
-      <Select className="full-width" aria-label="Conversation language" placeholder="Uses inherited language" value={current ? stringValue(current.locale) : undefined}
+      <ComboBox className="full-width" aria-label="Conversation language" placeholder="Uses inherited language" value={current ? stringValue(current.locale) : undefined}
         options={localeChoices(data, stringValue(current?.locale)).map(locale => ({ value: locale, label: localeLabel(data, locale) }))}
         onChange={locale => void actions.runAction({ actionId: 'language.set', body: { subjectKind: props.subjectKind, subjectId: props.subjectId, locale },
           confirm: true, confirmTitle: 'Set the language for ' + props.name + '?', successMessage: 'Conversation language saved.' })} />
@@ -240,10 +240,10 @@ function SourcePacksSection(props: { installed?: boolean; data: JsonRecord; runA
 }
 
 function GeneratePackSection(props: { account: string; runAction: RunAction }): ReactElement {
-  const [form] = useForm();
-  const install = useWatch('install', form);
+  const form = useFormController();
+  const install = useFormValue('install', form);
   const submit = async (check: boolean) => {
-    const values = await form.validateFields();
+    const values = await form.validate();
     await props.runAction({
       actionId: 'language.generate',
       body: { ...values, check, install: !check && values.install, scope: GLOBAL_SCOPE },
@@ -253,20 +253,20 @@ function GeneratePackSection(props: { account: string; runAction: RunAction }): 
   };
   return (
     <>
-      <Form layout="vertical" form={form} className="language-generate-form" initialValues={{ locale: 'pt-BR', displayName: 'Portuguese (Brazil)', packId: 'community.pt-br', version: '0.1.0', fallbackLocale: 'pt', placeholderMode: 'todo', obsoleteKeyStrategy: 'keep', install: true, translate: false }}>
+      <Form layout="vertical" controller={form} className="language-generate-form" defaultValues={{ locale: 'pt-BR', displayName: 'Portuguese (Brazil)', packId: 'community.pt-br', version: '0.1.0', fallbackLocale: 'pt', placeholderMode: 'todo', obsoleteKeyStrategy: 'keep', install: true, translate: false }}>
         <div className="language-generate-grid">
-          <Field name="locale" label="Language code" rules={[{ required: true }]} extra="For example pt-BR"><Input /></Field>
+          <Field name="locale" label="Language code" rules={[{ required: true }]} description="For example pt-BR"><Input /></Field>
           <Field name="displayName" label="Name"><Input /></Field>
           <Field name="fallbackLocale" label="Fall back to"><Input /></Field>
-          <Field name="placeholderMode" label="Texts not translated yet"><Select options={[{ value: 'todo', label: 'Mark them to translate' }, { value: 'source', label: 'Copy the original text' }, { value: 'empty', label: 'Leave empty' }]} /></Field>
-          <Field name="obsoleteKeyStrategy" label="Texts the bot no longer uses"><Select options={[{ value: 'keep', label: 'Keep' }, { value: 'file', label: 'Move to a separate file' }, { value: 'prune', label: 'Remove' }]} /></Field>
+          <Field name="placeholderMode" label="Texts not translated yet"><ComboBox options={[{ value: 'todo', label: 'Mark them to translate' }, { value: 'source', label: 'Copy the original text' }, { value: 'empty', label: 'Leave empty' }]} /></Field>
+          <Field name="obsoleteKeyStrategy" label="Texts the bot no longer uses"><ComboBox options={[{ value: 'keep', label: 'Keep' }, { value: 'file', label: 'Move to a separate file' }, { value: 'prune', label: 'Remove' }]} /></Field>
           <Field name="version" label="Version"><Input /></Field>
           <Field name="packId" label="Pack ID"><Input /></Field>
           <Field name="outDir" label="Folder"><Input placeholder="language-packs/pt-BR" /></Field>
         </div>
         <Space wrap className="language-generate-options">
-          <Field name="install" valuePropName="checked" noStyle><Checkbox>Install when done</Checkbox></Field>
-          <Field name="translate" valuePropName="checked" noStyle><Checkbox>Translate automatically</Checkbox></Field>
+          <Field name="install" bindChecked unwrapped><Checkbox>Install when done</Checkbox></Field>
+          <Field name="translate" bindChecked unwrapped><Checkbox>Translate automatically</Checkbox></Field>
         </Space>
         <Space wrap><Button variant="primary" onClick={() => void submit(false)}>{install ? 'Generate and install' : 'Generate'} · {props.account}</Button><Button onClick={() => void submit(true)}>Check only</Button></Space>
       </Form>

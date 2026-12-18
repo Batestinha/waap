@@ -3,7 +3,7 @@ import { useConversationSplit } from '../../../../integrations/archiveClient';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AdwaitaHeaderBar, AdwaitaNavigation, Button, KeyboardShortcuts, Menu, WorkspacePages, WorkspaceShell,
+  AdwaitaHeaderBar, AdwaitaNavigation, Button, KeyboardShortcuts, WorkspacePages, WorkspaceShell,
   useAppearance, type WorkspaceDestination, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle,
   LayoutContent as Content, BodyText, useBreakpoint,
 } from '#ui';
@@ -229,10 +229,6 @@ export function OperatorLayout(props: {
     if (page.contextPicker && props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
     return reopen && page.workspace?.id !== 'whatsapp' && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : '');
   };
-  const navigateToPage = (page: OperatorConsolePageDescriptor) => {
-    navigate(hrefFor(page));
-    setMobileNav(false);
-  };
   const workspaceTargets = new Map<string, OperatorConsolePageDescriptor>();
   for (const page of visiblePages) {
     if (page.workspace && !workspaceTargets.has(page.workspace.id)) workspaceTargets.set(page.workspace.id, page);
@@ -284,8 +280,11 @@ export function OperatorLayout(props: {
   const workspaceLinks = !machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={false}
       selected={workspaceId ?? activePageId} groups={groups}
       hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} /> :
-      <Menu className="operator-nav-menu" theme="dark" mode="inline"
-        selectedKeys={[workspaceId ?? activePageId]} items={navPages.map(page => ({ key: page.id, label: page.navLabel, onClick: () => navigateToPage(page) }))} />;
+      <AdwaitaNavigation className="operator-nav-menu" label="Operator pages"
+        destinations={navPages.map(page => ({
+          id: page.id, label: page.navLabel, href: hrefFor(page),
+          active: page.id === (workspaceId ?? activePageId), onClick: followPage(page),
+        }))} />;
   const crewPicker = activePage?.contextPicker === 'crew';
   const bots = props.runtimeContext.state?.bots ?? [];
   const selectedBindingId = props.runtimeContext.selectedRuntimeBindingId;

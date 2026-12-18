@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Alert, Button, Checkbox, Collapse, Dropdown, Input, InputNumber, Select, Space, BodyText,
+  Alert, Button, Checkbox, Accordion, ActionMenu, Input, InputNumber, ComboBox, Space, BodyText,
   TextArea,
 } from '#ui';
 import { api, errorMessage, withQueryParams } from '../api/client';
@@ -160,7 +160,7 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
         {previews.length ? <div className="attachment-previews">{previews.map(item => <AttachmentPreview key={item.id} item={item} />)}</div> : null}
         <Space wrap>
           <BodyText>{KINDS.find(item => item.kind === row.kind)?.label ?? row.kind}{row.filename ? `: ${row.filename}` : ''}</BodyText>
-          <Select<MessageSlotPlacement> aria-label="Placement" value={placements.includes(row.placement) ? row.placement : (placements[0] ?? 'after')}
+          <ComboBox<MessageSlotPlacement> aria-label="Placement" value={placements.includes(row.placement) ? row.placement : (placements[0] ?? 'after')}
             options={placements.map(value => ({ value, label: PLACEMENT_LABEL[value] }))}
             onChange={value => patch(row.id, { placement: value })} />
           <Button size="small" disabled={index === 0} onClick={() => setRows(current => move(current, index, -1))}>Up</Button>
@@ -195,21 +195,21 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; scopeId
       </Space>;
     })}
     <Space wrap>
-      <Dropdown trigger={['click']} menu={{ items: [
+      <ActionMenu actions={[
         ...KINDS.map(item => ({ key: item.kind, label: item.label, onClick: () => addKind(item.kind) })),
         { key: 'favourite', label: 'Favourite sticker', onClick: () => setShowFavourites(value => !value) }
-      ] }}>
+      ]}>
         <Button disabled={busy || rows.length >= 30}>Add attachment</Button>
-      </Dropdown>
+      </ActionMenu>
     </Space>
-    {showFavourites ? <Collapse defaultActiveKey={['favourites']} items={[{ key: 'favourites', label: 'Favourite stickers', children: <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={async id => {
+    {showFavourites ? <Accordion defaultValue={['favourites']} sections={[{ key: 'favourites', label: 'Favourite stickers', children: <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={async id => {
       setBusy(true);
       try {
         const stored = await api<StoredFile>(`/api/v1/whatsapp/stickers/favorites/${encodeURIComponent(id)}/attachment`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, durable: true } });
         setRows(current => [...current, { id: crypto.randomUUID(), kind: 'sticker', placement: 'after', mediaId: stored.id, filename: stored.filename, mimeType: stored.mimeType }]);
       } finally { setBusy(false); }
     }} /> }]} /> : null}
-    {error ? <Alert type="error" message={error} /> : null}
+    {error ? <Alert tone="error" title={error} /> : null}
     <Button variant="primary" disabled={!dirty || busy} busy={busy} onClick={() => void save()}>{dirty ? 'Save attachments' : 'Attachments saved'}</Button>
   </Space>;
 }

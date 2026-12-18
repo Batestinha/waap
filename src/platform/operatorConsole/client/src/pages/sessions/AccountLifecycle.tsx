@@ -153,8 +153,8 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
 
     <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
       {!props.named && props.accounts.length > 1 ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} /> : null}
-      {numbers.error ? <Alert type="warning" message="Number inventory unavailable" description={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
-      {phone.error ? <Alert type="warning" message="Primary device inventory unavailable" description={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
+      {numbers.error ? <Alert tone="warning" title="Number inventory unavailable" detail={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
+      {phone.error ? <Alert tone="warning" title="Primary device inventory unavailable" detail={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
       {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}
         numbersFailed={Boolean(numbers.error)} phoneFailed={Boolean(phone.error)} />
         : visible.length > 0 ? <WorkspaceCollection className="m-list account-directory">
@@ -172,7 +172,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
       </div>)}
     </Section>}
     {props.connect && (props.connect === 'external' || chosen ? props.onConnect?.(chosen?.number ?? '') :
-      <Alert type="info" message={numbers.loading ? 'Checking the selected number…' : 'This number is unavailable for registration'}
+      <Alert tone="info" title={numbers.loading ? 'Checking the selected number…' : 'This number is unavailable for registration'}
         action={<Space><Button onClick={props.onCloseConnect}>Back to accounts</Button></Space>} />)}
   </div>;
 }

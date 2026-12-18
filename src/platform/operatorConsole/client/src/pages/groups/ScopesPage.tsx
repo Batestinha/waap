@@ -11,10 +11,9 @@ import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Card, DirectoryItem, Drawer, Empty, Form, List, ListSearch, Select, Space, Switch, Tabs, Tag,
+  Alert, Button, Card, DirectoryItem, DrawerPanel, Empty, Form, RecordList, ListSearch, ComboBox, Space, Switch, ViewTabs, Tag,
   Tree, WorkspaceCollection, BodyText, ListRowContent, ListRow, SearchField,
 } from '#ui';
-import type { DataNode } from '#ui';
 import { Eye, Puzzle } from "lucide-react";
 import { Copy, Pencil, Plus, Settings, Trash2 } from "#ui/icons";
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, SplitWorkspace, useIsPhone } from '../../components/modern';
@@ -118,11 +117,11 @@ export function ScopeDetail(props: {
   return <Space direction="vertical" size={8} className="full-width">
     <ScopeSummaryPanel scope={props.scope} />
 
-    {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert type="warning" message="Review migrated settings"
-      description={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
+    {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert tone="warning" title="Review migrated settings"
+      detail={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
       action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
         refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
-    <div ref={sections} className="profile-section-frame"><Tabs className="profile-sections" activeKey={activeDrawer} onChange={selectPanel} items={panels} /></div>
+    <div ref={sections} className="profile-section-frame"><ViewTabs className="profile-sections" value={activeDrawer} onValueChange={selectPanel} views={panels} /></div>
   </Space>;
 }
 
@@ -160,7 +159,7 @@ function ScopePluginPanel(props: {
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
   const scopeId = stringValue(props.scope.id);
-  if (props.scope.kind === 'GLOBAL') return <Alert type="info" message="Choose a Bot Profile to enable and configure plugins." />;
+  if (props.scope.kind === 'GLOBAL') return <Alert tone="info" title="Choose a Bot Profile to enable and configure plugins." />;
   const normalizedQuery = query.trim().toLowerCase();
   const isOn = (plugin: JsonRecord) => instances.some(candidate => stringValue(candidate.pluginId) === stringValue(plugin.pluginId) && candidate.enabled === true);
   const visiblePluginRows = (normalizedQuery
@@ -219,9 +218,9 @@ function PluginQuotaUsageDrawer(props: { pluginId: string; scopeId: string; rows
   return (
     <>
       <Button size="small" icon={<Eye size={14} />} onClick={() => setOpen(true)}>Usage</Button>
-      <Drawer title={title} open={open} onClose={() => setOpen(false)} width={720} destroyOnClose>
+      <DrawerPanel title={title} open={open} onDismiss={() => setOpen(false)} width={720} unmountOnClose>
         <PluginQuotaUsageList scopeId={props.scopeId} rows={props.rows} />
-      </Drawer>
+      </DrawerPanel>
     </>
   );
 }
@@ -229,11 +228,11 @@ function PluginQuotaUsageDrawer(props: { pluginId: string; scopeId: string; rows
 function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): ReactElement {
   const rows = [...props.rows].sort(compareQuotaUsageRows);
   return (
-    <List
+    <RecordList
       className="quota-usage-list"
       size="small"
-      dataSource={rows}
-      renderItem={(row, index) => {
+      records={rows}
+      renderRow={(row, index) => {
         const identity = asRecord(row.identity);
         const identityLabel = quotaUsageIdentityLabel(identity);
         const identityWid = stringValue(identity.wid);
@@ -305,7 +304,7 @@ function ReceiptSetting(props: {
   const [checked, setChecked] = useState(props.enabled);
   const [saving, setSaving] = useState(false);
   const label = props.field === 'groupReadReceipts' ? 'Groups' : 'Private chats';
-  return <Space><Switch aria-label={label} checked={checked} loading={saving} disabled={saving}
+  return <Space><Switch aria-label={label} checked={checked} busy={saving} disabled={saving}
     onChange={enabled => {
       setChecked(enabled);
       setSaving(true);
@@ -326,7 +325,7 @@ function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnTyp
       <Switch
         checked={own || inherited}
         disabled={saving || inherited}
-        loading={saving}
+        busy={saving}
         aria-label="Keep AI on local models"
         onChange={(checked) => {
           const previous = own;
@@ -360,7 +359,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
   const sourcePacks = asArray(props.languageData.sourcePacks).map(asRecord);
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Select
+      <ComboBox
         disabled={!scopeId || !choices.length}
         value={currentLocale || undefined}
         style={{ minWidth: 280 }}

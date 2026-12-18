@@ -1,7 +1,7 @@
 import { ActionIcon } from '../../components/ActionIcon';
 import { MetricGrid, MetricTile, Section } from '../../components/modern';
 import { useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Col, Empty, List, Modal, Row, Select, WorkspaceFilterChips, BodyText, ListRow } from '#ui';
+import { Alert, Button, Card, Empty, RecordList, DialogPanel, ComboBox, WorkspaceFilterChips, BodyText, ListRow } from '#ui';
 import { ChevronDown } from "#ui/icons";
 import { useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
@@ -69,8 +69,8 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
       <Button variant="text" aria-label="Statistics scope" icon={<ChevronDown size={16} />} onClick={() => setScopeOpen(true)} />
       <Button variant="text" aria-label="Refresh statistics" icon={<ActionIcon name="refresh" />} onClick={state.reload} disabled={!path} />
     </>} />
-    {scopeOpen && <Modal title="Statistics scope" open footer={null} onCancel={() => setScopeOpen(false)}>
-      <Select showSearch optionFilterProp="label" aria-label="Statistics scope" value={view === 'crew' ? 'crew/' + crew : view === 'account' ? 'account/' + binding : view}
+    {scopeOpen && <DialogPanel title="Statistics scope" open onDismiss={() => setScopeOpen(false)}>
+      <ComboBox searchable searchField="label" aria-label="Statistics scope" value={view === 'crew' ? 'crew/' + crew : view === 'account' ? 'account/' + binding : view}
         options={[...bots.map(bot => ({ value: 'account/' + bot.runtimeBindingId, label: bot.whatsAppAccountDisplayName || bot.label })),
           ...(props.canAggregate ? [...(state.data?.crews ?? []).map(c => ({ value: 'crew/' + c.id, label: c.label + ' · Crew' })),
             { value: 'all', label: 'Installation' }] : [])]}
@@ -81,7 +81,7 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
           setScopeOpen(false);
           filter({ statsView: kind, statsAccount: kind === 'account' ? id : '', crew: kind === 'crew' ? id : '' });
         }} />
-    </Modal>}
+    </DialogPanel>}
     {!path ? <Empty description="Choose a linked account to view statistics." /> :     <AsyncBoundary state={state}>{report=>{
       const t=report.totals;
       const operations = [
@@ -93,7 +93,7 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
       ] as const;
       const selectedCrew=report.crews.find(c=>c.id===crew);
       return <>
-        {report.dedicated && traffic==='production' && !Object.keys(t).length && <Alert type="info" message="This is a dedicated test account."
+        {report.dedicated && traffic==='production' && !Object.keys(t).length && <Alert tone="info" title="This is a dedicated test account."
           action={<Button onClick={()=>filter({traffic:'fixture'})}>View test traffic</Button>}/>}
         {view==='crew' && selectedCrew && <BodyText>{selectedCrew.members.join(' · ')}</BodyText>}
         <BodyText type="secondary">Message and send history begins at {date(report.historicalFrom)} where records are available. Live outcomes from {date(report.started)}.
@@ -101,10 +101,10 @@ export function StatisticsPage(props: RoutedPageProps): ReactElement {
         <Section title="Traffic and reliability"><MetricGrid label="Traffic and reliability">
           {operations.map(([label,value]) => <MetricTile key={label} label={label}
             value={typeof value === 'number' ? number.format(value) : value} />)}</MetricGrid></Section>
-        <Card title="Activity over time"><Row gutter={18}>{(['messages','sent','failed'] as const).map((metric,i)=>
-          <Col key={metric} xs={24} md={8}><Trend report={report} metric={metric} label={['Recorded messages','Outbox sends','Failed sends'][i]!} hourly={range==='24h'}/></Col>)}</Row></Card>
-        <Card title="Command outcomes"><List dataSource={report.commands} locale={{emptyText:'No commands in this period'}}
-            renderItem={c=><ListRow><span>{c.name} · {c.outcome}</span><strong>{number.format(c.count)}</strong></ListRow>}/></Card>
+        <Card title="Activity over time"><div className="grid grid-cols-24 gap-x-[18px]">{(['messages','sent','failed'] as const).map((metric,i)=>
+          <div key={metric} className="col-span-24 min-w-0 md:col-span-8"><Trend report={report} metric={metric} label={['Recorded messages','Outbox sends','Failed sends'][i]!} hourly={range==='24h'}/></div>)}</div></Card>
+        <Card title="Command outcomes"><RecordList records={report.commands} emptyMessage={'No commands in this period'}
+            renderRow={c=><ListRow><span>{c.name} · {c.outcome}</span><strong>{number.format(c.count)}</strong></ListRow>}/></Card>
       </>;
     }}</AsyncBoundary>}
   </div>;

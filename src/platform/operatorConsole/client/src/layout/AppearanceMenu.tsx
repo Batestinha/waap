@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Button, Popover, Segmented, Select, useAppearance, type ThemeChoice, type DesktopDensity, BodyText } from '#ui';
+import { Button, Popover, Segmented, ComboBox, useAppearance, type ThemeChoice, type DesktopDensity, BodyText } from '#ui';
 import { Palette } from 'lucide-react';
 
 /** The operator edits the appearance profile for the current viewport. */
@@ -11,7 +11,7 @@ export function AppearanceSettings(): ReactElement {
     <Segmented<ThemeChoice> aria-label="Theme" block disabled={!editable} value={theme} onChange={value => setAppearance({ theme: value })}
       options={[{ label: 'Light', value: 'light' }, { label: 'Dark', value: 'dark' }, { label: 'System', value: 'system' }]} />
     {device === 'desktop' && <label className="account-menu-density">Density
-      <Select<DesktopDensity> aria-label="Density" value={density} disabled={!editable} onChange={density => setAppearance({ density })}
+      <ComboBox<DesktopDensity> aria-label="Density" value={density} disabled={!editable} onChange={density => setAppearance({ density })}
         options={[{ value: 'comfortable', label: 'Comfortable' }, { value: 'compact', label: 'Compact' }]} />
     </label>}
     {error && <span role="status">Couldn’t sync appearance. <Button variant="text" onClick={() => void retry?.()}>Retry</Button></span>}

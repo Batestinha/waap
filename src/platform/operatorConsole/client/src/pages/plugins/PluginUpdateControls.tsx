@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Alert, Button, Card, Modal, Space, Switch, BodyText } from '#ui';
+import { Alert, Button, Card, ConfirmationDialog, Space, Switch, BodyText } from '#ui';
 import type { PluginUpdatePolicy, PluginUpdateResult, ReviewedPluginUpdate } from '../../../../types';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, ApiError, errorMessage } from '../../api/client';
@@ -74,7 +74,7 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
     </Space>
     <div>
       <label htmlFor="plugin-update-exemptions">Exclude from automatic updates</label>
-      <StringListInput id="plugin-update-exemptions" mode="multiple" allowClear={false}
+      <StringListInput id="plugin-update-exemptions" optionsOnly allowClear={false}
         placeholder="Select plugins" disabled={pending !== null} value={data.exemptPluginIds}
         options={Array.from(new Set([...names.keys(), ...data.exemptPluginIds])).map(value => ({ value, label: names.get(value) ?? value }))}
         onChange={next => void change(
@@ -86,16 +86,15 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
       onClick={() => void preview()}>Review updates{count ? ` (${count})` : ''}</Button>
       <BodyText type="secondary">Manual updates include exempt plugins.</BodyText>
     </Space>
-    <Modal open={Boolean(review)} title="Update plugins across all accounts?" okText={`Update all (${review?.length ?? 0})`}
-      confirmLoading={pending === 'update'} okButtonProps={{ disabled: !review?.length || running, destructive: true }}
-      onCancel={() => { if (!pending) { setReview(undefined); setError(''); } }} onOk={updateAll}>
+    <ConfirmationDialog confirm={{ label: `Update all (${review?.length ?? 0})`, onPress: updateAll, busy: pending === 'update', disabled: !review?.length || running, destructive: true }} open={Boolean(review)} title="Update plugins across all accounts?"
+      onDismiss={() => { if (!pending) { setReview(undefined); setError(''); } }}>
       <p>Updates may restart bots and interrupt delivery. This includes plugins excluded from automatic updates.</p>
       {!review?.length && <p>No compatible updates are currently available.</p>}
       <ul>{review?.map(row => <li key={row.pluginId}><strong>{row.name}</strong> · {row.from} → {row.to}
         {row.exempt ? ' · Excluded from automatic updates' : ''}</li>)}</ul>
-      {error && <Alert type="error" message={error} />}
-    </Modal>
-    {error && !review ? <Alert type="error" showIcon message={error} /> : null}
+      {error && <Alert tone="error" title={error} />}
+    </ConfirmationDialog>
+    {error && !review ? <Alert tone="error" withIcon title={error} /> : null}
     {data.lastRun ? <UpdateResult run={data.lastRun} names={names} /> : null}
   </Space>}</AsyncBoundary></Card>;
 }
@@ -104,8 +103,8 @@ function UpdateResult({ run, names }: { run: PluginUpdateResult; names: Map<stri
   const updated = run.items.filter(item => item.status === 'updated').length;
   const skipped = run.items.filter(item => item.status === 'skipped').length;
   const failed = run.items.length - updated - skipped;
-  return <Alert showIcon type={failed || run.error ? 'warning' : 'info'} message={`Last ${run.mode} update · ${new Date(run.finishedAt).toLocaleString()}`}
-    description={<>{run.error ? <div>{run.error}</div> : null}<span>{updated} updated · {skipped} skipped · {failed} failed</span>
+  return <Alert withIcon tone={failed || run.error ? 'warning' : 'info'} title={`Last ${run.mode} update · ${new Date(run.finishedAt).toLocaleString()}`}
+    detail={<>{run.error ? <div>{run.error}</div> : null}<span>{updated} updated · {skipped} skipped · {failed} failed</span>
       {run.items.some(item => item.reason) ? <ul>{run.items.filter(item => item.reason).map(item =>
         <li key={item.pluginId}>{names.get(item.pluginId) ?? item.pluginId} · {item.reason}</li>)}</ul> : null}</>} />;
 }

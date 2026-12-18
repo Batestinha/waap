@@ -1,6 +1,6 @@
 import {
-  useForm, Field, useFeedback, Alert, Avatar, Badge, Button, Collapse, Drawer, Empty, Form, Input, Popconfirm,
-  Segmented, Select, Space, Switch, QRCode, Tooltip, BodyText, Heading, TextArea, SearchField,
+  useFormController, Field, useFeedback, Alert, Avatar, Badge, Button, Accordion, DrawerPanel, Empty, Form, Input, ConfirmAction,
+  Segmented, ComboBox, Space, Switch, QRCode, Tooltip, BodyText, Heading, TextArea, SearchField,
 } from "#ui";
 
 import { ChatPanelsContext, MemberPanels } from '../whatsapp/ChatPanels';
@@ -177,7 +177,7 @@ function NativeControlsPanel(props: {
   onRetry?: (() => void) | undefined;
   onOperationStarted?: ((result: unknown) => void) | undefined;
   defaults?: Record<string, unknown> | undefined;
-  modal: ReturnType<typeof useFeedback>['modal'];
+  dialogs: ReturnType<typeof useFeedback>['dialogs'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const included = new Set(props.sections ?? []);
@@ -191,20 +191,20 @@ function NativeControlsPanel(props: {
   if (!props.nativeControls) {
     return (
       <Alert
-        type="info"
-        showIcon
-        message={props.live?.liveError ? 'Settings are unavailable until the account can verify them.' : 'Loading WhatsApp settings…'}
+        tone="info"
+        withIcon
+        title={props.live?.liveError ? 'Settings are unavailable until the account can verify them.' : 'Loading WhatsApp settings…'}
       />
     );
   }
   if (!controls.length) return <></>;
-  return <Collapse className="whatsapp-info-editors" items={controls.map(control => ({
+  return <Accordion className="whatsapp-info-editors" sections={controls.map(control => ({
     key: control.descriptor.id,
       label: control.descriptor.label,
       extra: nativeValueLabel(control),
       children: <NativeControlField chatId={props.chatId} runtimeBindingId={props.runtimeBindingId}
         control={control} defaultValue={props.defaults?.[control.descriptor.id]} live={props.live}
-        modal={props.modal} run={props.run} onRetry={props.onRetry} onOperationStarted={props.onOperationStarted} />
+        dialogs={props.dialogs} run={props.run} onRetry={props.onRetry} onOperationStarted={props.onOperationStarted} />
     }))} />;
 }
 
@@ -237,7 +237,7 @@ function NativeControlField(props: {
   onRetry?: (() => void) | undefined;
   onOperationStarted?: ((result: unknown) => void) | undefined;
   live?: LiveDetail | LiveDetail[] | null | undefined;
-  modal: ReturnType<typeof useFeedback>['modal'];
+  dialogs: ReturnType<typeof useFeedback>['dialogs'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const { descriptor, availability } = props.control;
@@ -286,12 +286,10 @@ function NativeControlField(props: {
       }
     };
     if (descriptor.dangerous) {
-      props.modal.confirm({
+      props.dialogs.confirm({
         title: `${descriptor.label}?`,
         content: descriptor.description,
-        okText: actionLike ? descriptor.label : 'Confirm',
-        okButtonProps: { destructive: true },
-        onOk: runAndRemember
+        confirm: { label: actionLike ? descriptor.label : 'Confirm', destructive: true, onPress: runAndRemember },
       });
       return;
     }
@@ -316,7 +314,7 @@ function NativeControlField(props: {
           disabled={disabled}
           onChange={value => setDraft((current: unknown) => ({ ...recordValue(current), ...(selectMessage ? { messageId: value } : { childChatId: value }) }))}
         /> : null}
-        {selectGroup ? <Select aria-label="Visibility of attached group" value={recordValue(draft)?.visibility ?? 'visible'}
+        {selectGroup ? <ComboBox aria-label="Visibility of attached group" value={recordValue(draft)?.visibility ?? 'visible'}
           options={[{ value: 'visible', label: 'Visible to community members' }, { value: 'hidden', label: 'Group members only' }]}
           disabled={disabled} onChange={visibility => setDraft((current: unknown) => ({ ...recordValue(current), visibility }))} /> : null}
         {!actionLike && !displayOnly && descriptor.mutationKind !== 'image' && !selectMessage && !selectGroup ? (
@@ -382,7 +380,7 @@ function NativeControlInput(props: {
 }): ReactElement {
   if (props.draft === undefined && (props.descriptor.schema.type === 'boolean' || props.descriptor.schema.type === 'enum')) {
     const boolean = props.descriptor.schema.type === 'boolean';
-    return <Select aria-label={props.descriptor.label} placeholder="Unknown" disabled={props.disabled}
+    return <ComboBox aria-label={props.descriptor.label} placeholder="Unknown" disabled={props.disabled}
       options={boolean ? [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] : (props.descriptor.schema.enum ?? [])}
       onChange={choice => {
         const value = boolean ? choice === 'on' : choice;
@@ -477,10 +475,10 @@ export function GroupDetailWorkspace(props: {
   selected: { group: GroupSummary; kind: GroupKind } | null;
   runtimeBindingId?: string | undefined;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof useFeedback>['modal'];
+  dialogs: ReturnType<typeof useFeedback>['dialogs'];
   onChanged: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [live, setLive] = useState<LiveDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const group = props.selected?.group;
@@ -538,15 +536,15 @@ export function GroupDetailWorkspace(props: {
       const operation = nativeControlOperationProgress(result);
       const failedSteps = failedOperationSteps(result);
       if (operation?.status === 'queued' || operation?.status === 'running') {
-        message.info(`${success} The operation is running in the background.`);
+        toast.info(`${success} The operation is running in the background.`);
       } else if (operation?.status === 'failed') {
-        message.error(operation.error ?? `${success} The operation failed.`);
+        toast.error(operation.error ?? `${success} The operation failed.`);
       } else if (recordValue(result)?.status === 'partial') {
-        message.warning('WhatsApp only confirmed part of this operation.');
+        toast.warning('WhatsApp only confirmed part of this operation.');
       } else if (failedSteps.length > 0) {
-        message.warning(`${success} ${failedSteps.length} step(s) need attention.`);
+        toast.warning(`${success} ${failedSteps.length} step(s) need attention.`);
       } else {
-        message.success(success);
+        toast.success(success);
       }
       if (operation?.status !== 'queued' && operation?.status !== 'running') {
         props.onChanged();
@@ -554,7 +552,7 @@ export function GroupDetailWorkspace(props: {
       }
       return result;
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
       return undefined;
     }
   };
@@ -566,7 +564,7 @@ export function GroupDetailWorkspace(props: {
     : targetKind === 'community_child' ? 'child' : props.selected.kind;
   return <EmbeddedGroupSettings avatarUrl={props.avatarUrl} group={group} kind={kind} live={live}
     loading={loading} loadLive={loadLive} run={run} runtimeBindingId={props.runtimeBindingId}
-    nativeCatalogControls={props.nativeCatalogControls} modal={props.modal} parentName={props.parentName}
+    nativeCatalogControls={props.nativeCatalogControls} dialogs={props.dialogs} parentName={props.parentName}
     openGroupInfo={props.openGroupInfo} createChild={props.createChild} groupDirectory={props.groupDirectory}
     chatSettings={props.chatSettings} extraPages={props.extraPages} />;
 }
@@ -617,7 +615,7 @@ function EmbeddedGroupSettings(props: {
   extraPages?: WhatsAppInfoPage[] | undefined;
   runtimeBindingId?: string | undefined;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof useFeedback>['modal'];
+  dialogs: ReturnType<typeof useFeedback>['dialogs'];
 }): ReactElement {
   const { group, live } = props;
   const [submittedOperation, setSubmittedOperation] = useState<unknown>();
@@ -638,7 +636,7 @@ function EmbeddedGroupSettings(props: {
   const controlProps = {
     chatId: group.chatId, runtimeBindingId: props.runtimeBindingId, live,
     nativeControls: live?.nativeControls, catalogControls: props.nativeCatalogControls,
-    modal: props.modal, run: props.run, flat: true, onRetry: retry
+    dialogs: props.dialogs, run: props.run, flat: true, onRetry: retry
   };
   const effective = live?.nativeControls?.controls ?? [];
   const [operationStatus, setOperationStatus] = useState<string>();
@@ -662,7 +660,7 @@ function EmbeddedGroupSettings(props: {
       content: <Space direction="vertical" className="full-width">
         {props.groupDirectory?.(live?.linkedGroups)}
         {props.createChild && canCreate ? <Button variant="primary" icon={<Plus size={16} />} onClick={props.createChild}>Create group</Button> : null}
-        <Collapse ghost items={[{ key: 'add', label: 'Attach an existing group', children: <>
+        <Accordion flat sections={[{ key: 'add', label: 'Attach an existing group', children: <>
           <NativeControlsPanel {...controlProps} ids={['community.groups.attachExisting']} />
         </> }]} />
       </Space> }] : []),
@@ -690,10 +688,10 @@ function EmbeddedGroupSettings(props: {
       {count ? ` · ${count}` : ''}</>}
     description={typeof description === 'string' ? description : undefined}
     loading={props.loading} refresh={retry} pages={pages}
-    feedback={live?.liveError ? <Alert type={props.loading ? 'info' : 'error'} showIcon role="status"
-      message={props.loading ? 'Checking WhatsApp settings…'
+    feedback={live?.liveError ? <Alert tone={props.loading ? 'info' : 'error'} withIcon role="status"
+      title={props.loading ? 'Checking WhatsApp settings…'
         : failedReads > 1 ? `Retry ${failedReads - 1} failed` : 'Could not load WhatsApp settings'}
-      description={<>{!props.loading && groupReadFailure(live.liveError)}
+      detail={<>{!props.loading && groupReadFailure(live.liveError)}
         {participants && ' Showing the last verified details.'}</>}
       action={<Button busy={props.loading} onClick={retry}>{props.loading ? 'Retrying…' : 'Retry'}</Button>} /> : null}
     technical={<Space direction="vertical" className="full-width">
@@ -720,7 +718,7 @@ function MembersTab(props: {
   live: LiveDetail | null;
   loading: boolean;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof useFeedback>['modal'];
+  dialogs: ReturnType<typeof useFeedback>['dialogs'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const host = useContext(ChatPanelsContext);
@@ -761,7 +759,7 @@ function MembersTab(props: {
         <GroupMembershipActivity requestsLinked={requestsLinked} runtimeBindingId={props.runtimeBindingId} chatId={props.group.chatId}
           canApprove={props.live.capabilities.canApproveMembers === true}
           contacts={props.live.contacts ?? []} />
-      ) : requestsLinked && !props.loading ? <Alert type="info" message="Join requests are unavailable for this group and account." /> : null}
+      ) : requestsLinked && !props.loading ? <Alert tone="info" title="Join requests are unavailable for this group and account." /> : null}
       <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}
@@ -770,7 +768,7 @@ function MembersTab(props: {
         catalogControls={props.nativeCatalogControls}
         sections={MEMBER_SECTIONS}
         excludeIds={INVITE_CONTROLS}
-        modal={props.modal}
+        dialogs={props.dialogs}
         run={props.run}
       />
     </Space>
@@ -785,16 +783,14 @@ function DangerTab(props: {
   runtimeBindingId?: string | undefined;
   live: LiveDetail | null;
   nativeCatalogControls?: NativeControlDescriptor[] | undefined;
-  modal: ReturnType<typeof useFeedback>['modal'];
+  dialogs: ReturnType<typeof useFeedback>['dialogs'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
   const confirm = (title: string, content: string, work: () => Promise<unknown>, success: string) => {
-    props.modal.confirm({
+    props.dialogs.confirm({
       title,
       content,
-      okText: title,
-      okButtonProps: { destructive: true },
-      onOk: () => props.run(work, success)
+      confirm: { label: title, destructive: true, onPress: () => props.run(work, success) },
     });
   };
   const canLeave = props.kind !== 'community' && props.live?.capabilities?.botIsMember === true;
@@ -824,7 +820,7 @@ function DangerTab(props: {
         ids={LIFECYCLE_CONTROLS}
         defaults={{ 'community.groups.unlink': { parentCommunityChatId: props.group.communityMetadata?.linkedParentChatId } }}
         onOperationStarted={props.onOperationStarted}
-        modal={props.modal}
+        dialogs={props.dialogs}
         run={props.run}
       /> : null}
     </Space>
@@ -838,41 +834,41 @@ export function CreateGroupDrawer(props: {
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
-  const [form] = useForm();
+  const { toast } = useFeedback();
+  const form = useFormController();
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (props.open) {
-      form.resetFields();
+      form.reset();
     }
   }, [form, props.open]);
   return (
-    <Drawer title="Create Group" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <DrawerPanel title="Create Group" open={props.open} onDismiss={props.onClose} width={560} unmountOnClose>
       <Form
-        form={form}
+        controller={form}
         layout="vertical"
-        onFinish={async (values) => {
+        onValidSubmit={async (values) => {
           setSaving(true);
           try {
             await api('/api/v1/groups', { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values } });
-            message.success('Group created.');
+            toast.success('Group created.');
             props.onCreated();
           } catch (error) {
-            message.error(errorMessage(error));
+            toast.error(errorMessage(error));
           } finally {
             setSaving(false);
           }
         }}
       >
         <Field name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Field>
-        <Field name="participantWids" label="Initial members"><StringListInput tokenSeparators={[',', ' ']} placeholder="Known contact, number, or WID" /></Field>
-        <Field name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Field>
-        <Field name="autoSendInviteV4" label="Send private invite when direct add is blocked" valuePropName="checked" initialValue><Switch /></Field>
-        <Field name="fixture" label="Test group (fixture)" valuePropName="checked" initialValue={false}
-          extra="Marks it as a test group for every bot: the crew's Chats page lists it under Fixtures."><Switch /></Field>
+        <Field name="participantWids" label="Initial members"><StringListInput separators={[',', ' ']} placeholder="Known contact, number, or WID" /></Field>
+        <Field name="scopeId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
+        <Field name="autoSendInviteV4" label="Send private invite when direct add is blocked" bindChecked initialValue><Switch /></Field>
+        <Field name="fixture" label="Test group (fixture)" bindChecked initialValue={false}
+          description="Marks it as a test group for every bot: the crew's Chats page lists it under Fixtures."><Switch /></Field>
         <Button variant="primary" type="submit" busy={saving}>Create group</Button>
       </Form>
-    </Drawer>
+    </DrawerPanel>
   );
 }
 
@@ -884,8 +880,8 @@ export function CreateCommunityChildGroupDrawer(props: {
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
-  const [form] = useForm();
+  const { toast } = useFeedback();
+  const form = useFormController();
   const [saving, setSaving] = useState(false);
   const [loadingMembers, setLoadingMembers] = useState(false);
   const [parentLive, setParentLive] = useState<LiveDetail | null>(null);
@@ -894,7 +890,7 @@ export function CreateCommunityChildGroupDrawer(props: {
   const attendeeOptions = useMemo(() => communityAttendeeOptions(parentLive), [parentLive]);
 
   useEffect(() => {
-    form.resetFields();
+    form.reset();
     setParentLive(null);
     setMemberLoadError(null);
     if (!props.open || !props.parentCommunity || !props.runtimeBindingId) {
@@ -919,11 +915,11 @@ export function CreateCommunityChildGroupDrawer(props: {
   }, [form, props.open, props.parentCommunity?.chatId, props.runtimeBindingId]);
 
   return (
-    <Drawer title="Create Community Child Group" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
+    <DrawerPanel title="Create Community Child Group" open={props.open} onDismiss={props.onClose} width={560} unmountOnClose>
       <Form
-        form={form}
+        controller={form}
         layout="vertical"
-        onFinish={async (values) => {
+        onValidSubmit={async (values) => {
           if (!props.parentCommunity) return;
           setSaving(true);
           try {
@@ -931,10 +927,10 @@ export function CreateCommunityChildGroupDrawer(props: {
               method: 'POST',
               bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values }
             });
-            message.success('Community child group created.');
+            toast.success('Community child group created.');
             props.onCreated();
           } catch (error) {
-            message.error(errorMessage(error));
+            toast.error(errorMessage(error));
           } finally {
             setSaving(false);
           }
@@ -942,22 +938,22 @@ export function CreateCommunityChildGroupDrawer(props: {
       >
         <p className="operator-form-context">In <strong>{props.parentCommunity?.displayName || props.parentCommunity?.chatId || 'an unavailable community'}</strong>
           {props.parentCommunity?.displayName ? <BodyText type="secondary" copyable={{ text: props.parentCommunity.chatId }}> · {props.parentCommunity.chatId}</BodyText> : null}</p>
-        {memberLoadError ? <Alert type="error" showIcon message="Could not load community members" description={memberLoadError} /> : null}
+        {memberLoadError ? <Alert tone="error" withIcon title="Could not load community members" detail={memberLoadError} /> : null}
         <Field name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Field>
         <Field name="visibility" label="Who can find this group" initialValue="visible">
-          <Select options={[{ value: 'visible', label: 'Community members' }, { value: 'hidden', label: 'Group members only' }]} />
+          <ComboBox options={[{ value: 'visible', label: 'Community members' }, { value: 'hidden', label: 'Group members only' }]} />
         </Field>
         <Field
           name="creatorParticipantIdentityId"
           label="Creator"
-          extra="This is the sole requested human during standalone creation. Provisioning pauses until WhatsApp confirms that they are actually present."
+          description="This is the sole requested human during standalone creation. Provisioning pauses until WhatsApp confirms that they are actually present."
           rules={[{ required: true, message: 'Choose the group creator.' }]}
         >
-          <Select
-            showSearch
+          <ComboBox
+            searchable
             loading={loadingMembers}
             disabled={Boolean(memberLoadError) || !props.parentCommunity}
-            optionFilterProp="searchText"
+            searchField="searchText"
             placeholder="Choose a community member"
             options={creatorOptions}
           />
@@ -965,19 +961,19 @@ export function CreateCommunityChildGroupDrawer(props: {
         <Field
           name="participantWids"
           label="Post-link attendees"
-          extra="These members are added or privately invited after the child group is linked. Individual failures do not fail child-group creation."
+          description="These members are added or privately invited after the child group is linked. Individual failures do not fail child-group creation."
         >
           <StringListInput
-            tokenSeparators={[',', ' ']}
+            separators={[',', ' ']}
             placeholder="Choose a community member or enter a number/WID"
             options={attendeeOptions}
             loading={loadingMembers}
           />
         </Field>
-        <Field name="scopeId" label="Bot Profile (optional)"><Select allowClear showSearch optionFilterProp="label" options={props.scopes} /></Field>
+        <Field name="scopeId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
         <Button variant="primary" type="submit" busy={saving} disabled={!creatorOptions.length || Boolean(memberLoadError)}>Create child group</Button>
       </Form>
-    </Drawer>
+    </DrawerPanel>
   );
 }
 
@@ -1028,24 +1024,24 @@ export function CreateCommunityDrawer(props: {
   onClose: () => void;
   onCreated: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
-  const [form] = useForm();
+  const { toast } = useFeedback();
+  const form = useFormController();
   const [saving, setSaving] = useState(false);
   return (
-    <Drawer title="Create Community" open={props.open} onClose={props.onClose} width={560} destroyOnClose>
-      <Alert type="info" showIcon message="Add groups and manage community members after creating the community." />
+    <DrawerPanel title="Create Community" open={props.open} onDismiss={props.onClose} width={560} unmountOnClose>
+      <Alert tone="info" withIcon title="Add groups and manage community members after creating the community." />
       <Form
-        form={form}
+        controller={form}
         layout="vertical"
         className="drawer-form"
-        onFinish={async (values) => {
+        onValidSubmit={async (values) => {
           setSaving(true);
           try {
             await api('/api/v1/communities', { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId, ...values } });
-            message.success('Community created.');
+            toast.success('Community created.');
             props.onCreated();
           } catch (error) {
-            message.error(errorMessage(error));
+            toast.error(errorMessage(error));
           } finally {
             setSaving(false);
           }
@@ -1053,11 +1049,11 @@ export function CreateCommunityDrawer(props: {
       >
         <Field name="title" label="Community name" rules={[{ required: true, message: 'Community name is required.' }]}><Input /></Field>
         <Field name="description" label="Description"><TextArea autoSize={{ minRows: 3, maxRows: 6 }} /></Field>
-        <Field name="fixture" label="Test community (fixture)" valuePropName="checked" initialValue={false}
-          extra="Marks it as a test community for every bot; its groups follow it."><Switch /></Field>
+        <Field name="fixture" label="Test community (fixture)" bindChecked initialValue={false}
+          description="Marks it as a test community for every bot; its groups follow it."><Switch /></Field>
         <Button variant="primary" type="submit" busy={saving}>Create community</Button>
       </Form>
-    </Drawer>
+    </DrawerPanel>
   );
 }
 

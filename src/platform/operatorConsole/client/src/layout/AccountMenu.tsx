@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Avatar, Button, Drawer, Popover, showKeyboardShortcuts } from '#ui';
+import { Avatar, Button, DrawerPanel, Popover, showKeyboardShortcuts } from '#ui';
 import { Keyboard, KeyRound, LogOut } from "lucide-react";
 import { Home } from "#ui/icons";
 import { authCopy, observedFetch } from '../api/browser-auth';
@@ -65,8 +65,7 @@ export function AccountMenu(props: {
       aria-label={`${menuName} · ${name}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       {avatar}
     </Button>
-    <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto"
-      forceRender destroyOnClose title={menuName}>{content}</Drawer>
+    <DrawerPanel open={open} onDismiss={() => setOpen(false)} side="bottom" height="auto" title={menuName}>{content}</DrawerPanel>
   </>;
   return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} content={content} overlayClassName="account-menu-popover">
     <Button variant="text" className="account-menu-trigger account-menu-desktop" aria-label={`${menuName} · ${name}`}>

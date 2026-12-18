@@ -1,5 +1,5 @@
 import {
-  useWatch, useForm, Field, useFeedback, Alert, Button, Form, Modal, Radio, Checkbox, Slider, Space, BodyText,
+  useFormValue, useFormController, Field, useFeedback, Alert, Button, Form, DialogPanel, Radio, Checkbox, Slider, Space, BodyText,
   RadioGroup,
 } from "#ui";
 
@@ -113,11 +113,11 @@ interface PolicyForm {
 }
 
 function PolicyModal(props: { placement: PlacementView; onClose: (saved: boolean) => void }): ReactElement {
-  const { message } = useFeedback();
-  const [form] = useForm<PolicyForm>();
+  const { toast } = useFeedback();
+  const form = useFormController<PolicyForm>();
   const [saving, setSaving] = useState(false);
-  const businessShare = useWatch('businessShare', form);
-  const identities = useWatch('separateIdentities', form) ?? props.placement.identities.separateIdentities;
+  const businessShare = useFormValue('businessShare', form);
+  const identities = useFormValue('separateIdentities', form) ?? props.placement.identities.separateIdentities;
   const save = async (values: PolicyForm) => {
     setSaving(true);
     try {
@@ -125,47 +125,47 @@ function PolicyModal(props: { placement: PlacementView; onClose: (saved: boolean
         businessShare: values.businessShare, appSharing: SHARING_STEPS[values.sharingStep] ?? 'always', separateIdentities: values.separateIdentities,
         revision: props.placement.revision
       } });
-      message.success('Placement saved. It applies to the next connection or move.');
+      toast.success('Placement saved. It applies to the next connection or move.');
       props.onClose(true);
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setSaving(false);
     }
   };
-  return <Modal open title="Where new accounts go" onCancel={() => props.onClose(false)} destroyOnHidden
-    footer={[
+  return <DialogPanel open title="Where new accounts go" onDismiss={() => props.onClose(false)} unmountOnClose
+    actions={[
       <Button key="cancel" onClick={() => props.onClose(false)}>Cancel</Button>,
       <Button key="save" variant="primary" busy={saving} onClick={() => form.submit()}>Save</Button>
     ]}>
-    <Form<PolicyForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
-      initialValues={{ businessShare: props.placement.businessShare, sharingStep: Math.max(0, SHARING_STEPS.indexOf(props.placement.appSharing)),
+    <Form<PolicyForm> controller={form} layout="vertical" onValidSubmit={(values) => void save(values)}
+      defaultValues={{ businessShare: props.placement.businessShare, sharingStep: Math.max(0, SHARING_STEPS.indexOf(props.placement.appSharing)),
         separateIdentities: props.placement.identities.separateIdentities }}>
       <Field name="separateIdentities" label="Separate identities"
-        extra={`${IDENTITY_HELP[identities]} With linked-device routing enabled, Whatsmeow and the linked browser use the primary’s route. They use no additional exits.`}>
+        description={`${IDENTITY_HELP[identities]} With linked-device routing enabled, Whatsmeow and the linked browser use the primary’s route. They use no additional exits.`}>
         <RadioGroup aria-label="Separate identities">
           <Space direction="vertical">
             {IDENTITY_STEPS.map((step) => <Radio key={step} value={step}>{SEPARATE_IDENTITIES_NAMES[step]}</Radio>)}
           </Space>
         </RadioGroup>
       </Field>
-      {identities !== 'never' && !props.placement.identities.reported ? <Alert type="warning" showIcon className="primary-device-identity-alert"
-        message="The host does not report identities"
-        description={props.placement.identities.channel
+      {identities !== 'never' && !props.placement.identities.reported ? <Alert tone="warning" withIcon className="primary-device-identity-alert"
+        title="The host does not report identities"
+        detail={props.placement.identities.channel
           ? 'silver-rabbit-net has not reported in the last two minutes, so no account gets an identity of its own until it does.'
           : 'The console cannot reach the host\'s identity files, so this choice is kept but not applied.'} /> : null}
-      <Field name="businessShare" label={`WhatsApp and WhatsApp Business: ${businessShareText(businessShare ?? props.placement.businessShare)}`} extra={SHARE_HELP}>
+      <Field name="businessShare" label={`WhatsApp and WhatsApp Business: ${businessShareText(businessShare ?? props.placement.businessShare)}`} description={SHARE_HELP}>
         <Slider min={0} max={100} step={5} marks={{ 0: 'WhatsApp', 50: 'Half each', 100: 'Business' }}
-          tooltip={{ formatter: (value) => `${value ?? 0} % WhatsApp Business` }} aria-label="Share of accounts in WhatsApp Business" />
+          valueText={(value) => `${value ?? 0} % WhatsApp Business`} aria-label="Share of accounts in WhatsApp Business" />
       </Field>
       <Field name="sharingStep" label="App sharing"
-        extra={identities === 'never' ? SHARING_HELP : 'Separate identities decide while they are on: accounts in one app would share its identity. This setting applies again with Never use separate identities.'}>
-        <Slider min={0} max={SHARING_STEPS.length - 1} step={null} included={false} disabled={identities !== 'never'}
+        description={identities === 'never' ? SHARING_HELP : 'Separate identities decide while they are on: accounts in one app would share its identity. This setting applies again with Never use separate identities.'}>
+        <Slider min={0} max={SHARING_STEPS.length - 1} step={null} disabled={identities !== 'never'}
           marks={Object.fromEntries(SHARING_STEPS.map((step, index) => [index, APP_SHARING_NAMES[step]]))}
-          tooltip={{ formatter: (value) => APP_SHARING_NAMES[SHARING_STEPS[value ?? 0] ?? 'always'] }} aria-label="App sharing" />
+          valueText={(value) => APP_SHARING_NAMES[SHARING_STEPS[value ?? 0] ?? 'always']} aria-label="App sharing" />
       </Field>
     </Form>
-  </Modal>;
+  </DialogPanel>;
 }
 
 interface AccountForm {
@@ -196,8 +196,8 @@ export function AccountPlacementBlock(props: { sessionId: string; placement: Acc
 }
 
 function AccountPlacementModal(props: { sessionId: string; placement: AccountPlacementView; onClose: (saved: boolean) => void }): ReactElement {
-  const { message } = useFeedback();
-  const [form] = useForm<AccountForm>();
+  const { toast } = useFeedback();
+  const form = useFormController<AccountForm>();
   const [saving, setSaving] = useState(false);
   const save = async (values: AccountForm) => {
     setSaving(true);
@@ -211,34 +211,34 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
           revision: props.placement.revision
         }
       });
-      message.success('Placement saved.');
+      toast.success('Placement saved.');
       props.onClose(true);
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setSaving(false);
     }
   };
-  return <Modal open title="This account's placement" onCancel={() => props.onClose(false)} destroyOnHidden
-    footer={[
+  return <DialogPanel open title="This account's placement" onDismiss={() => props.onClose(false)} unmountOnClose
+    actions={[
       <Button key="cancel" onClick={() => props.onClose(false)}>Cancel</Button>,
       <Button key="save" variant="primary" busy={saving} onClick={() => form.submit()}>Save</Button>
     ]}>
-    <Form<AccountForm> form={form} layout="vertical" onFinish={(values) => void save(values)}
-      initialValues={{ app: props.placement.app ?? 'policy', otherApp: Boolean(props.placement.otherApp), appSharing: props.placement.appSharing ?? 'policy' }}>
+    <Form<AccountForm> controller={form} layout="vertical" onValidSubmit={(values) => void save(values)}
+      defaultValues={{ app: props.placement.app ?? 'policy', otherApp: Boolean(props.placement.otherApp), appSharing: props.placement.appSharing ?? 'policy' }}>
       <Field name="app" label="App for its registrations"
-        extra="Used when the primary device registers this account again. To change the app it is in now, use Move.">
+        description="Used when the primary device registers this account again. To change the app it is in now, use Move.">
         <RadioGroup className="stacked-choices" options={[
           { value: 'policy', label: `The policy's share (${businessShareText(props.placement.businessShare)})` },
           { value: 'business', label: 'WhatsApp Business' },
           { value: 'whatsapp', label: 'WhatsApp' }
         ]} />
       </Field>
-      <Field name="otherApp" label="When that app is full, use the other app" valuePropName="checked">
+      <Field name="otherApp" label="When that app is full, use the other app" bindChecked>
         <Checkbox />
       </Field>
       <Field name="appSharing" label="App sharing"
-        extra={`Accounts in one app share its identity on the device (its device model and network). Never share keeps this account in an app of its own and every other account out of it. It applies where the account goes next; to change the app it is in now, use Move.${props.placement.separateIdentities === 'always'
+        description={`Accounts in one app share its identity on the device (its device model and network). Never share keeps this account in an app of its own and every other account out of it. It applies where the account goes next; to change the app it is in now, use Move.${props.placement.separateIdentities === 'always'
           ? ' With Always use separate identities no account shares an app, whatever is chosen here.'
           : props.placement.separateIdentities === 'until-full' ? ' With separate identities until the pools run out, an account shares only when out of room, or never.' : ''}`}>
         <RadioGroup className="stacked-choices" options={[
@@ -249,5 +249,5 @@ function AccountPlacementModal(props: { sessionId: string; placement: AccountPla
         ]} />
       </Field>
     </Form>
-  </Modal>;
+  </DialogPanel>;
 }

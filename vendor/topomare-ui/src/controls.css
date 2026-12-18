@@ -46,8 +46,8 @@ code, pre, kbd, samp, .font-mono { font-family: "Adwaita Mono", monospace; }
 .adw-button svg[width="24"] { width: 16px; height: 16px; }
 .adw-button:is([data-variant="text"], [data-variant="link"], .adw-flat) { background: transparent; }
 .adw-button[data-variant="link"] { padding-inline: 0; min-inline-size: 0; text-decoration: underline; }
-.adw-button[data-variant="primary"] { background: var(--adw-accent-fill); color: var(--ui-on-primary); }
-.adw-button[data-variant="tonal"] { background: var(--ui-primary-container); color: var(--adw-accent-text); }
+.adw-button[data-variant="primary"] { background: var(--adw-accent-fill); color: var(--ui-accent-fg); }
+.adw-button[data-variant="tonal"] { background: var(--ui-accent-tint); color: var(--adw-accent-text); }
 .adw-button[data-variant="dashed"] { border: 1px dashed var(--adw-border); }
 .adw-button:is(.adw-pill, .adw-circular) { border-radius: 999px; }
 .adw-button.adw-circular { aspect-ratio: 1; }

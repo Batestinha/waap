@@ -1,5 +1,5 @@
 import {
-  useFeedback, Button, Card, Drawer, Collapse, ControlScope, Input, InputNumber, Popconfirm, Select, Space,
+  useFeedback, Button, Card, DrawerPanel, Accordion, ControlScope, Input, InputNumber, ConfirmAction, ComboBox, Space,
   Switch, Tag, BodyText, TextArea, CheckboxGroup,
 } from "#ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
@@ -126,9 +126,9 @@ export function GroupedRowFields(props: Omit<FieldProps, 'field'> & { item: Stru
   return <div className="structured-inspector-fields">{sections.map(({ group, fields }) => {
     if (!group) return <FieldGroup key={'field:' + fields[0]!.path} {...fieldProps} fields={fields} />;
     const open = expanded[group.id] ?? !group.collapsed;
-    return <Collapse key={'group:' + group.id} size="small" activeKey={open ? [group.id] : []}
-      onChange={keys => setExpanded(current => ({ ...current, [group.id]: keys.includes(group.id) }))}
-      items={[{ key: group.id, label: group.title, children: <div className="structured-inspector-fields">
+    return <Accordion key={'group:' + group.id} size="small" value={open ? [group.id] : []}
+      onValueChange={keys => setExpanded(current => ({ ...current, [group.id]: keys.includes(group.id) }))}
+      sections={[{ key: group.id, label: group.title, children: <div className="structured-inspector-fields">
         <FieldGroup {...fieldProps} fields={fields.map(field => ({ ...field, advanced: false }))} />
         {group === firstGroup ? firstGroupExtra : null}
       </div> }]} />;
@@ -146,7 +146,7 @@ export function FieldGroup({ fields, ...props }: Omit<FieldProps, 'field'> & { f
   const render = (field: StructuredField) => <FieldEditor key={field.path} {...props} field={field} />;
   return <>
     {everyday.map(render)}
-    {advanced.length ? <Collapse size="small" ghost activeKey={open} onChange={(next) => setOpen(next as string[])} items={[{ key: 'advanced', label: 'Advanced',
+    {advanced.length ? <Accordion size="small" flat value={open} onValueChange={(next) => setOpen(next as string[])} sections={[{ key: 'advanced', label: 'Advanced',
       children: <Space direction="vertical" size="middle" className="full-width">{advanced.map(render)}</Space> }]} /> : null}
   </>;
 }
@@ -280,8 +280,8 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     if (!picker && !preview) return null;
     return wrap(<div className="structured-variable-field">
       {picker ? <>{label}
-        <Select aria-label={field.label} {...(selectedOption ? { title: selectedOption.title, value: selectedOption.value } : {})} allowClear showSearch
-          filterOption={(query, option) => (option?.search ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
+        <ComboBox aria-label={field.label} {...(selectedOption ? { title: selectedOption.title, value: selectedOption.value } : {})} clearable searchable
+          filter={(query, option) => (option?.search ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
           placeholder={caps?.placeholder ?? field.placeholder ?? 'Choose a variable'} disabled={fixed || held || Boolean(pending && offered.every(variable => variable.token === chosen))} options={options}
           onChange={(next?: string) => set(next ?? '')} />
         {help}</> : null}
@@ -302,15 +302,15 @@ export function FieldEditor(props: FieldProps): ReactElement | null {
     case 'textarea': input = <TextArea aria-label={field.label} autoSize={{ minRows: 2, maxRows: 10 }} value={stringValue(current)} disabled={fixed}
       {...(field.placeholder ? { placeholder: field.placeholder } : {})} onChange={(event) => set(event.target.value)} />; break;
     case 'number': input = <InputNumber aria-label={field.label} value={typeof current === 'number' ? current : null} disabled={fixed}
-      {...(field.min !== undefined ? { min: field.min } : {})} {...(field.max !== undefined ? { max: field.max } : {})} {...(field.unit ? { addonAfter: field.unit } : {})}
+      {...(field.min !== undefined ? { min: field.min } : {})} {...(field.max !== undefined ? { max: field.max } : {})} {...(field.unit ? { trailingAddon: field.unit } : {})}
       onChange={(next) => set(next ?? null)} />; break;
     case 'switch': input = <Switch aria-label={field.label} checked={current === true} disabled={fixed} onChange={(next) => set(next)} />; break;
-    case 'select': input = <Select aria-label={field.label} style={{ minWidth: 240 }} {...(current === undefined || current === null || current === '' ? {} : { value: String(current) })}
-      allowClear showSearch optionFilterProp="label" placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, props.root)} onChange={(next?: string) => set(next ?? '')} />; break;
-    case 'multiselect': input = <StringListInput ariaLabel={field.label} mode="multiple" value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, props.root)}
+    case 'select': input = <ComboBox aria-label={field.label} style={{ minWidth: 240 }} {...(current === undefined || current === null || current === '' ? {} : { value: String(current) })}
+      clearable searchable searchField="label" placeholder={field.placeholder ?? 'Select'} disabled={fixed} options={optionsFor(field, props.root)} onChange={(next?: string) => set(next ?? '')} />; break;
+    case 'multiselect': input = <StringListInput ariaLabel={field.label} optionsOnly value={asArray(current).map(String)} disabled={fixed} options={optionsFor(field, props.root)}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
     case 'string-list': input = <StringListInput ariaLabel={field.label} value={asArray(current).map(String)} disabled={fixed} placeholder={field.placeholder}
-      tokenSeparators={field.tokenSeparators}
+      separators={field.tokenSeparators}
       onChange={(next) => set(next)} onCommit={(next) => set(next)} />; break;
     case 'time': input = <Input aria-label={field.label} type="time" step={60} style={{ maxWidth: 140 }} value={stringValue(current)}
       disabled={fixed} onChange={(event) => set(event.target.value)} />; break;
@@ -367,7 +367,7 @@ export function ConditionField(props: { label: string; help?: string | undefined
 
 function RenameValue(props: FieldProps & { from: string }): ReactElement {
   const editor = useEditor();
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [to, setTo] = useState('');
   const [busy, setBusy] = useState(false);
   const url = endpointUrl(editor.endpoints[props.field.rename!], editor.builder.context);
@@ -388,13 +388,13 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
           editor.builder.onControlReadback(saved);
         }
       });
-      message.success(`${props.field.label} renamed.`); setTo(''); editor.builder.onChanged();
-    } catch (reason) { message.error(errorMessage(reason)); }
+      toast.success(`${props.field.label} renamed.`); setTo(''); editor.builder.onChanged();
+    } catch (reason) { toast.error(errorMessage(reason)); }
     finally { setBusy(false); }
   };
   return <Space wrap><Input aria-label={`New ${props.field.label}`} placeholder={`Rename ${props.from} to…`} value={to} onChange={(event) => setTo(event.target.value)} style={{ maxWidth: 240 }} />
-    <Popconfirm title={`Rename ${props.from} to ${to.trim()}?`} description="Saved events and templates that use it are updated." onConfirm={() => void run()} disabled={!to.trim()}>
-      <Button busy={busy} disabled={!to.trim() || to.trim() === props.from}>Rename</Button></Popconfirm></Space>;
+    <ConfirmAction confirm={{ onPress: () => void run() }} title={`Rename ${props.from} to ${to.trim()}?`} detail="Saved events and templates that use it are updated." disabled={!to.trim()}>
+      <Button busy={busy} disabled={!to.trim() || to.trim() === props.from}>Rename</Button></ConfirmAction></Space>;
 }
 
 /**
@@ -463,8 +463,8 @@ export function ListEditor(props: FieldProps & { item: StructuredItem }): ReactE
   const minimum = rows.length <= (props.item.minItems ?? 0);
   const removeButton = (index: number) => props.item.provides
     ? <Button size="small" destructive aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} onClick={() => remove(index)} />
-    : <Popconfirm title={`Remove this ${props.item.noun.toLowerCase()}?`} disabled={minimum} onConfirm={() => remove(index)}>
-      <Button size="small" destructive aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} /></Popconfirm>;
+    : <ConfirmAction confirm={{ onPress: () => remove(index) }} title={`Remove this ${props.item.noun.toLowerCase()}?`} disabled={minimum}>
+      <Button size="small" destructive aria-label={`Remove ${props.item.noun}`} icon={<Trash2 size={14} />} disabled={minimum} /></ConfirmAction>;
   const rowChange = (index: number) => (next: Item) => {
     const before = rows[index]!;
     const followed = followIdFrom(before, next, props.item, rows.filter((_row, candidate) => candidate !== index),
@@ -556,16 +556,15 @@ function ActionRules(props: { field: StructuredField; current: unknown; variable
     <Space wrap>{options.map(({ value, label }) => <Tag key={value} color={saved.disabled.includes(value) ? 'default' : 'blue'}>
       {label} · {saved.disabled.includes(value) ? 'Off' : saved.only[value] || saved.groups.some(g => g.then.includes(value) || g.otherwise.includes(value)) ? 'Conditional' : 'As configured'}
     </Tag>)}</Space>
-    <Drawer open={!!draft} width="min(620px, 100vw)" title={props.field.label} onClose={close}
-      footer={<Space wrap><Button onClick={close}>Cancel</Button>
-        <Popconfirm title="Apply these rules to the draft?" description="Once saved, these limits also affect pending work and existing events. They cannot grant permissions or enable a disabled feature."
-          okText="Apply rules" onConfirm={() => { props.onChange(rules); close(); }}>
+    <DrawerPanel open={!!draft} width="min(620px, 100vw)" title={props.field.label} onDismiss={close}
+      actions={<Space wrap><Button onClick={close}>Cancel</Button>
+        <ConfirmAction confirm={{ label: "Apply rules", onPress: () => { props.onChange(rules); close(); } }} title="Apply these rules to the draft?" detail="Once saved, these limits also affect pending work and existing events. They cannot grant permissions or enable a disabled feature.">
           <Button variant="primary" disabled={invalid || Boolean(props.held)}>Review changes</Button>
-        </Popconfirm>{invalid && 'Choose a condition and at least one action for each group.'}</Space>}>
+        </ConfirmAction>{invalid && 'Choose a condition and at least one action for each group.'}</Space>}>
       <Space direction="vertical" className="full-width">
         <BodyText>These limits apply wherever the action is enabled in settings.</BodyText>
         {options.map(({ value, label }) => <Card key={value} size="small" title={label}
-          extra={<Switch aria-label={label} checked={!rules.disabled.includes(value)} checkedChildren="Allowed" unCheckedChildren="Off"
+          extra={<Switch aria-label={label} checked={!rules.disabled.includes(value)} labels={{ on: "Allowed", off: "Off" }}
             onChange={enabled => change({ disabled: enabled ? rules.disabled.filter(key => key !== value) : [...rules.disabled, value] })} />}>
           {groupOf(value) >= 0 && <Tag>Group {groupOf(value) + 1} · {rules.groups[groupOf(value)]!.then.includes(value) ? 'Then' : 'Else'}</Tag>}
           {!rules.disabled.includes(value) && <ConditionField label="Run only when" variables={props.variables} value={rules.only[value] ?? ''}
@@ -584,6 +583,6 @@ function ActionRules(props: { field: StructuredField; current: unknown; variable
           </div>)}
         </Card>)}
       </Space>
-    </Drawer>
+    </DrawerPanel>
   </Card>;
 }

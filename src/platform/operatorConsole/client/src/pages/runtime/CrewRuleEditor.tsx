@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Checkbox, Select, Space, Spin } from '#ui';
+import { Alert, Button, Checkbox, ComboBox, Space, LoadingIndicator } from '#ui';
 import { api, errorMessage } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
 import type { BotDirectory } from '../../../../botDirectory';
@@ -48,7 +48,7 @@ export function useBotLibrary(refresh: number) {
 type RuleProps = { crewId: string; surface: keyof typeof surfaceNames | 'chat' | 'person'; targetId?: string; onChange: () => void };
 export function ConversationRule(props: RuleProps) {
   const state = useBotLibrary(0);
-  if (!state.data) return state.error ? <Alert type="error" message={state.error} /> : <Spin />;
+  if (!state.data) return state.error ? <Alert tone="error" title={state.error} /> : <LoadingIndicator />;
   return <CrewRuleEditor {...props} data={state.data} onChange={() => { state.reload(); props.onChange(); }} />;
 }
 
@@ -88,7 +88,7 @@ function RuleForm({ crewId, surface, targetId = '', data, onChange, initial, per
         {surface === 'person' && profileIds.map(id => <Button key={id} disabled={busy} onClick={() => {
           choose(profileIds.filter(v => v !== id)); review(undefined); setFollow([]);
         }}>Remove {name(id)}</Button>)}
-        <Select className="full-width" aria-label="Crew profile" disabled={busy} showSearch optionFilterProp="label"
+        <ComboBox className="full-width" aria-label="Crew profile" disabled={busy} searchable searchField="label"
           value={surface === 'person' ? '' : profileIds[0] ?? ''}
           options={[{ value: '', label: surface === 'person' ? 'Add private profile' : 'No crew assignment' },
             ...data.profiles.filter(p => surface !== 'person' || !profileIds.includes(p.id)).map(option)]}
@@ -101,7 +101,7 @@ function RuleForm({ crewId, surface, targetId = '', data, onChange, initial, per
           }}>Share ordinary notes with {p.name}</Checkbox>)}
       </Space>
     </SettingRow>
-    {error && <Alert type="error" message={error} />}
+    {error && <Alert tone="error" title={error} />}
     {preview?.impact.map(row => <SettingRow key={row.bindingId} label={row.name}
       help={[row.status, row.current.map(name).join(', ')].filter(Boolean).join(' · ')}>
       {!!profileIds.length && (row.status === 'Individual override' || follow.includes(row.bindingId)) &&

@@ -3,7 +3,7 @@ import { ArrowLeft, Ellipsis } from "lucide-react";
 import { Check, Search } from "../icons.js";
 import { Button } from "./button.js";
 import { ListSearch } from "./list-detail.js";
-import { Drawer, Dropdown, useMediaQuery, type MenuItem } from "./overlays.js";
+import { DrawerPanel, ActionMenu, useMediaQuery, type ActionMenuItem } from "./overlays.js";
 
 export function DirectorySearchButton({ open, onClick, label = "Search" }: {
   open: boolean; onClick: () => void; label?: string | undefined;
@@ -29,7 +29,7 @@ export function DirectorySection({ title, children }: { title: string; children:
 }
 
 /** Row actions stay beside the row. The same actions are also available by long-press on touch. */
-export function DirectoryItem({ actions, label, children, roving = false }: { actions: MenuItem[]; label: string; children: ReactNode; roving?: boolean }) {
+export function DirectoryItem({ actions, label, children, roving = false }: { actions: ActionMenuItem[]; label: string; children: ReactNode; roving?: boolean }) {
   const phone = useMediaQuery("(max-width: 760px)");
   const [open, setOpen] = useState(false);
   const press = useRef<{ id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
@@ -82,7 +82,7 @@ export function DirectoryItem({ actions, label, children, roving = false }: { ac
     }}>
     <div data-directory-content>{children}</div>
     <div data-directory-actions>
-      {<Dropdown trigger={["click"]} placement="bottomRight" open={open} onOpenChange={setOpen} menu={{ items: actions }}>{button}</Dropdown>}
+      {<ActionMenu placement="bottomRight" open={open} onOpenChange={setOpen} actions={actions}>{button}</ActionMenu>}
     </div>
   </div>;
 }

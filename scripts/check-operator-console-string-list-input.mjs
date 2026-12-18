@@ -1,64 +1,46 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import ts from 'typescript';
 
 const clientRoot = join(process.cwd(), 'src/platform/operatorConsole/client/src');
 const exceptionMarker = 'StringListInput exception:';
-
-function walk(dir) {
-  const entries = readdirSync(dir);
-  return entries.flatMap((entry) => {
-    const path = join(dir, entry);
-    const stat = statSync(path);
-    if (stat.isDirectory()) {
-      return walk(path);
-    }
-    return /\.(tsx|ts)$/.test(entry) ? [path] : [];
-  });
-}
-
-function openingTag(lines, index) {
-  const result = [];
-  for (let cursor = index; cursor < lines.length; cursor += 1) {
-    const line = lines[cursor] ?? '';
-    result.push(line);
-    if (line.includes('>')) {
-      break;
-    }
-  }
-  return result.join('\n');
-}
-
+const sharedInput = 'components/SchemaForm.tsx';
 const findings = [];
 
-for (const file of walk(clientRoot)) {
-  const source = readFileSync(file, 'utf8');
-  const lines = source.split(/\r?\n/);
-  for (let index = 0; index < lines.length; index += 1) {
-    if (!lines[index]?.includes('<Select')) {
-      continue;
+function check(file) {
+  const relativePath = relative(clientRoot, file);
+  const text = readFileSync(file, 'utf8');
+  if (relativePath === sharedInput || !text.includes('ComboBox')) return;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const lines = text.split(/\r?\n/);
+
+  function visit(node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(source) === 'ComboBox') {
+      const multiple = node.attributes.properties.some(attribute =>
+        ts.isJsxAttribute(attribute) && attribute.name.getText(source) === 'multiple');
+      if (multiple) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        const context = lines.slice(Math.max(0, line - 4), line + 3).join('\n');
+        if (!context.includes(exceptionMarker)) findings.push(`${relativePath}:${line + 1}`);
+      }
     }
-    const selectBlock = openingTag(lines, index);
-    const modeMatch = selectBlock.match(/<Select\b[\s\S]*?\bmode\s*=\s*["'](multiple|tags)["']/);
-    if (!modeMatch) {
-      continue;
-    }
-    const exceptionContext = lines.slice(Math.max(0, index - 4), Math.min(lines.length, index + 3)).join('\n');
-    if (exceptionContext.includes(exceptionMarker)) {
-      continue;
-    }
-    findings.push({
-      file: relative(process.cwd(), file),
-      line: index + 1,
-      mode: modeMatch[1] ?? 'unknown'
-    });
+    ts.forEachChild(node, visit);
+  }
+
+  visit(source);
+}
+
+function walk(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) walk(path);
+    else if (entry.name.endsWith('.tsx')) check(path);
   }
 }
 
-if (findings.length > 0) {
-  console.error('Direct operator-console Adwaita multi-value Select usage is not allowed by default.');
-  console.error('Use StringListInput / SchemaValueInput for string[] selectors, or add a nearby "StringListInput exception:" comment with the specific UX reason.');
-  for (const finding of findings) {
-    console.error(`- ${finding.file}:${finding.line} uses <Select mode="${finding.mode}">`);
-  }
-  process.exit(1);
+walk(clientRoot);
+if (findings.length) {
+  console.error('Use StringListInput for multiple strings or add a nearby StringListInput exception comment.');
+  for (const location of findings) console.error(`- ${location}`);
+  process.exitCode = 1;
 }

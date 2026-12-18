@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Button, Dropdown, Tooltip } from '#ui';
+import { Button, ActionMenu, Tooltip } from '#ui';
 import { Globe, Lock, Smartphone, type LucideIcon } from "lucide-react";
 import { ChevronDown } from "#ui/icons";
 import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../types';
@@ -48,12 +48,7 @@ export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; b
     icon={shown ? <shown.Icon size={15} /> : <Globe size={15} />} aria-label={`WhatsApp Remote place: ${shown?.label ?? 'not open'}`}>
     <span className="whatsapp-web-tool-label">{shown?.label ?? 'Choose a place'}</span><ChevronDown size={12} />
   </Button>;
-  return <Dropdown trigger={['click']} menu={{
-    selectable: true,
-    selectedKeys: current ? [current] : [],
-    items,
-    onClick: ({ key }) => { if (key !== current) props.onPick(key as NativeUiPlace); }
-  }}>
+  return <ActionMenu selectedActions={current ? [current] : []} actions={items} onAction={(key) => { if (key !== current) props.onPick(key as NativeUiPlace); }}>
     {better ? <Tooltip title={`${NATIVE_UI_PLACES[better].label} is free and recommended`}>{button}</Tooltip> : button}
-  </Dropdown>;
+  </ActionMenu>;
 }

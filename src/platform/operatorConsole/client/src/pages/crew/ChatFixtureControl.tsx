@@ -11,7 +11,7 @@ type Mark = 'production' | 'fixture' | 'inherit';
  * can follow its community's main group instead of a mark of its own. Saves on change.
  */
 export function ChatFixtureControl(props: { chatId: string; status: FixtureStatus; inCommunity: boolean; communityRoot?: boolean; onChanged: () => void }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const initial: Mark = props.status.reason === 'marked' ? props.status.fixture ? 'fixture' : 'production'
     : props.inCommunity && props.status.reason === 'community' ? 'inherit' : props.status.fixture ? 'fixture' : 'production';
   const [mark, setMark] = useState<Mark>(initial);
@@ -20,7 +20,7 @@ export function ChatFixtureControl(props: { chatId: string; status: FixtureStatu
     const previous = mark;
     setMark(next); setSaving(true);
     try { await runAction('chat.fixture.set', { chatId: props.chatId, mark: next }); props.onChanged(); }
-    catch (failure) { setMark(previous); message.error(errorMessage(failure)); }
+    catch (failure) { setMark(previous); toast.error(errorMessage(failure)); }
     finally { setSaving(false); }
   };
   const hint = props.status.reason === 'canary' && props.status.fixture ? 'A WhatsApp Web canary group: a test group unless marked otherwise.'
@@ -30,7 +30,7 @@ export function ChatFixtureControl(props: { chatId: string; status: FixtureStatu
   const rootHint = props.communityRoot ? 'Its community\'s groups follow this main group unless marked themselves.' : null;
   return <Space direction="vertical" size={4} className="full-width">
     <BodyText strong>Test group</BodyText>
-    <RadioGroup size="small" optionType="button" value={mark} disabled={saving} aria-label="Test group or production"
+    <RadioGroup appearance="segmented" value={mark} disabled={saving} aria-label="Test group or production"
       onChange={event => void change(event.target.value as Mark)} options={[
         { value: 'production', label: 'Production' }, { value: 'fixture', label: 'Test group (fixture)' },
         ...(props.inCommunity ? [{ value: 'inherit' as Mark, label: 'Follow its community' }] : [])]} />

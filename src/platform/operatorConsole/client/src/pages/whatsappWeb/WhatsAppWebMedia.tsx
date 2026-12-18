@@ -183,7 +183,7 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
         aria-pressed={channels.has(kind)} onClick={() => void toggle(kind)}>
         {channels.has(kind) ? 'Stop ' : 'Start '}{labels[kind]}</Button>)}
       {channels.has('sound') && <Button onClick={() => void audio.current?.play().then(() => setError('')).catch(() => setError('Playback is unavailable.'))}>Play sound</Button>}
-      {error && <Alert type="warning" message={error} />}
+      {error && <Alert tone="warning" title={error} />}
     </Space>}><Button size="small" variant="text" icon={<AudioLines size={16}/>} aria-label="Viewer media">
       <span className="whatsapp-web-tool-label">{active.length ? active.join(', ') : 'Media'}</span></Button></Popover>
     <audio ref={audio} autoPlay />

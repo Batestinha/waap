@@ -92,7 +92,7 @@ export function ContextPicker(props: {
   </div>;
   const label = props.mode === 'crew' ? current?.name : currentMember?.name;
   return <Popover open={open} onOpenChange={value => { if (value) invoker.current = document.activeElement as HTMLElement; setOpen(value); if (!value) setQuery(''); }} trigger="click" placement="bottomRight"
-    content={panel} arrow={false} overlayClassName="context-picker-popover">
+    content={panel} overlayClassName="context-picker-popover">
     {props.trigger ? cloneElement(props.trigger, { 'aria-expanded': open }) : <Button className="operator-context-picker" aria-label={crewLabel} aria-expanded={open}>
       {props.mode === 'account' && currentMember ? <AccountAvatar name={currentMember.name} src={currentMember.account.profilePictureUrl} size={22} />
         : <span className="context-crew-glyph is-small"><Users size={14} /></span>}

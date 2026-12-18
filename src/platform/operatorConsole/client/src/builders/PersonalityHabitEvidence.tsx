@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Drawer, Select, Space, Spin } from '#ui';
+import { Alert, Button, DrawerPanel, ComboBox, Space, LoadingIndicator } from '#ui';
 import { Eye } from 'lucide-react';
 import type { ConsolePersonalityPractice, ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';
@@ -24,8 +24,8 @@ function EvidenceList({ url, renderActions }: { url: string; renderActions: (pag
     return () => controller.abort();
   }, [url, retry]);
 
-  if (error) return <Alert type="error" showIcon message={error} action={<Button size="small" onClick={() => setRetry(n => n + 1)}>Retry</Button>} />;
-  if (!page) return <div role="status"><Spin size="small" /> Loading evidence…</div>;
+  if (error) return <Alert tone="error" withIcon title={error} action={<Button size="small" onClick={() => setRetry(n => n + 1)}>Retry</Button>} />;
+  if (!page) return <div role="status"><LoadingIndicator size="small" /> Loading evidence…</div>;
   return <>
     {page.entries.length ? <ul className="personality-evidence-list">
       {page.entries.map((entry, index) => <li key={index}>
@@ -53,10 +53,10 @@ function AllEvidence({ endpoint, habit, profileId, groups }: EvidenceProps) {
       One matching message represents a member’s contribution to this habit on a given UTC day. The learner keeps each member’s four most recent days for the habit.
     </p>}
     {habit.kind === 'humour' && <p>The score counts each member’s four most recent days of evidence for this habit. You can inspect the original exchange when it is available.</p>}
-    <Select aria-label="Filter evidence by group" allowClear showSearch optionFilterProp="label" placeholder="All source groups"
+    <ComboBox aria-label="Filter evidence by group" clearable searchable searchField="label" placeholder="All source groups"
       className="full-width" value={groupId} onChange={id => { setCursors([]); setGroupId(id); }}
       options={groups.map(group => ({ value: group.id, label: group.label + (group.retired ? ' (Retired)' : '') }))}
-      filterOption={(query, option) => [option?.label, option?.value].some(text => text?.toLowerCase().includes(query.toLowerCase()))} />
+      filter={(query, option) => [option?.label, option?.value].some(text => text?.toLowerCase().includes(query.toLowerCase()))} />
     <EvidenceList key={url} url={url} renderActions={page => <Space wrap>
       <span>{page.total.toLocaleString()} retained {page.total === 1 ? 'observation' : 'observations'}</span>
       {(cursors.length > 0 || page.next) && <>
@@ -75,8 +75,8 @@ export function PersonalityHabitEvidence(props: EvidenceProps) {
     <strong>Evidence examples</strong>
     <EvidenceList key={url} url={url} renderActions={page => page.total > 0 &&
       <Button size="small" icon={<Eye size={14} />} onClick={() => setOpen(true)}>View all evidence ({page.total.toLocaleString()})</Button>} />
-    <Drawer title={props.habit.label + ' · All evidence'} open={open} onClose={() => setOpen(false)} width="min(100vw, 560px)">
+    <DrawerPanel title={props.habit.label + ' · All evidence'} open={open} onDismiss={() => setOpen(false)} width="min(100vw, 560px)">
       {open && <AllEvidence {...props} />}
-    </Drawer>
+    </DrawerPanel>
   </section>;
 }

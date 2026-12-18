@@ -1,5 +1,5 @@
 import { useState, type ReactElement } from 'react';
-import { AutoComplete, Checkbox, Input, Select, BodyText } from '#ui';
+import { SuggestionInput, Checkbox, Input, ComboBox, BodyText } from '#ui';
 import { TemplateComparisonValue } from '../../components/TemplatePredicateInput';
 import { defaultSampleValue, type CapabilityVariable, type SampleEvent, type SampleValue } from './model';
 
@@ -22,11 +22,11 @@ function SampleField({ variable, question, sample, onChange, refreshing, pending
   });
   return <div className="structured-sample-value">
     <strong>{variable.label}</strong>
-    {suggestions?.length ? <AutoComplete aria-label={`${variable.label} sample`}
+    {suggestions?.length ? <SuggestionInput aria-label={`${variable.label} sample`}
       value={sample[token]?.literal ? String(value) : suggestions.find(option => option.value === value)?.label ?? String(value)}
-      options={suggestions} filterOption={(query, option) => String(option?.label ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
+      options={suggestions} filter={(query, option) => String(option?.label ?? '').toLocaleLowerCase().includes(query.toLocaleLowerCase())}
       onChange={text => change({ value: text, selectedOption: true, literal: true })}
-      onSelect={id => change({ value: id, selectedOption: true, literal: false })} />
+      onSuggestionSelect={id => change({ value: id, selectedOption: true, literal: false })} />
       : valueType === 'enum' || valueType === 'boolean' || valueType === 'number'
       ? <TemplateComparisonValue field={variable} value={value}
         disabled={refreshing && valueType === 'enum' && token !== pendingSample}
@@ -61,9 +61,9 @@ export function SampleEventBar(props: SampleProps & {
         return variable ? <SampleField key={token} {...props} variable={variable} question /> : null;
       })}</div>
       {options.length ? <div className="structured-sample-extra">
-        <Select<string | null> aria-label="Other sample fields" placeholder="Find another sample field" showSearch allowClear
-          optionFilterProp="search" options={options} value={selected?.token ?? null} onChange={next => setField(next ?? undefined)}
-          optionRender={option => <div className="structured-sample-option">{option.label}<small>{option.value}</small></div>} />
+        <ComboBox<string | null> aria-label="Other sample fields" placeholder="Find another sample field" searchable clearable
+          searchField="search" options={options} value={selected?.token ?? null} onChange={next => setField(next ?? undefined)}
+          renderOption={option => <div className="structured-sample-option">{option.label}<small>{option.value}</small></div>} />
         {selected ? <SampleField key={selected.token} {...props} variable={selected} /> : null}
       </div> : null}
     </div>;

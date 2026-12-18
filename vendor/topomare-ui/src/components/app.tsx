@@ -3,7 +3,7 @@ import { renderSVG } from "uqr";
 import { ChevronLeft, ChevronRight } from "../icons.js";
 import { cn } from "../lib/cn.js";
 import { DisabledContext } from "./form-context.js";
-import { OverlayHost, PortalTargetContext, message, modal, notification } from "./overlays.js";
+import { OverlayHost, PortalTargetContext, toast, dialogs } from "./overlays.js";
 
 export function ControlScope({ disabled, popupLayer, children }: {
   disabled?: boolean;
@@ -18,7 +18,7 @@ export function ControlScope({ disabled, popupLayer, children }: {
   return <>{content}</>;
 }
 
-const appApi = { message, modal, notification };
+const appApi = { toast, dialogs };
 const AppContext = React.createContext(appApi);
 export interface AppProps extends React.HTMLAttributes<HTMLDivElement> { component?: React.ElementType | false | undefined }
 function AppRoot({ component = "div", className, children, ...rest }: AppProps) {
@@ -30,7 +30,7 @@ function AppRoot({ component = "div", className, children, ...rest }: AppProps) 
   );
   if (component === false) return body;
   const Tag = component;
-  return <Tag data-ui="app" className={cn("text-body-md text-on-surface", className)} {...rest}>{body}</Tag>;
+  return <Tag data-ui="app" className={cn("text-body text-window-fg", className)} {...rest}>{body}</Tag>;
 }
 export { AppRoot as Application };
 export function useFeedback() { return React.useContext(AppContext); }
@@ -94,11 +94,11 @@ export function Calendar({ locale = "en-US", onSelect, renderDay, value, classNa
     <div data-ui="calendar" className={cn("min-w-0", className)} {...rest}>
       <div className="mb-2 flex items-center gap-2">
         <button type="button" aria-label={locale === "pt-PT" ? "Mês anterior" : "Previous month"} className="ui-state inline-flex size-10 items-center justify-center rounded-md" onClick={() => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() - 1, 1))}><ChevronLeft aria-hidden className="size-5" /></button>
-        <div className="flex-1 text-center text-title-md capitalize">{monthLabel}</div>
+        <div className="flex-1 text-center text-heading capitalize">{monthLabel}</div>
         <button type="button" aria-label={locale === "pt-PT" ? "Mês seguinte" : "Next month"} className="ui-state inline-flex size-10 items-center justify-center rounded-md" onClick={() => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1))}><ChevronRight aria-hidden className="size-5" /></button>
       </div>
-      <div ref={grid} role="group" aria-label={monthLabel} className="grid grid-cols-7 gap-px overflow-hidden rounded-md border border-outline-variant bg-outline-variant">
-        {weekdays.map((w) => <div key={w} aria-hidden="true" className="bg-surface-container px-2 py-1 text-center text-label-md text-on-surface-variant">{w}</div>)}
+      <div ref={grid} role="group" aria-label={monthLabel} className="grid grid-cols-7 gap-px overflow-hidden rounded-md border border-divider bg-divider">
+        {weekdays.map((w) => <div key={w} aria-hidden="true" className="bg-card-bg px-2 py-1 text-center text-caption text-dim-fg">{w}</div>)}
         {days.map((day) => {
           const key = isoDay(day);
           const inMonth = day.getMonth() === cursor.getMonth();
@@ -106,10 +106,10 @@ export function Calendar({ locale = "en-US", onSelect, renderDay, value, classNa
             <button key={key} type="button" aria-label={day.toLocaleDateString(locale, { dateStyle: "long" })} aria-pressed={key === selected}
               tabIndex={key === (focus.slice(0, 7) === isoDay(first).slice(0, 7) ? focus : isoDay(first)) ? 0 : -1}
               onKeyDown={event => move(day, event)}
-              className={cn("flex min-h-20 flex-col items-stretch gap-1 bg-surface p-1 text-start align-top max-sm:min-h-12", !inMonth && "text-muted", key === selected && "bg-selected")}
+              className={cn("flex min-h-20 flex-col items-stretch gap-1 bg-window-bg p-1 text-start align-top max-sm:min-h-12", !inMonth && "text-muted", key === selected && "bg-selected")}
               onClick={() => { setFocus(key); setPicked(key); onSelect?.(key); }}>
-              <span className={cn("inline-flex size-7 items-center justify-center self-end rounded-full text-label-lg", key === today && "bg-primary text-on-primary")}>{day.getDate()}</span>
-              <span className="calendar-content min-w-0 overflow-hidden text-body-sm">{renderDay?.(key)}</span>
+              <span className={cn("inline-flex size-7 items-center justify-center self-end rounded-full text-control", key === today && "bg-accent text-accent-fg")}>{day.getDate()}</span>
+              <span className="calendar-content min-w-0 overflow-hidden text-body-small">{renderDay?.(key)}</span>
             </button>
           );
         })}

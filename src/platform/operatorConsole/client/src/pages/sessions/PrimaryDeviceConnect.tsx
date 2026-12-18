@@ -1,5 +1,5 @@
 import {
-  useFeedback, Alert, Button, Collapse, Input, Space, BodyText, BodyParagraph, PasswordField, ButtonGroup,
+  useFeedback, Alert, Button, Accordion, Input, Space, BodyText, BodyParagraph, PasswordField, ButtonGroup,
   RadioGroup,
 } from "#ui";
 import type { ReactElement, ReactNode } from 'react';
@@ -56,7 +56,7 @@ function stateText(job: OnboardingView): { text: string; tone: Tone } {
  * a QR code, the manual form (`manualLink`) is the way.
  */
 export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined; manualLink: ReactNode; onOpenAccount: (sessionId: string, device?: 'bot' | 'web') => void }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [info, setInfo] = useState<OnboardingInfo | null>(null);
   const [job, setJob] = useState<OnboardingView | null>(null);
   const [phoneNumber, setPhoneNumber] = useState(props.initialNumber ?? '');
@@ -87,19 +87,19 @@ export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined
         phoneNumber: phoneNumber.trim(), displayName: displayName.trim(), ...(app === 'policy' ? {} : { app })
       } }));
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setBusy(false);
     }
-  }, [message, phoneNumber, displayName, app]);
+  }, [toast, phoneNumber, displayName, app]);
 
-  if (lookupError) return <Space direction="vertical"><Alert type="warning" message="Primary device lookup failed" description={lookupError}
+  if (lookupError) return <Space direction="vertical"><Alert tone="warning" title="Primary device lookup failed" detail={lookupError}
     action={<Button onClick={() => setLookupAttempt(value => value + 1)}>Retry</Button>} />
-    <Collapse items={[{ key: 'manual', label: 'Link manually instead', children: props.manualLink }]} /></Space>;
+    <Accordion sections={[{ key: 'manual', label: 'Link manually instead', children: props.manualLink }]} /></Space>;
   if (!info) return <BodyParagraph type="secondary">Checking for a primary device…</BodyParagraph>;
   if (!info.available) return <>{props.manualLink}</>;
 
-  const manual = <Collapse ghost size="small" items={[{ key: 'manual', label: 'Link by hand (QR code or pairing code)', children: props.manualLink }]} />;
+  const manual = <Accordion flat size="small" sections={[{ key: 'manual', label: 'Link by hand (QR code or pairing code)', children: props.manualLink }]} />;
 
   if (!job) {
     return <div className="link-account-form">
@@ -148,23 +148,23 @@ function DeviceRoomNote(props: { app: PrimaryDeviceApp | 'policy' }): ReactEleme
   }, []);
   if (!status?.available || !status.capacity) return null;
   if (status.activity?.kind === 'offline') {
-    return <Alert type="warning" showIcon message="The primary device is offline" description={status.activity.text} />;
+    return <Alert tone="warning" withIcon title="The primary device is offline" detail={status.activity.text} />;
   }
   const room = status.capacity.filter((app) => app.free > 0).map((app) => `${app.free} in ${app.name}`);
   if (status.placement && props.app === 'policy') {
     const next = status.placement.next;
-    return <Alert type={next.slot === null ? 'warning' : 'info'} showIcon
-      message={next.slot === null ? 'By the placement policy, no place can take another account.' : `The next account goes to ${nextPlacementText(next)}.`}
-      description={[next.slot === null ? next.reason : null,
+    return <Alert tone={next.slot === null ? 'warning' : 'info'} withIcon
+      title={next.slot === null ? 'By the placement policy, no place can take another account.' : `The next account goes to ${nextPlacementText(next)}.`}
+      detail={[next.slot === null ? next.reason : null,
         status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : null]
         .filter(Boolean).join(' ') || undefined} />;
   }
   if (!room.length) {
-    return <Alert type="warning" showIcon message="The primary device has no free place for another account."
-      description="Each WhatsApp app holds two accounts on each Android user. Link this account by hand, or free a place first." />;
+    return <Alert tone="warning" withIcon title="The primary device has no free place for another account."
+      detail="Each WhatsApp app holds two accounts on each Android user. Link this account by hand, or free a place first." />;
   }
-  return <Alert type="info" showIcon message={`Free on the primary device: ${room.join(', ')}.`}
-    description={status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : undefined} />;
+  return <Alert tone="info" withIcon title={`Free on the primary device: ${room.join(', ')}.`}
+    detail={status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : undefined} />;
 }
 
 /**
@@ -177,7 +177,7 @@ export function OnboardingJobPanel(props: {
   onOpenAccount?: ((sessionId: string, device?: 'bot' | 'web') => void) | undefined;
   reset?: { label: string; onReset: () => void } | undefined;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const { job, onJob } = props;
   const [secret, setSecret] = useState('');
   const [busy, setBusy] = useState(false);
@@ -196,11 +196,11 @@ export function OnboardingJobPanel(props: {
       onJob(await api<OnboardingView>(path, { method: 'POST', bodyJson: body }));
       setSecret('');
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setBusy(false);
     }
-  }, [message, onJob]);
+  }, [toast, onJob]);
 
   const status = stateText(job);
   const codeWhere = job.code?.channel === 'sms' ? 'by SMS to the number'
@@ -214,7 +214,7 @@ export function OnboardingJobPanel(props: {
         <div><StatusLabel tone={status.tone}>{status.text}</StatusLabel></div>
       </div>
       {job.state === 'code-required' || job.state === 'pin-required' ? <>
-        {job.retryMessage ? <Alert type="warning" showIcon message={job.retryMessage} /> : null}
+        {job.retryMessage ? <Alert tone="warning" withIcon title={job.retryMessage} /> : null}
         <SettingRow label={job.state === 'code-required' ? '6-digit code' : 'Two-step verification PIN'}
           help={job.state === 'code-required'
             ? job.code?.source === 'sim'
@@ -247,7 +247,7 @@ export function OnboardingJobPanel(props: {
           {device === 'web' ? 'Recover WhatsApp Web viewer link' : 'Recover bot connection'}
         </Button>;
       })}
-      {job.state === 'failed' && job.error ? <Alert type="error" showIcon message={job.error} /> : null}
+      {job.state === 'failed' && job.error ? <Alert tone="error" withIcon title={job.error} /> : null}
       <Space wrap>
         {!finished(job.state)
           ? <Button icon={<Square size={14} />} busy={busy} onClick={() => void send(`${BASE}/${encodeURIComponent(job.id)}/cancel`, {})}>Cancel</Button>

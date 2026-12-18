@@ -1,7 +1,7 @@
 import { useFeedback } from "#ui";
 import { StringListInput } from '../../components/SchemaForm';
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Empty, Input, Popconfirm, Select, Space, Spin, Switch, Tabs } from '#ui';
+import { Alert, Button, Checkbox, Empty, Input, ConfirmAction, ComboBox, Space, LoadingIndicator, Switch, ViewTabs } from '#ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
@@ -39,8 +39,8 @@ export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
       <Link to={withQueryParams(path, { view: 'unassigned', party: crewId ? 'crew:' + crewId : 'solo:' + botId })}>
         {crewId ? 'Assign units to this crew' : 'Assign solo responsibility'}
       </Link>
-      {joinCrew && <Select className="full-width" aria-label="Join a unit’s crew" placeholder="Review joining a unit’s crew"
-        showSearch optionFilterProp="label" options={data.units.managed.filter(u => u.owner.crewId && !relevant.includes(u))
+      {joinCrew && <ComboBox className="full-width" aria-label="Join a unit’s crew" placeholder="Review joining a unit’s crew"
+        searchable searchField="label" options={data.units.managed.filter(u => u.owner.crewId && !relevant.includes(u))
           .map(u => ({ label: u.name + ' · ' + u.responsible, value: u.id }))}
         onChange={id => { const crew = data.units.managed.find(u => u.id === id)?.owner.crewId; if (crew) joinCrew(crew); }} />}
     </Space>}
@@ -63,7 +63,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const person = identityId ?? draft;
   const [working, setWorking] = useState(false);
   const [failure, fail] = useState('');
-  if (!data) return error ? <Alert type="error" message={error} /> : <Spin />;
+  if (!data) return error ? <Alert tone="error" title={error} /> : <LoadingIndicator />;
   const { managed, unassigned } = data.units;
   const legacy = params.get('scopeId');
   const exact = managed.find(u => u.profiles.some(p => p.id === legacy));
@@ -109,43 +109,43 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
         options={[{ value: 'managed', label: 'Managed' }, { value: 'unassigned', label: 'Unassigned' }]} onChange={view => setParams({ view })} />
       <PageSearch query={search} onQuery={setSearch} label="Find a unit, bot or chat" />
     </>}
-    {failure && <Alert type="error" message={failure} />}
+    {failure && <Alert tone="error" title={failure} />}
     {awaiting ? <>
       <Section title="Assign responsibility">
-        <Select className="full-width" aria-label="Responsible party" placeholder="Choose a crew or solo bot" showSearch optionFilterProp="label"
+        <ComboBox className="full-width" aria-label="Responsible party" placeholder="Choose a crew or solo bot" searchable searchField="label"
           value={selection || undefined} options={parties(data)} onChange={select} disabled={working} />
         {!chatId && <Space direction="vertical" className="full-width">
-          <StringListInput mode="multiple" ariaLabel="Units to assign" placeholder="Select one or more units"
+          <StringListInput optionsOnly ariaLabel="Units to assign" placeholder="Select one or more units"
             disabled={working} value={batch} onChange={choose}
             options={unassigned.filter(c => !c.parent && c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED'))
               .map(c => ({ value: c.chatId, label: c.name }))} />
-          <Popconfirm title={'Assign ' + batch.length + ' units to ' + parties(data).find(p => p.value === selection)?.label + '?'}
-            description="Each unit gets a separate default profile. All serving members start as generalists." onConfirm={assignBatch}>
+          <ConfirmAction confirm={{ onPress: assignBatch }} title={'Assign ' + batch.length + ' units to ' + parties(data).find(p => p.value === selection)?.label + '?'}
+            detail="Each unit gets a separate default profile. All serving members start as generalists.">
             <Button disabled={!batch.length || !selection} busy={working}>Assign selected units</Button>
-          </Popconfirm>
+          </ConfirmAction>
         </Space>}
         {(!chatId || identityId) && <Space wrap>
           <Input aria-label="Personal identity ID" placeholder="Verified identity ID" value={person} disabled={!!identityId} onChange={e => setPerson(e.target.value)} />
-          <Popconfirm title="Create a separately managed Personal unit?" onConfirm={() => create()}>
+          <ConfirmAction confirm={{ onPress: () => create() }} title="Create a separately managed Personal unit?">
             <Button icon={<Plus size={16} />} disabled={!person || !selection}>Create Personal unit</Button>
-          </Popconfirm>
+          </ConfirmAction>
         </Space>}
       </Section>
       {[...new Set(candidates.map(c => c.parent ?? (c.community ? c.chatId : '')))].map(parent =>
         <Section key={parent} title={unassigned.find(c => c.chatId === parent)?.name ?? candidates.find(c => c.parent === parent)?.parentName ?? 'Independent groups'}>
           {candidates.filter(c => (c.parent ?? (c.community ? c.chatId : '')) === parent).map(c =>
             <SettingRow key={c.chatId} label={c.name} help={c.statuses.join(' · ')}>
-              <Popconfirm title={'Manage ' + c.name + ' with the selected party?'} onConfirm={() => create(c.chatId)}>
+              <ConfirmAction confirm={{ onPress: () => create(c.chatId) }} title={'Manage ' + c.name + ' with the selected party?'}>
                 <Button disabled={working || !selection || !c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED')}>Assign</Button>
-              </Popconfirm>
+              </ConfirmAction>
             </SettingRow>)}
         </Section>)}
     </> : <>
-      {matches.length > 1 && <Alert type="info" message="This legacy profile has independent copies. Choose the owning unit." />}
+      {matches.length > 1 && <Alert tone="info" title="This legacy profile has independent copies. Choose the owning unit." />}
       <Space wrap>
-        <Select aria-label="Unit type" value={kind} onChange={setKind} options={[{ label: 'All types', value: '' }, ...Object.entries(types).map(([value,label]) => ({ value,label }))]} />
-        <Select aria-label="Responsible party" value={owner} onChange={setOwner} showSearch optionFilterProp="label" options={[{ label: 'All owners', value: '' }, ...parties(data)]} />
-        <Select aria-label="Serving bot" value={bot} onChange={setBot} showSearch optionFilterProp="label" options={[{ label: 'All bots', value: '' }, ...data.bots.map(option)]} />
+        <ComboBox aria-label="Unit type" value={kind} onChange={setKind} options={[{ label: 'All types', value: '' }, ...Object.entries(types).map(([value,label]) => ({ value,label }))]} />
+        <ComboBox aria-label="Responsible party" value={owner} onChange={setOwner} searchable searchField="label" options={[{ label: 'All owners', value: '' }, ...parties(data)]} />
+        <ComboBox aria-label="Serving bot" value={bot} onChange={setBot} searchable searchField="label" options={[{ label: 'All bots', value: '' }, ...data.bots.map(option)]} />
         <Checkbox checked={gap} onChange={e => setGap(e.target.checked)}>Coverage gaps</Checkbox>
       </Space>
       {rows.map(u => <EntityRow key={u.id} title={u.name} onClick={() => open(u.id)}
@@ -158,7 +158,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
 function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded }: Editor & {
   unit: Unit; initial: string | undefined; requested: string | null; embedded: boolean
 }) {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [params, setParams] = useSearchParams();
   const [tab, go] = useState(initial === 'language' ? 'profiles' : initial ?? (requested ? 'profiles' : params.get('tab') || 'overview'));
   const [language, showLanguage] = useState(initial === 'language' || params.get('scopeTab') === 'language');
@@ -177,7 +177,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     setBusy(true); fail('');
     try {
       const result = await postBot<{ member?: boolean; admin?: boolean }>({ action, unitId: u.id, revision: owner.revision, ...values });
-      if (action === 'repair') message.info(result.admin ? 'Admin verified' : result.member ? 'Membership verified' : 'Membership missing');
+      if (action === 'repair') toast.info(result.admin ? 'Admin verified' : result.member ? 'Membership verified' : 'Membership missing');
       if (action === 'newProfile') { rename(''); copy(''); }
       reload();
     } catch (e) { fail(errorMessage(e)); }
@@ -193,18 +193,17 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   const overview = <>
     <Section title="Responsibility" description={u.responsible}>
       {u.kind !== 'ACCOUNT' && <Space wrap>
-        <Select aria-label="New responsible party" placeholder="Hand over to…" value={target || undefined} showSearch optionFilterProp="label"
+        <ComboBox aria-label="New responsible party" placeholder="Hand over to…" value={target || undefined} searchable searchField="label"
           onChange={handover} options={parties(data).filter(o => o.value !== (owner.crewId ? 'crew:' + owner.crewId : 'solo:' + owner.soloBotId))} />
-        <Popconfirm title={'Hand over ' + u.name + ' to ' + parties(data).find(p => p.value === target)?.label + '?'}
-          description={'Replace ' + u.members.map(m => m.name).join(', ') + ' across ' + u.chats.length + ' chats. New members start as generalists.'}
-          onConfirm={() => change('handover', { party: party(target), confirm: true })}>
+        <ConfirmAction confirm={{ onPress: () => change('handover', { party: party(target), confirm: true }) }} title={'Hand over ' + u.name + ' to ' + parties(data).find(p => p.value === target)?.label + '?'}
+          detail={'Replace ' + u.members.map(m => m.name).join(', ') + ' across ' + u.chats.length + ' chats. New members start as generalists.'}>
           <Button disabled={busy || !target}>Review handover</Button>
-        </Popconfirm>
+        </ConfirmAction>
       </Space>}
     </Section>
     <Section title="Serving bots" description={'Default profile · ' + active.find(p => p.id === owner.defaultProfileId)?.name}>
       {u.members.map(m => <SettingRow key={m.botId} label={m.name} help={u.responsible + ' · ' + coverageLabel(m.gaps)}>
-        <Select aria-label={'Role for ' + m.name} value={m.profileId} disabled={busy} options={active.map(p => ({
+        <ComboBox aria-label={'Role for ' + m.name} value={m.profileId} disabled={busy} options={active.map(p => ({
           label: (p.id === owner.defaultProfileId ? 'Generalist · ' : 'Specialist · ') + p.name, value: p.id
         }))} onChange={id => change('role', { botId: m.botId, profileId: id === owner.defaultProfileId ? null : id })} />
         <Button variant="link" onClick={() => navigate('profiles', m.profileId)}>Edit profile</Button>
@@ -212,22 +211,22 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     </Section>
   </>;
   const profiles = <Section title="Bot profiles">
-    <Select className="full-width" aria-label="Unit profile" value={profile.id} showSearch optionFilterProp="label" onChange={id => navigate('profiles', id)}
+    <ComboBox className="full-width" aria-label="Unit profile" value={profile.id} searchable searchField="label" onChange={id => navigate('profiles', id)}
       options={u.profiles.map(p => ({ value: p.id, label: p.name + (p.retired ? ' · Retired' : p.id === owner.defaultProfileId ? ' · Default' : '') }))} />
     <p>Used by {u.members.filter(m => m.profileId === profile.id).map(m => m.name).join(', ') || 'no serving bots'}</p>
     {!profile.retired && <Space wrap>
       <Input key={profile.id} aria-label="Profile name" defaultValue={profile.name} maxLength={100}
         onBlur={e => { if (e.target.value.trim() !== profile.name) void change('renameProfile', { profileId: profile.id, name: e.target.value }); }} />
-      <Popconfirm title="Apply this default to all generalists?" onConfirm={() => change('defaultProfile', { profileId: profile.id })}>
+      <ConfirmAction confirm={{ onPress: () => change('defaultProfile', { profileId: profile.id }) }} title="Apply this default to all generalists?">
         <Button disabled={busy || owner.defaultProfileId === profile.id}>Make default</Button>
-      </Popconfirm>
-      <Popconfirm title={'Retire ' + profile.name + '?'} onConfirm={() => change('retireProfile', { profileId: profile.id })}>
+      </ConfirmAction>
+      <ConfirmAction confirm={{ onPress: () => change('retireProfile', { profileId: profile.id }) }} title={'Retire ' + profile.name + '?'}>
         <Button destructive disabled={busy || owner.defaultProfileId === profile.id || u.members.some(m => m.profileId === profile.id)}>Retire</Button>
-      </Popconfirm>
+      </ConfirmAction>
     </Space>}
     <details><summary>Create, duplicate or import</summary>
       <Input aria-label="New profile name" placeholder="Profile name" value={name} onChange={e => rename(e.target.value)} />
-      <Select className="full-width" showSearch optionFilterProp="label" aria-label="Copy settings from" value={source} onChange={copy}
+      <ComboBox className="full-width" searchable searchField="label" aria-label="Copy settings from" value={source} onChange={copy}
         options={[{ value: '', label: 'Empty profile' }, ...data.units.managed.flatMap(unit => unit.profiles.map(p => ({ value: p.id, label: unit.name + ' · ' + p.name }))),
           ...data.profiles.filter(p => !data.units.managed.some(unit => unit.profiles.some(q => q.id === p.id))).map(p => ({ value: p.id, label: 'Recovery · ' + p.name }))]} />
       <Button disabled={busy || !name.trim()} onClick={() => change('newProfile', { name, ...(source && { source }) })}>
@@ -236,7 +235,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} scopeId={profile.id} runtimeBindingId={bindingId} language={language} />}
   </Section>;
   const coverage = <Section title="Chat coverage">
-    <Select aria-label="Filter coverage" value={unchecked} onChange={filter} options={['all','gaps','unchecked'].map(value => ({ value, label: value }))} />
+    <ComboBox aria-label="Filter coverage" value={unchecked} onChange={filter} options={['all','gaps','unchecked'].map(value => ({ value, label: value }))} />
     {u.members.map(m => <div key={m.botId}>
       <strong>{m.name}{!m.ready && m.specialist ? ' · Specialist unavailable' : !m.ready ? ' · Disconnected or restricted' : ''}</strong>
       {m.coverage.filter(c => unchecked === 'all' || (unchecked === 'gaps' ? c.status !== 'Complete' : c.status === 'Unchecked')).map(c => {
@@ -245,9 +244,8 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
           (op === 'add' ? cell.cap?.canAddMembers : op === 'promote' ? cell.cap?.canPromoteDemote : true)));
         const label = op + ' ' + m.name + ' using ' + helper?.name;
         return <SettingRow key={c.chatId} label={c.name} help={c.status}>
-          {helper && !['Excluded','Departed','Retired'].includes(c.status) ? <Popconfirm title={label + ' in ' + c.name + '?'}
-            onConfirm={() => change('repair', { botId: m.botId, via: helper.botId, operation: op, chatId: c.chatId, confirm: true })}>
-            <Button disabled={busy}>{label}</Button></Popconfirm> : <span>Check membership and administrator rights in WhatsApp.</span>}
+          {helper && !['Excluded','Departed','Retired'].includes(c.status) ? <ConfirmAction confirm={{ onPress: () => change('repair', { botId: m.botId, via: helper.botId, operation: op, chatId: c.chatId, confirm: true }) }} title={label + ' in ' + c.name + '?'}>
+            <Button disabled={busy}>{label}</Button></ConfirmAction> : <span>Check membership and administrator rights in WhatsApp.</span>}
         </SettingRow>;
       })}
     </div>)}
@@ -273,8 +271,8 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     <details><summary>Changes apply to {u.members.map(m => m.name).join(', ')} across {u.chats.length} managed chats</summary>
       {u.chats.map(c => <div key={c.id}>{c.name} · {c.origin}</div>)}
     </details>
-    {error && <Alert type="error" message={error} action={<Button icon={<RefreshCw size={15} />} onClick={reload}>Refresh</Button>} />}
-    <Tabs activeKey={tab} onChange={next => navigate(next)} items={[
+    {error && <Alert tone="error" title={error} action={<Button icon={<RefreshCw size={15} />} onClick={reload}>Refresh</Button>} />}
+    <ViewTabs value={tab} onValueChange={next => navigate(next)} views={[
       { key: 'overview', label: 'Overview', children: overview }, { key: 'profiles', label: 'Profiles', children: profiles },
       { key: 'coverage', label: 'Coverage', children: coverage }, { key: 'settings', label: 'Settings', children: policies }
     ]} />

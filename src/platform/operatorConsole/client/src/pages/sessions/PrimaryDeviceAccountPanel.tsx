@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Popconfirm, Select, Space, BodyText, BodyParagraph } from "#ui";
+import { useFeedback, Alert, Button, ConfirmAction, ComboBox, Space, BodyText, BodyParagraph } from "#ui";
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 
@@ -31,17 +31,16 @@ export function DeviceLinkButton(props: {
   label?: string | undefined;
   ariaLabel?: string | undefined;
 }): ReactElement {
-  return <Popconfirm title="Link with the primary device?"
-    description={<div className="primary-device-confirm">
+  return <ConfirmAction confirm={{ label: "Link", onPress: props.onLink }} title="Link with the primary device?"
+    detail={<div className="primary-device-confirm">
       {props.botOnly ? 'The primary device links the bot connection for this account.' : 'The primary device links the bot connection and the WhatsApp Web viewer for this account.'}
       {' The runtime pauses while the bot links and resumes afterward.'}
-    </div>}
-    okText="Link" onConfirm={props.onLink} disabled={Boolean(props.disabled)}>
+    </div>} disabled={Boolean(props.disabled)}>
     <Button variant={props.primary ? 'primary' : 'default'} size={props.size ?? 'middle'} icon={<Link2 size={props.size ? 14 : 15} />}
       busy={Boolean(props.loading)} disabled={Boolean(props.disabled)} aria-label={props.ariaLabel}>
       {props.label ?? 'Link with the primary device'}
     </Button>
-  </Popconfirm>;
+  </ConfirmAction>;
 }
 
 /**
@@ -59,7 +58,7 @@ export function PrimaryDeviceAccountPanel(props: {
   linking: boolean;
   reload: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const { view, job } = props;
   const [moving, setMoving] = useState(false);
   const [listing, setListing] = useState(false);
@@ -81,7 +80,7 @@ export function PrimaryDeviceAccountPanel(props: {
         bodyJson: { whatsAppSessionId: props.sessionId, app }
       }));
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setMoving(false);
     }
@@ -92,7 +91,7 @@ export function PrimaryDeviceAccountPanel(props: {
       await api(`${PRIMARY_DEVICE_API}/accounts/${encodeURIComponent(props.sessionId)}/linked-devices`, { method: 'POST', bodyJson: {} });
       props.reload();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setListing(false);
     }
@@ -101,7 +100,7 @@ export function PrimaryDeviceAccountPanel(props: {
   return <Section title="Primary device"
     description="The device that holds this account's WhatsApp. Each connection below is a linked device of it, and the primary device links them by itself."
     actions={<StatusLabel tone={state.tone}>{held && view.app ? `In ${appName(view.app)}` : state.text}</StatusLabel>}>
-    {view.problem ? <Alert type="warning" showIcon message={view.problem} /> : null}
+    {view.problem ? <Alert tone="warning" withIcon title={view.problem} /> : null}
     {companion ? <>
       <FactList facts={[
         { label: 'Whatsmeow companion', value: companion.model },
@@ -112,7 +111,7 @@ export function PrimaryDeviceAccountPanel(props: {
         { label: 'Routing policy', value: companion.enforced ? 'Required on connection' : 'Report only' },
         { label: 'Routing status', value: companion.detail }
       ]} />
-      {!held ? <label>External primary exit <Select aria-label="External primary exit" allowClear disabled={savingExit}
+      {!held ? <label>External primary exit <ComboBox aria-label="External primary exit" clearable disabled={savingExit}
         value={companion.manualExit} placeholder="Choose your device’s exit" options={companion.exits.map(value => ({
           value, label: value === 'host' ? 'Host address' : value
         }))}
@@ -121,7 +120,7 @@ export function PrimaryDeviceAccountPanel(props: {
           try {
             const result = await api<DeviceAccountView>(`${PRIMARY_DEVICE_API}/accounts/${encodeURIComponent(props.sessionId)}/companion-exit`, { method: 'PUT', bodyJson: { exit: value ?? null } });
             setSavedCompanion({ source: view, result });
-          } catch (error) { message.error(errorMessage(error)); } finally { setSavingExit(false); }
+          } catch (error) { toast.error(errorMessage(error)); } finally { setSavingExit(false); }
         }} /></label> : null}
     </> : null}
     {slot ? <FactList facts={[
@@ -134,30 +133,28 @@ export function PrimaryDeviceAccountPanel(props: {
       The primary device does not hold this account, so it cannot link it. Connect account with the account's number moves it there:
       WhatsApp then logs it out of the device that holds it now. Or link a connection by hand below.
     </BodyParagraph>}
-    {slot && !held ? <Alert type="warning" showIcon message={`The primary device shows this account as ${state.text.toLowerCase()}.`}
-      description="WhatsApp no longer runs the account there. Connect account with its number registers it again; WhatsApp sends a code for it." /> : null}
+    {slot && !held ? <Alert tone="warning" withIcon title={`The primary device shows this account as ${state.text.toLowerCase()}.`}
+      detail="WhatsApp no longer runs the account there. Connect account with its number registers it again; WhatsApp sends a code for it." /> : null}
     {job ? <OnboardingJobPanel job={job} onJob={(next) => { props.onJob(next); if (finished(next.state)) props.reload(); }}
       reset={finished(job.state) ? { label: 'Close', onReset: () => props.onJob(null) } : undefined} /> : null}
-    {view.busyWith && !running ? <Alert type="info" showIcon message={view.busyWith} description="It does one thing at a time: try again when it finishes." /> : null}
+    {view.busyWith && !running ? <Alert tone="info" withIcon title={view.busyWith} detail="It does one thing at a time: try again when it finishes." /> : null}
     {held && !running ? <Space wrap>
       <DeviceLinkButton onLink={props.onLink} primary={props.needsLink} loading={props.linking} disabled={blocked} />
-      {view.moveTo.map((app) => <Popconfirm key={app}
+      {view.moveTo.map((app) => <ConfirmAction confirm={{ label: "Move", onPress: () => void move(app) }} key={app}
         title={`Move the account to ${appName(app)}?`}
-        description={<div className="primary-device-confirm">
+        detail={<div className="primary-device-confirm">
           The primary device registers the number in {appName(app)}. WhatsApp then logs out every linked device:
           the bots and the console's WhatsApp Web are offline for some minutes while the primary device links them again.
           The chat history on the primary device stays in {view.app ? appName(view.app) : 'the app it leaves'}.
-        </div>}
-        okText="Move" onConfirm={() => void move(app)} disabled={blocked}>
+        </div>} disabled={blocked}>
         <Button icon={<ArrowRightLeft size={15} />} busy={moving} disabled={blocked}>Move to {appName(app)}</Button>
-      </Popconfirm>)}
-      <Popconfirm title="List this account's linked devices?"
-        description={<div className="primary-device-confirm">The primary device opens Linked devices in WhatsApp. This takes about a minute; anyone using Primary moves to Web meanwhile.</div>}
-        okText="List" onConfirm={() => void listDevices()} disabled={blocked}>
+      </ConfirmAction>)}
+      <ConfirmAction confirm={{ label: "List", onPress: () => void listDevices() }} title="List this account's linked devices?"
+        detail={<div className="primary-device-confirm">The primary device opens Linked devices in WhatsApp. This takes about a minute; anyone using Primary moves to Web meanwhile.</div>} disabled={blocked}>
         <Button icon={<List size={15} />} busy={listing || checkingDevices} disabled={blocked}>
           {checkingDevices ? 'Reading linked devices' : 'Show linked devices'}
         </Button>
-      </Popconfirm>
+      </ConfirmAction>
     </Space> : null}
     {view.placement ? <AccountPlacementBlock sessionId={props.sessionId} placement={view.placement} reload={props.reload} /> : null}
     <LinkedDevices view={view} />
@@ -170,7 +167,7 @@ function LinkedDevices(props: { view: DeviceAccountView }): ReactElement | null 
   if (!devices || (devices.state === 'checking' && !devices.devices.length)) return null;
   return <div className="primary-device-linked-devices">
     <BodyText strong>Linked devices</BodyText>
-    {devices.state === 'failed' ? <Alert type="error" showIcon message="The linked devices could not be read" description={devices.error} /> : null}
+    {devices.state === 'failed' ? <Alert tone="error" withIcon title="The linked devices could not be read" detail={devices.error} /> : null}
     {devices.finishedAt ? <BodyText type="secondary"> · read {formatWhen(devices.finishedAt)}</BodyText> : null}
     {devices.devices.length ? <div className="m-list">
       {devices.devices.map((device, index) => <EntityRow key={`${device.name}:${index}`} title={device.name} subtitle={device.status} />)}

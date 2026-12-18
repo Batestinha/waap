@@ -19,23 +19,18 @@ export interface Rule {
   warningOnly?: boolean | undefined;
   validator?: ((rule: Rule, value: any) => Promise<unknown> | void) | undefined;
 }
-export type RuleOrFactory = Rule | ((form: FormInstance) => Rule);
+export type RuleOrFactory = Rule | ((form: FormController) => Rule);
 
 export interface FieldError { name: Array<string | number>; errors: string[] }
-export interface ValidateErrorEntity<V = Values> { values: V; errorFields: FieldError[]; outOfDate: boolean }
+export interface FormValidationFailure<V = Values> { values: V; errorFields: FieldError[] }
 
-export interface FormInstance<V = any> {
-  getFieldValue: (name: NamePath) => any;
-  getFieldsValue: (nameList?: NamePath[] | true) => V;
-  setFieldValue: (name: NamePath, value: unknown) => void;
-  setFieldsValue: (values: Partial<V> | Values) => void;
-  setFields: (fields: Array<{ name: NamePath; value?: unknown; errors?: string[] | undefined }>) => void;
-  resetFields: (fields?: NamePath[]) => void;
-  validateFields: (nameList?: NamePath[]) => Promise<V>;
+export interface FormController<V = any> {
+  getValue: (name: NamePath) => any;
+  setValue: (name: NamePath, value: unknown) => void;
+  patchValues: (values: Partial<V> | Values) => void;
+  reset: (fields?: NamePath[]) => void;
+  validate: (nameList?: NamePath[]) => Promise<V>;
   submit: () => void;
-  isFieldsTouched: (nameList?: NamePath[] | boolean, allTouched?: boolean) => boolean;
-  isFieldTouched: (name: NamePath) => boolean;
-  getFieldError: (name: NamePath) => string[];
 }
 
 const toPath = (name: NamePath): Array<string | number> => (Array.isArray(name) ? [...name] : [name as string | number]);
@@ -73,29 +68,16 @@ class FormStore {
   touched = new Set<string>();
   fields = new Map<string, FieldEntry>();
   listeners = new Set<() => void>();
-  callbacks: { onFinish?: ((values: any) => void) | undefined; onFinishFailed?: ((error: ValidateErrorEntity) => void) | undefined; onValuesChange?: ((changed: any, all: any) => void) | undefined } = {};
+  callbacks: { onValidSubmit?: ((values: any) => void) | undefined; onInvalidSubmit?: ((error: FormValidationFailure) => void) | undefined; onValuesChange?: ((changed: any, all: any) => void) | undefined } = {};
   version = 0;
-  instance: FormInstance;
+  instance: FormController;
 
   constructor() {
     this.instance = {
-      getFieldValue: (name) => getIn(this.values, toPath(name)),
-      getFieldsValue: (nameList) => {
-        if (!nameList || nameList === true) return this.values;
-        let out: unknown = {};
-        for (const n of nameList) out = setIn(out, toPath(n), getIn(this.values, toPath(n)));
-        return out as Values;
-      },
-      setFieldValue: (name, value) => { this.values = setIn(this.values, toPath(name), value) as Values; this.notify(); },
-      setFieldsValue: (values) => { this.values = deepMerge(this.values, values) as Values; this.notify(); },
-      setFields: (fields) => {
-        for (const f of fields) {
-          if ("value" in f) this.values = setIn(this.values, toPath(f.name), f.value) as Values;
-          if (f.errors) this.errors.set(keyOf(f.name), f.errors);
-        }
-        this.notify();
-      },
-      resetFields: (names) => {
+      getValue: (name) => getIn(this.values, toPath(name)),
+      setValue: (name, value) => { this.values = setIn(this.values, toPath(name), value) as Values; this.notify(); },
+      patchValues: (values) => { this.values = deepMerge(this.values, values) as Values; this.notify(); },
+      reset: (names) => {
         if (!names) {
           this.values = structuredCloneSafe(this.initial);
           for (const field of this.fields.values()) if (field.initialValue !== undefined && getIn(this.values, field.name) === undefined) this.values = setIn(this.values, field.name, field.initialValue) as Values;
@@ -109,11 +91,8 @@ class FormStore {
         }
         this.notify();
       },
-      validateFields: (nameList) => this.validate(nameList),
-      submit: () => { void this.validate().then((v) => this.callbacks.onFinish?.(v), (e: ValidateErrorEntity) => this.callbacks.onFinishFailed?.(e)); },
-      isFieldsTouched: (nameList) => (Array.isArray(nameList) ? nameList.some((n) => this.touched.has(keyOf(n))) : this.touched.size > 0),
-      isFieldTouched: (name) => this.touched.has(keyOf(name)),
-      getFieldError: (name) => this.errors.get(keyOf(name)) ?? [],
+      validate: (nameList) => this.validate(nameList),
+      submit: () => { void this.validate().then((v) => this.callbacks.onValidSubmit?.(v), (e: FormValidationFailure) => this.callbacks.onInvalidSubmit?.(e)); },
     };
   }
 
@@ -168,7 +147,7 @@ class FormStore {
     }
     this.notify();
     if (errorFields.length) {
-      const failure: ValidateErrorEntity = { values: this.values, errorFields, outOfDate: false };
+      const failure: FormValidationFailure = { values: this.values, errorFields };
       throw failure;
     }
     return this.values;
@@ -178,8 +157,8 @@ function structuredCloneSafe<T>(value: T): T {
   try { return structuredClone(value); } catch { return value; }
 }
 
-const stores = new WeakMap<FormInstance, FormStore>();
-function useStore(instance?: FormInstance): FormStore {
+const stores = new WeakMap<FormController, FormStore>();
+function useStore(instance?: FormController): FormStore {
   const own = React.useRef<FormStore | null>(null);
   if (instance) {
     const known = stores.get(instance);
@@ -189,27 +168,28 @@ function useStore(instance?: FormInstance): FormStore {
   return own.current;
 }
 
-function useForm<V = any>(form?: FormInstance<V>): [FormInstance<V>] {
-  const ref = React.useRef<FormInstance<V> | null>(null);
+function useFormController<V = any>(): FormController<V> {
+  const ref = React.useRef<FormController<V> | null>(null);
   if (!ref.current) {
-    if (form) ref.current = form;
-    else { const store = new FormStore(); stores.set(store.instance, store); ref.current = store.instance as FormInstance<V>; }
+    const store = new FormStore();
+    stores.set(store.instance, store);
+    ref.current = store.instance as FormController<V>;
   }
-  return [ref.current];
+  return ref.current;
 }
 
-const FormContext = React.createContext<{ store: FormStore; layout: "vertical" | "horizontal" | "inline"; requiredMark: boolean | "optional" } | null>(null);
+const FormContext = React.createContext<{ store: FormStore; layout: "vertical" | "horizontal" | "inline"; showRequired: boolean | "optional" } | null>(null);
 
-function useFormInstance<V = any>(): FormInstance<V> {
+function useCurrentForm<V = any>(): FormController<V> {
   const ctx = React.useContext(FormContext);
-  if (!ctx) throw new Error("useFormInstance is used outside a Form.");
-  return ctx.store.instance as FormInstance<V>;
+  if (!ctx) throw new Error("useCurrentForm is used outside a Form.");
+  return ctx.store.instance as FormController<V>;
 }
 
 /** Watches one field, or a selector over all values (its result is reused while it serialises the same). */
-function useWatch<V, K extends keyof V & string>(name: K, form: FormInstance<V>): V[K];
-function useWatch<T = any>(name: NamePath | ((values: any) => unknown), form?: FormInstance): T;
-function useWatch(name: NamePath | ((values: any) => unknown), form?: FormInstance): any {
+function useFormValue<V, K extends keyof V & string>(name: K, form: FormController<V>): V[K];
+function useFormValue<T = any>(name: NamePath | ((values: any) => unknown), form?: FormController): T;
+function useFormValue(name: NamePath | ((values: any) => unknown), form?: FormController): any {
   const ctx = React.useContext(FormContext);
   const store = form ? stores.get(form) : ctx?.store;
   const subscribe = React.useCallback((l: () => void) => store?.subscribe(l) ?? (() => undefined), [store]);
@@ -229,46 +209,41 @@ function useWatch(name: NamePath | ((values: any) => unknown), form?: FormInstan
 /* Form ---------------------------------------------------------------------------------------- */
 
 export interface FormProps<V = any> extends Omit<React.FormHTMLAttributes<HTMLFormElement>, "onSubmit" | "onChange"> {
-  form?: FormInstance<V> | undefined;
+  controller?: FormController<V> | undefined;
   layout?: "vertical" | "horizontal" | "inline" | undefined;
-  initialValues?: Partial<V> | Values | undefined;
-  onFinish?: ((values: V) => void) | undefined;
-  onFinishFailed?: ((error: ValidateErrorEntity<V>) => void) | undefined;
+  defaultValues?: Partial<V> | Values | undefined;
+  onValidSubmit?: ((values: V) => void) | undefined;
+  onInvalidSubmit?: ((error: FormValidationFailure<V>) => void) | undefined;
   onValuesChange?: ((changed: Partial<V>, all: V) => void) | undefined;
   disabled?: boolean | undefined;
-  preserve?: boolean | undefined;
-  requiredMark?: boolean | "optional" | undefined;
-  component?: "form" | "div" | false | undefined;
-  size?: "small" | "middle" | "large" | undefined;
-  colon?: boolean | undefined;
-  labelCol?: unknown;
-  wrapperCol?: unknown;
+  showRequired?: boolean | "optional" | undefined;
+  asGroup?: boolean | undefined;
 }
 
-function FormRoot<V = any>({ form, layout = "horizontal", initialValues, onFinish, onFinishFailed, onValuesChange, disabled, preserve: _p, requiredMark = true,
-  component = "form", size: _size, colon: _c, labelCol: _l, wrapperCol: _w, className, children, ...rest }: FormProps<V>) {
-  const store = useStore(form as FormInstance | undefined);
+function FormRoot<V = any>({ controller, layout = "horizontal", defaultValues, onValidSubmit, onInvalidSubmit, onValuesChange, disabled, showRequired = true,
+  asGroup, className, children, ...rest }: FormProps<V>) {
+  const store = useStore(controller as FormController | undefined);
   const seeded = React.useRef(false);
   if (!seeded.current) {
     seeded.current = true;
-    if (initialValues) { store.initial = structuredCloneSafe(initialValues as Values); store.values = deepMerge(store.initial, store.values) as Values; }
+    if (defaultValues) { store.initial = structuredCloneSafe(defaultValues as Values); store.values = deepMerge(store.initial, store.values) as Values; }
   }
-  store.callbacks = { onFinish: onFinish as (v: any) => void, onFinishFailed: onFinishFailed as (e: ValidateErrorEntity) => void, onValuesChange: onValuesChange as (c: any, a: any) => void };
+  store.callbacks = { onValidSubmit: onValidSubmit as (v: any) => void, onInvalidSubmit: onInvalidSubmit as (e: FormValidationFailure) => void, onValuesChange: onValuesChange as (c: any, a: any) => void };
   const inherited = React.useContext(DisabledContext);
   const body = (
     <DisabledContext.Provider value={disabled ?? inherited}>
-      <FormContext.Provider value={{ store, layout, requiredMark }}>{children}</FormContext.Provider>
+      <FormContext.Provider value={{ store, layout, showRequired }}>{children}</FormContext.Provider>
     </DisabledContext.Provider>
   );
   const classes = cn(layout === "inline" ? "flex flex-wrap items-start gap-x-4" : "flex flex-col", className);
-  if (component === "div" || component === false) return <div data-ui="form" className={classes} {...(rest as React.HTMLAttributes<HTMLDivElement>)}>{body}</div>;
+  if (asGroup) return <div data-ui="form" className={classes} {...(rest as React.HTMLAttributes<HTMLDivElement>)}>{body}</div>;
   return (
     <form
       data-ui="form"
       className={classes}
       noValidate
       onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); store.instance.submit(); }}
-      onReset={(event) => { event.preventDefault(); store.instance.resetFields(); }}
+      onReset={(event) => { event.preventDefault(); store.instance.reset(); }}
       {...rest}
     >
       {body}
@@ -278,49 +253,40 @@ function FormRoot<V = any>({ form, layout = "horizontal", initialValues, onFinis
 
 
 
-export interface FormItemProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "children"> {
+export interface FieldProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "children"> {
   name?: NamePath | undefined;
-  colon?: boolean | undefined;
   label?: React.ReactNode | undefined;
   rules?: RuleOrFactory[] | undefined;
-  valuePropName?: string | undefined;
-  trigger?: string | undefined;
-  getValueFromEvent?: ((...args: any[]) => unknown) | undefined;
-  getValueProps?: ((value: any) => Record<string, unknown>) | undefined;
-  normalize?: ((value: any, prev: any, all: any) => any) | undefined;
+  bindChecked?: boolean | undefined;
   initialValue?: unknown;
-  extra?: React.ReactNode | undefined;
-  help?: React.ReactNode | undefined;
+  description?: React.ReactNode | undefined;
+  message?: React.ReactNode | undefined;
   required?: boolean | undefined;
-  noStyle?: boolean | undefined;
+  unwrapped?: boolean | undefined;
   hidden?: boolean | undefined;
-  dependencies?: NamePath[] | undefined;
-  shouldUpdate?: boolean | ((prev: any, next: any) => boolean) | undefined;
-  validateStatus?: "success" | "warning" | "error" | "validating" | "" | undefined;
+  revalidateOn?: NamePath[] | undefined;
+  status?: "success" | "warning" | "error" | "validating" | "" | undefined;
   htmlFor?: string | undefined;
-  tooltip?: React.ReactNode | undefined;
   layout?: "vertical" | "horizontal" | undefined;
-  children?: React.ReactNode | ((form: FormInstance) => React.ReactNode);
+  children?: React.ReactNode | ((form: FormController) => React.ReactNode);
 }
 
-function defaultValueFromEvent(valuePropName: string, ...args: unknown[]): unknown {
+function defaultValueFromEvent(valueProperty: string, ...args: unknown[]): unknown {
   const first = args[0] as { target?: Record<string, unknown> } | undefined;
   if (first && typeof first === "object" && "target" in first && first.target && typeof first.target === "object") {
-    if (valuePropName in first.target) return first.target[valuePropName];
+    if (valueProperty in first.target) return first.target[valueProperty];
     return first.target.value;
   }
   return first;
 }
 
-const ListPrefixContext = React.createContext<Array<string | number>>([]);
-
-function FormItem({ name, label, rules, valuePropName = "value", trigger = "onChange", getValueFromEvent, getValueProps, normalize, initialValue, extra, help, required,
-  noStyle, hidden, dependencies, shouldUpdate, validateStatus, htmlFor, tooltip: _t, colon: _colon, layout: ownLayout, className, style, children, ...rest }: FormItemProps) {
+function FormField({ name, label, rules, bindChecked, initialValue, description, message: customMessage, required,
+  unwrapped, hidden, revalidateOn, status: fieldStatus, htmlFor, layout: ownLayout, className, style, children, ...rest }: FieldProps) {
   const ctx = React.useContext(FormContext);
-  const prefix = React.useContext(ListPrefixContext);
   const generatedId = React.useId();
+  const valueProperty = bindChecked ? "checked" : "value";
   const store = ctx?.store;
-  const path = name === undefined ? undefined : [...prefix, ...toPath(name)];
+  const path = name === undefined ? undefined : toPath(name);
   const key = path ? keyOf(path) : undefined;
   React.useSyncExternalStore(store ? store.subscribe : noopSubscribe, store ? store.getVersion : zero);
 
@@ -334,17 +300,17 @@ function FormItem({ name, label, rules, valuePropName = "value", trigger = "onCh
     return () => { store.fields.delete(key); };
   });
   React.useEffect(() => {
-    if (!store || !key || !dependencies?.length) return;
-    let previous = dependencies.map((d) => getIn(store.values, toPath(d)));
+    if (!store || !key || !revalidateOn?.length) return;
+    let previous = revalidateOn.map((d) => getIn(store.values, toPath(d)));
     return store.subscribe(() => {
-      const now = dependencies.map((d) => getIn(store.values, toPath(d)));
+      const now = revalidateOn.map((d) => getIn(store.values, toPath(d)));
       if (now.some((v, i) => v !== previous[i]) && store.touched.has(key)) void store.validate([path!]).catch(() => undefined);
       previous = now;
     });
-  }, [store, key, dependencies?.map(String).join("|")]);
+  }, [store, key, revalidateOn?.map(String).join("|")]);
 
   const errors = key ? store?.errors.get(key) ?? [] : [];
-  const status = validateStatus ?? (errors.length ? "error" : undefined);
+  const status = fieldStatus ?? (errors.length ? "error" : undefined);
   const isRequired = required ?? (rules ?? []).some((r) => typeof r !== "function" && r.required);
   const id = htmlFor ?? (path ? `form_item_${path.join("_")}` : generatedId);
 
@@ -354,11 +320,10 @@ function FormItem({ name, label, rules, valuePropName = "value", trigger = "onCh
   } else if (store && path && React.isValidElement(children)) {
     const child = children as React.ReactElement<Record<string, unknown>>;
     const current = getIn(store.values, path);
-    const injected: Record<string, unknown> = getValueProps ? getValueProps(current) : { [valuePropName]: current };
-    const original = child.props[trigger] as ((...args: unknown[]) => void) | undefined;
-    injected[trigger] = (...args: unknown[]) => {
-      let next = getValueFromEvent ? getValueFromEvent(...args) : defaultValueFromEvent(valuePropName, ...args);
-      if (normalize) next = normalize(next, current, store.values);
+    const injected: Record<string, unknown> = { [valueProperty]: current };
+    const original = child.props.onChange as ((...args: unknown[]) => void) | undefined;
+    injected.onChange = (...args: unknown[]) => {
+      const next = defaultValueFromEvent(valueProperty, ...args);
       store.change(path, next);
       original?.(...args);
     };
@@ -371,9 +336,9 @@ function FormItem({ name, label, rules, valuePropName = "value", trigger = "onCh
       : children as React.ReactNode;
   }
 
-  if (noStyle) return <>{control}</>;
+  if (unwrapped) return <>{control}</>;
   const layout = ownLayout ?? ctx?.layout ?? "vertical";
-  const message = help ?? (errors.length ? errors.join(" ") : undefined);
+  const message = customMessage ?? (errors.length ? errors.join(" ") : undefined);
   const horizontal = layout === "horizontal" && label !== undefined;
   const hasLabel = label !== undefined && label !== null && label !== "";
   return (
@@ -390,15 +355,15 @@ function FormItem({ name, label, rules, valuePropName = "value", trigger = "onCh
       {...rest}
     >
       {hasLabel ? (
-        <label data-ui="form-item-label" htmlFor={React.isValidElement<{ id?: string }>(children) ? children.props.id ?? id : id} className={cn("text-label-lg font-medium text-on-surface", horizontal && "w-40 shrink-0 pt-2.5 text-end max-sm:w-auto max-sm:pt-0 max-sm:text-start")}>
+        <label data-ui="form-item-label" htmlFor={React.isValidElement<{ id?: string }>(children) ? children.props.id ?? id : id} className={cn("text-control font-medium text-window-fg", horizontal && "w-40 shrink-0 pt-2.5 text-end max-sm:w-auto max-sm:pt-0 max-sm:text-start")}>
           {label}
-          {isRequired && ctx?.requiredMark !== false ? <span aria-hidden className="ms-0.5 text-error">*</span> : null}
+          {isRequired && ctx?.showRequired !== false ? <span aria-hidden className="ms-0.5 text-error">*</span> : null}
         </label>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {control}
-        {message ? <div data-ui="form-item-message" data-status={status} role={status === "error" ? "alert" : undefined} className={cn("text-body-sm", status === "error" ? "text-error" : status === "warning" ? "text-warning" : "text-on-surface-variant")}>{message}</div> : null}
-        {extra ? <div className="text-body-sm text-on-surface-variant">{extra}</div> : null}
+        {message ? <div data-ui="form-item-message" data-status={status} role={status === "error" ? "alert" : undefined} className={cn("text-body-small", status === "error" ? "text-error" : status === "warning" ? "text-warning" : "text-dim-fg")}>{message}</div> : null}
+        {description ? <div className="text-body-small text-dim-fg">{description}</div> : null}
       </div>
     </div>
   );
@@ -408,49 +373,4 @@ const zero = () => 0;
 
 
 
-export interface FormListField { key: number; name: number }
-export interface FormListOperation { add: (value?: unknown, index?: number) => void; remove: (index: number | number[]) => void; move: (from: number, to: number) => void }
-function FormList({ name, initialValue, children }: { name: NamePath; initialValue?: unknown[] | undefined; children: (fields: FormListField[], operation: FormListOperation, meta: { errors: string[] }) => React.ReactNode }) {
-  const ctx = React.useContext(FormContext);
-  const prefix = React.useContext(ListPrefixContext);
-  const store = ctx?.store;
-  React.useSyncExternalStore(store ? store.subscribe : noopSubscribe, store ? store.getVersion : zero);
-  const path = [...prefix, ...toPath(name)];
-  const keys = React.useRef<number[]>([]);
-  const nextKey = React.useRef(0);
-  if (!store) return null;
-  let list = getIn(store.values, path) as unknown[] | undefined;
-  if (list === undefined && initialValue) { store.values = setIn(store.values, path, initialValue) as Values; list = initialValue; }
-  const items = Array.isArray(list) ? list : [];
-  while (keys.current.length < items.length) keys.current.push(nextKey.current++);
-  keys.current.length = items.length;
-  const write = (next: unknown[]) => store.change(path, next);
-  const operation: FormListOperation = {
-    add: (value, index) => {
-      const next = [...items]; const at = index ?? next.length; next.splice(at, 0, value);
-      keys.current.splice(at, 0, nextKey.current++); write(next);
-    },
-    remove: (index) => {
-      const drop = new Set(Array.isArray(index) ? index : [index]);
-      keys.current = keys.current.filter((_, i) => !drop.has(i)); write(items.filter((_, i) => !drop.has(i)));
-    },
-    move: (from, to) => {
-      const next = [...items]; const [item] = next.splice(from, 1); next.splice(to, 0, item);
-      const [k] = keys.current.splice(from, 1); keys.current.splice(to, 0, k!); write(next);
-    },
-  };
-  const fields = items.map((_, index) => ({ key: keys.current[index]!, name: index }));
-  return <ListPrefixContext.Provider value={path}>{children(fields, operation, { errors: store.errors.get(keyOf(path)) ?? [] })}</ListPrefixContext.Provider>;
-}
-
-
-function ListAwareItem(props: FormItemProps) {
-  return <FormItem {...props} />;
-}
-
-function ErrorList({ errors }: { errors?: React.ReactNode[] | undefined }) {
-  if (!errors?.length) return null;
-  return <div role="alert" className="text-body-sm text-error">{errors.map((e, i) => <div key={i}>{e}</div>)}</div>;
-}
-
-export { FormRoot as Form, ListAwareItem as Field, FormList as FieldList, ErrorList, useForm, useFormInstance, useWatch };
+export { FormRoot as Form, FormField as Field, useFormController, useCurrentForm, useFormValue };

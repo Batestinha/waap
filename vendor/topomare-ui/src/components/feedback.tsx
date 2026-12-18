@@ -5,8 +5,8 @@ import { cn } from "../lib/cn.js";
 
 /* Alert --------------------------------------------------------------------------------------- */
 
-export type AlertType = "success" | "info" | "warning" | "error";
-const alertTone: Record<AlertType, { box: string; icon: React.ReactNode }> = {
+export type AlertTone = "success" | "info" | "warning" | "error";
+const alertTone: Record<AlertTone, { box: string; icon: React.ReactNode }> = {
   success: { box: "bg-[var(--ui-success-container)] [&_[data-alert-icon]]:text-success", icon: <CheckCircle2 aria-hidden /> },
   info: { box: "bg-[var(--ui-info-container)] [&_[data-alert-icon]]:text-info", icon: <Info aria-hidden /> },
   warning: { box: "bg-[var(--ui-warning-container)] [&_[data-alert-icon]]:text-warning", icon: <AlertTriangle aria-hidden /> },
@@ -14,45 +14,41 @@ const alertTone: Record<AlertType, { box: string; icon: React.ReactNode }> = {
 };
 
 export interface AlertProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "title"> {
-  type?: AlertType | undefined;
+  tone?: AlertTone | undefined;
 
-  message?: React.ReactNode | undefined;
   title?: React.ReactNode | undefined;
-  description?: React.ReactNode | undefined;
-  showIcon?: boolean | undefined;
+  detail?: React.ReactNode | undefined;
+  withIcon?: boolean | undefined;
   icon?: React.ReactNode | undefined;
   action?: React.ReactNode | undefined;
-  closable?: boolean | undefined;
-  onClose?: ((event: React.MouseEvent<HTMLButtonElement>) => void) | undefined;
-  banner?: boolean | undefined;
+  dismissible?: boolean | undefined;
+  onDismiss?: ((event: React.MouseEvent<HTMLButtonElement>) => void) | undefined;
 }
 
-export function Alert({ type, message, title, description, showIcon, icon, action, closable, onClose, banner, className, role, ...rest }: AlertProps) {
+export function Alert({ tone: kind = "info", title, detail, withIcon, icon, action, dismissible, onDismiss, className, role, ...rest }: AlertProps) {
   const [closed, setClosed] = React.useState(false);
   if (closed) return null;
-  const kind = type ?? (banner ? "warning" : "info");
   const tone = alertTone[kind];
-  const headline = message ?? title;
   return (
     <div
       data-ui="alert"
       data-type={kind}
       role={role ?? (kind === "error" || kind === "warning" ? "alert" : "status")}
-      className={cn("flex items-start gap-3 rounded-lg p-4 text-body-md text-on-surface", tone.box, banner && "rounded-none", className)}
+      className={cn("flex items-start gap-3 rounded-lg p-4 text-body text-window-fg", tone.box, className)}
       {...rest}
     >
-      {showIcon || banner ? <span data-alert-icon className="shrink-0 [&_svg[width='24']]:size-6">{icon ?? tone.icon}</span> : null}
+      {withIcon || icon ? <span data-alert-icon className="shrink-0 [&_svg[width='24']]:size-6">{icon ?? tone.icon}</span> : null}
       <div className="min-w-0 flex-1">
-        {headline ? <div className={cn(description ? "text-title-md font-medium" : "")}>{headline}</div> : null}
-        {description ? <div className="mt-1 text-on-surface-variant">{description}</div> : null}
+        {title ? <div className={cn(detail ? "text-heading font-medium" : "")}>{title}</div> : null}
+        {detail ? <div className="mt-1 text-dim-fg">{detail}</div> : null}
       </div>
       {action ? <div className="shrink-0 self-center">{action}</div> : null}
-      {closable ? (
+      {dismissible ? (
         <button
           type="button"
           aria-label="Close"
-          className="ui-state -me-1 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant [&_svg]:size-4"
-          onClick={(event) => { onClose?.(event); if (!event.defaultPrevented) setClosed(true); }}
+          className="ui-state -me-1 inline-flex size-8 shrink-0 items-center justify-center rounded-full text-dim-fg [&_svg]:size-4"
+          onClick={(event) => { onDismiss?.(event); if (!event.defaultPrevented) setClosed(true); }}
         >
           <X aria-hidden />
         </button>
@@ -65,10 +61,10 @@ export function Alert({ type, message, title, description, showIcon, icon, actio
 
 const tagColors: Record<string, string> = {
   success: "var(--ui-success)", green: "var(--ui-success)", cyan: "var(--ui-success)",
-  processing: "var(--ui-info)", blue: "var(--ui-info)", geekblue: "var(--ui-info)", purple: "var(--ui-info)",
+  processing: "var(--ui-info)", blue: "var(--ui-info)", purple: "var(--ui-info)",
   warning: "var(--ui-warning)", gold: "var(--ui-warning)", orange: "var(--ui-warning)", yellow: "var(--ui-warning)", lime: "var(--ui-success)",
-  error: "var(--ui-error)", red: "var(--ui-error)", volcano: "var(--ui-error)", magenta: "var(--ui-error)",
-  default: "var(--ui-on-surface-variant)",
+  error: "var(--ui-error)", red: "var(--ui-error)",
+  default: "var(--ui-dim-fg)",
 };
 
 export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
@@ -77,11 +73,10 @@ export interface TagProps extends React.HTMLAttributes<HTMLSpanElement> {
   closable?: boolean | undefined;
   closeIcon?: React.ReactNode | undefined;
   onClose?: ((event: React.MouseEvent<HTMLButtonElement>) => void) | undefined;
-  bordered?: boolean | undefined;
 }
 
 
-export function Tag({ color, icon, closable, closeIcon, onClose, bordered: _bordered, className, style, children, ...rest }: TagProps) {
+export function Tag({ color, icon, closable, closeIcon, onClose, className, style, children, ...rest }: TagProps) {
   const [closed, setClosed] = React.useState(false);
   if (closed) return null;
   const tint = color ? tagColors[color] ?? color : undefined;
@@ -92,12 +87,12 @@ export function Tag({ color, icon, closable, closeIcon, onClose, bordered: _bord
       className={cn(
 
         // USER 12-14: tonal, not outlined: rows of outlined tags read as table cells.
-        "inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm px-2.5 align-middle text-label-md font-medium whitespace-nowrap",
+        "inline-flex h-7 max-w-full items-center gap-1.5 rounded-sm px-2.5 align-middle text-caption font-medium whitespace-nowrap",
         "[&_svg[width='24']]:size-4",
-        !tint && "bg-surface-high text-on-surface-variant",
+        !tint && "bg-popover-bg text-dim-fg",
         className,
       )}
-      style={tint ? { color: tint, background: `color-mix(in srgb, ${tint} var(--ui-tag-tint, 16%), var(--ui-surface))`, ...style } : style}
+      style={tint ? { color: tint, background: `color-mix(in srgb, ${tint} var(--ui-tag-tint, 16%), var(--ui-window-bg))`, ...style } : style}
       {...rest}
     >
       {icon}
@@ -122,9 +117,9 @@ export interface EmptyProps extends React.HTMLAttributes<HTMLDivElement> { compa
 function EmptyRoot({ compact: simple = false, description, image, className, children, ...rest }: EmptyProps) {
   const art = image === undefined ? <Inbox aria-hidden className={simple ? "size-8" : "size-12"} /> : image;
   return (
-    <div data-ui="empty" className={cn("flex flex-col items-center gap-2 px-4 text-center text-on-surface-variant", simple ? "py-4" : "py-8", className)} {...rest}>
+    <div data-ui="empty" className={cn("flex flex-col items-center gap-2 px-4 text-center text-dim-fg", simple ? "py-4" : "py-8", className)} {...rest}>
       <span className="text-muted">{art}</span>
-      {description === false ? null : <div className="text-body-md">{description ?? "No data"}</div>}
+      {description === false ? null : <div className="text-body">{description ?? "No data"}</div>}
       {children ? <div className="mt-2">{children}</div> : null}
     </div>
   );
@@ -133,30 +128,30 @@ export { EmptyRoot as Empty };
 
 /* Spin ---------------------------------------------------------------------------------------- */
 
-export interface SpinProps extends React.HTMLAttributes<HTMLDivElement> {
-  spinning?: boolean | undefined;
+export interface LoadingIndicatorProps extends React.HTMLAttributes<HTMLDivElement> {
+  busy?: boolean | undefined;
   size?: "small" | "default" | "large" | undefined;
-  tip?: React.ReactNode | undefined;
-  fullscreen?: boolean | undefined;
+  label?: React.ReactNode | undefined;
+  fullScreen?: boolean | undefined;
 }
 /** Loading indicator without motion: a static progress glyph plus text, announced as busy. */
-export function Spin({ spinning = true, size = "default", tip, fullscreen, className, children, ...rest }: SpinProps) {
+export function LoadingIndicator({ busy = true, size = "default", label, fullScreen, className, children, ...rest }: LoadingIndicatorProps) {
   const indicator = (
-    <span role="status" aria-live="polite" className="inline-flex flex-col items-center gap-2 text-primary">
+    <span role="status" aria-live="polite" className="inline-flex flex-col items-center gap-2 text-accent">
       <Loader2 aria-hidden className={size === "small" ? "size-4" : size === "large" ? "size-10" : "size-6"} />
-      {tip ? <span className="text-body-md text-on-surface-variant">{tip}</span> : <span className="sr-only">Loading</span>}
+      {label ? <span className="text-body text-dim-fg">{label}</span> : <span className="sr-only">Loading</span>}
     </span>
   );
-  if (fullscreen) {
-    return spinning ? <div data-ui="spin" className={cn("fixed inset-0 z-[1100] flex items-center justify-center bg-[var(--ui-scrim)]", className)} {...rest}>{indicator}</div> : null;
+  if (fullScreen) {
+    return busy ? <div data-ui="spin" className={cn("fixed inset-0 z-[1100] flex items-center justify-center bg-[var(--ui-scrim)]", className)} {...rest}>{indicator}</div> : null;
   }
   if (children === undefined) {
-    return spinning ? <div data-ui="spin" className={cn("inline-flex items-center justify-center p-2", className)} {...rest}>{indicator}</div> : null;
+    return busy ? <div data-ui="spin" className={cn("inline-flex items-center justify-center p-2", className)} {...rest}>{indicator}</div> : null;
   }
   return (
-    <div data-ui="spin" aria-busy={spinning || undefined} className={cn("relative", className)} {...rest}>
-      <div className={cn(spinning && "pointer-events-none opacity-50")}>{children}</div>
-      {spinning ? <div className="absolute inset-0 flex items-center justify-center">{indicator}</div> : null}
+    <div data-ui="spin" aria-busy={busy || undefined} className={cn("relative", className)} {...rest}>
+      <div className={cn(busy && "pointer-events-none opacity-50")}>{children}</div>
+      {busy ? <div className="absolute inset-0 flex items-center justify-center">{indicator}</div> : null}
     </div>
   );
 }
@@ -164,13 +159,12 @@ export function Spin({ spinning = true, size = "default", tip, fullscreen, class
 /* Skeleton ------------------------------------------------------------------------------------ */
 
 export interface SkeletonProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "title"> {
-  active?: boolean | undefined;
   loading?: boolean | undefined;
   title?: boolean | undefined;
   paragraph?: boolean | { rows?: number | undefined } | undefined;
 }
-const bar = "h-4 rounded-xs bg-surface-high";
-function SkeletonRoot({ loading = true, title = true, paragraph = true, active: _active, className, children, ...rest }: SkeletonProps) {
+const bar = "h-4 rounded-xs bg-popover-bg";
+function SkeletonRoot({ loading = true, title = true, paragraph = true, className, children, ...rest }: SkeletonProps) {
   if (!loading && children !== undefined) return <>{children}</>;
   const rows = paragraph === false ? 0 : typeof paragraph === "object" ? paragraph.rows ?? 3 : 3;
   return (
@@ -180,8 +174,8 @@ function SkeletonRoot({ loading = true, title = true, paragraph = true, active: 
     </div>
   );
 }
-function SkeletonImage({ className, active: _active, ...rest }: React.HTMLAttributes<HTMLDivElement> & { active?: boolean | undefined }) {
-  return <div data-ui="skeleton-image" aria-hidden className={cn("size-24 rounded-md bg-surface-high", className)} {...rest} />;
+function SkeletonImage({ className, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
+  return <div data-ui="skeleton-image" aria-hidden className={cn("size-24 rounded-md bg-popover-bg", className)} {...rest} />;
 }
 export { SkeletonRoot as Skeleton, SkeletonImage };
 
@@ -200,15 +194,15 @@ const resultIcon: Record<string, React.ReactNode> = {
   warning: <AlertTriangle aria-hidden className="text-warning" />,
   info: <Info aria-hidden className="text-info" />,
   "403": <Ban aria-hidden className="text-warning" />,
-  "404": <SearchX aria-hidden className="text-on-surface-variant" />,
+  "404": <SearchX aria-hidden className="text-dim-fg" />,
   "500": <XCircle aria-hidden className="text-error" />,
 };
 export function Result({ status = "info", title, subTitle, extra, icon, className, children, ...rest }: ResultProps) {
   return (
     <div data-ui="result" className={cn("flex flex-col items-center gap-3 px-6 py-12 text-center", className)} {...rest}>
       <span className="[&_svg]:size-14">{icon ?? resultIcon[status]}</span>
-      {title ? <div className="text-headline-sm text-on-surface">{title}</div> : null}
-      {subTitle ? <div className="text-body-md text-on-surface-variant">{subTitle}</div> : null}
+      {title ? <div className="text-title-3 text-window-fg">{title}</div> : null}
+      {subTitle ? <div className="text-body text-dim-fg">{subTitle}</div> : null}
       {extra ? <div className="mt-3 flex flex-wrap justify-center gap-2">{extra}</div> : null}
       {children}
     </div>
@@ -228,13 +222,13 @@ export interface BadgeProps extends Omit<React.HTMLAttributes<HTMLSpanElement>, 
   size?: "default" | "small" | undefined;
 }
 const statusColor: Record<string, string> = {
-  success: "var(--ui-success)", processing: "var(--ui-info)", default: "var(--ui-on-surface-muted)", error: "var(--ui-error)", warning: "var(--ui-warning)",
+  success: "var(--ui-success)", processing: "var(--ui-info)", default: "var(--ui-muted-fg)", error: "var(--ui-error)", warning: "var(--ui-warning)",
 };
 
 export function Badge({ count, overflowCount = 99, showZero, dot, status, text, color, size, className, children, ...rest }: BadgeProps) {
   if (status || (text !== undefined && children === undefined)) {
     return (
-      <span data-ui="badge" className={cn("inline-flex items-center gap-2 text-body-md", className)} {...rest}>
+      <span data-ui="badge" className={cn("inline-flex items-center gap-2 text-body", className)} {...rest}>
         <span className="size-2 rounded-full" style={{ background: color ?? statusColor[status ?? "default"] }} />
         {text}
       </span>
@@ -248,8 +242,8 @@ export function Badge({ count, overflowCount = 99, showZero, dot, status, text, 
       data-ui="badge-count"
       className={cn(
         // A custom colour is a neutral pill (e.g. the chat list's muted counts): surface text reads on it in both schemes.
-        "inline-flex items-center justify-center rounded-full font-medium", color ? "text-on-surface" : "text-on-primary",
-        dot ? "size-1.5" : size === "small" ? "h-4 min-w-4 px-1 text-label-sm" : "h-4 min-w-4 px-1 text-label-sm",
+        "inline-flex items-center justify-center rounded-full font-medium", color ? "text-window-fg" : "text-accent-fg",
+        dot ? "size-1.5" : size === "small" ? "h-4 min-w-4 px-1 text-caption-small" : "h-4 min-w-4 px-1 text-caption-small",
         children !== undefined && "absolute -end-1 -top-1",
       )}
       style={{ background: color ?? "var(--ui-error)" }}
@@ -276,7 +270,7 @@ export function Avatar({ src, alt, size = "default", icon, shape = "circle", cla
   return (
     <span
       data-ui="avatar"
-      className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden bg-primary-container text-on-primary-container", shape === "circle" ? "rounded-full" : "rounded-sm", className)}
+      className={cn("inline-flex shrink-0 items-center justify-center overflow-hidden bg-accent-tint text-accent-ink", shape === "circle" ? "rounded-full" : "rounded-sm", className)}
       style={{ width: px, height: px, fontSize: px * 0.42, ...style }}
       {...rest}
     >
@@ -298,8 +292,8 @@ export function Statistic({ title, value, prefix, suffix, precision, className, 
   const shown = typeof value === "number" && precision !== undefined ? value.toFixed(precision) : typeof value === "number" ? value.toLocaleString() : value;
   return (
     <div data-ui="statistic" className={cn("flex flex-col gap-1", className)} {...rest}>
-      {title ? <div className="text-label-lg text-on-surface-variant">{title}</div> : null}
-      <div className="flex items-center gap-2 text-headline-sm text-on-surface [&_svg]:size-5">{prefix}{shown}{suffix ? <span className="text-body-lg">{suffix}</span> : null}</div>
+      {title ? <div className="text-control text-dim-fg">{title}</div> : null}
+      <div className="flex items-center gap-2 text-title-3 text-window-fg [&_svg]:size-5">{prefix}{shown}{suffix ? <span className="text-row-text">{suffix}</span> : null}</div>
     </div>
   );
 }
@@ -318,7 +312,7 @@ export interface ProgressProps extends Omit<React.HTMLAttributes<HTMLDivElement>
 
 export function Progress({ percent = 0, status, showInfo = true, size, strokeColor, format, className, ...rest }: ProgressProps) {
   const value = Math.max(0, Math.min(100, percent));
-  const color = strokeColor ?? (status === "exception" ? "var(--ui-error)" : status === "success" || value >= 100 ? "var(--ui-success)" : "var(--ui-primary)");
+  const color = strokeColor ?? (status === "exception" ? "var(--ui-error)" : status === "success" || value >= 100 ? "var(--ui-success)" : "var(--ui-accent)");
   return (
     <div
       data-ui="progress"
@@ -329,10 +323,10 @@ export function Progress({ percent = 0, status, showInfo = true, size, strokeCol
       className={cn("flex w-full items-center gap-3", className)}
       {...rest}
     >
-      <div className={cn("relative flex-1 overflow-hidden rounded-full bg-surface-highest", size === "small" ? "h-1" : "h-1.5")}>
+      <div className={cn("relative flex-1 overflow-hidden rounded-full bg-hover-bg", size === "small" ? "h-1" : "h-1.5")}>
         <div className="h-full rounded-full" style={{ width: `${value}%`, background: color }} />
       </div>
-      {showInfo ? <span className="min-w-10 text-end text-label-md text-on-surface-variant">{format ? format(value) : `${Math.round(value)}%`}</span> : null}
+      {showInfo ? <span className="min-w-10 text-end text-caption text-dim-fg">{format ? format(value) : `${Math.round(value)}%`}</span> : null}
     </div>
   );
 }

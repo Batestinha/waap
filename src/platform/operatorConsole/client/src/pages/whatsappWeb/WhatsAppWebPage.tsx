@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
-import { Alert, Button, Input, Popover, Select, Switch, BodyText } from '#ui';
+import { Alert, Button, Input, Popover, ComboBox, Switch, BodyText } from '#ui';
 import { ArrowLeft, Info, Square } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
@@ -33,7 +33,7 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
   const place = params.get('place');
   const openAt = place === 'web' || place === 'primary-device' ? place : undefined;
   if (!selectedBot) {
-    return <Alert type="warning" showIcon message="Choose a WhatsApp account at the top of the page to open it in WhatsApp Remote." />;
+    return <Alert tone="warning" withIcon title="Choose a WhatsApp account at the top of the page to open it in WhatsApp Remote." />;
   }
   const backBar = back && overlay && back.runtimeBindingId === selectedBot.runtimeBindingId
     ? <div className="native-ui-back"><Button icon={<ArrowLeft size={15} />} onClick={() => overlay.returnToBubble(back)}>Back to {back.label}</Button>
@@ -103,8 +103,8 @@ export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBind
         </div>;
         return <section className="whatsapp-web-section" aria-label="WhatsApp Remote">
           {props.toolbarHost === undefined ? toolbar : props.toolbarHost ? createPortal(toolbar, props.toolbarHost) : null}
-          {status.identityStatus === 'mismatched' ? <Alert type="error" showIcon message="Web is signed in to a different number"
-            description={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
+          {status.identityStatus === 'mismatched' ? <Alert tone="error" withIcon title="Web is signed in to a different number"
+            detail={`Expected ${status.expectedAccountPhoneNumber ?? props.label}. Sign out of WhatsApp Web and link it to this account again.`} /> : null}
           {props.linkedOnly && !open && <PrimaryDeviceWorkspaceLink whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} />}
           {open && status.display === 'web' && !status.observedWid && status.identityStatus !== 'mismatched'
             ? <PrimaryDeviceWorkspaceLink banner whatsAppSessionId={props.whatsAppSessionId} onAuthLost={props.onAuthLost} /> : null}
@@ -198,15 +198,15 @@ export function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost
   const selected = (saved ?? target.data)?.targets.find(item => item.sessionId === props.sessionId);
   return <div>
     <label><Switch size="small" aria-label="Use this account for live compatibility checks"
-      checked={Boolean(selected)} loading={saving} disabled={!target.data || target.loading || saving}
+      checked={Boolean(selected)} busy={saving} disabled={!target.data || target.loading || saving}
       onChange={enabled => void save(enabled)} /> Use this account for live compatibility checks</label>
     {installed?.revision && <p><BodyText type="secondary">
       Checks run on release {installed.revision.slice(0, 12)}{installed.consoleRevision ? `, console release ${installed.consoleRevision.slice(0, 12)}` : ''}.
     </BodyText></p>}
-    {selected && <p><label><Switch size="small" checked={Boolean(selected.designated)} loading={saving}
+    {selected && <p><label><Switch size="small" checked={Boolean(selected.designated)} busy={saving}
       aria-label="Dedicated fixture account" onChange={value => void save(true, undefined, value)} /> Dedicated fixture account</label></p>}
-    {selected?.groupName && !selected.groupChatId && <Alert type="warning" message="Fixture group identity is unresolved."
-      description={selected.matches?.length ? <Select aria-label="Choose fixture group" placeholder="Choose the matching group"
+    {selected?.groupName && !selected.groupChatId && <Alert tone="warning" title="Fixture group identity is unresolved."
+      detail={selected.matches?.length ? <ComboBox aria-label="Choose fixture group" placeholder="Choose the matching group"
         disabled={saving} options={selected.matches.map(group => ({ value: group.chatId, label: (group.displayName ?? '') + ' · ' + group.chatId }))}
         onChange={id => void save(true, selected.groupName, undefined, id)} /> : 'Enter the exact name of a group known to this account.'} />}
     {selected && <label>Group for the Group info check
@@ -217,7 +217,7 @@ export function CompatibilityTargetSwitch(props: { sessionId: string; onAuthLost
           if (name !== (selected.groupName ?? '')) void save(true, name || null);
         }} />
     </label>}
-    {(error || target.error) && <Alert type="error" message={error || target.error} />}
+    {(error || target.error) && <Alert tone="error" title={error || target.error} />}
   </div>;
 }
 

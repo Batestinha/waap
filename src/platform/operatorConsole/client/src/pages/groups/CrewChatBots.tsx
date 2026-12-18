@@ -1,4 +1,4 @@
-import { useFeedback, Button, Input, Modal, Select, Space, Switch, Tag, BodyText, TextLink } from "#ui";
+import { useFeedback, Button, Input, ConfirmationDialog, ComboBox, Space, Switch, Tag, BodyText, TextLink } from "#ui";
 import { ConversationRule } from '../runtime/CrewRuleEditor';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
@@ -28,7 +28,7 @@ export function CrewChatBots(props: {
   profiles: Array<{ value: string; label: string }>;
   onChanged: () => void;
 }): ReactElement | null {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [copyBot, setCopyBot] = useState<Bot | null>(null);
@@ -39,15 +39,15 @@ export function CrewChatBots(props: {
     try {
       const result = await run<Overview>('chat.crew.overview', { bindingId: props.runtimeBindingId, chatId: props.chatId });
       if (request.current === version) setOverview(result);
-    } catch (failure) { if (request.current === version) void message.error(errorMessage(failure)); }
-  }, [message, props.chatId, props.runtimeBindingId]);
+    } catch (failure) { if (request.current === version) void toast.error(errorMessage(failure)); }
+  }, [toast, props.chatId, props.runtimeBindingId]);
   useEffect(() => { setOverview(null); setCopyBot(null); void load(); return () => { request.current++; }; }, [load]);
   if (!overview) return null;
 
   const act = async (key: string, work: () => Promise<unknown>, done: string) => {
     setBusy(key);
-    try { await work(); void message.success(done); await load(); props.onChanged(); }
-    catch (failure) { void message.error(errorMessage(failure)); }
+    try { await work(); void toast.success(done); await load(); props.onChanged(); }
+    catch (failure) { void toast.error(errorMessage(failure)); }
     finally { setBusy(null); }
   };
   const choose = (bot: Bot, profileId: string | null, name?: string) => act(`profile:${bot.bindingId}`, async () => {
@@ -73,7 +73,7 @@ export function CrewChatBots(props: {
         <div className="crew-chat-bot-head">
           <BodyText strong>{bot.name}</BodyText>
           {bot.enrollmentStatus === null ? null : <Space size={6}>
-            <Switch size="small" checked={!bot.standsAside} loading={busy === `aside:${bot.bindingId}`} aria-label={`${bot.name} acts here`}
+            <Switch size="small" checked={!bot.standsAside} busy={busy === `aside:${bot.bindingId}`} aria-label={`${bot.name} acts here`}
               onChange={on => void standAside(bot, !on)} />
             <BodyText>Acts here</BodyText>
           </Space>}
@@ -97,7 +97,7 @@ export function CrewChatBots(props: {
     </div>
     {overview.assignments.map(assignment => <div key={assignment.id}>
       <BodyText strong>{assignment.name}</BodyText>
-      <Select className="full-width" aria-label={`Serving crew or bot for ${assignment.name}`}
+      <ComboBox className="full-width" aria-label={`Serving crew or bot for ${assignment.name}`}
         value={assignment.routeKind + '/' + assignment.routeId} loading={busy === assignment.id}
         options={overview.routeOptions.map(option => ({ value: option.kind + '/' + option.id, label: option.name }))}
         onChange={value => {
@@ -107,11 +107,9 @@ export function CrewChatBots(props: {
           }), 'Serving pool updated.');
         }} />
     </div>)}
-    <Modal title="Copy and assign Bot Profile" open={Boolean(copyBot)} okText="Copy and assign" onCancel={() => setCopyBot(null)}
-      confirmLoading={Boolean(busy)} okButtonProps={{ disabled: !copyName.trim() }}
-      onOk={() => copyBot?.profile && void choose(copyBot, copyBot.profile.id, copyName.trim())}>
+    <ConfirmationDialog confirm={{ label: "Copy and assign", onPress: () => copyBot?.profile && void choose(copyBot, copyBot.profile.id, copyName.trim()), busy: Boolean(busy), disabled: !copyName.trim() }} title="Copy and assign Bot Profile" open={Boolean(copyBot)} onDismiss={() => setCopyBot(null)}>
       <p>Copy the settings of {copyBot?.profile?.name} and use the new profile for {copyBot?.name} in this chat.</p>
       <Input aria-label="New profile name" placeholder="New profile name" maxLength={120} value={copyName} onChange={event => setCopyName(event.target.value)} />
-    </Modal>
+    </ConfirmationDialog>
   </Space>;
 }

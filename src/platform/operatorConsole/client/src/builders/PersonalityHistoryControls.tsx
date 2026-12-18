@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Input, List, Popconfirm, Space, Tag, BodyText, ListRow } from '#ui';
+import { Alert, Button, Checkbox, Input, RecordList, ConfirmAction, Space, Tag, BodyText, ListRow } from '#ui';
 import { Undo2 } from "lucide-react";
 import { Search } from "#ui/icons";
 import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from '../../../types';
@@ -60,14 +60,14 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
     </Space>
     <div><Button icon={<Search size={14} />} busy={pending} disabled={busy || !valid} onClick={() => void inspect()}>Preview examples</Button></div>
     {!valid && <BodyText type="secondary">Choose at least one group and a date range of up to one year ending today or earlier.</BodyText>}
-    {error && <Alert type="error" showIcon message={error} />}
+    {error && <Alert tone="error" withIcon title={error} />}
     {preview && <>
       <BodyText role="status">{preview.scanned} archive records reviewed on this page · {preview.examples.length} suggested examples.
         {preview.next.length > 0 && ' More records are available in this date range.'}</BodyText>
       {preview.examples.length ? <>
         <BodyText type="secondary">Select each example you endorse. For unverified replies, select it only if you recognize the assistant’s reply and the feedback applies to its style. Habits need support from multiple members on different days.</BodyText>
-        <List dataSource={preview.examples} pagination={preview.examples.length > 8 ? { pageSize: 8, showSizeChanger: false } : false}
-          renderItem={example => <ListRow><Space direction="vertical" size={2}>
+        <RecordList records={preview.examples} pager={preview.examples.length > 8 ? { pageSize: 8 } : undefined}
+          renderRow={example => <ListRow><Space direction="vertical" size={2}>
             <Checkbox disabled={busy || example.alreadyCounted} checked={selected.includes(example.id)}
               onChange={event => setSelected(ids => event.target.checked ? [...ids, example.id] : ids.filter(id => id !== example.id))}>
               {example.direction === 'supports' ? 'Support' : 'Discourage'} · {example.label}
@@ -86,11 +86,11 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
         {cursor && <Button disabled={busy || !!selected.length} onClick={() => void inspect()}>Back to newest records</Button>}
       </Space>
     </>}
-    {!!state.imports.length && <List header="History imports" dataSource={state.imports} renderItem={batch =>
+    {!!state.imports.length && <RecordList header="History imports" records={state.imports} renderRow={batch =>
       <ListRow><Space wrap><BodyText>{new Date(batch.date).toLocaleString()} · {batch.count} imported examples</BodyText>
-        <Popconfirm title="Undo this history import?" description="Remove the remaining evidence from this import and recalculate habits for this Bot Profile. Feedback learned since the import is kept."
-          disabled={busy} okText="Undo import" onConfirm={() => change('UNDO_IMPORT', { batchId: batch.id, confirm: true })}>
+        <ConfirmAction confirm={{ label: "Undo import", onPress: () => change('UNDO_IMPORT', { batchId: batch.id, confirm: true }) }} title="Undo this history import?" detail="Remove the remaining evidence from this import and recalculate habits for this Bot Profile. Feedback learned since the import is kept."
+          disabled={busy}>
           <Button icon={<Undo2 size={14} />} disabled={busy}>Undo import</Button>
-        </Popconfirm></Space></ListRow>} />}
+        </ConfirmAction></Space></ListRow>} />}
   </Space>;
 }

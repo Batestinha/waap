@@ -1,6 +1,6 @@
 import {
-  useForm, Field, useFeedback, Alert, Button, Checkbox, Empty, Form, Input, Modal, Popconfirm, Select, Space,
-  Spin, TextArea,
+  useFormController, Field, useFeedback, Alert, Button, Checkbox, Empty, Form, Input, ConfirmationDialog, ConfirmAction, ComboBox, Space,
+  LoadingIndicator, TextArea,
 } from "#ui";
 
 import { UnitLinks, coverageLabel } from '../groups/UnitWorkspace';
@@ -41,7 +41,7 @@ export function CrewsPage(props: RoutedPageProps) {
 }
 
 function CrewRoster(props: RoutedPageProps) {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [params, setParams] = useSearchParams();
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
   const [removal, setRemoval] = useState<{ crew: Crew; binding: Binding } | null>(null);
@@ -61,12 +61,12 @@ function CrewRoster(props: RoutedPageProps) {
   const change = async (id: string, body: Record<string, unknown>) => {
     setBusy(true);
     try { await runAction(id, body); setAdding(''); setJoin(undefined); setCreate(undefined); setRenaming(false); reload(); }
-    catch (failure) { message.error(errorMessage(failure)); }
+    catch (failure) { toast.error(errorMessage(failure)); }
     finally { setBusy(false); }
   };
-  if (error) return <Alert type="error" message={error} action={<Button onClick={() => void load()}>Retry</Button>} />;
-  if (directory.error) return <Alert type="error" message={directory.error} action={<Button onClick={directory.reload}>Retry</Button>} />;
-  if (!overview || !directory.data) return <Spin />;
+  if (error) return <Alert tone="error" title={error} action={<Button onClick={() => void load()}>Retry</Button>} />;
+  if (directory.error) return <Alert tone="error" title={directory.error} action={<Button onClick={directory.reload}>Retry</Button>} />;
+  if (!overview || !directory.data) return <LoadingIndicator />;
   const data = directory.data;
   const accountsPath = pagePath(props, 'whatsapp-accounts-providers', '/platform/accounts');
   const accountFor = (bot: DirectoryBot) => data.accounts.find(a => a.id === bot.whatsAppAccountId);
@@ -80,12 +80,12 @@ function CrewRoster(props: RoutedPageProps) {
     (!crewId && !params.has('botId') && accountFor(b)?.bindingId && accountFor(b)?.bindingId === params.get('runtimeBindingId')));
   const available = [...new Map([...overview.available, ...overview.crews.flatMap(members)].map(b => [b.id, b])).values()];
   const options = available.filter(b => !crew || !members(crew).some(m => m.id === b.id)).filter(botFor).map(binding => ({ value: binding.id, label: nameOf(binding) }));
-  const picker = <Select<string> {...(adding ? { value: adding } : {})} aria-label="Available bot" placeholder="Choose a bot" options={options}
-    disabled={busy} showSearch optionFilterProp="label" onChange={id => { setAdding(id); setJoin(undefined); setSpecialties({}); }} style={{ minWidth: 180 }} />;
+  const picker = <ComboBox<string> {...(adding ? { value: adding } : {})} aria-label="Available bot" placeholder="Choose a bot" options={options}
+    disabled={busy} searchable searchField="label" onChange={id => { setAdding(id); setJoin(undefined); setSpecialties({}); }} style={{ minWidth: 180 }} />;
   const previewJoin = async () => {
     setBusy(true);
     try { setJoin(await postBot<JoinPreview>({ action: 'joinPreview', bindingId: adding, crewId })); }
-    catch (e) { message.error(errorMessage(e)); }
+    catch (e) { toast.error(errorMessage(e)); }
     finally { setBusy(false); }
   };
   const createBot = async () => {
@@ -93,7 +93,7 @@ function CrewRoster(props: RoutedPageProps) {
     try {
       const result = await postBot<{ id: string }>({ action: 'create', name: draft, accountId });
       setDraft(''); setAccount(''); setCreate(undefined); reload(); setParams({ botId: result.id });
-    } catch (e) { message.error(errorMessage(e)); }
+    } catch (e) { toast.error(errorMessage(e)); }
     finally { setBusy(false); }
   };
   const remove = (binding: Binding) => { if (crew) setRemoval({ crew, binding }); };
@@ -143,7 +143,7 @@ function CrewRoster(props: RoutedPageProps) {
               onClick={previewJoin}>Review membership</Button></Space> : null}
             {crew && join && <Section title="Joining this crew" description="Individual choices and exclusions stay in place.">
               {join.units.map(u => <div key={u.unitId}>{u.unit.name}
-                <Select aria-label={'Joining role in ' + u.unit.name} value={specialties[u.unitId] ?? u.defaultProfileId}
+                <ComboBox aria-label={'Joining role in ' + u.unit.name} value={specialties[u.unitId] ?? u.defaultProfileId}
                   options={u.unit.profiles.map(p => ({ label: (p.profileId === u.defaultProfileId ? 'Generalist · ' : 'Specialist · ') + p.profile.name, value: p.profileId }))}
                   onChange={id => { const next = { ...specialties }; if (id === u.defaultProfileId) delete next[u.unitId]; else next[u.unitId] = id; setSpecialties(next); }} />
               </div>)}
@@ -159,11 +159,10 @@ function CrewRoster(props: RoutedPageProps) {
                   duties: event.target.checked ? [...w.duties, duty] : w.duties.filter(d => d !== duty) })}>
                 {duty === 'standby' ? 'Standby' : 'Private delivery'}</Checkbox>)}
             </div>)}
-            {crew && crew.workers.map(w => w.binding && <Popconfirm key={w.bindingId}
-              title={'Make ' + nameOf(w.binding) + ' the employer?'}
-              onConfirm={() => change('crew.employer.swap', { crewId, workerBindingId: w.bindingId, reason: 'Operator handover from roster', confirm: true })}>
+            {crew && crew.workers.map(w => w.binding && <ConfirmAction confirm={{ onPress: () => change('crew.employer.swap', { crewId, workerBindingId: w.bindingId, reason: 'Operator handover from roster', confirm: true }) }} key={w.bindingId}
+              title={'Make ' + nameOf(w.binding) + ' the employer?'}>
               <Button disabled={busy}>Hand over to {nameOf(w.binding)}</Button>
-            </Popconfirm>)}
+            </ConfirmAction>)}
             {solo ? <Button busy={busy} onClick={() => void change('crew.create', { employerBindingId: solo.id }).then(() => select())}>Create crew with this bot</Button> : null}
           </Section> },
           ...(crew ? [
@@ -174,11 +173,9 @@ function CrewRoster(props: RoutedPageProps) {
     const active = panels.find(item => item.value === params.get('tab')) ?? panels[0];
     return <Space direction="vertical" className="full-width">
       <Button onClick={() => select()}>Roster</Button>
-      {crew && renaming && <Modal open title="Rename crew" okText="Save name" confirmLoading={busy}
-        okButtonProps={{ disabled: !crewName.trim() }} onCancel={() => setRenaming(false)}
-        onOk={() => change('crew.rename', { crewId: crew.id, name: crewName.trim() })}>
+      {crew && renaming && <ConfirmationDialog confirm={{ label: "Save name", onPress: () => change('crew.rename', { crewId: crew.id, name: crewName.trim() }), busy: busy, disabled: !crewName.trim() }} open title="Rename crew" onDismiss={() => setRenaming(false)}>
         <Input aria-label="Crew name" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} />
-      </Modal>}
+      </ConfirmationDialog>}
       {removal && removal.crew.id === crewId && <RemoveMember {...removal}
         hasRules={data.rules.some(r => r.crewId === crewId)}
         onCancel={() => setRemoval(null)}
@@ -212,20 +209,18 @@ function CrewRoster(props: RoutedPageProps) {
     <PageViewSelector label="Roster view" value={view} options={[{ value: 'bot', label: 'By bot' }, { value: 'crew', label: 'By crew' }]}
       onChange={v => { setView(v); localStorage.setItem('waap.roster.view', v); }} />
     <PageSearch query={search} onQuery={setSearch} label="Find a crew, bot or account" />
-    {data.pendingVoices > 0 && <Alert type="info" message={data.pendingVoices + ' legacy voices await migration review.'} />}
-    {create && <Modal open onCancel={() => setCreate(undefined)} title={create === 'bot' ? 'Create bot' : 'Create crew'}
-      okText="Create" confirmLoading={busy} okButtonProps={{ disabled: create === 'bot' ? !draft.trim() || !accountId : !adding }}
-      onOk={() => create === 'bot' ? createBot() : change('crew.create', { employerBindingId: adding, ...(crewName.trim() ? { name: crewName.trim() } : {}) })}>
+    {data.pendingVoices > 0 && <Alert tone="info" title={data.pendingVoices + ' legacy voices await migration review.'} />}
+    {create && <ConfirmationDialog confirm={{ label: "Create", onPress: () => create === 'bot' ? createBot() : change('crew.create', { employerBindingId: adding, ...(crewName.trim() ? { name: crewName.trim() } : {}) }), busy: busy, disabled: create === 'bot' ? !draft.trim() || !accountId : !adding }} open onDismiss={() => setCreate(undefined)} title={create === 'bot' ? 'Create bot' : 'Create crew'}>
       {create === 'bot' ? <Space direction="vertical" className="full-width">
         <Input aria-label="Bot name" placeholder="Bot name" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} />
-        <Select className="full-width" aria-label="Linked account" placeholder="Choose a stopped, linked account" showSearch optionFilterProp="label"
+        <ComboBox className="full-width" aria-label="Linked account" placeholder="Choose a stopped, linked account" searchable searchField="label"
           value={accountId || undefined} options={data.accounts.filter(a => a.ready).map(option)} onChange={setAccount} />
         <Link to={accountsPath}>Manage available accounts</Link>
       </Space> : <Space direction="vertical" className="full-width">
         <Input aria-label="Crew name" placeholder="Crew name (optional)" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} />
         {picker}
       </Space>}
-    </Modal>}
+    </ConfirmationDialog>}
     {view === 'bot' ? <div className="m-list roster-identities">{data.bots.filter(matches).map(rosterRow)}</div> : overview.crews.map(crew => {
       const bots = members(crew).flatMap(binding => botFor(binding) ?? []);
       if (needle && !matchesCrew(crew) && !bots.some(matches)) return null;
@@ -248,7 +243,7 @@ function CrewRoster(props: RoutedPageProps) {
 
 function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
   const [crew, setCrew] = useState(props.crew);
-  const [form] = useForm<{ reason: string }>();
+  const form = useFormController<{ reason: string }>();
   const input = useRef<React.ComponentRef<typeof TextArea>>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -279,16 +274,14 @@ function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; 
       }
     } finally { setBusy(false); }
   }
-  return <Modal open title={`Remove ${nameOf(props.binding)} from this crew?`}
-    okText={impact?.action ?? 'Remove'} okButtonProps={{ destructive: true, disabled: !impact }}
-    confirmLoading={busy} onOk={form.submit} onCancel={() => { if (!busy) props.onCancel(); }}>
+  return <ConfirmationDialog confirm={{ label: impact?.action ?? 'Remove', onPress: form.submit, busy: busy, destructive: true, disabled: !impact }} open title={`Remove ${nameOf(props.binding)} from this crew?`} onDismiss={() => { if (!busy) props.onCancel(); }}>
     {props.hasRules && <p>This bot will lose any assignments it inherits from this crew. Individual choices and exclusions stay in place.</p>}
     <p>{impact?.detail ?? 'This bot has already left the crew.'}</p>
-    {error && <Alert type="warning" message={error} showIcon />}
-    <Form form={form} layout="vertical" disabled={busy} onFinish={submit} onFinishFailed={() => input.current?.focus()}>
+    {error && <Alert tone="warning" title={error} withIcon />}
+    <Form controller={form} layout="vertical" disabled={busy} onValidSubmit={submit} onInvalidSubmit={() => input.current?.focus()}>
       <Field name="reason" label="Reason" rules={[{ required: true, whitespace: true, message: 'Enter a reason.' }]}>
         <TextArea ref={input} autoSize={{ minRows: 2, maxRows: 6 }} />
       </Field>
     </Form>
-  </Modal>;
+  </ConfirmationDialog>;
 }

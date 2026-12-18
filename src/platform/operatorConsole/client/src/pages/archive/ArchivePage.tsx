@@ -8,7 +8,7 @@ import './archive-adwaita.css';
 import { z } from 'zod';
 import type { ReactElement } from 'react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Card, Form, InputNumber, Modal, Select, Space, useAppearance } from '#ui';
+import { Alert, Card, Form, InputNumber, ConfirmationDialog, ComboBox, Space, useAppearance } from '#ui';
 import { Download } from "#ui/icons";
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
@@ -118,7 +118,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     }
     navigate(target, { state: navigationState });
   }, [navigate, location.pathname, location.hash, location.state, props.conversation?.id]);
-  if (!runtimeBindingId) return <Alert type="info" showIcon message="Select a bot in the header to browse the archive." />;
+  if (!runtimeBindingId) return <Alert tone="info" withIcon title="Select a bot in the header to browse the archive." />;
   const conversationId = new URLSearchParams(location.search).get('chatId') ?? '';
   return <>
     <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
@@ -152,20 +152,17 @@ export function ArchiveExportDialog(props: {
     ...(props.filters.until ? { until: props.filters.until } : {})
   });
   return (
-      <Modal
-        title="Download chat archive"
-        open
-        okText="Download"
-        okButtonProps={{ icon: <Download size={15} /> }}
-        onCancel={props.close}
-        onOk={() => {
+      <ConfirmationDialog confirm={{ label: "Download", onPress: () => {
           props.close();
           window.location.assign(exportUrl());
-        }}
+        }, icon: <Download size={15} /> }}
+        title="Download chat archive"
+        open
+        onDismiss={props.close}
       >
         <Form layout="vertical">
           <Field label="Format">
-            <Select<ChatArchiveDownloadFormat>
+            <ComboBox<ChatArchiveDownloadFormat>
               value={format}
               options={[
                 { value: 'html', label: 'HTML' },
@@ -177,7 +174,7 @@ export function ArchiveExportDialog(props: {
             />
           </Field>
           <Field label="Archive coverage">
-            <Select<ChatArchiveDownloadMode>
+            <ComboBox<ChatArchiveDownloadMode>
               value={mode}
               options={[
                 { value: 'complete', label: 'Complete archive' },
@@ -189,15 +186,15 @@ export function ArchiveExportDialog(props: {
           </Field>
           {mode === 'complete' ? (
             <Alert
-              type="info"
-              showIcon
-              message={`Complete exports are limited to ${MAX_ARCHIVE_EXPORT_MESSAGES.toLocaleString()} messages.`}
-              description="If this archive exceeds the synchronous safety limit, the export is refused instead of silently dropping messages."
+              tone="info"
+              withIcon
+              title={`Complete exports are limited to ${MAX_ARCHIVE_EXPORT_MESSAGES.toLocaleString()} messages.`}
+              detail="If this archive exceeds the synchronous safety limit, the export is refused instead of silently dropping messages."
             />
           ) : (
             <Field
               label="Maximum messages"
-              extra={`The document and filename will identify the export as partial and disclose omitted coverage. Maximum ${MAX_ARCHIVE_EXPORT_MESSAGES.toLocaleString()}.`}
+              description={`The document and filename will identify the export as partial and disclose omitted coverage. Maximum ${MAX_ARCHIVE_EXPORT_MESSAGES.toLocaleString()}.`}
             >
               <InputNumber
                 min={1}
@@ -209,7 +206,7 @@ export function ArchiveExportDialog(props: {
             </Field>
           )}
         </Form>
-      </Modal>
+      </ConfirmationDialog>
   );
 }
 

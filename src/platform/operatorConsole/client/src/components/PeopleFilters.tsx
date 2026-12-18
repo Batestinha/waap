@@ -1,4 +1,4 @@
-import { Alert, Button, Select, Space } from '#ui';
+import { Alert, Button, ComboBox, Space } from '#ui';
 import { asArray, asRecord, stringValue } from './value';
 import type { AsyncState } from './AsyncState';
 
@@ -27,13 +27,13 @@ export function PeopleFilters(props: {
   ];
   return <Space direction="vertical" className="people-filter-fields">
     {fields.map(({ key, label, options }) => <label key={key}>{label}
-      <Select<string> className="full-width" aria-label={label} allowClear showSearch placeholder="Any"
+      <ComboBox<string> className="full-width" aria-label={label} clearable searchable placeholder="Any"
         value={props.values[key] || null} loading={key === 'profileId' && props.state.loading}
-        notFoundContent={key === 'profileId' && props.state.loading ? 'Loading profiles…' : 'No matches'}
-        filterOption={(query, option) => [option?.value, option?.label].join(' ').toLowerCase().includes(query.toLowerCase())}
+        emptyMessage={key === 'profileId' && props.state.loading ? 'Loading profiles…' : 'No matches'}
+        filter={(query, option) => [option?.value, option?.label].join(' ').toLowerCase().includes(query.toLowerCase())}
         options={options} onChange={value => props.onChange(key, value ?? '')} />
     </label>)}
-    {props.state.error ? <Alert type="error" message="Unable to load profiles" description={props.state.error}
+    {props.state.error ? <Alert tone="error" title="Unable to load profiles" detail={props.state.error}
       action={<Button onClick={props.state.reload}>Retry</Button>} /> : !props.state.loading && !props.profiles.length ? 'No profiles available' : null}
   </Space>;
 }

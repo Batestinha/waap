@@ -1,5 +1,5 @@
 import {
-  useFeedback, Alert, Badge, Button, Checkbox, Modal, Popconfirm, Segmented, Select, Space, Switch, Tabs, Tag,
+  useFeedback, Alert, Badge, Button, Checkbox, DialogPanel, ConfirmAction, Segmented, ComboBox, Space, Switch, ViewTabs, Tag,
   BodyText, Heading,
 } from "#ui";
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
@@ -566,8 +566,8 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
     }} /> : null;
   return <TemplateSampleContext.Provider value={props.sample}>
     <div className="structured-timeline">
-      {pages && activePage ? <Tabs activeKey={activePage.id} onChange={setActivePageId}
-        items={pages.map(page => ({ key: page.id, label: page.title }))} /> : null}
+      {pages && activePage ? <ViewTabs value={activePage.id} onValueChange={setActivePageId}
+        views={pages.map(page => ({ key: page.id, label: page.title }))} /> : null}
       {settings.length || formStages.length ? <section className="structured-settings" aria-label="Settings">
         {settings.map((section, index) => <div key={`${activePage?.id ?? 'settings'}-${index}`} className="structured-settings-section">
           <Heading level={5}>{section.title}</Heading>
@@ -590,8 +590,8 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
         <div className="structured-timeline-column">
           {previewEndpoint ? <Segmented aria-label="Conversation view" options={['Timeline', 'Preview']}
             value={showPreview ? 'Preview' : 'Timeline'} onChange={value => setPreviewOpen(value === 'Preview')} /> : null}
-          {preview && narrow ? <Modal title="Preview conversation" open={showPreview} footer={null} forceRender
-            rootClassName="conversation-preview-modal" onCancel={() => setPreviewOpen(false)}>{preview}</Modal> : null}
+          {preview && narrow ? <DialogPanel title="Preview conversation" open={showPreview}
+            rootClassName="conversation-preview-modal" onDismiss={() => setPreviewOpen(false)}>{preview}</DialogPanel> : null}
           {preview && !narrow ? <div hidden={!showPreview}>{preview}</div> : null}
           <div hidden={showPreview && !narrow}>
           {timelines.map((timeline) => <section key={timeline.id} className="structured-timeline-group" aria-label={timeline.title || undefined}>
@@ -689,7 +689,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     props.onSelect({ stage: stage.id, step: duplicated.rowIndex });
   };
   // 12-11 (USER): several rows chosen at once, by id; moved, copied, put in a path or deleted together.
-  const { modal } = useFeedback();
+  const { dialogs } = useFeedback();
   const [folded, setFolded] = useState(new Set<string>());
   const [choosing, setChoosing] = useState(false);
   const [chosenIds, setChosenIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -713,7 +713,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
     const plan = removeRowsPlan(props.layout, stage, props.item, props.itemIndex, props.configPath, chosen, props.savedItem);
     if (!plan) return;
     if (plan.blocked.length) {
-      modal.info({ title: `Some ${list!.noun.toLowerCase()}s are used elsewhere`, okText: 'OK',
+      dialogs.show({ title: `Some ${list!.noun.toLowerCase()}s are used elsewhere`, confirm: { label: 'OK' },
         content: <Space direction="vertical" size={8}>
           <BodyText>{`Delete these one at a time, to choose what happens where they are used:`}</BodyText>
           {plan.blocked.map((entry, index) => <div key={index}><BodyText strong>{entry.row}</BodyText>
@@ -922,7 +922,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
       {rows.length > 1 && !choosing ? <li className="structured-step-entry structured-selection-start">
         <Button size="small" variant="text" icon={<ListChecks size={14} />} onClick={() => { setChoosing(true); props.onSelect({ stage: stage.id }); }}>
           {`Select several ${list.noun.toLowerCase()}s`}</Button></li> : null}
-      {tree?.issues.length ? <li className="structured-step-entry"><Alert type="warning" showIcon message="The branches need attention" description={tree.issues.join(' ')} /></li> : null}
+      {tree?.issues.length ? <li className="structured-step-entry"><Alert tone="warning" withIcon title="The branches need attention" detail={tree.issues.join(' ')} /></li> : null}
       {tree ? renderNodes(tree.nodes, undefined) : sequence.entries.map((entry, position) => renderEntry(entry, position, undefined))}
       {choosing ? null : lastSlot === sequence.entries.length ? <li className="structured-step-entry"><InsertHere onClick={() => insert(lastSlot)} noun={list.noun} last /></li>
         : stage.steps!.insertable && slots.last === sequence.entries.length
@@ -934,8 +934,8 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             <Button size="small" icon={<ArrowUp size={16} />} aria-label="Move the selected up" title="Move up" disabled={!chosenUp} onClick={() => chosenUp && props.onChange(chosenUp)} />
             <Button size="small" icon={<ArrowDown size={16} />} aria-label="Move the selected down" title="Move down" disabled={!chosenDown} onClick={() => chosenDown && props.onChange(chosenDown)} />
           </> : null}
-          {branching && branching.branches.length ? <Select size="small" className="structured-selection-path" placeholder="Move to path…" value={null} disabled={!chosen.size}
-            aria-label="Move the selected to a path" popupMatchSelectWidth={false}
+          {branching && branching.branches.length ? <ComboBox size="small" className="structured-selection-path" placeholder="Move to path…" value={null} disabled={!chosen.size}
+            aria-label="Move the selected to a path" menuWidth={false}
             options={[{ value: '', label: 'Not in a branch' }, ...branching.branches.flatMap((branch) => {
               const subject = variableFor(branch.on);
               const prefix = structuredBranchPath(branching.branches, branch.in).map(() => '· ').join('');
@@ -955,10 +955,10 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             }}>Wrap in If</Button> : null}
           <Button size="small" icon={<Copy size={16} />} disabled={!chosen.size}
             onClick={() => { const copied = copyRows(stage, props.item, chosen, reservedTokens(), props.savedItem); if (copied) { props.onChange(copied.item); setChosenIds(new Set(copied.ids)); } }}>Copy</Button>
-          <Popconfirm title={`Delete ${chosen.size} ${chosen.size === 1 ? list.noun.toLowerCase() : `${list.noun.toLowerCase()}s`}?`} okText="Delete" okButtonProps={{ destructive: true }}
-            disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)} onConfirm={deleteChosen}>
+          <ConfirmAction confirm={{ label: "Delete", onPress: deleteChosen, destructive: true }} title={`Delete ${chosen.size} ${chosen.size === 1 ? list.noun.toLowerCase() : `${list.noun.toLowerCase()}s`}?`}
+            disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)}>
             <Button size="small" destructive icon={<Trash2 size={16} />} disabled={!chosen.size || rows.length - chosen.size < (list.minItems ?? 0)}>Delete</Button>
-          </Popconfirm>
+          </ConfirmAction>
           <Button size="small" variant="text" icon={<X size={16} />} onClick={stopChoosing}>Done</Button>
         </span>
       </li> : null}
@@ -1023,8 +1023,8 @@ function RowInspector(props: { list: StructuredItem; row: Item; index: number; p
       {props.remove}
     </header>
     {editor?.retryFields ? <div role="status">Fields and choices could not be loaded. <Button variant="link" onClick={editor.retryFields}>Retry</Button></div> : null}
-    {props.children ?? <Tabs {...(active ? { activeKey: active } : {})} onChange={setSelected} size="small" className="structured-inspector-tabs"
-      items={groups.map(group => ({ key: group.key, label: group.label, children:
+    {props.children ?? <ViewTabs {...(active ? { value: active } : {})} onValueChange={setSelected} size="small" className="structured-inspector-tabs"
+      views={groups.map(group => ({ key: group.key, label: group.label, children:
         <div className="structured-inspector-fields">
           {props.renderFields(group.fields.map(field => ({ ...field, advanced: false })))}
           {group === groups[0] ? props.roles : null}

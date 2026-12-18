@@ -1,5 +1,5 @@
 import {
-  useFeedback, Alert, Button, Dropdown, Modal, Segmented, Spin, Tooltip, BodyText, BodyParagraph,
+  useFeedback, Alert, Button, ActionMenu, DialogPanel, Segmented, LoadingIndicator, Tooltip, BodyText, BodyParagraph,
   TextArea,
 } from "#ui";
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
@@ -59,7 +59,7 @@ export function WhatsAppRemoteViewer(props: {
   display?: 'auto' | NativeUiPlace | undefined;
   layout?: 'auto' | 'phone' | 'desktop' | undefined;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [handoffBusy, setHandoffBusy] = useState(false);
   const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
   // Only the first place is asked for when connecting; later moves go through the place picker.
@@ -273,7 +273,7 @@ export function WhatsAppRemoteViewer(props: {
         bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
       }).then(updateStatus).catch((error) => {
         setMode('view_only');
-        message.error(errorMessage(error));
+        toast.error(errorMessage(error));
       });
       return;
     }
@@ -281,7 +281,7 @@ export function WhatsAppRemoteViewer(props: {
       method: 'POST',
       bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: props.paused ? 'view_only' : mode }
     }).then(updateStatus).catch(() => undefined);
-  }, [connection, message, mode, props.paused, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+  }, [connection, toast, mode, props.paused, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   useEffect(() => {
     pausedRef.current = Boolean(props.paused);
@@ -371,7 +371,7 @@ export function WhatsAppRemoteViewer(props: {
     setSwitching(true);
     void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/display', {
       method: 'POST', bodyJson: { viewerId, display: place }
-    }).then(updateStatus).catch(error => message.error(errorMessage(error))).finally(() => setSwitching(false));
+    }).then(updateStatus).catch(error => toast.error(errorMessage(error))).finally(() => setSwitching(false));
   };
   // Another operator acts on Primary: watching stays allowed, interacting waits.
   const controlLock = status?.controlLock ?? null;
@@ -390,16 +390,12 @@ export function WhatsAppRemoteViewer(props: {
         {status.navAvailable ? <Tooltip title="WhatsApp navigation"><Button variant="text" size="small" icon={<Menu size={16} />} aria-label="WhatsApp navigation" disabled={!canSendInput} onClick={() => void sendInput({kind:'compactNav'})} /></Tooltip> : null}
         {backAvailable ? <Tooltip title="Back in WhatsApp"><Button variant="text" size="small" icon={<ArrowLeft size={16} />} aria-label="Back in WhatsApp" disabled={!canSendInput} onClick={() => sendInput({ kind: 'compactBack' })} /></Tooltip> : null}
       </> : null}
-      {props.compact ? <Dropdown trigger={['click']} menu={{
-        selectable: true, selectedKeys: [mode],
-        onClick: ({ key }) => setMode(key as WhatsAppWebControlMode),
-        items: modeOptions.map(option => ({ key: option.key, icon: option.icon, disabled: option.disabled,
-          label: <span className="whatsapp-web-mode-menu-item"><strong>{option.label}</strong><small>{option.description}</small></span> }))
-      }}>
+      {props.compact ? <ActionMenu selectedActions={[mode]} onAction={(key) => setMode(key as WhatsAppWebControlMode)} actions={modeOptions.map(option => ({ key: option.key, icon: option.icon, disabled: option.disabled,
+          label: <span className="whatsapp-web-mode-menu-item"><strong>{option.label}</strong><small>{option.description}</small></span> }))}>
         <Button className="whatsapp-web-mode-button" variant="text" size="small" icon={currentMode.icon} aria-label={`WhatsApp interaction mode: ${currentMode.label}`}>
           <span className="whatsapp-web-tool-label">{currentMode.label}</span><ChevronDown size={12} />
         </Button>
-      </Dropdown> : <Segmented className="whatsapp-web-mode-switch" size="small" value={mode}
+      </ActionMenu> : <Segmented className="whatsapp-web-mode-switch" size="small" value={mode}
         onChange={value => setMode(value as WhatsAppWebControlMode)}
         options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label, disabled: option.disabled }))} />}
       {canSendInput ? <Tooltip title="Show keyboard"><Button variant="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
@@ -423,14 +419,14 @@ export function WhatsAppRemoteViewer(props: {
 
   return (
     <div className={`whatsapp-web-remote layout-${props.layout ?? 'auto'} ${props.compact ? 'compact' : ''}`}>
-      <Modal title="Copy from WhatsApp" open={Boolean(copyText)} onCancel={() => setCopyText('')} footer={null}>
+      <DialogPanel title="Copy from WhatsApp" open={Boolean(copyText)} onDismiss={() => setCopyText('')}>
         <BodyParagraph>Select and copy this text, or use the Copy button.</BodyParagraph>
         <TextArea aria-label="Text copied from WhatsApp" readOnly value={copyText} autoSize={{ minRows: 2, maxRows: 8 }} />
-        <Button onClick={() => { void navigator.clipboard?.writeText(copyText).then(() => setCopyText('')).catch(error => message.error(errorMessage(error))); }}>Copy</Button>
-      </Modal>
-      {blockedLink && <Alert type="info" message="Your browser blocked a new tab."
+        <Button onClick={() => { void navigator.clipboard?.writeText(copyText).then(() => setCopyText('')).catch(error => toast.error(errorMessage(error))); }}>Copy</Button>
+      </DialogPanel>
+      {blockedLink && <Alert tone="info" title="Your browser blocked a new tab."
         action={<a href={blockedLink} target="_blank" rel="noopener noreferrer" onClick={() => setBlockedLink('')}>Open link</a>}
-        closable onClose={() => setBlockedLink('')} />}
+        dismissible onDismiss={() => setBlockedLink('')} />}
       {inlineToolbar ? (
         <div className="whatsapp-web-toolbar">
           <div className="whatsapp-web-toolbar-main">
@@ -439,7 +435,7 @@ export function WhatsAppRemoteViewer(props: {
           </div>
         </div>
       ) : props.toolbarTarget ? createPortal(modeSwitch, props.toolbarTarget) : null}
-      {status?.compactLayout === 'unavailable' ? <Alert className="whatsapp-web-alert" type="warning" showIcon message="Compact layout needs an update; showing desktop layout." /> : null}
+      {status?.compactLayout === 'unavailable' ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title="Compact layout needs an update; showing desktop layout." /> : null}
       {props.handoff ? <div className="whatsapp-web-native-handoff">
         {onDevice && (!capabilities.openPhoneChat || props.handoff.panel !== 'chat' ||
             !/^[1-9]\d{6,14}@(s\.whatsapp\.net|c\.us)$/.test(props.handoff.chatId))
@@ -453,18 +449,18 @@ export function WhatsAppRemoteViewer(props: {
               method: 'POST', bodyJson: { action: 'open-chat-panel', viewerId, ...props.handoff }
             }).then(result => {
               if (result.reached === 'info' && props.handoff?.panel !== 'info') {
-                void message.info('Group or contact info is open. The requested control may depend on the linked client.');
+                void toast.info('Group or contact info is open. The requested control may depend on the linked client.');
               }
-            }).catch(error => message.error(errorMessage(error))).finally(() => setHandoffBusy(false));
+            }).catch(error => toast.error(errorMessage(error))).finally(() => setHandoffBusy(false));
           }}>Open requested WhatsApp panel</Button>
         {!canSendInput ? <BodyText type="secondary">Take control of this window to open the panel.</BodyText> : null}
           </>}
       </div> : null}
-      {deviceNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={deviceNotice} /> : null}
-      {status?.placementNotice ? <Alert className="whatsapp-web-alert" type="info" showIcon message={status.placementNotice} /> : null}
-      {status?.movedNotice && status.display === 'web' ? <Alert className="whatsapp-web-alert" type="info" showIcon message={status.movedNotice} /> : null}
-      {status?.lastError ? <Alert className="whatsapp-web-alert" type="error" showIcon message={status.lastError} /> : null}
-      {streamError ? <Alert className="whatsapp-web-alert" type="warning" showIcon message={streamError} /> : null}
+      {deviceNotice ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={deviceNotice} /> : null}
+      {status?.placementNotice ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={status.placementNotice} /> : null}
+      {status?.movedNotice && status.display === 'web' ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={status.movedNotice} /> : null}
+      {status?.lastError ? <Alert className="whatsapp-web-alert" tone="error" withIcon title={status.lastError} /> : null}
+      {streamError ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title={streamError} /> : null}
       <div
         ref={frameBoxRef}
         className={`whatsapp-web-frame-shell ${canSendInput ? 'interactive' : ''}`}
@@ -588,8 +584,8 @@ export function WhatsAppRemoteViewer(props: {
           event.preventDefault();
           const point = imagePointFromElement(event.currentTarget, event.clientX, event.clientY);
           if (point) void dropViewerFiles(viewerId, [...event.dataTransfer.files], point)
-            .then(() => { if (onDevice) void message.info('Attach the file from WhatsApp Remote in the Android document picker.'); })
-            .catch(error => message.error(errorMessage(error)));
+            .then(() => { if (onDevice) void toast.info('Attach the file from WhatsApp Remote in the Android document picker.'); })
+            .catch(error => toast.error(errorMessage(error)));
         }}
         onPaste={(event) => {
           if (!canSendInput) return;
@@ -598,8 +594,8 @@ export function WhatsAppRemoteViewer(props: {
           const files = [...event.clipboardData.files];
           if (capabilities.fileDrop && files.length) {
             void dropViewerFiles(viewerId, files, { x: (frame?.width ?? 240) / 2, y: (frame?.height ?? 160) / 2 })
-              .then(() => { if (onDevice) void message.info('Attach the image from WhatsApp Remote in the Android document picker.'); })
-              .catch(error => message.error(errorMessage(error)));
+              .then(() => { if (onDevice) void toast.info('Attach the image from WhatsApp Remote in the Android document picker.'); })
+              .catch(error => toast.error(errorMessage(error)));
             return;
           }
           clearKeyboardBridge(keyboardBridgeRef.current);
@@ -611,7 +607,7 @@ export function WhatsAppRemoteViewer(props: {
           if (!canSendInput) return;
           event.preventDefault();
           event.stopPropagation();
-          void copyRemoteSelection(viewerId, message);
+          void copyRemoteSelection(viewerId, toast);
         }}
       >
         <textarea
@@ -646,7 +642,7 @@ export function WhatsAppRemoteViewer(props: {
           <img data-viewport-width={frame.width} data-viewport-height={frame.height} src={frame.dataUrl} alt={onDevice ? 'Primary device display' : 'WhatsApp Web remote browser'} className="whatsapp-web-frame" onLoad={() => setPreviewReady(true)} draggable={false} />
         ) : (
           <div className="whatsapp-web-frame-empty" role="status">
-            {status?.state === 'stopped' || status?.state === 'failed' ? <MonitorOff size={28} /> : <Spin />}
+            {status?.state === 'stopped' || status?.state === 'failed' ? <MonitorOff size={28} /> : <LoadingIndicator />}
             <span>{status?.placementNotice ? 'Waiting for a free window'
               : onDevice
               ? status?.state === 'failed' ? 'Primary, the primary device\'s screen, failed to open' : 'Waiting for Primary, the primary device\'s screen'

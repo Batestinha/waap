@@ -2,34 +2,34 @@ import { Field } from "#ui";
 import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
 import { useState } from 'react';
-import { Alert, Button, Card, Form, Input, Select, Space } from '#ui';
+import { Alert, Button, Card, Form, Input, ComboBox, Space } from '#ui';
 import { api, errorMessage } from '../../api/client';
 
 export function PluginSideloadForm(props: { apiPath: string; onInstalled: () => void }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [submitting, setSubmitting] = useState(false);
   return (
     <Card title="Plugin Sideload">
       <Space direction="vertical" size="large" className="full-width">
-        <Alert type="warning" showIcon message="Sideloading installs a plugin from an explicit source and is reserved for developer workflows." />
+        <Alert tone="warning" withIcon title="Sideloading installs a plugin from an explicit source and is reserved for developer workflows." />
         <Form
           layout="vertical"
-          initialValues={{ sourceKind: 'directory', trustLevel: 'UNSAFE' }}
-          onFinish={async (values) => {
+          defaultValues={{ sourceKind: 'directory', trustLevel: 'UNSAFE' }}
+          onValidSubmit={async (values) => {
             setSubmitting(true);
             try {
               await api(props.apiPath, { method: 'POST', bodyJson: values });
-              message.success('Plugin sideload completed.');
+              toast.success('Plugin sideload completed.');
               props.onInstalled();
             } catch (error) {
-              message.error(errorMessage(error));
+              toast.error(errorMessage(error));
             } finally {
               setSubmitting(false);
             }
           }}
         >
           <Field name="sourceKind" label="Source kind" rules={[{ required: true }]}>
-            <Select options={[
+            <ComboBox options={[
               { value: 'directory', label: 'Directory' },
               { value: 'archive', label: 'Archive' },
               { value: 'npm', label: 'npm' },
@@ -40,7 +40,7 @@ export function PluginSideloadForm(props: { apiPath: string; onInstalled: () => 
             <Input />
           </Field>
           <Field name="trustLevel" label="Trust level" rules={[{ required: true }]}>
-            <Select options={[
+            <ComboBox options={[
               { value: 'VERIFIED', label: 'Verified' },
               { value: 'LOCAL_DEV', label: 'Local development' },
               { value: 'UNSAFE', label: 'Unsafe' }

@@ -1,4 +1,4 @@
-import { useFeedback, Button, Select, Space, Tabs, BodyText, Heading } from "#ui";
+import { useFeedback, Button, ComboBox, Space, ViewTabs, BodyText, Heading } from "#ui";
 import { createPortal } from 'react-dom';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
@@ -23,7 +23,7 @@ import { asArray, asRecord, stringValue, type JsonRecord } from '../../component
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
 export function PluginConfigEditor(props: { workspacePanel?: (control: ControlValueResponse) => ReactElement | undefined; desktopChrome?: boolean; profileReplies?: boolean; inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const searchSlot = useHeaderSlot('search');
   const searchAction = useHeaderSlot('searchAction');
   const [settingsParams, setSettingsParams] = useSearchParams();
@@ -142,14 +142,14 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
       configRef.current = updatedConfig;
       setConfig(updatedConfig);
       if (successMessage !== '') {
-        message.success(successMessage ?? 'Plugin configuration saved.');
+        toast.success(successMessage ?? 'Plugin configuration saved.');
       }
       if (options.reloadControls === true) {
         props.reloadControls();
         props.onChanged();
       }
     } catch (error) {
-      if (!options.inlineSaveErrors) message.error(errorMessage(error));
+      if (!options.inlineSaveErrors) toast.error(errorMessage(error));
       throw error;
     }
     });
@@ -167,7 +167,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
       {control.descriptor.ui.widget === 'localized-text' ? <ConfiguredTextControl control={control} /> : <>
         {!isBuilder ? <SchemaForm preferenceRows controls={[control]} showSectionTitles={false} sectionOrder="control"
           runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}} onSaved={applySavedControl}
-          onMessage={(type, content) => void message[type](content)} /> : null}
+          onMessage={(type, content) => void toast[type](content)} /> : null}
         {showBuilder && control.descriptor.ui.builderId ? <OperatorControlBuilderHost context={builderContext} config={config} controls={props.controls}
           builderControls={[control]} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
           onChanged={builderChanged} onControlReadback={applySavedControl} onConfigSaved={saveBuilderConfig} /> : null}
@@ -235,7 +235,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
           return [<div key={id} id={`control-${id}`} tabIndex={-1}>
             <SchemaForm preferenceRows controls={[control]} showSectionTitles={false} sectionOrder="control"
               runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}}
-              onMessage={(type, content) => void message[type](content)} />
+              onMessage={(type, content) => void toast[type](content)} />
           </div>];
         }
         // Declared panels stay distinct and cover their builder's config-path repeats (showBuilderPanel).
@@ -264,7 +264,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     })));
     return [{ key: page.id, label: sentenceCase(page.title), children: <Space direction="vertical" className="full-width" size="large">
       {jumps.length >= 6 && <div className="settings-jump">
-        <Select<string> className="full-width" aria-label="Jump to setting" showSearch placeholder="Jump to setting…" value={null}
+        <ComboBox<string> className="full-width" aria-label="Jump to setting" searchable placeholder="Jump to setting…" value={null}
           options={jumps} onChange={id => requestAnimationFrame(() => {
             const field = document.getElementById(`control-${id}`);
             field?.focus({ preventScroll: true });
@@ -284,10 +284,10 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     next.delete('text');
     setSettingsParams(next, { replace: true });
   };
-  const searchControl = <Select showSearch aria-label="Search plugin settings" placeholder="Find a setting or message…" className="full-width plugin-config-search" suffixIcon={<Search size={15} />}
-        searchValue={search} onSearch={setSearch} value={undefined} filterOption={false}
+  const searchControl = <ComboBox searchable aria-label="Search plugin settings" placeholder="Find a setting or message…" className="full-width plugin-config-search" suffixIcon={<Search size={15} />}
+        query={search} onQueryChange={setSearch} value={undefined} filter={false}
         options={search.trim() ? results.filter(row => row.search.toLowerCase().includes(search.toLowerCase())).slice(0, 50) : []}
-        onSelect={value => {
+        onChange={value => {
           const row = results.find(result => result.value === value); if (!row) return;
           const next = new URLSearchParams(settingsParams); next.set('section', row.section);
           if (row.text) next.set('text', row.text); else next.delete('text');
@@ -303,15 +303,15 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     <Space direction="vertical" size="middle" className="full-width plugin-config-editor">
       {headerSearch && searchButton && createPortal(searchButton, headerSearch)}
       {phone && (tabItems.length > 1 || (searchButton && !headerSearch)) && <div className="plugin-section-bar">
-        {tabItems.length > 1 && <Select<string> className="full-width" aria-label="Settings section" value={activeTab}
+        {tabItems.length > 1 && <ComboBox<string> className="full-width" aria-label="Settings section" value={activeTab}
           options={tabItems.map(item => ({ value: item.key, label: item.label }))} onChange={selectTab} />}
         {!headerSearch && searchButton}
       </div>}
       {!props.profileReplies && (phone ? searchOpen && <div ref={searchField}>{searchControl}</div>
         : props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}
       <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
-      {tabItems.length > 1 ? <Tabs className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
-        tabPosition={phone ? 'top' : 'left'} items={tabItems} activeKey={activeTab} onChange={selectTab} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
+      {tabItems.length > 1 ? <ViewTabs className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
+        orientation={phone ? "horizontal" : "vertical"} views={tabItems} value={activeTab} onValueChange={selectTab} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
     </Space>
   </ConfiguredTextContext.Provider>;
 }

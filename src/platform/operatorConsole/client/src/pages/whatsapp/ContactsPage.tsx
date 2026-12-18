@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Input, Select, Space, BodyText, TextLink } from "#ui";
+import { useFeedback, Alert, Button, Input, ComboBox, Space, BodyText, TextLink } from "#ui";
 import { useEffect, useState } from 'react';
 
 import { api, errorMessage } from '../../api/client';
@@ -10,7 +10,7 @@ import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsA
 
 /** Contact management stays with the selected conversation: one page of sections, like the group panel. */
 export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode; extraPages?: WhatsAppInfoPage[] | undefined }) {
-  const { modal, message } = useFeedback();
+  const { dialogs, toast } = useFeedback();
   const [profile, setProfile] = useState<Record<string, unknown>>();
   const [profileError, setProfileError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -42,7 +42,7 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
     });
     if (result.completed === false) throw new Error('WhatsApp declined the change.');
     setProfileRevision(value => value + 1);
-    void message.success('WhatsApp accepted the change.');
+    void toast.success('WhatsApp accepted the change.');
   };
 
   const editContact = () => {
@@ -51,22 +51,21 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       ? stringValue(profile?.savedName).slice(firstName.length).trim() : '';
     let syncToAddressBook = typeof profile?.syncToAddressBook === 'boolean' ? profile.syncToAddressBook
       : profile?.saved === false ? true : undefined;
-    modal.confirm({
+    dialogs.confirm({
       title: profile?.saved === true ? 'Edit saved contact' : 'Save contact',
       content: <Space direction="vertical" className="full-width">
         <Input aria-label="First name" placeholder="First name" defaultValue={firstName} onChange={event => { firstName = event.target.value; }} />
         <Input aria-label="Last name" placeholder="Last name" defaultValue={lastName} onChange={event => { lastName = event.target.value; }} />
-        <Select aria-label="Primary device address book" placeholder="Choose where to save"
+        <ComboBox aria-label="Primary device address book" placeholder="Choose where to save"
           defaultValue={syncToAddressBook === undefined ? undefined : syncToAddressBook ? 'phone' : 'whatsapp'}
           options={[{ value: 'phone', label: 'Sync to the primary device address book' }, { value: 'whatsapp', label: 'Save in WhatsApp only' }]}
           onChange={value => { syncToAddressBook = value === 'phone'; }} />
       </Space>,
-      okText: 'Save',
-      onOk: async () => {
+      confirm: { label: 'Save', onPress: async () => {
         if (!firstName.trim()) throw new Error('Enter a first name.');
         if (syncToAddressBook === undefined) throw new Error('Choose where to save the contact.');
         await changeContact({ kind: 'edit-address-book', firstName, lastName, syncToAddressBook });
-      }
+      } },
     });
   };
   const phone = stringValue(profile?.number, stringValue(props.contact?.phoneNumber));
@@ -85,9 +84,9 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       content: <Space wrap>
         <Button disabled={Boolean(profileError) || typeof profile?.saved !== 'boolean'} onClick={editContact}>{profile?.saved ? 'Edit contact' : 'Save contact'}</Button>
         {phone ? <Button onClick={() => props.onShareContact(profileName, phone)}>Share contact</Button> : null}
-        {profile?.saved === true && !profileError ? <Button destructive onClick={() => modal.confirm({
+        {profile?.saved === true && !profileError ? <Button destructive onClick={() => dialogs.confirm({
           title: 'Remove saved contact?',
-          onOk: () => changeContact({ kind: 'remove' })
+          confirm: { onPress: () => changeContact({ kind: 'remove' }) }
         })}>Remove saved contact</Button> : null}
       </Space> },
     { id: 'groups', title: 'Groups in common', icon: Users,
@@ -117,13 +116,13 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
   return <WhatsAppInfoPane title={profileName} avatarUrl={photo.startsWith('https://') ? photo : undefined}
     subtitle={phone ? (phone.startsWith('+') ? phone : `+${phone}`) : undefined}
     description={stringValue(profile?.about)} pages={pages} refresh={refresh} loading={loading}
-    feedback={profileError ? <Alert type={profile ? 'warning' : 'error'} showIcon message="Could not read the contact from WhatsApp"
+    feedback={profileError ? <Alert tone={profile ? 'warning' : 'error'} withIcon title="Could not read the contact from WhatsApp"
       action={<Button busy={loading} onClick={refresh}>Retry</Button>} /> : null}
     technical={<Space direction="vertical"><BodyText copyable>{chatId}</BodyText>
       {profileError ? <BodyText>{profileError}</BodyText> : null}</Space>}
     footer={typeof profile?.blocked === 'boolean' && !profileError ? <Button variant="text" destructive={blockAction === 'Block'} icon={<Shield size={16} />}
-      onClick={() => modal.confirm({ title: `${blockAction} ${profileName}?`,
-        onOk: () => changeContact({ kind: blockAction.toLowerCase() }) })}>{blockAction} contact</Button> : null} />;
+      onClick={() => dialogs.confirm({ title: `${blockAction} ${profileName}?`,
+        confirm: { onPress: () => changeContact({ kind: blockAction.toLowerCase() }) } })}>{blockAction} contact</Button> : null} />;
 }
 
 function ContactCatalog(props: { runtimeBindingId: string; chatId: string }) {
@@ -157,7 +156,7 @@ function ContactCatalog(props: { runtimeBindingId: string; chatId: string }) {
 
   return <Space direction="vertical" className="full-width">
     {!products || cursor ? <Button busy={busy} onClick={() => void load()}>{products ? 'More products' : 'View catalog'}</Button> : null}
-    {error ? <Alert type="info" showIcon message={error} /> : null}
+    {error ? <Alert tone="info" withIcon title={error} /> : null}
     {websites.filter(url => /^https?:\/\//i.test(url)).map(url => <TextLink key={url} href={url} target="_blank" rel="noopener noreferrer">{url}</TextLink>)}
     {products?.length === 0 ? <BodyText type="secondary">No catalog products available</BodyText> : null}
     {products?.map(product => <div className="m-row" key={product.id}>

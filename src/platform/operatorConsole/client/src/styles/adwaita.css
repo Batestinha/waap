@@ -11,7 +11,7 @@
   --console-accent: var(--adw-accent-text);
   --console-highlight: var(--adw-accent);
   --console-on-accent: var(--wa-primary-foreground);
-  --console-accent-soft: var(--ui-primary-container);
+  --console-accent-soft: var(--ui-accent-tint);
   --console-on-accent-soft: var(--adw-accent-text);
   --console-border: var(--adw-border);
   --console-border-strong: var(--adw-border);

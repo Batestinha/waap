@@ -15,10 +15,10 @@ export function OperationResultSummary(props: { result: unknown }): ReactElement
   return (
     <Space direction="vertical" size="small" className="full-width">
       <Alert
-        type={operationSummaryAlertType(steps, failedSteps)}
-        showIcon
-        message={operationSummaryMessage(steps, failedSteps, participantSteps)}
-        description={failedSteps.length ? failedSteps.map(operationStepFailureDescription).join(' ') : undefined}
+        tone={operationSummaryAlertType(steps, failedSteps)}
+        withIcon
+        title={operationSummaryMessage(steps, failedSteps, participantSteps)}
+        detail={failedSteps.length ? failedSteps.map(operationStepFailureDescription).join(' ') : undefined}
       />
       <Space direction="vertical" size={4} className="full-width">
         {steps.map((step, index) => (

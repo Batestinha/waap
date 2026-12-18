@@ -6,7 +6,7 @@ import { redactAuditValue } from '../../../../../audit/redaction';
 import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, ListDetail, ListSection, Modal, Select, Skeleton, WorkspaceFilterChips } from '#ui';
+import { Alert, Button, ListDetail, ListSection, DialogPanel, ComboBox, Skeleton, WorkspaceFilterChips } from '#ui';
 import { AlertTriangle, Bot, History, MessageSquare, Puzzle, SlidersHorizontal, Smartphone } from "lucide-react";
 import { Settings, X } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
@@ -262,12 +262,12 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
       controls={<WorkspaceFilterChips label="Activity filters" value={view} options={views} onChange={changeView}>
         {actor && <Button size="small" onClick={() => setActor(undefined)} icon={<X size={16} aria-hidden="true" />} aria-label={`Clear person filter: ${actor}`}>{actor}</Button>}
       </WorkspaceFilterChips>} />
-    {personOpen && <Modal title="Filter activity by person" open footer={null} onCancel={() => setPersonOpen(false)}>
-      <Select allowClear showSearch value={actor} onChange={value => { setActor(value); setPersonOpen(false); }} placeholder="Anyone"
+    {personOpen && <DialogPanel title="Filter activity by person" open onDismiss={() => setPersonOpen(false)}>
+      <ComboBox clearable searchable value={actor} onChange={value => { setActor(value); setPersonOpen(false); }} placeholder="Anyone"
         aria-label="Person" options={actors.map(value => ({ value, label: value }))} />
-    </Modal>}
-    {error ? <Alert type="error" showIcon message="Activity could not be loaded" description={error} /> : null}
-    {rows === null ? <Skeleton active paragraph={{ rows: 8 }} />
+    </DialogPanel>}
+    {error ? <Alert tone="error" withIcon title="Activity could not be loaded" detail={error} /> : null}
+    {rows === null ? <Skeleton paragraph={{ rows: 8 }} />
       : error ? null
       : selected ? <ListDetail className="activity-browser" selected
           list={directory}
@@ -278,9 +278,9 @@ export function ActivityPage(props: RoutedPageProps): ReactElement {
           {visible.length > limit && <Button onClick={() => setLimit(count => count + 20)}>
             Show more events ({limit} of {visible.length})
           </Button>}
-          {detailOpen && chosen && <Modal title="Activity" open footer={null} onCancel={() => setDetailOpen(false)}>
+          {detailOpen && chosen && <DialogPanel title="Activity" open onDismiss={() => setDetailOpen(false)}>
             <ActivityEventCard key={chosen.id} event={chosen} />
-          </Modal>}
+          </DialogPanel>}
         </>
       : query.trim() || actor ? <EmptyState title="No matching activity" action={<Button onClick={clearFilters}>Clear filters</Button>} />
       : <EmptyState icon={<History size={22} />} title={view === 'problems' ? 'No problems recorded recently' : 'No activity yet'} description={view === 'console' ? 'Changes made in this console appear here: Bot Profiles, plugins, messages and WhatsApp Web sessions.' : 'Recent bot and plugin activity appears here.'} />}

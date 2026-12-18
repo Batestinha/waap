@@ -4,7 +4,7 @@ import { PluginAttribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, Empty, Modal, Select, Space, Tabs, BodyText, Heading } from '#ui';
+import { Alert, Button, Empty, DialogPanel, ComboBox, Space, ViewTabs, BodyText, Heading } from '#ui';
 import { Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -112,22 +112,22 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
     && kinds.every(kind => kind === 'profile' || kind === 'group' || kind === 'community');
   return <Space direction="vertical" className="full-width">
     {props.inlinePanel ? (!ready && <Heading level={5}>{props.inlinePanel.panel.descriptor.label}</Heading>) : props.pages.length === 1 ? <span>Extension · <strong>{page.title}</strong></span> :
-    <Select showSearch optionFilterProp="label" aria-label="Console extension" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}
+    <ComboBox searchable searchField="label" aria-label="Console extension" value={page.id} options={props.pages.map(tool => ({ value: tool.id, label: tool.title }))}
       onChange={id => change('extension', id)} />}
     {profileHome ? null : kinds.length === 1 ? <span>Target type · {targetLabels[target]}</span> :
-    <Select aria-label="Target type" value={target} options={kinds.map(kind => ({ value: kind, label: targetLabels[kind] }))}
+    <ComboBox aria-label="Target type" value={target} options={kinds.map(kind => ({ value: kind, label: targetLabels[kind] }))}
       onChange={kind => change('target', kind)} />}
-    {profileHome ? null : single && option ? <strong>{targetName(option.label)}</strong> : <Select<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
-      showSearch={!single} filterOption={false} onSearch={setSearch} loading={choices.loading} value={option?.id ?? null}
+    {profileHome ? null : single && option ? <strong>{targetName(option.label)}</strong> : <ComboBox<string> aria-label={targetLabels[target]} placeholder={`Choose a ${targetLabels[target].toLowerCase()}`}
+      searchable={!single} filter={false} onQueryChange={setSearch} loading={choices.loading} value={option?.id ?? null}
       options={choices.data?.map(row => ({ value: row.id, label: targetName(row.label) })) ?? []}
       onChange={id => change('targetId', id)} />}
-    {choices.error && <Alert showIcon type="error" message={choices.error} />}
+    {choices.error && <Alert withIcon tone="error" title={choices.error} />}
     {!choices.loading && choices.data?.length === 0 && !query &&
       <BodyText type="secondary">No matching targets are available in this Bot Profile.</BodyText>}
-    {personContexts.error ? <Alert showIcon type="error" message={personContexts.error} /> : null}
+    {personContexts.error ? <Alert withIcon tone="error" title={personContexts.error} /> : null}
     {personContexts.data?.length === 0 && person ? <BodyText type="secondary">This person has no context in this Bot Profile.</BodyText> : null}
-    {person && (personContexts.data?.length ?? 0) > 1 ? <Select aria-label="Community context" placeholder="Choose a community context"
-      value={selectedContext?.id ?? null} showSearch optionFilterProp="label" options={personContexts.data?.map(row => ({ value: row.id, label: row.label })) ?? []}
+    {person && (personContexts.data?.length ?? 0) > 1 ? <ComboBox aria-label="Community context" placeholder="Choose a community context"
+      value={selectedContext?.id ?? null} searchable searchField="label" options={personContexts.data?.map(row => ({ value: row.id, label: row.label })) ?? []}
       onChange={id => setPickedContext({ person, id })} /> : null}
     {ready && option && (props.inlinePanel
       ? <WorkspacePanel key={JSON.stringify([extensionId, target, option.id, selectedContext?.id])}
@@ -202,7 +202,7 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
       <span>Bot Profile · {stringValue(asRecord(enabled.data).name, 'Loading profile…')}</span>
       <span>{targetLabels[target as ConsoleExtensionTarget]} · {params.get('targetLabel') || targetId}</span>
     </Space>}
-    {!valid ? <Alert type="info" message="Open this extension from its account, profile or chat." /> : <AsyncBoundary state={enabled}>{() => active
+    {!valid ? <Alert tone="info" title="Open this extension from its account, profile or chat." /> : <AsyncBoundary state={enabled}>{() => active
       ? <AsyncBoundary state={controls}>{data => {
         const panels = asArray(options?.controlIds).flatMap(id => data.controls.filter(control => control.descriptor.id === id));
         if (!panels.length) return <Empty description="This plugin has no available panels." />;
@@ -213,8 +213,8 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
             onAuthLost={props.onAuthLost} onChanged={controls.reload} onConfigSaved={() => { throw new Error('Use plugin settings to edit configuration.'); }} />
         }));
         if (items.length === 1) return items[0]!.children;
-        return <Tabs activeKey={items.find(item => item.key === tab)?.key ?? items[0]!.key} items={items}
-          onChange={id => { const next = new URLSearchParams(params); next.set('panel', id); setParams(next); }} />;
+        return <ViewTabs value={items.find(item => item.key === tab)?.key ?? items[0]!.key} views={items}
+          onValueChange={id => { const next = new URLSearchParams(params); next.set('panel', id); setParams(next); }} />;
       }}</AsyncBoundary> : <Empty description="This plugin is disabled in this profile." />}</AsyncBoundary>}
   </Space>;
 }
@@ -233,14 +233,14 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   const queues = contextualExtensionPages(props).filter(page => enabledExtension(profile.data, stringValue(page.rendererOptions?.pluginId)))
     .flatMap(page => asArray(page.rendererOptions?.queues).map(asRecord).map(queue => ({ page, queue })));
   if (!runtimeBindingId) return <Empty description="Choose an account with a linked runtime to view its queues." />;
-  if (scopes.error) return <Alert type="error" showIcon message="Unable to load Bot Profiles" description={scopes.error} />;
+  if (scopes.error) return <Alert tone="error" withIcon title="Unable to load Bot Profiles" detail={scopes.error} />;
   if (scopes.data && !choices.length) return <Empty description="This account has no Bot Profiles." />;
   return <div className="m-page m-page-narrow work-queues">
-    {requestedScope && scopeId && requestedScope !== scopeId && <Alert showIcon type="warning"
-      message={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
+    {requestedScope && scopeId && requestedScope !== scopeId && <Alert withIcon tone="warning"
+      title={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
     <PageChrome actions={<Button variant="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
       <span className="queue-profile-name">{stringValue(choices.find(row => row.id === scopeId)?.name, 'Bot Profile')}</span></Button>} />
-    {profilePickerOpen && <Modal title="Choose a Bot Profile" open footer={null} onCancel={() => setProfilePickerOpen(false)}>
+    {profilePickerOpen && <DialogPanel title="Choose a Bot Profile" open onDismiss={() => setProfilePickerOpen(false)}>
       <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"
         options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
         onChange={(id: string) => {
@@ -249,9 +249,9 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
           setParams(next);
           setProfilePickerOpen(false);
         }} />
-    </Modal>}
+    </DialogPanel>}
 
-    {profile.error ? <Alert type="error" showIcon message="Unable to load this profile’s queues" description={profile.error} /> : null}
+    {profile.error ? <Alert tone="error" withIcon title="Unable to load this profile’s queues" detail={profile.error} /> : null}
     {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} extension={page}
       scopeId={scopeId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}
     {profile.data && !queues.length ? <Empty description="No enabled plugin declares a work queue in this profile." /> : null}

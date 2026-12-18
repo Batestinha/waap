@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Collapse, Empty, List, Modal, Popconfirm, Select, Space, Tag, BodyText, ListRow } from "#ui";
+import { useFeedback, Alert, Button, Accordion, Empty, RecordList, DialogPanel, ConfirmAction, ComboBox, Space, Tag, BodyText, ListRow } from "#ui";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { Copy, Plus, Trash2 } from "#ui/icons";
@@ -61,7 +61,7 @@ export function StructuredListEditor(props: OperatorControlBuilderProps): ReactE
   const saved = useMemo(() => capabilitiesState.data ? capabilityMap(capabilitiesState.data) : new Map() as Capabilities, [capabilitiesState.data]);
   return <AsyncBoundary state={layoutState}>{(raw) => {
     const parsed = parseStructuredListLayout(raw, Object.keys(endpoints));
-    if (!parsed.ok) return <Alert type="error" showIcon message="This editor sent a layout the console cannot show" description={parsed.reason} />;
+    if (!parsed.ok) return <Alert tone="error" withIcon title="This editor sent a layout the console cannot show" detail={parsed.reason} />;
     return <StructuredListBody {...props} layout={parsed.layout} endpoints={endpoints} savedCapabilities={saved} />;
   }}</AsyncBoundary>;
 }
@@ -146,7 +146,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   layout: StructuredListLayout; endpoints: Record<string, string>; savedCapabilities: Capabilities;
   singleItem?: { dataPath: string; footer(blocked: boolean): ReactNode };
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const { layout } = props;
   const configPath = props.singleItem?.dataPath ?? controlConfigPath(props);
   const idPath = layout.item.idPath;
@@ -436,7 +436,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
     edit((current) => [...current, copy]); setSelected(draft.length);
   };
   const remove = () => {
-    if (draft.length <= (layout.item.minItems ?? 0)) { message.error(`Keep at least ${layout.item.minItems} ${noun}.`); return; }
+    if (draft.length <= (layout.item.minItems ?? 0)) { toast.error(`Keep at least ${layout.item.minItems} ${noun}.`); return; }
     const next = draft.filter((_row, index) => index !== selected);
     edit(() => next); setSelected(Math.max(0, selected - 1));
   };
@@ -491,8 +491,8 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
       onSelect={next => { setFocus(undefined); setSelection(next); }}
       onChange={update} onBeforeApply={fieldProps.onBeforeApply} removeRow={removeRow} describeCondition={describeCondition} panel={panel} />;
   } else {
-    body = <Collapse className="structured-list-sections" activeKey={openSections} onChange={(keys) => setOpenSections(keys as string[])}
-      items={layout.view.sections.map((section, sectionIndex) => ({ key: `section-${sectionIndex}`, label: section.title, children:
+    body = <Accordion className="structured-list-sections" value={openSections} onValueChange={(keys) => setOpenSections(keys as string[])}
+      sections={layout.view.sections.map((section, sectionIndex) => ({ key: `section-${sectionIndex}`, label: section.title, children:
         <Space direction="vertical" size="middle" className="full-width">
           {section.help ? <BodyText type="secondary">{section.help}</BodyText> : null}
           <FieldGroup {...fieldProps} fields={section.fields} />
@@ -505,14 +505,14 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   return <StructuredEditorContext.Provider value={context}><div className="structured-list-frame">
     <Space direction="vertical" size="middle" className="full-width structured-list-editor">
       {!props.singleItem ? <Space wrap className="structured-list-items">
-        <Select aria-label={layout.item.noun} style={{ minWidth: 280 }} showSearch optionFilterProp="label" {...(draft.length ? { value: selected } : {})}
+        <ComboBox aria-label={layout.item.noun} style={{ minWidth: 280 }} searchable searchField="label" {...(draft.length ? { value: selected } : {})}
           placeholder={`No ${noun}`} onChange={(value: number) => setSelected(value)}
           options={draft.map((row, index) => {
             const id = String(structuredGet(row, idPath) ?? '');
             const count = issueCount(index);
             return { value: index, label: `${String(structuredGet(row, layout.item.labelPath) || id || `${layout.item.noun} ${index + 1}`)}${savedIds.has(id) ? '' : ' (new)'}${count ? ` · ${count} to fix` : ''} ${id}` };
           })}
-          labelRender={({ value }) => {
+          renderSelection={({ value }) => {
             const row = draft[Number(value)];
             if (!row) return null;
             const id = String(structuredGet(row, idPath) ?? '');
@@ -520,8 +520,8 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
           }} />
         <Button icon={<Plus size={15} />} onClick={add}>Add {noun}</Button>
         {item ? <Button icon={<Copy size={15} />} onClick={duplicate}>Duplicate</Button> : null}
-        {item ? <Popconfirm title={`Remove this ${noun}?`} description="Its settings are removed with it." onConfirm={remove}>
-          <Button destructive icon={<Trash2 size={15} />}>Remove</Button></Popconfirm> : null}
+        {item ? <ConfirmAction confirm={{ onPress: remove }} title={`Remove this ${noun}?`} detail="Its settings are removed with it.">
+          <Button destructive icon={<Trash2 size={15} />}>Remove</Button></ConfirmAction> : null}
       </Space> : null}
       <StructuredListSaveStrip dirty={dirty} saving={saving} failed={Boolean(error)} blocked={blocking.length > 0}
         onSave={() => void save(true)} onDiscard={() => {
@@ -529,17 +529,17 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
           setSelected(discardSelection(source, idPath, itemId, origins.current, selected));
         }}
         newEntries={newEntries > 0} onReview={showFeedback} />
-      {effectsToReview.length ? <Alert type="warning" showIcon message="Review changes to automatic actions before saving"
-        description={<ul>{effectsToReview.map(({ label, action, impact }, index) => <li key={index}><strong>{label} · {action}.</strong> {impact}</li>)}</ul>} /> : null}
+      {effectsToReview.length ? <Alert tone="warning" withIcon title="Review changes to automatic actions before saving"
+        detail={<ul>{effectsToReview.map(({ label, action, impact }, index) => <li key={index}><strong>{label} · {action}.</strong> {impact}</li>)}</ul>} /> : null}
       {body}
       {props.singleItem?.footer(dirty || saving)}
       {error || blocking.length > 0 || newEntries > 0 ? <div ref={feedback} tabIndex={-1} aria-label="Save details">
-        {error ? <Alert type="error" showIcon message="Not saved. Your changes are kept."
-          description={statusIssues.length ? <IssueList issues={statusIssues} layout={layout} draft={draft} onGoTo={goTo} /> : error} /> : null}
-        {!error && blocking.length ? <Alert type="warning" showIcon
-          message={blocking.length === 1 ? 'One field needs attention before this saves.' : `${blocking.length} fields need attention before this saves.`}
-          description={<IssueList issues={blocking} layout={layout} draft={draft} onGoTo={goTo} />} /> : null}
-        {newEntries > 0 ? <Alert type="info" showIcon message={newEntries === 1
+        {error ? <Alert tone="error" withIcon title="Not saved. Your changes are kept."
+          detail={statusIssues.length ? <IssueList issues={statusIssues} layout={layout} draft={draft} onGoTo={goTo} /> : error} /> : null}
+        {!error && blocking.length ? <Alert tone="warning" withIcon
+          title={blocking.length === 1 ? 'One field needs attention before this saves.' : `${blocking.length} fields need attention before this saves.`}
+          detail={<IssueList issues={blocking} layout={layout} draft={draft} onGoTo={goTo} />} /> : null}
+        {newEntries > 0 ? <Alert tone="info" withIcon title={newEntries === 1
           ? 'Check the new entry’s ID before saving. It cannot change once saved.'
           : 'Check the new entries’ IDs before saving. They cannot change once saved.'} /> : null}
       </div> : null}
@@ -581,7 +581,7 @@ function IssueList(props: { issues: readonly DraftIssue[]; layout: StructuredLis
       ? String(structuredGet(props.draft[issue.itemIndex]!, props.layout.item.labelPath) || structuredGet(props.draft[issue.itemIndex]!, props.layout.item.idPath) || '') : '';
     return [props.draft.length > 1 ? itemLabel : '', issue.site ? siteLabel(issue.site, props.layout) : ''].filter(Boolean).join(' · ');
   };
-  return <List size="small" className="structured-issue-list" dataSource={props.issues.slice(0, 20) as DraftIssue[]} renderItem={(issue) => <ListRow
+  return <RecordList size="small" className="structured-issue-list" records={props.issues.slice(0, 20) as DraftIssue[]} renderRow={(issue) => <ListRow
     actions={issue.site || issue.itemIndex !== undefined ? [<Button key="go" size="small" variant="link" onClick={() => props.onGoTo(issue.site, issue.itemIndex)}>Go to</Button>] : []}>
     <Space direction="vertical" size={0}>
       {where(issue) ? <BodyText strong>{where(issue)}</BodyText> : null}

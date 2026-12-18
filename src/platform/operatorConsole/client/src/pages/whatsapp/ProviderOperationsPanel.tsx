@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Select, Space, BodyParagraph } from "#ui";
+import { useFeedback, Alert, Button, ComboBox, Space, BodyParagraph } from "#ui";
 import { useEffect, useState } from 'react';
 
 import { whatsAppPlainText } from '@topomare/archive-ui';
@@ -9,7 +9,7 @@ import { asArray, asRecord, stringValue } from '../../components/value';
 import type { ControlSchemaMetadata } from '../../types';
 interface Control {id:string;label:string;description:string;dangerous:boolean;schema:ControlSchemaMetadata;operation?:Record<string,unknown>;availability?:{enabled:boolean;reason?:string}}
 export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:string;target:'contact'|'chat'|'group'}) {
-  const {modal} = useFeedback();
+  const {dialogs} = useFeedback();
   const [controls,setControls] = useState<Control[]>([]);
   const [selected,setSelected] = useState('');
   const [value,setValue] = useState<unknown>({});
@@ -34,9 +34,9 @@ export function ProviderOperationsPanel(props:{runtimeBindingId:string;chatId:st
     } catch(error) {setError(errorMessage(error));} finally {setBusy(false);}
   };
   return <Space direction="vertical" size="middle" className="full-width">
-    {error ? <Alert showIcon type="error" message={error} /> : null}
-    <Select aria-label="WhatsApp operation" showSearch optionFilterProp="label" placeholder="Choose a WhatsApp operation" value={selected || undefined} onChange={id => {setSelected(id ?? '');setError('');setValue(defaultForSchema(controls.find(control => control.id === id)?.schema ?? {type:'object'}));setResult(undefined);}} options={controls.map(control => ({value:control.id,label:control.label}))} style={{minWidth:260}} />
-    {control ? <><BodyParagraph>{control.description}</BodyParagraph>{control.availability?.enabled === false ? <Alert type="info" message={control.availability.reason || 'Unavailable for this account.'} /> : null}<SchemaValueInput disabled={control.availability?.enabled === false} schema={control.schema} stringOptionsByPath={{messageId:messageOptions,participantWid:messageOptions}} value={value} onChange={setValue} onCommit={setValue} /><Button disabled={control.availability?.enabled === false} busy={busy} destructive={control.dangerous} onClick={() => control.dangerous ? modal.confirm({title:control.label,content:control.description,okButtonProps:{destructive:true},onOk:run}) : void run()}>{control.label}</Button></> : null}
+    {error ? <Alert withIcon tone="error" title={error} /> : null}
+    <ComboBox aria-label="WhatsApp operation" searchable searchField="label" placeholder="Choose a WhatsApp operation" value={selected || undefined} onChange={id => {setSelected(id ?? '');setError('');setValue(defaultForSchema(controls.find(control => control.id === id)?.schema ?? {type:'object'}));setResult(undefined);}} options={controls.map(control => ({value:control.id,label:control.label}))} style={{minWidth:260}} />
+    {control ? <><BodyParagraph>{control.description}</BodyParagraph>{control.availability?.enabled === false ? <Alert tone="info" title={control.availability.reason || 'Unavailable for this account.'} /> : null}<SchemaValueInput disabled={control.availability?.enabled === false} schema={control.schema} stringOptionsByPath={{messageId:messageOptions,participantWid:messageOptions}} value={value} onChange={setValue} onCommit={setValue} /><Button disabled={control.availability?.enabled === false} busy={busy} destructive={control.dangerous} onClick={() => control.dangerous ? dialogs.confirm({title:control.label,content:control.description,confirm: { destructive:true, onPress: run },}) : void run()}>{control.label}</Button></> : null}
     {result !== undefined ? <ResourceView value={result} /> : null}
   </Space>;
 }

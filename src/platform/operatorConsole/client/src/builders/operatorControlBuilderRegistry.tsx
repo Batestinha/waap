@@ -55,15 +55,15 @@ registerOperatorControlBuilder('generic.picture.v1', (props) => <PictureBuilder 
 registerOperatorControlBuilder('generic.endpoint-status-card.v1', (props) => <GenericEndpointStatusCard {...props} />);
 
 function GenericEndpointActionPanel(props: OperatorControlBuilderProps): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const endpoints = Object.entries(props.control.descriptor.ui.builderEndpoints ?? {});
   const run = async (key: string, endpoint: string) => {
     try {
       await api(resolveEndpoint(endpoint, props.context), { method: 'POST' });
-      message.success(`${labelForKey(key)} completed.`);
+      toast.success(`${labelForKey(key)} completed.`);
       props.onChanged();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
   return (

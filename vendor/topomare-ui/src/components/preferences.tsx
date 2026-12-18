@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, Save } from "../icons.js";
 import { Button } from "./button.js";
-import { Modal } from "./overlays.js";
+import { DialogPanel } from "./overlays.js";
 
 export function AdwaitaPreferencesGroup({ title, description, children }: {
   title?: ReactNode;

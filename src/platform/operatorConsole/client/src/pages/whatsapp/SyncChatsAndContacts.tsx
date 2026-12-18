@@ -8,7 +8,7 @@ import { api, errorMessage, runOperatorAction } from '../../api/client';
 /** `runtimeBindingIds`: a crew's bots, each synced (USER 12-11: Chats is crew-wide). */
 export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeBindingIds?: string[] | undefined; compact?: boolean; onSynced: () => void }) {
   const menuSlot = useHeaderSlot('menuActions');
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [syncing, setSyncing] = useState(false);
   async function sync() {
     setSyncing(true);
@@ -22,9 +22,9 @@ export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeB
       props.onSynced();
       const labels = ['Chats', 'Contacts'];
       results.forEach((result, index) => {
-        if (result.status === 'rejected') void message.error(`${labels[index]} could not sync. ${errorMessage(result.reason)}`);
+        if (result.status === 'rejected') void toast.error(`${labels[index]} could not sync. ${errorMessage(result.reason)}`);
       });
-      if (results.every(result => result.status === 'fulfilled')) void message.success('Chats and contacts synced.');
+      if (results.every(result => result.status === 'fulfilled')) void toast.success('Chats and contacts synced.');
     } finally {
       setSyncing(false);
     }

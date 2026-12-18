@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Popconfirm, Space, BodyText, BodyParagraph } from "#ui";
+import { useFeedback, Alert, Button, ConfirmAction, Space, BodyText, BodyParagraph } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
@@ -61,7 +61,7 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
         {status.activity?.text && status.activity.kind !== 'idle' ? <BodyText>{status.activity.text}</BodyText> : null}
         {device ? <BodyText type="secondary">{runningUsers} of {device.androidUsers.length} Android users running</BodyText> : null}
     </Space>
-    {status.problem ? <Alert type="error" showIcon message={status.problem} /> : null}
+    {status.problem ? <Alert tone="error" withIcon title={status.problem} /> : null}
     <RunningJob status={status} reload={props.reload} />
     <SlotsSection status={status} slots={slots} reload={props.reload} />
     {status.placement ? <PlacementSection placement={status.placement} reload={props.reload} /> : null}
@@ -94,7 +94,7 @@ function RunningJob(props: { status: DeviceStatusView; reload: () => void }): Re
 }
 
 function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; reload: () => void }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [starting, setStarting] = useState(false);
   const check = props.status.check;
   const checking = check?.state === 'checking';
@@ -104,7 +104,7 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
       await api(`${PRIMARY_DEVICE_API}/check`, { method: 'POST', bodyJson: {} });
       props.reload();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setStarting(false);
     }
@@ -114,14 +114,13 @@ function SlotsSection(props: { status: DeviceStatusView; slots: SlotView[]; relo
   const lastChecked = props.slots.map((slot) => slot.checkedAt).filter((at): at is string => Boolean(at)).sort().at(-1);
   return <Section title="Accounts on the device" flush
     description={`Each WhatsApp app on each Android user holds up to ${props.status.placement?.appSharing === 'never' ? 'one account by the placement policy' : 'two accounts, which then share its identity on the device'}.${lastChecked ? ` Last read from the device ${formatWhen(lastChecked)}.` : ''}`}
-    actions={<Popconfirm title="Check the primary device?"
-      description={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Web meanwhile.</div>}
-      okText="Check" onConfirm={() => void startCheck()} disabled={checking || Boolean(props.status.job)}>
+    actions={<ConfirmAction confirm={{ label: "Check", onPress: () => void startCheck() }} title="Check the primary device?"
+      detail={<div className="primary-device-confirm">The device opens each WhatsApp app to read which account it holds. This takes a minute or two; anyone using Primary moves to Web meanwhile.</div>} disabled={checking || Boolean(props.status.job)}>
       <Button icon={<ScanLine size={15} />} busy={starting || checking} disabled={checking || Boolean(props.status.job)}>
         {checking ? 'Scanning accounts' : 'Scan device accounts'}
       </Button>
-    </Popconfirm>}>
-    {check?.state === 'failed' ? <Alert type="error" showIcon message="The device check did not finish" description={check.error} /> : null}
+    </ConfirmAction>}>
+    {check?.state === 'failed' ? <Alert tone="error" withIcon title="The device check did not finish" detail={check.error} /> : null}
     {check?.state === 'done' && check.finishedAt ? <BodyParagraph type="secondary">Checked {formatWhen(check.finishedAt)}.</BodyParagraph> : null}
     {props.slots.length ? users.map((user) => <DeviceUser key={user} label={label(user)}
       slots={props.slots.filter(slot => slot.androidUser === user)}

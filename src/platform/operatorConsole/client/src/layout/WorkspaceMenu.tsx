@@ -41,7 +41,7 @@ export function WorkspaceMenu(props: {
   onNavigate: () => void;
   onOrderChange?: ((order: readonly string[]) => void) | undefined;
 }) {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const [saved, setSaved] = useState(() => readWorkspaceOrder(props.storageKey));
   // USER 12-14 review: reordering is an occasional task, so the drag handles show only in an explicit edit mode.
   const [editing, setEditing] = useState(false);
@@ -61,7 +61,7 @@ export function WorkspaceMenu(props: {
         setSaved(next);
         props.onOrderChange?.(next);
         try { localStorage.setItem(props.storageKey, JSON.stringify(next)); }
-        catch { void message.warning('Browser storage is unavailable. This order is temporary.'); }
+        catch { void toast.warning('Browser storage is unavailable. This order is temporary.'); }
       }}>
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         <ul className={['workspace-navigation', props.collapsed ? 'is-collapsed' : '', editing ? 'is-editing' : ''].filter(Boolean).join(' ')}>

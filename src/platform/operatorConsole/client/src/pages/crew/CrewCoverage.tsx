@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Card, Checkbox, Space, Spin, Table, Tag, BodyText } from '#ui';
+import { Alert, Card, Checkbox, Space, LoadingIndicator, DataTable, Tag, BodyText } from '#ui';
 import { errorMessage } from '../../api/client';
 import { ORIGIN_LABEL, ProfileCell, runAction, type CrewChat, type CrewChats } from './crewModel';
 
@@ -21,8 +21,8 @@ export function CrewCoverage(props: { crewId: string; gaps: Record<string, Cover
       .then(result => { if (live) setData(result); }).catch((failure: unknown) => { if (live) setError(errorMessage(failure)); });
     return () => { live = false; };
   }, [props.crewId, props.refreshKey]);
-  if (error) return <Alert type="error" showIcon message={error} />;
-  if (!data) return <Spin />;
+  if (error) return <Alert tone="error" withIcon title={error} />;
+  if (!data) return <LoadingIndicator />;
   const rows = [...data.communities.flatMap(unit => unit.chats.map(chat => ({ chat, context: `${unit.name} · ${ORIGIN_LABEL[chat.origin ?? ''] ?? 'group'}` }))),
     ...data.groups.map(chat => ({ chat, context: 'Group' }))];
   const gapFor = (bindingId: string, chatId: string) => props.gaps[bindingId]?.find(gap => gap.chatId === chatId);
@@ -34,11 +34,11 @@ export function CrewCoverage(props: { crewId: string; gaps: Record<string, Cover
     <BodyText type="secondary">can each bot stand in for the other in every chat?</BodyText></Space>}
     extra={!rows.length || !data.bots.length ? <Tag>Coverage not checked</Tag> : data.bots.length > 1 ? unchecked ? <Tag color="gold">Checks incomplete</Tag> : missing ? <Tag color="gold">{missing} {missing === 1 ? 'gap' : 'gaps'}</Tag> : <Tag color="green">No gaps</Tag> : null}>
     <Checkbox checked={gapsOnly} onChange={event => setGapsOnly(event.target.checked)}>Gaps and unchecked only</Checkbox>
-    <Table<{ chat: CrewChat; context: string }> size="small" rowKey={row => row.chat.chatId} dataSource={visible} locale={{ emptyText: rows.length ? "No matching gaps" : "No chats checked" }} scroll={{ x: 'max-content' }}
-      onRow={row => props.onOpen ? { onClick: () => props.onOpen?.(row.chat.chatId), style: { cursor: 'pointer' } } : {}}
-      pagination={visible.length > 20 ? { pageSize: 20, size: 'small' } : false}
+    <DataTable<{ chat: CrewChat; context: string }> size="small" getRowKey={row => row.chat.chatId} records={visible} emptyMessage={rows.length ? "No matching gaps" : "No chats checked"} minTableWidth={'max-content'}
+      rowProps={row => props.onOpen ? { onClick: () => props.onOpen?.(row.chat.chatId), style: { cursor: 'pointer' } } : {}}
+      pager={visible.length > 20 ? { pageSize: 20 } : undefined}
       columns={[
-        { title: 'Chat', key: 'chat', fixed: 'left', width: 168, render: (_, row) => <div className="crew-chat-name"><button type="button" className="crew-chat-open" onClick={event => { event.stopPropagation(); props.onOpen?.(row.chat.chatId); }}>{row.chat.displayName}</button>
+        { title: 'Chat', key: 'chat', width: 168, render: (_, row) => <div className="crew-chat-name"><button type="button" className="crew-chat-open" onClick={event => { event.stopPropagation(); props.onOpen?.(row.chat.chatId); }}>{row.chat.displayName}</button>
           <BodyText type="secondary">{row.context}</BodyText></div> },
         ...data.bots.map(bot => ({ title: bot.name, key: bot.bindingId, render: (_: unknown, row: { chat: CrewChat }) => {
           const gap = gapFor(bot.bindingId, row.chat.chatId);

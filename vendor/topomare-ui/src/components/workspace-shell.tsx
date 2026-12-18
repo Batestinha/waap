@@ -2,7 +2,7 @@ import { useState, type MouseEvent, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { ChevronDown } from "../icons.js";
 import { Layout } from "./layout.js";
-import { Drawer } from "./overlays.js";
+import { DrawerPanel } from "./overlays.js";
 
 export interface WorkspaceDestination {
   id: string;
@@ -34,14 +34,14 @@ export function WorkspacePageMenu({ destinations, label }: { destinations: reado
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       <ChevronDown size={18} aria-hidden="true" />
     </button>
-    <Drawer open={open} onClose={() => setOpen(false)} placement="bottom" height="auto" title={label} destroyOnClose>
+    <DrawerPanel open={open} onDismiss={() => setOpen(false)} side="bottom" height="auto" title={label} unmountOnClose>
       <nav data-roving-list data-ui="workspace-page-menu" aria-label={label}>
         {destinations.map(destination => <Destination key={destination.id} destination={{
           ...destination,
           onClick: event => { destination.onClick?.(event); setOpen(false); },
         }} />)}
       </nav>
-    </Drawer>
+    </DrawerPanel>
   </>;
 }
 

@@ -1,5 +1,5 @@
 import {
-  useFeedback, AdwaitaHeaderBar, AdwaitaStatusPage, Alert, Button, Dropdown, Input, List, Select, Space,
+  useFeedback, AdwaitaHeaderBar, AdwaitaStatusPage, Alert, Button, ActionMenu, Input, RecordList, ComboBox, Space,
   BodyText, Heading, ListRow,
 } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
@@ -65,7 +65,7 @@ function entryOf(chat: InboxChat): ConversationEntry {
  * the chat, read only) and the plugins'.
  */
 export function ConversationsPage(props: RoutedPageProps) {
-  const { message, modal } = useFeedback();
+  const { toast, dialogs } = useFeedback();
   const split = useConversationSplit();
   const crew = useCrew(props);
   const crewId = crew?.crewId ?? '';
@@ -230,24 +230,23 @@ export function ConversationsPage(props: RoutedPageProps) {
   const newConversation = () => setCreatingConversation(true);
   const shareContact = (name: string, phone: string) => {
     let destination = '';
-    modal.confirm({
+    dialogs.confirm({
       title: 'Choose a conversation to share this contact',
-      content: <Select aria-label="Destination conversation" placeholder="Choose a conversation" className="full-width" showSearch optionFilterProp="label"
+      content: <ComboBox aria-label="Destination conversation" placeholder="Choose a conversation" className="full-width" searchable searchField="label"
         options={loaded.filter(row => row.chat.kind !== 'community' && !row.chat.former).map(row => ({ value: row.chat.id, label: readableChatTitle(row.chat.title, row.chat.id) }))}
         onChange={value => { destination = value; }} />,
-      okText: 'Open composer',
-      onOk: () => {
+      confirm: { label: 'Open composer', onPress: () => {
         if (!destination) throw new Error('Choose a destination conversation.');
         setSharedContact({ chatId: destination, name, phone });
         select(destination);
-      }
+      } },
     });
   };
   const join = (bindingId: string) => {
     let inviteLink = '';
-    modal.confirm({ title: 'Join a WhatsApp group', content: <Input aria-label="WhatsApp invite link" placeholder="https://chat.whatsapp.com/…" onChange={event => { inviteLink = event.target.value; }}/>, okText: 'Join / request access', onOk: async () => {
-      await api('/api/v1/whatsapp/group-join', { method: 'POST', bodyJson: { runtimeBindingId: bindingId, inviteLink, confirm: true } }); reload(); message.success('Join submitted. An administrator may need to approve your request.');
-    }});
+    dialogs.confirm({ title: 'Join a WhatsApp group', content: <Input aria-label="WhatsApp invite link" placeholder="https://chat.whatsapp.com/…" onChange={event => { inviteLink = event.target.value; }}/>, confirm: { label: 'Join / request access', onPress: async () => {
+      await api('/api/v1/whatsapp/group-join', { method: 'POST', bodyJson: { runtimeBindingId: bindingId, inviteLink, confirm: true } }); reload(); toast.success('Join submitted. An administrator may need to approve your request.');
+    } },});
   };
   const location = useLocation();
   const [exportKey, setExportKey] = useState('');
@@ -273,19 +272,19 @@ export function ConversationsPage(props: RoutedPageProps) {
         if (!active) return;
         const action = menu.actions.find(a => a.id === 'fill-form');
         if (action) return action.run();
-        message.info(navigator.language.startsWith('pt') ? 'Este formulário já foi respondido ou está indisponível.' : 'This form was answered or is unavailable.');
-      }).catch(() => { if (active) message.error(navigator.language.startsWith('pt') ? 'Não foi possível abrir o formulário.' : 'Could not open this form.'); });
+        toast.info(navigator.language.startsWith('pt') ? 'Este formulário já foi respondido ou está indisponível.' : 'This form was answered or is unavailable.');
+      }).catch(() => { if (active) toast.error(navigator.language.startsWith('pt') ? 'Não foi possível abrir o formulário.' : 'Could not open this form.'); });
     };
     window.addEventListener('message', openForm);
     return () => { active = false; window.removeEventListener('message', openForm); };
-  }, [chatId, reader, loadMessageMenu, message]);
+  }, [chatId, reader, loadMessageMenu, toast]);
 
   const previousTitle = useRef<{ crew: string; id: string; label: string } | null>(null);
   const knownTitle = found?.chat ? readableChatTitle(found.chat.title, found.chat.id) : '';
   useEffect(() => {
     if (knownTitle && chatId) previousTitle.current = { crew: crewId, id: chatId, label: knownTitle };
   }, [knownTitle, crewId, chatId]);
-  if (!crew) return <Alert type="info" message="Choose a crew in the header to open its chats." />;
+  if (!crew) return <Alert tone="info" title="Choose a crew in the header to open its chats." />;
 
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
   const registeredChildren = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
@@ -295,14 +294,14 @@ export function ConversationsPage(props: RoutedPageProps) {
     const registered = registeredChildren.find(child => child.chatId === group.chatId);
     const showJoin = linked && !group.isCommunityAnnounce && (!registered || groupDeparture(registered) || registered.latestCapability?.botIsMember === false);
     return <ListRow actions={showJoin ? [
-      <Button key="join" size="small" onClick={() => modal.confirm({
+      <Button key="join" size="small" onClick={() => dialogs.confirm({
         title: `Join ${group.displayName} as ${senderName}?`,
-        onOk: async () => {
+        confirm: { onPress: async () => {
           const result = await api<{ status?: string }>('/api/v1/whatsapp/chat-actions', { method: 'POST',
             bodyJson: { runtimeBindingId: reader, chatId, confirm: true, operation: { kind: 'join-subgroup', groupId: group.chatId } } });
-          void message.success(result.status === 'pending' ? 'Join request sent.' : 'Joined group.');
+          void toast.success(result.status === 'pending' ? 'Join request sent.' : 'Joined group.');
           reload();
-        }
+        } }
       })}>Join</Button>
     ] : []}>
       <Button variant="text" fullWidth className="community-chat-link" onClick={() => select(group.chatId)}>
@@ -311,8 +310,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
   const renderGroupDirectory = (linked: typeof liveChildren) => {
     const current = (linked ?? children).filter(row => !loaded.find(entry => entry.chat.id === row.chatId)?.chat.dismantled);
-    return <List<(typeof current)[number]> rowKey="chatId" loading={panel === 'chat' && communityDirectory.loading && !current.length}
-      dataSource={current} renderItem={child => renderChild(child, linked !== undefined)} />;
+    return <RecordList<(typeof current)[number]> getRowKey="chatId" loading={panel === 'chat' && communityDirectory.loading && !current.length}
+      records={current} renderRow={child => renderChild(child, linked !== undefined)} />;
   };
   const chatSettings = selected && selected.kind !== 'community' && reader
     ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} /> : null;
@@ -330,21 +329,18 @@ export function ConversationsPage(props: RoutedPageProps) {
     ? { key, label, children: bots.map(bot => ({ key: `${key}:${bot.bindingId}`, label: `As ${bot.name}` })) }
     : { key: `${key}:${employer}`, label };
   const senderOptions = senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }));
-  const senderSwitch = senders.length > 1 ? <Select size="small" variant="borderless" className="conversation-sender-select" aria-label="Send as"
-    value={sendAs} onChange={setSendAs} popupMatchSelectWidth={false}
+  const senderSwitch = senders.length > 1 ? <ComboBox size="small" variant="borderless" className="conversation-sender-select" aria-label="Send as"
+    value={sendAs} onChange={setSendAs} menuWidth={false}
     options={senderOptions} /> : <strong>{senderName}</strong>;
   const composerSender = senders.length <= 1
     ? <span className="composer-sender-name"><>Send as</> <strong>{senderName}</strong></span>
-    : <Dropdown trigger={['click']} placement="topLeft" menu={{
-        items: senderOptions.map(({ value, label }) => ({ key: value, label, icon: value === sendAs ? <Check size={16}/> : undefined })),
-        onClick: ({ key }) => setSendAs(key)
-      }}>
+    : <ActionMenu placement="topLeft" actions={senderOptions.map(({ value, label }) => ({ key: value, label, icon: value === sendAs ? <Check size={16}/> : undefined }))} onAction={(key) => setSendAs(key)}>
         <Button className="composer-sender-menu" variant="text" size="small"
           icon={<UserRound size={16}/>} aria-label={`Send as ${senderName}`}
           title={`Send as ${senderName}`}>
 
           <strong>{senderName}</strong><ChevronDown size={14} aria-hidden /></Button>
-      </Dropdown>;
+      </ActionMenu>;
 
   const communityParent = selected?.parentId || (found?.community?.root.id !== selected?.id ? found?.community?.root.id : undefined);
   const communityName = selected?.parentName ?? found?.community?.root.title ?? 'Community';
@@ -356,11 +352,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   </Space>;
   const chatToolItems = chatMenu.map((slot, i) => ({
     key: 'chat-tool-' + i, label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
-    onClick: () => modal.info({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }),
+    onClick: () => dialogs.show({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }),
   }));
-  const chatTools = chatToolItems.length > 0 && <Dropdown trigger={['click']} menu={{ items: chatToolItems }}>
+  const chatTools = chatToolItems.length > 0 && <ActionMenu actions={chatToolItems}>
     <Button variant="text" aria-label="Chat tools" icon={<ActionIcon name="overflow" />} />
-  </Dropdown>;
+  </ActionMenu>;
   const paneActions = tabs.filter(item => item.id !== panel).map(item => {
     const id = stringValue(item.id);
     if (id === 'chat' && selected?.kind !== 'community') {
@@ -427,7 +423,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
                 key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} viewerBindingId={viewerBindingId} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
-                : !found && (page.error || focus.error) ? <Alert type="error" message="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
+                : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
                 ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
                 : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
@@ -440,7 +436,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           <section hidden={!settingsOpen} id="panel-settings"
             aria-label="Conversation settings"
             className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
-            {surfaces.error ? <Alert showIcon type="warning" message="Chat extensions are unavailable"
+            {surfaces.error ? <Alert withIcon tone="warning" title="Chat extensions are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
             {senders.length > 1 ? <BodyText type="secondary" className="conversation-settings-as">WhatsApp settings as {senderSwitch}</BodyText> : null}
             <ChatPanelsContext.Provider value={panelHost}>
@@ -452,7 +448,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               : <GroupDetailWorkspace avatarUrl={selected.avatarDataUrl} parentName={selected.parentName ?? found?.community?.root.title}
                 selected={selectedGroup ?? { group: { id: chatId, chatId, displayName: title, enrollmentStatus: '' }, kind: selected.kind === 'community' ? 'community' : 'standalone' }}
                 runtimeBindingId={reader} nativeCatalogControls={nativeCatalog.data?.controls}
-                modal={modal} onChanged={reload} openGroupInfo={id => update({ chatId: id, panel: 'settings' }, false, ['info'])}
+                dialogs={dialogs} onChanged={reload} openGroupInfo={id => update({ chatId: id, panel: 'settings' }, false, ['info'])}
                 createChild={() => setDialog({ kind: 'child', bindingId: reader })}
                 groupDirectory={linked => renderGroupDirectory(linked)} chatSettings={chatSettings} extraPages={extraPages} />}
             </ChatPanelsContext.Provider>

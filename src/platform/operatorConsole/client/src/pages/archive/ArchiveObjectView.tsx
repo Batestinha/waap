@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Alert, Button, Card, List, Progress, Space, Tag, Timeline, BodyText, ListRowContent, ListRow } from '#ui';
+import { Alert, Button, Card, RecordList, Progress, Space, Tag, Timeline, BodyText, ListRowContent, ListRow } from '#ui';
 import { ExternalLink, MapPin } from "lucide-react";
 import { Download } from "#ui/icons";
 import { asArray, asRecord, stringValue } from '../../components/value';
@@ -25,7 +25,7 @@ export function ArchiveObjectView(props: { message: unknown }): ReactElement | n
       object = <InteractiveResponseView view={view} />;
       break;
     case 'unsupported':
-      object = <Alert showIcon type="info" message="Unsupported WhatsApp object" description={stringValue(view.detectedType, 'Unknown type')} />;
+      object = <Alert withIcon tone="info" title="Unsupported WhatsApp object" detail={stringValue(view.detectedType, 'Unknown type')} />;
       break;
     default:
       object = null;
@@ -156,9 +156,9 @@ function PollView(props: { view: Record<string, unknown> }): ReactElement {
           {selectable === 1 ? 'Choose one option' : selectable > 1 ? `Choose up to ${selectable}` : 'Multiple selections allowed'}
           {props.view.endsAt ? ` · Ended ${stringValue(props.view.endsAt)}` : ''}
         </BodyText>
-        <List
-          dataSource={options}
-          renderItem={(option) => {
+        <RecordList
+          records={options}
+          renderRow={(option) => {
             const votes = numberValue(option.voteCount);
             const voters = asArray(option.voters).map(asRecord);
             return (
@@ -243,9 +243,9 @@ function ContactsView(props: { view: Record<string, unknown> }): ReactElement {
   const contacts = asArray(props.view.contacts).map(asRecord);
   return (
     <Card title={`Contact${contacts.length === 1 ? '' : 's'}`}>
-      <List
-        dataSource={contacts}
-        renderItem={(contact, index) => {
+      <RecordList
+        records={contacts}
+        renderRow={(contact, index) => {
           const displayName = stringValue(contact.displayName, `Contact ${index + 1}`);
           const phones = asArray(contact.phones).map(String);
           const vcard = stringValue(contact.vcard);

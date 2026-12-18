@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Collapse, Dropdown, Input, Modal, Select, Space, BodyText, BodyParagraph } from "#ui";
+import { useFeedback, Alert, Button, Accordion, ActionMenu, Input, DialogPanel, ComboBox, Space, BodyText, BodyParagraph } from "#ui";
 import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState } from 'react';
 
@@ -35,7 +35,7 @@ export function NativeActionsPanel(props: {
   plugins?: {tools:ChatSurfaceComposerTool[];choose:(tool:ChatSurfaceComposerTool)=>void} | undefined;
   event?: {action:string;messageId:string};
 }) {
-  const { modal } = useFeedback();
+  const { dialogs } = useFeedback();
   const pt = navigator.language.toLowerCase().startsWith('pt');
   const label = (en: string, portuguese: string) => (pt ? portuguese : en);
   const [controls, setControls] = useState<Control[]>([]);
@@ -191,7 +191,7 @@ export function NativeActionsPanel(props: {
   }
   const submit = () => {
     if (control?.dangerous)
-      modal.confirm({ title: control.label, okButtonProps: { destructive: true }, onOk: run });
+      dialogs.confirm({ title: control.label, confirm: { destructive: true, onPress: run },});
     else void run();
   };
   const editor = <Space direction="vertical" className="full-width">
@@ -254,7 +254,7 @@ export function NativeActionsPanel(props: {
                   </Button>
                 </>
               )}
-              {failure && <Alert type="error" message={failure} />}
+              {failure && <Alert tone="error" title={failure} />}
               {result !== null && <ResourceView value={result} />}
   </Space>;
   if (props.event) return editor;
@@ -270,8 +270,7 @@ export function NativeActionsPanel(props: {
     const pluginTools = props.plugins?.tools ?? [];
     const pluginNames = [...new Map(pluginTools.filter(tool => tool.placement !== 'paperclip').map(tool => [tool.pluginId, tool.pluginName])).entries()];
     const toolKey = (tool: ChatSurfaceComposerTool) => `plugin:${tool.pluginId}:${tool.id}`;
-    return <><Dropdown trigger={['click']} overlayClassName="composer-tools-menu" menu={{
-      items: pluginTools.length ? [
+    return <><ActionMenu menuClassName="composer-tools-menu" actions={pluginTools.length ? [
         { type: 'group' as const, key: 'native', label: <span className="composer-tools-group is-native">WhatsApp</span>, children: native },
         ...pluginTools.filter(tool => tool.placement === 'paperclip').map(tool => ({ key: toolKey(tool),
           icon: <span className="composer-tools-icon"><ComposerToolIconView icon={tool.icon} size={15} /></span>,
@@ -281,16 +280,14 @@ export function NativeActionsPanel(props: {
           children: pluginTools.filter(tool => tool.pluginId === pluginId && tool.placement !== 'paperclip').map(tool => ({ key: toolKey(tool),
             icon: <span className="composer-tools-icon"><ComposerToolIconView icon={tool.icon} size={15} /></span>,
             label: <span className="composer-tools-item"><span>{tool.label}</span>{tool.description ? <small>{tool.description}</small> : null}</span> })) }))
-      ] : native,
-      onClick:({key:id})=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}
-    }}><Button variant="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></Dropdown>
-    <Modal open={Boolean(control)} title={control?.label} footer={null} onCancel={()=>{if(!busy)setSelected('');}}>{editor}</Modal></>;
+      ] : native} onAction={(id)=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}}><Button variant="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></ActionMenu>
+    <DialogPanel open={Boolean(control)} title={control?.label} onDismiss={()=>{if(!busy)setSelected('');}}>{editor}</DialogPanel></>;
   }
-  return <Collapse items={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp account and Channels','Conta WhatsApp e canais'),
+  return <Accordion sections={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp account and Channels','Conta WhatsApp e canais'),
     children:<Space direction="vertical" className="full-width">
-              <Select
-                showSearch
-                optionFilterProp="label"
+              <ComboBox
+                searchable
+                searchField="label"
                 disabled={busy}
                 className="full-width"
                 placeholder={label('Choose an operation', 'Escolhe uma operação')}

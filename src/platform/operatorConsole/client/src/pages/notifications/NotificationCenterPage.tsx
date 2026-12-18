@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, DirectoryItem, Drawer, Dropdown, Modal, Select, Space, BodyText } from "#ui";
+import { useFeedback, Alert, Button, DirectoryItem, DrawerPanel, ActionMenu, DialogPanel, ComboBox, Space, BodyText } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
@@ -106,7 +106,7 @@ function NotificationCenterContent(props: {
   setQuery: (query: string) => void;
   reload: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const phone = useIsPhone();
   const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -133,7 +133,7 @@ function NotificationCenterContent(props: {
       notificationsChanged();
       props.reload();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     }
   };
   const summary = props.data.summary;
@@ -157,19 +157,19 @@ function NotificationCenterContent(props: {
   const loadMore = props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null;
   return (
     <div className="m-page attention-page">
-      {summary.collection?.stale ? <Alert type="warning" showIcon message="Some sources are delayed" description={summary.collection.message} /> : null}
+      {summary.collection?.stale ? <Alert tone="warning" withIcon title="Some sources are delayed" detail={summary.collection.message} /> : null}
       <PageSearch query={props.query} onQuery={props.setQuery} label="Search alerts"
         actions={<>
           <Button variant="text" icon={<ActionIcon name="refresh" />} onClick={props.reload} aria-label="Refresh" />
-          <Dropdown trigger={['click']} menu={{ items: [...filterActions, readAction, ...settings] }}><Button variant="text" icon={<ActionIcon name="overflow" />} aria-label="Attention options" /></Dropdown>
+          <ActionMenu actions={[...filterActions, readAction, ...settings]}><Button variant="text" icon={<ActionIcon name="overflow" />} aria-label="Attention options" /></ActionMenu>
         </>} />
-      {filtersOpen && <Modal title="Filter notifications" open footer={null} onCancel={() => setFiltersOpen(false)}>
+      {filtersOpen && <DialogPanel title="Filter notifications" open onDismiss={() => setFiltersOpen(false)}>
         <Space direction="vertical">
-          <Select value={props.status} onChange={props.setStatus} options={STATUS_OPTIONS} aria-label="Notification status" />
-          <Select allowClear value={props.severity} onChange={props.setSeverity} options={SEVERITY_OPTIONS} placeholder="Any severity" aria-label="Severity" />
-          <Select allowClear value={props.domain} onChange={props.setDomain} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
+          <ComboBox value={props.status} onChange={props.setStatus} options={STATUS_OPTIONS} aria-label="Notification status" />
+          <ComboBox clearable value={props.severity} onChange={props.setSeverity} options={SEVERITY_OPTIONS} placeholder="Any severity" aria-label="Severity" />
+          <ComboBox clearable value={props.domain} onChange={props.setDomain} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
         </Space>
-      </Modal>}
+      </DialogPanel>}
       <Space wrap aria-label="Attention summary">
         <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{!summary.critical && !props.fresh ? 'Checking critical alerts' : summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
         <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{summary.warning} {summary.warning === 1 ? 'warning' : 'warnings'}</StatusLabel>
@@ -183,9 +183,9 @@ function NotificationCenterContent(props: {
         {quietHistory(showTask)}
         {loadMore}
       </>
-      <Drawer title="Notification settings" open={preferencesOpen} onClose={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} destroyOnClose>
+      <DrawerPanel title="Notification settings" open={preferencesOpen} onDismiss={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} unmountOnClose>
         <NotificationPreferences apiPath={props.preferencesApiPath} />
-      </Drawer>
+      </DrawerPanel>
     </div>
   );
 }
@@ -213,7 +213,7 @@ function stateLabel(notification: OperatorConsoleNotification): string {
 function NotificationTask(props: {
   notification: OperatorConsoleNotification; expanded: boolean; onToggle: () => void; reload: () => void;
 }): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const item = props.notification;
   const [busy, setBusy] = useState(false);
   const closed = Boolean(item.dismissedAt || item.resolvedAt || item.archivedAt);
@@ -227,7 +227,7 @@ function NotificationTask(props: {
       notificationsChanged();
       props.reload();
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -251,7 +251,7 @@ function NotificationTask(props: {
       </div>
       {!closed && item.detail ? <p className="attention-detail-text">{item.detail}</p> : null}
       {!closed && firstAction ? <OperatorConsoleActions actions={[firstAction]} reload={props.reload} size="middle" /> : null}
-      {props.expanded ? <Modal title={item.title} open footer={null} onCancel={props.onToggle}>
+      {props.expanded ? <DialogPanel title={item.title} open onDismiss={props.onToggle}>
         <div className="attention-detail">
           {item.detail ? <p className="attention-detail-text">{item.detail}</p> : null}
           <OperatorConsoleActions actions={closed ? item.actions : otherActions} reload={props.reload} />
@@ -266,7 +266,7 @@ function NotificationTask(props: {
             { label: 'Notification ID', value: null, copy: item.id, technical: true }
           ]} />
         </div>
-      </Modal> : null}
+      </DialogPanel> : null}
     </article>
   </DirectoryItem>;
 }

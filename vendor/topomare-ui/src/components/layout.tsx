@@ -65,15 +65,15 @@ export { SpaceRoot as Space, SpaceCompact as ButtonGroup };
 
 export interface DividerProps extends React.HTMLAttributes<HTMLDivElement> { type?: "horizontal" | "vertical" | undefined; orientation?: string | undefined }
 export function Divider({ type = "horizontal", className, children, ...rest }: DividerProps) {
-  if (type === "vertical") return <span data-ui="divider" role="separator" aria-orientation="vertical" className={cn("mx-2 inline-block h-[1em] w-px bg-outline-variant align-middle", className)} {...rest} />;
+  if (type === "vertical") return <span data-ui="divider" role="separator" aria-orientation="vertical" className={cn("mx-2 inline-block h-[1em] w-px bg-divider align-middle", className)} {...rest} />;
   if (children) {
     return (
-      <div data-ui="divider" role="separator" className={cn("my-4 flex items-center gap-4 text-title-sm text-on-surface-variant before:h-px before:flex-1 before:bg-outline-variant after:h-px after:flex-1 after:bg-outline-variant", className)} {...rest}>
+      <div data-ui="divider" role="separator" className={cn("my-4 flex items-center gap-4 text-row-heading text-dim-fg before:h-px before:flex-1 before:bg-divider after:h-px after:flex-1 after:bg-divider", className)} {...rest}>
         {children}
       </div>
     );
   }
-  return <div data-ui="divider" role="separator" className={cn("my-4 h-px w-full bg-outline-variant", className)} {...rest} />;
+  return <div data-ui="divider" role="separator" className={cn("my-4 h-px w-full bg-divider", className)} {...rest} />;
 }
 
 /* Grid ---------------------------------------------------------------------------------------- */
@@ -99,60 +99,13 @@ export function useBreakpoint(): ScreenMap {
   return screens;
 }
 
-const RowContext = React.createContext<number>(0);
-export interface RowProps extends React.HTMLAttributes<HTMLDivElement> {
-  gutter?: number | [number, number] | undefined;
-  align?: "top" | "middle" | "bottom" | undefined;
-  justify?: "start" | "end" | "center" | "space-between" | "space-around" | undefined;
-  wrap?: boolean | undefined;
-}
-export function Row({ gutter = 0, align, justify, wrap = true, className, style, ...rest }: RowProps) {
-  const [x, y] = Array.isArray(gutter) ? gutter : [gutter, 0];
-  return (
-    <RowContext.Provider value={x}>
-      <div
-        data-ui="row"
-        className={cn(
-          "flex", wrap && "flex-wrap",
-          align === "middle" && "items-center", align === "bottom" && "items-end", align === "top" && "items-start",
-          justify === "center" && "justify-center", justify === "end" && "justify-end",
-          justify === "space-between" && "justify-between", justify === "space-around" && "justify-around",
-          className,
-        )}
-        style={{ marginInline: -x / 2, rowGap: y, ...style }}
-        {...rest}
-      />
-    </RowContext.Provider>
-  );
-}
-
-type Span = number | undefined;
-export interface ColProps extends React.HTMLAttributes<HTMLDivElement> { span?: Span; xs?: Span; sm?: Span; md?: Span; lg?: Span; xl?: Span; xxl?: Span; flex?: string | number | undefined }
-export function Col({ span, xs, sm, md, lg, xl, xxl, flex, className, style, ...rest }: ColProps) {
-  const gutter = React.useContext(RowContext);
-  const screens = useBreakpoint();
-  let active = span ?? 24;
-  for (const [key, value] of [["xs", xs], ["sm", sm], ["md", md], ["lg", lg], ["xl", xl], ["xxl", xxl]] as const) {
-    if (value !== undefined && screens[key]) active = value;
-  }
-  const width = flex === undefined ? `${(active / 24) * 100}%` : undefined;
-  return (
-    <div
-      data-ui="col"
-      className={cn("min-w-0", active === 0 && flex === undefined && "hidden", className)}
-      style={{ flex: flex ?? `0 0 ${width}`, maxWidth: width, paddingInline: gutter / 2, ...style }}
-      {...rest}
-    />
-  );
-}
-
 /* Layout -------------------------------------------------------------------------------------- */
 
 const LayoutRoot = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(function Layout({ className, ...rest }, ref) {
-  return <div ref={ref} data-ui="layout" className={cn("flex min-h-0 flex-auto flex-col bg-surface text-on-surface has-[>[data-ui=layout-sider]]:flex-row", className)} {...rest} />;
+  return <div ref={ref} data-ui="layout" className={cn("flex min-h-0 flex-auto flex-col bg-window-bg text-window-fg has-[>[data-ui=layout-sider]]:flex-row", className)} {...rest} />;
 });
 const Header = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>(function Header({ className, ...rest }, ref) {
-  return <header ref={ref} data-ui="layout-header" className={cn("flex min-h-16 items-center gap-4 bg-surface-container px-4", className)} {...rest} />;
+  return <header ref={ref} data-ui="layout-header" className={cn("flex min-h-16 items-center gap-4 bg-card-bg px-4", className)} {...rest} />;
 });
 const Content = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>(function Content({ className, ...rest }, ref) {
   return <main ref={ref} data-ui="layout-content" className={cn("min-h-0 min-w-0 flex-auto", className)} {...rest} />;
@@ -162,6 +115,6 @@ const Footer = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>(
 });
 export interface SiderProps extends React.HTMLAttributes<HTMLElement> { width?: number | string | undefined; collapsed?: boolean | undefined; collapsedWidth?: number | undefined }
 const Sider = React.forwardRef<HTMLElement, SiderProps>(function Sider({ width = 240, collapsed, collapsedWidth = 80, className, style, ...rest }, ref) {
-  return <aside ref={ref} data-ui="layout-sider" className={cn("shrink-0 bg-surface-low", className)} style={{ width: collapsed ? collapsedWidth : width, ...style }} {...rest} />;
+  return <aside ref={ref} data-ui="layout-sider" className={cn("shrink-0 bg-view-bg", className)} style={{ width: collapsed ? collapsedWidth : width, ...style }} {...rest} />;
 });
 export { LayoutRoot as Layout, Content as LayoutContent, Header as LayoutHeader, Footer as LayoutFooter, Sider as LayoutSidebar };

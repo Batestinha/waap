@@ -1,4 +1,4 @@
-import { useFeedback, InputNumber, Select, BodyParagraph } from "#ui";
+import { useFeedback, InputNumber, ComboBox, BodyParagraph } from "#ui";
 
 import { useId } from 'react';
 import type { ConsolePersonalityState } from '../../../types';
@@ -39,7 +39,7 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
   change: (mode: string, extra?: Record<string, unknown>) => Promise<boolean>;
 }) {
   const id = useId();
-  const { modal } = useFeedback();
+  const { dialogs } = useFeedback();
   const { config } = state;
   const local = accountOptions(state.accounts, 'ollama', config.localAccountId);
   const cloud = accountOptions(state.accounts, 'openai', config.cloudAccountId);
@@ -50,11 +50,10 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
     const external = (patch.mode ?? config.mode) === 'hybrid' &&
       (patch.mode !== undefined || patch.cloudAccountId !== undefined || patch.localAccountId !== undefined);
     if (!external) return void change('SEMANTIC_HUMOUR', { config: patch });
-    modal.confirm({
+    dialogs.confirm({
       title: 'Allow cloud processing for this Bot Profile?',
       content: 'If local classification is unavailable or inconclusive, the selected OpenAI account can receive the eligible remark and its linked setup. Cloud requests count against both limits.',
-      okText: 'Allow cloud processing',
-      onOk: () => change('SEMANTIC_HUMOUR', { config: patch, confirmCloud: true })
+      confirm: { label: 'Allow cloud processing', onPress: () => change('SEMANTIC_HUMOUR', { config: patch, confirmCloud: true }) },
     });
   }
 
@@ -66,17 +65,17 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
   };
   return <div className="m-setting-rows">
     <SettingRow label="Local classification account" htmlFor={id + '-local'}>
-      <Select id={id + '-local'} className="full-width" value={config.localAccountId ?? undefined} showSearch allowClear={config.mode !== 'local'}
-        optionFilterProp="label" placeholder="Optional Ollama account" options={local} disabled={disabled}
+      <ComboBox id={id + '-local'} className="full-width" value={config.localAccountId ?? undefined} searchable clearable={config.mode !== 'local'}
+        searchField="label" placeholder="Optional Ollama account" options={local} disabled={disabled}
         onChange={localAccountId => save({ localAccountId: localAccountId ?? null })} />
     </SettingRow>
     <SettingRow label="Cloud classification account" htmlFor={id + '-cloud'}>
-      <Select id={id + '-cloud'} className="full-width" value={config.cloudAccountId ?? undefined} showSearch
-        optionFilterProp="label" placeholder="Optional OpenAI account" options={cloud} disabled={disabled}
+      <ComboBox id={id + '-cloud'} className="full-width" value={config.cloudAccountId ?? undefined} searchable
+        searchField="label" placeholder="Optional OpenAI account" options={cloud} disabled={disabled}
         onChange={cloudAccountId => save({ cloudAccountId: cloudAccountId ?? null })} />
     </SettingRow>
     <SettingRow label="Humour recognition" htmlFor={id + '-mode'}>
-      <Select id={id + '-mode'} className="full-width" value={config.mode} disabled={disabled} options={[
+      <ComboBox id={id + '-mode'} className="full-width" value={config.mode} disabled={disabled} options={[
         { value: 'deterministic', label: 'Deterministic only' },
         { value: 'local', label: 'Local semantic classification', disabled: !localReady },
         { value: 'hybrid', label: 'Automatic (local when available, cloud fallback)', disabled: !cloudReady }

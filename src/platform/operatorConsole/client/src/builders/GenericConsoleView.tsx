@@ -1,6 +1,6 @@
 import {
-  useWatch, useForm, useFormInstance, Field, useFeedback, Alert, Button, Empty, Form, Input, InputNumber,
-  Modal, Popconfirm, Segmented, Select, Space, Switch, Table, BodyText, Heading, BodyParagraph, TextLink,
+  useFormValue, useFormController, useCurrentForm, Field, useFeedback, Alert, Button, Empty, Form, Input, InputNumber,
+  ConfirmationDialog, ConfirmAction, Segmented, ComboBox, Space, Switch, DataTable, BodyText, Heading, BodyParagraph, TextLink,
   TextArea, SearchField, CheckboxGroup,
 } from "#ui";
 
@@ -67,7 +67,7 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
       <div className="m-section-actions"><Button size="small" variant="text" aria-label="Refresh" title="Refresh" icon={<ActionIcon name="refresh" />} onClick={state.reload} /></div></div>
     <AsyncBoundary state={state}>{(raw) => {
       const parsed = parseConsoleView(raw, Object.keys(endpoints));
-      if (!parsed.ok) return <Alert type="error" showIcon message="This panel sent a view the console cannot show" description={parsed.reason} />;
+      if (!parsed.ok) return <Alert tone="error" withIcon title="This panel sent a view the console cannot show" detail={parsed.reason} />;
       const rowId = stringValue(props.context.focusRow);
       const originals = asArray(asRecord(raw).blocks);
       const blocks = parsed.view.blocks.flatMap((block, index): PresentedBlock[] => {
@@ -105,7 +105,7 @@ function ViewBlock(props: { block: ConsoleViewBlock; builder: OperatorControlBui
     case 'link': return <TextLink href={block.href} target="_blank" rel="noopener noreferrer">{block.text}</TextLink>;
     case 'heading': return <Heading level={5} style={{ margin: 0 }}>{block.text}</Heading>;
     case 'text': { const type = textType(block.tone); return <BodyParagraph {...(type ? { type } : {})} style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{block.text}</BodyParagraph>; }
-    case 'alert': return <Alert type={block.tone} showIcon message={block.title} {...(block.text ? { description: block.text } : {})} />;
+    case 'alert': return <Alert tone={block.tone} withIcon title={block.title} {...(block.text ? { description: block.text } : {})} />;
     case 'stats': return <div className="view-stats">{block.items.map((item, index) =>
       <div key={index} className="view-stat" data-tone={item.tone ?? 'default'}>
         <span className="view-stat-value">{typeof item.value === 'number' ? item.value.toLocaleString() : item.value}</span>
@@ -132,7 +132,7 @@ function ViewStructuredList(props: ViewOperations & { block: StructuredBlock; bu
   const endpoints = { ...props.endpoints };
   delete endpoints.draftCapabilities;
   if (block.draftCapabilities) endpoints.draftCapabilities = props.endpoints[block.draftCapabilities]!;
-  if (!layout.ok) return <Alert type="error" showIcon message="This editor sent a layout the console cannot show" description={layout.reason} />;
+  if (!layout.ok) return <Alert tone="error" withIcon title="This editor sent a layout the console cannot show" detail={layout.reason} />;
   return <StructuredListBody {...props.builder} context={props.context} controls={[]} config={config}
     layout={layout.layout} savedCapabilities={savedCapabilities}
     endpoints={endpoints}
@@ -188,10 +188,10 @@ function ViewTable(props: { block: PresentedTable; endpoints: Record<string, str
       {canCompare ? <Segmented size="small" aria-label="Show as" value={compare ? 'compare' : 'list'} onChange={value => setCompare(value === 'compare')}
         options={[{ value: 'list', label: 'List' }, { value: 'compare', label: 'Compare' }]} /> : null}
     </div> : null}
-    {!block.rows.length ? empty : compare && canCompare ? <Table size="small" rowKey="id" pagination={block.rows.length > CARD_PAGE ? { pageSize: CARD_PAGE } : false} scroll={{ x: true }}
-      locale={{ emptyText: empty }} dataSource={block.rows}
+    {!block.rows.length ? empty : compare && canCompare ? <DataTable size="small" getRowKey="id" pager={block.rows.length > CARD_PAGE ? { pageSize: CARD_PAGE } : undefined}
+      emptyMessage={empty} records={block.rows}
       columns={[
-        ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>, sorter: (a: typeof block.rows[number], b: typeof block.rows[number]) =>
+        ...block.columns.map((column) => ({ key: column.key, title: <span style={{ whiteSpace: 'nowrap' }}>{column.label}</span>, compare: (a: typeof block.rows[number], b: typeof block.rows[number]) =>
           String(a.cells[column.key] ?? '').localeCompare(String(b.cells[column.key] ?? ''), undefined, { numeric: true }),
           render: (_: unknown, row: typeof block.rows[number]) => cellText(row.cells[column.key]) })),
         ...(withActions ? [{ key: '__actions', title: '', render: (_: unknown, row: typeof block.rows[number]) => <Space wrap>{buttons(row.actions ?? [])}</Space> }] : [])
@@ -228,14 +228,14 @@ function ViewTable(props: { block: PresentedTable; endpoints: Record<string, str
 }
 
 function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }): ReactElement {
-  const [form] = useForm();
+  const form = useFormController();
   const initial = useMemo(() => Object.fromEntries(props.block.fields.map((field) => [field.key, field.value ?? (field.kind === 'switch' ? false : undefined)])), [props.block]);
   // Reloads after an unrelated action can return the same saved draft while the operator is typing.
   const source = JSON.stringify(initial);
-  useEffect(() => { form.setFieldsValue(JSON.parse(source)); }, [form, source]);
+  useEffect(() => { form.patchValues(JSON.parse(source)); }, [form, source]);
   const run = useViewAction(props);
-  return <Form form={form} layout="vertical" initialValues={initial}
-    onFinish={(values: Record<string, unknown>) => void run(props.block.submit, values)}>
+  return <Form controller={form} layout="vertical" defaultValues={initial}
+    onValidSubmit={(values: Record<string, unknown>) => void run(props.block.submit, values)}>
     {props.block.fields.map((field) => <ViewFormItem key={field.key} field={field} endpoints={props.endpoints} context={props.context} />)}
     <Button type="submit" variant={props.block.submit.tone === 'primary' ? 'primary' : 'default'} destructive={props.block.submit.tone === 'danger'}>{props.block.submit.label}</Button>
   </Form>;
@@ -244,12 +244,12 @@ function ViewForm(props: { block: Extract<ConsoleViewBlock, { type: 'form' }>; e
 /** One form field; with `visibleWhen` it shows (and submits) only while the named field holds one of the values. */
 function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string, string>; context: Record<string, string> }): ReactElement | null {
   const { field } = props;
-  const form = useFormInstance();
-  const watched: unknown = useWatch(field.visibleWhen ? field.visibleWhen.field : '__unwatched__', form);
+  const form = useCurrentForm();
+  const watched: unknown = useFormValue(field.visibleWhen ? field.visibleWhen.field : '__unwatched__', form);
   if (field.visibleWhen && !field.visibleWhen.values.includes(String(watched ?? ''))) return null;
   // Keep schema-provided labels in flow so long instructions can wrap.
   return <Field className="view-form-field" layout="horizontal" name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
-    valuePropName={field.kind === 'switch' ? 'checked' : 'value'} rules={[
+    bindChecked={field.kind === 'switch'} rules={[
       ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
       ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : []),
       ...(field.kind === 'date' ? [{ pattern: /^\d{4}-\d{2}-\d{2}$/, message: `${field.label}: use a date like 2026-12-01.` }] : [])
@@ -265,8 +265,8 @@ type LookupPage = { options: Array<{ value: string; label: string }>; next?: str
 function ViewLookupSelect({ field, endpoints, context, value, onChange }: { field: ConsoleViewField; endpoints: Record<string, string>;
   context: Record<string, string>; value?: string; onChange?: (value: string | undefined) => void }): ReactElement {
   const lookup = field.lookup!;
-  const form = useFormInstance();
-  const answers = useWatch((values: Record<string, unknown>) => Object.fromEntries(
+  const form = useCurrentForm();
+  const answers = useFormValue((values: Record<string, unknown>) => Object.fromEntries(
     (lookup.dependsOn ?? []).flatMap(key => typeof values[key] === 'string' ? [[key, values[key]]] : [])), form);
   const dependency = JSON.stringify(answers ?? {});
   const previous = useRef(dependency);
@@ -280,7 +280,7 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
   useEffect(() => {
     if (previous.current === dependency) return;
     previous.current = dependency;
-    form.setFieldValue(field.key, undefined);
+    form.setValue(field.key, undefined);
     setCursor(undefined);
   }, [dependency, field.key, form]);
 
@@ -316,11 +316,11 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
 
   const options = activeQuery === query ? page.options : field.options ?? [];
   const more = activeQuery === query ? page.next : undefined;
-  return <Select aria-label={field.label} showSearch filterOption={false} allowClear value={value ?? null}
+  return <ComboBox aria-label={field.label} searchable filter={false} clearable value={value ?? null}
     disabled={waitingForParent} loading={busy} options={options} onChange={next => onChange?.(next ?? undefined)}
-    onOpenChange={setOpen} onSearch={next => { setSearch(next); setCursor(undefined); }}
-    notFoundContent={error || (busy ? 'Loading…' : 'No choices')}
-    popupRender={menu => <>{menu}{more && !error ? <Button variant="link" busy={busy}
+    onOpenChange={setOpen} onQueryChange={next => { setSearch(next); setCursor(undefined); }}
+    emptyMessage={error || (busy ? 'Loading…' : 'No choices')}
+    renderMenu={menu => <>{menu}{more && !error ? <Button variant="link" busy={busy}
       onMouseDown={event => event.preventDefault()} onClick={() => setCursor(more)}>Load more</Button> : null}</>} />;
 }
 
@@ -331,7 +331,7 @@ function WorkflowFieldInput(props: { catalog: string | undefined; routing?: Cons
     { runtimeBindingId: props.context.runtimeBindingId, scopeId: props.context.scopeId }) : null;
   const catalog = useOptionalPageData<{ actions: WorkflowBuilderAction[] }>(path, 0, () => undefined);
   return <Space direction="vertical" className="full-width">
-    {catalog.error ? <Alert type="warning" message={catalog.error} /> : null}
+    {catalog.error ? <Alert tone="warning" title={catalog.error} /> : null}
     <WorkflowProgramBuilder routing={props.routing} actions={catalog.data?.actions ?? []} value={props.value ?? undefined}
       onChange={(program) => props.onChange?.(program ?? null)} />
   </Space>;
@@ -349,7 +349,7 @@ function ViewActionButton(props: { titleText?: string | undefined; action: Conso
     {props.titleText ?? props.action.label}
   </Button>;
   return props.action.confirm
-    ? <Popconfirm title={props.action.confirm.title} {...(props.action.confirm.text ? { description: props.action.confirm.text } : {})} onConfirm={() => go()}>{button}</Popconfirm>
+    ? <ConfirmAction confirm={{ onPress: () => go() }} title={props.action.confirm.title} {...(props.action.confirm.text ? { description: props.action.confirm.text } : {})}>{button}</ConfirmAction>
     : button;
 }
 
@@ -357,7 +357,7 @@ function ViewActionButton(props: { titleText?: string | undefined; action: Conso
 function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleViewField[]; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [form] = useForm();
+  const form = useFormController();
   const run = useViewAction(props);
   const { action } = props;
   const danger = action.tone === 'danger';
@@ -368,13 +368,13 @@ function ViewActionDialog(props: { action: ConsoleViewAction; fields: ConsoleVie
   };
   return <>
     <Button {...(props.size ? { size: props.size } : {})} disabled={props.disabled} variant={action.tone === 'primary' ? 'primary' : 'default'} destructive={danger} onClick={() => setOpen(true)}>{action.label}</Button>
-    <Modal open={open} title={action.confirm?.title ?? action.label} okText={action.label} okButtonProps={{ destructive: danger, busy }} cancelButtonProps={{ disabled: busy }}
-      destroyOnHidden onCancel={() => setOpen(false)} onOk={() => form.submit()}>
+    <ConfirmationDialog cancelButton={{ disabled: busy }} confirm={{ label: action.label, onPress: () => form.submit(), destructive: danger, busy }} open={open} title={action.confirm?.title ?? action.label}
+      unmountOnClose onDismiss={() => setOpen(false)}>
       {action.confirm?.text ? <BodyParagraph style={{ whiteSpace: 'pre-wrap' }}>{action.confirm.text}</BodyParagraph> : null}
-      <Form form={form} layout="vertical" preserve={false} initialValues={initial} onFinish={(values: Record<string, unknown>) => void submit(values)}>
+      <Form controller={form} layout="vertical" defaultValues={initial} onValidSubmit={(values: Record<string, unknown>) => void submit(values)}>
         {props.fields.map((field) => <ViewFormItem key={field.key} field={field} endpoints={props.endpoints} context={props.context} />)}
       </Form>
-    </Modal>
+    </ConfirmationDialog>
   </>;
 }
 
@@ -395,7 +395,7 @@ function panelParams(values: Record<string, unknown>) {
 }
 
 function useViewAction(props: { endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void }) {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const readPanel = useContext(ReadPanel);
   /** True when the action ran; failures are shown, not thrown. */
   return async (action: ConsoleViewAction, values: Record<string, unknown> = {}): Promise<boolean> => {
@@ -411,12 +411,12 @@ function useViewAction(props: { endpoints: Record<string, string>; context: Reco
         return true;
       }
       const notice = consoleViewActionNotice(response);
-      if (notice) message.open({ type: notice.tone, content: notice.text, duration: 8 });
-      else message.success(`${action.label}: done.`);
+      if (notice) toast.post({ tone: notice.tone, text: notice.text, timeoutMs: 8_000 });
+      else toast.success(`${action.label}: done.`);
       props.onDone();
       return true;
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
       return false;
     }
   };
@@ -427,7 +427,7 @@ function fieldInput(field: ConsoleViewField): ReactElement {
     case 'textarea': return <TextArea autoSize={{ minRows: 3, maxRows: 12 }} aria-label={field.label} />;
     case 'number': return <InputNumber aria-label={field.label} className="full-width" />;
     case 'switch': return <Switch aria-label={field.label} />;
-    case 'select': return <Select aria-label={field.label} options={field.options ?? []} />;
+    case 'select': return <ComboBox aria-label={field.label} options={field.options ?? []} />;
     // A short fixed list (weekdays, for example) reads best as checkboxes.
     case 'multiselect': return <CheckboxGroup aria-label={field.label} options={field.options ?? []} />;
     case 'time': return <Input type="time" step={60} aria-label={field.label} style={{ maxWidth: 140 }} />;

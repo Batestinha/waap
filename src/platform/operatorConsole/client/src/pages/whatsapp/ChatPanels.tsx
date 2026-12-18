@@ -1,7 +1,7 @@
 import { taskTitle, taskDestination } from '../../../../chatSurfacesContract';
 import { useLinkedPanel } from './useLinkedPanel';
 import { createContext, useContext, useState } from 'react';
-import { Alert, Button, Collapse, Select, Space, BodyText, BodyParagraph } from '#ui';
+import { Alert, Button, Accordion, ComboBox, Space, BodyText, BodyParagraph } from '#ui';
 import { PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
 import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from 'lucide-react';
@@ -27,7 +27,7 @@ export function InlinePanel(props: InlineProps) {
   const context = slot.contexts.find(choice => choice.key === picked)
     ?? (slot.contexts.length === 1 ? slot.contexts[0] : undefined);
   const content = <Space direction="vertical" className="full-width">
-    {slot.contexts.length > 1 && <Select className="full-width" aria-label="Community or Bot Profile" showSearch optionFilterProp="label"
+    {slot.contexts.length > 1 && <ComboBox className="full-width" aria-label="Community or Bot Profile" searchable searchField="label"
       placeholder="Choose a community or Bot Profile" value={picked || null} onChange={setPicked}
       options={slot.contexts.map(choice => ({ value: choice.key, label: choice.label }))} />}
     {context && <ResolvedPanel {...props} key={[props.host.runtimeBindingId, props.host.chatId, context.key, props.member?.identityId].join('|')} selected={context} />}
@@ -56,7 +56,7 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
           Bot profile · <strong>{owner.name}</strong>. Changes apply to the whole management unit.{' '}
           <Link to={withQueryParams('/bots/units', { scopeId })}>Manage unit</Link>
         </BodyParagraph>
-        <Collapse ghost items={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={scopeId} /> }]} />
+        <Accordion flat sections={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={scopeId} /> }]} />
         <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} visibleWhen={slot.visibleWhen} memberIdentity={member?.identityId}
           actions={[]} runAction={actions.runAction} controls={data.controls} communityLocale={data.locale ?? 'en'}
           onChanged={() => {}} reloadControls={controls.reload} />
@@ -64,7 +64,7 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
       {inherited && <BodyParagraph type="secondary">
         This group follows its community policy. <Link to={{ pathname: location.pathname, search: params.toString() }}>Manage in {selected.label}</Link>
       </BodyParagraph>}
-      {slot.panelIds.length > 0 && !panels.length && <Alert type="warning" message="This extension is unavailable for your account." />}
+      {slot.panelIds.length > 0 && !panels.length && <Alert tone="warning" title="This extension is unavailable for your account." />}
       {panels.map(panel => <OperatorControlBuilderHost key={panel.descriptor.id}
         context={{ pluginId, runtimeBindingId, scopeId, target: selected.target, targetId: host.chatId, contextKey: selected.key,
           consoleExtension: slot.extensionId ?? slot.toolId, memberWid: member?.wid, focusRow, formOnly: slot.placement === 'poll', listOnly: slot.placement === 'polls' }}
@@ -94,12 +94,12 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
     : '[data-ui="collapse-header"]');
   return <div className="chat-panel-list">
     {[...groups].map(([title, list]) => <div key={title} ref={title === open ? target : undefined}>
-      <Collapse key={title === open ? linkKey : 'local'} ghost className="chat-panel-disclosure"
-      defaultActiveKey={open === title ? [title] : []} items={[{
+      <Accordion key={title === open ? linkKey : 'local'} flat className="chat-panel-disclosure"
+      defaultValue={open === title ? [title] : []} sections={[{
         key: title, label: title,
         extra: <span className="chat-panel-source"><Puzzle size={12} aria-hidden /> {[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
         children: list.length === 1 ? <InlinePanel host={host} slot={list[0]!} member={member} insideCollapse />
-          : <Collapse ghost defaultActiveKey={title === open && nested ? [nested] : []} items={list.map(slot => ({
+          : <Accordion flat defaultValue={title === open && nested ? [nested] : []} sections={list.map(slot => ({
             key: slot.pluginId + '/' + slot.id, label: slot.pluginName,
             children: <InlinePanel host={host} slot={slot} member={member} insideCollapse />
           }))} />

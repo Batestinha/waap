@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, Card, Empty, Modal, Space, Spin, Tooltip, BodyText, SearchField } from "#ui";
+import { useFeedback, Alert, Button, Card, Empty, DialogPanel, Space, LoadingIndicator, Tooltip, BodyText, SearchField } from "#ui";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { ImageUp, Shapes, Undo2 } from 'lucide-react';
@@ -74,7 +74,7 @@ async function squarePhoto(file: File): Promise<string> {
 function Preview(props: { url: string | null; label: string; loading?: boolean }): ReactElement {
   return <div style={{ width: 96, height: 96, borderRadius: 12, overflow: 'hidden', background: '#E4E4E4', flex: 'none',
     display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-    {props.loading ? <Spin size="small" /> : props.url ? <img src={props.url} alt={props.label} width={96} height={96} /> : null}
+    {props.loading ? <LoadingIndicator size="small" /> : props.url ? <img src={props.url} alt={props.label} width={96} height={96} /> : null}
   </div>;
 }
 
@@ -83,7 +83,7 @@ function Preview(props: { url: string | null; label: string; loading?: boolean }
  * Picking or uploading saves the setting at once; the plugin applies it to the group.
  */
 export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement {
-  const { message } = useFeedback();
+  const { toast } = useFeedback();
   const descriptor = props.control.descriptor;
   const endpoints = descriptor.ui.builderEndpoints ?? {};
   const path = configPath(props);
@@ -161,14 +161,14 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
       if (stored.kind !== 'photo') throw new Error('The plugin did not keep the photo.');
       await save(stored.value, 'Photo saved.');
     } catch (error) {
-      message.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setBusy(false);
       if (fileInput.current) fileInput.current.value = '';
     }
   };
 
-  if (!path) return <Alert type="error" showIcon message="This picture setting has no configuration path." />;
+  if (!path) return <Alert tone="error" withIcon title="This picture setting has no configuration path." />;
   const defaultValue = catalog?.defaultValue ?? '';
   const isDefault = value.kind === 'default' || (value.kind === 'icon' && value.name === defaultValue);
   return <Card title={descriptor.ui.label ?? descriptor.label} size="small">
@@ -177,7 +177,7 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
       <Space direction="vertical" size={8}>
         <BodyText>{description}</BodyText>
         {descriptor.ui.helpText ? <BodyText type="secondary">{descriptor.ui.helpText}</BodyText> : null}
-        {catalogError ? <Alert type="warning" showIcon message={`The icons could not be loaded: ${catalogError}`} /> : null}
+        {catalogError ? <Alert tone="warning" withIcon title={`The icons could not be loaded: ${catalogError}`} /> : null}
         <Space wrap>
           <Button icon={<Shapes size={15} />} disabled={!catalog || busy} onClick={() => { setQuery(''); setPicking(true); }}>Choose an icon</Button>
           {endpoints.upload ? <Button icon={<ImageUp size={15} />} busy={busy} onClick={() => fileInput.current?.click()}>Upload a photo</Button> : null}
@@ -187,7 +187,7 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
           onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); }} />
       </Space>
     </Space>
-    <Modal open={picking} title="Choose an icon" footer={null} width={720} onCancel={() => setPicking(false)} destroyOnHidden>
+    <DialogPanel open={picking} title="Choose an icon" width={720} onDismiss={() => setPicking(false)} unmountOnClose>
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
         <SearchField allowClear autoFocus placeholder={`Search ${catalog ? Object.keys(catalog.icons).length : ''} icons`}
           value={query} onChange={event => setQuery(event.target.value)} />
@@ -205,6 +205,6 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
           Showing {results.names.length} of {results.total}. Type more of the name to narrow it down.
         </BodyText> : null}
       </Space>
-    </Modal>
+    </DialogPanel>
   </Card>;
 }

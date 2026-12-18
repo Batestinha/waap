@@ -3,20 +3,20 @@
 /* Readable ink and interactive outlines use steps of the same hues. The original
    border token still serves separators that do not identify a control. */
 :root, [data-theme] {
-  --ui-surface: var(--wa-background);
-  --ui-surface-container-low: color-mix(in srgb, var(--wa-background) 70%, var(--wa-card));
-  --ui-surface-container: color-mix(in srgb, var(--wa-background) 40%, var(--wa-card));
-  --ui-surface-container-high: color-mix(in srgb, var(--wa-background) 15%, var(--wa-card));
-  --ui-surface-container-highest: var(--wa-card);
-  --ui-on-surface: var(--wa-foreground);
-  --ui-on-surface-variant: var(--wa-muted-text);
-  --ui-on-surface-muted: var(--wa-muted-text);
-  --ui-outline: var(--wa-frame);
-  --ui-outline-variant: var(--wa-frame);
-  --ui-primary: var(--wa-primary);
-  --ui-on-primary: var(--wa-primary-foreground);
-  --ui-primary-container: var(--wa-secondary);
-  --ui-on-primary-container: var(--wa-primary-text);
+  --ui-window-bg: var(--wa-background);
+  --ui-view-bg: color-mix(in srgb, var(--wa-background) 70%, var(--wa-card));
+  --ui-card-bg: color-mix(in srgb, var(--wa-background) 40%, var(--wa-card));
+  --ui-popover-bg: color-mix(in srgb, var(--wa-background) 15%, var(--wa-card));
+  --ui-hover-bg: var(--wa-card);
+  --ui-window-fg: var(--wa-foreground);
+  --ui-dim-fg: var(--wa-muted-text);
+  --ui-muted-fg: var(--wa-muted-text);
+  --ui-frame: var(--wa-frame);
+  --ui-divider: var(--wa-frame);
+  --ui-accent: var(--wa-primary);
+  --ui-accent-fg: var(--wa-primary-foreground);
+  --ui-accent-tint: var(--wa-secondary);
+  --ui-accent-ink: var(--wa-primary-text);
   --ui-error: var(--wa-error-text);
   --ui-warning: var(--wa-warning-text);
   --ui-success: var(--wa-success-text);
@@ -52,8 +52,8 @@
   --adw-success-text: var(--wa-success-text);
   --adw-warning: var(--wa-warning-text);
   --adw-warning-text: var(--wa-warning-text);
-  --ui-on-primary: var(--wa-primary-foreground);
-  --ui-primary-container: var(--wa-secondary);
+  --ui-accent-fg: var(--wa-primary-foreground);
+  --ui-accent-tint: var(--wa-secondary);
   --ui-info: var(--wa-info-text);
   --ui-info-container: color-mix(in srgb, var(--wa-info) 10%, var(--wa-background));
   --ui-focus: var(--wa-ring);
