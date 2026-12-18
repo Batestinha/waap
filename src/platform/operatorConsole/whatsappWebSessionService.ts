@@ -832,7 +832,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       }
       if (engine instanceof PrimaryDeviceViewportEngine && engine.canOpenPanels &&
           (input.chatId.endsWith('@g.us') || input.chatId.endsWith('@lid'))) {
-        const title = await this.primaryChatTitle(viewer.whatsAppSessionId, input.chatId);
+        const title = await this.primaryChatTitle(viewer.whatsAppSessionId, expectedWid, input.chatId);
         authorize();
         if (!title) {
           throw Object.assign(new Error('The requested Android chat could not be verified.'), { statusCode: 409 });
@@ -850,14 +850,16 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return run({ action: 'drop', x, y });
   }
 
-  private async primaryChatTitle(whatsAppSessionId: string, chatId: string): Promise<string | undefined> {
-    const bindings = await this.db.runtimeBinding.findMany({
-      where: { whatsAppSessionId },
-      take: 2,
-      select: { id: true }
+  private async primaryChatTitle(whatsAppSessionId: string, expectedNumber: string, chatId: string): Promise<string | undefined> {
+    const session = await this.db.whatsAppSession.findUnique({
+      where: { id: whatsAppSessionId },
+      select: { account: { select: { phoneNumber: true, runtimeBinding: { select: { id: true } } } } }
     });
-    if (bindings.length !== 1) return undefined;
-    const target = { runtimeBindingId: bindings[0]!.id, chatId };
+    const binding = session?.account?.runtimeBinding;
+    if (!binding || primaryDeviceNumber(normalizePhoneNumber(session?.account?.phoneNumber ?? '')) !== expectedNumber) {
+      return undefined;
+    }
+    const target = { runtimeBindingId: binding.id, chatId };
     const chat = await this.db.waChat.findUnique({
       where: { runtimeBindingId_chatId: target },
       select: { displayName: true }
