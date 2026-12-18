@@ -292,7 +292,6 @@ describe('operator console', () => {
       'work-queues',
       'ai-routing',
       'chat-archive',
-      'profile-replies',
       'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
@@ -395,7 +394,7 @@ describe('operator console', () => {
       'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'WhatsApp Remote', 'Platform', 'Operations'
     ]);
     expect(settingsPages.filter(page => page.navParentId).map(page => [page.id, page.navParentId])).toEqual([
-      ['profile-replies', 'scopes'], ['dovecote', 'whatsapp-accounts-providers']
+      ['dovecote', 'whatsapp-accounts-providers']
     ]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
@@ -3916,8 +3915,8 @@ describe('operator console', () => {
     expect(scopesPage).not.toContain("setFieldValue('scopeId'");
     expect(app).toContain('Community member archive access');
     expect(app).not.toContain('Command history fetch');
-    expect(scopesPage).toContain("withQueryParams('/bots/profile-replies', {");
-    expect(scopesPage).toContain('Edit profile replies and notices');
+    expect(scopesPage).toContain('<ProfileRepliesPanel');
+    expect(scopesPage).not.toContain('/bots/profile-replies');
     expect(app).toContain('function ArchiveEntryPolicy');
     expect(app).toContain('Enabled by the account policy');
     expect(app).not.toContain('Global toggle enabled: /history fetch is on for all archived groups.');

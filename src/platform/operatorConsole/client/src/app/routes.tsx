@@ -70,10 +70,6 @@ export function PageRouter(props: {
     next.set('filter', 'people');
     return <Navigate replace to={'/chats?' + next} />;
   }
-  if (page.id === 'platform-messages' && requested.get('scopeId')) {
-    const profileReplies = props.pages.find(candidate => candidate.id === 'profile-replies');
-    if (profileReplies) return <Navigate replace to={profileReplies.path + location.search} />;
-  }
   const accountSetting = page.rendererOptions?.accountSetting === true;
   const named = requested.has('account') || requested.has('runtimeBindingId');
   if ((accountSetting || page.rendererOptions?.personAccess === true) && !named && accounts.settingsPage) return <Result title="Choose the account to configure"

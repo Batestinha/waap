@@ -65,7 +65,9 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'whatsapp-web' ? { path: '/native-ui', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], navHidden: false,
         contextPicker: 'account' as const, title: 'WhatsApp Remote',
         description: 'The account\'s own WhatsApp screens: Primary, the primary device\'s screen, and Web, WhatsApp Web. Messages sent here skip the bot.' } : {}),
-      ...(page.id === 'scopes' ? { title: 'Units', navLabel: 'Units', runtimeContext: 'hidden' as const, path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, ...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' }], description: 'Manage responsibility, profiles, coverage and contact policies.' } : {}),
+      ...(page.id === 'scopes' ? { title: 'Units', navLabel: 'Units', runtimeContext: 'hidden' as const, path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, ...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' },
+        // A profile's replies are a tab of its editor; their old pages open it there.
+        { path: '/bots/profile-replies', search: '?scopeTab=replies' }, { path: '/runtime/messages', search: '?scopeTab=replies' }], description: 'Manage responsibility, profiles, coverage and contact policies.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & Devices', navLabel: 'Accounts',
         description: 'WhatsApp numbers, their primary devices and linked devices.', navHidden: false, runtimeContext: 'hidden',
         accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account details', icon: 'qr-code', tabs: [
@@ -90,10 +92,6 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   if (pacing) presented.push({ ...pacing, id: 'message-formats', title: 'Message formats', navLabel: 'Message formats',
     order: 33, path: '/platform/message-formats', routeAliases: [], controlFilter: { ids: NATIVE_CONTROL_IDS },
     rendererOptions: { preferenceRows: true, mobileNavLabel: 'Formats' }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
-  const replies = presented.find(page => page.id === 'platform-messages');
-  if (replies) presented.push({ ...replies, id: 'profile-replies', title: 'Profile replies', navLabel: 'Replies',
-    description: 'Core replies and notices for this Bot Profile.', path: '/bots/profile-replies', navHidden: true, navParentId: 'scopes', contextPicker: 'account', routeAliases: [{ path: replies.path }], workspace: workspaces.bots,
-    rendererOptions: { ...replies.rendererOptions, accountSetting: false, profileOnly: true, allowAccountDefault: false } });
   const overview=presented.find(page => page.id === 'operator-overview');
   if(overview)presented.push({...overview,id:'operator-activity',title:'Activity',description:'What changed in this console, and what the bot and its plugins did.',navLabel:'Activity',path:'/operations/activity',routeAliases:[],renderer:'activity',order:40.5,rendererOptions:{}});
   if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',

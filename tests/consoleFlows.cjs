@@ -641,6 +641,10 @@ async function run(browser,width,lang){
     await go('/bots/profile-replies?scopeId=club&runtimeBindingId=b0');
     await shot('replies');
     await visible('.profile-reply-preview strong');
+    // The old page opens the Replies tab of the profile, inside its unit.
+    assert.equal(new URL(page.url()).searchParams.get('scopeTab'),'replies');
+    assert.equal(await page.$eval('.profile-sections [role=tab][aria-selected=true]',el=>el.innerText.trim()),'Replies');
+    await page.$eval('.profile-reply-preview strong',el=>el.scrollIntoView({block:'center'}));
     assert(await page.$eval('.profile-reply-preview strong',el=>{
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
