@@ -51,6 +51,7 @@ export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
 export function UnitWorkspace({ page, chatId, initial, identityId }: {
   page: RoutedPageProps; chatId?: string; initial?: string; identityId?: string | null | undefined
 }) {
+  const selectionSlot = useHeaderSlot("selection");
   const header = useHeaderSlot("actions");
   const { data, error, reload } = useBotLibrary(page.refreshKey);
   const [params, setParams] = useSearchParams();
@@ -133,6 +134,10 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     {!selecting && (!chatId || identityId) && <Button variant="text" icon={<Plus size={16} />} title="Create Personal Unit…"
       aria-label="Create Personal Unit…" onClick={() => { fail(''); setDialog('personal'); }} />}
   </>;
+  const actionBar = selecting && <div className="pref-actions" role="toolbar" aria-label="Selection">
+    <span role="status">{batch.length} selected</span>
+    <Button variant="primary" disabled={!batch.length} onClick={() => { fail(''); setDialog('batch'); }}>Assign To…</Button>
+  </div>;
   const candidates = unassigned.filter(c => (chatId || eligible(c) || showInactive) && (!chatId || c.chatId === chatId) && found([c.name, c.chatId, c.parentName ?? '']));
   return <div className="m-page pref-page">
     {!chatId && <>
@@ -174,10 +179,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
                 : <Button variant="text" disabled={working || !eligible(c)} onClick={() => { choose([c.chatId]); fail(''); setDialog('single'); }}>Assign…</Button>}
             </SettingRow>)}
         </Section>)}
-      {selecting && <div className="pref-actions" role="toolbar" aria-label="Selection">
-        {batch.length} selected
-        <Button variant="primary" disabled={!batch.length} onClick={() => { fail(''); setDialog('batch'); }}>Assign To…</Button>
-      </div>}
+      {selectionSlot ? <HeaderSlot name="selection">{actionBar}</HeaderSlot> : actionBar}
     </> : <>
       {matches.length > 1 && <Alert tone="info" title="This legacy profile has independent copies. Choose the owning unit." />}
       <Section boxed title="Managed Units">

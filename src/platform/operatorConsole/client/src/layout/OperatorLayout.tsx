@@ -50,6 +50,7 @@ export function OperatorLayout(props: {
     if (meta) meta.content = getComputedStyle(document.documentElement).backgroundColor;
   }, [resolvedTheme]);
   const [switcher, setSwitcher] = useState<HTMLElement | null>(null);
+  const [selectionSlot, setSelectionSlot] = useState<HTMLElement | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [menuActionsSlot, setMenuActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
@@ -86,12 +87,12 @@ export function OperatorLayout(props: {
     return () => { observer.disconnect(); actions.disconnect(); };
   }, [isMobile]);
   const slots = useMemo(() => ({
-    switcher, actions: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, chrome: chromeSlot,
+    switcher, selection: selectionSlot, actions: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, chrome: chromeSlot,
     searchAction: searchActionSlot,
     filters: filtersSlot, search: searchSlot, banner: bannerSlot,
     openOptions: compactMenu ? () => setMainMenuOpen(true) : undefined,
     dismissMenu: compactMenu ? () => setMainMenuOpen(false) : undefined,
-  }), [switcher, actionsSlot, menuActionsSlot, toolsSlot, chromeSlot, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
+  }), [switcher, selectionSlot, actionsSlot, menuActionsSlot, toolsSlot, chromeSlot, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
   const location = useLocation();
   useEffect(() => setMainMenuOpen(false), [location.key, compactMenu]);
   const navigate = useNavigate();
@@ -441,6 +442,7 @@ export function OperatorLayout(props: {
       }}>
         {props.children}
       </Content>
+      <div className="pref-selection-slot" ref={setSelectionSlot} />
       {isMobile && <div className="pref-switcher pref-bottom" ref={setSwitcher} />}
     </WorkspaceShell>
     {drawer}
