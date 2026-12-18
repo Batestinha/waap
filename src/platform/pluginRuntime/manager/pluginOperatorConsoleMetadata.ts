@@ -2,6 +2,7 @@ import { consolePanelPurposeSchema, chatPanelSchema, chatComposerToolSchema, cha
 import { z } from 'zod';
 import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
 import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
+import { PLUGIN_REQUIRES_LIMIT } from '../../../../packages/plugin-sdk/src/plugin-requires';
 
 const metadataPluginIdSchema = z
   .string()
@@ -135,7 +136,10 @@ const operatorConsoleUiHintSchema = z.object({
   /** Core API 0.3.73: where the text goes in WhatsApp (text-surfaces.ts); the builders count the rendered text against its limit. */
   textSurface: z.enum(WHATSAPP_TEXT_SURFACE_IDS).optional(),
   /** Core API 0.3.73: other plugins' text variable sets the text offers (integration-text.ts). */
-  templateIntegrationSets: z.array(z.string().regex(INTEGRATION_TEXT_SET_ID_PATTERN)).min(1).max(8).optional()
+  templateIntegrationSets: z.array(z.string().regex(INTEGRATION_TEXT_SET_ID_PATTERN)).min(1).max(8).optional(),
+  /** Core API 0.3.103: other plugins this setting works with (plugin-requires.ts). */
+  requires: z.array(z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/)).min(1).max(PLUGIN_REQUIRES_LIMIT)
+    .refine(ids => new Set(ids).size === ids.length, 'requires names a plugin twice').optional()
 }).strict();
 
 const operatorConsoleNavIconSchema = z.enum(['home', 'runtime', 'whatsapp', 'bot', 'database', 'plugins', 'developer']);

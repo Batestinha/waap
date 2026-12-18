@@ -1677,6 +1677,70 @@ describe('PluginCommunityOperations', () => {
     expect(linkCommunityGroup).not.toHaveBeenCalled();
   });
 
+  it('tells a blocked required creator how to join, once per outcome, and still reports the blocked step', async () => {
+    const sendText = vi.fn(async () => ({ messageId: 'notice-1' }));
+    const translatorForIdentity = vi.fn(async () => (key: string, params?: Record<string, unknown>) =>
+      `${key}|${String(params?.title)}|${String(params?.link)}`);
+    const ops = creatorReconciliationOperations({
+      claimRequiredGroupCreatorAdd: vi.fn(async () => ({ status: 'absent' as const })),
+      clearCommunityPendingInviteV4Participants: vi.fn(),
+      addParticipant: vi.fn(),
+      getGroupParticipants: vi.fn(async () => participants('bot@c.us')),
+      getGroupInviteCode: vi.fn(async () => 'JoinCode1'),
+      linkCommunityGroup: vi.fn(),
+      sendText
+    }, { translatorForIdentity });
+    const state = {
+      [REQUIRED_CREATOR.participantWid]: {
+        statusCode: 200,
+        message: 'direct add acknowledged',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'direct_add_pending' as const
+      }
+    };
+
+    const first = await completeCreatorMembershipForTest(ops, state).catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(ManagedCommunitySubgroupProvisioningError);
+    expect(first).toMatchObject({ stage: 'reconcile_creator', preconditionReason: 'creator_action_required' });
+    expect(translatorForIdentity).toHaveBeenCalledWith(REQUIRED_CREATOR.identityId, 'scope-1');
+    expect(sendText).toHaveBeenCalledOnce();
+    const [chatId, text, options] = sendText.mock.calls[0] as unknown as [string, string, { idempotencyKey: string }];
+    expect(chatId).toBe('10000000000029@lid');
+    expect(text).toBe('core.subgroup.creatorNotice.notSeen|Launch Crew|https://chat.whatsapp.com/JoinCode1');
+    expect(options.idempotencyKey).toMatch(/^core:subgroup-creator-notice:v1:[0-9a-f]{64}$/u);
+
+    // A retry of the same blocked step asks the transport again with the same key, which keeps it to one message.
+    await completeCreatorMembershipForTest(ops, state).catch(() => undefined);
+    expect(sendText).toHaveBeenCalledTimes(2);
+    expect((sendText.mock.calls[1] as unknown as [string, string, { idempotencyKey: string }])[2].idempotencyKey)
+      .toBe(options.idempotencyKey);
+  });
+
+  it('keeps the blocked creator error when the notice cannot be sent', async () => {
+    const ops = creatorReconciliationOperations({
+      claimRequiredGroupCreatorAdd: vi.fn(async () => ({ status: 'absent' as const })),
+      clearCommunityPendingInviteV4Participants: vi.fn(),
+      addParticipant: vi.fn(),
+      getGroupParticipants: vi.fn(async () => participants('bot@c.us')),
+      getGroupInviteCode: vi.fn(async () => 'JoinCode1'),
+      linkCommunityGroup: vi.fn(),
+      sendText: vi.fn(async () => { throw new Error('transport offline'); })
+    }, { translatorForIdentity: vi.fn(async () => (key: string) => key) });
+
+    const failure = await completeCreatorMembershipForTest(ops, {
+      [REQUIRED_CREATOR.participantWid]: {
+        statusCode: 200,
+        message: 'direct add acknowledged',
+        isGroupCreator: false,
+        isInviteV4Sent: false,
+        requiredCreatorMembershipStatus: 'direct_add_pending'
+      }
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ManagedCommunitySubgroupProvisioningError);
+    expect(failure).toMatchObject({ stage: 'reconcile_creator', preconditionReason: 'creator_action_required' });
+  });
+
   it('turns stale confirmed creator membership into read-only manual rejoin state', async () => {
     const claimRequiredGroupCreatorAdd = vi.fn(async () => ({ status: 'absent' as const }));
     const clearCommunityPendingInviteV4Participants = vi.fn();
@@ -3534,7 +3598,10 @@ function managedSubgroupPolicyHarness(
   };
 }
 
-function creatorReconciliationOperations(transport: Record<string, unknown>) {
+function creatorReconciliationOperations(
+  transport: Record<string, unknown>,
+  extra: Pick<PluginCommunityOperationsDeps, 'translatorForIdentity'> = {}
+) {
   let completedResult: RequiredGroupCreatorAddResult | undefined;
   const addParticipant = transport.addParticipant as ((chatId: string, participantWid: string) => Promise<{
     participantWid: string;
@@ -3602,7 +3669,8 @@ function creatorReconciliationOperations(transport: Record<string, unknown>) {
       }),
       ...transport
     } as never,
-    chatArchive: {} as never
+    chatArchive: {} as never,
+    ...extra
   });
 }
 

@@ -681,7 +681,8 @@ async function main(): Promise<void> {
     groups: groupManager,
     transport,
     identityAddresses,
-    chatArchive
+    chatArchive,
+    translatorForIdentity: (identityId, scopeId) => i18n.translatorForIdentity(identityId, scopeId)
   });
   const scopeManager = new ScopeManager(prisma, config.WHATSAPP_ACCOUNT_ID);
   const auditService = new AuditService();

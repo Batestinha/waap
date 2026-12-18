@@ -472,5 +472,12 @@
   "language.reloadedAll": "Catálogos de idioma em runtime recarregados para as localizações: {locales}.",
   "language.reloadedAllForLocale": "Foram recarregados todos os catálogos de idioma em runtime. O recarregamento específico por localidade para {locale} não é suportado; localizações ativas: {locales}.",
   "language.reloadFailed": "A recarga do catálogo de idioma falhou: {reason}. Os catálogos de runtime anteriores foram preservados.",
-  "language.builtInSource": "integrado"
+  "language.builtInSource": "integrado",
+  "subgroup.creatorNotice.invitePending": "O WhatsApp não me deixou adicionar-te ao novo grupo “{title}” por causa das tuas definições de privacidade de grupos, por isso enviou-te um convite para o grupo. Aceita-o ou entra com esta ligação: {link}\n\nPara eu te poder adicionar diretamente da próxima vez, guarda este número nos teus contactos ou permite que todos te adicionem a grupos no WhatsApp (Definições > Privacidade > Grupos).",
+  "subgroup.creatorNotice.invitePendingNoLink": "O WhatsApp não me deixou adicionar-te ao novo grupo “{title}” por causa das tuas definições de privacidade de grupos, por isso enviou-te um convite para o grupo. Aceita-o para entrares.\n\nPara eu te poder adicionar diretamente da próxima vez, guarda este número nos teus contactos ou permite que todos te adicionem a grupos no WhatsApp (Definições > Privacidade > Grupos).",
+  "subgroup.creatorNotice.privacy": "As tuas definições de privacidade de grupos do WhatsApp não me deixaram adicionar-te ao novo grupo “{title}”. Entra com esta ligação: {link}\n\nPara eu te poder adicionar diretamente da próxima vez, guarda este número nos teus contactos ou permite que todos te adicionem a grupos no WhatsApp (Definições > Privacidade > Grupos).",
+  "subgroup.creatorNotice.inviteUncertain": "As tuas definições de privacidade de grupos do WhatsApp não me deixaram adicionar-te ao novo grupo “{title}”. Pedi ao WhatsApp que te enviasse um convite, mas não consegui confirmar que chegou. Aceita-o se o tiveres recebido, ou entra com esta ligação: {link}\n\nPara eu te poder adicionar diretamente da próxima vez, guarda este número nos teus contactos ou permite que todos te adicionem a grupos no WhatsApp (Definições > Privacidade > Grupos).",
+  "subgroup.creatorNotice.rejected": "O WhatsApp não me deixou adicionar-te ao novo grupo “{title}”. Entra com esta ligação: {link}",
+  "subgroup.creatorNotice.unconfirmed": "Não consegui confirmar que já estás no novo grupo “{title}”. Se não estiveres, entra com esta ligação: {link}",
+  "subgroup.creatorNotice.notSeen": "Adicionei-te ao novo grupo “{title}”, mas o WhatsApp ainda não te mostra nele. Se não vires o grupo, entra com esta ligação: {link}"
 }

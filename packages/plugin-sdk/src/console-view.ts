@@ -5,6 +5,8 @@
  * endpoint key of the panel's `builderEndpoints`, so it can only reach the plugin's own declared
  * operations on the shared route.
  */
+import { parsePluginRequires } from './plugin-requires';
+
 export const CONSOLE_VIEW_KIND = 'console-view.v1' as const;
 export const CONSOLE_VIEW_LIMITS = { blocks: 50, rows: 500, columns: 12, fields: 40, actions: 12, text: 4000 } as const;
 
@@ -26,6 +28,8 @@ export interface ConsoleViewAction {
    * values merged into `body`. Not for a form's `submit`.
    */
   fields?: ConsoleViewField[] | undefined;
+  /** Core API 0.3.103: other plugins this action works with (plugin-requires.ts); the button is disabled without them. */
+  requires?: string[] | undefined;
 }
 
 export interface ConsoleViewLookup {
@@ -64,6 +68,8 @@ export interface ConsoleViewField {
   routing?: ConsoleWorkflowRouting | undefined;
   /** Shows the field only while another field of the same form holds one of these values (Core API 0.3.49). */
   visibleWhen?: { field: string; values: string[] } | undefined;
+  /** Core API 0.3.103: other plugins this setting works with (plugin-requires.ts); drawn "Needs …", greyed out without them. */
+  requires?: string[] | undefined;
 }
 
 export type ConsoleViewBlock =
@@ -79,8 +85,8 @@ export type ConsoleViewBlock =
       emptyText?: string | undefined;
       truncated?: boolean | undefined;
     }
-  | { type: 'form'; id: string; fields: ConsoleViewField[]; submit: ConsoleViewAction }
-  | { type: 'actions'; items: ConsoleViewAction[] }
+  | { type: 'form'; id: string; fields: ConsoleViewField[]; submit: ConsoleViewAction; requires?: string[] | undefined }
+  | { type: 'actions'; items: ConsoleViewAction[]; requires?: string[] | undefined }
   | {
       /** Core API 0.3.98: a single item in the shared structured editor, saved to a plugin operation. */
       type: 'structured-list';
@@ -94,6 +100,8 @@ export type ConsoleViewBlock =
       submit: ConsoleViewAction;
       /** Buttons are available once the editor has saved. */
       actions: ConsoleViewAction[];
+      /** Core API 0.3.103: other plugins the whole editor works with (plugin-requires.ts). */
+      requires?: string[] | undefined;
     };
 
 export interface ConsoleView {
@@ -127,6 +135,14 @@ const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 
 class ViewError extends Error {}
+const requiresOf = (value: Record<string, unknown>, where: string): { requires?: string[] } => {
+  try {
+    const requires = parsePluginRequires(value.requires, where);
+    return requires ? { requires } : {};
+  } catch (error) {
+    throw new ViewError(error instanceof Error ? error.message : String(error));
+  }
+};
 const record = (value: unknown, where: string): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ViewError(`${where} must be an object`);
   return value as Record<string, unknown>;
@@ -165,7 +181,8 @@ function action(raw: unknown, where: string, endpoints: ReadonlySet<string>, wit
   if (value.fields !== undefined && !withFields) throw new ViewError(`${where}.fields is only for buttons`);
   const fields = value.fields === undefined ? undefined : formFields(value.fields, where, endpoints);
   return { label: text(value.label, `${where}.label`)!, endpoint, ...(params ? { params } : {}), ...(body ? { body } : {}),
-    ...(confirm ? { confirm } : {}), ...(actionTone ? { tone: actionTone } : {}), ...(fields?.length ? { fields } : {}) };
+    ...(confirm ? { confirm } : {}), ...(actionTone ? { tone: actionTone } : {}), ...(fields?.length ? { fields } : {}),
+    ...requiresOf(value, where) };
 }
 
 function formFields(raw: unknown, where: string, endpoints: ReadonlySet<string>): ConsoleViewField[] {
@@ -221,7 +238,8 @@ function formFields(raw: unknown, where: string, endpoints: ReadonlySet<string>)
     return { key: key(f.key, `${where}.fields[${index}].key`), label: text(f.label, `${where}.fields[${index}].label`)!, kind: kind as ConsoleViewField['kind'],
       ...(v !== undefined ? { value: v as ConsoleViewField['value'] } : {}), ...(options ? { options } : {}),
       ...(f.help !== undefined ? { help: text(f.help, `${where}.fields[${index}].help`)! } : {}), ...(f.required === true ? { required: true } : {}),
-      ...(catalog ? { catalog } : {}), ...(routing ? { routing } : {}), ...(lookup ? { lookup } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
+      ...(catalog ? { catalog } : {}), ...(routing ? { routing } : {}), ...(lookup ? { lookup } : {}), ...(visibleWhen ? { visibleWhen } : {}),
+      ...requiresOf(f, `${where}.fields[${index}]`) };
   });
   const fieldKeys = new Set(fields.map((field) => field.key));
   const earlier = new Set<string>();
@@ -286,7 +304,8 @@ function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): Con
     }
     case 'form': {
       const fields = formFields(value.fields, where, endpoints);
-      return { type: 'form', id: key(value.id, `${where}.id`), fields, submit: action(value.submit, `${where}.submit`, endpoints, false) };
+      return { type: 'form', id: key(value.id, `${where}.id`), fields, submit: action(value.submit, `${where}.submit`, endpoints, false),
+        ...requiresOf(value, where) };
     }
     case 'structured-list': {
       const submit = action(value.submit, where + '.submit', endpoints, false);
@@ -299,9 +318,11 @@ function block(raw: unknown, where: string, endpoints: ReadonlySet<string>): Con
         layout: record(value.layout, where + '.layout'),
         ...(value.capabilities === undefined ? {} : { capabilities: record(value.capabilities, where + '.capabilities') }),
         ...(draftCapabilities ? { draftCapabilities } : {}), submit,
-        actions: list(value.actions ?? [], where + '.actions', CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, where + '.actions[' + i + ']', endpoints)) };
+        actions: list(value.actions ?? [], where + '.actions', CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, where + '.actions[' + i + ']', endpoints)),
+        ...requiresOf(value, where) };
     }
-    case 'actions': return { type: 'actions', items: list(value.items, `${where}.items`, CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, `${where}.items[${i}]`, endpoints)) };
+    case 'actions': return { type: 'actions', items: list(value.items, `${where}.items`, CONSOLE_VIEW_LIMITS.actions).map((a, i) => action(a, `${where}.items[${i}]`, endpoints)),
+      ...requiresOf(value, where) };
     default: throw new ViewError(`${where}.type is not a known block`);
   }
 }

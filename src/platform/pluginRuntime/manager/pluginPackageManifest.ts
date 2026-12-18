@@ -409,6 +409,13 @@ export const pluginPackageManifestSchema = z.object({
   }
   const relationshipProblem = pluginRelationshipProblem(manifest.pluginId, manifest);
   if (relationshipProblem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: relationshipProblem });
+  // Core API 0.3.103: a setting may only say it needs a plugin the package declares a relationship with.
+  const peers = new Set([...(manifest.dependencies ?? []), ...(manifest.integrations ?? [])].map(row => row.pluginId));
+  for (const [index, control] of (manifest.operatorConsole?.controls ?? []).entries()) {
+    const unknown = control.ui.requires?.filter(id => !peers.has(id)) ?? [];
+    if (unknown.length) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['operatorConsole', 'controls', index, 'ui', 'requires'],
+      message: `A setting may only require declared dependencies or integrations: ${unknown.join(', ')}` });
+  }
   const roleKeys = new Set<string>();
   for (const [index, role] of manifest.roles.entries()) {
     if (roleKeys.has(role.key)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['roles', index, 'key'], message: 'Duplicate plugin role' });

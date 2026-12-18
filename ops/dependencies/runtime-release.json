@@ -134,8 +134,8 @@
   "sourceHashes": {
     "package-lock.json": "3018ff4a9536addfa7c12566d055ba3b647ccf8f6f47a7d72b6fdfcc7ee43dca",
     "package.json": "9f3911f5ed232f21e18259ba7ba3926c1e90da4047541e5b38357ee7011e71d7",
-    "packages/plugin-sdk/package-lock.json": "9708caf7aad380384fa32e623ff8f1557c083c37afe5e144d092e56f61b3d100",
-    "packages/plugin-sdk/package.json": "52421cd38794e068fd796da3c93f96a26cfead389f8a621196e801528ffaaa64",
+    "packages/plugin-sdk/package-lock.json": "0cd2f8baa3cdfae788884b913a52e93eb0c31c9743f0c6afec9b6171ef3be509",
+    "packages/plugin-sdk/package.json": "7389989c1e4f23381d034fd7d7d86f1f3d3b2f4091738980f8a4cd1de843a858",
     "src/platform/transport/whatsmeow/go.mod": "df804a409ef3bb24495e97570541d76f870315c8f57e70ce01928ded310932ff",
     "src/platform/transport/whatsmeow/go.sum": "c6ea67302ff563c617f933bf1c25ac0615173623773dbeb9002faccffe9d40b8"
   }

@@ -31,6 +31,7 @@ import { asArray, asRecord, stringValue } from '../components/value';
 import { useIsPhone } from '../components/modern';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 import { WorkflowProgramBuilder, type WorkflowBuilderAction } from './WorkflowProgramBuilder';
+import { RequirementScopeProvider, RequiresGate, RequiresTags, useRequirements } from '../components/PluginRequirements';
 import type { WorkflowProgram } from '../../../../workflows/contracts';
 
 /**
@@ -62,7 +63,8 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
     ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...extensionQuery(context), runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
-  return <ReadPanel.Provider value={setQuery}><section className="m-section view-panel" aria-label={props.control.descriptor.label}>
+  return <RequirementScopeProvider scopeId={context.scopeId} runtimeBindingId={context.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}>
+  <ReadPanel.Provider value={setQuery}><section className="m-section view-panel" aria-label={props.control.descriptor.label}>
     <div className="m-section-header"><div className="m-section-heading"><h3 className="m-section-title"><>{props.control.descriptor.label}</></h3></div>
       <div className="m-section-actions"><Button size="small" variant="text" aria-label="Refresh" title="Refresh" icon={<ActionIcon name="refresh" />} onClick={state.reload} /></div></div>
     <AsyncBoundary state={state}>{(raw) => {
@@ -82,7 +84,7 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
       });
       return <ConsoleViewBody view={{ ...parsed.view, blocks }} builder={props} endpoints={endpoints} context={context} onDone={() => { state.reload(); props.onChanged(); }} />;
     }}</AsyncBoundary>
-  </section></ReadPanel.Provider>;
+  </section></ReadPanel.Provider></RequirementScopeProvider>;
 }
 
 type PresentedTable = Extract<ConsoleViewBlock, { type: 'table' }> & { directory?: Directory };
@@ -112,9 +114,9 @@ function ViewBlock(props: { block: ConsoleViewBlock; builder: OperatorControlBui
         <span className="view-stat-label">{item.label}</span>
       </div>)}</div>;
     case 'table': return <ViewTable block={block} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />;
-    case 'form': return <ViewForm endpoints={props.endpoints} context={props.context} onDone={props.onDone} block={block} />;
-    case 'structured-list': return <ViewStructuredList {...props} block={block} />;
-    case 'actions': return <Space wrap>{block.items.map((action, index) => <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />)}</Space>;
+    case 'form': return <RequiresGate requires={block.requires}><ViewForm endpoints={props.endpoints} context={props.context} onDone={props.onDone} block={block} /></RequiresGate>;
+    case 'structured-list': return <RequiresGate requires={block.requires}><ViewStructuredList {...props} block={block} /></RequiresGate>;
+    case 'actions': return <RequiresGate requires={block.requires}><Space wrap>{block.items.map((action, index) => <ViewActionButton key={index} action={action} endpoints={props.endpoints} context={props.context} onDone={props.onDone} />)}</Space></RequiresGate>;
     default: return null;
   }
 }
@@ -248,7 +250,7 @@ function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string
   const watched: unknown = useFormValue(field.visibleWhen ? field.visibleWhen.field : '__unwatched__', form);
   if (field.visibleWhen && !field.visibleWhen.values.includes(String(watched ?? ''))) return null;
   // Keep schema-provided labels in flow so long instructions can wrap.
-  return <Field className="view-form-field" layout="horizontal" name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
+  return <RequiresGate requires={field.requires}><Field className="view-form-field" layout="horizontal" name={field.key} label={field.label} {...(field.help ? { extra: field.help } : {})}
     bindChecked={field.kind === 'switch'} rules={[
       ...(field.required ? [{ required: true, message: `${field.label} is required.` }] : []),
       ...(field.kind === 'time' ? [{ pattern: TIME_24H, message: `${field.label}: use 24-hour HH:MM, for example 09:30 or 21:00.` }] : []),
@@ -257,7 +259,7 @@ function ViewFormItem(props: { field: ConsoleViewField; endpoints: Record<string
     {field.kind === 'workflow'
       ? <WorkflowFieldInput catalog={field.catalog ? props.endpoints[field.catalog] : undefined} routing={field.routing} context={props.context} />
       : field.lookup ? <ViewLookupSelect field={field} endpoints={props.endpoints} context={props.context} /> : fieldInput(field)}
-  </Field>;
+  </Field></RequiresGate>;
 }
 
 type LookupPage = { options: Array<{ value: string; label: string }>; next?: string | undefined };
@@ -337,7 +339,17 @@ function WorkflowFieldInput(props: { catalog: string | undefined; routing?: Cons
   </Space>;
 }
 
+/** Core API 0.3.103: an action that needs other plugins shows their tags, and is disabled with the reason while one is missing or off. */
 function ViewActionButton(props: { titleText?: string | undefined; action: ConsoleViewAction; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
+  const check = useRequirements(props.action.requires);
+  if (!check.requirements.length) return <ViewActionControl {...props} />;
+  return <span className="requires-action" title={check.reason}>
+    <ViewActionControl {...props} disabled={props.disabled || check.blocked} />
+    <RequiresTags check={check} />
+  </span>;
+}
+
+function ViewActionControl(props: { titleText?: string | undefined; action: ConsoleViewAction; endpoints: Record<string, string>; context: Record<string, string>; onDone: () => void; size?: 'small' | undefined; disabled?: boolean | undefined }): ReactElement {
   const run = useViewAction(props);
   const [busy, setBusy] = useState(false);
   const go = async () => { setBusy(true); try { await run(props.action); } finally { setBusy(false); } };

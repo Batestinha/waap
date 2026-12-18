@@ -1,5 +1,7 @@
 import { CommunitySuggestionTargetInput, CommunitySuggestionTarget, PluginCommunityOperations } from '../../../../packages/plugin-sdk/src/managed-group-operations';
 export { type CommunitySuggestionTargetInput, type CommunitySuggestionTarget, type PluginCommunityOperations } from '../../../../packages/plugin-sdk/src/managed-group-operations';
+import { notifyRequiredCreator } from './requiredCreatorNotice';
+import type { TranslateFn } from '../../../../packages/plugin-sdk/src/i18n';
 import { ManagedCommunitySubgroupProvisioningStage, ManagedCommunitySubgroupProvisioningContext, ManagedCommunitySubgroupPreCreateContext, ManagedCommunitySubgroupProvisioningError, ManagedCommunitySubgroupPreCreateError, isManagedCommunitySubgroupProvisioningError, isManagedCommunitySubgroupPreCreateError } from '../../../../packages/plugin-sdk/src/community-errors';
 export { type ManagedCommunitySubgroupProvisioningStage, type ManagedCommunitySubgroupProvisioningContext, type ManagedCommunitySubgroupPreCreateContext, ManagedCommunitySubgroupProvisioningError, ManagedCommunitySubgroupPreCreateError, isManagedCommunitySubgroupProvisioningError, isManagedCommunitySubgroupPreCreateError } from '../../../../packages/plugin-sdk/src/community-errors';
 import type { ManagedCommunitySubgroupProvisioningResult, ManagedCommunitySubgroupCandidateResult, ManagedCommunitySubgroupConfigurationResult, CompleteManagedCommunitySubgroupInput, ConfigureManagedCommunitySubgroupInput, ReconcileManagedCommunitySubgroupCreatorInput, ManagedCommunitySubgroupCreationPolicy, PluginCommunitySubgroupOperations } from '../../../../packages/plugin-sdk/src/community-operations';
@@ -58,8 +60,38 @@ export interface PluginCommunityOperationsDeps {
     | 'resolveStableIdentity'
     | 'resolveGroupParticipantEvidenceByIdentityId'
     | 'correlateGroupParticipantEvidence'
+    | 'resolveStableIdentityById'
   >;
   chatArchive: ChatArchiveService;
+  /**
+   * Core API 0.3.103: the person's translator for the host's notice to a required creator the bot could not add
+   * (requiredCreatorNotice.ts). Without it no notice is sent.
+   */
+  translatorForIdentity?: ((identityId: string, scopeId?: string | undefined) => Promise<TranslateFn>) | undefined;
+}
+
+/** Tells a blocked required creator how to join; never hides the provisioning error the caller is about to get. */
+async function noticeRequiredCreator(
+  deps: PluginCommunityOperationsDeps,
+  scopeId: string | undefined,
+  created: ManagedCommunitySubgroup,
+  reason: TransportCommunityLinkPreconditionReason
+): Promise<void> {
+  if (!deps.translatorForIdentity) return;
+  try {
+    await notifyRequiredCreator({
+      transport: deps.transport,
+      identityAddresses: deps.identityAddresses,
+      translatorForIdentity: deps.translatorForIdentity
+    }, { scopeId, created, reason });
+  } catch (error) {
+    await createAuditRow(deps.db, {
+      ...(scopeId ? { scopeId } : {}),
+      action: 'community_subgroup.creator_notice.failed',
+      targetJson: { chatId: created.chatId },
+      metadataJson: { reason, error: error instanceof Error ? error.message : String(error) }
+    }).catch(() => undefined);
+  }
 }
 
 
@@ -441,6 +473,7 @@ export function createPluginCommunityOperations(
       }
       created = reconciliation.created;
       if (reconciliation.status === 'blocked') {
+        await noticeRequiredCreator(deps, input.scopeId, created, reconciliation.preconditionReason);
         throw new ManagedCommunitySubgroupProvisioningError(
           'reconcile_creator',
           snapshotManagedCommunitySubgroupProvisioningContext({ ...provisioning, created }),
@@ -707,6 +740,7 @@ async function completeManagedCommunitySubgroup(
   created = creatorReconciliation.created;
   provisioning = { ...provisioning, created };
   if (creatorReconciliation.status === 'blocked') {
+    await noticeRequiredCreator(deps, input.scopeId, created, creatorReconciliation.preconditionReason);
     const cause = new TransportCommunityLinkPreconditionError(
       created.chatId,
       input.parentCommunityWid,

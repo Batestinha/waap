@@ -104,6 +104,11 @@ export interface ControlUiHint {
   textSurface?: WhatsAppTextSurface | undefined;
   /** Core API 0.3.73: other plugins' text variable sets this text offers (integration-text.ts), e.g. `official.weather.forecast`. */
   templateIntegrationSets?: string[] | undefined;
+  /**
+   * Core API 0.3.103: other plugins this setting works with (plugin-requires.ts), each one of the plugin's declared
+   * dependencies or integrations. Drawn "Needs …", and greyed out while one is missing or off in the Bot Profile.
+   */
+  requires?: string[] | undefined;
 }
 
 export interface ControlTemplateVariable extends TemplateConditionVariable {}
