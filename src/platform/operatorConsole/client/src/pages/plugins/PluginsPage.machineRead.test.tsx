@@ -185,4 +185,41 @@ describe('machine reader plugin catalog', () => {
     expect(html).not.toContain('<summary>Manage plugin</summary>');
     expect(html).not.toContain('>Install<');
   });
+  it('disambiguates matching titles, preserves publisher art, and keeps blocked plugins out of Spotlight', () => {
+    const plugins = [
+      { pluginId: 'one', name: 'Albums', description: 'Unavailable release', installBlockedReason: 'Unsupported' },
+      { pluginId: 'two', name: 'Albums', description: 'Browse photos', registryNames: ['Local'], iconUrl: 'https://example.invalid/icon.svg' },
+      { pluginId: 'three', name: 'Calendar', description: 'Create events', removalPending: true },
+    ];
+    usePageData.mockReturnValue({ data: { plugins }, loading: false, error: '', reload: vi.fn() });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}>
+      <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+    expect(html).toMatch(/class="waaps-spotlight"[^>]+href="[^"]*plugin=two"/);
+    expect(html).toContain('View Albums one');
+    expect(html).toContain('View Albums two');
+    expect(html).toContain('https://example.invalid/icon.svg');
+    expect(html).toContain('Removal pending');
+    expect(html).toContain('Local');
+    expect(html).not.toContain('role="switch"');
+  });
+
+  it.each([{compatible:false}, {installBlockedReason:'Unsupported'}, {removalPending:true}])(
+    'keeps Install disabled for blocked packages %o', flags => {
+      const plugin = { ...catalog[2], ...flags };
+      usePageData.mockReturnValue({data:{plugins:[plugin]},loading:false,error:'',reload:vi.fn()});
+      useOptionalPageData.mockReturnValue({data:{plugin},loading:false,error:'',reload:vi.fn()});
+      const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=example.calendar']}>
+        <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>[^<]*Install/);
+    });
+
+  it('does not infer runtime liveness from an installed package or an empty skip list', () => {
+    usePageData.mockReturnValue({data:{plugins:catalog},loading:false,error:'',reload:vi.fn()});
+    useOptionalPageData.mockReturnValue({data:{plugin:catalog[0], skippedRuntimePlugins:[]},loading:false,error:'',reload:vi.fn()});
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=example.photos']}>
+      <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+    expect(html).toContain('Installed');
+    expect(html).not.toContain('>Running<');
+    expect(html).not.toContain('>Manage<');
+  });
 });
