@@ -3,6 +3,33 @@ import { loadConfig } from '../src/platform/config/runtimeConfig';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 describe('shared operator archive browser', () => {
+  it('refreshes thumbnails across the same crew as the initial conversation list', async () => {
+    const db = {
+      botSetting: { findUnique: vi.fn(async () => ({
+        valueJson: { crews: [{ id: 'crew', employerBindingId: 'employer', workers: [{ bindingId: 'worker' }] }] }
+      })) },
+      scopeAccountTransfer: { findMany: vi.fn(async () => []) }
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, loadConfig({
+      DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture',
+      REDIS_URL: 'redis://127.0.0.1:1', SECRET_ENCRYPTION_KEY: '0'.repeat(64),
+      WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'employer'
+    }));
+    const internals = operations as unknown as {
+      runtimeContextFromBody(input: unknown): Promise<unknown>;
+      chatArchiveForRuntime(context: unknown): unknown;
+      crewInboxAvatars(input: { crewId: string; chatIds: string[] }): Promise<unknown>;
+    };
+    vi.spyOn(internals, 'runtimeContextFromBody').mockResolvedValue({ runtimeBindingId: 'employer' });
+    const conversationAvatarDataUrls = vi.fn(async () => new Map([['group@g.us', 'newest-photo']]));
+    const forReadBindings = vi.fn(() => ({ conversationAvatarDataUrls }));
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue({ forReadBindings });
+
+    await expect(internals.crewInboxAvatars({ crewId: 'crew', chatIds: ['group@g.us'] }))
+      .resolves.toEqual([{ id: 'group@g.us', avatarDataUrl: 'newest-photo' }]);
+    expect(forReadBindings).toHaveBeenCalledWith(['employer', 'worker']);
+  });
+
   it('lists operator conversations with visible counts and bounded, filter-bound pages', async () => {
     const operations = new OperatorConsoleOperationsService({} as never, loadConfig({ DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1', SECRET_ENCRYPTION_KEY: '0'.repeat(64), WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'fixture-runtime' }));
     const listChats = vi.fn(async () => [

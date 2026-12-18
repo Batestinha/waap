@@ -18,7 +18,7 @@ import { StatisticsService } from '../statistics/service';
 import { compatibilityIncidents, compatibilityStatus, fixtureGroupName, REPORT_KEY, reportSchema, TARGET_KEY, targetSchema, type Target } from '../webCompatibility/report';
 import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import { deploymentBindingRoles } from '../integrations/deploymentIntegrations';
-import { archiveView } from '../chatArchive/chatArchiveLineage';
+import { archiveLineage, archiveView, lineageBindings } from '../chatArchive/chatArchiveLineage';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
@@ -153,7 +153,7 @@ import { requireReviewedUpdates } from './pluginUpdates';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
-import { crewNameSchema, CrewRegistry, CREW_DUTIES, readCrews, type CrewDuty } from '../governance/crews/crewRegistry';
+import { crewNameSchema, CrewRegistry, CREW_DUTIES, readCrews, type Crew, type CrewDuty } from '../governance/crews/crewRegistry';
 import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
 import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
 import { profileUsage } from '../governance/units/profileUsage';
@@ -3343,10 +3343,21 @@ export class OperatorConsoleOperationsService {
       nextCursor: hasNextPage && last ? Buffer.from(JSON.stringify({ hash: fingerprint, id: last.id, t: last.lastMessageAt ?? '' })).toString('base64url') : null } };
   }
 
+  private async crewInboxAvatarArchive(context: SelectedRuntimeContext, crew?: Crew) {
+    // Use the same bindings for the initial list and its thumbnail refresh. A fresh
+    // service has no message lineage cached, and an avatar read should not load history.
+    const lineage = await archiveLineage(this.db, context.runtimeBindingId);
+    return this.chatArchiveForRuntime(context).forReadBindings([
+      ...lineageBindings(lineage),
+      ...(crew?.workers.map(worker => worker.bindingId) ?? [])
+    ]);
+  }
+
   private async crewInboxAvatars(input: z.infer<typeof actionSchemas.crewInboxAvatars>) {
     const crew = (await readCrews(this.db)).crews.find(candidate => candidate.id === input.crewId);
     const context = await this.runtimeContextFromBody({ runtimeBindingId: crew?.employerBindingId ?? input.crewId });
-    const photos = await this.chatArchiveForRuntime(context).conversationAvatarDataUrls(input.chatIds);
+    const archive = await this.crewInboxAvatarArchive(context, crew);
+    const photos = await archive.conversationAvatarDataUrls(input.chatIds);
     return [...new Set(input.chatIds)].map(id => ({ id, avatarDataUrl: photos.get(id) }));
   }
 
@@ -3368,7 +3379,10 @@ export class OperatorConsoleOperationsService {
       },
       previews: async chatIds => new Map((await service.latestMessagePreviews({ chatIds, includeExpired: false }))
         .map(({ searchDocumentId: _id, chatId, ...preview }) => [chatId, preview as never])),
-      avatars: chatIds => service.conversationAvatarDataUrls(chatIds, true)
+      avatars: async chatIds => {
+        const avatarArchive = await this.crewInboxAvatarArchive(context, crew);
+        return avatarArchive.conversationAvatarDataUrls(chatIds, true);
+      }
     };
     return crewInbox(this.db, input, { archive, relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
