@@ -2,7 +2,7 @@ import { useFeedback, Alert, Button, DirectoryItem, DrawerPanel, ActionMenu, Dia
 import { ActionIcon } from '../../components/ActionIcon';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertTriangle, BellOff, Archive, Database, KeyRound, Puzzle, RotateCw, Server, Smartphone } from "lucide-react";
 import { Check, Settings } from "#ui/icons";
@@ -113,10 +113,12 @@ function NotificationCenterContent(props: {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const summaryRef = useRef<HTMLDivElement>(null);
   const summaryDescriptionId = useId();
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncement] = useState<{ message: string }>();
+  useLayoutEffect(() => {
+    if (announcement) summaryRef.current?.focus();
+  }, [announcement]);
   const changed = (dismissed: boolean) => {
-    setAnnouncement(dismissed ? 'Notification dismissed' : 'Notification restored');
-    summaryRef.current?.focus();
+    setAnnouncement({ message: dismissed ? 'Notification dismissed' : 'Notification restored' });
   };
   const requested = params.get('notification');
   const quiet = props.data.notifications.filter(item => item.dismissedAt || item.resolvedAt || item.archivedAt || item.severity === 'info');
@@ -181,10 +183,9 @@ function NotificationCenterContent(props: {
           <ComboBox clearable value={props.domain} onChange={props.setDomain} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
         </Space>
       </DialogPanel>}
-      <span role="status" className="sr-only">{announcement}</span>
       <div tabIndex={-1} ref={summaryRef} role="group" aria-label="Attention summary" aria-describedby={summaryDescriptionId}>
-        <span id={summaryDescriptionId} className="sr-only">
-          {[criticalCount, warningCount, unreadCount, updated].join(". ")}
+        <span id={summaryDescriptionId} hidden>
+          {[announcement?.message, criticalCount, warningCount, unreadCount, updated].filter(Boolean).join(". ")}
         </span>
         <Space aria-hidden="true" wrap>
           <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{criticalCount}</StatusLabel>
