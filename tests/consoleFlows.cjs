@@ -1188,8 +1188,14 @@ async function run(browser,width,lang){
     assert.match(policy, /From Club Calendar/);
     assert.match(policy,/See affected chats/);
     assert.doesNotMatch(policy,/Additional notice option/);
-    await page.click('[id="control-plugin.sample0.notices"] [role=switch]');
-    await page.waitForFunction(()=>document.body.innerText.includes('Additional notice option'),{timeout:5000});
+    const archiveNotice = '[id="control-plugin.sample0.notices"] [role="switch"][aria-label="Send archive notices"]';
+    await page.focus(archiveNotice);
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => document.body.innerText.includes('Additional notice option'), { timeout: 5000 });
+    await page.waitForFunction(selector =>
+      document.activeElement?.matches(selector) && document.activeElement.getAttribute('aria-checked') === 'true'
+      && document.activeElement.closest('[id="control-plugin.sample0.notices"]')
+        .querySelector('[role="status"]').textContent.includes('Send archive notices. Saved'), { timeout: 5000 }, archiveNotice);
     assert.deepEqual(writes.filter(row=>row.key==='plugin.sample0.notices').map(row=>JSON.parse(row.data)),
       [{runtimeBindingId:'b1',scopeId:'club',expectedValue:false,value:true}]);
     assert.equal(writes.filter(request=>['messages','create'].includes(request.key)).length,0);
