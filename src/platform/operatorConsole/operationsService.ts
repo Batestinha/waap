@@ -1390,6 +1390,17 @@ export class OperatorConsoleOperationsService {
         where: { runtimeBindingId, chatId: sourceIsGroup ? sourceChatId : { in: addresses }, waMsgId: quotedMessageId }, select
       });
       const key = parseSerializedWhatsAppMessageId(quotedMessageId);
+      if (!source && sourceIsGroup && key?.remoteChatId === sourceChatId) {
+        const ids = [`true_${sourceChatId}_${key.stanzaId}`, `false_${sourceChatId}_${key.stanzaId}`];
+        // Prisma's startsWith uses LIKE. Match the literal separator before the participant.
+        const matches = await this.db.waMessage.findMany({
+          where: { runtimeBindingId, chatId: sourceChatId, OR: [
+            { waMsgId: { in: ids } },
+            ...ids.map(id => ({ waMsgId: { startsWith: `${id}_`.replace(/[\\%_]/g, '\\$&') } }))
+          ] }, select, take: 2
+        });
+        if (matches.length === 1) source = matches[0]!;
+      }
       if (!source && !sourceIsGroup && key && addresses.includes(key.remoteChatId)) {
         const ids = addresses.map(remoteChatId => serializeWhatsAppMessageKey({ ...key, remoteChatId })!);
         source = await this.db.waMessage.findFirst({

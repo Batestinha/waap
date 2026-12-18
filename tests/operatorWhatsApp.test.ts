@@ -128,6 +128,71 @@ describe('operator WhatsApp boundaries',() => {
       enqueue.mockRestore();
     }
   });
+  describe('group quoted replies from a crew copy', () => {
+    const group = 'group@g.us';
+    const author = '123@lid';
+    const received = `false_${group}_original_${author}`;
+    const sent = `true_${group}_original_${author}`;
+    const row = (waMsgId: string, fromMe: boolean, chatId = group, runtimeBindingId = 'runtime', authorWid: string | null = author) =>
+      ({ waMsgId, fromMe, chatId, runtimeBindingId, authorWid });
+
+    it.each([
+      { name: 'queues the sender’s own message from a foreign received copy', quotedMessageId: received, rows: [row(sent, true)], expectedId: sent },
+      { name: 'queues the sender’s received message from a foreign sent copy', quotedMessageId: sent, rows: [row(received, false)], expectedId: received },
+      { name: 'finds a stored key without a participant', quotedMessageId: received, rows: [row(`true_${group}_original`, true)], expectedId: `true_${group}_original` },
+      { name: 'finds a stored key with a participant when the foreign key omits it', quotedMessageId: `true_${group}_original`, rows: [row(received, false)], expectedId: received },
+      { name: 'rejects a longer stanza that shares the prefix', quotedMessageId: received, rows: [row(`true_${group}_original2_${author}`, true)], statusCode: 404 },
+      { name: 'rejects an otherwise matching row in another chat', quotedMessageId: received, rows: [row(sent, true, 'other@g.us')], statusCode: 404 },
+      { name: 'rejects an otherwise matching row in another binding', quotedMessageId: received, rows: [row(sent, true, group, 'other')], statusCode: 404 },
+      { name: 'rejects two matching rows', quotedMessageId: received, rows: [row(sent, true), row(`false_${group}_original`, false)], statusCode: 404 },
+      { name: 'returns 403 for a private reply to the sender’s own message', quotedMessageId: received, rows: [row(sent, true)], destination: author, statusCode: 403 },
+      { name: 'returns 403 for a private reply to a message with an unknown author', quotedMessageId: sent, rows: [row(received, false, group, 'runtime', null)], destination: author, statusCode: 403 }
+    ])('$name', async ({ quotedMessageId, rows, expectedId, statusCode, destination }) => {
+      const inScope = (where: { runtimeBindingId: string; chatId: string }) => rows.filter(candidate =>
+        candidate.runtimeBindingId === where.runtimeBindingId && candidate.chatId === where.chatId);
+      const findFirst = vi.fn(async ({ where }: { where: { runtimeBindingId: string; chatId: string; waMsgId: string } }) =>
+        inScope(where).find(candidate => candidate.waMsgId === where.waMsgId) ?? null);
+      const findMany = vi.fn(async ({ where, take }: { where: { runtimeBindingId: string; chatId: string;
+        OR: Array<{ waMsgId: { in: string[] } | { startsWith: string } }> }; take: number }) =>
+        inScope(where).filter(candidate => where.OR.some(({ waMsgId }) => 'in' in waMsgId
+          ? waMsgId.in.includes(candidate.waMsgId)
+          : candidate.waMsgId.startsWith(waMsgId.startsWith.replace(/\\([\\%_])/g, '$1')))).slice(0, take));
+      const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+      Object.assign(service, {
+        db: { waMessage: { findFirst, findMany }, outboxMessage: { findUnique: vi.fn(async () => null) } },
+        runtimeContextFromBody: vi.fn(async () => ({ runtimeBindingId: 'runtime' })),
+        executeRuntimeBridgeActionForBinding: vi.fn(async () => ({ allowed: true, supportsRequiredQuotes: true })),
+        configForRuntime: () => ({ RUNTIME_BINDING_ID: 'runtime' }),
+        auditOperatorConsoleSystemAction: vi.fn()
+      });
+      const enqueue = vi.spyOn(OutboxService.prototype, 'enqueue').mockResolvedValue('queued');
+      try {
+        const chatId = destination ?? group;
+        const send = service.operatorSend({ runtimeBindingId: 'runtime', chatId, requestId,
+          content: { kind: 'text', text: 'Reply', quotedMessageId, quotedChatId: group }
+        }, 'owner');
+        if (statusCode) {
+          await expect(send).rejects.toMatchObject({ statusCode });
+          expect(enqueue).not.toHaveBeenCalled();
+        } else {
+          await expect(send).resolves.toMatchObject({ outboxId: 'queued' });
+          expect(enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId,
+            payload: expect.objectContaining({ content: expect.objectContaining({ quotedMessageId: expectedId }) })
+          }));
+        }
+        expect(findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ take: 2, where: expect.objectContaining({
+          runtimeBindingId: 'runtime', chatId: group,
+          OR: [
+            { waMsgId: { in: [`true_${group}_original`, `false_${group}_original`] } },
+            { waMsgId: { startsWith: 'true\\_group@g.us\\_original\\_' } },
+            { waMsgId: { startsWith: 'false\\_group@g.us\\_original\\_' } }
+          ]
+        }) }));
+      } finally {
+        enqueue.mockRestore();
+      }
+    });
+  });
   it('resolves access only for the selected contact in the selected account',async()=>{
     const detail={accessPlanes:['group_member'],sources:['Manual grant'],scopesAndRoles:[]};
     const contactAccessDetail=vi.fn(async()=>detail);
