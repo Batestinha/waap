@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, withQueryParams } from '../../api/client';
-import { Section, EntityRow, SettingRow, ComboRow, EntryRow } from '../../components/modern';
+import { Section, EntityRow, SettingRow, ComboRow, EntryRow, ButtonRow } from '../../components/modern';
 import { PageSearch } from '../../components/PageSearch';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { option, postBot, useBotLibrary, type Directory } from '../runtime/CrewRuleEditor';
@@ -26,24 +26,25 @@ export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
   data: Directory; path: string; botId?: string; crewId?: string; coverage?: boolean; joinCrew?: (id: string) => void
 }) {
   const relevant = data.units.managed.filter(u => crewId ? u.owner.crewId === crewId : u.members.some(m => m.botId === botId));
-  return <Section title={coverage ? 'Coverage' : 'Units'}>
+  return <Section boxed title={coverage ? 'Coverage' : 'Units'}>
     {relevant.map(u => <div key={u.id}>
-      <Link to={withQueryParams(path, { unitId: u.id, tab: coverage ? 'coverage' : 'overview' })}>{u.name}</Link> · {types[u.kind]} · {u.responsible}
+      <EntityRow to={withQueryParams(path, { unitId: u.id, tab: coverage ? 'coverage' : 'overview' })}
+        title={u.name} subtitle={[...new Set([types[u.kind], u.responsible])].join(' · ')} />
       {u.members.filter(m => !botId || m.botId === botId).map(m => <details className="pref-expander" key={m.botId}>
         <summary>{m.name} · {m.specialist ? 'Specialist' : 'Generalist'} · {u.profiles.find(p => p.id === m.profileId)?.name} · {coverageLabel(m.gaps)}</summary>
         {m.coverage.map(c => <div key={c.chatId}>{c.name} · {c.status}</div>)}
       </details>)}
     </div>)}
     {!relevant.length && <Empty description="No assigned units" />}
-    {!coverage && <Space direction="vertical" className="full-width">
-      <Link to={withQueryParams(path, { view: 'unassigned', party: crewId ? 'crew:' + crewId : 'solo:' + botId })}>
-        {crewId ? 'Assign units to this crew' : 'Assign solo responsibility'}
-      </Link>
-      {joinCrew && <ComboBox className="full-width" aria-label="Join a unit’s crew" placeholder="Review joining a unit’s crew"
+    {!coverage && <>
+      <ButtonRow><Link to={withQueryParams(path, { view: 'unassigned', party: crewId ? 'crew:' + crewId : 'solo:' + botId })}>
+        {crewId ? 'Assign Units to This Crew…' : 'Assign Solo Responsibility…'}
+      </Link></ButtonRow>
+      {joinCrew && <ComboRow label="Join a Unit’s Crew"><ComboBox aria-label="Join a unit’s crew" placeholder="Review joining a unit’s crew"
         searchable searchField="label" options={data.units.managed.filter(u => u.owner.crewId && !relevant.includes(u))
           .map(u => ({ label: u.name + ' · ' + u.responsible, value: u.id }))}
-        onChange={id => { const crew = data.units.managed.find(u => u.id === id)?.owner.crewId; if (crew) joinCrew(crew); }} />}
-    </Space>}
+        onChange={id => { const crew = data.units.managed.find(u => u.id === id)?.owner.crewId; if (crew) joinCrew(crew); }} /></ComboRow>}
+    </>}
   </Section>;
 }
 
@@ -250,31 +251,34 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       </SettingRow>)}
     </Section>
   </>;
-  const profiles = <Section title="Bot profiles">
-    <ComboBox className="full-width" aria-label="Unit profile" value={profile.id} searchable searchField="label" onChange={id => navigate('profiles', id)}
+  const profiles = <Section boxed title="Bot Profiles">
+    <ComboRow label="Unit Profile" help={'Used by ' + (u.members.filter(m => m.profileId === profile.id).map(m => m.name).join(', ') || 'no serving bots')}>
+    <ComboBox aria-label="Unit profile" value={profile.id} searchable searchField="label" onChange={id => navigate('profiles', id)}
       options={u.profiles.map(p => ({ value: p.id, label: p.name + (p.retired ? ' · Retired' : p.id === owner.defaultProfileId ? ' · Default' : '') }))} />
-    <p>Used by {u.members.filter(m => m.profileId === profile.id).map(m => m.name).join(', ') || 'no serving bots'}</p>
-    {!profile.retired && <Space wrap>
-      <Input key={profile.id} aria-label="Profile name" defaultValue={profile.name} maxLength={100}
-        onBlur={e => { if (e.target.value.trim() !== profile.name) void change('renameProfile', { profileId: profile.id, name: e.target.value }); }} />
+    </ComboRow>
+    {!profile.retired && <>
+      <EntryRow label="Profile Name"><Input key={profile.id} aria-label="Profile name" defaultValue={profile.name} maxLength={100}
+        onBlur={e => { if (e.target.value.trim() !== profile.name) void change('renameProfile', { profileId: profile.id, name: e.target.value }); }} /></EntryRow>
+      <Space wrap>
       <ConfirmAction confirm={{ onPress: () => change('defaultProfile', { profileId: profile.id }) }} title="Apply this default to all generalists?">
-        <Button disabled={busy || owner.defaultProfileId === profile.id}>Make default</Button>
+        <Button disabled={busy || owner.defaultProfileId === profile.id}>Make Default…</Button>
       </ConfirmAction>
       <ConfirmAction confirm={{ onPress: () => change('retireProfile', { profileId: profile.id }) }} title={'Retire ' + profile.name + '?'}>
-        <Button destructive disabled={busy || owner.defaultProfileId === profile.id || u.members.some(m => m.profileId === profile.id)}>Retire</Button>
+        <Button destructive disabled={busy || owner.defaultProfileId === profile.id || u.members.some(m => m.profileId === profile.id)}>Retire…</Button>
       </ConfirmAction>
-    </Space>}
+      </Space>
+    </>}
     <details className="pref-expander"><summary>Create, Duplicate or Import</summary>
-      <Input aria-label="New profile name" placeholder="Profile name" value={name} onChange={e => rename(e.target.value)} />
-      <ComboBox className="full-width" searchable searchField="label" aria-label="Copy settings from" value={source} onChange={copy}
+      <EntryRow label="New Profile Name"><Input aria-label="New profile name" placeholder="Profile name" value={name} onChange={e => rename(e.target.value)} /></EntryRow>
+      <ComboRow label="Copy Settings From"><ComboBox searchable searchField="label" aria-label="Copy settings from" value={source} onChange={copy}
         options={[{ value: '', label: 'Empty profile' }, ...data.units.managed.flatMap(unit => unit.profiles.map(p => ({ value: p.id, label: unit.name + ' · ' + p.name }))),
-          ...data.profiles.filter(p => !data.units.managed.some(unit => unit.profiles.some(q => q.id === p.id))).map(p => ({ value: p.id, label: 'Recovery · ' + p.name }))]} />
+          ...data.profiles.filter(p => !data.units.managed.some(unit => unit.profiles.some(q => q.id === p.id))).map(p => ({ value: p.id, label: 'Recovery · ' + p.name }))]} /></ComboRow>
       <Button disabled={busy || !name.trim()} onClick={() => change('newProfile', { name, ...(source && { source }) })}>
-        {source ? u.profiles.some(p => p.id === source) ? 'Duplicate' : 'Import independent copy' : 'Create'}</Button>
+        {source ? u.profiles.some(p => p.id === source) ? 'Duplicate' : 'Import Independent Copy' : 'Create'}</Button>
     </details>
     {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} scopeId={profile.id} runtimeBindingId={bindingId} language={language} />}
   </Section>;
-  const coverage = <Section title="Chat coverage">
+  const coverage = <Section title="Chat Coverage">
     <ComboBox aria-label="Filter coverage" value={unchecked} onChange={filter} options={['all','gaps','unchecked'].map(value => ({ value, label: value }))} />
     {u.members.map(m => <div key={m.botId}>
       <strong>{m.name}{!m.ready && m.specialist ? ' · Specialist unavailable' : !m.ready ? ' · Disconnected or restricted' : ''}</strong>

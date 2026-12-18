@@ -4,9 +4,9 @@ import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Form, DialogPanel } from '#ui';
 import { Gauge } from "../../components/ActionSymbols";
-import { Check, ChevronDown, ChevronRight } from "#ui/icons";
+import { Check } from "#ui/icons";
 import { PageChrome } from '../../components/PageSearch';
-import { Section } from '../../components/modern';
+import { ExpanderRow, Section } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -102,11 +102,10 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
 }
 
 function CollapsibleSection(props: { title: string; description?: string | undefined; children: ReactElement; preferences: boolean }): ReactElement {
-  const [open, setOpen] = useState(false);
-  return <Section className={props.preferences ? "collapsible-section operator-preference-section" : "collapsible-section"} title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-    {props.title}{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-  </button>} description={open ? undefined : props.description}>
-    <div hidden={!open}>{props.children}</div>
+  return <Section boxed className={props.preferences ? "collapsible-section operator-preference-section" : "collapsible-section"}>
+    <ExpanderRow title={<span>{props.title}<span className="m-row-subtitle">{props.description}</span></span>}>
+      {props.children}
+    </ExpanderRow>
   </Section>;
 }
 

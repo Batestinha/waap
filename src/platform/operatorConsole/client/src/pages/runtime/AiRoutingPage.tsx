@@ -11,7 +11,7 @@ import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { AssistantAccountsPanel } from '../../builders/AssistantAccountsPanel';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { Section } from '../../components/modern';
+import { ComboRow, Section } from '../../components/modern';
 
 const languageNames = new Intl.DisplayNames(undefined, { type: 'language' });
 const languages = ['en', 'pt-PT', 'pt-BR', 'es', 'fr', 'de', 'it', 'nl', 'ja', 'zh', 'ar', 'hi'].map(value => ({
@@ -82,18 +82,18 @@ function RoutePreview(props: RoutedPageProps) {
   return <Space direction="vertical" size="middle" className="full-width">
     <PageChrome actions={<Button variant="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure…</Button>} />
     {configOpen && <DialogPanel title="Configure Route Preview" open onDismiss={() => setConfigOpen(false)}>
-      <Space wrap>
-        <ComboBox searchable clearable aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
-          style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filter={filter}
+      <Section boxed>
+        <ComboRow label="Preview Bot"><ComboBox searchable clearable aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
+          loading={props.runtimeContext.loading} filter={filter}
           options={bots.map(bot => ({ label: bot.label, value: bot.runtimeBindingId }))}
-          onChange={value => choose({ previewBot: value || '', scopeId: '' })} />
-        {binding && <ComboBox searchable clearable aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
-          loading={scopes.loading} style={{ minWidth: 210 }} filter={filter}
+          onChange={value => choose({ previewBot: value || '', scopeId: '' })} /></ComboRow>
+        {binding && <ComboRow label="Bot Profile"><ComboBox searchable clearable aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
+          loading={scopes.loading} filter={filter}
           options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
-          onChange={value => choose({ scopeId: value || '' })} />}
-      </Space>
+          onChange={value => choose({ scopeId: value || '' })} /></ComboRow>}
+      </Section>
       <Form key={sourceLocale + '/' + targetLocale} layout="vertical" defaultValues={{ sourceLocale, targetLocale }} onValidSubmit={values => { choose(values); setConfigOpen(false); }}>
-        <Field label="Translate from" name="sourceLocale" rules={languageRules}><SuggestionInput aria-label="Source language" style={{ width: 150 }} options={languages} filter={filter} /></Field>
+        <Field label="Translate From" name="sourceLocale" rules={languageRules}><SuggestionInput aria-label="Source language" style={{ width: 150 }} options={languages} filter={filter} /></Field>
         <Field label="To" name="targetLocale" rules={languageRules}><SuggestionInput aria-label="Target language" style={{ width: 150 }} options={languages} filter={filter} /></Field>
         <Button type="submit">Preview direction</Button>
       </Form>

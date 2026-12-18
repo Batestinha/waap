@@ -1,5 +1,5 @@
 // GNOME Adwaita symbolic paths adapted for currentColor under CC BY-SA 3.0.
-// Attribution and license in vendor/topomare-ui/src/icons-LICENSE.
+// Attribution and license in icons-LICENSE in the shared UI kit.
 import { forwardRef, type SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement> & { size?: number | string };
