@@ -195,6 +195,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [dialog, setDialog] = useState<{ kind: string; bindingId: string } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyHeaderTarget, setHistoryHeaderTarget] = useState<HTMLDivElement | null>(null);
+  const chatSurface = useRef<HTMLElement>(null);
   const archiveHost = useRef<HTMLDivElement>(null);
   const arrivals = useMemo(createArrivalSignal, []);
   const selectedChat = useRef({ crewId, chatId });
@@ -449,7 +450,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
       onMore={page.more} moreBusy={page.moreBusy}
       />
-    <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
+    <main ref={chatSurface} className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
         <div className="conversation-adwaita-header"><AdwaitaHeaderBar
           title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}</div>}
@@ -476,7 +477,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                 : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
                 ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
-                : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact presenceActive={panel === 'chat'} reply={reply} onReplyConsumed={() => setReply(null)}
+                : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact chatSurface={chatSurface} presenceActive={panel === 'chat'} reply={reply} onReplyConsumed={() => setReply(null)}
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}

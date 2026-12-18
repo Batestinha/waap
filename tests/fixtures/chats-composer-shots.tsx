@@ -353,7 +353,11 @@ if (livePreview === 'preferences') {
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [] });
   if (path === '/api/v1/whatsapp/delivery') return ok([]);
   if (path === '/api/v1/whatsapp/native-capabilities') return ok({ controls: [] });
-  if (path === '/api/v1/whatsapp/capabilities') return ok({ mentionOptions: [], refreshIntervalMs: 60000, canSend: true, messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
+  if (path === '/api/v1/whatsapp/capabilities') return ok({ mentionOptions: u.searchParams.get('chatId') === 'walk-sat@g.us' ? [
+    { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
+    { value: '351910000202@s.whatsapp.net', label: 'Tomás Pereira' },
+    { value: '351910000203@s.whatsapp.net', label: 'Mara Lopes' }
+  ] : [], refreshIntervalMs: 60000, canSend: true, messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
     attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });

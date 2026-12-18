@@ -1,4 +1,7 @@
 import { useComposerPresence } from './composerPresence';
+import { ComposerEditor, ComposerFormatBar, type ComposerEditorHandle } from './ComposerEditor';
+import { mentionedWids, restoreMentionTokens, type ComposerMention, type ComposerValue } from './composerDocument';
+import { composerFileKind, useComposerFiles } from './composerFiles';
 import {
   Field, useFeedback, Alert, Button, Card, DialogPanel, ConfirmationDialog, Checkbox, Accordion, Form, Input, InputNumber, Popover,
   Segmented, ComboBox, Space, Tag, BodyText, TextArea,
@@ -11,9 +14,9 @@ import { loadComposerCapabilities, type ConversationCapabilities as Capability }
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 
-import { Mic, Square, Send, Upload, Smile, Reply, Bold, Italic, Strikethrough, Code, CodeXml, TextQuote, List, ListOrdered } from "lucide-react";
+import { Mic, Square, Send, Upload, Smile, Reply } from "lucide-react";
 import { X } from "#ui/icons";
 import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
 import { applyComposerFormat, composerShortcut, type ComposerFormat } from './composerFormatting';
@@ -24,23 +27,15 @@ import { useOperatorDraftActivity } from '../../app/editActivity';
 
 interface Attachment {id:string;filename:string;mimeType:string;sizeBytes:number}
 interface Delivery {id:string;status:string;lastError:string|null;providerMessageId:string|null}
-const FORMATS:Array<{format:ComposerFormat;label:string;icon:ReactElement}> = [
-  {format:'bold',label:'Bold (Ctrl+B)',icon:<Bold size={16}/>},
-  {format:'italic',label:'Italic (Ctrl+I)',icon:<Italic size={16}/>},
-  {format:'strike',label:'Strikethrough (Ctrl+Shift+X)',icon:<Strikethrough size={16}/>},
-  {format:'monospace',label:'Monospace (Ctrl+Shift+M)',icon:<CodeXml size={16}/>},
-  {format:'code',label:'Inline code',icon:<Code size={16}/>},
-  {format:'quote',label:'Quote',icon:<TextQuote size={16}/>},
-  {format:'bullet',label:'Bulleted list',icon:<List size={16}/>},
-  {format:'numbered',label:'Numbered list',icon:<ListOrdered size={16}/>}
-];
+// Caption operations do not accept mentionedWids yet.
+const CAPTION_MENTIONS = false;
 const LABELS:Record<string,string> = {text:'Text',media:'Photo, video or audio',document:'Document',sticker:'Sticker', 'sticker-pack':'Sticker pack',poll:'Poll',event:'Event',location:'Location',contacts:'Contact cards'};
 
 import { NativeActionsPanel } from './NativeActionsPanel';
 import { PluginComposerTool } from './PluginComposerTool';
 import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSurfacesContract';
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; chatSurface?: RefObject<HTMLElement | null>; onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
   const {toast} = useFeedback();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
@@ -57,6 +52,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [messageOptions,setMessageOptions] = useState<Array<{value:string;label:string}>>([]);
   const [text,setText] = useState('');
   const [mentions,setMentions]=useState<string[]>([]);
+  const [mentionTokens,setMentionTokens]=useState<ComposerMention[]>([]);
   const [mentionAll,setMentionAll]=useState(false);
   const [multipleAnswers,setMultipleAnswers]=useState(false);
   const [packAttachments,setPackAttachments]=useState<Attachment[]>([]);
@@ -81,17 +77,19 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const recorder = useRef<MediaRecorder|null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const textArea = useRef<HTMLTextAreaElement|null>(null);
+  const compactEditor = useRef<ComposerEditorHandle>(null);
+  const focusComposer = () => requestAnimationFrame(() => (props.compact ? compactEditor.current : textArea.current)?.focus());
   const request = useRef<{body:string;id:string}|null>(null);
   const activeKey = useRef(key);activeKey.current = key;
 
-  const draftSnapshot=useRef({kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment});
-  draftSnapshot.current={kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment};
+  const draftSnapshot=useRef({kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment});
+  draftSnapshot.current={kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment};
   useEffect(()=>{const generation=sessionDrafts.generation();return ()=>sessionDrafts.save(key,draftSnapshot.current,generation);},[key]);
   useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment),saving:busy});
   useEffect(() => {
-    setRecording(false);if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track=>track.stop());setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setText(sessionDrafts.get(key));setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
+    setRecording(false);if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track=>track.stop());setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setMentionTokens([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setText(sessionDrafts.get(key));setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
     const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
-    if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setEventLocation(saved.eventLocation??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
+    if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setEventLocation(saved.eventLocation??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionTokens(saved.mentionTokens ?? restoreMentionTokens(saved.text, saved.mentions));setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
     activeKey.current = key;
     setRetrySend(false);
     const controller = new AbortController();
@@ -121,13 +119,18 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   },[key]);
   useEffect(()=>{
     if(props.reply?.targetChatId!==props.chatId)return;
-    setReplyTo(props.reply.messageId);setReplyContext(props.reply);setKind('text');props.onReplyConsumed?.();
+    setReplyTo(props.reply.messageId);setReplyContext(props.reply);setKind('text');props.onReplyConsumed?.();focusComposer();
   },[props.reply?.messageId,key]);
   const updateText = (value:string) => {setRetrySend(false);setText(value);sessionDrafts.set(key,value);};
   const editText = (value: string) => {
     updateText(value);
     if (kind === 'text' || kind === 'media' || kind === 'document') presence.edit(value);
     else presence.stop();
+  };
+  const changeComposer = (value: ComposerValue, trusted: boolean) => {
+    (trusted && value.text !== text ? editText : updateText)(value.text);
+    setMentionTokens(value.tokens);
+    setMentionAll(value.mentionAll);
   };
   const availableTools = capability?.canSend ? (props.pluginTools ?? []).filter(tool =>
     capability.messageKinds.includes(tool.draftKind ?? 'text')) : [];
@@ -154,6 +157,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setReplyTo(undefined);
     setReplyContext(null);
     setMentions([]);
+    setMentionTokens([]);
     setMentionAll(false);
     setVoice(false);
     setViewOnce(false);
@@ -176,7 +180,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     } else updateText(draft.text);
     setPluginToolKey('');
     setReplacement(null);
-    requestAnimationFrame(() => textArea.current?.focus());
+    focusComposer();
   };
   const pluginPanel = pluginTool ? <PluginComposerTool key={pluginToolKey} tool={pluginTool} runtimeBindingId={props.runtimeBindingId} chatId={props.chatId}
     {...(props.senderName ? { senderName: props.senderName } : {})} onAuthLost={props.onAuthLost ?? (() => {})} onClose={() => setPluginToolKey('')}
@@ -205,14 +209,26 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     props.onSharedContactConsumed?.();
   }, [props.sharedContact, props.onSharedContactConsumed]);
 
-  const formatBar = <div className="composer-format-bar" role="toolbar" aria-label="Text formatting">{FORMATS.map(item => <Button key={item.format} variant="text" size="small" icon={item.icon} aria-label={item.label} title={item.label} onMouseDown={event => event.preventDefault()} onClick={() => format(item.format)}/>)}</div>;
-  const upload = async (file:File,recorded=false) => {
-    const startedKey=key;setBusy(true);setFailure('');setRetrySend(false);if(kind !== 'sticker-pack')setAttachment(null);
+
+  const upload = async (file:File,recorded=false,uploadKind=kind) => {
+    const startedKey=key;setBusy(true);setFailure('');setRetrySend(false);if(uploadKind !== 'sticker-pack')setAttachment(null);
     try {
-      const stored=await api<Attachment>(withQueryParams('/api/v1/whatsapp/attachments',{runtimeBindingId:props.runtimeBindingId,filename:file.name,mimeType:(file.type || 'application/octet-stream').split(';')[0] ?? 'application/octet-stream',...(recorded ? {voice:'true'} : {}),...(['sticker','sticker-pack'].includes(kind) ? {sticker:'true'} : {})}),{method:'POST',headers:{'content-type':'application/octet-stream'},body:file});
-      if(activeKey.current === startedKey){if(kind === 'sticker-pack')setPackAttachments(current=>[...current,stored]);else setAttachment(stored);setVoice(recorded);}
-    } catch(error) {if(activeKey.current === startedKey)setFailure(errorMessage(error));} finally {setBusy(false);}
+      const stored=await api<Attachment>(withQueryParams('/api/v1/whatsapp/attachments',{runtimeBindingId:props.runtimeBindingId,filename:file.name,mimeType:(file.type || 'application/octet-stream').split(';')[0] ?? 'application/octet-stream',...(recorded ? {voice:'true'} : {}),...(['sticker','sticker-pack'].includes(uploadKind) ? {sticker:'true'} : {})}),{method:'POST',headers:{'content-type':'application/octet-stream'},body:file});
+      if(activeKey.current === startedKey){if(uploadKind === 'sticker-pack')setPackAttachments(current=>[...current,stored]);else setAttachment(stored);setVoice(recorded);}
+    } catch(error) {if(activeKey.current === startedKey)setFailure(errorMessage(error));} finally {if(activeKey.current === startedKey)setBusy(false);}
   };
+  const pt = navigator.language.startsWith('pt');
+  const fileDrop = useComposerFiles(props.chatSurface, Boolean(props.presenceActive !== false && capability?.canSend && !busy && !recording), ({ file, count }) => {
+    const next = composerFileKind(file);
+    setKind(next);
+    setPackAttachments([]);
+    setGif(false);
+    setViewOnce(false);
+    setCamera(false);
+    setFileAccept(next === 'media' ? 'image/*,video/*' : undefined);
+    void upload(file, false, next);
+    if (count > 1) toast.warning(pt ? 'Os ficheiros adicionais não foram adicionados.' : 'The additional files were not added.');
+  });
   useEffect(() => () => { activeKey.current='';if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track => track.stop()); },[]);
   const record = async () => {
     if(recording){presence.stop();recorder.current?.stop();return;}
@@ -223,7 +239,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       const capture=new MediaRecorder(stream);recorder.current=capture;
       const chunks:BlobPart[]=[];
       capture.ondataavailable=event => {if(event.data.size)chunks.push(event.data);};
-      capture.onstop=() => {presence.stop();stream.getTracks().forEach(track => track.stop());setRecording(false);if(activeKey.current === startedKey)void upload(new File(chunks,'voice-recording',{type:capture.mimeType}),true);};
+      capture.onstop=() => {presence.stop();stream.getTracks().forEach(track => track.stop());setRecording(false);if(activeKey.current === startedKey)void upload(new File(chunks,'voice-recording',{type:capture.mimeType}),true,'media');};
       capture.start();presence.record();setRecording(true);setKind('media');
     } catch(error) {setFailure(errorMessage(error));}
   };
@@ -232,7 +248,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if(recording || busy || !capability?.canSend)return;
     setRetrySend(false);
     if(kind==='event'&&(!Number.isFinite(Date.parse(eventStarts))||Boolean(eventEnds&&(!Number.isFinite(Date.parse(eventEnds))||Date.parse(eventEnds)<=Date.parse(eventStarts))))){setFailure('Choose valid event start and end times.');return;}
-    const content = kind === 'text' ? {kind,text,mentionedWids:mentions,mentionAll,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {}),...(kind !== 'sticker' && text ? {caption:text} : {})}
+    const content = kind === 'text' ? {kind,text,mentionedWids:props.compact ? mentionedWids(mentionTokens) : mentions,mentionAll,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {}),...(kind !== 'sticker' && text ? {caption:text} : {})}
       : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
     const fingerprint=JSON.stringify({key,content});
     if(request.current?.body !== fingerprint)request.current={body:fingerprint,id:crypto.randomUUID()};
@@ -240,7 +256,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setBusy(true);setFailure('');
     try {
       await api('/api/v1/whatsapp/messages',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,requestId:request.current.id,content}});
-      if(activeKey.current === startedKey){updateText('');setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);request.current=null;props.onQueued?.();toast.success('Message queued. Delivery status appears below.');}
+      if(activeKey.current === startedKey){updateText('');setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setMentionTokens([]);setMentionAll(false);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);request.current=null;props.onQueued?.();toast.success('Message queued. Delivery status appears below.');}
     } catch(error) {if(activeKey.current === startedKey){setFailure(errorMessage(error));setRetrySend(true);}} finally {setBusy(false);}
   };
   const capabilityAlert = capabilityError && <Alert withIcon tone="warning"
@@ -288,24 +304,30 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
           : <div className="composer-emoji-grid">
             {['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡',
               '👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji =>
-              <button type="button" aria-label={`Insert ${emoji}`} key={emoji} onClick={() => updateText(text + emoji)}>{emoji}</button>)}
+              <button type="button" aria-label={`Insert ${emoji}`} key={emoji} disabled={busy || recording || kind === 'sticker' || kind === 'contacts'} onClick={event => {
+                compactEditor.current?.insert(emoji, event.nativeEvent.isTrusted);
+                setPicker(false);
+                focusComposer();
+              }}>{emoji}</button>)}
           </div>}
       </div>
     }><Button variant="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>;
-    const entry = <TextArea className="composer-textarea" ref={textArea}
-      aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
+    const members = props.chatId.endsWith('@g.us') && (kind === 'text' || CAPTION_MENTIONS && formattable) && capability
+      ? capability.mentionOptions ?? [] : undefined;
+    const entry = <ComposerEditor handleRef={compactEditor}
+      label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
       placeholder={recording ? 'Recording…' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
         : kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'event' ? 'Event title' : 'Type a message'}
-      autoSize={{ minRows: 1, maxRows: 6 }} disabled={busy || recording || kind === 'sticker' || kind === 'contacts'}
-      value={text} onChange={event => { if (event.nativeEvent.isTrusted) editText(event.target.value); else updateText(event.target.value); }} onKeyDown={composerKeyDown}/>;
+      disabled={busy || recording || kind === 'sticker' || kind === 'contacts'} formattable={formattable}
+      sendOnEnter={kind === 'text'} members={members}
+      value={{ text, tokens: mentionTokens, mentionAll }} onChange={changeComposer}
+      onSend={() => { if (!sendDisabled) void submit(); }}/>;
     const optionsMenu = <Popover trigger="click" placement="topRight" content={
       <Space direction="vertical" style={{ maxWidth: 320 }}>
-        {formattable && !recording && formatBar}
-        {capability?.mentionOptions?.length ? <>
-          <StringListInput value={mentions} options={capability.mentionOptions} optionsOnly
-            placeholder="Mention group members" onChange={setMentions}/>
-          <Checkbox checked={mentionAll} onChange={event => setMentionAll(event.target.checked)}>Mention all</Checkbox>
-        </> : null}
+        {formattable && !recording && <ComposerFormatBar disabled={busy} onFormat={(choice, trusted) => compactEditor.current?.format(choice, trusted)}/>}
+        {members && <Checkbox checked={mentionAll} onChange={event => compactEditor.current?.mentionAll(event.target.checked, event.nativeEvent.isTrusted)}>
+          {pt ? 'Mencionar todos' : 'Mention all'}
+        </Checkbox>}
         {kind === 'media' && attachment?.mimeType.startsWith('video/') &&
           <Checkbox checked={gif} onChange={event => setGif(event.target.checked)}>Send as GIF</Checkbox>}
         {kind === 'media' && /^(image|video)\//.test(attachment?.mimeType ?? '') &&
@@ -320,6 +342,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       circular aria-label="Send" aria-keyshortcuts="Control+Enter"
       icon={<Send size={18}/>} busy={busy} disabled={sendDisabled} onClick={() => void submit()} />;
     return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer">
+      {fileDrop && <div className="composer-drop-overlay" role="status"><Upload size={24} aria-hidden="true"/>
+        {pt ? 'Larga aqui um ficheiro para o anexar' : 'Drop a file to attach it'}
+      </div>}
       {capabilityAlert}
       {failureAlert}
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
@@ -374,7 +399,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {capabilityAlert}
       {failureAlert}
       {capability && !capability.canSend ? <Alert withIcon tone="warning" title="This account cannot send to this conversation." /> : null}
-      {formattable ? formatBar : null}
+      {formattable ? <ComposerFormatBar onFormat={format}/> : null}
       {kind !== 'sticker' && kind !== 'contacts' ? <TextArea ref={textArea} onKeyDown={composerKeyDown} aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'} placeholder={kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'poll' ? 'Ask a question' : kind === 'location' ? 'Location name' : 'Write a message or caption'} autoSize={{minRows:2,maxRows:8}} value={text} onChange={event => { if (event.nativeEvent.isTrusted) editText(event.target.value); else updateText(event.target.value); }} /> : null}
       {fileKind ? <Space wrap><input hidden ref={fileInput} type="file" multiple={kind === 'sticker-pack'} accept={['sticker','sticker-pack'].includes(kind) ? 'image/*' : undefined} onChange={event => {const files=Array.from(event.target.files ?? []);void (async()=>{for(const file of files.slice(0,kind === 'sticker-pack' ? Math.max(0,60-packAttachments.length) : 1))await upload(file);})();event.target.value='';}} />{packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}<Button icon={<Upload size={16} />} busy={busy} onClick={() => fileInput.current?.click()}>Attach file</Button>{attachment ? <Tag closable onClose={() => setAttachment(null)}>{attachment.filename} · {Math.ceil(attachment.sizeBytes/1024)} KiB</Tag> : null}</Space> : null}
       {kind === 'media' && attachment ? <Space wrap>{attachment.mimeType.startsWith('video/') ? <Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox> : null}{attachment.mimeType === 'audio/ogg' ? <Checkbox checked={voice} onChange={event => setVoice(event.target.checked)}>Voice note (OGG/Opus)</Checkbox> : null}{/^(image|video)\//.test(attachment.mimeType) ? <Checkbox checked={viewOnce} onChange={event => setViewOnce(event.target.checked)}>View once</Checkbox> : null}</Space> : null}
