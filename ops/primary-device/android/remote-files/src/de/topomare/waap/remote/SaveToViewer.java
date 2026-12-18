@@ -31,7 +31,7 @@ public final class SaveToViewer extends Activity {
         }
         new Thread(() -> {
             try {
-                save(session, uri);
+                save(session, uri, intent.getType());
                 runOnUiThread(() -> result("File ready in WhatsApp Remote"));
             } catch (IOException | RuntimeException error) {
                 runOnUiThread(() -> result("Could not transfer the file to WhatsApp Remote"));
@@ -45,10 +45,14 @@ public final class SaveToViewer extends Activity {
         return owner != null && owner.packageName.equals(new ViewerFiles(this).activeApp());
     }
 
-    private void save(File session, Uri uri) throws IOException {
+    private void save(File session, Uri uri, String mime) throws IOException {
         String name = "WhatsApp file";
         try (Cursor metadata = getContentResolver().query(uri, new String[]{ OpenableColumns.DISPLAY_NAME }, null, null, null)) {
             if (metadata != null && metadata.moveToFirst() && ViewerFiles.safeName(metadata.getString(0))) name = metadata.getString(0);
+        }
+        if (mime != null && mime.matches("image/(png|jpeg|webp|gif)") && !name.matches("(?i).*\\.(png|jpe?g|webp|gif)$")) {
+            String extension = "." + mime.substring("image/".length());
+            name = name.substring(0, Math.min(name.length(), 150 - extension.length())) + extension;
         }
         File pending = File.createTempFile("outgoing-", ".partial", session);
         try {
