@@ -11,6 +11,7 @@ import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { OutboundSendResult } from '../transport/transportTypes';
+import { requiredQuotePolicy } from '../transport/transportTypes';
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import {
   OutboxDeliveryClass,
@@ -664,7 +665,13 @@ export class OutboxService {
     }
     if (payload.kind === 'operator-message') {
       const content = payload.content;
-      const options = { idempotencyKey:`console:${row.runtimeBindingId}:${payload.requestId}`, ...(content.kind === 'text' || 'quotedMessageId' in content ? {quotedMessageId:content.quotedMessageId} : {}) };
+      const options = {
+        idempotencyKey: `console:${row.runtimeBindingId}:${payload.requestId}`,
+        ...('quotedMessageId' in content && content.quotedMessageId ? {
+          quotedMessageId: content.quotedMessageId,
+          quotePolicy: requiredQuotePolicy(content.quotedMessageId, content.quotedChatId ?? row.chatId)
+        } : {})
+      };
       if (content.kind === 'text') return transport.sendText(row.chatId, content.text, {...options,mentionedWids:content.mentionedWids,mentionAll:content.mentionAll});
       if(content.kind==='album') {
         const send=transport.sendNativeAlbumPart?.bind(transport);
@@ -723,7 +730,9 @@ export class OutboxService {
       if (content.kind === 'poll') return transport.sendPoll(row.chatId,content.question,content.options,{...options,...(content.allowMultipleAnswers !== undefined ? {allowMultipleAnswers:content.allowMultipleAnswers} : {})});
       if (content.kind === 'location' || content.kind === 'contacts') {
         if(!transport.operateChat) throw new Error('The linked providers do not support this message type.');
-        const result = await transport.operateChat(row.chatId,content) as {providerMessageId?:string};
+        const operation = { ...content,
+          ...(options.quotePolicy ? { idempotencyKey: options.idempotencyKey, quoteRequired: true } : {}) };
+        const result = await transport.operateChat(row.chatId,operation) as {providerMessageId?:string};
         return result.providerMessageId ? {messageId:result.providerMessageId} : {};
       }
       if(content.kind === 'sticker-pack') {

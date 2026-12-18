@@ -10,6 +10,7 @@ import {
   linkedDevicesSchema,
   registrationSchema,
   SUPPORTED_PRIMARY_DEVICE_PROTOCOLS,
+  viewportChatResultSchema,
   viewportInputResultSchema,
   viewportFileListSchema,
   viewportSessionSchema,
@@ -19,6 +20,7 @@ import {
   type Hello,
   type Inventory,
   type LinkCodeResult,
+  type ViewportChatTarget,
   type LinkedDevices,
   type Registration,
   type ViewportDisplayRequest,
@@ -153,6 +155,11 @@ export class PrimaryDeviceClient {
   viewportOpenChat(id: string, phone: string) {
     return this.request('POST', '/viewport/sessions/' + encodeURIComponent(id) + '/chat',
       z.object({ reached: z.literal('chat') }), { phone }, 15_000);
+  }
+
+  viewportOpenChatPanel(id: string, target: ViewportChatTarget) {
+    return this.request('POST', '/viewport/sessions/' + encodeURIComponent(id) + '/chat',
+      viewportChatResultSchema, target, 45_000);
   }
 
   viewportFiles(id: string) {

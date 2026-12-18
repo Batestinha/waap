@@ -2,7 +2,7 @@ import { Field, Alert, Button, Form, Input, LoadingIndicator, PasswordField } fr
 import { platformName, platformExpansion } from '../../../brand';
 import { useEffect, useState, type ReactElement } from 'react';
 
-import { KeyRound, LogIn } from 'lucide-react';
+import { KeyRound, LogIn } from '../components/ActionSymbols';
 import { authCopy, autoSignIn, authenticationLocale, loginUrl, resetLoginAttempt, setAuthProductLabel } from '../api/browser-auth';
 import { WaapMark } from '../components/WaapMark';
 import type { OperatorConsoleAuthDescriptor } from '../types';

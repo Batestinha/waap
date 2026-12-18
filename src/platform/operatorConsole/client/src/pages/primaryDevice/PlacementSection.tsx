@@ -6,7 +6,7 @@ import {
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 
-import { Layers, Users } from "lucide-react";
+import { Layers, Users } from "../../components/ActionSymbols";
 import { Pencil } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';

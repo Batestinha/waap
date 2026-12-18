@@ -2,10 +2,10 @@ import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
-import { useIsPhone } from '../../components/modern';
+import { ComboRow, Section, useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
-import { SlidersHorizontal } from 'lucide-react';
+import { Button, DrawerPanel, Popover, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
+import { SlidersHorizontal } from '../../components/ActionSymbols';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag } from './conversationDirectory';
 
@@ -120,21 +120,21 @@ export function ChatList(props: {
 
   const filterPanel = <Space direction="vertical" className="chat-list-filter-panel">
     <BodyText strong>Production or test</BodyText>
-    <Segmented aria-label="Production or test" value={filters.fixtures} onChange={value => props.onFilters({ fixtures: String(value) })}
+    <Segmented className="pref-toggle" aria-label="Production or test" value={filters.fixtures} onChange={value => props.onFilters({ fixtures: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'production', label: 'Production' }, { value: 'fixture', label: 'Test' }]} />
     <BodyText strong>Current or former</BodyText>
-    <Segmented aria-label="Current or former" value={filters.when} onChange={value => props.onFilters({ when: String(value) })}
+    <Segmented className="pref-toggle" aria-label="Current or former" value={filters.when} onChange={value => props.onFilters({ when: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'current', label: 'Current' }, { value: 'former', label: 'Former' }]} />
-    <BodyText strong>State</BodyText>
-    <ComboBox aria-label="State" className="full-width" clearable placeholder="Any state" value={filters.state || undefined}
+    <Section boxed><ComboRow label="State">
+    <ComboBox aria-label="State" clearable placeholder="Any state" value={filters.state || undefined}
       onChange={value => props.onFilters({ state: value ?? '' })}
       options={[{ value: 'left', label: 'Left' }, { value: 'removed', label: 'Kicked out' }, { value: 'dismantled', label: 'Dismantled' },
-        { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} />
+        { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} /></ComboRow></Section>
     {listOptions.length || filters.listKey ? <>
-      <BodyText strong>WhatsApp list</BodyText>
-      <ComboBox aria-label="WhatsApp list" className="full-width" clearable searchable searchField="label"
+      <Section boxed><ComboRow label="WhatsApp List">
+      <ComboBox aria-label="WhatsApp list" clearable searchable searchField="label"
         placeholder="Any list" value={filters.listKey || undefined} onChange={value => props.onFilters({ listKey: value ?? '' })}
-        options={listOptions} />
+        options={listOptions} /></ComboRow></Section>
       {filters.listKey && !lists.some(list => list.key === filters.listKey)
         ? <BodyText role="status" type="secondary">This WhatsApp list is unavailable locally.</BodyText> : null}
     </> : organization?.listsAvailable === false
@@ -153,9 +153,9 @@ export function ChatList(props: {
   const { resolvedTheme } = useAppearance();
   const pt = navigator.language.startsWith('pt');
   const headerSearch = !phone || !props.selectedId;
-  const trigger = <Button size="small" variant={extraFilters ? 'primary' : 'text'}
+  const trigger = <Button size="small" variant="text"
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
-    onClick={() => props.onFiltersOpen(true)}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
+    onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
   const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
   return <aside className="conversation-rail" aria-label="Chats">
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
@@ -171,7 +171,8 @@ export function ChatList(props: {
       header={false}
 
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={trigger}
+      toolbar={phone ? trigger : <Popover trigger="click" title="Filters" open={props.filtersOpen}
+        onOpenChange={props.onFiltersOpen} content={filterPanel}>{trigger}</Popover>}
 
       rowAside={presence}
       rowActions={shown => { const chat = chats.get(shown.id); return chat ? props.rowActions(chat) : []; }}
@@ -181,7 +182,7 @@ export function ChatList(props: {
       listClassName="conversation-list" aria-label="Chats and people" />
 
     {count && <div className="conversation-adwaita-count">{count}</div>}
-    {!phone && props.filtersOpen && <DialogPanel title="Filters" open onDismiss={() => props.onFiltersOpen(false)}>{filterPanel}</DialogPanel>}
+
     {phone && <DrawerPanel title="Filters" side="bottom" height="auto" open={props.filtersOpen} onDismiss={() => props.onFiltersOpen(false)}
       headerActions={<Button variant="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</DrawerPanel>}
   </aside>;

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 import { createEmptyHistoryState } from '@lexical/history';
 import { createPortal } from 'react-dom';
 import { Button } from '#ui';
-import { Bold, Italic, Strikethrough, CodeXml, Code, TextQuote, List, ListOrdered } from 'lucide-react';
+import { Bold, Italic, Strikethrough, CodeXml, Code, TextQuote, List, ListOrdered } from '../../components/ActionSymbols';
 import {
   $addUpdateTag, $getNodeByKey, $getRoot, $getSelection, $isRangeSelection, $setSelection, $setState,
   CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, COPY_COMMAND, CUT_COMMAND, DELETE_CHARACTER_COMMAND, HISTORY_PUSH_TAG,

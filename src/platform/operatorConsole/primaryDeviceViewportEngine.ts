@@ -3,6 +3,7 @@ import {
   VIEWPORT_DISPLAY_LIMITS,
   VIEWPORT_MESSAGE,
   viewportKeyAllowed,
+  viewportChatTargetSchema,
   viewportSessionSchema,
   type ViewportDisplayRequest,
   type ViewportInput,
@@ -16,7 +17,7 @@ import { WHATSAPP_WEB_COMPACT_BREAKPOINT, type WhatsAppWebViewport } from './wha
 export type PrimaryDeviceViewportClient = Pick<PrimaryDeviceClient,
   'viewport' | 'inventory' | 'openViewport' | 'viewportControl' | 'viewportInput' | 'viewportDisplay' | 'closeViewport' | 'viewportStream'>
   & Partial<Pick<PrimaryDeviceClient, 'viewportFiles' | 'viewportFilesBegin' | 'viewportFilesEnd' |
-    'viewportFilesFinish' | 'viewportFileUpload' | 'viewportFileDownload' | 'viewportOpenChat'>>;
+    'viewportFilesFinish' | 'viewportFileUpload' | 'viewportFileDownload' | 'viewportOpenChat' | 'viewportOpenChatPanel'>>;
 
 /** What the console's status adds while the viewer shows the primary device. */
 export interface PrimaryDeviceDisplayStatus {
@@ -173,11 +174,16 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   private rawVideo = false;
   private androidFiles = false;
   private androidNavigation = false;
+  private androidNavigationPanels = false;
   private fileScope = new AbortController();
   private downloads: WhatsAppWebFilesStatus['downloads'] = [];
 
   get canOpenChat(): boolean {
     return this.androidNavigation && this.proved();
+  }
+
+  get canOpenPanels(): boolean {
+    return this.canOpenChat && this.androidNavigationPanels && !!this.device.viewportOpenChatPanel;
   }
 
   get canTransferFiles(): boolean {
@@ -248,6 +254,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     this.rawVideo = status?.video === true;
     this.androidFiles = status?.files === true;
     this.androidNavigation = status?.navigation === true;
+    this.androidNavigationPanels = status?.navigationPanels === true;
     this.density = status?.density ?? DEFAULT_DEVICE_DENSITY;
     this.wantDisplay(viewport);
     const session = await this.device.openViewport(this.number);
@@ -544,15 +551,21 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   async action(epoch: number | null, key: string, action: EngineAction): Promise<unknown> {
     if (action.action === 'open-chat-panel') {
       const session = this.session;
-      const number = /^([1-9]\d{6,14})@(s\.whatsapp\.net|c\.us)$/.exec(action.chatId)?.[1];
-      if (!number || action.panel !== 'chat') {
-        throw new PrimaryDeviceViewportUnavailableError('This chat panel');
-      }
-      if (!this.canOpenChat || !session?.control || !this.device.viewportOpenChat || this.host.controllerViewerId() !== key ||
+      if (!this.canOpenChat || !session?.control || this.host.controllerViewerId() !== key ||
           epoch !== this.epoch || action.expectedWid !== this.number) {
         throw new PrimaryDeviceViewportUnavailableError('Chat navigation');
       }
-      const result = await this.device.viewportOpenChat(session.id, number);
+      let result: { reached: string };
+      if (this.canOpenPanels && this.device.viewportOpenChatPanel) {
+        const target = viewportChatTargetSchema.parse({ chatId: action.chatId, panel: action.panel, title: action.primaryTitle });
+        result = await this.device.viewportOpenChatPanel(session.id, target);
+      } else {
+        const number = /^([1-9]\d{6,14})@(s\.whatsapp\.net|c\.us)$/.exec(action.chatId)?.[1];
+        if (!number || action.panel !== 'chat' || !this.device.viewportOpenChat) {
+          throw new PrimaryDeviceViewportUnavailableError('This chat panel');
+        }
+        result = await this.device.viewportOpenChat(session.id, number);
+      }
       if (epoch !== this.epoch || this.session?.id !== session.id || !this.proved()) throw new PrimaryDeviceViewportUnavailableError('Chat navigation');
       return { accepted: true, reached: result.reached };
     }

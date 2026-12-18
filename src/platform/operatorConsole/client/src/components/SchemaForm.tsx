@@ -14,7 +14,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ComboBoxProps } from '#ui';
 
-import { ArrowDown, ArrowUp, CircleHelp } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleHelp } from "./ActionSymbols";
 import { Plus, Trash2 } from "#ui/icons";
 import type { ControlSchemaMetadata, ControlUiHint, ControlValueOption, ControlValueResponse } from '../types';
 import { api, errorMessage } from '../api/client';

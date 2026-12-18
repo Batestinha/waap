@@ -1,4 +1,4 @@
-import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
+import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey } from '../transport/messageIds';
 import { chatEventId } from '../chatEvents/chatEvents';
 import { chatEventSchema, publicChatEventId } from '../chatEvents/chatEventContract';
 import { syncedRoster } from '../pluginRuntime/runtime/syncedRosterFallback';
@@ -1257,8 +1257,18 @@ export class OperatorConsoleOperationsService {
       }
     }
     if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    let chatId = body.chatId;
+    if (body.operation.kind === 'message') {
+      const { runtimeBindingId } = context;
+      const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
+      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.operation.messageId, addresses);
+      if (!source) throw httpError(404, 'The message is unavailable in this conversation.');
+      chatId = source.chatId;
+      body.operation.messageId = source.waMsgId;
+    }
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId: body.chatId, operation: body.operation },
+    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId, operation: body.operation },
       context.runtimeBindingId, { requireWhatsappReady: true });
   }
 
@@ -1346,6 +1356,33 @@ export class OperatorConsoleOperationsService {
     });
   }
 
+  private async findOperatorMessage(runtimeBindingId: string, chatId: string, messageId: string, addresses: string[]) {
+    const isGroup = chatId.endsWith('@g.us');
+    const where = { runtimeBindingId, chatId: isGroup ? chatId : { in: addresses } };
+    const select = { chatId: true, waMsgId: true, authorWid: true, fromMe: true } as const;
+    const exact = await this.db.waMessage.findFirst({ where: { ...where, waMsgId: messageId }, select });
+    if (exact) return exact;
+
+    const key = parseSerializedWhatsAppMessageId(messageId);
+    if (!key) return null;
+    if (isGroup) {
+      if (key.remoteChatId !== chatId) return null;
+      const ids = [`true_${chatId}_${key.stanzaId}`, `false_${chatId}_${key.stanzaId}`];
+      // Prisma's startsWith uses LIKE. Match the literal separator before the participant.
+      const matches = await this.db.waMessage.findMany({
+        where: { ...where, OR: [
+          { waMsgId: { in: ids } },
+          ...ids.map(id => ({ waMsgId: { startsWith: `${id}_`.replace(/[\\%_]/g, '\\$&') } }))
+        ] }, select, take: 2
+      });
+      return matches.length === 1 ? matches[0]! : null;
+    }
+    if (!addresses.includes(key.remoteChatId)) return null;
+    const ids = addresses.map(remoteChatId => serializeWhatsAppMessageKey({ ...key, remoteChatId })!);
+    const matches = await this.db.waMessage.findMany({ where: { ...where, waMsgId: { in: ids } }, select, take: 2 });
+    return matches.length === 1 ? matches[0]! : null;
+  }
+
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
     if(body.content.kind==='album') {
@@ -1362,23 +1399,39 @@ export class OperatorConsoleOperationsService {
     }
     const context = await this.runtimeContextFromBody(body);
     const native = body.content.kind === 'native-prompt' ? body.content.prompt.kind : body.content.kind;
+    let supportsRequiredQuotes = false;
     if (['native-prompt','native-form-response','native-web-message','album'].includes(body.content.kind)) {
       const caps = await this.operatorCapabilities({runtimeBindingId:context.runtimeBindingId,chatId:body.chatId});
       if (!caps.canSend || !caps.nativeMethods.includes(composerMethod(body.content.kind === 'native-web-message' ? 'web':'message',native)))
         throw httpError(409,'This conversation has no available provider for this message.');
-    } else await this.executeRuntimeBridgeActionForBinding('operator.canSend',{chatId:body.chatId},context.runtimeBindingId,{requireWhatsappReady:true});
+    } else {
+      const admission = await this.executeRuntimeBridgeActionForBinding('operator.canSend',
+        { chatId: body.chatId }, context.runtimeBindingId, { requireWhatsappReady: true }) as { supportsRequiredQuotes?: boolean } | undefined;
+      supportsRequiredQuotes = admission?.supportsRequiredQuotes === true;
+    }
     if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
-    if('quotedMessageId' in body.content && body.content.quotedMessageId) {
-      const sourceChatId=body.content.quotedChatId ?? body.chatId;
-      const source=await this.db.waMessage.findFirst({where:{runtimeBindingId:context.runtimeBindingId,chatId:sourceChatId,waMsgId:body.content.quotedMessageId},select:{id:true,authorWid:true,fromMe:true}});
-      if(!source)throw httpError(404,'The quoted message is unavailable.');
-      if(sourceChatId!==body.chatId) {
-        if(!sourceChatId.endsWith('@g.us') || body.chatId.endsWith('@g.us') || source.fromMe || !source.authorWid)throw httpError(403,'Private replies must go to the original group message sender.');
-        if(source.authorWid!==body.chatId) {
-          const resolved=await new IdentityAddressService(this.db).resolvePersistedStableIdentities([source.authorWid,body.chatId]);
-          if(resolved.length!==2 || resolved[0]!.resolution.identityId!==resolved[1]!.resolution.identityId)throw httpError(403,'Private replies must go to the original group message sender.');
+    if ('quotedMessageId' in body.content && body.content.quotedMessageId) {
+      const { chatId } = body;
+      const { runtimeBindingId } = context;
+      const sourceChatId = body.content.quotedChatId ?? chatId;
+      const identities = new IdentityAddressService(this.db);
+      const sourceIsGroup = sourceChatId.endsWith('@g.us');
+      const privateReply = sourceIsGroup && sourceChatId !== chatId && !chatId.endsWith('@g.us');
+      const forbidden = () => httpError(403, 'Private replies must go to the original group message sender.');
+      const aliases = sourceIsGroup || chatId.endsWith('@g.us') ? [] : await identities.savedPrivateAddresses(chatId) ?? [];
+      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      if (!privateReply && !addresses.includes(sourceChatId)) throw forbidden();
+      const source = await this.findOperatorMessage(runtimeBindingId, sourceChatId, body.content.quotedMessageId, addresses);
+      if (!source) throw httpError(404, 'The quoted message is unavailable.');
+      if (privateReply) {
+        if (source.fromMe || !source.authorWid) throw forbidden();
+        if (source.authorWid !== chatId) {
+          const resolved = await identities.resolvePersistedStableIdentities([source.authorWid, chatId]);
+          if (resolved.length !== 2 || resolved[0]!.resolution.identityId !== resolved[1]!.resolution.identityId) throw forbidden();
         }
       }
+      if (!supportsRequiredQuotes) throw httpError(409, 'This account runtime needs an update to send quoted replies.');
+      body.content.quotedMessageId = source.waMsgId;
     }
     if(body.content.kind === 'text' && body.content.mentionAll && !body.chatId.endsWith('@g.us'))throw httpError(400,'All-members mentions require a group.');
     if(body.content.kind === 'sticker-pack') {

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, errorMessage } from '../../api/client';
-import { Section, SettingRow } from '../../components/modern';
+import { Section, SettingRow, ButtonRow } from '../../components/modern';
 import { StringListInput } from '../../components/SchemaForm';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { formLabel as t } from '../whatsapp/InlineFormEditor';
@@ -100,7 +100,6 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
   const callback = state ? new URL(state.callbackPath, window.location.origin).href : '';
   return (
     <Section boxed title="Meta Cloud">
-      <Space direction="vertical" className="full-width">
         <SettingRow label={t('Account Type', 'Tipo de conta')} help={appTypeLabel(state?.account.appType ?? accountType)}>
           <Button
             variant="text"
@@ -163,14 +162,14 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
             onDismiss={() => setHookToken('')}
           />
         )}
+        {business && state?.source !== 'server' && (
+          <ButtonRow><Button variant="text" disabled={busy} onClick={edit}>
+            {connected
+              ? t('Update Credentials…', 'Atualizar credenciais')
+              : t('Connect Meta Cloud…', 'Ligar à Meta Cloud')}
+          </Button></ButtonRow>
+        )}
         <Space wrap>
-          {business && state?.source !== 'server' && (
-            <Button variant="text" disabled={busy} onClick={edit}>
-              {connected
-                ? t('Update credentials', 'Atualizar credenciais')
-                : t('Connect Meta Cloud…', 'Ligar à Meta Cloud')}
-            </Button>
-          )}
           {business && connected && (
             <Button
               variant="text"
@@ -211,7 +210,6 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
           <NativeActionsPanel key={state.revision} runtimeBindingId={binding} cloudOnly />
         )}
         {error && !editing && <Alert tone="error" title={error} />}
-      </Space>
       <ConfirmationDialog confirm={{ label: t('Verify and save', 'Verificar e guardar'), onPress: () => void save().catch(() => {}), busy: busy }}
         open={editing}
         title={t('Connect Meta Cloud…', 'Ligar à Meta Cloud')}

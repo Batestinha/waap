@@ -97,18 +97,23 @@ import { nativeWebMessageSchema } from '../whatsappControls/nativeWebMessages';
 import { formAnswersSchema } from '../whatsappControls/nativeContent';
 import { nativePromptSchema } from '../whatsappControls/nativePrompts';
 
+const operatorQuoteFields = {
+  quotedMessageId: z.string().optional(),
+  quotedChatId: operatorChatIdSchema.optional()
+};
+
 export const operatorContentSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('album'),attachmentIds:z.array(z.string().uuid()).min(2).max(10).refine(ids=>new Set(ids).size===ids.length)}).strict(),
   z.object({kind:z.literal('native-web-message'),operation:nativeWebMessageSchema}).strict(),
   z.object({kind:z.literal('native-form-response'),parentMessageId:z.string().min(1).max(250),answers:formAnswersSchema}).strict(),
   z.object({kind:z.literal('native-prompt'),prompt:nativePromptSchema}).strict(),
-  z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional(),mentionedWids:z.array(z.string().min(1)).max(1024).optional(),mentionAll:z.boolean().optional()}).strict(),
-  z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional()}).strict(),
-  z.object({kind:z.literal('sticker-pack'),attachmentIds:z.array(z.string().uuid()).min(1).max(60),name:z.string().trim().min(1).max(128)}).strict(),
+  z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),...operatorQuoteFields,mentionedWids:z.array(z.string().min(1)).max(1024).optional(),mentionAll:z.boolean().optional()}).strict(),
+  z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),...operatorQuoteFields}).strict(),
+  z.object({kind:z.literal('sticker-pack'),attachmentIds:z.array(z.string().uuid()).min(1).max(60),name:z.string().trim().min(1).max(128),...operatorQuoteFields}).strict(),
   z.object({kind:z.literal('poll'),question:z.string().min(1).max(1000),options:z.array(z.string().min(1)).min(2).max(12),allowMultipleAnswers:z.boolean().optional()}).strict(),
   z.object({kind:z.literal('event'),title:z.string().trim().min(1).max(1000),description:z.string().max(5000).optional(),location:z.string().max(1000).optional(),startsAt:z.string().datetime(),endsAt:z.string().datetime().optional(),timezone:z.string().min(1).max(100)}).strict(),
-  z.object({kind:z.literal('location'),latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),name:z.string().optional(),address:z.string().optional()}).strict(),
-  z.object({kind:z.literal('contacts'),vcards:z.array(z.string().min(1).max(32000)).min(1).max(20)}).strict()
+  z.object({kind:z.literal('location'),latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),name:z.string().optional(),address:z.string().optional(),...operatorQuoteFields}).strict(),
+  z.object({kind:z.literal('contacts'),vcards:z.array(z.string().min(1).max(32000)).min(1).max(20),...operatorQuoteFields}).strict()
 ]);
 export type OperatorContent = z.infer<typeof operatorContentSchema>;
 export const operatorSendSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,requestId:z.string().uuid(),content:operatorContentSchema}).strict();

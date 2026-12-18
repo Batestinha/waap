@@ -21,6 +21,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
 
 // Conversation and message operations that WhatsApp Web used to provide to the
@@ -43,8 +44,9 @@ type chatOperationRequest struct {
 	LabelIDs          []string `json:"labelIds"`
 	IdempotencyKey    string   `json:"idempotencyKey"`
 	// A location or contact card sent as a reply quotes like every other send.
-	QuotedMessageID string `json:"quotedMessageId"`
-	QuoteRequired   bool   `json:"quoteRequired"`
+	QuotedMessageID string                 `json:"quotedMessageId"`
+	QuoteRequired   bool                   `json:"quoteRequired"`
+	QuoteSnapshot   *rpc.SendQuoteSnapshot `json:"quoteSnapshot,omitempty"`
 }
 
 // The console reports at most this many receipts per message.
@@ -488,9 +490,9 @@ func (s *Server) sendChatContent(ctx context.Context, w http.ResponseWriter, cli
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	contextInfo, err = s.hydrateSendQuote(ctx, chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	setChatContentContext(message, contextInfo)

@@ -80,6 +80,7 @@ class ChatArchiveTransportCapture {
         : sendOptions;
       lastResult = await this.transport.sendText(chatId, chunk, chunkOptions);
       const delivery = outboundDelivery(lastResult, chatId, chunk, chunkOptions?.mentionedWids);
+      const quote = deliveredQuote(lastResult, chunkOptions);
       await this.capture(lastResult, {
         chatId: delivery.chatId,
         type: 'chat',
@@ -87,9 +88,7 @@ class ChatArchiveTransportCapture {
         hasMedia: false,
         privacy: NOT_VIEW_ONCE,
         mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
-        ...(quotedMessageId(chunkOptions)
-          ? { replyTo: { messageId: quotedMessageId(chunkOptions) as string } }
-          : {})
+        ...(quote ? { replyTo: { messageId: quote } } : {})
       });
     }
     return lastResult;
@@ -135,7 +134,9 @@ class ChatArchiveTransportCapture {
     sendOptions?: SendMediaOptions
   ): Promise<OutboundSendResult> {
     const result = await this.transport.sendMedia(chatId, file, sendOptions);
-    await this.captureMedia(result, chatId, file, sendOptions, sendOptions?.sticker ? 'sticker' : mediaMessageType(file.mimeType));
+    const type = mediaMessageType(file.mimeType);
+    await this.captureMedia(result, chatId, file, sendOptions,
+      sendOptions?.sticker ? 'sticker' : type === 'audio' && sendOptions?.voice ? 'ptt' : type);
     return result;
   }
 
@@ -177,6 +178,7 @@ class ChatArchiveTransportCapture {
   ): Promise<void> {
     const caption = sendOptions?.caption ?? '';
     const delivery = outboundDelivery(result, requestedChatId, caption, sendOptions?.mentionedWids);
+    const quote = deliveredQuote(result, sendOptions);
     await this.capture(result, {
       chatId: delivery.chatId,
       type,
@@ -191,9 +193,7 @@ class ChatArchiveTransportCapture {
       },
       mediaMimeType: file.mimeType,
       mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
-      ...(quotedMessageId(sendOptions)
-        ? { replyTo: { messageId: quotedMessageId(sendOptions) as string } }
-        : {})
+      ...(quote ? { replyTo: { messageId: quote } } : {})
     }, async (messageId) => {
       if (file.buffer) {
         return {
@@ -290,8 +290,9 @@ function outboundDelivery(
       };
 }
 
-function quotedMessageId(options?: SendTextOptions | undefined): string | undefined {
-  return options?.quotedMessageId ?? quotedMessageIdFromQuotePolicy(options?.quotePolicy);
+function deliveredQuote(result: OutboundSendResult, options?: SendTextOptions): string | undefined {
+  if ('quoteDropped' in result && result.quoteDropped === true) return undefined;
+  return options?.quotePolicy ? quotedMessageIdFromQuotePolicy(options.quotePolicy) : options?.quotedMessageId;
 }
 
 function mediaMessageType(mimeType: string): string {

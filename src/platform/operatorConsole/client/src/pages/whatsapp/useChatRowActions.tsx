@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useFeedback } from '#ui';
-import { ShieldAlert, Trash2 } from 'lucide-react';
+import { ShieldAlert, Trash2 } from '../../components/ActionSymbols';
 import type { ChatListRowAction } from './conversationDirectory';
 import type { InboxChat } from '../../../../crewInboxContract';
 import type { RuntimeContextBot } from '../../types';
@@ -49,13 +49,12 @@ export function useChatRowActions(props: {
 
     async function apply(operation: ChatOperation, confirm = false) {
       if (!runtimeBindingId) return;
-      const isFavourite = operation.kind === 'set-chat-favorite';
       try {
         const result = await postChatAction<{ completed?: boolean; status?: string }>({ runtimeBindingId, chatId }, operation, confirm);
         requireCompleted(result);
         void toast.success(chatActionSuccess(result));
       } finally {
-        if (isFavourite) props.onSnapshotChanged();
+        props.onSnapshotChanged();
       }
     }
 
@@ -113,8 +112,12 @@ export function useChatRowActions(props: {
       ...(chat.kind === 'group' && runtimeBindingId && chat.bots.some(bot => bot.bindingId === runtimeBindingId && bot.present && !bot.departure) ? [{
         key: 'leave', label: exitGroupLabel, disabledReason: leaveReason, danger: true, icon: <Trash2 size={16} />,
         onClick: () => { if (!leaveReason) confirmExitGroup(dialogs, () => run(async () => {
-          await postExitGroup(chatId, runtimeBindingId);
-          void toast.success(exitGroupSuccess);
+          try {
+            await postExitGroup(chatId, runtimeBindingId);
+            void toast.success(exitGroupSuccess);
+          } finally {
+            props.onSnapshotChanged();
+          }
         }, false)); }
       }] : []),
       ...chatRemovalActions.map(action => {

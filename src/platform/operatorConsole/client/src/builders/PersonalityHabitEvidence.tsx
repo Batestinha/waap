@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, DrawerPanel, ComboBox, Space, LoadingIndicator } from '#ui';
-import { Eye } from 'lucide-react';
+import { Eye } from '../components/ActionSymbols';
 import type { ConsolePersonalityPractice, ConsolePersonalityState, PersonalityEvidenceEntry, PersonalityEvidencePage } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';
 

@@ -12,6 +12,7 @@
             <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
         </provider>
         <activity android:name=".OpenInViewer" android:exported="true" android:excludeFromRecents="true"
+            android:documentLaunchMode="never"
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

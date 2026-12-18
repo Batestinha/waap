@@ -1,6 +1,6 @@
 import { cloneElement, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Button, Empty, Popover, Tag, BodyText, SearchField } from '#ui';
-import { Users } from "lucide-react";
+import { Users } from "../components/ActionSymbols";
 import { ChevronDown } from "#ui/icons";
 import { AccountAvatar } from '../components/AccountAvatar';
 import { contextCrews, type ContextCrew, type ContextMember } from '../app/accountSelection';

@@ -152,6 +152,7 @@ import {
   TransportIngressClosedError,
   TransportSendConstraintExpiredError
 } from './transportErrors';
+import type { ResolveSendQuote } from './sendQuote';
 import { transportIdempotencyKeyForPart } from './textChunking';
 import {
   loadTransportFileBuffer,
@@ -171,6 +172,7 @@ import {
 const MAX_FAVORITE_STICKERS_PER_REQUEST = 30;
 
 interface WhatsmeowRpcAdapterOptions {
+  resolveSendQuote?: ResolveSendQuote | undefined;
   companion?: CompanionBinding | undefined;
   expectedAccountPhoneNumber?: string | undefined;
   createNewDevice?: boolean | undefined;
@@ -447,6 +449,13 @@ interface RpcSendContext {
   mentionedWids?: string[] | undefined;
 }
 
+class SendQuoteUnavailableError extends TransportDeliveryError {
+  constructor(message = 'The quoted message is unavailable. Nothing was sent.') {
+    super(message, 'not_sent', 'delivery_rejected');
+    this.name = 'SendQuoteUnavailableError';
+  }
+}
+
 interface WhatsmeowMediaSendOptions extends SendMediaOptions {
   forceDocument?: boolean | undefined;
 }
@@ -510,12 +519,14 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly chatStateObserver: ChatStateObserver | undefined;
   private readonly expectedAccountPhoneNumber: string | undefined;
   private readonly createNewDevice: boolean;
+  private readonly resolveSendQuote: ResolveSendQuote | undefined;
 
   constructor(
     private readonly config: AppConfig,
     options: WhatsmeowRpcAdapterOptions = {}
   ) {
     this.companion = options.companion;
+    this.resolveSendQuote = options.resolveSendQuote;
     this.chatStateObserver = options.chatStateObserver;
     this.baseUrl = trimTrailingSlash(options.baseUrl ?? config.WA_WHATSMEOW_DAEMON_URL);
     this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
@@ -2449,7 +2460,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       if (isTransportProviderUnavailableError(error)) throw error;
       lastError = error;
       attempts.push({ ...candidate, ...outboundAttemptFieldsFromResult(result), error: errorMessage(error) });
-      if (error instanceof TransportDeliveryError && error.code === 'poll_content_invalid') throw error;
+      if (error instanceof TransportDeliveryError && (error.code === 'poll_content_invalid' || error.name === 'SendQuoteUnavailableError')) throw error;
       if (!isDefinitelyNotSentTransportError(error)) {
         if (error instanceof TransportDeliveryError) throw error;
         throw deliveryUnknownError(privateDeliveryFailureMessage(operation, requestedChatId, attempts, error), error);
@@ -3035,6 +3046,24 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     if (this.readinessKnown && !this.ready && !isWhatsmeowLifecyclePath(path)) {
       throw new TransportProviderUnavailableError('whatsmeow', 'Whatsmeow daemon is connected but not paired yet.');
     }
+    let quoteDropped = false;
+    if (deliveryOperation && this.resolveSendQuote && body && typeof body === 'object'
+      && 'quotedMessageId' in body && typeof body.quotedMessageId === 'string' && body.quotedMessageId
+      && !('quotedMessageText' in body && body.quotedMessageText)) {
+      const { quotedMessageId, ...send } = body;
+      const quote = await this.resolveSendQuote(quotedMessageId).catch(error => {
+        logger.warn({ error }, 'Could not resolve the archived send quote');
+        return { quoteUnavailable: true } as const;
+      });
+      if (quote && 'quoteUnavailable' in quote) {
+        if ('quoteRequired' in send && send.quoteRequired) throw new SendQuoteUnavailableError();
+        logger.warn({ path }, 'Optional quoted message is unavailable. Sending without the quote.');
+        body = send;
+        quoteDropped = true;
+      } else if (quote) {
+        body = { ...body, ...quote };
+      }
+    }
     const controller = new AbortController();
     const abortFromCaller = () => controller.abort(callerSignal?.reason);
     if (callerSignal?.aborted) {
@@ -3103,6 +3132,9 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'poll_content_invalid') {
           throw new TransportDeliveryError(message, 'not_sent', 'poll_content_invalid');
         }
+        if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'quote_unavailable') {
+          throw new SendQuoteUnavailableError(message);
+        }
         if (deliveryOperation && isRpcErrorResponse(parsed) && parsed.code === 'send_constraint_expired') {
           throw new TransportSendConstraintExpiredError(message);
         }
@@ -3125,7 +3157,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         }
         throw new Error(message);
       }
-      return parsed as T;
+      return (quoteDropped && parsed && typeof parsed === 'object' ? { ...parsed, quoteDropped } : parsed) as T;
     } catch (error) {
       if (
         !deliveryOperation

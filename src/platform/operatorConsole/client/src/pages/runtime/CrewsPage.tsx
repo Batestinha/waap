@@ -7,7 +7,7 @@ import {
 } from "#ui";
 
 import { HeaderSlot } from '../../layout/HeaderSlots';
-import { UnitLinks, coverageLabel } from '../groups/UnitWorkspace';
+import { UnitLinks } from '../groups/UnitWorkspace';
 import { BotDetails, availability } from './BotDirectoryPage';
 import { option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
 import { PageViewSelector } from '../../components/PageViewSelector';
@@ -16,13 +16,13 @@ import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
 
 import { Link, useSearchParams } from 'react-router-dom';
-import { Users } from "lucide-react";
+import { Users } from "../../components/ActionSymbols";
 import { Pencil, Plus } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead } from '../../app/hooks';
 import { ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AccountAvatar } from '../../components/AccountAvatar';
-import { EntityRow, RowIcon, Section } from '../../components/modern';
+import { EntityRow, RowIcon, Section, EntryRow, ComboRow, ButtonRow } from '../../components/modern';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
 import { CrewChatsPage } from '../crew/CrewChatsPage';
@@ -197,9 +197,15 @@ function CrewRoster(props: RoutedPageProps) {
     const account = accountFor(bot);
     const units = data.units.managed.filter(u => u.members.some(m => m.botId === bot.id));
     const crews = overview.crews.filter(c => members(c).some(m => botFor(m)?.id === bot.id));
+    const gaps = units.reduce((n, u) => n + (u.members.find(m => m.botId === bot.id)?.gaps ?? 0), 0);
+    const assignments = [
+      crews.map(c => c.name || members(c).map(nameOf).join(' + ')).join(', '),
+      units.length + (units.length === 1 ? ' unit' : ' units')
+    ].filter(Boolean).join(' · ');
     return <EntityRow key={bot.id} title={bot.name} leading={<AccountAvatar name={bot.name} src={bot.avatar} size={38} />}
-      subtitle={<span className={account && !account.running ? "pref-error" : undefined}>{[availability(account), crews.map(c => c.name || members(c).map(nameOf).join(' + ')).join(', '),
-        units.length + (units.length === 1 ? ' unit' : ' units'), coverageLabel(units.reduce((n,u) => n + (u.members.find(m => m.botId === bot.id)?.gaps ?? 0), 0))].filter(Boolean).join(' · ')}</span>}
+      subtitle={<><span className={account && !account.running ? 'pref-error' : undefined}>{availability(account)}</span>
+        {' · '}{assignments}
+        {gaps > 0 && <span className="pref-warning">{' · '}{gaps} {gaps === 1 ? 'coverage gap' : 'coverage gaps'}</span>}</>}
       onClick={() => setParams({ botId: bot.id })} />;
   };
   const grouped = new Set(overview.crews.flatMap(crew => members(crew).map(b => botFor(b)?.id)));
@@ -220,15 +226,19 @@ function CrewRoster(props: RoutedPageProps) {
       <VoiceReview refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />
     </DialogPanel>}
     {create && <ConfirmationDialog confirm={{ label: "Create", onPress: () => create === 'bot' ? createBot() : change('crew.create', { employerBindingId: adding, ...(crewName.trim() ? { name: crewName.trim() } : {}) }), busy: busy, disabled: create === 'bot' ? !draft.trim() || !accountId : !adding }} open onDismiss={() => setCreate(undefined)} title={create === 'bot' ? 'Create Bot' : 'Create Crew'}>
-      {create === 'bot' ? <Space direction="vertical" className="full-width">
-        <Input aria-label="Bot name" placeholder="Bot name" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} />
-        <ComboBox className="full-width" aria-label="Linked account" placeholder="Choose a stopped, linked account" searchable searchField="label"
-          value={accountId || undefined} options={data.accounts.filter(a => a.ready).map(option)} onChange={setAccount} />
-        <Link to={accountsPath}>Manage available accounts</Link>
-      </Space> : <Space direction="vertical" className="full-width">
-        <Input aria-label="Crew name" placeholder="Crew name (optional)" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} />
-        {picker}
-      </Space>}
+      <Section boxed>
+        {create === 'bot' ? <>
+          <EntryRow label="Bot Name"><Input aria-label="Bot name" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} /></EntryRow>
+          <ComboRow label="Linked Account">
+            <ComboBox aria-label="Linked account" placeholder="Choose a stopped, linked account" searchable searchField="label"
+              value={accountId || undefined} options={data.accounts.filter(a => a.ready).map(option)} onChange={setAccount} />
+          </ComboRow>
+          <ButtonRow><Link to={accountsPath}>Manage Available Accounts</Link></ButtonRow>
+        </> : <>
+          <EntryRow label="Crew Name"><Input aria-label="Crew name" placeholder="Optional" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} /></EntryRow>
+          <ComboRow label="Available Bot">{picker}</ComboRow>
+        </>}
+      </Section>
     </ConfirmationDialog>}
     {view === 'bot' ? <div className="m-list roster-identities">{data.bots.filter(matches).map(rosterRow)}</div> : overview.crews.map(crew => {
       const bots = members(crew).flatMap(binding => botFor(binding) ?? []);

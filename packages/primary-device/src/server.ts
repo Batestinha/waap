@@ -9,6 +9,7 @@ import {
   registrationCodeSchema,
   registrationPinSchema,
   registrationRequestSchema,
+  viewportChatRequestSchema,
   viewportControlRequestSchema,
   viewportDisplayRequestSchema,
   viewportInputRequestSchema,
@@ -146,8 +147,8 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
             return send(response, 200, await viewport.control(id!, input.control));
           }
           if (method === 'POST' && action === 'chat') {
-            const input = parse(z.object({ phone: numberSchema }), await body(request));
-            return send(response, 200, await viewport.openChat(id!, input.phone));
+            const input = parse(viewportChatRequestSchema, await body(request));
+            return send(response, 200, await viewport.openChat(id!, input));
           }
           if (method === 'POST' && action === 'input') {
             const input = parse(viewportInputRequestSchema, await body(request, MAX_INPUT_BODY));

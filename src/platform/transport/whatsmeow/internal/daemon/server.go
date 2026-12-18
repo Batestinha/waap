@@ -544,7 +544,7 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 	}
 	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs, request.MentionAll, request.GroupMentions)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	if request.QuotedMessageText != "" {
@@ -569,9 +569,9 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		contextInfo.QuotedMessage = &waE2E.Message{Conversation: proto.String(request.QuotedMessageText)}
 		contextInfo.RemoteJID = nil
 	} else {
-		contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+		contextInfo, err = s.hydrateSendQuote(r.Context(), chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 			return
 		}
 	}
@@ -617,7 +617,10 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+	if request.SensitiveContent == "" && request.QuotedMessageText == "" {
+		s.journalAcceptedSend(chat, response, message)
+	}
+	writeJSON(w, http.StatusOK, s.quotedSendResponse(chat, response, request.QuotedMessageID, contextInfo))
 }
 
 func (s *Server) textSendDeadlineExpired(notAfter *time.Time) bool {
@@ -4190,63 +4193,6 @@ func sendContextInfo(quotedMessageID string, quoteRequired bool, mentionedWIDs [
 	return contextInfo, nil
 }
 
-// A same-chat reply carries the original message and participant. RemoteJID
-// describes a cross-chat quote; setting it for PM replies makes clients render
-// a conversation/group reference instead of the quoted message.
-func (s *Server) hydrateSendQuote(chat types.JID, info *waE2E.ContextInfo, messageID string, required bool) (*waE2E.ContextInfo, error) {
-	if strings.TrimSpace(messageID) == "" || info == nil {
-		return info, nil
-	}
-	parsed, err := parseSerializedMessageID(messageID)
-	crossChat := err == nil && parsed.chat.ToNonAD() != chat.ToNonAD()
-	if crossChat && !s.privateQuoteDestinationMatches(parsed, chat) {
-		return nil, fmt.Errorf("quoted message must belong to the destination chat or its original group sender")
-	}
-	entry, found, lookupErr := s.journalMessageByID(messageID)
-	if err != nil || lookupErr != nil || !found || entry.raw == nil {
-		if required {
-			return nil, fmt.Errorf("required quoted message is unavailable")
-		}
-		info.StanzaID, info.RemoteJID, info.Participant, info.QuotedMessage = nil, nil, nil, nil
-		if proto.Size(info) == 0 {
-			return nil, nil
-		}
-		return info, nil
-	}
-	sender := entry.info.Sender.ToNonAD()
-	if sender.IsEmpty() {
-		sender = parsed.sender.ToNonAD()
-	}
-	if sender.IsEmpty() && !parsed.fromMe && chat.Server != types.GroupServer {
-		sender = chat.ToNonAD()
-	}
-	if parsed.fromMe && s.client != nil && s.client.Store != nil {
-		if chat.Server == types.HiddenUserServer && !s.client.Store.LID.IsEmpty() {
-			sender = s.client.Store.LID.ToNonAD()
-		} else if s.client.Store.ID != nil {
-			sender = s.client.Store.ID.ToNonAD()
-		}
-	}
-	if sender.IsEmpty() {
-		if required {
-			return nil, fmt.Errorf("quoted message participant is unavailable")
-		}
-		info.StanzaID, info.RemoteJID, info.Participant, info.QuotedMessage = nil, nil, nil, nil
-		if proto.Size(info) == 0 {
-			return nil, nil
-		}
-		return info, nil
-	}
-	info.Participant = proto.String(sender.String())
-	info.QuotedMessage = proto.Clone(entry.raw).(*waE2E.Message)
-	if !crossChat {
-		info.RemoteJID = nil
-	} else {
-		info.RemoteJID = proto.String(parsed.chat.String())
-	}
-	return info, nil
-}
-
 func (s *Server) storeOutboundMessage(
 	chat types.JID,
 	messageID types.MessageID,
@@ -6166,7 +6112,16 @@ func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWi
 	}
 	remoteChatID := firstNonEmpty(contextInfo.GetRemoteJID(), chatID)
 	participant := strings.TrimSpace(contextInfo.GetParticipant())
-	fromMe := containsString(currentBotWids, participant)
+	fromMe := false
+	if sender, err := parseJID(participant); err == nil {
+		for _, wid := range currentBotWids {
+			own, parseErr := parseJID(wid)
+			if parseErr == nil && quoteAddress(sender) == quoteAddress(own) {
+				fromMe = true
+				break
+			}
+		}
+	}
 	return serializeMessageID(fromMe, remoteChatID, contextInfo.GetStanzaID(), participant)
 }
 
@@ -7114,12 +7069,12 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 	}
 	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs, request.MentionAll, request.GroupMentions)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
-	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	contextInfo, err = s.hydrateSendQuote(r.Context(), chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	message, err := buildMediaMessage(r.Context(), client, request, data, forceDocument || request.ForceDocument, contextInfo)
@@ -7132,8 +7087,9 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		writeSendError(w, err)
 		return
 	}
+	s.journalAcceptedSend(chat, response, message)
 	s.observeSentImage(r.Context(), client, chat, response.ID, message)
-	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+	writeJSON(w, http.StatusOK, s.quotedSendResponse(chat, response, request.QuotedMessageID, contextInfo))
 }
 
 func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
@@ -7170,9 +7126,9 @@ func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	contextInfo, err = s.hydrateSendQuote(r.Context(), chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	if _, err := buildStickerPackArchive(input); err != nil {
@@ -7197,7 +7153,7 @@ func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.observeAcceptedStickerPack(chat, response, message)
-	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+	writeJSON(w, http.StatusOK, s.quotedSendResponse(chat, response, request.QuotedMessageID, contextInfo))
 }
 
 func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rpc.SendMediaRequest, data []byte, forceDocument bool, contextInfo *waE2E.ContextInfo) (*waE2E.Message, error) {

@@ -16,7 +16,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DangerRow, EntityRow, sentenceCase } from '../../components/modern';
-import { Bell, GitBranch, Link2, MessageSquare, Play, Shield, ShieldAlert, Users } from "lucide-react";
+import { Bell, GitBranch, Link2, MessageSquare, Play, Shield, ShieldAlert, Users } from "../../components/ActionSymbols";
 import { Pencil, Plus, Settings, Trash2 } from "#ui/icons";
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';

@@ -402,8 +402,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
 
   const openingMarker = Number(root.dataset.archiveUnreadMarker);
   const openingCount = Number(root.dataset.archiveUnreadCount);
+  const positionOpeningUnread = root.dataset.archiveUnreadPosition === 'true';
   let openingDivider;
-  let openingScroll = root.dataset.archiveUnreadPosition === 'true';
+  let openingScroll = positionOpeningUnread;
   const placeOpeningDivider = () => {
     if (!Number.isFinite(openingMarker) || !(openingCount > 0)) return;
     const rows = entries.filter(entry => entry.dataset.archiveMessageKind === 'message');
@@ -899,21 +900,25 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       const index = entries.indexOf(entry);
       if (index >= 0) entries.splice(index, 1);
     }
+    let incoming = [];
     if (added.length) {
       const direction = state.start === 'newest' ? -1 : 1;
       added.sort((a, b) => direction * (Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
         || Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex)));
-      if (!liveDivider) {
-        liveDivider = document.createElement('div'); liveDivider.className = 'day archive-live-divider';
-        liveDivider.textContent = root.lang === 'pt-PT' ? 'Novas mensagens' : 'New messages';
-        if (direction < 0) container.prepend(liveDivider); else container.append(liveDivider);
-      }
       const fragment = document.createDocumentFragment();
       for (const entry of added) fragment.append(entry);
       if (direction < 0) container.prepend(fragment); else container.append(fragment);
       entries.push(...added);
-      latestLiveEntry = direction < 0 ? added[0] : added[added.length - 1];
-      liveUnread = true;
+      incoming = added.filter(entry => entry.querySelector('.message-row.incoming'));
+      if (incoming.length) {
+        if (!liveDivider) {
+          liveDivider = document.createElement('div'); liveDivider.className = 'day archive-live-divider';
+          liveDivider.textContent = root.lang === 'pt-PT' ? 'Novas mensagens' : 'New messages';
+          if (direction < 0) incoming.at(-1).after(liveDivider); else incoming[0].before(liveDivider);
+        }
+        latestLiveEntry = direction < 0 ? incoming[0] : incoming.at(-1);
+        liveUnread = true;
+      }
     }
     const refreshed = mounted.concat(added);
     importAvatarRules(parsed, refreshed);
@@ -932,7 +937,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
     requestAnimationFrame(() => { root.style.overflowAnchor = overflowAnchor; });
     reply(added.length);
-    if (added.length) watchLiveRead();
+    if (incoming.length) watchLiveRead();
   };
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
@@ -942,10 +947,13 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     positionCurrentView(true);
   });
   window.addEventListener('message', event => {
+    if (event.source === window && event.data === 'topomare.archive.opening-positioned') openingScroll = false;
     if (!embedded || event.source !== window.parent || !event.data || typeof event.data !== 'object') return;
     const message = event.data;
     if (message.channel !== archiveChannel || message.version !== 1) return;
     if (message.type === 'host-ready') {
+      // The host queues its optional opening restore immediately after host-ready.
+      if (!hostedControls && openingScroll) window.postMessage('topomare.archive.opening-positioned', '*');
       hostedControls = true;
       root.classList.add('archive-hosted-controls');
       render();
@@ -1060,14 +1068,14 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   if (embedded) window.parent.postMessage({ channel: archiveChannel, version: 1, type: 'ready', liveUpdates: true }, '*');
   requestAnimationFrame(() => {
     if (!initialPositionPending) return;
-    if (openingScroll && openingDivider?.isConnected && state.view === 'messages') {
+    if (positionOpeningUnread && openingDivider?.isConnected && state.view === 'messages') {
       initialPositionPending = false;
       openingDivider.scrollIntoView({ block: 'center' });
     } else positionCurrentView(false);
   });
   window.addEventListener('load', () => {
     if (!initialPositionPending) return;
-    if (openingScroll && openingDivider?.isConnected && state.view === 'messages') {
+    if (positionOpeningUnread && openingDivider?.isConnected && state.view === 'messages') {
       initialPositionPending = false;
       openingDivider.scrollIntoView({ block: 'center' });
     } else positionCurrentView(false);

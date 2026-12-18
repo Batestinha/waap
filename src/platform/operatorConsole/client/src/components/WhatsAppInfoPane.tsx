@@ -1,7 +1,7 @@
 import { ActionIcon } from './ActionIcon';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, ActionMenu, Heading, BodyParagraph } from '#ui';
-import { ArrowLeft, Info, Puzzle, Smartphone, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Info, Puzzle, Smartphone, type ActionSymbol } from "./ActionSymbols";
 import { ChevronRight } from "#ui/icons";
 import { PluginContribution } from './PluginContribution';
 import { WaapMark } from './WaapMark';
@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 export interface WhatsAppInfoPage {
   id: string;
   title: string;
-  icon: LucideIcon;
+  icon: ActionSymbol;
   detail?: ReactNode;
   toolbar?: ReactNode;
   content: ReactNode;

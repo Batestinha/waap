@@ -1,4 +1,4 @@
-import { CheckCheck, Ellipsis } from "lucide-react";
+import { CheckCheck, Ellipsis } from "./ActionSymbols";
 import { RefreshCw } from "#ui/icons";
 
 const icons = {

@@ -28,8 +28,9 @@ function browser(crewId = 'crew-a') {
   const raw = Object.assign(new EventEmitter(), {
     destroyed: false, writeHead: vi.fn(), flushHeaders: vi.fn(), write: vi.fn(() => true), end: vi.fn(), destroy: vi.fn()
   });
-  const reply = { raw, code: vi.fn().mockReturnThis(), send: vi.fn(), hijack: vi.fn() };
-  return { raw, reply, request: { query: { crewId } } as FastifyRequest, fastifyReply: reply as unknown as FastifyReply };
+  const reply = { raw, code: vi.fn().mockReturnThis(), send: vi.fn(), sent: false, hijack: vi.fn(() => { reply.sent = true; }) };
+  const request = { raw: { aborted: false }, query: { crewId } } as FastifyRequest;
+  return { raw, reply, request, fastifyReply: reply as unknown as FastifyReply };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -89,6 +90,7 @@ describe('chat event stream', () => {
     expect(harness.unsubscribe).toHaveBeenCalledOnce();
     expect(client.raw.listenerCount('drain')).toBe(0);
     harness.stream.close();
+    expect(client.raw.destroy).not.toHaveBeenCalled();
   });
 
   it('only carries message hints on the operator notification stream', async () => {
@@ -129,20 +131,100 @@ describe('chat event stream', () => {
   it('caps concurrent streams per operator, frees error slots and closes the rest at shutdown', async () => {
     const harness = createHarness();
     const access = async () => ['employer'];
-    const clients = Array.from({ length: 8 }, () => browser());
-    for (const client of clients.slice(0, 7)) await harness.stream.open(client.request, client.fastifyReply, 'operator', access);
-    expect(clients[6]!.reply.code).toHaveBeenCalledExactlyOnceWith(429);
-    expect(harness.subscriptions.size).toBe(6);
-    await harness.stream.open(clients[7]!.request, clients[7]!.fastifyReply, 'other-operator', access);
-    expect(harness.subscriptions.size).toBe(7);
+    const clients = Array.from({ length: 26 }, () => browser());
+    for (const client of clients.slice(0, 25)) await harness.stream.open(client.request, client.fastifyReply, 'operator', access);
+    expect(clients[24]!.reply.code).toHaveBeenCalledExactlyOnceWith(429);
+    expect(harness.subscriptions.size).toBe(24);
+    await harness.stream.open(clients[25]!.request, clients[25]!.fastifyReply, 'other-operator', access);
+    expect(harness.subscriptions.size).toBe(25);
     clients[0]!.raw.emit('error', new Error('Socket error'));
     expect(harness.unsubscribe).toHaveBeenCalledOnce();
-    await harness.stream.open(clients[6]!.request, clients[6]!.fastifyReply, 'operator', access);
+    await harness.stream.open(clients[24]!.request, clients[24]!.fastifyReply, 'operator', access);
     harness.stream.close();
     expect(harness.subscriptions.size).toBe(0);
-    expect(harness.unsubscribe).toHaveBeenCalledTimes(8);
+    expect(harness.unsubscribe).toHaveBeenCalledTimes(26);
     expect(clients.every(client => client.raw.destroy.mock.calls.length === 1)).toBe(true);
     expect(harness.subscriber.close).toHaveBeenCalledOnce();
+  });
+
+  it.each(['response destroyed', 'request aborted'])('does not reserve a slot when the %s before open', async cause => {
+    const harness = createHarness();
+    const client = browser();
+    if (cause === 'response destroyed') client.raw.destroyed = true;
+    else client.request.raw.aborted = true;
+
+    await harness.stream.open(client.request, client.fastifyReply, 'operator', async () => ['employer']);
+    harness.stream.close();
+    expect(client.raw.destroy).not.toHaveBeenCalled();
+    expect(harness.subscriber.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('releases the slot if the response closes while access is pending', async () => {
+    const harness = createHarness();
+    const client = browser();
+    let resolveAccess!: (bindings: string[]) => void;
+    const access = new Promise<string[]>(resolve => { resolveAccess = resolve; });
+    const opening = harness.stream.open(client.request, client.fastifyReply, 'operator', () => access);
+    client.raw.emit('close');
+    harness.stream.close();
+    expect(client.raw.destroy).not.toHaveBeenCalled();
+    resolveAccess(['employer']);
+    await opening;
+    expect(harness.subscriber.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('releases the slot if the initial access check rejects', async () => {
+    const harness = createHarness();
+    const client = browser();
+    const error = new Error('Access check failed.');
+    await expect(harness.stream.open(client.request, client.fastifyReply, 'operator', async () => { throw error; }))
+      .rejects.toBe(error);
+    harness.stream.close();
+    expect(client.raw.destroy).not.toHaveBeenCalled();
+    expect(harness.subscriber.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('releases the slot if subscribing throws after hijacking the response', async () => {
+    const harness = createHarness();
+    const client = browser();
+    harness.subscriber.subscribe.mockImplementationOnce(() => { throw new Error('Subscribe failed.'); });
+    await harness.stream.open(client.request, client.fastifyReply, 'operator', async () => ['employer']);
+    expect(client.raw.destroy).toHaveBeenCalledOnce();
+    harness.stream.close();
+    expect(client.raw.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('releases the slot after a whole heartbeat interval without a drain', async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    const client = browser();
+    await harness.stream.open(client.request, client.fastifyReply, 'operator', async () => ['employer']);
+    client.raw.write.mockReturnValue(false);
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(client.raw.write).toHaveBeenLastCalledWith(': heartbeat\n\n');
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(client.raw.destroy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.raw.destroy).toHaveBeenCalledOnce();
+    expect(harness.unsubscribe).toHaveBeenCalledOnce();
+    harness.stream.close();
+    expect(client.raw.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('gives a fresh heartbeat interval when the response drains and blocks again', async () => {
+    vi.useFakeTimers();
+    const harness = createHarness();
+    const client = browser();
+    await harness.stream.open(client.request, client.fastifyReply, 'operator', async () => ['employer']);
+    client.raw.write.mockReturnValue(false);
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    client.raw.emit('drain');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(client.raw.write.mock.calls).toEqual([[resync], [': heartbeat\n\n'], [': heartbeat\n\n']]);
+    expect(client.raw.destroy).not.toHaveBeenCalled();
+    harness.stream.close();
   });
 
   it('drops hints while backpressured and retains only a resync flag', async () => {

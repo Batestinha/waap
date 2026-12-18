@@ -64,6 +64,9 @@ export class AndroidViewerFiles {
           }
         });
         try { await child.done; } finally { lines.close(); child.stop(); }
+        // Android ends each stream before its file lease expires. Renew it before reopening
+        // the stream so an active controller can keep sharing and opening links.
+        if (!session.abort.signal.aborted) await this.active(id, user, app);
       }
     } finally { session.listening = false; }
   }

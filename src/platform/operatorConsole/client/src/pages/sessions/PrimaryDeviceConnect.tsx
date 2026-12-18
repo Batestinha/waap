@@ -5,7 +5,7 @@ import {
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useState } from 'react';
 
-import { ExternalLink, Play, Square } from "lucide-react";
+import { ExternalLink, Play, Square } from "../../components/ActionSymbols";
 import { Plus } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
