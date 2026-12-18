@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in waap and are passed to plugins through their contexts.
 The SDK never imports waap's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.114, for **Core API 0.3.103** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.115, for **Core API 0.3.104** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -156,7 +156,7 @@ It does not grant runtime hooks or console resources migration authority.
 
 ## Shared flow navigation (core API 0.3.7)
 
-Set `navigationControls: true` on new definitions and declare `navigation.skip: 'unreserved-symbols'` on optional steps. The platform renders localized help and a separate menu control, accepts `/skip`, and skips symbol-only replies such as `.` unless a registered shortcut, label or alias owns the reply. `/keep` and `=` are reserved for keeping and never skip. An unavailable control reports an error and leaves the question open. Legacy `skipOnSymbolInput` definitions retain their old behavior.
+Set `navigationControls: true` on new definitions and declare `navigation.skip: 'option'` on optional steps (Core API 0.3.104). `/skip` always skips the step. Where native controls can be shown, the platform also offers a Skip control: a button under a text step's prompt, or a choice in its reply menu, choice menu or form. It never adds text to the plugin's prompt for this; a plugin that wants to mention `/skip` says so in its own wording. Every other reply, including a symbol alone, goes to the step's resolver. The same goes for Keep (`/keep`, `=`) when a saved answer exists. The older `navigation.skip: 'unreserved-symbols'` also skips symbol-only replies such as `.` unless a registered shortcut, label or alias owns the reply. `/keep` and `=` are reserved for keeping and never skip. An unavailable control reports an error and leaves the question open. Legacy `skipOnSymbolInput` definitions retain their old behavior.
 
 For edits, declare `navigation.keep: { value, label }` with the original saved answer; use `null` for an omitted text answer and `[]` for an omitted choice. The host snapshots these descriptors when the session starts and retains them through edits, Back and reload. Ordinary text validators run on kept strings; use `resolveKeptInput` or `resolveKeptInputAsync` for typed answers and cross-field validation. A rejected saved value keeps the step open. Keep/Skip options are exclusive controls with reserved IDs, scoped to the owning flow, runtime and identity; business choice numbers keep their order. Persist a definition recipe and register a resolver for flows that must recover after process restart.
 

@@ -673,6 +673,90 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     await engine.handleFlowInput(typed(peer, '1'), '1');
     expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { pick: ['b'], answer: '1' } });
   });
+  it('offers Skip with Back as buttons on an optional text step, and leaves every typed reply, symbols too, to the step', async () => {
+    const def: FlowDefinition = {
+      t, flowType: binding + '-text-skip', initialStepId: 'pick', context: 'private', timeoutMinutes: 10,
+      steps: {
+        pick: pick('pick', ['a', 'b'], 'note'),
+        note: { id: 'note', kind: 'text', prompt: 'Any note?', nextStepId: 'done', navigation: { skip: 'option' },
+          resolveSkippedInput: () => ({ status: 'use-value', value: null }) },
+        done: { id: 'done', kind: 'text', prompt: 'Done' }
+      }
+    };
+    const run = await startCapturing(def);
+    await run.answer(incoming(peer, run.sent[0]!.parent, 'w1'));
+    // The prompt is the plugin's text; Skip and Back are the buttons under it.
+    expect(run.sent[1]!.prompt).toMatchObject({ kind: 'buttons', body: 'Any note?',
+      choices: [{ id: 'w1', title: 'core.flow.skipChoice' }, { id: 'w2', title: 'core.flow.backChoice' }] });
+    await run.answer(incoming(peer, run.sent[1]!.parent, 'w1'));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { pick: ['a'], note: null } });
+
+    const typedRun = await startCapturing({ ...def, flowType: binding + '-text-skip-typed' });
+    await typedRun.answer(incoming(peer, typedRun.sent[0]!.parent, 'w2'));
+    // A symbol alone is the step's answer, and so is a number: neither picks a control. (An earlier test's open poll for
+    // the same person is closed first: it would claim these as invalid picks.)
+    await db.flowPrompt.updateMany({ where: { status: 'OPEN', purpose: binding }, data: { status: 'CANCELLED' } });
+    for (const body of ['+', '1']) expect(await manager.observePlainReply({ chatId: peer, voterWid: peer, body, incoming: typed(peer, body),
+      fromMe: false, transport, t })).toMatchObject({ handled: false });
+    await engine.handleFlowInput(typed(peer, '+'), '+');
+    expect(await typedRun.state()).toMatchObject({ currentStepId: 'done', data: { pick: ['b'], note: '+' } });
+
+    const commandRun = await startCapturing({ ...def, flowType: binding + '-text-skip-command' });
+    await commandRun.answer(incoming(peer, commandRun.sent[0]!.parent, 'w1'));
+    await engine.handleFlowInput(typed(peer, '/skip'), '/skip');
+    expect(await commandRun.state()).toMatchObject({ currentStepId: 'done', data: { note: null } });
+  });
+  it('adds Skip to a text step\'s reply menu, and a stale Skip from an earlier menu does nothing', async () => {
+    const records = ['Lisbon Wall', 'Porto Rocks', 'Faro Gym', 'Sintra Boulders'];
+    const def: FlowDefinition = {
+      t, flowType: binding + '-reply-skip', initialStepId: 'gym', context: 'private', timeoutMinutes: 10,
+      steps: {
+        gym: { id: 'gym', kind: 'text', prompt: 'Which gym?', nextStepId: 'done', navigation: { skip: 'option' },
+          promptMessageForState: () => ({ text: 'Which gym?', replyChoices: records.map((label, index) => ({ label, input: String(index + 1) })) }),
+          resolveSkippedInput: () => ({ status: 'use-value', value: null }),
+          resolveInput: ({ input }) => ({ status: 'use-value', value: records[Number(input) - 1] ?? input }) },
+        done: { id: 'done', kind: 'text', prompt: 'Done' }
+      }
+    };
+    const run = await startCapturing(def);
+    const menu = run.sent[0]!;
+    expect(menu.prompt).toMatchObject({ kind: 'inline-form', body: 'Which gym?',
+      fields: [{ choices: [...records, 'core.flow.skipChoice'].map(title => ({ title })) }] });
+    if (menu.prompt.kind !== 'inline-form') throw new Error('Expected the gym form');
+    await run.answer(formReply(menu.parent, { [menu.prompt.fields[0]!.id]: 'w5' }));
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { gym: null } });
+
+    const picked = await startCapturing({ ...def, flowType: binding + '-reply-pick' });
+    const form = picked.sent[0]!;
+    if (form.prompt.kind !== 'inline-form') throw new Error('Expected the gym form');
+    await picked.answer(formReply(form.parent, { [form.prompt.fields[0]!.id]: 'w2' }));
+    expect(await picked.state()).toMatchObject({ currentStepId: 'done', data: { gym: 'Porto Rocks' } });
+    // Skip from the menu already answered is refused: the flow has moved on.
+    expect(await manager.observeNativeReply(formReply(form.parent, { [form.prompt.fields[0]!.id]: 'w5' }), transport))
+      .not.toMatchObject({ locked: true });
+  });
+  it('sends a text step as the plugin wrote it when controls can\'t be shown: no core lines, no control entries', async () => {
+    engine.useNativeControlPolicy(async () => ({ ...DEFAULT_NATIVE_CONTROL_POLICY, form: false, buttons: false }));
+    try {
+      const before = transport.sentMessages.length;
+      const run = await startCapturing({
+        t, flowType: binding + '-text-skip-plain', initialStepId: 'gym', context: 'private', timeoutMinutes: 10,
+        steps: {
+          gym: { id: 'gym', kind: 'text', prompt: 'Which gym?', nextStepId: 'done', navigation: { skip: 'option' },
+            resolveSkippedInput: () => ({ status: 'use-value', value: null }),
+            resolveInput: ({ input }) => ({ status: 'use-value', value: input }) },
+          done: { id: 'done', kind: 'text', prompt: 'Done' }
+        }
+      });
+      expect(run.sent).toEqual([]);
+      const texts = transport.sentMessages.slice(before).filter(message => message.kind === 'text').map(message => (message.payload as { text: string }).text);
+      expect(texts).toEqual(['Which gym?']);
+      await engine.handleFlowInput(typed(peer, '/skip'), '/skip');
+      expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { gym: null } });
+    } finally {
+      engine.useNativeControlPolicy(async () => DEFAULT_NATIVE_CONTROL_POLICY);
+    }
+  });
   it('uses a form for three searchable choices with Back and buttons for filtered results', async () => {
     const labels = ['Cabo da Roca', 'Costa de Cascais', 'Serra de Sintra'];
     let matches = labels;

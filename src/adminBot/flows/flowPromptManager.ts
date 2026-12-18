@@ -98,6 +98,7 @@ interface NormalizedFlowPromptPromptInput {
   binding?: string | undefined;
   nativeSpec?: HostFlowPromptInput['nativeSpec'];
   authoredPrompt?: boolean | undefined;
+  nativeOnlyControls?: boolean | undefined;
   resultPrompt: boolean;
   commandConversationId?: string | undefined;
   purpose: string;
@@ -1196,7 +1197,7 @@ export class FlowPromptManager {
       return { handled: true, locked: false, reason: 'help_handled' };
     }
     const options = readOptions(message.flowPrompt);
-    if (isBackOnly(options)) return { handled: false };
+    if (isControlsOnly(options)) return { handled: false };
     if (isSlashPrefixedReply(input.body) && hasFreeTextOption(options)) {
       return { handled: false };
     }
@@ -1308,7 +1309,7 @@ export class FlowPromptManager {
         continue;
       }
       const options = readOptions(message.flowPrompt);
-      if (isBackOnly(options)) continue;
+      if (isControlsOnly(options)) continue;
       // A typed command is not an answer to a free-text prompt, nor to a menu that
       // opted in (help navigation): the command router gets it and the menu stays
       // open. Strict decisions such as confirmations keep owning their replies.
@@ -1730,6 +1731,7 @@ function normalizePromptInput(
     binding: runtimeBindingId,
     nativeSpec: input.nativeSpec,
     authoredPrompt: input.authoredPrompt,
+    ...(input.nativeOnlyControls ? { nativeOnlyControls: true } : {}),
     resultPrompt: input.interactionRole === 'result',
     ...(input.commandConversationId ? { commandConversationId: input.commandConversationId } : {}),
     question,
@@ -1995,6 +1997,14 @@ function isBackOnly(options: FlowPromptOption[]): boolean {
   return options.length === 1 && options[0]?.control === 'back';
 }
 
+/**
+ * A text step's control buttons (Keep, Skip, Back) and nothing else: a typed reply is the step's answer, not a pick
+ * from these. /skip, /keep and /back reach the step as commands.
+ */
+function isControlsOnly(options: FlowPromptOption[]): boolean {
+  return options.length > 0 && options.every(option => option.control === 'back' || option.control === 'skip' || option.control === 'keep');
+}
+
 function requiresNativeMode(spec: HostFlowPromptInput['nativeSpec']): boolean {
   return spec?.kind === 'confirm' || spec?.kind === 'form';
 }
@@ -2252,7 +2262,10 @@ async function buildFlowPromptDeliveryPlan(
     ? { titleFits: false, optionsFit: false }
     : validatePollContent(input.question, renderedOptions);
   const optionChunks = chunkOptions(input.visibleOptions, input.maxOptionsPerPoll);
-  const backOnly = isBackOnly(input.options);
+  // Sent as text, a prompt lists its entries; controls that are native-only are left out, and a prompt with nothing
+  // else is its question alone.
+  const textEntries = input.nativeOnlyControls ? input.visibleOptions.filter(option => !option.control) : input.visibleOptions;
+  const backOnly = isBackOnly(input.options) || (Boolean(input.nativeOnlyControls) && textEntries.length === 0);
   const multiple = input.selectionRule === PollSelectionRule.MULTIPLE;
   const primaryParts: FlowPromptDeliveryPart[] = [];
   const presentationDecisions: FlowPromptPresentationDecision[] = [];
@@ -2303,7 +2316,7 @@ async function buildFlowPromptDeliveryPlan(
       input.recipientWids.length === 1 && input.eligibleVoterIdentityIds.length === 1 && !input.resultPrompt &&
       !input.mentionedWids.length && Object.entries(input.questionSendOptions ?? {})
         .every(([key, value]) => value === undefined || ['idempotencyKey', 'requiredRemoteChatId'].includes(key));
-    const nativeInput = { binding: input.binding, options: input.visibleOptions, t: input.t, question: input.question, authoredPrompt: input.authoredPrompt, multiple, deliveryKey };
+    const nativeInput = { binding: input.binding, options: input.visibleOptions, t: input.t, question: input.question, authoredPrompt: input.authoredPrompt, multiple, deliveryKey, nativeOnlyControls: input.nativeOnlyControls };
     const pictureMenu = nativeEligible && canSendPictureMenu
       ? nativeFlowPrompt({ ...nativeInput, spec: input.nativeSpec }) : undefined;
     const renderablePicture = pictureMenu?.prompt.kind === 'carousel' &&
@@ -2337,7 +2350,7 @@ async function buildFlowPromptDeliveryPlan(
         recipientIndex,
         targetChatId,
         part: `${partPrefix}combined`,
-        text: renderCombinedTextPrompt(input.question, input.visibleOptions),
+        text: renderCombinedTextPrompt(input.question, textEntries),
         options: primaryTextOptions,
         preserveBaseKey: input.recipientWids.length === 1 && !input.prefaceText,
         questionAnchor: true
@@ -2368,7 +2381,7 @@ async function buildFlowPromptDeliveryPlan(
           recipientIndex,
           targetChatId,
           part: `${partPrefix}entries`,
-          text: renderNumberedEntries(input.visibleOptions),
+          text: renderNumberedEntries(textEntries),
           options: { requiredRemoteChatId: targetChatId },
           questionAnchor: false
         }));
@@ -2425,7 +2438,7 @@ async function buildFlowPromptDeliveryPlan(
           targetChatId: fallback.chatId,
           part: 'combined',
           text: formatPrivateDeliveryFallbackText(
-            backOnly ? input.question : renderCombinedTextPrompt(input.question, input.visibleOptions),
+            backOnly ? input.question : renderCombinedTextPrompt(input.question, textEntries),
             fallback.mentionedWids
           ),
           options: {

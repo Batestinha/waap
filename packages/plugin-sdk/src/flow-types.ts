@@ -46,7 +46,13 @@ export interface FlowSavedAnswer {
 export interface FlowStepNavigation {
   /** A routing-only choice may open its sole submenu without collecting an answer. */
   singleOption?: 'open-submenu' | undefined;
-  skip?: 'unreserved-symbols' | undefined;
+  /**
+   * The step can be skipped. `/skip` always skips it, and where native controls can be shown the engine offers a Skip
+   * control (a button, or a choice in the step's menu or form); it never adds text to the plugin's prompt for this.
+   * Core API 0.3.104 `option`: nothing else skips, so the step's resolver receives every other reply, including a
+   * symbol alone. `unreserved-symbols` (legacy) also skips on a symbol-only reply that no option claims.
+   */
+  skip?: 'option' | 'unreserved-symbols' | undefined;
   /** Reconstruct this from the original draft, never from the current edited answer. */
   keep?: FlowSavedAnswer | undefined;
 }
