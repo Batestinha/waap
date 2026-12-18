@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode, Ref } from 'react';
 import { useEffect, useId, useState } from 'react';
-import { AdwaitaStatusPage, Badge, Button, Input, ListDetail, Tooltip, BodyText } from '#ui';
+import { AdwaitaStatusPage, Button, Input, ListDetail, Tooltip, BodyText } from '#ui';
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import { ChevronDown, ChevronRight, Search } from "#ui/icons";
 
@@ -30,7 +30,7 @@ export function useIsPhone(): boolean {
 }
 
 export function StatusLabel(props: { tone: Tone; children: ReactNode; title?: string | undefined }): ReactElement {
-  return <span className={`m-status m-status-${props.tone}`} title={props.title}><span className="m-status-dot" aria-hidden />{props.children}</span>;
+  return <span className={`m-status m-status-${props.tone}`} title={props.title}>{props.children}</span>;
 }
 
 export function Toolbar(props: { start?: ReactNode; end?: ReactNode; className?: string | undefined }): ReactElement {
@@ -84,6 +84,7 @@ export function EntityRow(props: {
       <span className="m-row-heading"><strong>{props.title}</strong>{props.meta ? <span className="m-row-meta">{props.meta}</span> : null}</span>
       {props.subtitle ? <span className="m-row-subtitle">{props.subtitle}</span> : null}
     </span>
+    {(props.to || props.onClick) && !props.trailing && <ChevronRight className="pref-next" size={16} />}
   </>;
   if (props.onClick || props.to) {
     return <div className={className}>
@@ -151,7 +152,7 @@ export function SettingRow(props: { label: ReactNode; help?: ReactNode; children
 }
 
 export function DangerZone(props: { title?: ReactNode; description?: ReactNode; children: ReactNode }): ReactElement {
-  return <Section boxed className="m-danger" title={props.title ?? 'Danger zone'} description={props.description}>
+  return <Section boxed className="m-danger" title={props.title} description={props.description}>
     <div className="m-danger-rows">{props.children}</div>
   </Section>;
 }
@@ -193,7 +194,7 @@ export function PanelTabs(props: { items: PanelTab[]; active: string; label: str
       const active = tab.id === props.active;
       return <Button key={tab.id} role="tab" id={`tab-${tab.id}`} aria-controls={`panel-${tab.id}`}
         aria-selected={active} tabIndex={active ? 0 : -1} aria-label={tab.label} title={tab.label}
-        variant={active ? 'primary' : 'text'} icon={tab.icon} onClick={() => props.onChange(tab.id)}
+        variant="text" className="pref-panel-tab" icon={tab.icon} onClick={() => props.onChange(tab.id)}
         onKeyDown={event => {
           const count = props.items.length;
           const target = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1
@@ -230,7 +231,7 @@ export function DetailHeader(props: {
     {props.tabs?.length ? <nav className="m-panel-tabs" data-visible-tabs={props.visibleTabs} aria-label="Panels">
       {props.tabs.map(tab => <Tooltip key={tab.id} title={tab.label} className="m-panel-tab-tip">
         <Button variant="text" icon={tab.icon} aria-label={tab.label} aria-pressed={tab.id === props.activeTab} onClick={() => props.onTab?.(tab.id)}>
-          <span className="m-panel-tab-label">{tab.label}</span>{tab.badge ? <Badge count={tab.badge} size="small" className="m-panel-tab-badge" /> : null}
+          <span className="m-panel-tab-label">{tab.label}</span>{tab.badge ? <span> ({tab.badge})</span> : null}
         </Button>
       </Tooltip>)}
     </nav> : null}
@@ -256,7 +257,7 @@ export function FilterBar(props: {
     {props.primary ? <div className="m-filter-primary">{props.primary}</div> : null}
     {props.more ? <>
       <Button className="m-filter-toggle" icon={<SlidersHorizontal size={15} />} aria-expanded={open} aria-label="More filters" onClick={() => setOpen(value => !value)}>
-        {props.activeMore ? <Badge count={props.activeMore} size="small" /> : null}
+        {props.activeMore ? <span> ({props.activeMore})</span> : null}
       </Button>
       <div className="m-filter-more">{props.more}</div>
     </> : null}

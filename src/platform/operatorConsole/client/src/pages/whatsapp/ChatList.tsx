@@ -4,12 +4,15 @@ import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, Tooltip, useAppearance, BodyText } from '#ui';
+import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag } from './conversationDirectory';
 
 const STATE_LABEL: Record<string, string> = { left: 'Left', removed: 'Removed', unknown: 'Former', dismantled: 'Dismantled' };
+const CHAT_TYPE_PT: Record<string, string> = {
+  all: 'Todas', people: 'Pessoas', community: 'Comunidades', standalone: 'Grupos', unread: 'Por ler', favourites: 'Favoritas'
+};
 
 export interface ChatListFilters {
   filter: string; sort: InboxSort; fixtures: string; when: string; state: string;
@@ -101,15 +104,11 @@ export function ChatList(props: {
     if (!chat || bots.length < 2) return null;
     const here = bots.filter(bot => chat.bots.some(row => row.bindingId === bot.bindingId && row.present));
     if (!here.length) return null;
-    return <span className="chat-row-bots" aria-label={`In this chat: ${here.map(bot => bot.name).join(', ')}`}>
-      {here.map(bot => {
-        const row = chat.bots.find(cell => cell.bindingId === bot.bindingId);
-        const quiet = !row?.acts && chat.kind !== 'personal';
-        return <Tooltip key={bot.bindingId} title={`${bot.name}${quiet ? ' · does not act here' : ''}`}>
-          <span className={`chat-row-bot${quiet ? ' is-quiet' : ''}`}>{bot.name.slice(0, 1)}</span>
-        </Tooltip>;
-      })}
-    </span>;
+    const names = here.map(bot => {
+      const row = chat.bots.find(cell => cell.bindingId === bot.bindingId);
+      return bot.name + (!row?.acts && chat.kind !== 'personal' ? ' (does not act here)' : '');
+    }).join(', ');
+    return <span className="chat-row-members" title={names}>{names}</span>;
   };
 
   const organization = props.inbox?.organization;
@@ -152,6 +151,7 @@ export function ChatList(props: {
   const favouritesUnavailable = filters.filter === 'favourites' && organization?.favouritesAvailable === false
     ? <BodyText role="status">Favorites are unavailable locally.</BodyText> : undefined;
   const { resolvedTheme } = useAppearance();
+  const pt = navigator.language.startsWith('pt');
   const headerSearch = !phone || !props.selectedId;
   const trigger = <Button size="small" variant={extraFilters ? 'primary' : 'text'}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
@@ -162,10 +162,14 @@ export function ChatList(props: {
 
     {props.focusedChat && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
     {props.focusedChat ? favouritesUnavailable : null}
-    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim() || filters.listKey || ['unread', 'favourites'].includes(filters.filter))}
+    {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
+      options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
+      onChange={value => props.onFilters({ filter: value })} />}
+    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId}
+      forceOpen={Boolean(props.query.trim() || filters.listKey || ['unread', 'favourites'].includes(filters.filter))}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={false}
-      chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
+
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
       toolbar={trigger}
 

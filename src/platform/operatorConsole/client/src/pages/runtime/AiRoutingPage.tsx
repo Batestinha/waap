@@ -17,7 +17,7 @@ const languageNames = new Intl.DisplayNames(undefined, { type: 'language' });
 const languages = ['en', 'pt-PT', 'pt-BR', 'es', 'fr', 'de', 'it', 'nl', 'ja', 'zh', 'ar', 'hi'].map(value => ({
   value, label: `${languageNames.of(value)} (${value})`
 }));
-const titles = { conversations: 'Assistant conversations', translation: 'Translation', humour: 'Humour recognition', plugin: 'Plugin task' };
+const titles = { conversations: 'Assistant Conversations', translation: 'Translation', humour: 'Humour Recognition', plugin: 'Plugin Task' };
 const languageRules = [{ validator: (_: unknown, value: string) => value && isValidLocale(value)
   ? Promise.resolve() : Promise.reject(new Error('Enter a language tag such as en or pt-PT.')) }];
 const filter = (text: string, option?: { label: string; value: string }) =>
@@ -27,38 +27,30 @@ const filter = (text: string, option?: { label: string; value: string }) =>
  * One task's route, read as an answer (USER 12-14: not a record): who answers it, what happens if that fails, and what
  * needs attention. What the task asked for and why this route was chosen are there on demand.
  */
-function RouteResult({ row, availability }: { row: TaskRoutePreview; availability: boolean }) {
+function RouteResult({ row }: { row: TaskRoutePreview }) {
   const [first, ...fallbacks] = row.accounts;
   const unavailable = !first || /unavailable/i.test(row.status);
   const describe = (account: TaskRoutePreview['accounts'][number]) => `${account.label} · ${account.model}`;
-  const compatible = availability && row.task === 'humour';
   const asked = row.declaration ? [
     `${row.declaration.tier} tier`,
     row.declaration.reasoning?.minimum ? `effort at least ${row.declaration.reasoning.minimum}` : '',
     row.declaration.reasoning?.preferred ? `prefers ${row.declaration.reasoning.preferred} effort` : '',
     `AI ${row.declaration.requirement}`
   ].filter(Boolean).join(', ') : '';
-  return <li className="route" data-attention={unavailable ? 'error' : first?.cooling ? 'warning' : undefined}>
-    <div className="route-main">
-      <span className="route-task">{row.title ?? titles[row.task]}</span>
-      {unavailable
-        ? <span className="route-answer is-none">{row.status}{row.status === 'Stored wording' ? ': no model is used' : ''}</span>
-        : <span className="route-answer">{compatible ? 'Can use ' : 'Answered by '}<strong>{first!.label}</strong> · {first!.model}
-          {first!.effort ? <span className="route-soft"> · {first!.effort} effort</span> : null}
-          {first!.locality === 'local' ? <span className="route-soft"> · on this server</span> : null}</span>}
-      {!unavailable && fallbacks.length ? <details className="route-fallback">
-        <summary>{compatible ? 'Other compatible accounts' : 'Fallback order'} ({fallbacks.length})</summary>
-        <ol>{fallbacks.map((account, index) => <li key={index}>{describe(account)}</li>)}</ol>
-      </details> : null}
-      {first?.cooling ? <span className="route-attention">{first.label} is resting after errors; the next choice answers meanwhile.</span> : null}
-      {unavailable ? <span className="route-attention">{row.reason}</span> : null}
-    </div>
-    {row.settings ? <Link className="route-settings" to={row.settings.href}>{row.settings.label}</Link> : null}
-    <details className="route-why">
-      <summary>Why this route</summary>
-      {!unavailable ? <p>{row.reason}</p> : null}
-      {asked ? <p>The task asks for {asked}.</p> : null}
-      {row.accounts.length ? <ol className="route-chain">{row.accounts.map(account => <li key={account.id + '/' + account.model + '/' + account.effort}>
+  return <li>
+    <details className="pref-expander">
+      <summary><span><strong>{row.title ?? titles[row.task]}</strong>
+        <span className={'m-row-subtitle ' + (unavailable ? 'pref-error' : first?.cooling ? 'pref-warning' : '')}>
+          {unavailable ? row.status : [describe(first), (first.effort || 'default') + ' effort',
+            first.locality === 'local' && 'on this server', first.cooling && 'Resting after errors'].filter(Boolean).join(' · ')}
+        </span>
+      </span></summary>
+      {row.settings && <Link to={row.settings.href}>{row.settings.label}</Link>}
+      <p>{row.reason}</p>
+      {asked && <p>The task asks for {asked}.</p>}
+      {first && <p>First choice · {describe(first)}{first.servedTier ? ' · ' + first.servedTier + ' tier' : ''}{first.locality === 'local' ? ' · local' : ' · cloud'}</p>}
+      {fallbacks.length > 0 && <strong>Fallback Order</strong>}
+      {fallbacks.length ? <ol className="route-chain">{fallbacks.map(account => <li key={account.id + '/' + account.model + '/' + account.effort}>
         {describe(account)}{account.servedTier ? ` · ${account.servedTier} tier` : ''}{account.effort ? ` · ${account.effort} effort` : ''} · {account.locality === 'local' ? 'local' : 'cloud'}{account.cooling ? ' · resting' : ''}
       </li>)}</ol> : null}
       {row.details?.length ? <dl className="route-details">{row.details.map(detail => <div key={detail.label}><dt>{detail.label}</dt><dd>{detail.value}</dd></div>)}</dl> : null}
@@ -87,8 +79,8 @@ function RoutePreview(props: RoutedPageProps) {
     setParams(next, { replace: true });
   }
   return <Space direction="vertical" size="middle" className="full-width">
-    <PageChrome actions={<Button variant="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure</Button>} />
-    {configOpen && <DialogPanel title="Configure route preview" open onDismiss={() => setConfigOpen(false)}>
+    <PageChrome actions={<Button variant="text" aria-label="Configure route preview" onClick={() => setConfigOpen(true)}>Configure…</Button>} />
+    {configOpen && <DialogPanel title="Configure Route Preview" open onDismiss={() => setConfigOpen(false)}>
       <Space wrap>
         <ComboBox searchable clearable aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
           style={{ minWidth: 180 }} loading={props.runtimeContext.loading} filter={filter}
@@ -107,9 +99,9 @@ function RoutePreview(props: RoutedPageProps) {
     </DialogPanel>}
     {binding && !scopeId && <BodyText type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</BodyText>}
     {scopes.error && <BodyText type="danger">{scopes.error}</BodyText>}
-    <AsyncBoundary state={preview}>{data => <Section boxed title={data.scope?.name || 'Installation-wide availability'}
+    <AsyncBoundary state={preview}>{data => <Section title={data.scope?.name || 'Installation-Wide Availability'}
       description="Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.">
-      <ul className="routes">{data.routes.map(row => <RouteResult key={row.pluginId + '/' + (row.declaration?.id ?? row.task)} row={row} availability={!data.scope} />)}</ul>
+      <ul className="m-list pref-routes">{data.routes.map(row => <RouteResult key={row.pluginId + '/' + (row.declaration?.id ?? row.task)} row={row} />)}</ul>
     </Section>}</AsyncBoundary>
   </Space>;
 }
@@ -119,9 +111,9 @@ export function AiRoutingPage(props: RoutedPageProps) {
   const tab = params.get('tab');
   const active = tab === 'accounts' || tab === 'usage' ? tab : 'preview';
   const show = (key: string) => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); };
-  return <div className="m-page">
-    <PageViewSelector label="AI routing view" value={active} onChange={show} options={[
-      { value: 'preview', label: 'Route preview' }, { value: 'accounts', label: 'Accounts' }, { value: 'usage', label: 'Usage' },
+  return <div className="m-page pref-page">
+    <PageViewSelector switcher label="AI routing view" value={active} onChange={show} options={[
+      { value: 'preview', label: 'Route Preview' }, { value: 'accounts', label: 'Accounts' }, { value: 'usage', label: 'Usage' },
     ]} />
     {active === 'preview' ? <RoutePreview {...props} /> :
       <AssistantAccountsPanel key={active} refreshKey={props.refreshKey} view={active}

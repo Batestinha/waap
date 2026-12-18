@@ -2493,9 +2493,10 @@ export class FlowEngine {
     if (
       state.currentStepId !== lock.stepId
       || !rawCurrentStep
-      // A text-only prompt can carry a Back button but cannot own a choice menu from a previous recipe.
+      // A text-only prompt can carry control buttons (Keep, Skip, Back) but cannot own a choice menu from a previous recipe.
       || (rawCurrentStep.kind === 'text' && !currentDelivery?.replyChoices?.length &&
-        (!Array.isArray(prompt.optionsJson) || prompt.optionsJson.length !== 1))
+        (!Array.isArray(prompt.optionsJson) || !prompt.optionsJson.every(option => option && typeof option === 'object'
+          && ['back', 'skip', 'keep'].includes(String((option as { control?: unknown }).control)))))
       || currentDelivery?.deliveryKey !== deliveryKey
       || currentDelivery.status !== 'delivered'
     ) {
@@ -2589,25 +2590,7 @@ export class FlowEngine {
       await this.applyFlowResolution(session, definition, state, { status: 'continue', state: next, nextStep: step });
       return true;
     }
-    if (step.kind === 'text' && currentStepPromptDelivery(state)?.replyChoices?.length) {
-      const delivery = currentStepPromptDelivery(state)!;
-      const selected = lock.selectedOptions.length === 1 ? lock.selectedOptions[0] : undefined;
-      const position = (delivery.menuPage === undefined ? 0 :
-        flowMenuPage(delivery.replyChoices!.length, Number(canNavigateBack(state)), delivery.menuPage).start) + (selected?.number ?? 0);
-      const choice = selected && delivery.replyChoices?.[position - 1];
-      if (!choice || !selected || selected.id !== textReplyChoiceId(position)
-        || selected.flowValue !== choice.input || lock.deliveryKey !== delivery.deliveryKey
-        || delivery.status !== 'delivered' || lock.voterIdentityId !== session.identityId) return false;
-      let resolved = await resolveFlowStepInputForEngine(definition, state, choice.input);
-      if (resolved.status === 'error') {
-        await _transport.sendText(session.chatId, resolved.reply, { idempotencyKey: `${delivery.deliveryKey}:text-reply-error` });
-        resolved = { status: 'continue', state: resolved.state, nextStep: step };
-      }
-      await this.applyFlowResolution(session, definition, state, resolved);
-      return true;
-    }
-    if (step.kind !== 'choice') return false;
-
+    // Keep and Skip are controls of choice and text steps alike.
     const navigation = lock.selectedOptions.find(option => option.control === 'skip' || option.control === 'keep');
     if (navigation) {
       const control = navigation.control as 'skip' | 'keep';
@@ -2640,6 +2623,26 @@ export class FlowEngine {
       }
       return true;
     }
+
+    if (step.kind === 'text' && currentStepPromptDelivery(state)?.replyChoices?.length) {
+      const delivery = currentStepPromptDelivery(state)!;
+      const selected = lock.selectedOptions.length === 1 ? lock.selectedOptions[0] : undefined;
+      const controls = menuOptions(step, state, definition.t).filter(option => option.control).length;
+      const position = (delivery.menuPage === undefined ? 0 :
+        flowMenuPage(delivery.replyChoices!.length, controls, delivery.menuPage).start) + (selected?.number ?? 0);
+      const choice = selected && delivery.replyChoices?.[position - 1];
+      if (!choice || !selected || selected.id !== textReplyChoiceId(position)
+        || selected.flowValue !== choice.input || lock.deliveryKey !== delivery.deliveryKey
+        || delivery.status !== 'delivered' || lock.voterIdentityId !== session.identityId) return false;
+      let resolved = await resolveFlowStepInputForEngine(definition, state, choice.input);
+      if (resolved.status === 'error') {
+        await _transport.sendText(session.chatId, resolved.reply, { idempotencyKey: `${delivery.deliveryKey}:text-reply-error` });
+        resolved = { status: 'continue', state: resolved.state, nextStep: step };
+      }
+      await this.applyFlowResolution(session, definition, state, resolved);
+      return true;
+    }
+    if (step.kind !== 'choice') return false;
 
     const values: unknown[] = [];
     for (const selected of lock.selectedOptions) {
@@ -4046,9 +4049,14 @@ export class FlowEngine {
     const deliveryKey = promptDelivery?.deliveryKey;
     const nativeConfirm = step.kind === 'confirmation' && promptDelivery?.confirmationMode === 'tap';
     const bundle = step.kind === 'choice' ? currentFormBundle(state, deliveryKey) : undefined;
-    const textWithBack = step.kind !== 'choice' && step.kind !== 'form' && canNavigateBack(state) &&
-      Boolean(transport.sendNativePrompt) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) && !assistantFlowOwner(state.data);
     const textReplies = step.kind === 'text' ? promptDelivery?.replyChoices : undefined;
+    // A text or confirmation step's controls (Keep, Skip, Back) go out as native buttons under the plugin's prompt.
+    // Where buttons can't be shown the prompt is sent as the plugin wrote it: /skip, /keep and /back still work.
+    const textControls = step.kind !== 'choice' && step.kind !== 'form' && !textReplies?.length &&
+      Boolean(transport.sendNativePrompt) && /@(?:c\.us|lid|s\.whatsapp\.net)$/.test(session.chatId) && !assistantFlowOwner(state.data)
+      ? (step.kind === 'text' ? textControlOptions(step, state, definition.t) : canNavigateBack(state) ? [backFlowPromptOption(definition.t)] : [])
+      : [];
+    const textWithBack = textControls.length > 0;
     const menu = pageOptions(step, state, definition.t,
       step.kind === 'choice' || textReplies?.length ? menuOptions(step, state, definition.t) : [], authoredPrompt);
     if (step.kind === 'choice' || nativeConfirm || draft?.mode === 'native' || textWithBack || textReplies?.length) {
@@ -4070,6 +4078,7 @@ export class FlowEngine {
         }),
         subjectId: session.id,
         authoredPrompt,
+        ...(step.kind === 'text' ? { nativeOnlyControls: true } : {}),
         question: bundle
           ? formBundleQuestion(definition.t, state, authoredPrompt ? bundle.fields[0]!.label : undefined)
           : prompt + menu.suffix,
@@ -4082,7 +4091,7 @@ export class FlowEngine {
         options: nativeConfirm ? [{ id: 'confirm', label: definition.t('core.flow.native.confirm') },
           ...(canNavigateBack(state) ? [backFlowPromptOption(definition.t)] : [])]
           : draft?.mode === 'native' || bundle ? [{ id: 'submit', label: definition.t('core.flow.native.submit') }]
-          : textWithBack && !textReplies?.length ? [backFlowPromptOption(definition.t)] : menu.options,
+          : textWithBack ? textControls : menu.options,
         recipientWids: [session.chatId],
         ...(questionSendOptions ? { questionSendOptions } : {}),
         ...(mentionedWids.length ? { mentionedWids } : {}),
@@ -4671,7 +4680,21 @@ function menuOptions(step: FlowStep, state: FlowState, t: TranslateFn): MenuOpti
   if (step.kind !== 'text' || !replies) return flowPromptOptionsForStep(step, state, t);
   return [...replies.map((choice, index) => ({
     id: textReplyChoiceId(index + 1), label: choice.label, flowValue: choice.input
-  })), ...(canNavigateBack(state) ? [backFlowPromptOption(t)] : [])];
+  })), ...navigationControlOptions(step, state, t), ...(canNavigateBack(state) ? [backFlowPromptOption(t)] : [])];
+}
+
+/** The controls of a text step without reply choices: offered as native buttons, never as text. */
+function textControlOptions(step: FlowStep, state: FlowState, t: TranslateFn): MenuOption[] {
+  return [...navigationControlOptions(step, state, t), ...(canNavigateBack(state) ? [backFlowPromptOption(t)] : [])];
+}
+
+/** Keep (when editing a saved answer) and Skip (when the step can be skipped), as menu controls. */
+function navigationControlOptions(step: FlowStep, state: FlowState, t: TranslateFn) {
+  const saved = flowSavedAnswer(step, state);
+  return [
+    ...(saved ? [{ id: FLOW_NAVIGATION_OPTION_IDS.keep, label: t('core.flow.keepChoice', { current: saved.label }), control: 'keep' as const, replyAliases: ['/keep', '='], exclusive: true as const, suppressLockNotice: true as const }] : []),
+    ...(step.navigation?.skip ? [{ id: FLOW_NAVIGATION_OPTION_IDS.skip, label: t('core.flow.skipChoice'), control: 'skip' as const, replyAliases: ['/skip'], exclusive: true as const, suppressLockNotice: true as const }] : [])
+  ];
 }
 
 function pageOptions(step: FlowStep, state: FlowState, t: TranslateFn, options: MenuOption[], authoredPrompt = false) {
@@ -4702,11 +4725,7 @@ function flowPromptOptionsForStep(
     ...(option.replyAliases?.length ? { replyAliases: option.replyAliases } : {}),
     ...(option.exclusive ? { exclusive: true as const } : {})
   }));
-  const saved = flowSavedAnswer(step, state);
-  const controls = [
-    ...(saved ? [{ id: FLOW_NAVIGATION_OPTION_IDS.keep, label: t('core.flow.keepChoice', { current: saved.label }), control: 'keep' as const, replyAliases: ['/keep', '='], exclusive: true as const, suppressLockNotice: true as const }] : []),
-    ...(step.navigation?.skip ? [{ id: FLOW_NAVIGATION_OPTION_IDS.skip, label: t('core.flow.skipChoice'), control: 'skip' as const, replyAliases: ['/skip'], exclusive: true as const, suppressLockNotice: true as const }] : [])
-  ];
+  const controls = navigationControlOptions(step, state, t);
   if (step.kind !== 'choice' || !canNavigateBack(state)) return [...businessOptions, ...controls];
   const backOption = backFlowPromptOption(t);
   return step.backOptionPosition === 'last'

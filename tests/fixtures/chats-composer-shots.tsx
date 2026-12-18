@@ -11,6 +11,7 @@ import { sessionDrafts } from '../../src/platform/operatorConsole/client/src/app
 import { ChatNotificationOwner } from '../../src/platform/operatorConsole/client/src/pages/notifications/chatNotifications';
 import { PageRouter } from '../../src/platform/operatorConsole/client/src/app/routes';
 import { workspacePresentation } from '../../src/platform/operatorConsole/workspacePresentation';
+import { NOTIFICATION_CATEGORIES } from '../../src/platform/operatorConsole/notificationPolicy';
 import { filterInbox, pageInbox, sortInbox, type CrewInbox, type InboxChat, type InboxItem, type InboxOrganization } from '../../src/platform/operatorConsole/crewInboxContract';
 import type { ChatServing } from '../../src/platform/operatorConsole/chatServingContract';
 import type { Directory } from '../../src/platform/operatorConsole/client/src/pages/runtime/CrewRuleEditor';
@@ -37,7 +38,7 @@ const raw = [
   ...(livePreview === 'preferences' ? [{
     id: 'operator-notifications', path: '/operator-console/notifications', title: 'Attention', navLabel: 'Attention',
     renderer: 'notifications', runtimeContext: 'hidden', apiPath: '/api/v1/operator-console/notifications',
-    rendererOptions: { preferencesApiPath: '/api/v1/operator-console/notifications/preferences' }
+    rendererOptions: { preferencesApiPath: '/api/v1/operator-console/notifications/preferences', summaryApiPath: '/api/v1/operator-console/notifications/summary' }
   }] : [])
 ].map((page, order) => ({ order, description: '', ...page }));
 const pages: any = workspacePresentation({ id: 'fixture', pages: raw } as any).pages;
@@ -285,6 +286,7 @@ if (livePreview === 'list') {
   window.emitFixtureTyping = async () => (await localFetch('/fixture/typing', { method: 'POST' })).status === 204;
 }
 let notificationPreferences = { enabled: true, sound: true, hidePreview: true };
+let attentionCategories = NOTIFICATION_CATEGORIES.slice(0, 3).map(category => ({ ...category, enabled: Boolean(category.enabled) }));
 if (livePreview === 'preferences') {
   Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'denied' } });
 }
@@ -299,7 +301,10 @@ if (livePreview === 'preferences') {
     if (opts.method === 'PATCH') notificationPreferences = { ...notificationPreferences, ...body };
     return ok(notificationPreferences);
   }
-  if (path === '/api/v1/operator-console/notifications/preferences') return ok({ categories: [] });
+  if (path === '/api/v1/operator-console/notifications/preferences') {
+    if (opts.method === 'PATCH') attentionCategories = attentionCategories.map(category => ({ ...category, enabled: body.categories?.[category.id] ?? category.enabled }));
+    return ok({ categories: attentionCategories });
+  }
   if (path === '/api/v1/operator-console/notifications') return ok({
     notifications: [], nextCursor: null, generatedAt: at(0), summary: { active: 0, unread: 0, critical: 0, warning: 0, collection: { stale: false } }
   });

@@ -1,3 +1,4 @@
+import { headerLabel } from '../../components/headerLabel';
 import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
@@ -75,7 +76,7 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
   const groups = props.layout?.groups;
   const content = <>
     {presets.length > 0 && <PageChrome actions={<Button variant="text" icon={<Gauge size={17} />}
-      aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} onClick={() => setPresetOpen(true)}><>Speed</></Button>} />}
+      aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} title="Speed Preset" onClick={() => setPresetOpen(true)} />} />}
     {presetOpen && <DialogPanel title="Speed preset" open onDismiss={() => setPresetOpen(false)}>
       <p>{selected?.description ?? 'Choose a preset to replace your custom pacing values.'}</p>
       <div className="pacing-preset-list" role="group" aria-label="Speed presets">
@@ -93,17 +94,17 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
     {groups ? groups.map((group) => {
       const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
       return group.collapsed
-        ? <CollapsibleSection key={group.title} title={group.title} description={group.description} preferences={preferenceRows}>{form(rows)}</CollapsibleSection>
-        : <Section key={group.title} className={preferenceRows ? "operator-preference-section" : undefined} title={group.title} description={group.description} flush={preferenceRows}>{form(rows)}</Section>;
+        ? <CollapsibleSection key={group.title} title={presets.length ? headerLabel(group.title) : group.title} description={group.description} preferences={preferenceRows}>{form(rows)}</CollapsibleSection>
+        : <Section key={group.title} className={preferenceRows ? "operator-preference-section" : undefined} title={presets.length ? headerLabel(group.title) : group.title} description={group.description} flush={preferenceRows}>{form(rows)}</Section>;
     }) : <Section flush={preferenceRows}>{form(controls)}</Section>}
   </>;
-  return preferenceRows ? <PreferenceSession>{content}</PreferenceSession> : content;
+  return preferenceRows ? <PreferenceSession pacing={presets.length > 0}>{content}</PreferenceSession> : content;
 }
 
 function CollapsibleSection(props: { title: string; description?: string | undefined; children: ReactElement; preferences: boolean }): ReactElement {
   const [open, setOpen] = useState(false);
   return <Section className={props.preferences ? "collapsible-section operator-preference-section" : "collapsible-section"} title={<button type="button" className="section-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-    {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}{props.title}
+    {props.title}{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
   </button>} description={open ? undefined : props.description}>
     <div hidden={!open}>{props.children}</div>
   </Section>;

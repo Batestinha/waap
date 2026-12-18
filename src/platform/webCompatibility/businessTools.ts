@@ -1,5 +1,5 @@
 import type { ElementHandle, Page } from 'puppeteer';
-import { atCompactSizes, checkControl, fits, steadyClick, type ClickTarget } from './panelControls';
+import { atCompactSizes, checkControl, fits, scrolledControl, steadyClick, type ClickTarget } from './panelControls';
 
 /** The WhatsApp app an account is registered in, as its linked Web client reports it. */
 export type WhatsAppApp = 'business' | 'personal';
@@ -65,7 +65,7 @@ async function reachable(page: Page, selector: string, click = false): Promise<v
   if (!row) throw new Error('Business tools item missing');
   try { await row.evaluate(n => n.scrollIntoView({ block: 'center', behavior: 'instant' })); } finally { await row.dispose(); }
   if (click) await steadyClick(page, { selector });
-  else await checkControl(page, selector);
+  else await scrolledControl(page, selector);
 }
 
 /** Waits for an item under `items` whose icon is one of `icons`, then scrolls it into its scroller's view. */

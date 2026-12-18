@@ -122,7 +122,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       <Button variant="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
     </ActionMenu>;
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
-      {!management && <BodyText type="secondary">{storeExpansion[typeof document === 'undefined' ? 'en' : authenticationLocale()]}</BodyText>}
+      {!management && <h3 className="m-section-title">{storeExpansion[typeof document === 'undefined' ? 'en' : authenticationLocale()]}</h3>}
       {management && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key })} options={[
         { value: 'installed', label: `Installed (${packages.length})` },
         { value: 'updates', label: `Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
@@ -151,7 +151,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); packagesChanged(); }} />
       </DrawerPanel> : null}
     </Space>;
-    return <ListDetail className="plugin-directory-workspace" list={directory} detail={detail} selected={split} />;
+    return <ListDetail className="plugin-directory-workspace pref-page" list={directory} detail={detail} selected={split} />;
   }}</AsyncBoundary>;
 }
 
@@ -183,15 +183,13 @@ function PluginDirectory({ catalog, plugins, selection, search }: {
     const version = stringValue(plugin.installedVersion ?? plugin.latestCompatibleVersion ?? plugin.latestVersion);
     const duplicate = (titles.get(pluginTitle(plugin)) ?? 0) > 1;
     const source = stringValue(plugin.installedSourceKind);
-    const identity = catalog || duplicate
-      ? [stringValue(asRecord(plugin.author).name), sourceLabels[source] ?? source, version, duplicate ? id : ''].filter(Boolean).join(' · ') : '';
+    const identity = [stringValue(asRecord(plugin.author).name), sourceLabels[source] ?? source, version, duplicate ? id : ''].filter(Boolean).join(' · ');
     const label = [plugin.installed ? 'Manage' : 'View', pluginTitle(plugin), duplicate && identity].filter(Boolean).join(' ');
     return <DirectoryItem key={id} roving label={`Actions for ${pluginTitle(plugin)}`} actions={[
       { key: 'open', label, onClick: () => navigate(href) },
     ]}><Link className="plugin-directory-entry" data-roving-item to={href}
       aria-label={label}
       aria-current={id === selection ? 'page' : undefined}>
-      <PluginIcon plugin={plugin} />
       <span className="plugin-directory-label"><strong>{pluginTitle(plugin)}</strong>
         {identity && <span className="plugin-origin">{identity}</span>}
         {(stringValue(plugin.description) || !identity) && <span className="plugin-description-preview">{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>}

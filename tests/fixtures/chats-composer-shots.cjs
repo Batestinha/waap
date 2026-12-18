@@ -178,14 +178,14 @@ async function serveAssets(root) {
 const shots = [
   ['01-chats-list', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000],
   ['02-group-open-send-as', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000],
-  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['button[aria-label$="choose crew or bot" i]']],
+  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.pref-account button[aria-label$="choose crew or bot" i]']],
   ['04-settings-group', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings', 1440, 1250],
   ['05-settings-bots-and-profiles', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=bots', 1440, 1000],
   ['06-settings-community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings', 1440, 1250],
   ['07-person-settings-bots', '/chats?runtimeBindingId=mara&chatId=' + W('351910000412@s.whatsapp.net') + '&panel=settings&info=bots', 1440, 1000],
-  ['08-sort-menu', '/chats?runtimeBindingId=mara&inbox=list&sort=az', 1440, 1000, ['.chat-list-toolbar button']],
-  ['09-filters-people', '/chats?runtimeBindingId=mara&inbox=list&filter=people', 1440, 1000, ['.chat-list-toolbar button:nth-of-type(2)']],
-  ['10-crew-bar-account-page', '/platform/language?runtimeBindingId=gil', 1440, 700],
+  ['08-sort-menu', '/chats?runtimeBindingId=mara&inbox=list&sort=az', 1440, 1000, ['.chat-list-toolbar button[aria-label^="Sort:"]']],
+  ['09-filters-people', '/chats?runtimeBindingId=mara&inbox=list&filter=people', 1440, 1000, ['text/Filters']],
+  ['10-crew-bar-account-page', '/installation/language-packs?runtimeBindingId=gil', 1440, 700],
   ['11-worker-link-normalised', '/chats?runtimeBindingId=gil&chatId=' + W('351910000222@s.whatsapp.net'), 1440, 1000],
   ['12-old-communities-link', '/crew/communities?runtimeBindingId=mara&unitId=u-walk', 1440, 1250],
   ['13-mobile-list', '/chats?runtimeBindingId=mara&inbox=list', 412, 915],
@@ -203,12 +203,12 @@ const shots = [
   ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
   ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
-  ['28-profile-usage', '/settings/bot-profiles?runtimeBindingId=mara&scopeId=p-walk', 1200, 780],
+  ['28-profile-usage', '/bots/units?runtimeBindingId=mara&scopeId=p-walk', 1200, 780],
   ['29-live-list-desktop', list, 1440, 1000],
   ['30-row-menu-known-unread', list, 1440, 1000, [menu(anaId)]],
   ['31-row-menu-unknown-unread', list, 1440, 1000, [menu(ruiId)]],
-  ['32-unread-filter', list + '&filter=unread', 1440, 1000],
-  ['33-favorites-filter', list + '&filter=favourites', 1440, 1000],
+  ['32-unread-filter', list, 1440, 1000, ['::-p-aria([name="Unread"][role="radio"])']],
+  ['33-favorites-filter', list, 1440, 1000, ['::-p-aria([name="Favorites"][role="radio"])']],
   ['34-filters-with-whatsapp-lists', list, 1440, 1000, ['text/Filters', '[data-ui="select"]:has(input[aria-label="WhatsApp list"]) button[aria-hidden="true"]']],
   ['35-private-chat-online', ana + '&live=online', 1440, 1000],
   ['36-private-chat-typing', ana + '&live=typing', 1440, 1000],
@@ -361,6 +361,22 @@ async function checkOpenChat(page, group, subtitle) {
 
 async function checkLiveShot(page, name) {
   if (name.startsWith('29-') || name.startsWith('39-')) await checkLiveList(page);
+  if (/^(29|39)-/.test(name)) {
+    const filter = await page.$eval('[role="radiogroup"][aria-label="Chat Type"]', group => {
+      const bounds = group.getBoundingClientRect();
+      const options = [...group.querySelectorAll('[role="radio"]')].map(button => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        const text = range.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return { label: button.textContent.trim(), fits: text.width > 0 && text.left >= box.left && text.right <= box.right &&
+          text.top >= box.top && text.bottom <= box.bottom && box.left >= bounds.left && box.right <= bounds.right };
+      });
+      return { options, fits: bounds.right <= innerWidth && group.scrollWidth <= group.clientWidth };
+    });
+    assert.deepEqual(filter.options.map(option => option.label), ['All', 'People', 'Communities', 'Groups', 'Unread', 'Favorites']);
+    assert.ok(filter.fits && filter.options.every(option => option.fits), JSON.stringify(filter));
+  }
   if (/^(30|31)-/.test(name)) {
     await page.waitForSelector('[role="menu"]', { visible: true });
     const labels = await page.$$eval('[role="menuitem"]', nodes => nodes.map(node => node.textContent.trim()));
@@ -369,11 +385,12 @@ async function checkLiveShot(page, name) {
   }
   if (/^(32|33)-/.test(name)) {
     const unread = name.startsWith('32-');
-    assert.equal(await page.$eval('.chat-list-chips [aria-pressed="true"]', node => node.textContent), unread ? 'Unread' : 'Favorites');
-    const ids = await page.$$eval('.conversation-list [data-chat-id]', nodes => nodes.map(node => node.dataset.chatId));
+    assert.equal(await page.$eval('.chat-type-filter [aria-checked="true"]', node => node.textContent), unread ? 'Unread' : 'Favorites');
     const expected = unread ? [anaId, neighbourId, '351910000310@s.whatsapp.net'] : [anaId, '351910000222@s.whatsapp.net'];
-    assert.equal(ids[0], anaId);
-    assert.deepEqual(ids.sort(), expected.sort());
+    await page.waitForFunction((ids, first) => {
+      const actual = [...document.querySelectorAll('.conversation-list [data-chat-id]')].map(node => node.dataset.chatId);
+      return actual[0] === first && actual.length === ids.length && ids.every(id => actual.includes(id));
+    }, { timeout: checkTimeout }, expected, anaId);
   }
   if (name.startsWith('34-')) {
     await page.waitForFunction(() => [...document.querySelectorAll('[role="option"]')]
@@ -402,7 +419,7 @@ function notificationState() {
     dialogs: [...document.querySelectorAll('[role="dialog"]')].map(node => node.innerText.trim().slice(0, 1000)),
     menus: [...document.querySelectorAll('[role="menuitem"]')].map(node => node.textContent.trim()),
     switches: ['Chat notifications', 'Chat notification sound', 'Hide message preview'].map(label => {
-      const node = document.querySelector('[aria-label="' + label + '"]');
+      const node = document.querySelector('[role="switch"][aria-label="' + label + '"]');
       const bounds = node?.getBoundingClientRect();
       return { label, checked: node?.getAttribute('aria-checked') ?? null, role: node?.getAttribute('role') ?? null,
         visible: Boolean(bounds?.width > 0 && bounds.height > 0 && getComputedStyle(node).visibility === 'visible'),
@@ -468,6 +485,7 @@ async function checkShot(page, name, click) {
     await frame.waitForSelector('[data-archive-delivery="fixture-walk-3"][data-status="read"]');
   }
   if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Choose crew"]', { visible: true });
+  if (name.startsWith('10-')) await page.waitForSelector('.pref-account button[aria-label="Gil: choose crew or bot"]', { visible: true });
   if (/^(05|07)-/.test(name)) await page.waitForSelector('input[aria-label="Profile name"]', { visible: true });
   if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
   if (name.startsWith('17-')) await page.waitForSelector('.plugin-tool-result', { visible: true });
@@ -484,7 +502,10 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
     page = await browser.newPage();
     page.setDefaultTimeout(checkTimeout);
     page.on('pageerror', error => failures.push(process.env.SHOTS_DEV ? error.stack ?? error.message : error.message));
-    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+    page.on('console', message => {
+      const text = message.text();
+      if (text !== 'Permissions policy violation: unload is not allowed in this document.') consoleErrors.push(text);
+    });
     await page.setRequestInterception(true);
     page.on('request', async request => {
       try {

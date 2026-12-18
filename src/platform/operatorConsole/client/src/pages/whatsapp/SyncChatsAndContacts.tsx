@@ -31,5 +31,5 @@ export function SyncChatsAndContacts(props: { runtimeBindingId: string; runtimeB
   }
   return <Button variant={props.compact ? 'text' : 'default'} aria-label="Sync chats and contacts"
     title={props.compact ? 'Sync chats and contacts' : undefined} icon={<ActionIcon name="refresh" />}
-    busy={syncing} onClick={() => void sync()}>{props.compact && !menuSlot ? null : 'Sync chats and contacts'}</Button>;
+    busy={syncing} onClick={() => void sync()}>{props.compact && !menuSlot ? null : 'Sync Chats and Contacts'}</Button>;
 }

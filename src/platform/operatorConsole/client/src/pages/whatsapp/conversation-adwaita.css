@@ -6,6 +6,23 @@
   gap: 0;
 }
 [data-theme] .conversation-rail { background: var(--adw-sidebar); }
+[data-theme] .chat-type-filter.pref-toggle[data-ui="segmented"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  overflow: visible;
+}
+[data-theme] .chat-type-filter.pref-toggle [role="radio"] {
+  min-inline-size: 0;
+  block-size: auto;
+  min-block-size: 40px;
+  padding: 4px 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+@media (pointer: coarse) {
+  [data-theme] .chat-type-filter.pref-toggle [role="radio"] { min-block-size: 48px; }
+}
 [data-theme] .conversation-main { background: var(--adw-window); }
 [data-theme] .conversation-adwaita-header { flex-shrink: 0; }
 .conversation-messages-label { display: none; }

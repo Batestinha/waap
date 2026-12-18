@@ -794,7 +794,6 @@ function DangerTab(props: {
   if (!canLeave && !hasLifecycleAction) return <></>;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      <Heading level={5}>Danger Zone</Heading>
       {canLeave ? <DangerRow title={exitGroupLabel} description="The bot's WhatsApp account leaves the group."
         action={<Button destructive disabled={Boolean(props.operationPending)} icon={<Trash2 size={15} />}
           onClick={() => confirmExitGroup(props.dialogs, () => props.run(() => postExitGroup(props.group.chatId, props.runtimeBindingId), exitGroupSuccess))}>

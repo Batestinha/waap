@@ -283,7 +283,7 @@ export function NativeActionsPanel(props: {
       ] : native} onAction={(id)=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}}><Button variant="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></ActionMenu>
     <DialogPanel open={Boolean(control)} title={control?.label} onDismiss={()=>{if(!busy)setSelected('');}}>{editor}</DialogPanel></>;
   }
-  return <Accordion sections={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp account and Channels','Conta WhatsApp e canais'),
+  return <Accordion sections={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp Account and Channels','Conta WhatsApp e canais'),
     children:<Space direction="vertical" className="full-width">
               <ComboBox
                 searchable

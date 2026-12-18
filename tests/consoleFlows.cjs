@@ -62,18 +62,15 @@ Object.assign(fixtures,{
 });
 fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{key:'poll',label:'Poll'},{key:'event',label:'Event'}];
 async function checkSidebarBrand(page) {
-  assert(await page.$eval('.operator-sidebar-brand', brand => {
-    const title = brand.querySelector('.operator-product-name');
-    const tagline = brand.querySelector('.operator-product-tagline');
-    const header = brand.closest('[data-ui=adwaita-headerbar]');
-    const logo = brand.querySelector('svg[aria-hidden=true]');
+  assert(await page.$eval('#operator-sidebar [data-ui=adwaita-headerbar]', header => {
+    const title = header.querySelector('.operator-product-name');
+    const menu = header.querySelector('[data-adwaita-header=end] [data-main-menu]');
     const bounds = header.getBoundingClientRect();
-    const text = tagline.getBoundingClientRect();
-    return title.textContent === 'WAAP' && tagline.textContent === 'Platform for WhatsApp Automation'
-      && logo !== null && text.width > 0 && text.height > 0
-      && text.right <= bounds.right && text.bottom <= bounds.bottom
-      && tagline.scrollWidth <= tagline.clientWidth;
-  }), 'desktop sidebar branding fits');
+    const text = title.getBoundingClientRect();
+    const button = menu.getBoundingClientRect();
+    return title.textContent === 'WAAP' && text.width > 0 && text.right <= button.left
+      && button.right <= bounds.right && button.bottom <= bounds.bottom;
+  }), 'sidebar title and main menu fit on one row');
 }
 
 async function run(browser,width,lang){
@@ -612,7 +609,7 @@ async function run(browser,width,lang){
     await shot('diagnostics');
     await visible('.diagnostics-list .m-row-trailing');
     const health = await page.$eval('.diagnostics-page',el=>el.innerText);
-    assert.match(health,/Also happening now[\s\S]*Workflows are stalled/);
+    assert.match(health,/Also Happening Now[\s\S]*Workflows are stalled/);
     assert.doesNotMatch(health,/Bot runtime is stopped/);
     await labelsFit(['Queues']);
     if (phone) assert(await page.$eval('.diagnostics-list .m-row:has(.m-row-trailing)',row=>{
@@ -680,7 +677,7 @@ async function run(browser,width,lang){
     if (phone) {
       await openPageActions();
       await visible('[aria-label="Sync chats and contacts"]');
-      assert.equal(await page.$eval('[aria-label="Sync chats and contacts"]',el=>el.innerText.trim()),'Sync chats and contacts');
+      assert.equal(await page.$eval('[aria-label="Sync chats and contacts"]',el=>el.innerText.trim()),'Sync Chats and Contacts');
     }
     assert.deepEqual(errors,[]);
     await browserContext.close();
@@ -716,12 +713,18 @@ async function run(browser,width,lang){
     assert.deepEqual(saves(), [], 'the default order is not saved as a choice');
     await shot('workspace-order-default');
 
-    await page.evaluate(label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label).click(), 'Edit order');
+    if (phone) await cancel();
+    await page.click('[data-main-menu]');
+    await page.waitForSelector('[data-ui=main-menu] [role=menuitem]');
+    await page.$$eval('[data-ui=main-menu] [role=menuitem]', items => items.find(item => item.textContent.trim() === 'Account').click());
+    await page.waitForSelector('.account-menu-item', { visible: true });
+    await page.$$eval('.account-menu-item', items => items.find(item => item.textContent.trim() === 'Navigation Preferences…').click());
     await page.waitForSelector('[aria-label="Drag Platform"]', { visible: true });
     await page.focus('[aria-label="Drag Platform"]');
     await page.keyboard.press('Space'); await wait();
     await page.keyboard.press('ArrowUp'); await wait();
     await page.keyboard.press('Space'); await wait();
+    await cancel();
     const moved = [...standard.slice(0, 5), 'Platform', 'Accounts & Devices'];
     await expectOrder(moved);
     const savedIds = ['operations', 'whatsapp', 'bots', 'native-ui', 'plugins', 'installation', 'accounts'];
@@ -810,10 +813,10 @@ async function run(browser,width,lang){
       await page.waitForSelector('[data-ui="workspace-page-menu"]', { visible: true });
     }
     const icons = new Map(await page.$$eval(pages + ' a', links =>
-      links.map(link => [link.innerText.trim(), link.querySelector('svg')?.classList[1]])));
+      links.map(link => [link.innerText.trim(), link.querySelector('svg')?.dataset.symbolic])));
     if (mobile && await page.$(more)) await cancel();
     assert.deepEqual(['Attention', 'History'].map(label => icons.get(label)),
-      ['lucide-bell', 'lucide-activity']);
+      ['dialog-warning', 'document-open-recent']);
     await shot('consistent-diagnostics');
 
     await go('/operator-history?view=statistics');
@@ -946,7 +949,7 @@ async function run(browser,width,lang){
     const details = '.account-settings-workspace .m-detail-body';
     await page.waitForSelector(details + ' button[aria-label="Sync chats and contacts"]', { visible: true });
     await page.waitForFunction(selector =>
-      [...document.querySelectorAll(selector + ' button')].some(button => button.textContent.trim() === 'Connect Meta Cloud'), {}, details);
+      [...document.querySelectorAll(selector + ' button')].some(button => button.textContent.trim() === 'Connect Meta Cloud…'), {}, details);
     assert.equal(await page.$('.account-settings-workspace .m-panel-tabs'), null);
     const sections = await page.$$eval(details + ' section[aria-labelledby]', sections => sections.map(section => {
       const title = section.querySelector('.m-section-title');
@@ -954,16 +957,20 @@ async function run(browser,width,lang){
       return { title: title?.textContent.trim(), level: title?.tagName, label: section.getAttribute('aria-labelledby'),
         id: title?.id, size: title && getComputedStyle(title).fontSize, border: panel && getComputedStyle(panel).borderTopWidth };
     }));
-    const wanted = sections.filter(({ title }) => ['Connections', 'Meta Cloud', 'Account tools', 'Danger zone'].includes(title));
-    assert.deepEqual(wanted.map(({ title }) => title), ['Connections', 'Meta Cloud', 'Account tools', 'Danger zone']);
+    const wanted = sections.filter(({ title }) => ['Connections', 'Meta Cloud', 'Account Tools'].includes(title));
+    assert.deepEqual(wanted.map(({ title }) => title), ['Connections', 'Meta Cloud', 'Account Tools']);
     assert(wanted.every(section => section.level === 'H3' && section.label === section.id && section.border === '1px'));
     assert.equal(new Set(wanted.map(({ size }) => size)).size, 1);
     const actions = await page.$$eval(details + ' button[data-ui="button"]', nodes => Object.fromEntries(nodes.map(node =>
       [node.getAttribute('aria-label') || node.textContent.trim(), [node.dataset.variant, node.dataset.size]])));
-    assert.deepEqual(actions['Refresh account type'], ['text', 'small']);
-    assert.deepEqual(actions['Connect Meta Cloud'], ['default', 'middle']);
+    assert.deepEqual(actions['Refresh Account Type'], ['text', 'small']);
+    assert.deepEqual(actions['Connect Meta Cloud…'], ['text', 'middle']);
     assert.deepEqual(actions['Sync chats and contacts'], ['default', 'middle']);
-    assert.match(await page.$eval(details, element => element.innerText), /Account type: Business/);
+    assert.equal(await page.$eval(details + ' .m-setting-row .m-setting-help', node => node.textContent), 'Business');
+    assert.equal(await page.$('.account-settings-workspace .m-detail-back'), null);
+    assert(await page.$('[data-keyboard-back]'));
+    assert.equal(actions['Delete Account…'][0], 'default');
+    assert(!sections.some(section => section.title === 'Danger zone'));
     const links = await page.$$eval('.account-connections a', nodes => nodes.map(node => new URL(node.href).searchParams.get('tab')));
     assert.deepEqual(links, ['telephony', 'primary', 'linked', 'linked']);
     await shot('account-section-layout');

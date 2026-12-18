@@ -1,14 +1,16 @@
+import { headerLabel } from '../components/headerLabel';
+import { isSymbolicIconName, SymbolicIcon } from '../components/SymbolicIcon';
 import { platformExpansion } from '../../../brand';
 import { useConversationSplit } from '../../../../integrations/archiveClient';
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  AdwaitaHeaderBar, AdwaitaNavigation, Button, KeyboardShortcuts, WorkspacePages, WorkspaceShell,
+  DialogPanel, AdwaitaHeaderBar, AdwaitaNavigation, Button, KeyboardShortcuts, WorkspacePages, WorkspaceShell,
   useAppearance, type WorkspaceDestination, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle,
   LayoutContent as Content, BodyText, useBreakpoint,
 } from '#ui';
-import { ArrowLeft, List, PanelLeft } from "lucide-react";
-import { Menu as MenuIcon, X } from "#ui/icons";
+import { List, PanelLeft } from "lucide-react";
+import { ChevronLeft as ArrowLeft, Menu as MenuIcon, X } from "#ui/icons";
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { WaapMark } from '../components/WaapMark';
@@ -47,6 +49,7 @@ export function OperatorLayout(props: {
     const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (meta) meta.content = getComputedStyle(document.documentElement).backgroundColor;
   }, [resolvedTheme]);
+  const [switcher, setSwitcher] = useState<HTMLElement | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [menuActionsSlot, setMenuActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
@@ -83,12 +86,12 @@ export function OperatorLayout(props: {
     return () => { observer.disconnect(); actions.disconnect(); };
   }, [isMobile]);
   const slots = useMemo(() => ({
-    actions: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, chrome: chromeSlot,
+    switcher, actions: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, chrome: chromeSlot,
     searchAction: searchActionSlot,
     filters: filtersSlot, search: searchSlot, banner: bannerSlot,
     openOptions: compactMenu ? () => setMainMenuOpen(true) : undefined,
     dismissMenu: compactMenu ? () => setMainMenuOpen(false) : undefined,
-  }), [actionsSlot, menuActionsSlot, toolsSlot, chromeSlot, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
+  }), [switcher, actionsSlot, menuActionsSlot, toolsSlot, chromeSlot, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
   const location = useLocation();
   useEffect(() => setMainMenuOpen(false), [location.key, compactMenu]);
   const navigate = useNavigate();
@@ -274,17 +277,18 @@ export function OperatorLayout(props: {
   const pageDestinations = activePage?.workspace && (localPages.length > 1 || activePage.navHidden)
     ? localPages.map(page => ({
       id: page.id, href: hrefFor(page),
-      label: isMobile && typeof page.rendererOptions?.mobileNavLabel === 'string' ? page.rendererOptions.mobileNavLabel : page.navLabel,
+      label: isMobile && typeof page.rendererOptions?.mobileNavLabel === 'string' ? page.rendererOptions.mobileNavLabel : headerLabel(page.navLabel),
       active: page.id === activeSection?.id, onClick: followPage(page),
-      icon: navIcon(page.accountNavigation?.icon ?? VIEW_ICONS[page.renderer]) ?? <List size={16} />,
+      icon: isSymbolicIconName(page.id) ? <SymbolicIcon name={page.id} /> : navIcon(page.accountNavigation?.icon ?? VIEW_ICONS[page.renderer]) ?? <List size={16} />,
     })) : [];
   const pageMenuLabel = `${activePage?.workspace?.label ?? 'Workspace'} pages`;
+  const [ordering, setOrdering] = useState(false);
   const workspaceLinks = !machineRead && groups.length ? <WorkspaceMenu key={storageKey} saved={workspaceOrder.saved} onReorder={workspaceOrder.reorder} collapsed={false}
       selected={workspaceId ?? activePageId} groups={groups}
       hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} /> :
       <AdwaitaNavigation className="operator-nav-menu" label="Operator pages"
         destinations={navPages.map(page => ({
-          id: page.id, label: page.navLabel, href: hrefFor(page),
+          id: page.id, label: headerLabel(page.navLabel), href: hrefFor(page),
           active: page.id === (workspaceId ?? activePageId), onClick: followPage(page),
         }))} />;
   const crewPicker = activePage?.contextPicker === 'crew';
@@ -325,7 +329,7 @@ export function OperatorLayout(props: {
       </div>
       {workspaceLinks}
       {otherDestinations.length > 0 && <WorkspacePages label="Other destinations" destinations={otherDestinations.map(page => ({
-        id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
+        id: page.id, label: headerLabel(page.navLabel), href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
       }))} />}
     </SheetContent>
   </Sheet>;
@@ -336,7 +340,7 @@ export function OperatorLayout(props: {
     onSelectAccount={account => accounts.selectAccount(account)} /> : null;
   const pageScope = !machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
     <BodyText type="secondary" className="operator-header-scope">All accounts</BodyText>;
-  const accountMenu = <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
+  const accountMenu = <AccountMenu onNavigation={!machineRead && groups.length ? () => setOrdering(true) : undefined} session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
     mobileMenu={compactMenu ? {
       open: mainMenuOpen, setOpen: setMainMenuOpen,
       content: <div className="operator-compact-menu">
@@ -377,7 +381,7 @@ export function OperatorLayout(props: {
       <AdwaitaNavigation label={pageMenuLabel} destinations={pageDestinations} />
     </div>;
   const extraPages = otherDestinations.map(page => ({
-      id: page.id, label: page.navLabel, href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
+      id: page.id, label: headerLabel(page.navLabel), href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
   }));
   const otherLinks = <AdwaitaNavigation label="Other destinations" destinations={extraPages} />;
   return <HeaderSlotContext.Provider value={slots}>
@@ -386,31 +390,27 @@ export function OperatorLayout(props: {
     <WorkspaceShell className={`operator-shell${density ? ` operator-density-${density}` : ''}${sidebarHidden && !isMobile ? ' sidebar-hidden' : ''}`} mobile={isMobile} detail={!isMobile && isDetail} adwaita={{
         sidebar: <div id="operator-sidebar">
           <AdwaitaHeaderBar end={!isMobile && !sidebarHidden && accountMenu} title={
-            <div className="operator-sidebar-brand">
-              <WaapMark size={24} />
-              <div>
-                <div className="operator-product-name">{props.manifest.product.name}</div>
-                <div className="operator-product-tagline">{productTagline}</div>
-              </div>
-            </div>
+            <strong className="operator-product-name">{props.manifest.product.name}</strong>
           } />
+          <h2 className="pref-nav-label">Workspaces</h2>
           {workspaceLinks}
           {sidebarPages}
           {otherLinks}
+          {!isMobile && !sidebarHidden && crewContext && <footer className="pref-account">{crewContext}</footer>}
         </div>,
         header: isMobile ? phoneHeader : <AdwaitaHeaderBar headerRef={headerRef}
-          title={adwaitaTitle}
+          title={<><div className="pref-switcher" ref={setSwitcher} />{adwaitaTitle}</>}
           start={<>
             {sidebarToggle}
             {detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={18} />}
               onClick={() => origin === detailBack ? navigate(-1) : navigate(detailBack, { replace: true })} />}
-            {crewContext}
             <div className="operator-page-actions" ref={setActionsSlot} />
           </>}
           end={<>
             <div className="operator-chrome-actions" ref={setChromeSlot} />
             <div className="operator-header-tools" ref={setToolsSlot} />
             {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
+            {sidebarHidden && crewContext}
             {sidebarHidden && accountMenu}
           </>} />,
         bottom: sectionBar,
@@ -437,8 +437,15 @@ export function OperatorLayout(props: {
       }}>
         {props.children}
       </Content>
+      {isMobile && <div className="pref-switcher pref-bottom" ref={setSwitcher} />}
     </WorkspaceShell>
     {drawer}
+    {ordering && <DialogPanel open title="Navigation Preferences" onDismiss={() => setOrdering(false)}>
+      <p>Drag workspaces to change their order.</p>
+      <WorkspaceMenu editing saved={workspaceOrder.saved} onReorder={workspaceOrder.reorder} collapsed={false}
+        selected={workspaceId ?? activePageId} groups={groups} hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)}
+        onNavigate={() => setOrdering(false)} />
+    </DialogPanel>}
     </div>
   </HeaderSlotContext.Provider>;
 }

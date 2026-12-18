@@ -1,6 +1,6 @@
 import type { Page } from 'puppeteer';
 import { browserViewportForDisplay } from '../operatorConsole/whatsappWebViewport';
-import { atCompactSizes, checkControl, closeWhatsNew, compactSizes, steadyClick } from './panelControls';
+import { atCompactSizes, checkControl, closeWhatsNew, compactSizes, scrolledControl, steadyClick } from './panelControls';
 
 /**
  * Click a chat in the search results until it opens, at most three times. The results can still re-lay out as the
@@ -200,13 +200,7 @@ export async function checkGroupInfo(page: Page, groupName: string, setStage?: (
           return rect.left >= -1 && rect.right <= innerWidth + 1;
         });
     }, {}, drawer);
-    const action = await page.waitForSelector(drawer + ' [data-testid="block-starred-messages"]', { visible: true });
-    if (!action) throw new Error('Group info action unavailable');
-    await action.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    await page.waitForFunction(el => {
-      const rect = el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    }, {}, action);
+    await scrolledControl(page, drawer + ' [data-testid="block-starred-messages"]');
   }
   setStage?.('closing Group info');
   await page.locator(drawer + ' header button').click();
