@@ -1,16 +1,10 @@
 import { usableProfileWhere } from '../units/sharedProfiles';
 import { ScopeClockService, ScopeClockResolutionError, scopeTimezoneSchema, type ScopeTimezoneResolution } from './scopeClock';
-import { resolveAssistantScopeLocality, type AssistantScopeLocality } from '../../nlAssistant/aiRouting';
 import { LocalePreferenceSubjectKind, Prisma, BotProfileKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
 
 const scopeInclude = Prisma.validator<Prisma.BotProfileInclude>()({
-  assistantAiPolicy: {
-    select: {
-      locality: true
-    }
-  },
   parent: {
     select: {
       id: true,
@@ -46,11 +40,6 @@ const scopeInclude = Prisma.validator<Prisma.BotProfileInclude>()({
 });
 
 const scopeDumpInclude = Prisma.validator<Prisma.BotProfileInclude>()({
-  assistantAiPolicy: {
-    select: {
-      locality: true
-    }
-  },
   parent: {
     select: {
       id: true,
@@ -192,9 +181,6 @@ export interface ScopeSummary {
   groupReadReceipts?: boolean;
   privateReadReceipts?: boolean;
   settingsReview?: string[];
-  /** This scope's own AI rule; `effectiveAiLocality` also counts its ancestors. */
-  aiLocality?: AssistantScopeLocality | undefined;
-  effectiveAiLocality?: AssistantScopeLocality | undefined;
   timezoneError?: string | undefined;
   timezone?: string | null | undefined;
   configuredTimezone?: string | null | undefined;
@@ -475,18 +461,6 @@ export class ScopeManager {
     });
   }
 
-  /** Keeps AI for this scope and its children on local models, or returns it to the task's own rule. */
-  async setAiLocality(scopeId: string, locality: AssistantScopeLocality): Promise<{ aiLocality: AssistantScopeLocality; effectiveAiLocality: AssistantScopeLocality } | null> {
-    const scope = await this.db.botProfile.findFirst({ where: { id: scopeId, ...usableProfileWhere(this.whatsAppAccountId) }, select: { id: true } });
-    if (!scope) return null;
-    if (locality === 'local-only') {
-      await this.db.assistantProfileAiPolicy.upsert({ where: { botProfileId: scopeId }, create: { botProfileId: scopeId, locality }, update: { locality } });
-    } else {
-      await this.db.assistantProfileAiPolicy.deleteMany({ where: { botProfileId: scopeId } });
-    }
-    return { aiLocality: locality, effectiveAiLocality: await resolveAssistantScopeLocality(this.db, scopeId) };
-  }
-
   async getScope(scopeId: string): Promise<ScopeDetail | null> {
     const scope = await this.db.botProfile.findUnique({
       where: { id: scopeId },
@@ -499,7 +473,6 @@ export class ScopeManager {
     }
     return {
       ...toSummary(scope),
-      effectiveAiLocality: await resolveAssistantScopeLocality(this.db, scope.id),
       ...await this.timezoneMetadata(scope.id),
       children: [...scope.children].sort(compareScopeLike).map((child) => ({
         id: child.id,
@@ -905,7 +878,6 @@ function toSummary(scope: ScopeRecord | ProfileDumpRow): ScopeSummary {
     groupReadReceipts: scope.groupReadReceipts,
     privateReadReceipts: scope.privateReadReceipts,
     settingsReview: scope.settingsReview,
-    aiLocality: scope.assistantAiPolicy?.locality === 'local-only' ? 'local-only' : 'any',
     parentScopeId: scope.parentScopeId ?? undefined,
     parentName: scope.parent?.name,
     groupCount: scope._count.chats,

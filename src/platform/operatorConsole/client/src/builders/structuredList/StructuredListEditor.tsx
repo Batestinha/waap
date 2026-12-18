@@ -1,4 +1,5 @@
 import { useFeedback, Alert, Button, Accordion, Empty, RecordList, DialogPanel, ConfirmAction, ComboBox, Space, Tag, BodyText, ListRow } from "#ui";
+import { RequiresGate } from '../../components/PluginRequirements';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 
 import { Copy, Plus, Trash2 } from "#ui/icons";
@@ -493,11 +494,11 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   } else {
     body = <Accordion className="structured-list-sections" value={openSections} onValueChange={(keys) => setOpenSections(keys as string[])}
       sections={layout.view.sections.map((section, sectionIndex) => ({ key: `section-${sectionIndex}`, label: section.title, children:
-        <Space direction="vertical" size="middle" className="full-width">
+        <RequiresGate requires={section.requires}><Space direction="vertical" size="middle" className="full-width">
           {section.help ? <BodyText type="secondary">{section.help}</BodyText> : null}
           <FieldGroup {...fieldProps} fields={section.fields} />
           {panel(section.panel)}
-        </Space> }))} />;
+        </Space></RequiresGate> }))} />;
   }
   const statusIssues: DraftIssue[] = error ? located : blocking;
   const feedback = useRef<HTMLDivElement>(null);

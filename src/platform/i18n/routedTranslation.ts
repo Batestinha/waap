@@ -4,7 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAccountRouteStore, type AssistantAccountRecord } from '../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore } from '../nlAssistant/aiBudget';
-import { assistantAccountContextTokens, resolveAssistantScopeLocality, type AssistantLocalityInput } from '../nlAssistant/aiRouting';
+import { assistantAccountContextTokens, assertAssistantScopeUsable, type AssistantLocalityInput } from '../nlAssistant/aiRouting';
 import { modelCandidates, translationTask } from '../nlAssistant/modelTiers';
 import type { AiModelTier, PluginAiReasoning } from '../../../packages/plugin-sdk/src/ai';
 import { normalizeLocale } from './locale';
@@ -22,7 +22,6 @@ export interface TranslationContext {
   scopeId?: string | null | undefined;
   accountId?: string | undefined;
   localOnly?: boolean | undefined;
-  accountWidePrivate?: boolean | undefined;
   provider?: string | undefined;
   model?: string | undefined;
   signal?: AbortSignal | undefined;
@@ -95,18 +94,9 @@ export class RoutedTranslationProvider implements TranslationProvider {
     const contextSize = Math.min(...eligibleAccounts.map(assistantAccountContextTokens));
     const router = new FailoverAssistantModel({
       store, budget: new PrismaAssistantBudgetStore(this.db), createModel: assistantAccountModelFactory(this.config, { subscriptionTimeoutMs: 45_000 }),
-      attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, id: this.context.taskId ?? translationTask.id, tier, reasoning: this.context.reasoning, locality: 'local-first' },
-      scopeLocality: async () => {
-        if (this.context.localOnly) return 'local-only';
-        if (this.context.accountWidePrivate && !this.context.scopeId) {
-          if (!this.context.accountId) throw new Error('Missing translation account scope');
-          const restricted = await this.db.assistantProfileAiPolicy.findFirst({ where: {
-            locality: 'local-only', botProfile: { whatsAppAccountId: this.context.accountId }
-          }, select: { botProfileId: true } });
-          if (restricted) return 'local-only';
-        }
-        return resolveAssistantScopeLocality(this.db, this.context.scopeId, this.context.accountId);
-      }
+      attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, id: this.context.taskId ?? translationTask.id, tier, reasoning: this.context.reasoning,
+        locality: this.context.localOnly ? 'local-only' : 'local-first' },
+      assertScope: () => assertAssistantScopeUsable(this.db, this.context.scopeId, this.context.accountId)
     });
     const results: TranslationProviderResult[] = [];
     let batch: LanguagePackTranslationEntry[] = [];

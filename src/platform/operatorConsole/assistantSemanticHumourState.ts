@@ -1,21 +1,21 @@
 import type { Prisma } from '@prisma/client';
-import { resolveAssistantScopeLocality } from '../nlAssistant/aiRouting';
 import { voiceSource } from '../nlAssistant/namedVoices';
 import {
-  defaultSemanticHumour, readSemanticHumourPolicy, semanticHumourQuotaRemaining
+  defaultSemanticHumour, readSemanticHumourPolicy, semanticHumourCloudAllowed, semanticHumourQuotaRemaining
 } from '../nlAssistant/palhacoteCoreSemanticConfig';
-import { humourAccountOptions } from '../nlAssistant/palhacoteCoreSemanticProvider';
+import { modelCandidates, humourTask } from '../nlAssistant/modelTiers';
+import { eligibleHumourAccount } from '../nlAssistant/palhacoteCoreSemanticProvider';
 
 export async function semanticHumourState(db: Prisma.TransactionClient, binding: string, accountId: string,
   scopeId: string, botIdentityId: string, profileId: string | undefined, canLearn: boolean) {
   const stored = await readSemanticHumourPolicy(db, accountId, scopeId, botIdentityId);
   const config = stored?.config ?? defaultSemanticHumour;
-  const accounts = await humourAccountOptions(db);
-  const localReady = accounts.some(account => account.id === config.localAccountId && account.provider === 'ollama');
-  if (!profileId || config.mode === 'deterministic') return { config, accounts, status: 'deterministic' as const };
-  const cloudReady = config.mode === 'hybrid' &&
-    accounts.some(account => account.id === config.cloudAccountId && account.provider === 'openai') &&
-    await resolveAssistantScopeLocality(db, scopeId) !== 'local-only';
+  const cloudAllowed = semanticHumourCloudAllowed(config);
+  if (!profileId || config.mode === 'deterministic') return { config, cloudAllowed, status: 'deterministic' as const };
+  const models = (await db.assistantModelAccount.findMany({ where: { enabled: true, encryptedCredential: { not: null } } }))
+    .flatMap(account => modelCandidates(account, humourTask.tier));
+  const localReady = models.some(model => eligibleHumourAccount(model, 'ollama'));
+  const cloudReady = cloudAllowed && models.some(model => eligibleHumourAccount(model, 'openai'));
   const source = { profileId, ...voiceSource({ scopeId, botIdentityId }) };
   const [candidates, remaining, evidence] = await Promise.all([
     db.assistantHumourCandidate.groupBy({ by: ['status'], where: source,
@@ -31,7 +31,7 @@ export async function semanticHumourState(db: Prisma.TransactionClient, binding:
     (!localReady && (!remaining.cloudDailyRemaining || !remaining.cloudMonthlyRemaining));
   const status = !canLearn ? 'paused' as const : !localReady && !cloudReady ? 'unavailable' as const
     : limited ? 'budget' as const : 'enabled' as const;
-  return { config, accounts, status, cloudReady, metrics: {
+  return { config, cloudAllowed, status, cloudOnly: cloudReady && !localReady, metrics: {
     candidates: candidates.reduce((total, row) => total + row._count._all, 0),
     queueDepth: ['pending', 'budget', 'unavailable', 'error'].reduce((sum, key) => sum + (statuses[key] ?? 0), 0),
     accepted: statuses.humour ?? 0,

@@ -27,7 +27,7 @@ export interface TaskRoutePreview {
 }
 
 export interface AiRoutingPreview {
-  scope: { name: string; locality: 'any' | 'local-only'; settingsHref: string } | null;
+  scope: { name: string } | null;
   sourceLocale: string;
   targetLocale: string;
   routes: TaskRoutePreview[];

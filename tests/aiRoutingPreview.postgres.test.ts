@@ -66,11 +66,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     expect(first.routes.map(row => row.status)).toEqual(['Cloud', 'Cloud', 'Deterministic only']);
     expect(JSON.stringify(first)).not.toContain('test-secret-marker');
     expect((await scoped({ sourceLocale: 'pt-PT', targetLocale: 'en' })).routes[1]?.status).toBe('Stored wording');
-    await db.assistantProfileAiPolicy.create({ data: { botProfileId: parent, locality: 'local-only' } });
-    const restricted = await scoped();
-    expect(restricted.scope?.locality).toBe('local-only');
-    expect(restricted.routes.every(row => row.accounts.every(a => a.locality !== 'cloud'))).toBe(true);
-    await db.assistantProfileAiPolicy.delete({ where: { botProfileId: parent } });
+    expect(first.scope).toEqual({ name: 'Example scope' });
     const profile = await db.assistantScopePersonality.create({ data: { ownerBotId: owner, unitId: unit, mode: 'REVIEW' } });
     await db.runtimeSetting.create({ data: { ...conversationSetting(account, unit, bot),
       valueJson: newConversationLearning(unit, profile.id, now, false) } });
@@ -88,10 +84,15 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     expect(cooling.routes[2]?.accounts.map(a => a.id)).toEqual([cloud]);
     await db.runtimeSetting.update({ where: { whatsAppAccountId_key: key }, data: { valueJson: {
       ...policy, config: { ...policy.config, dailyEscalations: 0 } } } });
+    const localOnly = (await scoped()).routes[2];
+    expect(localOnly).toMatchObject({ status: 'Local', accounts: [{ id: local }] });
+    expect(localOnly?.details).toEqual([{ label: 'Cloud processing', value: 'Off' }]);
+    await db.runtimeSetting.update({ where: { whatsAppAccountId_key: key }, data: { valueJson: {
+      ...policy, config: { mode: 'semantic', dailyRequests: 0 } } } });
     const exhausted = (await scoped()).routes[2];
     expect(exhausted?.status).toBe('Budget reached');
-    expect(exhausted?.details).toContainEqual({ label: 'Classification mode', value: 'Automatic' });
-    expect(exhausted?.details).toContainEqual({ label: 'Unit cloud allowance', value: '0 left today · 20 left this month' });
+    expect(exhausted?.details).toContainEqual({ label: 'Cloud processing', value: 'Allowed within the unit limits' });
+    expect(exhausted?.details).toContainEqual({ label: 'Unit cloud allowance', value: '2 left today · 20 left this month' });
     await db.assistantModelAccount.update({ where: { id: cloud }, data: { monthlyCallLimit: 0 } });
     expect((await scoped()).routes[1]?.accounts.map(a => a.id)).toEqual([local]);
     await db.botSetting.create({ data: { key: ASSISTANT_INSTALLATION_BUDGET_SETTING, valueJson: { monthlyCallLimit: 0, monthlyTokenLimit: null } } });

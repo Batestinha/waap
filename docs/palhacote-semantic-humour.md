@@ -15,14 +15,14 @@ speaker votes.
    provisioned multilingual model. Disable **Use for conversational replies**
    on a classification-only account.
 3. In the scope's **Personality** panel, enable conversation learning, choose
-   source groups, and select accounts under **Humour recognition**. Choose
-   **Local semantic classification** to require Ollama or **Automatic** to
-   permit cloud fallback. Start in **Review** to collect observations and
+   source groups, and turn on **Recognise humour with AI**. The AI router picks
+   the account. Set either cloud request limit to 0 to keep the scope's remarks
+   on local accounts. Start in **Review** to collect observations and
    compare the evidence before switching to **Active**.
 
 To check the effective route, open **Settings → AI Routing → Route preview** and
-select the bot and scope. The **Humour recognition** row shows its classification
-mode, eligible accounts and any quota blocking the next request.
+select the bot and scope. The **Humour recognition** row shows whether cloud
+processing is allowed, the eligible accounts and any quota blocking the next request.
 
 The account runtime must reach the endpoint. Its `localhost` is the container
 itself. The local route accepts a private IP, a tailnet IP, or the private
@@ -31,15 +31,16 @@ with cloud features disabled. WAAP rejects public or redirected local endpoints
 and cloud model tags. A key issued for Ollama's hosted API does not provision a
 local server. WAAP does not install the server or download a model.
 
-**Automatic** requires a selected OpenAI API account on the official Responses
-endpoint and confirmation for that scope. It goes directly to cloud when the
+Cloud processing uses an enabled OpenAI API account on the official Responses
+endpoint. It needs both cloud limits above 0 and a confirmation for that scope,
+and remarks from before the confirmation are not sent. A request goes directly to cloud when the
 local account is absent, unavailable or cooling down while cloud is ready. If
 the local provider becomes unavailable during a request, the worker can try
 cloud in the same pass. Validated ambiguous local results can also go to cloud.
-Inherited local-only policy, eligibility checks and both quota limits apply to
-every cloud dispatch. Invalid output, objections and rejected candidates do not
-trigger escalation. Switching provider routes or selecting
-**Deterministic only** clears that scope's semantic observations and cache.
+Eligibility checks and both quota limits apply to every cloud dispatch. Invalid
+output, objections and rejected candidates do not trigger escalation. Turning
+recognition off, or allowing cloud processing, clears that scope's semantic
+observations and cache. Changing accounts in AI Routing keeps them.
 **Paused** stops processing and application. **Forget** clears the policy and
 associated observations.
 

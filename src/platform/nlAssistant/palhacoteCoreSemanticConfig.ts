@@ -1,13 +1,10 @@
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 
-const account = z.string().min(1).max(160).nullable().default(null);
 const limit = (max: number, fallback: number, min = 1) => z.number().int().min(min).max(max).default(fallback);
 
 const fields = z.object({
-  mode: z.enum(['deterministic', 'local', 'hybrid']).default('deterministic'),
-  localAccountId: account,
-  cloudAccountId: account,
+  mode: z.enum(['deterministic', 'semantic']).default('deterministic'),
   dailyRequests: limit(1000, 20, 0),
   monthlyRequests: limit(10000, 300, 0),
   dailyEscalations: limit(100, 2, 0),
@@ -23,16 +20,21 @@ const fields = z.object({
   historyDays: limit(7, 0, 0)
 }).strict();
 export const semanticHumourPatch = fields.partial();
-export const semanticHumourConfig = fields.superRefine((value, ctx) => {
-  if (value.mode === 'local' && !value.localAccountId) {
-    ctx.addIssue({ code: 'custom', path: ['localAccountId'], message: 'Select a local Ollama account.' });
-  }
-  if (value.mode === 'hybrid' && !value.cloudAccountId) {
-    ctx.addIssue({ code: 'custom', path: ['cloudAccountId'], message: 'Select an explicitly authorized cloud account.' });
-  }
-});
+/** Settings saved before the AI router chose the accounts: a unit that was local-only keeps off the cloud. */
+function routedConfig(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const { localAccountId: _local, cloudAccountId: _cloud, ...rest } = value as Record<string, unknown>;
+  if (rest.mode === 'hybrid') return { ...rest, mode: 'semantic' };
+  if (rest.mode === 'local') return { ...rest, mode: 'semantic', dailyEscalations: 0, monthlyEscalations: 0 };
+  return rest;
+}
+export const semanticHumourConfig = z.preprocess(routedConfig, fields);
 export type SemanticHumourConfig = z.infer<typeof semanticHumourConfig>;
 export const defaultSemanticHumour = semanticHumourConfig.parse({});
+/** Whether a unit lets eligible remarks go to a cloud account at all. Either limit at 0 keeps them on this host. */
+export function semanticHumourCloudAllowed(config: SemanticHumourConfig): boolean {
+  return config.mode === 'semantic' && config.dailyEscalations > 0 && config.monthlyEscalations > 0;
+}
 const storedConfig = z.object({ enabledAt: z.string().datetime(), config: semanticHumourConfig }).strict();
 export type SemanticHumourPolicy = z.infer<typeof storedConfig>;
 

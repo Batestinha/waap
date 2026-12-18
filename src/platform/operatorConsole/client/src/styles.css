@@ -4380,3 +4380,11 @@ button.conversation-preview-message {
 .profile-sections > div > [role="tablist"] { flex-wrap: nowrap; overflow-x: auto; }
 .route-fallback summary { cursor: pointer; }
 .route-fallback ol { margin: 4px 0; padding-inline-start: 24px; list-style: decimal; }
+
+/* Core API 0.3.103: settings that need other plugins (components/PluginRequirements.tsx). */
+.requires-gate { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.requires-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.requires-gate[data-blocked="true"] > .requires-body { opacity: 0.5; filter: saturate(0.4); cursor: not-allowed; }
+.requires-reason { margin: 0 0 8px; color: var(--ui-dim-fg); font-size: 0.875rem; }
+.requires-reason a { color: var(--ui-accent-ink, var(--ui-accent)); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.requires-action { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }

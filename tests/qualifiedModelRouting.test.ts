@@ -13,7 +13,7 @@ const grade = (effort: ModelGrade['effort'], tier: ModelGrade['tier'], latencyMs
 const account = (grades: ModelGrade[]): AssistantAccountRecord => ({ id: 'key', label: 'API', provider: 'openai', accessType: 'api', enabled: true,
   model: 'old', endpoint: null, cooldownUntil: null, position: 0, health: 'ready', encryptedCredential: 'test', consecutiveFailures: 0,
   modelInventory: { source: 'provider', models: [{ id: 'test-model', label: 'Test' }] }, modelGrades: grades });
-const base = { now, scope: 'any' as const, task: 'local-first' as const, tier: 'balanced' as const, promptTokens: 10, outputTokens: 32 };
+const base = { now, task: 'local-first' as const, tier: 'balanced' as const, promptTokens: 10, outputTokens: 32 };
 const options = { minimum: 'medium' as const, preferred: 'high' as const };
 
 describe('qualified model and effort routing', () => {
@@ -35,7 +35,7 @@ describe('qualified model and effort routing', () => {
     expect(planAssistantRoute({ ...base, accounts: [key], selection: { minimum: 'high' } }).attempts[0]?.servedTier).toBe('frontier');
     const absentLocal = { ...key, id: 'missing', provider: 'ollama' as const, modelInventory: null };
     expect(planAssistantRoute({ ...base, accounts: [absentLocal, key] }).attempts.every(c => c.id === 'key')).toBe(true);
-    expect(planAssistantRoute({ ...base, scope: 'local-only', accounts: [absentLocal, key] }).attempts).toEqual([]);
+    expect(planAssistantRoute({ ...base, task: 'local-only', accounts: [absentLocal, key] }).attempts).toEqual([]);
     const gone = { ...key, modelInventory: { source: 'provider', models: [] } };
     expect(planAssistantRoute({ ...base, accounts: [gone] }).attempts).toEqual([]);
   });

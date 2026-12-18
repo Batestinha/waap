@@ -5,7 +5,7 @@ plugin contracts, types and pure helpers; runtime services, account ownership
 and persistence stay in waap and are passed to plugins through their contexts.
 The SDK never imports waap's source, production configuration or other plugins.
 
-- **Version:** SDK 0.3.101, for **Core API 0.3.90** (`PLUGIN_CORE_API_VERSION`
+- **Version:** SDK 0.3.114, for **Core API 0.3.103** (`PLUGIN_CORE_API_VERSION`
   in `src/version.ts`).
 - **Compatibility:** a package declares the Core API range it needs in
   `wa-plugin.json` (`coreApiRange`, for example `^0.3.52`).
@@ -64,6 +64,8 @@ Core API 0.3.60 adds optional task-level `reasoning.minimum` and `reasoning.pref
 ## Plugin relationships
 
 Declare `dependencies` and `integrations` in both the runtime manifest and `wa-plugin.json`. Use an empty array when there are no entries. Each dependency names a `pluginId` and `versionRange` that waap must resolve before the plugin can run. Each integration also includes a `description` of up to 280 characters describing the feature it enables. waap shows these peers under **Supports**. A plugin must handle an integration being unavailable, including when the peer is disabled in the active scope. The registry version copies both arrays from the package. Use core API `^0.3.31` or a later compatible range so the host retains those declarations on installation.
+
+Core API 0.3.103: a setting that only works with another plugin names it in `requires` (plugin ids, at most four; `plugin-requires.ts`). It is accepted on `console-view.v1` fields, actions and `form`, `structured-list` and `actions` blocks, on structured-list fields, sections and stages, and on a manifest control's `ui`, where each id must be one of the plugin's `dependencies` or `integrations`. The console draws "Needs <plugin>" beside the setting and, while that plugin is not installed or is turned off in the Bot Profile being edited, greys the setting out with the reason and a link to turn it on. Saved values are kept; the plugin still decides at run time what to do without the other plugin.
 
 The SDK supplies portable plugin manifests, service declarations, command parsing and registration, assistant tool contracts, archive export contracts, durable flow and state interfaces, metadata-driven console controls, conditional templates, workflows, ephemeral storage and IANA timezone validation. Runtime services, account ownership and persistence stay in waap and are passed through plugin contexts. The SDK never imports host source, production configuration or optional plugins.
 

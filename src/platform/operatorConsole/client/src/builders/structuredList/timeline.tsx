@@ -2,6 +2,7 @@ import {
   useFeedback, Alert, Badge, Button, Checkbox, DialogPanel, ConfirmAction, Segmented, ComboBox, Space, Switch, ViewTabs, Tag,
   BodyText, Heading,
 } from "#ui";
+import { RequiresGate } from '../../components/PluginRequirements';
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 
 import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, SkipForward } from "lucide-react";
@@ -571,15 +572,19 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
       {settings.length || formStages.length ? <section className="structured-settings" aria-label="Settings">
         {settings.map((section, index) => <div key={`${activePage?.id ?? 'settings'}-${index}`} className="structured-settings-section">
           <Heading level={5}>{section.title}</Heading>
-          {section.help ? <BodyText type="secondary">{section.help}</BodyText> : null}
-          <FieldGroup {...fieldProps} fields={section.fields} />
-          {props.panel(section.panel)}
+          <RequiresGate requires={section.requires}>
+            {section.help ? <BodyText type="secondary">{section.help}</BodyText> : null}
+            <FieldGroup {...fieldProps} fields={section.fields} />
+            {props.panel(section.panel)}
+          </RequiresGate>
         </div>)}
         {formStages.map(stage => <div key={stage.id} className="structured-settings-section">
           <Heading level={5}>{stage.title}</Heading>
-          {stage.help ? <BodyText type="secondary">{stage.help}</BodyText> : null}
-          <FieldGroup {...fieldProps} fields={stage.fields} />
-          {props.panel(stage.panel)}
+          <RequiresGate requires={stage.requires}>
+            {stage.help ? <BodyText type="secondary">{stage.help}</BodyText> : null}
+            <FieldGroup {...fieldProps} fields={stage.fields} />
+            {props.panel(stage.panel)}
+          </RequiresGate>
         </div>)}
       </section> : null}
       {activePage?.presentation === 'form' ? null : <>
@@ -1127,7 +1132,7 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
   }
   const enabledField = stage.enabledPath ? stage.fields.find((field) => field.path === stage.enabledPath) : undefined;
   const fields: StructuredField[] = stage.fields.filter((field) => !field.rowRole?.flagPath && field !== enabledField && !(stage.steps && field.path === stage.steps.list));
-  return <Space direction="vertical" size="middle" className="full-width">
+  return <RequiresGate requires={stage.requires}><Space direction="vertical" size="middle" className="full-width">
     <div className="structured-editor-head">
       <Heading level={5}>{stage.title}</Heading>
       {stage.enabledPath ? <Space><Switch aria-label={enabledField?.label ?? `${stage.title} on`} checked={structuredGet(props.item, stage.enabledPath) === true}
@@ -1138,5 +1143,5 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     {list ? <BodyText type="secondary">Select a step in the timeline to edit it, or add one where it belongs.</BodyText> : null}
     <FieldGroup {...fieldProps} fields={fields} />
     {props.panel(stage.panel)}
-  </Space>;
+  </Space></RequiresGate>;
 }

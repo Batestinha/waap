@@ -315,7 +315,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const since = (await service.state(ca)).conversationLearning?.since;
     if (!since) throw new Error('Expected the first bot’s archive learning to be active');
     await worker.advance({ profileId: voice, botIdentityId: first.bot, scopeId: a.scopeId, archiveSince: new Date(since) },
-      { enabledAt: since, config: semanticHumourConfig.parse({ mode: 'local', localAccountId: 'unused' }) }, now);
+      { enabledAt: since, config: semanticHumourConfig.parse({ mode: 'semantic', dailyEscalations: 0 }) }, now);
     expect(await db.assistantHumourCandidate.findUnique({ where: { profileId_id: { profileId: secondVoice, id: candidate.id } } }))
       .toMatchObject({ status: 'pending', leaseUntil: null });
     await apply(ca, first.bot, { mode: 'LEARN_FROM_CONVERSATIONS', enabled: false });
@@ -599,8 +599,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const configure = (values: object, confirmCloud?: true) => service.update(ctx, {
       ...target, expected, mode: 'SEMANTIC_HUMOUR', config: values, ...(confirmCloud && { confirmCloud })
     }, actor);
-    await expect(configure({ mode: 'hybrid', localAccountId: local!.id, cloudAccountId: cloud!.id })).rejects.toMatchObject({ statusCode: 400 });
-    await configure({ mode: 'local', localAccountId: local!.id, historyDays: 1, dailyRequests: 1, batchSize: 3 });
+    await expect(configure({ mode: 'semantic' })).rejects.toMatchObject({ statusCode: 400 });
+    await configure({ mode: 'semantic', dailyEscalations: 0, historyDays: 1, dailyRequests: 1, batchSize: 3 });
     const links = await Promise.all([0, 1, 2, 3].map(() => owner.member(group, a.scopeId)));
     const people = await Promise.all(links.map(link => db.waIdentity.findUniqueOrThrow({ where: { id: link.identityId } })));
     const { runtimeBindingId } = ctx;
@@ -672,7 +672,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await worker().advance(...call);
     expect(await semanticRows()).toHaveLength(0);
 
-    await configure({ mode: 'hybrid', cloudAccountId: cloud!.id, dailyRequests: 4, dailyEscalations: 1 }, true);
+    await configure({ dailyRequests: 4, dailyEscalations: 1 }, true);
     const current = await addExchange('O lápis pediu para tirar a agenda desta ata.');
     call = await checkArchive();
     await worker().advance(...call);
@@ -683,16 +683,17 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await worker().advance(...call);
     expect(await semanticRows()).toHaveLength(0);
 
-    // A scope that keeps AI local never escalates, even in hybrid mode with escalations left.
-    await configure({ mode: 'hybrid', cloudAccountId: cloud!.id, dailyRequests: 10, dailyEscalations: 5 }, true);
-    await db.assistantProfileAiPolicy.create({ data: { botProfileId: a.scopeId, locality: 'local-only' } });
+    // A cloud limit of 0 keeps an ambiguous remark on the local account; raising it needs a new confirmation.
+    await configure({ dailyRequests: 10, dailyEscalations: 0 });
     await addExchange('A agenda da reunião fugiu pela janela.');
     call = await checkArchive();
     let before = providerCalls.length;
     await worker().advance(...call);
     expect(providerCalls.slice(before)).toEqual(['ollama']);
-    await db.assistantProfileAiPolicy.delete({ where: { botProfileId: a.scopeId } });
-    await db.assistantHumourCandidate.updateMany({ where: { profileId: expected.id }, data: { nextCheckAt: new Date(0) } });
+    await expect(configure({ dailyEscalations: 5 })).rejects.toMatchObject({ statusCode: 400 });
+    await configure({ dailyEscalations: 5 }, true);
+    await addExchange('A agenda de amanhã mudou-se para o sótão.');
+    call = await checkArchive();
     before = providerCalls.length;
     await worker().advance(...call);
     expect(providerCalls.slice(before)).toEqual(['ollama', 'openai']);
@@ -706,12 +707,12 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       expect(providerCalls.slice(before)).toEqual(expectedProviders);
     };
     await db.assistantModelAccount.update({ where: { id: local!.id }, data: { enabled: false } });
-    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'enabled', cloudReady: true });
+    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'enabled', cloudAllowed: true, cloudOnly: true });
     await classifyNext('O teto pediu uma ata para a reunião.', ['openai']);
-    await db.assistantProfileAiPolicy.create({ data: { botProfileId: a.scopeId, locality: 'local-only' } });
-    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'unavailable', cloudReady: false });
+    await configure({ dailyEscalations: 0 });
+    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'unavailable', cloudAllowed: false, cloudOnly: false });
     await classifyNext('O quadro branco exigiu um advogado.', []);
-    await db.assistantProfileAiPolicy.delete({ where: { botProfileId: a.scopeId } });
+    await configure({ dailyEscalations: 10 }, true);
 
     await db.assistantModelAccount.update({ where: { id: local!.id }, data: { enabled: true } });
     failLocal = true;
@@ -719,9 +720,9 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(await db.assistantModelAccount.findUnique({ where: { id: local!.id } })).toMatchObject({ health: 'cooling_down' });
     await classifyNext('The desk has applied for a coffee break.', ['openai']);
 
-    await expect(configure({ localAccountId: null })).rejects.toMatchObject({ statusCode: 400 });
-    await configure({ localAccountId: null }, true);
-    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'enabled', cloudReady: true });
+    // The router owns the accounts: turning one off there is enough.
+    await db.assistantModelAccount.update({ where: { id: local!.id }, data: { enabled: false } });
+    expect((await service.state(ctx)).semanticHumour).toMatchObject({ status: 'enabled', cloudOnly: true });
     await classifyNext('O tinteiro decidiu sair mais cedo.', ['openai']);
     const usage = await db.assistantModelUsage.findMany({ where: { subjectKind: 'plugin', subjectId: 'core.semantic-humour' } });
     expect(usage.reduce((sum, row) => sum + row.calls, 0)).toBeGreaterThanOrEqual(providerCalls.length);

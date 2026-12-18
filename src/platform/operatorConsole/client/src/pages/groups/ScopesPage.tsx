@@ -31,7 +31,7 @@ import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 
-type ScopeConfigDrawer = 'plugins' | 'language' | 'ai' | 'usage' | 'receipts' | 'replies';
+type ScopeConfigDrawer = 'plugins' | 'language' | 'usage' | 'receipts' | 'replies';
 
 export function ScopesPage(page: RoutedPageProps) {
   return <UnitWorkspace page={page} />;
@@ -64,7 +64,7 @@ export function ScopeDetail(props: {
   const [params] = useSearchParams();
   const scopeId = stringValue(props.scope.id);
   const requestedTab = params.get('scopeTab');
-  const linkedTab = props.language ? 'language' : params.get('scopeId') === scopeId && (requestedTab === 'receipts' || requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'replies')
+  const linkedTab = props.language ? 'language' : params.get('scopeId') === scopeId && (requestedTab === 'receipts' || requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
   const lifecycle = useOperatorActionRunner(props.onChanged, props.runtimeBindingId);
   const [reviewed, setReviewed] = useState(false);
@@ -106,7 +106,6 @@ export function ScopeDetail(props: {
         {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field =>
           <ReceiptSetting key={field} field={field} scopeId={scopeId} enabled={props.scope[field] === true} runAction={props.runAction} />)}
       </Space> },
-      { key:'ai', label:'AI', children:<ScopeAiLocalitySetting key={scopeId} scope={props.scope} runAction={props.runAction} /> },
       ...(isGlobal ? [] : [{ key:'usage', label:'Used by', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
   ];
 
@@ -290,7 +289,6 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
   </Space>;
 }
 
-/** Keeps every AI task for the scope and its children on local models; saves on change. */
 function ReceiptSetting(props: {
   field: 'groupReadReceipts' | 'privateReadReceipts';
   scopeId: string;
@@ -309,43 +307,6 @@ function ReceiptSetting(props: {
         .then(result => { if (!result) setChecked(!enabled); })
         .finally(() => setSaving(false));
     }} />{label}</Space>;
-}
-
-function ScopeAiLocalitySetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
-  const [own, setOwn] = useState(stringValue(props.scope.aiLocality) === 'local-only');
-  const [effective, setEffective] = useState(stringValue(props.scope.effectiveAiLocality ?? props.scope.aiLocality) === 'local-only');
-  const [saving, setSaving] = useState(false);
-  const inherited = effective && !own;
-  return <Space direction="vertical">
-    <Space wrap>
-      <Switch
-        checked={own || inherited}
-        disabled={saving || inherited}
-        busy={saving}
-        aria-label="Keep AI on local models"
-        onChange={(checked) => {
-          const previous = own;
-          setOwn(checked);
-          setSaving(true);
-          void props.runAction<JsonRecord>({
-            actionId: 'scope.aiLocality',
-            body: { scopeId: stringValue(props.scope.id), locality: checked ? 'local-only' : 'any' },
-            refreshOnSuccess: false,
-            successMessage: checked ? 'AI now stays on local models here.' : 'Each AI task follows its own rule again.'
-          }).then((result) => {
-            if (result) setEffective(stringValue(result.effectiveAiLocality) === 'local-only');
-            else setOwn(previous);
-          }).finally(() => setSaving(false));
-        }}
-      />
-      <BodyText>Keep AI on local models</BodyText>
-      {inherited ? <Tag>Inherited from the parent Bot Profile</Tag> : null}
-    </Space>
-    <BodyText type="secondary">
-      When on, no group content from this Bot Profile or its children goes to a cloud AI provider. Assistant conversations need a cloud
-      account, so they stop here with the assistant&apos;s failure reply, and humour recognition does not escalate.
-    </BodyText>
-  </Space>;
 }
 
 function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {

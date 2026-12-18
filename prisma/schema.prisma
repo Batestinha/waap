@@ -605,18 +605,6 @@ model AssistantModelUsage {
   @@index([periodKey])
 }
 
-/// A Bot Profile that keeps AI on local models; child profiles inherit it.
-model AssistantProfileAiPolicy {
-  botProfileId String     @id @map("scopeId")
-  /// any | local-only
-  locality     String
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @default(now()) @updatedAt
-  botProfile   BotProfile @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-
-  @@map("AssistantScopeAiPolicy")
-}
-
 model WaIdentity {
   voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalityRooms   AssistantPersonalityRoom[]
@@ -823,7 +811,6 @@ model BotProfile {
   settingsReview          String[] @default([])
   voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalities  AssistantScopePersonality[]
-  assistantAiPolicy       AssistantProfileAiPolicy?
   timezone                String?
   id                      String                      @id @default(cuid())
   whatsAppAccountId       String?

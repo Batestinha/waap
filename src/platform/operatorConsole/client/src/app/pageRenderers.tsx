@@ -43,9 +43,6 @@ function MachineAccessPage(props: RoutedPageProps) {
 
 export type OperatorPageRenderer = (props: RoutedPageProps) => ReactElement;
 
-/** Names no page uses any more. They stay in the shared types, which a console release may not change. */
-type RetiredRenderer = 'overview' | 'activity';
-
 const PAGE_RENDERERS = {
   contacts:props => <ConversationsPage {...props} />,
   aiRouting: props => <AiRoutingPage {...props} />,
@@ -76,7 +73,7 @@ const PAGE_RENDERERS = {
   statistics: props => <HistoryPage {...props} />,
   primaryDevice: (props) => <PrimaryDevicePage {...props} />,
   dovecote: (props) => <DovecotePage {...props} />
-} satisfies Record<Exclude<OperatorConsolePageRenderer, RetiredRenderer>, OperatorPageRenderer>;
+} satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;
 
 function GroupsMovedToChats(props: RoutedPageProps): ReactElement {
   const location = useLocation();
@@ -85,7 +82,6 @@ function GroupsMovedToChats(props: RoutedPageProps): ReactElement {
 }
 
 export function renderOperatorConsolePage(props: RoutedPageProps): ReactElement {
-  const renderers: Partial<Record<OperatorConsolePageRenderer, OperatorPageRenderer>> = PAGE_RENDERERS;
-  const Renderer = renderers[props.page.renderer] ?? PAGE_RENDERERS.resource;
+  const Renderer = PAGE_RENDERERS[props.page.renderer] ?? PAGE_RENDERERS.resource;
   return <Renderer {...props} />;
 }

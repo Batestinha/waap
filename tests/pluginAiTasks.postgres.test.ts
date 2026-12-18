@@ -30,7 +30,7 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
     await db.$disconnect();
   });
 
-  it('previews promotion, atomically reserves a shared budget, records the actual model and respects privacy', async () => {
+  it('previews promotion, atomically reserves a shared budget, and records the actual model', async () => {
     const calls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
@@ -66,8 +66,6 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
     await accounts.update(account.id, { tierModels: { fast: 'busy-fast' } });
     expect(await run('summarize', { prompt: 'fallback' })).toMatchObject({ kind: 'text' });
     expect(await run('summarize', { prompt: 'ready sibling' })).toMatchObject({ kind: 'text' });
-    await db.assistantProfileAiPolicy.create({ data: { botProfileId: scopeId, locality: 'local-only' } });
-    expect(await run('summarize', { prompt: 'private' })).toMatchObject({ reason: 'no-route' });
     expect(calls).toEqual(['general', 'deep', 'busy-fast', 'general', 'general']);
   });
 });

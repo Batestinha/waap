@@ -26,15 +26,15 @@ describe('named plugin task routing', () => {
     }
   });
   it('orders ready accounts by requested tier and tries each account and model once', () => {
-    const input = { accounts: [local, cloud], now, task: 'local-first' as const, scope: 'any' as const, promptTokens: 10, outputTokens: 32 };
+    const input = { accounts: [local, cloud], now, task: 'local-first' as const, promptTokens: 10, outputTokens: 32 };
     expect(planAssistantRoute({ ...input, tier: 'fast' }).attempts.map(row => row.id + '/' + row.model)).toEqual([
       'first/quick', 'first/general', 'first/deep', 'second/quick', 'second/general', 'second/deep']);
-    expect(planAssistantRoute({ ...input, tier: 'frontier', scope: 'local-only' }).attempts.map(row => row.model)).toEqual(['deep']);
+    expect(planAssistantRoute({ ...input, tier: 'frontier', task: 'local-only' }).attempts.map(row => row.model)).toEqual(['deep']);
     expect(modelCandidates({ ...cloud, fastModel: cloud.model, frontierModel: cloud.model }, 'fast')).toHaveLength(1);
     expect(modelCandidates({ ...cloud, frontierModel: '', balancedTierEnabled: false }, 'balanced')).toEqual([]);
   });
   it('filters effective models before choosing a tier', () => {
-    const picked = planAssistantRoute({ accounts: [cloud], now, task: 'local-first', scope: 'any', tier: 'fast',
+    const picked = planAssistantRoute({ accounts: [cloud], now, task: 'local-first', tier: 'fast',
       promptTokens: 12, outputTokens: 32, eligible: a => a.model === 'general' });
     expect(picked.attempts.map(a => [a.model, a.servedTier])).toEqual([['general', 'balanced']]);
     expect(modelCandidates({ ...cloud, provider: 'google', endpoint: 'https://gemini.test/v1/models/general:generateContent' }, 'fast')[0]?.endpoint)

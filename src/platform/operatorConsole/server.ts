@@ -409,6 +409,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     return { ...result, ...(query.runtimeBindingId && result.controls.some(control => control.descriptor.ui.textDefinitions?.length || control.descriptor.ui.widget === 'localized-text')
       ? { locale: await catalog.scopeLocale(query) } : {}) };
   });
+  server.get('/api/v1/operator-console/plugin-requirements', async (request) => {
+    const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});
+    return catalog.pluginRequirementStates ? catalog.pluginRequirementStates(query) : { plugins: [] };
+  });
   server.get('/api/v1/operator-console/controls/:id', async (request) => {
     const { id } = operatorConsoleControlParamsSchema.parse(request.params);
     const query = operatorConsoleControlQuerySchema.parse(request.query ?? {});

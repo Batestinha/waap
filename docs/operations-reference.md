@@ -244,7 +244,7 @@ The generator preserves existing translated values, adds newly introduced source
 
 Language packs include the source keys of installed packages. A plugin installation or update schedules a candidate revision for each enabled pack. Existing wording continues to render while the worker prepares the changed keys. **Language packs** shows the changed keys, the revision state and the actions to retry or restore a revision. Community edits remain scoped and take precedence over public wording.
 
-Machine translation uses enabled AI Accounts qualified for the exact source and target languages. The router prefers local accounts and enforces inherited local-only settings, account and installation limits, context size and timeouts on fallback. The database migration copies an existing encrypted `openai.apiKey` reference into a translation account. Manage credentials in **Settings → AI Routing → Accounts and usage**. For this transition, `--provider` and `--translation-model` filter the eligible accounts.
+Machine translation uses enabled AI Accounts qualified for the exact source and target languages. The router prefers local accounts and enforces account and installation limits, context size and timeouts on fallback. The database migration copies an existing encrypted `openai.apiKey` reference into a translation account. Manage credentials in **Settings → AI Routing → Accounts and usage**. For this transition, `--provider` and `--translation-model` filter the eligible accounts.
 
 To qualify a model, evaluate the 40 public examples on its account. A reviewer fluent in the target language grades each row of the resulting file as `accepted`, `style` or `meaning`. Approval requires all structural checks, at least 38 accepted outputs and zero meaning errors. Each direction has its own approval. Choose a new report filename for each evaluation.
 
@@ -680,7 +680,7 @@ The message list has its own scroll region beside the editor on desktop and tabl
 
 ### Operator workspaces
 
-The default workspace order is Chats, Bots, WAAPS, Accounts & Devices, Native UI, Platform and Operations. Use a workspace's drag handle to move it. Account-specific workflows use the selected bot.
+The console opens on Operations > Attention. The default workspace order is Operations, Chats, Bots, WhatsApp Remote, WAAPS, Accounts & Devices and Platform. Choose **Edit order** to drag workspaces into another order. Each operator's order is kept with their account on the server, so it survives updates and follows them to other browsers. Account-specific workflows use the selected bot.
 
 WhatsApp uses one conversation workspace: chats and contacts on the left, history
 and a composer on the right. Each conversation opens its WhatsApp settings and

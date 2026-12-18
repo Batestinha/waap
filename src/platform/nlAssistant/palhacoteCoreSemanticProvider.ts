@@ -1,8 +1,8 @@
-import type { AssistantModelAccount, Prisma } from '@prisma/client';
+import type { AssistantModelAccount } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { assistantAccountModelFactory } from './accounts';
 import { DEFAULT_ASSISTANT_ENDPOINT_BY_PROVIDER } from './model';
-import type { SemanticHumourConfig } from './palhacoteCoreSemanticConfig';
+import { semanticHumourCloudAllowed, type SemanticHumourConfig } from './palhacoteCoreSemanticConfig';
 import { assistantAccountIsCooling, isPrivateModelHost, planAssistantRoute, type AssistantRoutingAccount } from './aiRouting';
 import { usageTotals, type AssistantBudgetSnapshot } from './aiBudget';
 import { humourTask, modelCandidates } from './modelTiers';
@@ -23,33 +23,22 @@ export function eligibleHumourAccount(account: ModelAccount, provider: Provider)
   return isPrivateModelHost(endpoint.hostname);
 }
 
-/** Plan only the two accounts whose use the scope approved. */
+/** The AI router's accounts this classifier can call, in attempt order. The unit only limits cloud requests. */
 export function humourModelRoutes<T extends AssistantRoutingAccount & { encryptedCredential: string | null }>(
-  config: SemanticHumourConfig, keepLocal: boolean, accounts: T[], now: Date, options: {
+  config: SemanticHumourConfig, accounts: T[], now: Date, options: {
     cloudAllowance?: boolean; promptTokens?: number; budget?: AssistantBudgetSnapshot
   } = {}
 ) {
-  const readyCloud = !keepLocal && config.mode === 'hybrid' && accounts.some(account => account.id === config.cloudAccountId &&
-    account.encryptedCredential && modelCandidates(account, humourTask.tier).some(model => !assistantAccountIsCooling(model, now) && eligibleHumourAccount(model, 'openai')));
-  return planAssistantRoute({ accounts, now, scope: keepLocal ? 'local-only' : 'any', task: 'local-first',
+  const cloudAllowed = semanticHumourCloudAllowed(config) && options.cloudAllowance !== false;
+  const readyCloud = cloudAllowed && accounts.some(account => account.encryptedCredential &&
+    modelCandidates(account, humourTask.tier).some(model => !assistantAccountIsCooling(model, now) && eligibleHumourAccount(model, 'openai')));
+  return planAssistantRoute({ accounts, now, task: 'local-first',
     tier: humourTask.tier, deadlineMs: config.timeoutSeconds * 1000, promptTokens: options.promptTokens ?? 0, outputTokens: config.outputTokens,
     usage: id => usageTotals(options.budget?.accounts.get(id)),
     eligible: account => Boolean(account.encryptedCredential) && (
-      (account.id === config.localAccountId && !(readyCloud && assistantAccountIsCooling(account, now)) && eligibleHumourAccount(account, 'ollama')) ||
-      (config.mode === 'hybrid' && options.cloudAllowance !== false && account.id === config.cloudAccountId && eligibleHumourAccount(account, 'openai'))
+      (!(readyCloud && assistantAccountIsCooling(account, now)) && eligibleHumourAccount(account, 'ollama')) ||
+      (cloudAllowed && eligibleHumourAccount(account, 'openai'))
     ) });
-}
-
-export async function humourAccountOptions(tx: Prisma.TransactionClient) {
-  const accounts = await tx.assistantModelAccount.findMany({
-    where: { enabled: true, accessType: 'api', provider: { in: ['ollama', 'openai'] }, encryptedCredential: { not: null } },
-    select: { id: true, enabled: true, provider: true, accessType: true, model: true, endpoint: true, label: true, health: true },
-    orderBy: { position: 'asc' }
-  });
-  return accounts.flatMap(account => {
-    const provider = account.provider === 'ollama' ? 'ollama' : 'openai';
-    return eligibleHumourAccount(account, provider) ? [{ id: account.id, label: account.label, model: account.model, provider }] : [];
-  });
 }
 
 export async function humourClassifier(config: AppConfig, account: AssistantModelAccount | null, provider: Provider) {

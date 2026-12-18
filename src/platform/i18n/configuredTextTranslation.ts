@@ -20,7 +20,7 @@ interface TextField {
 export type ConfiguredTextTranslationProvider = () => Promise<TranslationProvider>;
 
 export function configuredTextTranslationProvider(db: PrismaClient, config: AppConfig, context: TranslationContext): TranslationProvider {
-  return new RoutedTranslationProvider(db, config, { ...context, accountWidePrivate: true });
+  return new RoutedTranslationProvider(db, config, context);
 }
 
 /** One authored value per field; the other languages are stored outputs. Stable

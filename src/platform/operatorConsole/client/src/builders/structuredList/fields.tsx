@@ -2,6 +2,7 @@ import {
   useFeedback, Button, Card, DrawerPanel, Accordion, ControlScope, Input, InputNumber, ConfirmAction, ComboBox, Space,
   Switch, Tag, BodyText, TextArea, CheckboxGroup,
 } from "#ui";
+import { RequiresGate } from '../../components/PluginRequirements';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
@@ -208,7 +209,22 @@ export function useHeldFocus(element: RefObject<HTMLElement | null>, held: boole
   };
 }
 
+/** Core API 0.3.103: a field that needs other plugins is drawn with "Needs …" tags, and greyed out while one is missing or off. */
 export function FieldEditor(props: FieldProps): ReactElement | null {
+  return props.field.requires?.length ? <RequiredFieldEditor {...props} /> : <FieldEditorBody {...props} />;
+}
+
+function RequiredFieldEditor(props: FieldProps): ReactElement | null {
+  const editor = useEditor();
+  const shared = props.field.shared ? editor.shared : undefined;
+  const value = shared ? shared.values : props.value;
+  if (!fieldVisible(props.field, value)) return null;
+  const role = props.roleBindings?.fields.find(f => f.rowRole?.flagPath === props.field.path);
+  if (role && !visibleRowField(props.field, props)) return null;
+  return <RequiresGate requires={props.field.requires}><FieldEditorBody {...props} /></RequiresGate>;
+}
+
+function FieldEditorBody(props: FieldProps): ReactElement | null {
   const editor = useEditor();
   const { field } = props;
   // Core API 0.3.80: a shared field is read from and written to the configuration root, the same for every item.

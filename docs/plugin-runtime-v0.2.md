@@ -262,3 +262,17 @@ A `workflow` field can declare `routing` with exact answer choices and labeled d
 The workflow builder returns a program with `host.workflow.route` nodes. A node has an optional
 `answer` equality condition and a `destination` input. The plugin validates the program and
 applies its own routing rules.
+
+### Core API 0.3.103 and SDK 0.3.114
+
+A setting, field, action or section that only works with another plugin names it in `requires`
+(`plugin-requires.ts`). The console shows "Needs <plugin>" beside it and, while that plugin is not
+installed or is turned off in the Bot Profile being edited, greys it out with the reason and a link to
+turn the plugin on. A manifest control may only require its plugin's declared dependencies or
+integrations. `GET /api/v1/operator-console/plugin-requirements?runtimeBindingId&scopeId` lists the
+installed plugins with their names and whether each is on in that Bot Profile.
+
+When a managed subgroup is created for a person and WhatsApp does not let the bot add them, the host
+now tells that person privately what happened and how to join (the group link, or the WhatsApp
+invitation already sent), once per group, person and outcome, in their language
+(`core.subgroup.creatorNotice.*`). Plugins no longer send this notice themselves.
