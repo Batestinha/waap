@@ -46,7 +46,7 @@ export function AccountTelephony(props: { accountId: string | null; number: stri
   return <AsyncBoundary state={state}>{data => {
     const status = isDovecoteStatusView(data) ? data : null;
     const profile = status?.profiles?.find(entry => entry.account?.whatsAppAccountId === props.accountId && props.accountId !== null);
-    return <Section title={props.number ?? 'Phone number'}>
+    return <Section boxed title={props.number ?? 'Phone number'}>
       {!status || (status.available && (status.problem || status.reachable === false || !status.profiles)) ? <Alert tone="warning" title="Dovecote inventory unavailable" detail={status?.problem} />
         : profile && status ? <><ProfileDetails profile={profile} status={status} reload={state.reload} /><ProfileNotes profile={profile} /></>
         : <BodyText type="secondary">This number is managed outside Dovecote.</BodyText>}

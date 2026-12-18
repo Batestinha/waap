@@ -12,7 +12,7 @@ export function AccountEvidence(props: { accountId?: string; refreshKey: number;
   if (!props.accountId) {
     const retired = data.accounts.filter(a => a.retiredAt);
     if (!retired.length) return null;
-    return <Section title="Retired accounts" description="Restoring an account makes it available as a spare. Its previous bot keeps its current number.">
+    return <Section boxed title="Retired accounts" description="Restoring an account makes it available as a spare. Its previous bot keeps its current number.">
       {retired.map(account => <SettingRow key={account.id} label={account.name}
         help={'Retired ' + new Date(account.retiredAt!).toLocaleString()}>
         <ConfirmAction confirm={{ onPress: async () => {
@@ -27,7 +27,7 @@ export function AccountEvidence(props: { accountId?: string; refreshKey: number;
   const account = data.accounts.find(a => a.id === props.accountId);
   if (!account?.restrictions.length) return null;
   const active = activeNotices(account);
-  return <Section title="WhatsApp availability" description={'Linked device · ' + (account.state ?? 'unknown')}>
+  return <Section boxed title="WhatsApp availability" description={'Linked device · ' + (account.state ?? 'unknown')}>
     {!active.length && account.state !== 'READY' && <Alert tone="info" title="Check Linked devices before resuming automation." />}
     {account.restrictions.map(r => <SettingRow key={r.kind}
       label={active.includes(r) ? noticeText(r) : 'Previous notice · ' + r.kind}

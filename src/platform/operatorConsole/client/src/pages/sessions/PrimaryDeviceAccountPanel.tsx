@@ -97,7 +97,7 @@ export function PrimaryDeviceAccountPanel(props: {
     }
   };
 
-  return <Section title="Primary device"
+  return <Section boxed title="Primary device"
     description="The device that holds this account's WhatsApp. Each connection below is a linked device of it, and the primary device links them by itself."
     actions={<StatusLabel tone={state.tone}>{held && view.app ? `In ${appName(view.app)}` : state.text}</StatusLabel>}>
     {view.problem ? <Alert tone="warning" withIcon title={view.problem} /> : null}

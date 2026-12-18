@@ -682,7 +682,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         {props.plugin.installed ? <><ResourceList rows={skipped} /><ResourceList rows={asArray(props.detail.databases)} /></> : null}
       </details>
       {props.management && props.plugin.removalPending === true ? (
-        <section className="plugin-about plugin-removal"><h3 className="plugin-about-title"><>Removal is waiting</> · {pendingConsumers.length} pending</h3>
+        <Section boxed title={`Removal is waiting · ${pendingConsumers.length} pending`}>
           <Space direction="vertical" size="middle" className="full-width">
             <Alert
               withIcon
@@ -751,7 +751,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             ) : null}
             {pendingAccounts.length > 0 ? <ResourceList rows={pendingAccounts} /> : null}
           </Space>
-        </section>
+        </Section>
       ) : null}
     </div>
   );
