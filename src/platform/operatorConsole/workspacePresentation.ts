@@ -3,13 +3,14 @@ import { NATIVE_CONTROL_IDS, TRAFFIC_CONTROL_GROUPS } from './trafficControlLayo
 import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorConsolePageDescriptor } from './types';
 
 const workspaces = {
-  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'messages', order: 10 },
-  bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
-  plugins: { id: 'plugins', label: storeName, icon: 'extension', order: 30 },
-  accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 40 },
-  nativeUi: { id: 'native-ui', label: 'WhatsApp Remote', icon: 'whatsapp', order: 50 },
-  platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
-  operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 70 }
+  // USER 12-18: the default order. Operators rearrange it for themselves; their order is kept per account (workspaceOrder.ts).
+  operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 10 },
+  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'messages', order: 20 },
+  bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 30 },
+  nativeUi: { id: 'native-ui', label: 'WhatsApp Remote', icon: 'whatsapp', order: 40 },
+  plugins: { id: 'plugins', label: storeName, icon: 'extension', order: 50 },
+  accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 60 },
+  platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 70 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
@@ -17,7 +18,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'nativeUi', label: 'WhatsApp Remote', order: 3, home: false },
   'crew-chats': { workspace: 'whatsapp', label: 'Chat details', order: 9 },
-  'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
+  'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10 },
   units: { workspace: 'whatsapp', label: 'Communities & groups', order: 12 },
   'access-permissions': { workspace: 'whatsapp', label: 'People', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
@@ -30,7 +31,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   scopes: { workspace: 'bots', label: 'Units', order: 24 },
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
   'operator-history': { workspace: 'operations', label: 'History', order: 41 },
-  'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
+  'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40, home: true },
   'primary-device': { workspace: 'accounts', label: 'Device pool', order: 41.5 },
   dovecote: { workspace: 'accounts', label: 'Number inventory', order: 41.6 }
 };
