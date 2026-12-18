@@ -1,21 +1,184 @@
 // Run from the repository root: node tests/fixtures/chats-composer-shots.cjs <outdir>. All requests are answered locally.
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { createServer } = require('node:http');
 const puppeteer = require('puppeteer');
 const out = process.argv[2] || '/out/shots';
-fs.mkdirSync(out, { recursive: true });
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chats-shots-'));
-require('esbuild').buildSync({ entryPoints: ['tests/fixtures/chats-composer-shots.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': process.env.SHOTS_DEV ? '"development"' : '"production"' }, sourcemap: process.env.SHOTS_DEV ? 'inline' : false, outfile: path.join(root, 'client.js'), logLevel: 'error', loader: { '.svg': 'dataurl', '.png': 'dataurl' } });
-const bundledCss = fs.existsSync(path.join(root, 'client.css')) ? fs.readFileSync(path.join(root, 'client.css'), 'utf8') : '';
-fs.writeFileSync(path.join(root, 'client.css'), require('./consoleCss.cjs').consoleCss() + bundledCss);
-fs.writeFileSync(path.join(root, 'client-fixture.js'), '');
-fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
+const { spawn } = require('node:child_process');
+const shotTheme = process.env.SHOTS_THEME ?? 'light';
+const checkTimeout = 6000;
+const webStatus = { state: 'running', running: true, starting: false, whatsAppSessionId: 'mara', activeWhatsAppSessionId: 'mara',
+  viewerCount: 1, controllerViewerId: null, interactiveSurface: null, lastFrameAt: new Date().toISOString(), lastError: null,
+  url: null, title: 'WhatsApp', profilePath: '/app/data/operator-console-whatsapp-web/mara', identityStatus: 'matched',
+  expectedAccountWid: '351910000101@s.whatsapp.net', expectedAccountPhoneNumber: '+351 910 000 101', observedWid: '351910000101@s.whatsapp.net',
+  settings: { overlayEnabled: true, defaultMode: 'view_only' }, display: 'web',
+  choices: { primary: { open: false, view: true, interact: false, recommended: false, notice: null },
+    linkedDevice: { open: true, view: true, interact: true, recommended: true, notice: null } } };
+
+async function renderFixtureTranscripts() {
+  const { ChatArchiveExportService } = require('./src/platform/chatArchive/chatArchiveExportService.ts');
+  const exporter = new ChatArchiveExportService({}, {});
+  const privateId = '351910000412@s.whatsapp.net';
+  const groupId = 'neigh@g.us';
+  const archivedAt = new Date('2026-12-11T12:00:00Z');
+  async function render(chatId, title, rows) {
+    const operatorDelivery = new Map(), operatorMessageContexts = new Map();
+    const messages = rows.map(([id, minute, author, bodyText, tick]) => {
+      const fromMe = Boolean(tick);
+      const authorWid = fromMe ? '90001@lid' : chatId.endsWith('@s.whatsapp.net') ? chatId : `${90002 + rows.findIndex(row => row[2] === author)}@lid`;
+      const waMsgId = 'message-' + id;
+      if (tick) operatorDelivery.set(id, tick);
+      operatorMessageContexts.set(id, { providerMessageId: waMsgId, fromMe, sender: authorWid, senderName: author });
+      return {
+        searchDocumentId: id, waMessageId: 'row-' + id, waMsgId, chatId, chatDisplayName: title,
+        authorWid, authorIdentity: { identityId: authorWid, displayName: author, wids: [authorWid], lids: [], aliases: [authorWid] },
+        fromMe, timestamp: new Date(Date.UTC(2026, 11, 11, 11, minute)), messageType: 'chat',
+        bodyText, mentions: [], reactions: [], objectStateEvents: [], hasMedia: false
+      };
+    });
+    const output = await exporter.exportAuthorizedMessages({
+      chatId, chatTitle: title, format: 'html', locale: 'en', order: 'desc', presentation: 'embedded', deferredMedia: true,
+      generatedAt: archivedAt, messages, embeddedOwnMessageIds: new Set(operatorDelivery.keys()), operatorDelivery, operatorMessageContexts
+    });
+    return { html: output.buffer.toString('utf8'), total: rows.length };
+  }
+  return {
+    [privateId]: await render(privateId, 'Ana Ribeiro', [
+      ['fixture-read', 46, 'Mara', 'I’ll bring the spare map.', 'read'],
+      ['fixture-delivered', 48, 'Mara', 'Let’s meet by the station entrance.', 'delivered'],
+      ['fixture-sent', 51, 'Mara', 'I’ll be there at nine.', 'sent'],
+      ['fixture-incoming-1', 55, 'Ana Ribeiro', 'That works. I’ll bring an extra water bottle.'],
+      ['fixture-incoming-2', 58, 'Ana Ribeiro', 'See you Saturday!']
+    ]),
+    [groupId]: await render(groupId, 'Neighbours', [
+      ['fixture-group-1', 48, 'Bernardo Lima', 'The lift works again.'],
+      ['fixture-group-2', 51, 'Mara', 'Thanks for letting us know.', 'delivered'],
+      ['fixture-group-3', 56, 'Bernardo Lima', 'I’ll put a note on the noticeboard.']
+    ]),
+    'walk-sat@g.us': await render('walk-sat@g.us', 'Saturday walks', [
+      ['fixture-walk-1', 2, 'Rita Alves', 'Can someone bring the map?'],
+      ['fixture-walk-2', 5, 'Tomás', 'I have one from last time 🗺️'],
+      ['fixture-walk-3', 9, 'Mara', 'Saturday: meet at 9:00 at the station. Forecast: sun, 14 °C.', 'read']
+    ]),
+    '351910000222@s.whatsapp.net': await render('351910000222@s.whatsapp.net', 'Carla Dias', [
+      ['fixture-carla-1', 12, 'Carla Dias', 'Where do I sign up for Sunday?'],
+      ['fixture-carla-2', 15, 'Gil', 'Here is the link to the form.', 'delivered']
+    ]),
+    empty: await render('empty@g.us', 'Conversation', [])
+  };
+}
+
+function runNode(args, env = process.env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { env, stdio: 'inherit' });
+    child.once('error', reject);
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Fixture generation exited with ${signal ?? code}`));
+    });
+  });
+}
+
+async function prepareAssets(root) {
+  await require('esbuild').build({
+    entryPoints: ['tests/fixtures/chats-composer-shots.tsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': process.env.SHOTS_DEV ? '"development"' : '"production"' }, sourcemap: process.env.SHOTS_DEV ? 'inline' : false,
+    resolveExtensions: ['.ts', '.tsx', '.jsx', '.js', '.css', '.json'], outfile: path.join(root, 'client.js'), logLevel: 'error',
+    loader: { '.svg': 'dataurl', '.png': 'dataurl' },
+    plugins: [{
+      name: 'raw-css',
+      setup(build) {
+        // Archive UI embeds these palette strings in transcript iframes, as Vite does with ?raw imports.
+        build.onResolve({ filter: /\.css\?raw$/ }, async args => {
+          const result = await build.resolve(args.path.slice(0, -4), { resolveDir: args.resolveDir, kind: args.kind });
+          return { path: result.path, namespace: 'raw-css', errors: result.errors };
+        });
+        build.onLoad({ filter: /.*/, namespace: 'raw-css' }, args => ({
+          contents: fs.readFileSync(args.path, 'utf8'), loader: 'text'
+        }));
+      }
+    }]
+  });
+  const css = path.join(root, 'client.css');
+  const bundledCss = fs.existsSync(css) ? fs.readFileSync(css, 'utf8') : '';
+  await runNode(['scripts/console-css.mjs', css]);
+  // main.tsx imports App before the entry styles, so Vite emits the imported components' styles first.
+  fs.writeFileSync(css, bundledCss + '\n' + fs.readFileSync(css, 'utf8'));
+
+  // The renderer runs in Node with fixture configuration and never initializes a runtime.
+  const envFile = path.join(root, 'archive.env');
+  fs.writeFileSync(envFile, '');
+  const payload = path.join(root, 'archive-transcripts.json');
+  await runNode(['-r', 'tsx/cjs', '-e',
+    `globalThis.fetch = () => Promise.reject(new Error('Network disabled for fixture rendering'));
+    (${renderFixtureTranscripts})().then(value => require('node:fs').writeFileSync(process.argv[1], JSON.stringify(value)))
+      .catch(error => { console.error(error); process.exitCode = 1; });`,
+    payload
+  ], { NODE_ENV: 'test', NODE_OPTIONS: '--max-old-space-size=2048', LOG_LEVEL: 'silent', BOT_ENV_FILE: envFile,
+    SECRET_ENCRYPTION_KEY: 'offline-archive-fixture-key', DATABASE_URL: 'postgresql://fixture@127.0.0.1:1/fixture',
+    REDIS_URL: 'redis://127.0.0.1:1' });
+  const transcripts = JSON.parse(fs.readFileSync(payload, 'utf8'));
+  assert.match(transcripts['351910000412@s.whatsapp.net'].html, /data-archive-delivery="fixture-read" data-status="read"/);
+  assert.match(transcripts['351910000412@s.whatsapp.net'].html, /placeOpeningDivider/);
+  assert.match(transcripts['walk-sat@g.us'].html, /data-archive-delivery="fixture-walk-3" data-status="read"/);
+  fs.writeFileSync(path.join(root, 'client-fixture.js'), `window.fixtureTheme = ${JSON.stringify(shotTheme)};
+    window.fixtureWebStatus = ${JSON.stringify(webStatus)};
+    window.fixtureTranscripts = ${JSON.stringify(transcripts)};`);
+  fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
+}
 const W = encodeURIComponent;
+const list = '/chats?runtimeBindingId=mara&inbox=list&live=list';
+const anaId = '351910000412@s.whatsapp.net';
+const ruiId = '351910000733@s.whatsapp.net';
+const ana = '/chats?runtimeBindingId=mara&chatId=' + W(anaId);
+const neighbourId = 'neigh@g.us';
+const row = id => `.chat-row:has([data-chat-id="${id}"])`;
+const menu = id => row(id) + ' [data-chat-row-menu]';
+
+async function serveAssets(root) {
+  const assets = new Map(Object.entries({ '/client.js': 'text/javascript', '/client-fixture.js': 'text/javascript',
+    '/client.css': 'text/css', '/index.html': 'text/html' }).map(([name, type]) =>
+    [name, { type, body: fs.readFileSync(path.join(root, name)) }]));
+  const crewStreams = new Set();
+  const event = (response, data, name) => response.write(`${name ? `event: ${name}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const pathname = url.pathname;
+    if (pathname === '/api/v1/whatsapp-web/stream' || pathname === '/api/v1/whatsapp/chat-events') {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+      if (pathname === '/api/v1/whatsapp-web/stream') {
+        const session = url.searchParams.get('whatsAppSessionId') ?? 'mara';
+        event(response, { ...webStatus, whatsAppSessionId: session, activeWhatsAppSessionId: session }, 'status');
+      } else {
+        event(response, { kind: 'resync' });
+        if (url.searchParams.get('crewId') === 'crew-1') {
+          crewStreams.add(response);
+          response.once('close', () => crewStreams.delete(response));
+        }
+      }
+      return;
+    }
+    if (pathname === '/fixture/typing' && request.method === 'POST') {
+      for (const stream of crewStreams) event(stream, { v: 1, bindingId: 'mara', chatId: neighbourId, kind: 'presence' });
+      response.writeHead(crewStreams.size ? 204 : 202).end();
+      return;
+    }
+    if (pathname === '/favicon.ico') { response.writeHead(204).end(); return; }
+    const asset = assets.get(pathname) ?? (request.headers['sec-fetch-dest'] === 'document' ? assets.get('/index.html') : undefined);
+    if (!asset) { response.writeHead(404).end(); return; }
+    response.writeHead(200, { 'Content-Type': `${asset.type}; charset=utf-8`, 'Cache-Control': 'no-store' }).end(asset.body);
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return server;
+}
+
 const shots = [
   ['01-chats-list', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000],
   ['02-group-open-send-as', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000],
-  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.crew-bar-all']],
+  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['button[aria-label$="choose crew or bot" i]']],
   ['04-settings-group', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings', 1440, 1250],
   ['05-settings-bots-and-profiles', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=bots', 1440, 1000],
   ['06-settings-community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings', 1440, 1250],
@@ -28,123 +191,370 @@ const shots = [
   ['13-mobile-list', '/chats?runtimeBindingId=mara&inbox=list', 412, 915],
   ['14-crew-bar-six-bots', '/chats?runtimeBindingId=ria&inbox=list&sort=az', 1440, 900],
   ['15-composer-tools-menu', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]']],
-  ['16-plugin-tool-form', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'text/Event from this profile']],
-  ['17-plugin-tool-draft', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'text/Event from this profile', 'text/Prepare message']],
-  ['18-draft-in-message-box', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'text/Forecast', 'text/Prepare message', 'text/Put in message box']],
+  ['16-plugin-tool-form', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'menuitem/Event from this profile']],
+  ['17-plugin-tool-draft', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'menuitem/Event from this profile', 'text/Prepare message']],
+  ['18-draft-in-message-box', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000, ['button[aria-label="Attachments and tools"]', 'menuitem/Forecast', 'text/Prepare message', 'text/Put in message box']],
   ['19-plugin-section-in-native-page', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=profile', 1440, 1000],
   ['20-plugin-own-section', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=plugin-official.event-manager-events', 1440, 1000],
   ['21-mobile-crew-bar-composer', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 412, 915],
   ['22-native-ui-workspace-from-bubble', '/native-ui?runtimeBindingId=mara&from=bubble', 1440, 900],
-  ['23-bubble-window-open-in-native-ui', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.whatsapp-web-overlay-button']],
+  ['23-bubble-window-open-in-native-ui', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['button[aria-label="Open WhatsApp Remote overlay"]']],
   ['24-whatsapp-web-tab', '/platform/whatsapp-accounts-providers?account=mara&tab=linked&device=web', 1440, 1100],
   ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
   ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
-  ['28-profile-usage', '/settings/bot-profiles?runtimeBindingId=mara&scopeId=p-walk', 1200, 780]
+  ['28-profile-usage', '/settings/bot-profiles?runtimeBindingId=mara&scopeId=p-walk', 1200, 780],
+  ['29-live-list-desktop', list, 1440, 1000],
+  ['30-row-menu-known-unread', list, 1440, 1000, [menu(anaId)]],
+  ['31-row-menu-unknown-unread', list, 1440, 1000, [menu(ruiId)]],
+  ['32-unread-filter', list + '&filter=unread', 1440, 1000],
+  ['33-favorites-filter', list + '&filter=favourites', 1440, 1000],
+  ['34-filters-with-whatsapp-lists', list, 1440, 1000, ['text/Filters', '[data-ui="select"]:has(input[aria-label="WhatsApp list"]) button[aria-hidden="true"]']],
+  ['35-private-chat-online', ana + '&live=online', 1440, 1000],
+  ['36-private-chat-typing', ana + '&live=typing', 1440, 1000],
+  ['37-group-chat-typing', '/chats?runtimeBindingId=mara&chatId=' + W(neighbourId) + '&live=typing', 1440, 1000],
+  ['38-chat-notification-settings', '/operator-console/notifications?live=preferences', 1440, 1000,
+    ['button[aria-label="Attention options"]', '::-p-aria([name="Notification settings"][role="menuitem"])']],
+  ['39-live-list-phone', list, 412, 915],
+  ['40-private-chat-phone', ana + '&live=online', 412, 915]
 ];
 
+async function waitForState(page, description, read, matches) {
+  const deadline = Date.now() + checkTimeout;
+  let observed;
+  do {
+    observed = await page.evaluate(read);
+    if (matches(observed)) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  throw new Error(description + '. Observed ' + JSON.stringify(observed));
+}
+
+function memberState() {
+  const pane = document.querySelector('.conversation-settings');
+  const controls = pane?.querySelector('.collection-preview-controls');
+  const button = controls?.querySelector('button[aria-expanded]');
+  const browse = button?.getBoundingClientRect();
+  const hit = browse && document.elementFromPoint(browse.x + browse.width / 2, browse.y + browse.height / 2);
+  const header = pane?.querySelector('.whatsapp-info-detail-header');
+  return {
+    rows: pane?.querySelectorAll('.member-list .m-row').length ?? 0,
+    search: pane?.querySelector('input[aria-label="Search members"]')?.value ?? null,
+    status: controls?.querySelector('[role="status"]')?.textContent?.trim() ?? null,
+    toggle: button?.getAttribute('aria-label') ?? null,
+    expanded: button?.getAttribute('aria-expanded') ?? null,
+    hit: hit?.closest('button')?.getAttribute('aria-label') ?? hit?.tagName ?? null,
+    scrollTop: pane?.scrollTop ?? 0,
+    headerOffset: header && pane ? header.getBoundingClientRect().top - pane.getBoundingClientRect().top : null
+  };
+}
+
 async function checkMembers(page) {
-  const memberRows = '.conversation-settings .member-list .m-row';
   const search = 'input[aria-label="Search members"]';
-  await page.waitForSelector(search, { visible: true });
-  assert.equal((await page.$$(memberRows)).length, 8);
-  await page.click('[aria-label="Browse all 88 members"]');
-  assert.equal((await page.$$(memberRows)).length, 15);
+  const browse = '[aria-label="Browse all 88 members"]';
+  const click = selector => page.locator(selector).setTimeout(checkTimeout).click();
+  const preview = state => state.rows === 8 && state.toggle === 'Browse all 88 members' && state.expanded === 'false';
+  const expanded = state => state.rows === 15 && state.toggle === 'Collapse members' && state.expanded === 'true';
+  await waitForState(page, 'Expected the eight-row member preview and search field', memberState, state => preview(state) && state.search === '');
+  await click(browse);
+  await waitForState(page, 'Expected the Browse all button to expand to 15 members', memberState, expanded);
   await page.$eval('.conversation-settings', pane => { pane.scrollTop = pane.scrollHeight; });
-  const position = await page.$eval('.conversation-settings', pane => {
-    const header = pane.querySelector('.whatsapp-info-detail-header');
-    return {
-      scrollTop: pane.scrollTop,
-      scrollHeight: pane.scrollHeight,
-      clientHeight: pane.clientHeight,
-      headerOffset: header.getBoundingClientRect().top - pane.getBoundingClientRect().top
-    };
-  });
-  assert.ok(position.scrollTop > 50 && Math.abs(position.headerOffset) < 3,
-    'Keep Back to Settings and member search at the top of the scrolling pane ' + JSON.stringify(position));
+  await waitForState(page, 'Expected the settings header to stay at the top after scrolling', memberState,
+    state => state.scrollTop > 50 && state.headerOffset !== null && Math.abs(state.headerOffset) < 3);
   await page.type(search, 'member-87');
-  assert.equal((await page.$$(memberRows)).length, 1, 'Search a member outside the first page');
-  await page.click('.whatsapp-info-detail-toolbar [data-ui=input-clear]');
-  assert.equal((await page.$$(memberRows)).length, 8);
-  await page.click('[aria-label="Browse all 88 members"]');
-  await page.click('[aria-label="Pagination for members"] [data-ui=pagination-next]');
-  assert.match(await page.$eval('.collection-preview-controls [role="status"]', node => node.textContent), /16–30 of 88/);
-  await page.click('[aria-label="Collapse members"]');
-  assert.equal((await page.$$(memberRows)).length, 8);
-  await page.click('[aria-label="Back to Settings"]');
-  await page.waitForSelector('[data-info-page="members"]', { visible: true });
-  await page.click('[data-info-page="members"]');
+  await waitForState(page, 'Expected member-87 to be found outside the first page', memberState,
+    state => state.rows === 1 && state.search === 'member-87');
+  await click('.whatsapp-info-detail-toolbar [data-ui=input-clear]');
+  await waitForState(page, 'Expected the preview to return after clearing search', memberState, preview);
+  await click(browse);
+  await waitForState(page, 'Expected the first full page after expanding again', memberState, expanded);
+  await click('[aria-label="Pagination for members"] [data-ui=pagination-next]');
+  await waitForState(page, 'Expected members 16–30 of 88', memberState, state => state.status?.includes('16–30 of 88'));
+  await click('[aria-label="Collapse members"]');
+  await waitForState(page, 'Expected the eight-row preview after collapsing', memberState, preview);
+  await click('[aria-label="Back to Settings"]');
+  await click('[data-info-page="members"]');
+  await waitForState(page, 'Expected the preview after reopening Members', memberState, preview);
 }
 
 async function checkProfileUsage(page) {
-  await page.waitForSelector('[role="tab"][id$="-tab-usage"]', { visible: true });
-  await page.click('[role="tab"][id$="-tab-usage"]');
+  const click = selector => page.locator(selector).setTimeout(checkTimeout).click();
+  await click('::-p-aria([name="Used by"][role="tab"])');
   const browse = '[aria-label="Browse all 32 chats for Mara"]';
   const rows = '.profile-usage-bot [data-ui=list-item]';
   await page.waitForSelector(browse, { visible: true });
   assert.equal((await page.$$(rows)).length, 4);
-  await page.click(browse);
+  await click(browse);
+  await page.waitForSelector('[aria-label="Collapse chats for Mara"]', { visible: true });
   assert.equal((await page.$$(rows)).length, 15);
-  await page.click('[aria-label="Collapse chats for Mara"]');
+  await click('[aria-label="Collapse chats for Mara"]');
+  await page.waitForSelector(browse, { visible: true });
   assert.equal((await page.$$(rows)).length, 4);
   const search = 'input[aria-label="Search chats using this profile"]';
   await page.type(search, 'walk-32@g.us');
+  await page.waitForFunction(rows => [...document.querySelectorAll(rows)].some(item => item.textContent === 'Walk group 32'), {}, rows);
   assert.deepEqual(await page.$$eval(rows, items => items.map(item => item.textContent)), ['Walk group 32']);
-  await page.click(`[data-ui=input]:has(${search}) [data-ui=input-clear]`);
+  await click(`[data-ui=input]:has(${search}) [data-ui=input-clear]`);
+  await page.waitForSelector(browse, { visible: true });
+}
+
+async function checkLiveList(page) {
+  await page.waitForSelector(row(anaId), { visible: true });
+  assert.equal(await page.$eval('.conversation-list .chat-row-main[data-chat-id]', node => node.dataset.chatId), anaId);
+  const unread = await page.$eval(row('351910000310@s.whatsapp.net'), node => node.querySelector('.chat-row-unread').textContent);
+  assert.match(unread, /99\+/);
+  await page.waitForSelector(row(neighbourId) + ' [aria-label="Mentioned"]');
+  assert.equal(await page.$(row(anaId) + ' [aria-label="Mentioned"]'), null);
+  assert.equal(await page.$(row('351910000310@s.whatsapp.net') + ' .chat-row-delivery'), null);
+  await page.waitForSelector(row(anaId) + ' [aria-label="Pinned"]');
+  await page.waitForSelector(row(ruiId) + ' [aria-label="Muted"]');
+  await page.waitForSelector('.chat-row-delivery[data-delivery="sent"]');
+  await page.waitForSelector('.chat-row-delivery[data-delivery="delivered"]');
+  await page.waitForSelector('.chat-row-delivery[data-delivery="read"]');
+  assert.match(await page.$eval(row('351910000158@s.whatsapp.net'), node => node.textContent), /Draft.*water bottle/);
+  assert.ok(await page.$$eval('.chat-fold-head', nodes => nodes.some(node => node.textContent.startsWith('Archived'))));
+  await waitForState(page, 'Expected a local chat event stream for the typing hint', () => window.emitFixtureTyping(), Boolean);
+  await page.waitForSelector(row(neighbourId) + ' .chat-row-typing');
+  assert.match(await page.$eval(row(neighbourId) + ' .chat-row-typing', node => node.textContent), /Bernardo Lima typing…/);
+}
+
+function presenceState() {
+  const header = document.querySelector('.conversation-adwaita-header');
+  const node = header?.querySelector('.conversation-presence[role="status"]');
+  const bounds = node?.getBoundingClientRect();
+  const outer = header?.getBoundingClientRect();
+  const name = header?.querySelector('.conversation-adwaita-title strong')?.getBoundingClientRect();
+  return {
+    text: node?.textContent?.trim() ?? null,
+    visible: Boolean(bounds?.width > 0 && bounds.height > 0 && outer && name &&
+      bounds.left >= outer.left && bounds.right <= outer.right && bounds.top >= name.bottom - 1 && bounds.bottom <= outer.bottom &&
+      getComputedStyle(node).visibility === 'visible')
+  };
+}
+
+async function archiveFrame(page) {
+  const element = await page.waitForSelector('.conversation-history iframe', { visible: true });
+  const frame = await element.contentFrame();
+  assert.ok(frame, 'Expected an archive frame');
+  await frame.waitForSelector(`html.archive-enhanced[data-theme="${shotTheme}"]`);
+  return frame;
+}
+
+async function checkOpenChat(page, group, subtitle) {
+  await waitForState(page, 'Expected visible presence under the chat title', presenceState,
+    state => state.text === subtitle && state.visible);
+  const frame = await archiveFrame(page);
+  await frame.waitForSelector('[data-archive-delivery][data-status="delivered"]');
+  if (group) {
+    assert.match(await frame.$eval('#messages-panel', node => node.textContent), /The lift works again/);
+    return;
+  }
+  await frame.waitForSelector('[data-archive-delivery][data-status="sent"]');
+  await frame.waitForSelector('[data-archive-delivery][data-status="read"]');
+  const before = await frame.$eval('.archive-live-divider', divider => ({
+    text: divider.textContent,
+    older: divider.previousElementSibling?.dataset.archiveMessageId,
+    newer: divider.nextElementSibling?.dataset.archiveMessageId
+  }));
+  assert.deepEqual(before, { text: 'New messages (2)', older: 'fixture-sent', newer: 'fixture-incoming-1' });
+}
+
+async function checkLiveShot(page, name) {
+  if (name.startsWith('29-') || name.startsWith('39-')) await checkLiveList(page);
+  if (/^(30|31)-/.test(name)) {
+    await page.waitForSelector('[role="menu"]', { visible: true });
+    const labels = await page.$$eval('[role="menuitem"]', nodes => nodes.map(node => node.textContent.trim()));
+    assert.ok(labels.includes('Mark read'), 'Show Mark read');
+    assert.equal(labels.includes('Mark unread'), name.startsWith('31-'), 'Show Mark unread when the state is unknown');
+  }
+  if (/^(32|33)-/.test(name)) {
+    const unread = name.startsWith('32-');
+    assert.equal(await page.$eval('.chat-list-chips [aria-pressed="true"]', node => node.textContent), unread ? 'Unread' : 'Favorites');
+    const ids = await page.$$eval('.conversation-list [data-chat-id]', nodes => nodes.map(node => node.dataset.chatId));
+    const expected = unread ? [anaId, neighbourId, '351910000310@s.whatsapp.net'] : [anaId, '351910000222@s.whatsapp.net'];
+    assert.equal(ids[0], anaId);
+    assert.deepEqual(ids.sort(), expected.sort());
+  }
+  if (name.startsWith('34-')) {
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="option"]')]
+      .some(option => option.textContent.includes('Weekend walks')));
+    const lists = await page.$$eval('[role="option"]', options => options.map(node => node.textContent.trim()));
+    assert.ok(lists.includes('Weekend walks · Mara') && lists.includes('Climbing members · Gil'));
+  }
+  if (/^(35|36|37|40)-/.test(name)) {
+    const group = name.startsWith('37-');
+    await checkOpenChat(page, group, group ? 'Bernardo Lima typing…' : name.startsWith('36-') ? 'Typing…' : 'Online');
+  }
+  if (name.startsWith('38-')) {
+    await waitForState(page, 'Expected the chat notification settings drawer with all three switches checked',
+      notificationState, state => state.switches.every(control => control.checked === 'true' && control.visible && !control.disabled) &&
+        state.dialogs.some(dialog => dialog.includes('Notification settings') && dialog.includes('Your browser blocked notifications')));
+  }
+  if (/^(39|40)-/.test(name)) {
+    assert.equal(await page.evaluate(() => innerWidth), 412);
+    const open = name.startsWith('40-');
+    assert.equal(await page.$eval('.conversation-workspace', node => node.classList.contains('has-conversation')), open);
+  }
+}
+
+function notificationState() {
+  return {
+    dialogs: [...document.querySelectorAll('[role="dialog"]')].map(node => node.innerText.trim().slice(0, 1000)),
+    menus: [...document.querySelectorAll('[role="menuitem"]')].map(node => node.textContent.trim()),
+    switches: ['Chat notifications', 'Chat notification sound', 'Hide message preview'].map(label => {
+      const node = document.querySelector('[aria-label="' + label + '"]');
+      const bounds = node?.getBoundingClientRect();
+      return { label, checked: node?.getAttribute('aria-checked') ?? null, role: node?.getAttribute('role') ?? null,
+        visible: Boolean(bounds?.width > 0 && bounds.height > 0 && getComputedStyle(node).visibility === 'visible'),
+        disabled: node?.matches(':disabled, [aria-disabled=true]') ?? null };
+    })
+  };
+}
+
+function desktopLayout() {
+  const bounds = selector => {
+    const box = document.querySelector(selector)?.getBoundingClientRect();
+    return box ? { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width } : null;
+  };
+  return {
+    sidebar: bounds('[data-workspace-area="adwaita-sidebar"]'),
+    content: bounds('.operator-content')
+  };
+}
+
+async function clickTarget(page, target) {
+  if (target.endsWith('[data-chat-row-menu]')) await page.hover(target.replace(' [data-chat-row-menu]', ''));
+  if (!target.startsWith('text/') && !target.startsWith('menuitem/')) {
+    await page.locator(target).setTimeout(checkTimeout).click();
+    return;
+  }
+  const [kind, label] = target.split('/');
+  const element = await page.waitForFunction((kind, label) => {
+    const isMenuItem = kind === 'menuitem';
+    return [...document.querySelectorAll(isMenuItem ? '[role="menuitem"]' : 'button, a')].find(node => {
+      const name = isMenuItem ? node.querySelector('.composer-tools-item > span')?.textContent : node.textContent;
+      return name?.trim() === label && !node.matches(':disabled, [aria-disabled=true]') &&
+        node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+    });
+  }, { timeout: checkTimeout }, kind, label);
+  try {
+    await element.asElement().click();
+  } finally {
+    await element.dispose();
+  }
+}
+
+async function checkShot(page, name, click) {
+  if (name === '04-settings-group' || name === '06-settings-community') {
+    await page.waitForSelector('.whatsapp-info-row[data-info-page="bots"]', { visible: true });
+    const settingsPages = await page.$$eval('.whatsapp-info-row[data-info-page]', rows => rows.map(row => row.dataset.infoPage));
+    assert.ok(!settingsPages.includes('community') && !settingsPages.includes('fixture'));
+    if (name === '06-settings-community') {
+      assert.ok(settingsPages.includes('groups'));
+      assert.ok(!settingsPages.includes('chat-settings'));
+    } else {
+      assert.ok(settingsPages.includes('chat-settings'));
+    }
+  }
+  if (name === '12-old-communities-link') {
+    await page.waitForSelector('.whatsapp-info-detail-header h2', { visible: true });
+    assert.equal(await page.$eval('.whatsapp-info-detail-header h2', heading => heading.textContent), 'Groups');
+  }
+  if (name === '26-members-desktop' || name === '27-members-phone') await checkMembers(page);
+  if (name === '28-profile-usage') await checkProfileUsage(page);
+  for (const target of click ?? []) await clickTarget(page, target);
+  if (name.startsWith('02-')) {
+    const frame = await archiveFrame(page);
+    await frame.waitForSelector('[data-archive-delivery="fixture-walk-3"][data-status="read"]');
+  }
+  if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Choose crew"]', { visible: true });
+  if (/^(05|07)-/.test(name)) await page.waitForSelector('input[aria-label="Profile name"]', { visible: true });
+  if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
+  if (name.startsWith('17-')) await page.waitForSelector('.plugin-tool-result', { visible: true });
+  if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value.includes('Forecast for Sintra'));
+  if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
+  if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
+}
+
+async function runShot(browser, origin, [name, url, width, height, click]) {
+  const failures = [];
+  const consoleErrors = [];
+  let page;
+  try {
+    page = await browser.newPage();
+    page.setDefaultTimeout(checkTimeout);
+    page.on('pageerror', error => failures.push(process.env.SHOTS_DEV ? error.stack ?? error.message : error.message));
+    page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+    await page.setRequestInterception(true);
+    page.on('request', async request => {
+      try {
+        const url = new URL(request.url());
+        if (url.origin === origin || url.protocol === 'blob:' || url.protocol === 'data:') await request.continue();
+        else await request.abort('blockedbyclient');
+      } catch (error) {
+        if (!page.isClosed()) consoleErrors.push('Fixture request failed. ' + error.message);
+      }
+    });
+    await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: width < 768, hasTouch: width < 768 });
+    await page.goto(origin + url, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitForState(page, 'Expected the ' + shotTheme + ' theme', () => document.documentElement.dataset.theme ?? null,
+      observed => observed === shotTheme);
+    if (width >= 768) {
+      await waitForState(page, 'Expected the desktop sidebar beside the content', desktopLayout, ({ sidebar, content }) =>
+        sidebar?.width > 0 && content?.width > 0 && sidebar.right <= content.left + 1 &&
+        Math.min(sidebar.bottom, content.bottom) > Math.max(sidebar.top, content.top));
+    }
+    await waitForState(page, 'Expected the local Adwaita Sans font to load', () => [...document.fonts]
+      .map(font => ({ family: font.family.replace(/["']/g, ''), status: font.status })),
+      fonts => fonts.some(font => font.family === 'Adwaita Sans' && font.status === 'loaded'));
+    await checkShot(page, name, click);
+  } catch (error) {
+    failures.push(error.message);
+  } finally {
+    if (page) {
+      try {
+        await page.screenshot({ path: path.join(out, name + '.png'), fullPage: false });
+        console.log('shot ' + name + ' -> ' + page.url().replace(origin, ''));
+      } catch (error) {
+        failures.push('Screenshot failed. ' + error.message);
+      }
+      if (failures.length || consoleErrors.length) {
+        const inspect = name.startsWith('38-') ? notificationState : /^(26|27)-/.test(name) ? memberState :
+          /^(35|36|37|40)-/.test(name) ? presenceState : desktopLayout;
+        const observed = await page.evaluate(inspect).catch(error => ({ unavailable: error.message }));
+        console.error(name + ' observed ' + JSON.stringify(observed));
+      }
+      await page.close().catch(error => failures.push('Page close failed. ' + error.message));
+    }
+  }
+  for (const error of new Set(consoleErrors)) failures.push('Browser console error. ' + error);
+  return failures.map(failure => name + ' — ' + failure);
 }
 
 (async () => {
-  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'], userDataDir: path.join(root, 'profile'),
-    ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
-  const errors = [];
+  if (shotTheme !== 'light' && shotTheme !== 'dark') throw new Error('SHOTS_THEME must be light or dark');
+  const prefixes = (process.env.SHOTS_ONLY ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  const selected = shots.filter(([name]) => !prefixes.length || prefixes.some(prefix => name.startsWith(prefix)));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'chats-shots-'));
+  const failures = [];
+  let browser, server;
   try {
-    const page = await browser.newPage();
-    page.on('pageerror', e => errors.push(e.message + (process.env.SHOTS_DEV ? '\n' + (e.stack || '').split('\n').slice(0, 8).join('\n') : '')));
-    page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-    await page.setRequestInterception(true);
-    page.on('request', r => {
-      const url = new URL(r.url());
-      const asset = ['/client.js', '/client-fixture.js', '/client.css'].includes(url.pathname);
-      if (url.hostname !== '127.0.0.1') return r.respond({ status: 404, body: '' });
-      const file = path.join(root, asset ? url.pathname : 'index.html');
-      r.respond({ status: 200, contentType: asset ? (url.pathname.endsWith('.css') ? 'text/css' : 'text/javascript') : 'text/html', body: fs.readFileSync(file) });
-    });
-    for (const [name, url, width, height, click] of shots.filter(shot => !process.env.SHOTS_ONLY || shot[0].startsWith(process.env.SHOTS_ONLY))) {
-      await page.setViewport({ width, height, deviceScaleFactor: 1, isMobile: width < 768, hasTouch: width < 768 });
-      await page.goto('http://127.0.0.1:18765' + url, { waitUntil: 'networkidle0' });
-      await new Promise(resolve => setTimeout(resolve, 900));
-      if (name === '04-settings-group' || name === '06-settings-community') {
-        await page.waitForSelector('.whatsapp-info-row[data-info-page="bots"]', { visible: true });
-        const settingsPages = await page.$$eval('.whatsapp-info-row[data-info-page]', rows => rows.map(row => row.dataset.infoPage));
-        assert.ok(!settingsPages.includes('community') && !settingsPages.includes('fixture'));
-        if (name === '06-settings-community') {
-          assert.ok(settingsPages.includes('groups'));
-          assert.ok(!settingsPages.includes('chat-settings'));
-        } else {
-          assert.ok(settingsPages.includes('chat-settings'));
-        }
-      }
-      if (name === '12-old-communities-link') {
-        await page.waitForSelector('.whatsapp-info-detail-header h2', { visible: true });
-        assert.equal(await page.$eval('.whatsapp-info-detail-header h2', heading => heading.textContent), 'Groups');
-      }
-      if (name === '26-members-desktop' || name === '27-members-phone') await checkMembers(page);
-      if (name === '28-profile-usage') await checkProfileUsage(page);
-      for (const target of click ?? []) {
-        // 'text/X' clicks the innermost visible element whose own text is X (menu items, buttons).
-        const done = target.startsWith('text/') ? await page.evaluate(label => {
-          const nodes = [...document.querySelectorAll('button, [role=menuitem], li, span')].filter(node => node.textContent.trim() === label && node.offsetParent !== null);
-          const node = nodes[nodes.length - 1]; if (!node) return false; node.click(); return true;
-        }, target.slice(5)) : await page.click(target).then(() => true, () => false);
-        if (!done) errors.push(name + ': click ' + target);
-        await new Promise(resolve => setTimeout(resolve, 700));
-      }
-      if (process.env.SHOTS_DEV) console.log(name, await page.evaluate(() => { const w = document.querySelector('.conversation-workspace');
-        return w ? JSON.stringify({ var: w.style.getPropertyValue('--conversation-list-width'), client: w.clientWidth, scroll: w.scrollWidth, stored: localStorage.getItem('wabp-conversation-list-width'),
-          cols: getComputedStyle(w).gridTemplateColumns }) : 'none'; }));
-      await page.screenshot({ path: path.join(out, name + '.png'), fullPage: false });
-      console.log('shot ' + name + ' -> ' + page.url().replace('http://127.0.0.1:18765', ''));
+    await prepareAssets(root);
+    fs.mkdirSync(out, { recursive: true });
+    browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox', '--lang=en-US'], userDataDir: path.join(root, 'profile'),
+      ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
+    server = await serveAssets(root);
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    for (const shot of selected) failures.push(...await runShot(browser, origin, shot));
+  } finally {
+    try { await browser?.close(); }
+    finally {
+      if (server) await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+      fs.rmSync(root, { recursive: true });
     }
-  } finally { await browser.close(); }
-  if (errors.length) console.log('PAGE ERRORS:\n' + [...new Set(errors)].join('\n'));
-})().catch(error => { console.error(error); process.exit(1); });
+  }
+  if (failures.length) {
+    console.error('SHOT FAILURES\n' + failures.join('\n'));
+    process.exitCode = 1;
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,15 +1,27 @@
 // Offline screenshots of the Chats composer (USER 12-11). Sample data only (invented names); no server, no WhatsApp.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { Application, ControlScope } from '@topomare/ui';
+import { AppearanceProvider, Application } from '@topomare/ui';
+import { OperatorEditActivityProvider } from '../../src/platform/operatorConsole/client/src/app/editActivity';
 import { WhatsAppWebOverlayProvider } from '../../src/platform/operatorConsole/client/src/pages/whatsappWeb/WhatsAppWebOverlay';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AccountContextProvider } from '../../src/platform/operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../../src/platform/operatorConsole/client/src/layout/OperatorLayout';
+import { sessionDrafts } from '../../src/platform/operatorConsole/client/src/app/sessionDrafts';
+import { ChatNotificationOwner } from '../../src/platform/operatorConsole/client/src/pages/notifications/chatNotifications';
 import { PageRouter } from '../../src/platform/operatorConsole/client/src/app/routes';
 import { workspacePresentation } from '../../src/platform/operatorConsole/workspacePresentation';
-import { filterInbox, pageInbox, sortInbox, type CrewInbox, type InboxChat, type InboxItem } from '../../src/platform/operatorConsole/crewInboxContract';
+import { filterInbox, pageInbox, sortInbox, type CrewInbox, type InboxChat, type InboxItem, type InboxOrganization } from '../../src/platform/operatorConsole/crewInboxContract';
 import type { ChatServing } from '../../src/platform/operatorConsole/chatServingContract';
+import type { Directory } from '../../src/platform/operatorConsole/client/src/pages/runtime/CrewRuleEditor';
+import type { OperatorConsoleOverviewState } from '../../src/platform/operatorConsole/types';
+import type { WhatsAppWebStatus } from '../../src/platform/operatorConsole/client/src/types';
+
+const params = new URLSearchParams(location.search);
+const livePreview = params.get('live');
+const anaId = '351910000412@s.whatsapp.net';
+const neighbourId = 'neigh@g.us';
+const liveMarker = '2026-12-11T11:54:00.000Z';
 
 const raw = [
   { id: 'chat-archive', path: '/whatsapp/archive', title: 'Conversations', navLabel: 'Conversations', renderer: 'chatArchive', runtimeContext: 'single-required' },
@@ -21,7 +33,12 @@ const raw = [
   { id: 'platform-language', path: '/platform/language', title: 'Language', navLabel: 'Language', renderer: 'language', runtimeContext: 'single-required' },
   { id: 'whatsapp-accounts-providers', path: '/platform/whatsapp-accounts-providers', title: 'Account settings', navLabel: 'Account settings', navHidden: true,
     accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' }, apiPath: '/api/v1/accounts', runtimeContext: 'hidden', renderer: 'whatsAppAccountsProviders' },
-  { id: 'whatsapp-web', path: '/platform/whatsapp-web', title: 'WhatsApp Remote', navLabel: 'WhatsApp Remote', renderer: 'whatsAppWeb', runtimeContext: 'single-required' }
+  { id: 'whatsapp-web', path: '/platform/whatsapp-web', title: 'WhatsApp Remote', navLabel: 'WhatsApp Remote', renderer: 'whatsAppWeb', runtimeContext: 'single-required' },
+  ...(livePreview === 'preferences' ? [{
+    id: 'operator-notifications', path: '/operator-console/notifications', title: 'Attention', navLabel: 'Attention',
+    renderer: 'notifications', runtimeContext: 'hidden', apiPath: '/api/v1/operator-console/notifications',
+    rendererOptions: { preferencesApiPath: '/api/v1/operator-console/notifications/preferences' }
+  }] : [])
 ].map((page, order) => ({ order, description: '', ...page }));
 const pages: any = workspacePresentation({ id: 'fixture', pages: raw } as any).pages;
 const manifest: any = { product: { name: 'WABP', version: 'fixture' }, modules: [{ id: 'fixture', pages, actions: [] }], navigation: {} };
@@ -77,7 +94,58 @@ const items: InboxItem[] = [
 ];
 const inboxBots = [{ bindingId: 'mara', name: 'Mara', standing: 'employer' as const }, { bindingId: 'gil', name: 'Gil', standing: 'worker' as const }];
 const allChats = items.flatMap(item => item.type === 'chat' ? [item.chat] : [item.community.root, ...item.community.children, ...item.community.former.flatMap(g => g.chats)]);
+const liveOrganization: InboxOrganization = {
+  favouritesAvailable: true, listsAvailable: true,
+  lists: [
+    { key: 'mara:walks', name: 'Weekend walks', bindingId: 'mara' },
+    { key: 'gil:climb', name: 'Climbing members', bindingId: 'gil' }
+  ]
+};
+function livePerson(id: string, title: string, hours: number, extra: Partial<InboxChat> = {}): InboxChat {
+  return person(id, title, { actionBindingId: 'mara', favourite: false, ...withMsgs(hours, 5, title, 'See you this weekend'), ...extra });
+}
+const liveChats: InboxChat[] = [
+  livePerson('351910000412', 'Ana Ribeiro', 1, {
+    pinned: true, unreadCount: 2, favourite: true, listKeys: ['mara:walks'],
+    lastMessage: msg(1, 'Ana Ribeiro', 'See you Saturday!')
+  }),
+  livePerson('351910000733', 'Rui Costa', 0.02, {
+    unreadCount: null, mutedUntil: '2099-01-01T00:00:00Z',
+    lastMessage: { ...msg(0.02, 'Mara', 'Your place is confirmed.'), delivery: 'delivered' }
+  }),
+  livePerson('351910000158', 'Eva Lopes', 0.03, { unreadCount: 0 }),
+  livePerson('351910000222', 'Carla Dias', 0.04, {
+    unreadCount: 0, favourite: true, listKeys: ['gil:climb'],
+    lastMessage: { ...msg(0.04, 'Mara', 'Here is the route.'), delivery: 'sent' }
+  }),
+  group(neighbourId, 'Neighbours', {
+    actionBindingId: 'mara', members: 19, unreadCount: 3, mentioned: true, favourite: false,
+    ...withMsgs(0.05, 165, 'Bernardo', 'The lift works again')
+  }),
+  livePerson('351910000310', 'Duarte Silva', 0.06, {
+    unreadCount: 100, messageCount: 105, lastMessage: msg(0.06, 'Duarte Silva', 'Thanks for organising the walk.')
+  }),
+  livePerson('351910000901', 'Bruno Matos', 0.07, {
+    unreadCount: 0, lastMessage: { ...msg(0.07, 'Mara', 'I’ve added you to the list.'), delivery: 'read' }
+  }),
+  livePerson('351910000555', 'Inês Rocha', 0.08, { archived: true, unreadCount: 0 })
+];
+const liveItems = liveChats.map(chat => ({ type: 'chat' as const, chat }));
+if (livePreview) sessionDrafts.set('mara:351910000158@s.whatsapp.net', 'Can you bring a water bottle?');
+
 function inbox(body: any): CrewInbox {
+  if (livePreview) {
+    const filtered = sortInbox(filterInbox(liveItems, body), body.sort ?? 'recent');
+    const page = pageInbox(filtered, body);
+    const chat = liveChats.find(candidate => candidate.id === body.chatId);
+    return {
+      crewId: 'crew-1', bots: inboxBots, organization: liveOrganization,
+      items: page.items, total: filtered.length, nextCursor: page.nextCursor,
+      counts: { people: 7, communities: 0, groups: 1, fixtures: 0, former: 0 },
+      ...(chat ? { focus: { chat } } : {})
+    };
+  }
+
   if (body.crewId === 'desk') return { crewId: 'desk', bots: [{ bindingId: 'desk', name: 'Helpdesk', standing: 'solo' }], items: [], total: 0, nextCursor: null, counts: { people: 0, communities: 0, groups: 0, fixtures: 0, former: 0 } };
   if (body.crewId === 'crew-2') {
     const crew2 = sortInbox(filterInbox(items.filter(item => item.type === 'chat'), body), body.sort ?? 'recent');
@@ -124,11 +192,11 @@ function surfaces(chatId: string) {
   const governor = { pluginId: 'official.community-governor', pluginName: 'Community Governor' };
   return { chatId, runtimeBindingId: 'mara', profileId: 'p-walk',
     composerTools: [
-      { ...em, id: 'event', label: 'Event from this profile', description: 'Next outing, with place and reminders', icon: 'calendar',
+      { ...em, id: 'event', contextKey: 'p-walk', label: 'Event from this profile', description: 'Next outing, with place and reminders', icon: 'calendar',
         input: { type: 'object', properties: { day: { type: 'enum', label: 'Day', required: true, enum: [{ value: 'sat', label: 'Saturday 13 Dec' }, { value: 'sun', label: 'Sunday 14 Dec' }] },
           place: { type: 'string', label: 'Meeting point', required: true } } }, defaults: { day: 'sat', place: 'Sintra station' } },
       ...(group ? [{ ...em, id: 'rsvp', label: 'Who is coming?', description: 'A poll for the next event', icon: 'list-checks', input: { type: 'object', properties: {} } }] : []),
-      { ...weather, id: 'forecast', label: 'Forecast', description: 'Weather for a place and day', icon: 'cloud-sun',
+      { ...weather, id: 'forecast', contextKey: 'p-walk', label: 'Forecast', description: 'Weather for a place and day', icon: 'cloud-sun',
         input: { type: 'object', properties: { place: { type: 'string', label: 'Place', required: true }, day: { type: 'enum', label: 'Day', enum: [{ value: 'today', label: 'Today' }, { value: 'sat', label: 'Saturday' }] } } },
         defaults: { place: 'Sintra', day: 'sat' } },
       ...(group ? [{ ...news, id: 'digest', label: 'Member news digest', description: 'This week in the group', icon: 'newspaper', input: { type: 'object', properties: {} } }] : [])
@@ -155,11 +223,6 @@ function draft(body: any) {
     note: 'Weather data from the profile\'s forecast source.' };
 }
 const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAD0lEQVR4nGNgyPREIGQOAEYiBZHhm6FNAAAAAElFTkSuQmCC';
-const transcript = `<!doctype html><meta charset="utf-8"><style>body{font:14px system-ui;background:#0b1410;color:#e8efe9;margin:0;padding:16px}
-.m{max-width:420px;margin:8px 0;padding:8px 12px;border-radius:10px;background:#1c2e25}.m.me{margin-left:auto;background:#1f5240}.a{color:#58c59d;font-size:12px}.t{color:#93ab9f;font-size:11px;margin-left:8px}</style>
-<div class="m"><span class="a">Rita Alves</span><span class="t">11:02</span><div>Can someone bring the map?</div></div>
-<div class="m"><span class="a">Tomás</span><span class="t">11:05</span><div>I have one from last time 🗺️</div></div>
-<div class="m me"><span class="a">Mara</span><span class="t">11:09</span><div>Saturday: meet at 9:00 at the station. Forecast: sun, 14 °C.</div></div>`;
 const PORTRAIT: Record<string, [string, string, string]> = { mara: ['#2f6f5e', '#f1c7a3', '#3b2a20'], gil: ['#3d4f8f', '#d9a27c', '#1f1a17'],
   desk: ['#6b5b2e', '#e6e0cf', '#6b5b2e'], ria: ['#7a3f5f', '#e8b996', '#5a2d1c'], tome: ['#2e5f7a', '#c48a63', '#2a1d14'], vera: ['#5f4a8a', '#f0cfb2', '#c9772f'],
   luis: ['#4a6b2e', '#b97f5a', '#1d1713'], nuno: ['#5a5a5a', '#d6a785', '#40342b'], iris: ['#8a5a2e', '#f2d2bb', '#232323'] };
@@ -177,10 +240,69 @@ const accountsData = (() => {
     whatsAppSessionWid: id, whatsAppSessionLastReadyAt: null, settings: { waPrimaryTransportProvider: 'whatsmeow' }, bot: { running: id !== 'desk' && id !== 'nuno' } }));
   return { accounts, runtimes, sessions: [], transportProviders: [], launcher: {} };
 })();
+type ManagedUnit = Directory['units']['managed'][number];
+function managedUnit(id: string, name: string, kind: ManagedUnit['kind'], profileId: string, rootChatId: string | null, chatIds: string[]): ManagedUnit {
+  return {
+    id, name, kind, rootChatId, responsible: 'Mara + Gil', gaps: 0,
+    chats: chatIds.map(chatId => ({ id: chatId, chatId, unitId: id, name: allChats.find(chat => chat.id === chatId)?.title ?? name,
+      origin: chatId === rootChatId ? 'ROOT' : 'GOVERNOR_DERIVED', derivedByPluginId: null, createdAt: new Date(at(0)), updatedAt: new Date(at(0)) })),
+    owner: { unitId: id, revision: 1, crewId: 'crew-1', soloBotId: null, publicName: null, acceptStrangers: false, defaultProfileId: profileId, specialists: [] },
+    members: inboxBots.map(bot => ({ botId: bot.bindingId, name: bot.name, bindingId: bot.bindingId, ready: true, specialist: false,
+      profileId, gaps: 0, coverage: [] })),
+    profiles: [{ id: profileId, name, importedFrom: null, retired: false }]
+  };
+}
+const directory: Directory = {
+  units: { crews: [{ id: 'crew-1', name: 'Mara + Gil' }], unassigned: [], managed: [
+    managedUnit('u-walk', 'Walking club', 'COMMUNITY', 'p-walk', 'walk-root@g.us',
+      [walking.community.root.id, ...walking.community.children.map(chat => chat.id)]),
+    managedUnit('direct:person:ana', 'Ana Ribeiro', 'PERSONAL', 'p-ana', null, [])
+  ] },
+  accounts: bots.map(bot => ({ id: bot.whatsAppAccountId, name: bot.label, bindingId: bot.runtimeBindingId, running: bot.running,
+    state: 'READY', envFile: undefined, retiredAt: null, restrictions: [], chats: 0, privateAssignments: 0, ready: false })),
+  bots: [], rules: [], profiles: [], plugins: [], pendingVoices: 0
+};
+const overview: OperatorConsoleOverviewState = {
+  generatedAt: at(0), overallStatus: 'ok',
+  summary: { totalAccounts: 0, totalRuntimes: 0, runningRuntimes: 0, whatsappReadyRuntimes: 0,
+    actionRequired: 0, installedPlugins: 0, pluginUpdates: 0, recentAuditEvents: 0 },
+  health: { operatorConsole: { ok: true, service: 'operator-console' }, database: { ok: true, connected: true, migrated: true },
+    runtimeBridge: { available: 0, unavailable: 0 } },
+  runtimes: [], plugins: { installed: 0, updatesAvailable: 0, incompatible: 0, skippedRuntimePlugins: 0, registryIssues: 0, dangerousInstalled: 0, rows: [] },
+  incidents: [], recentActivity: []
+};
+declare global {
+  interface Window {
+    fixtureTheme?: 'light' | 'dark';
+    fixtureTranscripts?: Record<string, { html: string; total: number }>;
+    fixtureWebStatus: WhatsAppWebStatus;
+    emitFixtureTyping?: () => Promise<boolean>;
+  }
+}
+
+if (livePreview === 'list') {
+  const localFetch = window.fetch.bind(window);
+  window.emitFixtureTyping = async () => (await localFetch('/fixture/typing', { method: 'POST' })).status === 204;
+}
+let notificationPreferences = { enabled: true, sound: true, hidePreview: true };
+if (livePreview === 'preferences') {
+  Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'denied' } });
+}
+
 (window as any).fetch = async (url: string, opts: any = {}) => {
   const u = new URL(String(url), location.origin), path = u.pathname, body = opts.body ? JSON.parse(opts.body) : {};
   const ok = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
   if (path === '/api/v1/accounts') return ok(accountsData);
+  if (path === '/api/v1/bots') return ok(directory);
+  if (path === '/api/v1/operator-console/overview') return ok(overview);
+  if (path === '/api/v1/operator-console/chat-notification-preferences') {
+    if (opts.method === 'PATCH') notificationPreferences = { ...notificationPreferences, ...body };
+    return ok(notificationPreferences);
+  }
+  if (path === '/api/v1/operator-console/notifications/preferences') return ok({ categories: [] });
+  if (path === '/api/v1/operator-console/notifications') return ok({
+    notifications: [], nextCursor: null, generatedAt: at(0), summary: { active: 0, unread: 0, critical: 0, warning: 0, collection: { stale: false } }
+  });
   if (path.includes('/notifications')) return ok({ unread: 0, active: 0, actionable: 0, notifications: [] });
   if (path === '/api/v1/scopes/list') return ok([{ id: 'p-walk', name: 'Walking club' }, { id: 'p-quiet', name: 'Quiet helper' }, { id: 'p-trail', name: 'Trail runners' }]);
   if (path === '/api/v1/scopes/tree') return ok({ roots: [{ id: 'p-walk', name: 'Walking club', kind: 'GROUP', children: [] }] });
@@ -195,7 +317,25 @@ const accountsData = (() => {
   ] } });
   if (path === '/api/v1/operator-console/chat-surfaces') return ok(surfaces(u.searchParams.get('chatId') ?? ''));
   if (path === '/api/v1/operator-console/chat-surfaces/draft') return ok(draft(body));
-  if (path === '/api/v1/chat/archive/view') return ok({ schemaVersion: 1, html: transcript, total: 3, pageInfo: { nextCursor: null, hasNextPage: false } });
+  const chatId = u.searchParams.get('chatId');
+  if (path === '/api/v1/whatsapp/opening-unread') return ok({
+    members: chatId === neighbourId && livePreview ? ['Bernardo Lima', 'Eva Lopes', 'Rui Costa'] : [],
+    unread: livePreview && chatId === anaId ? {
+      marker: liveMarker, count: 2, archiveBindingId: 'mara',
+      page: { messageId: 'fixture-incoming-1', cursor: null, page: 1, snapshot: at(0) }
+    } : null
+  });
+  if (path === '/api/v1/whatsapp/presence') {
+    if (opts.method === 'POST' || !livePreview) return ok([]);
+    const expiresAt = Date.now() + 60_000;
+    if (chatId === anaId) return ok([{ kind: livePreview === 'typing' ? 'typing' : 'online', expiresAt }]);
+    if (chatId === neighbourId) return ok([{ kind: 'typing', name: 'Bernardo Lima', expiresAt }]);
+    return ok([]);
+  }
+  if (path === '/api/v1/chat/archive/view') {
+    return ok({ schemaVersion: 1, ...(window.fixtureTranscripts?.[chatId ?? ''] ?? window.fixtureTranscripts?.empty),
+      pageInfo: { nextCursor: null, hasNextPage: false, snapshot: at(0) } });
+  }
   if (path === '/api/v1/chat/archive/messages') return ok({ items: [] });
   if (path === '/api/v1/groups/tree') return ok({ ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings: [], selectedBinding: null, lifecycle: [], historicalRelationships: [] });
   if (path === '/api/v1/groups/walk-root%40g.us/live') return ok({ status: null, metadata: { displayName: 'Walking club' },
@@ -210,7 +350,7 @@ const accountsData = (() => {
     attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
-  if (path === '/api/v1/whatsapp-web/status') return ok(webStatus);
+  if (path === '/api/v1/whatsapp-web/status') return ok(window.fixtureWebStatus);
   if (path === '/api/v1/whatsapp-web/compatibility-target') return ok({ targets: [] });
   if (path === '/api/v1/whatsapp-web/compatibility') return ok({ installed: { revision: 'c3a4f1e09b2d7a55', consoleRevision: null } });
   if (path.startsWith('/api/v1/primary-device/workspace-link')) return ok({ link: null });
@@ -218,23 +358,25 @@ const accountsData = (() => {
   return ok({});
 };
 
-const webStatus = { state: 'running', running: true, starting: false, whatsAppSessionId: 'mara', activeWhatsAppSessionId: 'mara', viewerCount: 1, controllerViewerId: null,
-  interactiveSurface: null, lastFrameAt: new Date(Date.now() - 4000).toISOString(), lastError: null, url: 'https://web.whatsapp.com/', title: 'WhatsApp',
-  profilePath: '/app/data/operator-console-whatsapp-web/mara', expectedAccountWid: '351910000101@s.whatsapp.net', expectedAccountPhoneNumber: '+351 910 000 101',
-  observedWid: '351910000101@s.whatsapp.net', identityStatus: 'matched', settings: { overlayEnabled: true, defaultMode: 'view_only' }, display: 'web',
-  choices: { primary: { open: false, view: true, interact: true, recommended: false, notice: null }, linkedDevice: { open: true, view: true, interact: true, recommended: true, notice: null } } };
 // A visit that came from the floating window's "Open in WhatsApp Remote": the page and window it left.
 if (new URLSearchParams(location.search).get('from') === 'bubble') sessionStorage.setItem('operator-console.native-ui.bubble-return.v1',
   JSON.stringify({ path: '/chats?runtimeBindingId=mara&chatId=walk-sat%40g.us', label: 'Chats', runtimeBindingId: 'mara', overlay: { x: 980, y: 140, width: 398, height: 760, minimized: false, layout: 'phone' } }));
 
-createRoot(document.getElementById('root')!).render(<ControlScope><Application><BrowserRouter>
-  <FixtureRuntime /></BrowserRouter></Application></ControlScope>);
+createRoot(document.getElementById('root')!).render(
+  <AppearanceProvider app="wabp-console" theme={window.fixtureTheme ?? 'light'}>
+    <Application>
+      <OperatorEditActivityProvider>
+        <BrowserRouter><FixtureRuntime /></BrowserRouter>
+      </OperatorEditActivityProvider>
+    </Application>
+  </AppearanceProvider>
+);
 
 function FixtureRuntime() {
   const [selected, setSelected] = React.useState(new URLSearchParams(location.search).get('runtimeBindingId') ?? 'mara');
   const runtimeContext: any = { state: { bots, counts: { total: bots.length, running: bots.filter(bot => bot.running).length } }, selectedRuntimeBindingId: selected, setSelectedRuntimeBindingId: setSelected, reload: async () => { }, loading: false };
   return <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={() => { }}>{selectedRuntime =>
-    <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}><WhatsAppWebOverlayProvider runtimeContext={selectedRuntime} pages={pages}><Routes>
-      <Route path="*" element={<PageRouter manifest={manifest} pages={pages} refreshKey={0} runtimeContext={selectedRuntime} onAuthLost={() => { }} />} />
-    </Routes></WhatsAppWebOverlayProvider></OperatorLayout>}</AccountContextProvider>;
+    <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}><WhatsAppWebOverlayProvider runtimeContext={selectedRuntime} pages={pages}><ChatNotificationOwner.Provider value={livePreview === 'preferences' ? 'fixture:operator' : ''}><Routes>
+      <Route path="*" element={<PageRouter canAggregate={Boolean(livePreview)} manifest={manifest} pages={pages} refreshKey={0} runtimeContext={selectedRuntime} onAuthLost={() => { }} />} />
+    </Routes></ChatNotificationOwner.Provider></WhatsAppWebOverlayProvider></OperatorLayout>}</AccountContextProvider>;
 }
