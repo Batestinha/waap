@@ -7,7 +7,7 @@ import { ActionIcon } from '../../components/ActionIcon';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { AccountTelephony } from '../dovecote/DovecotePage';
-import {CloudConnectionPanel,appTypeLabel} from './CloudConnectionPanel';
+import { CloudConnectionPanel } from './CloudConnectionPanel';
 import { PrimaryDeviceConnect } from './PrimaryDeviceConnect';
 import { AccountLifecycle, lifecycleDestination, type LinkedDevice } from './AccountLifecycle';
 import { DeviceLinkButton, PrimaryDeviceAccountPanel, startDeviceLink, useDeviceAccountPolling } from './PrimaryDeviceAccountPanel';
@@ -141,8 +141,8 @@ function AccountDetail(props: {
       backLabel={accountHome ? "Back to accounts" : props.account.displayLabel + " · Account overview"}
       leading={<AccountAvatar name={props.account.displayLabel} src={props.account.profilePictureUrl} size={40} />}
       title={props.account.displayLabel}
-      subtitle={<>{props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber} · {appTypeLabel(props.account.appType)}</>}
-      tabs={props.tabs}
+      subtitle={props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber}
+      tabs={accountHome ? undefined : props.tabs}
       activeTab={props.tab}
       onTab={(id) => props.onTab(id as AccountTab)}
     />
@@ -170,14 +170,19 @@ function AccountDetail(props: {
       {web ? <WhatsAppWebConnectionPanel runtimeBindingId={runtime?.runtimeBindingId} whatsAppSessionId={props.account.whatsAppSessionId} label={props.account.displayLabel}
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
       {accountHome && runtime && props.account.whatsAppAccountId ? <>
-        <CloudConnectionPanel binding={runtime.runtimeBindingId} onChanged={props.onChanged} />
-        <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
-        <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} />
-        {toolProfiles.length > 0 && <Section title="Account tools"><ProfilePicker aria-label="Profile for account tools" placeholder="Choose a Bot Profile"
-          value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
-          onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
+        <CloudConnectionPanel binding={runtime.runtimeBindingId} accountType={props.account.appType} onChanged={props.onChanged} />
+        <Section boxed title="Account tools">
+          <SettingRow label="Chats and contacts">
+            <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} />
+          </SettingRow>
+          <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
+          {toolProfiles.length > 0 && <SettingRow label="Bot Profile">
+            <ProfilePicker aria-label="Bot Profile for account tools" placeholder="Choose a Bot Profile"
+              value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
+              onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
+          </SettingRow>}
           {activeProfile && <ContextualExtensions {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
-        </Section>}
+        </Section>
       </> : null}
       {accountHome && props.account.whatsAppAccountId && <DangerZone>
         <DangerRow title="Delete this account" description="Removes this account, its device links and bot runtime. Shared Bot Profiles, groups and communities owned by the account block deletion." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />

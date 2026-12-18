@@ -8,7 +8,7 @@ import { ActionIcon } from '../../components/ActionIcon';
 import { storeExpansion } from '../../../../brand';
 import { authenticationLocale } from '../../api/browser-auth';
 import { ItemDetails } from '../../components/ItemDetails';
-import { EntityRow } from '../../components/modern';
+import { EntityRow, Section } from '../../components/modern';
 import { PageSearch } from '../../components/PageSearch';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageViewSelector } from '../../components/PageViewSelector';
@@ -519,8 +519,7 @@ function PluginDetailPage(props: {
           if (!props.management) return packagePanel;
           const profiles = asArray(data.enabledProfiles).map(asRecord);
           return <>
-            <section className="plugin-about">
-              <h3 className="plugin-about-title"><>Used by</></h3>
+            <Section boxed title="Used by">
               {settings && <Link to={withQueryParams(settings.path, {
                 runtimeBindingId: props.runtimeBindingId, scopeId: params.get('scopeId'), returnTo
               })}>Configure in Bots</Link>}
@@ -533,7 +532,7 @@ function PluginDetailPage(props: {
                     ? <Link to={withQueryParams(settings.path, { runtimeBindingId, scopeId: stringValue(profile.id), returnTo })}>{label}</Link>
                     : label}</ListRow>;
                 }} />
-            </section>
+            </Section>
             {packagePanel}
           </>;
         }}
@@ -634,21 +633,18 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
           }, { id: 'manage', label: 'Manage plugin', icon: <Settings size={16} />, run: () => setManageOpen(true) }] : []}
         />
       </section>
-      {commands.length ? <section className="plugin-about">
-        <h3 className="plugin-about-title"><>What it adds</></h3>
+      {commands.length ? <Section boxed title="What it adds">
         <p className="plugin-about-text">{commands.length === 1 ? 'One command: ' : `${commands.length} commands: `}{commands.map((command, index) =>
           <span key={command}>{index ? ', ' : ''}<code>{command}</code></span>)}.</p>
-      </section> : null}
-      <section className="plugin-about">
-        <h3 className="plugin-about-title"><>What it may do</></h3>
+      </Section> : null}
+      <Section boxed title="What it may do">
         <p className="plugin-about-text">
           {trust ? <>Trust level <strong>{trustLabels[trust] ?? trust.toLowerCase()}</strong>. </> : null}
           {permissions.length ? <>It asks for {permissions.join(', ')}. </> : 'It asks for no special permissions. '}
           {dangerous.length ? <span className="plugin-about-warning">It can {dangerous.join(', ')}.</span> : null}
         </p>
-      </section>
-      <section className="plugin-about">
-        <h3 className="plugin-about-title"><>Works with</></h3>
+      </Section>
+      <Section boxed title="Works with">
         {Array.isArray(props.detail.updateDependencyStatus)
           ? <>
               <p className="plugin-about-text">Now (version {stringValue(props.plugin.installedVersion)}):</p>
@@ -657,7 +653,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
               <PluginRelationshipList dependencies={props.detail.updateDependencyStatus} integrations={props.detail.updateIntegrationStatus} names={props.names} />
             </>
           : <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />}
-      </section>
+      </Section>
       {props.management && manageOpen ? <DialogPanel title="Manage plugin" open onDismiss={() => setManageOpen(false)}>
         <div className="plugin-more-body">
           <label className="plugin-more-row"><span>Trust level</span>
@@ -686,7 +682,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
         {props.plugin.installed ? <><ResourceList rows={skipped} /><ResourceList rows={asArray(props.detail.databases)} /></> : null}
       </details>
       {props.management && props.plugin.removalPending === true ? (
-        <section className="plugin-about plugin-removal"><h3 className="plugin-about-title"><>Removal is waiting</> · {pendingConsumers.length} pending</h3>
+        <Section boxed title={`Removal is waiting · ${pendingConsumers.length} pending`}>
           <Space direction="vertical" size="middle" className="full-width">
             <Alert
               withIcon
@@ -755,7 +751,7 @@ function PluginPackagePanel(props: { management: boolean; names: Map<string, str
             ) : null}
             {pendingAccounts.length > 0 ? <ResourceList rows={pendingAccounts} /> : null}
           </Space>
-        </section>
+        </Section>
       ) : null}
     </div>
   );

@@ -67,8 +67,6 @@
 .plugin-get-status > span:first-child { display: inline-flex; align-items: center; gap: 6px; color: var(--console-text); }
 .plugin-get-blocked { color: var(--console-critical); }
 .plugin-get-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.plugin-about { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.plugin-about-title { margin: 0; color: var(--console-text); }
 .plugin-about-text { margin: 0; color: var(--console-text-soft); }
 .plugin-about-text code, .plugin-facts code { font-size: .92em; }
 .plugin-about-warning { color: var(--console-warning); }

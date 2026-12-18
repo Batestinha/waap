@@ -1,5 +1,5 @@
 import {
-  useFormController, Field, useFeedback, Alert, Button, Checkbox, Form, Input, ConfirmationDialog, Space, BodyText, Heading,
+  useFormController, Field, useFeedback, Alert, Button, Checkbox, Form, Input, ConfirmationDialog, Space, BodyText,
   BodyParagraph, PasswordField,
 } from "#ui";
 
@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, errorMessage } from '../../api/client';
+import { Section, SettingRow } from '../../components/modern';
 import { StringListInput } from '../../components/SchemaForm';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { formLabel as t } from '../whatsapp/InlineFormEditor';
@@ -21,13 +22,13 @@ const bindingState = z.object({
   credentialsCheckedAt: z.string().nullish(), webhookVerifiedAt: z.string().nullish(), signedEventAt: z.string().nullish()
 });
 type State = z.infer<typeof bindingState>;
-export const appTypeLabel = (kind?: string) =>
+const appTypeLabel = (kind?: string) =>
   kind === 'personal'
     ? t('Personal', 'Pessoal')
     : kind === 'business'
       ? 'Business'
-      : t('Account type unknown', 'Tipo de conta desconhecido');
-export function CloudConnectionPanel({ binding, onChanged }: { binding: string; onChanged: () => void }) {
+      : t('Unknown', 'Desconhecido');
+export function CloudConnectionPanel({ binding, accountType, onChanged }: { binding: string; accountType?: string | undefined; onChanged: () => void }) {
   const base = '/api/v1/whatsapp-accounts/' + encodeURIComponent(binding) + '/cloud-binding';
   const [state, setState] = useState<State>();
   const [error, setError] = useState('');
@@ -98,12 +99,12 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
   const required = [{ required: true, message: t('Required', 'Obrigatório') }];
   const callback = state ? new URL(state.callbackPath, window.location.origin).href : '';
   return (
-    <section aria-label="Meta Cloud">
-      <Heading level={4}>Meta Cloud</Heading>
+    <Section boxed title="Meta Cloud">
       <Space direction="vertical" className="full-width">
-        <Space wrap>
-          <BodyText>{appTypeLabel(state?.account.appType)}</BodyText>
+        <SettingRow label={t('Account type', 'Tipo de conta') + ': ' + appTypeLabel(state?.account.appType ?? accountType)}>
           <Button
+            variant="text"
+            size="small"
             busy={busy}
             onClick={() =>
               void act(async () => {
@@ -113,7 +114,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           >
             {t('Refresh account type', 'Atualizar tipo de conta')}
           </Button>
-        </Space>
+        </SettingRow>
         {state && !business && (
           <BodyText type="secondary">
             {t(
@@ -172,6 +173,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           )}
           {business && connected && (
             <Button
+              variant="text"
               busy={busy}
               onClick={() =>
                 void act(async () => {
@@ -187,6 +189,7 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
           )}
           {state?.source === 'console' && (
             <Button
+              variant="text"
               destructive
               disabled={busy}
               onClick={() =>
@@ -273,6 +276,6 @@ export function CloudConnectionPanel({ binding, onChanged }: { binding: string; 
         </Form>
         {error && <Alert tone="error" title={error} />}
       </ConfirmationDialog>
-    </section>
+    </Section>
   );
 }

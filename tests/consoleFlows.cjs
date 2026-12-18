@@ -934,6 +934,61 @@ async function run(browser,width,lang){
     assert.deepEqual(errors,[]);
     return;
   }
+  if (process.env.SECTION_CONSISTENCY) {
+    fixtures['cloud-binding'] = {
+      account: { appType: 'business' }, source: 'none', revision: 0, callbackPath: '/webhooks/whatsapp/flows/fixture',
+    };
+    fixtures['whatsapp-accounts-providers'].accounts[0].appType = 'business';
+    await go('/whatsapp-accounts-providers');
+    const connect = await page.waitForSelector('button[aria-label="Connect account"][data-variant="primary"]', { visible: true });
+    assert(connect);
+    await page.click('.account-directory .m-row-main');
+    const details = '.account-settings-workspace .m-detail-body';
+    await page.waitForSelector(details + ' button[aria-label="Sync chats and contacts"]', { visible: true });
+    await page.waitForFunction(selector =>
+      [...document.querySelectorAll(selector + ' button')].some(button => button.textContent.trim() === 'Connect Meta Cloud'), {}, details);
+    assert.equal(await page.$('.account-settings-workspace .m-panel-tabs'), null);
+    const sections = await page.$$eval(details + ' section[aria-labelledby]', sections => sections.map(section => {
+      const title = section.querySelector('.m-section-title');
+      const panel = section.querySelector(':scope > .m-section-box, :scope > .account-connections');
+      return { title: title?.textContent.trim(), level: title?.tagName, label: section.getAttribute('aria-labelledby'),
+        id: title?.id, size: title && getComputedStyle(title).fontSize, border: panel && getComputedStyle(panel).borderTopWidth };
+    }));
+    const wanted = sections.filter(({ title }) => ['Connections', 'Meta Cloud', 'Account tools', 'Danger zone'].includes(title));
+    assert.deepEqual(wanted.map(({ title }) => title), ['Connections', 'Meta Cloud', 'Account tools', 'Danger zone']);
+    assert(wanted.every(section => section.level === 'H3' && section.label === section.id && section.border === '1px'));
+    assert.equal(new Set(wanted.map(({ size }) => size)).size, 1);
+    const actions = await page.$$eval(details + ' button[data-ui="button"]', nodes => Object.fromEntries(nodes.map(node =>
+      [node.getAttribute('aria-label') || node.textContent.trim(), [node.dataset.variant, node.dataset.size]])));
+    assert.deepEqual(actions['Refresh account type'], ['text', 'small']);
+    assert.deepEqual(actions['Connect Meta Cloud'], ['default', 'middle']);
+    assert.deepEqual(actions['Sync chats and contacts'], ['default', 'middle']);
+    assert.match(await page.$eval(details, element => element.innerText), /Account type: Business/);
+    const links = await page.$$eval('.account-connections a', nodes => nodes.map(node => new URL(node.href).searchParams.get('tab')));
+    assert.deepEqual(links, ['telephony', 'primary', 'linked', 'linked']);
+    await shot('account-section-layout');
+
+    fixtures.sample0 = { plugin: { pluginId: 'sample0', installed: true }, enabledProfiles: [] };
+    await go(installedPluginsPath + '?plugin=sample0');
+    await page.waitForSelector('.plugin-detail-page .m-section-box', { visible: true });
+    const pluginSections = await page.$$eval('.plugin-detail-page section[aria-labelledby]', sections => sections.map(section => {
+      const title = document.getElementById(section.getAttribute('aria-labelledby'));
+      const box = section.querySelector(':scope > .m-section-box');
+      return { title: title.textContent.trim(), size: getComputedStyle(title).fontSize, border: getComputedStyle(box).borderTopWidth };
+    }));
+    assert.deepEqual(pluginSections.map(({ title }) => title), ['Used by', 'What it may do', 'Works with']);
+    assert(pluginSections.every(({ size, border }) => size === wanted[0].size && border === '1px'));
+    await shot('plugin-section-layout');
+
+    await go('/ai-routing?previewBot=b0');
+    const routing = await page.waitForSelector('section[aria-labelledby] .m-section-box:has(.routes)', { visible: true });
+    const heading = await routing.evaluate(list => document.getElementById(list.closest('section').getAttribute('aria-labelledby')).textContent);
+    assert.equal(heading, 'Installation-wide availability');
+    await shot('routing-section-layout');
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    return;
+  }
   if (process.env.SECTION_LAYOUT) {
     const mobile = width < 600;
     const available = manifest.modules[0].pages;
@@ -1016,7 +1071,7 @@ async function run(browser,width,lang){
       row.querySelector('.m-row-subtitle').getBoundingClientRect().right<=row.querySelector('.m-row-trailing').getBoundingClientRect().left)));
     await press('.account-directory a');
     await audit('account-detail');
-    assert.equal(await page.$$eval('.m-panel-tabs .m-panel-tab-label',nodes=>nodes.filter(n=>n.offsetWidth).length),3);
+    assert.equal(await page.$('.account-settings-workspace .m-panel-tabs'), null);
     await go('/chats?inbox=list');
     await audit('chats');
     await sections([]);

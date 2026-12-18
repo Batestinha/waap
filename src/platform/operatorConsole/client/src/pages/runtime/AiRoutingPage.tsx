@@ -1,4 +1,4 @@
-import { Field, SuggestionInput, Button, Form, DialogPanel, ComboBox, Space, BodyText, Heading } from "#ui";
+import { Field, SuggestionInput, Button, Form, DialogPanel, ComboBox, Space, BodyText } from "#ui";
 import { useState } from 'react';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageChrome } from '../../components/PageSearch';
@@ -11,6 +11,7 @@ import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { AssistantAccountsPanel } from '../../builders/AssistantAccountsPanel';
 import { AsyncBoundary } from '../../components/AsyncState';
+import { Section } from '../../components/modern';
 
 const languageNames = new Intl.DisplayNames(undefined, { type: 'language' });
 const languages = ['en', 'pt-PT', 'pt-BR', 'es', 'fr', 'de', 'it', 'nl', 'ja', 'zh', 'ar', 'hi'].map(value => ({
@@ -106,11 +107,10 @@ function RoutePreview(props: RoutedPageProps) {
     </DialogPanel>}
     {binding && !scopeId && <BodyText type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</BodyText>}
     {scopes.error && <BodyText type="danger">{scopes.error}</BodyText>}
-    <AsyncBoundary state={preview}>{data => <Space direction="vertical" size="small" className="full-width">
-      <Heading level={4}>{data.scope?.name || 'Installation-wide availability'}</Heading>
-      <BodyText type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</BodyText>
+    <AsyncBoundary state={preview}>{data => <Section boxed title={data.scope?.name || 'Installation-wide availability'}
+      description="Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.">
       <ul className="routes">{data.routes.map(row => <RouteResult key={row.pluginId + '/' + (row.declaration?.id ?? row.task)} row={row} availability={!data.scope} />)}</ul>
-    </Space>}</AsyncBoundary>
+    </Section>}</AsyncBoundary>
   </Space>;
 }
 
