@@ -812,8 +812,11 @@ export class OperatorConsoleOperationsService {
     const rows = await this.db.workflowRun.findMany({ where: {
       source: 'assistant', status: { in: ['preparing', 'awaiting_approval'] },
       updatedAt: { lt: new Date(now.getTime() - 2 * 60_000) }
-    }, select: { id: true, status: true } });
-    const proposals = rows.filter((row) => row.status === 'awaiting_approval');
+    }, select: { id: true, status: true, stateJson: true } });
+    // A proposal nobody answered is over once its approval expires: the bot never resumes it, so it is not stalled.
+    const expired = (state: unknown) =>
+      Date.parse((state as { approvalExpiresAt?: string } | null)?.approvalExpiresAt ?? '') <= now.getTime();
+    const proposals = rows.filter((row) => row.status === 'awaiting_approval' && !expired(row.stateJson));
     const delivered = proposals.length ? await this.db.flowPrompt.findMany({ where: {
       subjectType: 'AssistantTask', subjectId: { in: proposals.map((row) => row.id) },
       status: { in: ['OPEN', 'LOCKED'] }
