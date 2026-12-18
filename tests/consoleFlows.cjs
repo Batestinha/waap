@@ -407,7 +407,9 @@ async function run(browser,width,lang){
     await page.click('[aria-label="Actions for Service unavailable"]');
     await page.locator('::-p-text(Restore)').filter(el => el.closest('[role=menuitem],button')).click();
     await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Attention summary' &&
-      document.activeElement.textContent.includes('restored'));
+      document.querySelector('.attention-page [role=status]')?.textContent === 'Notification restored');
+    assert.match(await page.evaluate(() => document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent),
+      /critical\. .*warnings?\. .*unread\./);
     assert.deepEqual(errors, []);
     console.log('Plugin review, notification filters, dismissal and restore passed at ' + width);
     await browserContext.close();

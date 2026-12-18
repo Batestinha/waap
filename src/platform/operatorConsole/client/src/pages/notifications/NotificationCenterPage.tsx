@@ -2,7 +2,7 @@ import { useFeedback, Alert, Button, DirectoryItem, DrawerPanel, ActionMenu, Dia
 import { ActionIcon } from '../../components/ActionIcon';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { AlertTriangle, BellOff, Archive, Database, KeyRound, Puzzle, RotateCw, Server, Smartphone } from "lucide-react";
 import { Check, Settings } from "#ui/icons";
@@ -112,6 +112,7 @@ function NotificationCenterContent(props: {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const summaryDescriptionId = useId();
   const [announcement, setAnnouncement] = useState('');
   const changed = (dismissed: boolean) => {
     setAnnouncement(dismissed ? 'Notification dismissed' : 'Notification restored');
@@ -161,6 +162,10 @@ function NotificationCenterContent(props: {
     key: 'settings', label: 'Notification settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true),
   }] : [];
   const loadMore = props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null;
+  const criticalCount = summary.critical ? `${summary.critical} critical` : props.fresh ? 'Nothing critical' : 'Checking critical alerts';
+  const warningCount = `${summary.warning} ${summary.warning === 1 ? 'warning' : 'warnings'}`;
+  const unreadCount = `${summary.unread} unread`;
+  const updated = `Updated ${formatWhen(props.data.generatedAt)}`;
   return (
     <div className="m-page attention-page">
       {summary.collection?.stale ? <Alert tone="warning" withIcon title="Some sources are delayed" detail={summary.collection.message} /> : null}
@@ -176,14 +181,17 @@ function NotificationCenterContent(props: {
           <ComboBox clearable value={props.domain} onChange={props.setDomain} options={DOMAIN_OPTIONS} placeholder="Any area" aria-label="Area" />
         </Space>
       </DialogPanel>}
-      <div tabIndex={-1} ref={summaryRef} role="group" aria-label="Attention summary">
       <span role="status" className="sr-only">{announcement}</span>
-      <Space wrap>
-        <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{!summary.critical && !props.fresh ? 'Checking critical alerts' : summary.critical ? `${summary.critical} critical` : 'Nothing critical'}</StatusLabel>
-        <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{summary.warning} {summary.warning === 1 ? 'warning' : 'warnings'}</StatusLabel>
-        <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{summary.unread} unread</StatusLabel>
-        <BodyText type="secondary">Updated {formatWhen(props.data.generatedAt)}</BodyText>
-      </Space>
+      <div tabIndex={-1} ref={summaryRef} role="group" aria-label="Attention summary" aria-describedby={summaryDescriptionId}>
+        <span id={summaryDescriptionId} className="sr-only">
+          {[criticalCount, warningCount, unreadCount, updated].join(". ")}
+        </span>
+        <Space aria-hidden="true" wrap>
+          <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{criticalCount}</StatusLabel>
+          <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{warningCount}</StatusLabel>
+          <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{unreadCount}</StatusLabel>
+          <BodyText type="secondary">{updated}</BodyText>
+        </Space>
       </div>
       <>
         {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
