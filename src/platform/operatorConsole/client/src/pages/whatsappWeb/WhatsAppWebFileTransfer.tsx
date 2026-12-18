@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { Upload } from "lucide-react";
 import { Download } from "#ui/icons";
-import { viewerApi, viewerHeaders } from './viewerConnection';
+import { viewerApi } from './viewerConnection';
 import { dropViewerFiles } from './WhatsAppWebTools';
+import { downloadViewerFile, isViewerImage, listAndroidViewerFiles, viewerImageAsPng } from './viewerFiles';
 import { errorMessage, withQueryParams } from '../../api/client';
 import type { WhatsAppWebStatus } from '../../types';
 
@@ -23,8 +24,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
     let timer: number | undefined;
     const poll = async () => {
       try {
-        const status = await viewerApi<WhatsAppWebStatus['files']>(viewerId,
-          withQueryParams('/api/v1/whatsapp-web/files/android', { viewerId }), { method: 'GET' });
+        const status = await listAndroidViewerFiles(viewerId);
         if (active) setAndroidFiles(status);
       } catch {
         if (active) setAndroidFiles(undefined);
@@ -60,15 +60,10 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
     } finally { setBusy(false); }
   }
   async function download(id: string, name: string, copy = false) {
-    const file = fetch(withQueryParams('/api/v1/whatsapp-web/files/download', { viewerId, id }), {
-      headers: viewerHeaders(viewerId), credentials: 'same-origin', cache: 'no-store'
-    }).then(response => {
-      if (!response.ok) throw new Error('This download is unavailable.');
-      return response.blob();
-    });
+    const file = downloadViewerFile(viewerId, id);
     if (copy && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
       // Start the clipboard write in the original click, including when the transfer takes a while.
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': file.then(toPng) })]);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': file.then(viewerImageAsPng) })]);
       return;
     }
     const blob = await file;
@@ -100,26 +95,11 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
     </DialogPanel>
     {downloads.length || (android && enabled) ? <Popover title="WhatsApp downloads" trigger="click" content={<Space direction="vertical" style={{ maxWidth: 280 }}>
       {downloads.map(d => d.ready ? <Button key={d.id} variant="link" onClick={() => void download(d.id, d.name).catch(error => toast.error(errorMessage(error)))}>{d.name}</Button> : <BodyText key={d.id}>Downloading {d.name}…</BodyText>)}
-      {android && downloads.filter(file => /\.(png|jpe?g|webp|gif)$/i.test(file.name)).map(file =>
+      {android && downloads.filter(file => isViewerImage(file.name)).map(file =>
         <Button variant="text" key={'copy:' + file.id} onClick={() => void download(file.id, file.name, true)
           .catch(error => toast.error(errorMessage(error)))}>Copy {file.name}</Button>)}
       <BodyText type="secondary">{android ? 'Share a file to WhatsApp Remote in Android to download it here.' :
         'Available for 30 minutes while you control this viewer.'}</BodyText>
     </Space>}><Button variant="text" size="small" icon={<Download size={16} />} aria-label="WhatsApp downloads" /></Popover> : null}
   </>;
-}
-
-async function toPng(blob: Blob): Promise<Blob> {
-  const image = await createImageBitmap(blob);
-  try {
-    if (image.width * image.height > 16_000_000) throw new Error('Image is too large to copy.');
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Image could not be copied.');
-    context.drawImage(image, 0, 0);
-    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(png =>
-      png ? resolve(png) : reject(new Error('Image could not be copied.')), 'image/png'));
-  } finally { image.close(); }
 }

@@ -69,6 +69,7 @@ export interface WhatsAppWebStatus {
     imageClipboard: boolean;
     fileDrop: boolean;
     openPhoneChat?: boolean;
+    openChatPanel?: boolean;
   };
   files?: WhatsAppWebFilesStatus;
   /** Where this viewer's window of the account is open: Primary (the device's screen) or Web. */
@@ -829,6 +830,15 @@ export class OperatorConsoleWhatsAppWebSessionService {
       if (identity.identityStatus !== 'matched' || !expectedWid) {
         throw Object.assign(new Error('The active WhatsApp account could not be verified.'), { statusCode: 409 });
       }
+      if (engine instanceof PrimaryDeviceViewportEngine && engine.canOpenPanels &&
+          (input.chatId.endsWith('@g.us') || input.chatId.endsWith('@lid'))) {
+        const title = await this.primaryChatTitle(viewer.whatsAppSessionId, input.chatId);
+        authorize();
+        if (!title) {
+          throw Object.assign(new Error('The requested Android chat could not be verified.'), { statusCode: 409 });
+        }
+        return run({ action, ...input, expectedWid, primaryTitle: title });
+      }
       return run({ action, ...input, expectedWid });
     }
     if (action === 'image') {
@@ -838,6 +848,26 @@ export class OperatorConsoleWhatsAppWebSessionService {
     if (action === 'screenshot') return run({ action: 'screenshot' });
     const { x, y } = z.object({ x: z.number().min(0).max(3840), y: z.number().min(0).max(2160) }).parse(raw);
     return run({ action: 'drop', x, y });
+  }
+
+  private async primaryChatTitle(whatsAppSessionId: string, chatId: string): Promise<string | undefined> {
+    const bindings = await this.db.runtimeBinding.findMany({
+      where: { whatsAppSessionId },
+      take: 2,
+      select: { id: true }
+    });
+    if (bindings.length !== 1) return undefined;
+    const target = { runtimeBindingId: bindings[0]!.id, chatId };
+    const chat = await this.db.waChat.findUnique({
+      where: { runtimeBindingId_chatId: target },
+      select: { displayName: true }
+    });
+    const group = chatId.endsWith('@g.us') ? await this.db.groupRegistry.findUnique({
+      where: { runtimeBindingId_chatId: target },
+      select: { displayName: true, whatsAppDeparture: true }
+    }) : null;
+    if (group?.whatsAppDeparture) return undefined;
+    return group?.displayName || chat?.displayName || undefined;
   }
 
   private primaryVideoReady = false;
@@ -1420,9 +1450,10 @@ export class OperatorConsoleWhatsAppWebSessionService {
         display: linkedMedia || primaryVideo,
         sound: linkedMedia || primaryAudio,
         microphone: linkedMedia || primaryAudio,
-        imageClipboard: linkedMedia,
+        imageClipboard: linkedMedia || (engine instanceof PrimaryDeviceViewportEngine && engine.canTransferFiles),
         fileDrop: linkedMedia || (engine instanceof PrimaryDeviceViewportEngine && engine.canTransferFiles),
-        openPhoneChat: engine instanceof PrimaryDeviceViewportEngine && engine.canOpenChat
+        openPhoneChat: engine instanceof PrimaryDeviceViewportEngine && engine.canOpenChat,
+        openChatPanel: engine instanceof PrimaryDeviceViewportEngine && engine.canOpenPanels
       },
       ...(engine?.layout(running) ?? { compactLayout: 'desktop' as const, chatOpen: false, backAvailable: false, navAvailable: false }),
       ...(lane ? { display: lane.display } : {}),

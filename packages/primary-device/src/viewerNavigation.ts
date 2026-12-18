@@ -1,13 +1,122 @@
+import type { ViewportChatPanel, ViewportChatTarget } from '../../primary-device-protocol/src';
 import { Adb, shellQuote } from './adb';
+import { onScreen, type Ui, type UiNode } from './ui';
+
+type WhatsAppPackage = 'com.whatsapp' | 'com.whatsapp.w4b';
+type Display = { width: number; height: number };
+type CheckControl = () => Promise<void>;
+
+const CHAT_TITLE = ['conversation_contact_name'];
+const CHAT_INFO = ['contact_info_root', 'contact_info_container', 'group_chat_info_layout_root', 'group_chat_info_layout'];
+const SEARCH_PANEL = ['conversation_search_fragment_holder', 'improved_conversation_search_view', 'search_src_text'];
+const OVERFLOW = ['More options', 'Mais opções', 'Más opciones', 'المزيد من الخيارات'];
+const SEARCH = ['Search', 'Pesquisar', 'Buscar', 'بحث'];
+const INFO_CONTROLS = {
+  media: { ids: ['chat_info_media_card_view', 'media_card_title'], labels: ['Media, links, and docs', 'Media, links and docs', 'Multimédia, ligações e documentos', 'Archivos, enlaces y docs.', 'الوسائط والروابط والمستندات'] },
+  starred: { ids: ['starred_messages_count'], labels: ['Starred messages', 'Mensagens com estrela', 'Mensajes destacados', 'الرسائل المميزة بنجمة'] },
+  privacy: { ids: ['advanced_privacy_preference'], labels: ['Advanced chat privacy', 'Privacidade avançada da conversa', 'Privacidad avanzada del chat', 'خصوصية الدردشة المتقدمة'] },
+  security: { ids: ['encryption_info', 'contact_info_security_card'], labels: ['Encryption', 'Encriptação', 'Cifrado', 'التشفير'] },
+  report: { ids: ['report_group_btn', 'report_contact_btn', 'unified_report_contact_btn', 'block_and_report_contact_card'], labels: ['Report group', 'Report contact', 'Denunciar grupo', 'Denunciar contacto', 'الإبلاغ عن المجموعة', 'الإبلاغ عن جهة الاتصال'] },
+  lock: { ids: ['chat_lock_view', 'chat_lock_privacy_preference'], labels: ['Chat lock', 'Bloqueio da conversa', 'Bloquear chat', 'قفل الدردشة'] }
+} satisfies Record<Exclude<ViewportChatPanel, 'chat' | 'info' | 'search'>, { ids: readonly string[]; labels: readonly string[] }>;
+
+function visible(nodes: UiNode[], pkg: WhatsAppPackage, display: Display): UiNode[] {
+  return nodes.filter(node => node.pkg === pkg && node.enabled && onScreen(node, display.width, display.height));
+}
+
+function findNode(nodes: UiNode[], pkg: WhatsAppPackage, ids: readonly string[], labels: readonly string[] = []): UiNode | undefined {
+  for (const id of ids) {
+    const matches = nodes.filter(node => node.id === pkg + ':id/' + id);
+    if (matches.length === 1) return matches[0];
+  }
+  const matches = nodes.filter(node => labels.includes(node.text.trim()) || labels.includes(node.desc.trim()));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function normalizedTitle(title: string): string {
+  return title.normalize('NFC').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/gu, ' ').trim();
+}
 
 export class AndroidViewerNavigation {
-  constructor(private readonly adb: Adb) {}
+  constructor(private readonly adb: Adb, private readonly ui: Ui) {}
 
-  async openChat(user: number, app: 'com.whatsapp' | 'com.whatsapp.w4b', number: string): Promise<void> {
+  async openChat(user: number, app: WhatsAppPackage, number: string): Promise<void> {
     if (!/^[1-9]\d{6,14}$/.test(number)) throw new Error('This Android chat requires a verified phone number.');
     // Pass the phone number over stdin, and restrict resolution to the verified WhatsApp app.
     const uri = shellQuote('whatsapp://send?phone=' + number);
-    const command = 'am start -W --user ' + user + ' -a android.intent.action.VIEW -d ' + uri + ' -p ' + app;
+    await this.start(user, app, '-a android.intent.action.VIEW -d ' + uri + ' -p ' + app);
+  }
+
+  async openPanel(user: number, app: WhatsAppPackage, target: ViewportChatTarget, display: Display,
+    check: CheckControl): Promise<ViewportChatPanel> {
+    const phone = /^([1-9]\d{6,14})@(s\.whatsapp\.net|c\.us)$/.exec(target.chatId)?.[1];
+    if (!phone && !target.title) throw new Error('The requested Android chat could not be verified.');
+    await check();
+    if (phone) {
+      await this.openChat(user, app, phone);
+    } else {
+      // The app exports its launcher conversation activity. Use the exact account-scoped chat ID.
+      await this.start(user, app, '-a com.whatsapp.Conversation -n ' + app +
+        '/com.whatsapp.Conversation --es jid ' + shellQuote(target.chatId));
+    }
+
+    const snapshot = (nodes: UiNode[]) => visible(nodes, app, display);
+    const header = await this.ui.waitFor(nodes => {
+      const title = findNode(snapshot(nodes), app, CHAT_TITLE);
+      if (!title) return undefined;
+      if (target.title && normalizedTitle(title.text || title.desc) !== normalizedTitle(target.title)) return undefined;
+      return title;
+    }, 5_000, 'the requested WhatsApp conversation');
+    await check();
+    if (target.panel === 'chat') return 'chat';
+
+    if (target.panel === 'search') {
+      const nodes = snapshot(await this.ui.snapshot());
+      let button = findNode(nodes, app, ['menuitem_search'], SEARCH);
+      if (!button) {
+        const more = findNode(nodes, app, [], OVERFLOW);
+        if (!more) throw new Error('Search is unavailable in this Android conversation.');
+        await this.click(app, more, check);
+        button = await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, ['menuitem_search'], SEARCH), 2_500, 'the conversation search control');
+      }
+      await this.click(app, button, check);
+      await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, SEARCH_PANEL), 3_000, 'the Android conversation search panel');
+      return 'search';
+    }
+
+    await this.click(app, header, check);
+    const info = await this.ui.waitFor(nodes => {
+      const visibleNodes = snapshot(nodes);
+      return findNode(visibleNodes, app, CHAT_INFO) ? visibleNodes : undefined;
+    }, 4_000, 'the Android chat information panel');
+    if (target.panel === 'info') return 'info';
+
+    const control = INFO_CONTROLS[target.panel];
+    let nodes = info;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await check();
+      if (findNode(nodes, app, control.ids, control.labels)) return target.panel;
+      const pane = findNode(nodes, app, CHAT_INFO);
+      if (!pane || attempt === 3) break;
+      const [left, top, right, bottom] = pane.bounds;
+      if (bottom - top < 200) break;
+      await this.ui.swipe(Math.floor((left + right) / 2), Math.round(top + (bottom - top) * 0.8), Math.round(top + (bottom - top) * 0.25));
+      nodes = snapshot(await this.ui.snapshot());
+    }
+    return 'info';
+  }
+
+  private async click(app: WhatsAppPackage, node: UiNode, check: CheckControl): Promise<void> {
+    await check();
+    const outcome = await this.ui.act(app, node.id ? 'id' : node.desc ? 'desc' : 'text', node.id || node.desc || node.text, 'click');
+    if (outcome === 'done') return;
+    if (outcome !== 'refused') throw new Error('The requested Android control changed.');
+    await check();
+    await this.ui.tap(node);
+  }
+
+  private async start(user: number, app: WhatsAppPackage, intent: string): Promise<void> {
+    const command = 'am start -W --user ' + user + ' ' + intent;
     const result = await this.adb.shell(['sh'], { input: command + '\n', timeoutMs: 8000 });
     if (result.code !== 0 || !/^Status: ok\s*$/m.test(result.stdout) ||
         !result.stdout.split('\n').some(line => line.startsWith('Activity: ' + app + '/'))) {

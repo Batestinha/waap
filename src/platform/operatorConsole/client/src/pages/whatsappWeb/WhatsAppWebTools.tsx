@@ -3,6 +3,7 @@ import { Alert, Button, Popover, Space } from '#ui';
 import { Maximize, Camera } from "lucide-react";
 import { Settings } from "#ui/icons";
 import { viewerApi, viewerHeaders } from './viewerConnection';
+import { downloadViewerFile, isViewerImage, listAndroidViewerFiles, viewerImageAsPng } from './viewerFiles';
 import { applyCsrfHeader, withQueryParams } from '../../api/client';
 
 const route = '/api/v1/whatsapp-web/integration';
@@ -24,10 +25,11 @@ export async function dropViewerFiles(viewerId: string, files: File[], point: { 
   } catch (error) { await complete(true).catch(() => undefined); throw error; }
 }
 
-export function WhatsAppWebTools({ viewerId, controller, imageClipboard, surface }: {
+export function WhatsAppWebTools({ viewerId, controller, imageClipboard, android, surface }: {
   viewerId: string;
   controller: boolean;
   imageClipboard: boolean;
+  android: boolean;
   surface: HTMLElement | null;
 }) {
   const [error, setError] = useState('');
@@ -37,7 +39,7 @@ export function WhatsAppWebTools({ viewerId, controller, imageClipboard, surface
   }
 
   async function copyImage(action: 'screenshot' | 'image') {
-    const png = action === 'screenshot' ? screenshot(surface) : fetchImage(viewerId);
+    const png = action === 'screenshot' ? screenshot(surface) : fetchImage(viewerId, android);
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
@@ -65,7 +67,13 @@ export function WhatsAppWebTools({ viewerId, controller, imageClipboard, surface
   </Space>}><Button variant="text" size="small" aria-label="Viewer tools" icon={<Settings size={16} />} /></Popover>;
 }
 
-async function fetchImage(viewerId: string): Promise<Blob> {
+async function fetchImage(viewerId: string, android: boolean): Promise<Blob> {
+  if (android) {
+    const { downloads } = await listAndroidViewerFiles(viewerId);
+    const image = downloads.find(file => file.viewerId === viewerId && file.ready && isViewerImage(file.name));
+    if (!image) throw new Error('Share an image to WhatsApp Remote from Android first.');
+    return viewerImageAsPng(await downloadViewerFile(viewerId, image.id));
+  }
   const headers = viewerHeaders(viewerId, { 'content-type': 'application/json' });
   applyCsrfHeader(headers);
   const response = await fetch(route, {

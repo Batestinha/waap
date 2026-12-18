@@ -245,6 +245,7 @@ export const viewportStatusSchema = z.object({
   video: z.boolean().optional(),
   files: z.boolean().optional(),
   navigation: z.boolean().optional(),
+  navigationPanels: z.boolean().optional(),
   /** Android's fixed density in dpi, when requested and available. */
   density: z.number().int().positive().optional(),
   session: viewportSessionSchema.nullable()
@@ -257,6 +258,16 @@ export type ViewportStatus = z.infer<typeof viewportStatusSchema>;
 export const viewportFileListSchema = z.array(z.object({ id: z.string().uuid(), name: z.string().min(1).max(150) })).max(10);
 export const viewportOpenRequestSchema = z.object({ number: numberSchema }).strict();
 export const viewportControlRequestSchema = z.object({ control: z.boolean() }).strict();
+export const viewportChatPanelSchema = z.enum(['chat', 'info', 'search', 'media', 'starred', 'privacy', 'security', 'report', 'lock']);
+export type ViewportChatPanel = z.infer<typeof viewportChatPanelSchema>;
+export const viewportChatTargetSchema = z.object({
+  chatId: z.string().regex(/^[1-9]\d{0,29}(?:-[1-9]\d{0,19})?@g\.us$|^[1-9]\d{0,29}@lid$|^[1-9]\d{6,14}@(s\.whatsapp\.net|c\.us)$/),
+  panel: viewportChatPanelSchema,
+  title: z.string().trim().min(1).max(256).optional()
+}).strict();
+export type ViewportChatTarget = z.infer<typeof viewportChatTargetSchema>;
+export const viewportChatRequestSchema = z.union([z.object({ phone: numberSchema }).strict(), viewportChatTargetSchema]);
+export const viewportChatResultSchema = z.object({ reached: viewportChatPanelSchema }).strict();
 /**
  * The display a viewer asks for, in device pixels, with the density Android lays out at (dpi; at
  * 160 one Android dp is one pixel). The bounds keep a frame, its capture and Android's display small

@@ -69,7 +69,7 @@ async function main(): Promise<void> {
   let viewport: Viewport | undefined;
   const bridge = new ViewportBridge(c.viewportSocket, Viewport.bridgeHandlers(() => viewport, (line) => service.journal('viewport', 'note', line)));
   const viewerFiles = process.env.PRIMARY_DEVICE_REMOTE_FILES === '1' ? new AndroidViewerFiles(adb) : undefined;
-  const viewerNavigation = process.env.PRIMARY_DEVICE_REMOTE_NAVIGATION === '1' ? new AndroidViewerNavigation(adb) : undefined;
+  const viewerNavigation = process.env.PRIMARY_DEVICE_REMOTE_NAVIGATION === '1' ? new AndroidViewerNavigation(adb, ui) : undefined;
   viewport = new Viewport(bridge, service, c.display, undefined, undefined, viewerFiles, viewerNavigation);
   bridge.start();
   const graphics = new GraphicsWatch(adb, (outcome, detail) => service.journal('graphics', outcome, detail), (problem) => viewport?.graphicsChanged(problem));

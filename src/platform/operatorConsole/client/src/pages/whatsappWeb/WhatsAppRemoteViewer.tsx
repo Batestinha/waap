@@ -102,7 +102,7 @@ export function WhatsAppRemoteViewer(props: {
   const [connection, setConnection] = useState('');
   const linkedMedia = Boolean(status?.mediaAvailable);
   const capabilities = status?.viewerCapabilities ?? {
-    openPhoneChat: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
+    openPhoneChat: false, openChatPanel: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
   };
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
@@ -403,7 +403,7 @@ export function WhatsAppRemoteViewer(props: {
         ? <WhatsAppWebMedia key={'media:' + viewerId + connection + status?.display} viewerId={viewerId} controller={canSendInput}
             capabilities={{ ...capabilities, display: capabilities.display && previewReady }} target={frameBoxRef.current} events={workspaceEvents} /> : null}
       {status?.running && connection && !props.paused && <WhatsAppWebTools key={'tools:' + viewerId + connection + status.display}
-        viewerId={viewerId} controller={canSendInput} imageClipboard={capabilities.imageClipboard}
+        viewerId={viewerId} controller={canSendInput} imageClipboard={capabilities.imageClipboard} android={onDevice}
         surface={frameBoxRef.current} />}
       <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput}
         android={onDevice && capabilities.fileDrop} />
@@ -437,7 +437,7 @@ export function WhatsAppRemoteViewer(props: {
       ) : props.toolbarTarget ? createPortal(modeSwitch, props.toolbarTarget) : null}
       {status?.compactLayout === 'unavailable' ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title="Compact layout needs an update; showing desktop layout." /> : null}
       {props.handoff ? <div className="whatsapp-web-native-handoff">
-        {onDevice && (!capabilities.openPhoneChat || props.handoff.panel !== 'chat' ||
+        {onDevice && !capabilities.openChatPanel && (!capabilities.openPhoneChat || props.handoff.panel !== 'chat' ||
             !/^[1-9]\d{6,14}@(s\.whatsapp\.net|c\.us)$/.test(props.handoff.chatId))
           ? <BodyText type="secondary">This shortcut is unavailable on the Primary device. Choose Web to open it.</BodyText>
           : <>
@@ -449,7 +449,7 @@ export function WhatsAppRemoteViewer(props: {
               method: 'POST', bodyJson: { action: 'open-chat-panel', viewerId, ...props.handoff }
             }).then(result => {
               if (result.reached === 'info' && props.handoff?.panel !== 'info') {
-                void toast.info('Group or contact info is open. The requested control may depend on the linked client.');
+                void toast.info('Group or contact info is open. The requested control depends on the active WhatsApp app.');
               }
             }).catch(error => toast.error(errorMessage(error))).finally(() => setHandoffBusy(false));
           }}>Open requested WhatsApp panel</Button>

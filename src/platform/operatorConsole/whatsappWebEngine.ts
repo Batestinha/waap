@@ -36,7 +36,7 @@ export type EngineInput = {
   key?: string | undefined; code?: string | undefined; text?: string | undefined; modifiers?: number | undefined;
 };
 export type EngineAction =
-  | Extract<ViewerAction, { action: 'open-chat-panel' }>
+  | (Extract<ViewerAction, { action: 'open-chat-panel' }> & { primaryTitle?: string })
   | { action: 'image' | 'screenshot' }
   | { action: 'drop'; x: number; y: number };
 
