@@ -472,6 +472,9 @@
       "console-view": [
         "dist/console-view.d.ts"
       ],
+      "plugin-requires": [
+        "dist/plugin-requires.d.ts"
+      ],
       "newcomer-guide": [
         "dist/newcomer-guide.d.ts"
       ],
