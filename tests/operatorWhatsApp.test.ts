@@ -155,7 +155,7 @@ describe('operator WhatsApp boundaries',() => {
       expect(presented,page.id).toBeDefined();
       expect([presented?.path,...(presented?.routeAliases ?? []).filter(alias=>!alias.search).map(alias=>alias.path)],page.id).toContain(page.path);
     }
-    expect(pages.find(page=>page.id === 'scopes')).toMatchObject({ path:'/settings/bot-profiles',routeAliases:expect.arrayContaining([{ path:'/bot/scopes' }]) });
+    expect(pages.find(page=>page.id === 'scopes')).toMatchObject({ path:'/bots/units',routeAliases:expect.arrayContaining([{ path:'/settings/bot-profiles' },{ path:'/bot/scopes' }]) });
     for (const child of pages.filter(page => page.navParentId)) {
       expect(child.navHidden).toBe(true);
       const parent = pages.find(page => page.id === child.navParentId);

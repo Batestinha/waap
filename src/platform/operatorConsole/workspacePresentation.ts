@@ -93,7 +93,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     rendererOptions: { preferenceRows: true, mobileNavLabel: 'Formats' }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
   const attention = presented.find(page => page.id === 'operator-notifications');
   if (attention) presented.push({ ...attention, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
-    path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: { mobileNavLabel: 'Queues' }, order: 40.25 });
+    path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: { mobileNavLabel: 'Queues' }, defaultPage: false, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
   if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
     description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
