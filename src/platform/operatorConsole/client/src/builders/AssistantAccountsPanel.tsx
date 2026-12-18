@@ -11,7 +11,7 @@ import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 
-import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Settings2 } from "lucide-react";
+import { ArrowDown, ArrowUp, GripVertical, KeyRound, LogIn, Play, Settings2 } from "../components/ActionSymbols";
 import { Plus, Trash2 } from "#ui/icons";
 import { api, errorMessage } from '../api/client';
 import { AI_ACCOUNTS_API as BASE } from '../../../aiRoutingContract';

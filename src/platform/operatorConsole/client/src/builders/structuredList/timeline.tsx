@@ -1,11 +1,11 @@
 import {
-  useFeedback, Alert, Badge, Button, Checkbox, DialogPanel, ConfirmAction, Segmented, ComboBox, Space, Switch, ViewTabs, Tag,
+  useFeedback, Alert, Button, Checkbox, DialogPanel, ConfirmAction, Segmented, ComboBox, Space, Switch, ViewTabs, Tag,
   BodyText, Heading,
 } from "#ui";
 import { RequiresGate } from '../../components/PluginRequirements';
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 
-import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, SkipForward } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, SkipForward } from "../../components/ActionSymbols";
 import { Copy, Plus, Trash2, X } from "#ui/icons";
 import { describeTemplatePredicate, evaluateTemplatePredicate, parseTemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import { useInRouterContext } from 'react-router-dom';
@@ -808,7 +808,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
               {choosing ? <Checkbox className="structured-step-check" checked={isChosen} aria-hidden tabIndex={-1} /> : null}
               <span className="structured-step-number">{state.index + 1}</span>
               {badges.map((badge) => <Tag key={badge}>{badge}</Tag>)}
-              {stepIssues ? <Badge count={stepIssues} /> : null}
+              {stepIssues ? <span className="pref-error">{stepIssues} {stepIssues === 1 ? "issue" : "issues"}</span> : null}
               {choosing ? null : <span className="structured-step-actions" onClick={event => event.stopPropagation()}>
                 {list.orderable ? <MoveArrows label={label}
                   up={arrow(position, -1, (rowIndex) => props.onSelect({ stage: stage.id, step: rowIndex ?? state.index }))}
@@ -898,7 +898,7 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
       : props.placed ? <Tag title={props.placed.entry.fixed ? 'A step of the plugin\'s own: it stays where it is.'
         : 'A step of the plugin\'s own: move it among the others; it cannot be removed.'}>Built in</Tag> : null}
     {off ? <Tag>Off</Tag> : null}
-    {stageIssues ? <Badge count={stageIssues} title={`${stageIssues} need attention`} /> : null}
+    {stageIssues ? <span className="pref-error">{stageIssues} {stageIssues === 1 ? "issue" : "issues"}</span> : null}
   </>;
   const placedState = props.placed?.state;
   const placedArrows = props.placed && !props.placed.entry.fixed

@@ -6,7 +6,7 @@ import {
 import type { ReactElement } from 'react';
 import { useState } from 'react';
 
-import { Globe, KeyRound, Upload as UploadIcon } from "lucide-react";
+import { Globe, KeyRound, Upload as UploadIcon } from "../../components/ActionSymbols";
 import { Pencil, Plus, Trash2 } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';

@@ -3,7 +3,7 @@ import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { Clock, Smartphone } from 'lucide-react';
+import { Clock, Smartphone } from '../components/ActionSymbols';
 import { api, errorMessage } from '../api/client';
 import type { JsonRecord } from '../components/value';
 

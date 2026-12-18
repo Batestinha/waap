@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Tag } from '#ui';
-import { Puzzle } from 'lucide-react';
+import { Puzzle } from './ActionSymbols';
 
 /** The console identifies contributions using the name supplied by the host. */
 export function PluginAttribution({ name }: { name: string }) {

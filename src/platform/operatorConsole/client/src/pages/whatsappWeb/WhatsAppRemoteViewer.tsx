@@ -6,7 +6,7 @@ import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { ArrowLeft, Keyboard, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Keyboard, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from "../../components/ActionSymbols";
 import { ChevronDown, Menu } from "#ui/icons";
 import { setViewerCredential, viewerApi } from './viewerConnection';
 import { errorMessage, withQueryParams } from '../../api/client';

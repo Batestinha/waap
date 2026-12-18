@@ -1,10 +1,11 @@
+import { ComboRow, Section } from '../../components/modern';
 import { taskTitle, taskDestination } from '../../../../chatSurfacesContract';
 import { useLinkedPanel } from './useLinkedPanel';
 import { createContext, useContext, useState } from 'react';
 import { Alert, Button, Accordion, ComboBox, Space, BodyText, BodyParagraph } from '#ui';
 import { PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
-import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from 'lucide-react';
+import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from '../../components/ActionSymbols';
 import type { ChatPlacement } from '../../../../chatSurfacesContract';
 import type { ControlValueResponse } from '../../types';
 import type { WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
@@ -27,9 +28,9 @@ export function InlinePanel(props: InlineProps) {
   const context = slot.contexts.find(choice => choice.key === picked)
     ?? (slot.contexts.length === 1 ? slot.contexts[0] : undefined);
   const content = <Space direction="vertical" className="full-width">
-    {slot.contexts.length > 1 && <ComboBox className="full-width" aria-label="Community or Bot Profile" searchable searchField="label"
+    {slot.contexts.length > 1 && <Section boxed><ComboRow label="Community or Bot Profile"><ComboBox aria-label="Community or Bot Profile" searchable searchField="label"
       placeholder="Choose a community or Bot Profile" value={picked || null} onChange={setPicked}
-      options={slot.contexts.map(choice => ({ value: choice.key, label: choice.label }))} />}
+      options={slot.contexts.map(choice => ({ value: choice.key, label: choice.label }))} /></ComboRow></Section>}
     {context && <ResolvedPanel {...props} key={[props.host.runtimeBindingId, props.host.chatId, context.key, props.member?.identityId].join('|')} selected={context} />}
   </Space>;
   return props.insideCollapse ? content : <PluginContribution name={slot.pluginName}>{content}</PluginContribution>;

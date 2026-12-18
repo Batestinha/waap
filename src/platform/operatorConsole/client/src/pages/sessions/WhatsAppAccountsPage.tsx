@@ -21,14 +21,14 @@ import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdenti
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
-import { Play, RotateCw, ShieldAlert, Square } from "lucide-react";
+import { Play, RotateCw, ShieldAlert, Square } from "../../components/ActionSymbols";
 import { Trash2 } from "#ui/icons";
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import {
-  DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow,
+  DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow, ButtonRow, ComboRow,
   StatusLabel, formatWhen, useIsPhone, type Tone
 } from '../../components/modern';
 import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
@@ -166,12 +166,12 @@ function AccountDetail(props: {
       {accountHome && runtime && props.account.whatsAppAccountId ? <>
         <CloudConnectionPanel binding={runtime.runtimeBindingId} accountType={props.account.appType} onChanged={props.onChanged} />
         <Section boxed title="Account Tools">
-          <div className="pref-button"><SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} /></div>
-          {toolProfiles.length > 0 && <SettingRow label="Bot Profile">
+          <ButtonRow><SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} /></ButtonRow>
+          {toolProfiles.length > 0 && <ComboRow label="Bot Profile">
             <ProfilePicker aria-label="Bot Profile for account tools" placeholder="Choose a Bot Profile"
               value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
               onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
-          </SettingRow>}
+          </ComboRow>}
           {activeProfile && <ContextualExtensions {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
         </Section>
       </> : null}
@@ -179,7 +179,7 @@ function AccountDetail(props: {
         <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
       </Section>}
       {accountHome && props.account.whatsAppAccountId && <Section boxed>
-        <div className="pref-button"><DeleteAccountButton account={props.account} onDeleted={props.onDeleted} /></div>
+        <ButtonRow><DeleteAccountButton account={props.account} onDeleted={props.onDeleted} /></ButtonRow>
       </Section>}
     </DetailBody>
   </>;
@@ -203,8 +203,8 @@ function ManualLinkForm(props: {
   return (
     <div className="link-account-form">
       <BodyParagraph type="secondary">Give the bot its own WhatsApp account by linking its primary device, the same way you link WhatsApp Web. After you start, a QR code and a pairing code appear under Linked devices.</BodyParagraph>
-      <SettingRow label="WhatsApp number" help="With country code. Needed for a pairing code; leave empty to scan a QR code instead." stacked>
-        <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
+      <SettingRow label="WhatsApp Number" help="With country code. Needed for a pairing code; leave empty to scan a QR code instead." stacked>
+        <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp Number" />
       </SettingRow>
       <Button
         variant="primary"

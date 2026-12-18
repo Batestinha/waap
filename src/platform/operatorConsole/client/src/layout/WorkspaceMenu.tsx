@@ -1,5 +1,5 @@
 import { Button } from '#ui';
-import { GripVertical } from "lucide-react";
+import { GripVertical } from "../components/ActionSymbols";
 import { Link } from 'react-router-dom';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';

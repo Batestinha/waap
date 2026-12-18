@@ -2,7 +2,7 @@ import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageSearch } from '../../components/PageSearch';
 import { PageActions } from '../../components/PageActions';
 import { Alert, Button, Space, WorkspaceCollection, BodyText } from '#ui';
-import { Cable, Monitor, Phone, Smartphone } from "lucide-react";
+import { Cable, Monitor, Phone, Smartphone } from "../../components/ActionSymbols";
 import { ChevronRight, Plus } from "#ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -113,10 +113,10 @@ function AccountConnections(props: {
   const connections = [
     { title: 'Telephony', Icon: Phone, stage: numberStage(account, props.numbers, props.numbersFailed),
       context: number, to: lifecycleDestination(path, account, 'telephony') },
-    { title: 'Primary device', Icon: Smartphone, stage: phoneStage(account.whatsAppAccountId, props.phone, props.phoneFailed),
+    { title: 'Primary Device', Icon: Smartphone, stage: phoneStage(account.whatsAppAccountId, props.phone, props.phoneFailed),
       to: lifecycleDestination(path, account, 'primary') },
-    { title: 'Bot connection', Icon: Cable, stage: botLinkStage(account), to: lifecycleDestination(path, account, 'linked', 'bot') },
-    { title: 'WhatsApp Web viewer', Icon: Monitor, stage: viewerLinkStage(account), to: lifecycleDestination(path, account, 'linked', 'web') }
+    { title: 'Bot Connection', Icon: Cable, stage: botLinkStage(account), to: lifecycleDestination(path, account, 'linked', 'bot') },
+    { title: 'WhatsApp Web Viewer', Icon: Monitor, stage: viewerLinkStage(account), to: lifecycleDestination(path, account, 'linked', 'web') }
   ];
   return <div className="m-list account-connections">{connections.map(({ title, Icon, stage, context, to }) =>
     <EntityRow key={title} to={to} title={title}
@@ -161,11 +161,11 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
           {directoryRows(visible)}
         </WorkspaceCollection> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
     </Section>
-    {pool.length > 0 && <Section title="Primary device capacity"><div className="account-number-choice">
+    {pool.length > 0 && <Section title="Primary Device Capacity"><div className="account-number-choice">
       <span>{free} of {pool.length} slots can accept an account</span>
       <Link to="/operations/primary-device">Device pool and placement rules</Link>
     </div></Section>}
-    {!props.named && available.length > 0 && <Section title="Available Dovecote numbers">
+    {!props.named && available.length > 0 && <Section title="Available Dovecote Numbers">
       {available.map(number => <div key={number.id} className="account-number-choice">
         <BodyText>{[number.label, number.number].filter(Boolean).join(' · ')}</BodyText>
         <Link to={withQueryParams(page.path, { connect: number.id })}>Connect this number</Link>
