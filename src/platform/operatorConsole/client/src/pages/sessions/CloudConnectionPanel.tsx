@@ -162,12 +162,13 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
             onDismiss={() => setHookToken('')}
           />
         )}
-          {business && state?.source !== 'server' && (
-            <ButtonRow><Button variant="text" disabled={busy} onClick={edit}>
-              {connected
-                ? t('Update Credentials…', 'Atualizar credenciais')
-                : t('Connect Meta Cloud…', 'Ligar à Meta Cloud')}
-            </Button></ButtonRow>
+        {business && state?.source !== 'server' && (
+          <ButtonRow><Button variant="text" disabled={busy} onClick={edit}>
+            {connected
+              ? t('Update Credentials…', 'Atualizar credenciais')
+              : t('Connect Meta Cloud…', 'Ligar à Meta Cloud')}
+          </Button></ButtonRow>
+        )}
         <Space wrap>
           {business && connected && (
             <Button

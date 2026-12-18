@@ -1,13 +1,11 @@
 import type { ReactNode } from 'react';
 import type { OperatorConsoleNavIcon } from '../types';
-import { WhatsAppIcon } from './WaapMark';
-import { WhatsAppQrIcon } from './AccountConnectionIcons';
 import { isSymbolicIconName, SymbolicIcon } from './SymbolicIcon';
 
 type NavigationIcon = OperatorConsoleNavIcon | 'attention' | 'diagnostics' | 'statistics';
 
 export function navIcon(icon: NavigationIcon | undefined): ReactNode {
-  if (icon === 'whatsapp') return <WhatsAppIcon size={18} />;
-  if (icon === 'whatsapp-qr') return <WhatsAppQrIcon size={22} />;
+  if (icon === 'whatsapp') return <SymbolicIcon name="whatsapp-web" />;
+  if (icon === 'whatsapp-qr') return <SymbolicIcon name="qr-code" />;
   return isSymbolicIconName(icon) ? <SymbolicIcon name={icon} /> : undefined;
 }
