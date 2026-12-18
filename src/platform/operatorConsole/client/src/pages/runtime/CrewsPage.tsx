@@ -7,7 +7,7 @@ import {
 } from "#ui";
 
 import { HeaderSlot } from '../../layout/HeaderSlots';
-import { UnitLinks, coverageLabel } from '../groups/UnitWorkspace';
+import { UnitLinks } from '../groups/UnitWorkspace';
 import { BotDetails, availability } from './BotDirectoryPage';
 import { option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
 import { PageViewSelector } from '../../components/PageViewSelector';
@@ -197,9 +197,15 @@ function CrewRoster(props: RoutedPageProps) {
     const account = accountFor(bot);
     const units = data.units.managed.filter(u => u.members.some(m => m.botId === bot.id));
     const crews = overview.crews.filter(c => members(c).some(m => botFor(m)?.id === bot.id));
+    const gaps = units.reduce((n, u) => n + (u.members.find(m => m.botId === bot.id)?.gaps ?? 0), 0);
+    const assignments = [
+      crews.map(c => c.name || members(c).map(nameOf).join(' + ')).join(', '),
+      units.length + (units.length === 1 ? ' unit' : ' units')
+    ].filter(Boolean).join(' · ');
     return <EntityRow key={bot.id} title={bot.name} leading={<AccountAvatar name={bot.name} src={bot.avatar} size={38} />}
-      subtitle={<span className={account && !account.running ? "pref-error" : undefined}>{[availability(account), crews.map(c => c.name || members(c).map(nameOf).join(' + ')).join(', '),
-        units.length + (units.length === 1 ? ' unit' : ' units'), coverageLabel(units.reduce((n,u) => n + (u.members.find(m => m.botId === bot.id)?.gaps ?? 0), 0))].filter(Boolean).join(' · ')}</span>}
+      subtitle={<><span className={account && !account.running ? 'pref-error' : undefined}>{availability(account)}</span>
+        {' · '}{assignments}
+        {gaps > 0 && <span className="pref-warning">{' · '}{gaps} {gaps === 1 ? 'coverage gap' : 'coverage gaps'}</span>}</>}
       onClick={() => setParams({ botId: bot.id })} />;
   };
   const grouped = new Set(overview.crews.flatMap(crew => members(crew).map(b => botFor(b)?.id)));

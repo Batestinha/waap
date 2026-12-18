@@ -34,5 +34,21 @@ export function attentionHealth(data: OperatorConsoleOverviewState | null | unde
     return [bot.label, !bot.running && 'Stopped', 'Health unavailable'].filter(Boolean).join(' · ');
   }
   if (missing.length) return `Health unavailable for ${missing.length} bots`;
+  if (data.summary && data.summary.totalRuntimes !== data.runtimes.length) return 'Incomplete bot status';
   return data.overallStatus === 'ok' ? '' : healthMessage(data);
+}
+
+// A partial result cannot justify an all-connected count.
+export function connectionSummary(data: OperatorConsoleOverviewState) {
+  const reported = data.runtimes.length;
+  const total = data.summary.totalRuntimes;
+  const incomplete = reported !== total;
+  const running = data.runtimes.filter(bot => bot.running).length;
+  const ready = data.runtimes.filter(bot => bot.running && bot.whatsappReady && !bot.relinkRequired).length;
+  return {
+    incomplete,
+    warning: incomplete || ready !== total,
+    text: incomplete ? `Incomplete status · ${reported} reported · ${running} running`
+      : `${ready} of ${total} connected · ${running} running`
+  };
 }

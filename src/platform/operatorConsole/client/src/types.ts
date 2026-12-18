@@ -527,6 +527,7 @@ export interface WhatsAppWebStatus {
     imageClipboard: boolean;
     fileDrop: boolean;
     openPhoneChat?: boolean;
+    openChatPanel?: boolean;
   };
   state: 'stopped' | 'starting' | 'running' | 'failed';
   running: boolean;

@@ -8,6 +8,7 @@ import './styles/ai-routing.css';
 import './styles/shell.css';
 import './styles/mobile.css';
 import './styles/adwaita.css';
+import './styles/storefront.css';
 
 const root = document.getElementById('root');
 

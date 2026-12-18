@@ -2746,7 +2746,6 @@ dt {
 .inventory-facts > * { display: inline-flex; gap: 5px; align-items: center; }
 .inventory-facts svg { flex: none; }
 .inventory-status { min-height: 32px; color: inherit; }
-.inventory-status::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
 .inventory-status[data-tone=ok] { color: var(--console-ok); }
 .inventory-status[data-tone=warning], .inventory-trust[data-trust=LOCAL_DEV] { color: var(--console-warning); }
 .inventory-status[data-tone=critical], .inventory-trust[data-trust=UNSAFE], .inventory-issue { color: var(--console-critical); }
@@ -3293,7 +3292,7 @@ button.m-row-main { cursor:pointer; }
 .inline-form-fields fieldset { border:1px solid var(--console-border); border-radius:var(--console-r-6); padding:.75rem; }
 .inline-form-fields legend { width:auto; padding:0 .25rem; }
 /* Account connections: the WhatsApp connection and WhatsApp Web. */
-.account-settings-workspace { min-height:calc(100dvh - 190px); border:1px solid var(--console-border); border-radius:var(--console-radius); overflow:hidden; }
+.account-settings-workspace { min-height:calc(100dvh - 190px); min-width:0; }
 .account-settings-workspace.whatsapp-web-workspace { display:flex; flex-direction:column; flex:1; min-height:0; border:0; border-radius:0; }
 .account-settings-workspace .m-detail-back { display:inline-flex; flex-shrink:0; }
 .operator-account-rail { display:flex; flex-direction:column; gap:12px; padding:12px 10px; }
@@ -4213,27 +4212,7 @@ button.conversation-preview-message {
 
 [data-ui="list-detail"][data-has-detail] > [data-list-pane="list"] { padding-inline: 8px; }
 [data-ui="list-detail"][data-has-detail] > .m-split-rail { padding-inline: 0; }
-.plugin-directory-workspace[data-has-detail] > [data-list-pane="detail"],
 .account-directory-workspace[data-has-detail] > [data-list-pane="detail"] { padding-inline-start: 12px; }
-.plugin-compact-directory { display: grid; gap: 2px; min-width: 0; }
-.plugin-compact-directory [data-ui="directory-item"] { align-items: flex-start; }
-.plugin-compact-directory [data-directory-actions] { padding-block-start: 4px; }
-.plugin-description-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.plugin-directory-entry {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-height: 60px;
-  padding: 6px 8px;
-  color: var(--console-text);
-  border-radius: var(--console-r-8);
-}
-.plugin-directory-entry:hover { background: var(--console-hover); }
-.plugin-directory-entry[aria-current] { background: var(--console-selected); }
-.plugin-directory-entry .plugin-store-icon { flex: 0 0 36px; width: 36px; height: 36px; }
-.plugin-directory-label { display: grid; gap: 3px; min-width: 0; }
-.plugin-directory-label strong, .plugin-directory-label span { white-space: normal; overflow-wrap: anywhere; }
-.plugin-directory-label span { color: var(--console-text-soft); font-size: 12px; }
 @media (width < 840px) {
   .account-directory-workspace[data-has-detail] { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .account-directory-workspace[data-selected] > [data-list-pane="list"] { display: none; }
@@ -4264,7 +4243,6 @@ button.conversation-preview-message {
   padding: 0;
 }
 @media (max-width: 760px) {
-  .plugin-directory-workspace[data-has-detail] > [data-list-pane="detail"],
   .account-directory-workspace[data-has-detail] > [data-list-pane="detail"] { padding-inline-start: 0; }
 }
 
