@@ -50,7 +50,7 @@ if (out)
 
         const workspaceLinks = '.workspace-navigation a';
         const workspaceLabels = () => page.$$eval(workspaceLinks, links => links.map(link => link.textContent.trim()));
-        const defaultOrder = ['Chats', 'Accounts & Devices', 'WhatsApp Remote', 'Operations'];
+        const defaultOrder = ['Operations', 'Chats', 'WhatsApp Remote', 'Accounts & Devices'];
         const expectOrder = labels => page.waitForFunction((selector, expected) =>
             JSON.stringify([...document.querySelectorAll(selector)].map(link => link.textContent.trim())) === JSON.stringify(expected),
         { timeout: 5000 }, workspaceLinks, labels).catch(async () => {
@@ -97,10 +97,10 @@ if (out)
                 await page.click('.workspace-edit-order');
                 assert.equal(await page.$('[aria-label="Reorder workspaces"]'), null);
                 const chatsGrip = '[aria-label="Drag Chats"]';
-                const accountsGrip = '[aria-label="Drag Accounts & Devices"]';
+                const neighbourGrip = '[aria-label="Drag WhatsApp Remote"]';
                 const from = await page.$eval(chatsGrip, button => button.getBoundingClientRect().toJSON());
-                const to = await page.$eval(accountsGrip, button => button.getBoundingClientRect().toJSON());
-                const accountsTop = await page.$eval(accountsGrip, button => button.closest('li').getBoundingClientRect().top);
+                const to = await page.$eval(neighbourGrip, button => button.getBoundingClientRect().toJSON());
+                const neighbourTop = await page.$eval(neighbourGrip, button => button.closest('li').getBoundingClientRect().top);
                 const dragX = from.x + from.width / 2;
                 const dragY = from.y + from.height / 2;
                 const startUrl = page.url();
@@ -112,9 +112,9 @@ if (out)
                 // Drop only after the pointer has visibly moved the destination row out of the way.
                 await page.waitForFunction((selector, start) =>
                     document.querySelector(selector)?.closest('li')?.getBoundingClientRect().top < start - 12,
-                { timeout: 5000 }, accountsGrip, accountsTop);
+                { timeout: 5000 }, neighbourGrip, neighbourTop);
                 await page.mouse.up();
-                const reordered = ['Accounts & Devices', 'Chats', 'WhatsApp Remote', 'Operations'];
+                const reordered = ['Operations', 'WhatsApp Remote', 'Chats', 'Accounts & Devices'];
                 await expectOrder(reordered);
                 assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
                 await page.reload({ waitUntil: 'networkidle0' });
@@ -123,11 +123,11 @@ if (out)
                 await page.focus(chatsGrip);
                 await page.keyboard.press('Space');
                 await page.waitForSelector('.workspace-nav-row.is-dragging');
-                const firstRowTop = await page.$eval(accountsGrip, button => button.closest('li').getBoundingClientRect().top);
+                const neighbourRowTop = await page.$eval(neighbourGrip, button => button.closest('li').getBoundingClientRect().top);
                 await page.keyboard.press('ArrowUp');
                 await page.waitForFunction((selector, start) =>
                     document.querySelector(selector)?.closest('li')?.getBoundingClientRect().top > start + 12,
-                { timeout: 5000 }, accountsGrip, firstRowTop);
+                { timeout: 5000 }, neighbourGrip, neighbourRowTop);
                 await page.keyboard.press('Space');
                 await expectOrder(defaultOrder);
                 assert.equal(page.url(), startUrl, 'keyboard reordering keeps the current workspace open');
