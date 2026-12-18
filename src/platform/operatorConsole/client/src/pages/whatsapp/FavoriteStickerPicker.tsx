@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Empty, LoadingIndicator } from '#ui';
-import { Star } from 'lucide-react';
+import { Star } from '../../components/ActionSymbols';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 interface StickerPage { items:Array<{id:string;mimeType:string}>;hasMore:boolean;nextOffset:number;total:number }
 export function FavoriteStickerPicker({ runtimeBindingId,onPick }: { runtimeBindingId:string;onPick:(id:string)=>Promise<void> }) {

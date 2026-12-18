@@ -19,7 +19,7 @@ import { archiveCopy, ConversationAvatar, ConversationSplitPane, useChatAvatarRe
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 
-import { ArrowLeft, MessageCircle, MessageSquare, UserRound, Users } from "lucide-react";
+import { ArrowLeft, MessageCircle, MessageSquare, UserRound, Users } from "../../components/ActionSymbols";
 import { Download, Check, ChevronDown, ChevronRight, Plus, Settings } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';

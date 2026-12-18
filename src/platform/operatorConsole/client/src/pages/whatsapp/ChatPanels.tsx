@@ -4,7 +4,7 @@ import { createContext, useContext, useState } from 'react';
 import { Alert, Button, Accordion, ComboBox, Space, BodyText, BodyParagraph } from '#ui';
 import { PluginContribution } from '../../components/PluginContribution';
 import { Link, useLocation } from 'react-router-dom';
-import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from 'lucide-react';
+import { CalendarDays, ChartColumn, Images, Newspaper, Puzzle } from '../../components/ActionSymbols';
 import type { ChatPlacement } from '../../../../chatSurfacesContract';
 import type { ControlValueResponse } from '../../types';
 import type { WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';

@@ -2,7 +2,7 @@ import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageSearch } from '../../components/PageSearch';
 import { PageActions } from '../../components/PageActions';
 import { Alert, Button, Space, WorkspaceCollection, BodyText } from '#ui';
-import { Cable, Monitor, Phone, Smartphone } from "lucide-react";
+import { Cable, Monitor, Phone, Smartphone } from "../../components/ActionSymbols";
 import { ChevronRight, Plus } from "#ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';

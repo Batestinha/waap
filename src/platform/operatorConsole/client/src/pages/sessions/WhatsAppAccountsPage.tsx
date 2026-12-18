@@ -21,7 +21,7 @@ import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdenti
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
-import { Play, RotateCw, ShieldAlert, Square } from "lucide-react";
+import { Play, RotateCw, ShieldAlert, Square } from "../../components/ActionSymbols";
 import { Trash2 } from "#ui/icons";
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';

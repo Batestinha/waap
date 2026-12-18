@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 import { Avatar, DrawerPanel, MainMenu } from '#ui';
-import { KeyRound, LogOut } from "lucide-react";
+import { KeyRound, LogOut } from "../components/ActionSymbols";
 import { Home } from "#ui/icons";
 import { authCopy, observedFetch } from '../api/browser-auth';
 import type { OperatorConsoleSession } from '../types';

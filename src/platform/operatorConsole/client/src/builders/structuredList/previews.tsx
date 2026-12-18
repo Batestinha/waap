@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Tag, BodyText } from '#ui';
-import { CalendarDays, Clock, CloudSun, MapPin, MessageCircleQuestionMark, MessagesSquare, Send, Ticket, Users, Vote } from "lucide-react";
+import { CalendarDays, Clock, CloudSun, MapPin, MessageCircleQuestionMark, MessagesSquare, Send, Ticket, Users, Vote } from "../../components/ActionSymbols";
 import { Pencil, Settings } from "#ui/icons";
 import type { StructuredIcon, StructuredPreviewBlock } from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import type { WhatsAppTextSurface } from '../../../../../../../packages/plugin-sdk/src/text-surfaces';

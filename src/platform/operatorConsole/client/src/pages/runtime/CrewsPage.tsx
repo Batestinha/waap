@@ -16,7 +16,7 @@ import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
 
 import { Link, useSearchParams } from 'react-router-dom';
-import { Users } from "lucide-react";
+import { Users } from "../../components/ActionSymbols";
 import { Pencil, Plus } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead } from '../../app/hooks';

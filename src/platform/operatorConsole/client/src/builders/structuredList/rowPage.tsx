@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Button } from '#ui';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft } from '../../components/ActionSymbols';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 /** A stage, one of its steps, or (Core API 0.3.87) one of its branches. */

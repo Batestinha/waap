@@ -2,7 +2,7 @@ import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, ControlScope, ActionMenu, Tooltip } from '#ui';
-import { ExternalLink, Expand, Maximize2, Minimize2, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone } from "lucide-react";
+import { ExternalLink, Expand, Maximize2, Minimize2, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone } from "../../components/ActionSymbols";
 import { ChevronUp, Minus, X } from "#ui/icons";
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';

@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useMemo, useState } from 'react';
 import { Button, DirectorySearch, DirectorySearchButton, Empty, Space, BodyText } from '#ui';
-import { Eye } from 'lucide-react';
+import { Eye } from './ActionSymbols';
 import { ItemDetails } from './ItemDetails';
 import { CollectionPreview } from './CollectionPreview';
 import { asRecord, displayNameForRecord, formatCell, referenceIdsForRecord, rowKey, searchableText, shortCell, titleCase } from './value';

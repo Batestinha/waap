@@ -5,7 +5,7 @@ import {
 import { RequiresGate } from '../../components/PluginRequirements';
 import { useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 
-import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, SkipForward } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, CornerDownRight, GitBranch, ListChecks, Lock, SkipForward } from "../../components/ActionSymbols";
 import { Copy, Plus, Trash2, X } from "#ui/icons";
 import { describeTemplatePredicate, evaluateTemplatePredicate, parseTemplatePredicate } from '../../../../../../../packages/plugin-sdk/src/template-predicates';
 import { useInRouterContext } from 'react-router-dom';

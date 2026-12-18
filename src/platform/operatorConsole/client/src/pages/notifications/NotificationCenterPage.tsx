@@ -4,7 +4,7 @@ import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { AlertTriangle, BellOff, Archive, Database, KeyRound, Puzzle, RotateCw, Server, Smartphone } from "lucide-react";
+import { AlertTriangle, BellOff, Archive, Database, KeyRound, Puzzle, RotateCw, Server, Smartphone } from "../../components/ActionSymbols";
 import { Check, Settings } from "#ui/icons";
 import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';

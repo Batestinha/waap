@@ -5,7 +5,7 @@ import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../..
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { Play, ShieldAlert } from "lucide-react";
+import { Play, ShieldAlert } from "../../components/ActionSymbols";
 import { Search } from "#ui/icons";
 import { sentenceCase, useIsPhone } from '../../components/modern';
 import { pluginSettingsPages, pluginSettingsSections } from '../../../../pluginSettingsLayout';

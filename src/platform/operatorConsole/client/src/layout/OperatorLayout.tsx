@@ -9,7 +9,7 @@ import {
   useAppearance, type WorkspaceDestination, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle,
   LayoutContent as Content, BodyText, useBreakpoint,
 } from '#ui';
-import { List, PanelLeft } from "lucide-react";
+import { List, PanelLeft } from "../components/ActionSymbols";
 import { ChevronLeft as ArrowLeft, Menu as MenuIcon, X } from "#ui/icons";
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';

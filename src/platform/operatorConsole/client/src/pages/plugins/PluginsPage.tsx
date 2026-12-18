@@ -22,7 +22,7 @@ import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
 
-import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Package, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { ArrowDownAZ, ArrowUpZA, CheckCircle2, Package, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from "../../components/ActionSymbols";
 import { Download, Plus, Settings, Trash2 } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData, usePageData } from '../../app/hooks';

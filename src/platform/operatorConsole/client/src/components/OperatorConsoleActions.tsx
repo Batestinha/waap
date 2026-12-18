@@ -2,7 +2,7 @@ import { useFeedback } from "#ui";
 import { ActionIcon } from './ActionIcon';
 import type { ReactElement } from 'react';
 import { Button, ConfirmAction, Space, Tooltip } from '#ui';
-import { ExternalLink, Eye, Play, RotateCw, Square } from "lucide-react";
+import { ExternalLink, Eye, Play, RotateCw, Square } from "./ActionSymbols";
 import { Settings } from "#ui/icons";
 import { useNavigate } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';

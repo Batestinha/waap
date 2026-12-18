@@ -2,7 +2,7 @@ import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, Badge, Button, DrawerPanel, Empty, Popover, Space, LoadingIndicator, BodyText } from '#ui';
-import { Bell } from 'lucide-react';
+import { Bell } from '../components/ActionSymbols';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
 import { api, errorMessage } from '../api/client';

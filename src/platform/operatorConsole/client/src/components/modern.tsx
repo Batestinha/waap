@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode, Ref } from 'react';
 import { useEffect, useId, useState } from 'react';
 import { AdwaitaStatusPage, Button, Input, ListDetail, Tooltip, BodyText } from '#ui';
-import { ArrowLeft, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, SlidersHorizontal } from "./ActionSymbols";
 import { ChevronDown, ChevronRight, Search } from "#ui/icons";
 
 /**

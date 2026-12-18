@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, ComboBox, Switch, BodyText } from '#ui';
-import { ArrowLeft, Info, Square } from 'lucide-react';
+import { ArrowLeft, Info, Square } from '../../components/ActionSymbols';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';

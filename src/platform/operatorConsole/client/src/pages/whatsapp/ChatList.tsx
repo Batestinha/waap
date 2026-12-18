@@ -5,7 +5,7 @@ import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilter
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
 import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
-import { SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal } from '../../components/ActionSymbols';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag } from './conversationDirectory';
 

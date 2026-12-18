@@ -3,7 +3,7 @@ import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Form, DialogPanel } from '#ui';
-import { Gauge } from "lucide-react";
+import { Gauge } from "../../components/ActionSymbols";
 import { Check, ChevronDown, ChevronRight } from "#ui/icons";
 import { PageChrome } from '../../components/PageSearch';
 import { Section } from '../../components/modern';

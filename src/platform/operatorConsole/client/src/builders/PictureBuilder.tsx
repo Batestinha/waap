@@ -1,7 +1,7 @@
 import { useFeedback, Alert, Button, Card, Empty, DialogPanel, Space, LoadingIndicator, Tooltip, BodyText, SearchField } from "#ui";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { ImageUp, Shapes, Undo2 } from 'lucide-react';
+import { ImageUp, Shapes, Undo2 } from '../components/ActionSymbols';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';

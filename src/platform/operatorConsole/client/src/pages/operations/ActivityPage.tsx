@@ -7,7 +7,7 @@ import { withQueryParams } from '../../api/client';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, ListDetail, ListSection, DialogPanel, ComboBox, Skeleton, WorkspaceFilterChips } from '#ui';
-import { AlertTriangle, Bot, History, MessageSquare, Puzzle, SlidersHorizontal, Smartphone } from "lucide-react";
+import { AlertTriangle, Bot, History, MessageSquare, Puzzle, SlidersHorizontal, Smartphone } from "../../components/ActionSymbols";
 import { Settings, X } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, runOperatorAction } from '../../api/client';

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { blockContactLabel, confirmContactBlock, postContactAction, requireCompleted, type ChatOperation } from './conversationActions';
 import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
-import { Bell, Building2, Contact, Shield, Users } from 'lucide-react';
+import { Bell, Building2, Contact, Shield, Users } from '../../components/ActionSymbols';
 import type { ReactNode } from 'react';
 import { FactList } from '../../components/modern';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
