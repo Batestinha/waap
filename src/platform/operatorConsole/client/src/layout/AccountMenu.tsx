@@ -14,6 +14,7 @@ function initials(name: string): string {
 export function AccountMenu(props: {
   session?: OperatorConsoleSession | undefined;
   logout: () => void;
+  onNavigation?: (() => void) | undefined;
   onChangePassword: () => void;
   mobileMenu?: { open: boolean; setOpen: (open: boolean) => void; content: ReactNode } | undefined;
 }): ReactElement {
@@ -45,6 +46,9 @@ export function AccountMenu(props: {
       <span className="account-menu-name">{name}</span>
     </div>
     <div className="account-menu-items">
+      {props.onNavigation && <button type="button" className="account-menu-item" onClick={() => { setOpen(false); props.onNavigation?.(); }}>
+        Navigation Preferences…
+      </button>}
       {local ? <button type="button" className="account-menu-item" onClick={() => { setOpen(false); props.onChangePassword(); }}>
         <KeyRound size={18} aria-hidden="true" /><span>Change password</span></button> : null}
       {!local && !oidc ? <a className="account-menu-item" href="/api/v1/auth/hub"><Home size={18} aria-hidden="true" /><span>{authCopy().hub}</span></a> : null}

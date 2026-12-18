@@ -1,5 +1,5 @@
 import {
-  useFeedback, Alert, Button, Accordion, DrawerPanel, Empty, Input, ListDetail, Segmented, Space, useMediaQuery,
+  useFeedback, Alert, Button, Accordion, DrawerPanel, Empty, Input, ListDetail, Segmented, Space,
   BodyParagraph,
 } from "#ui";
 import { AccountEvidence } from '../runtime/AccountEvidence';
@@ -9,7 +9,7 @@ import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { AccountTelephony } from '../dovecote/DovecotePage';
 import { CloudConnectionPanel } from './CloudConnectionPanel';
 import { PrimaryDeviceConnect } from './PrimaryDeviceConnect';
-import { AccountLifecycle, lifecycleDestination, type LinkedDevice } from './AccountLifecycle';
+import { AccountLifecycle, type LinkedDevice } from './AccountLifecycle';
 import { DeviceLinkButton, PrimaryDeviceAccountPanel, startDeviceLink, useDeviceAccountPolling } from './PrimaryDeviceAccountPanel';
 import { finished, isDeviceAccountView, PRIMARY_DEVICE_API, type OnboardingView } from '../primaryDevice/primaryDeviceModel';
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
@@ -23,12 +23,12 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Play, RotateCw, ShieldAlert, Square } from "lucide-react";
 import { Trash2 } from "#ui/icons";
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import {
-  DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow,
+  DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow,
   StatusLabel, formatWhen, useIsPhone, type Tone
 } from '../../components/modern';
 import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
@@ -96,7 +96,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
         {!account && <AccountEvidence refreshKey={props.refreshKey} onChanged={context.refresh} />}
       </>}
       detail={account && <div className="account-settings-workspace">
-        <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs} onBack={back}
+        <AccountDetail key={account.id} account={account} tab={tab} tabs={tabs}
           onTab={nextTab => { const next = new URLSearchParams(params); next.set('tab', nextTab); next.delete('device'); setParams(next); }}
           runtimeApiPath={runtimePage?.apiPath ?? '/api/v1/container-runtime'} routed={{ ...props, page: accountPage }}
           onChanged={context.refresh} onDeleted={() => { back(); context.refresh(); }} />
@@ -109,7 +109,6 @@ function AccountDetail(props: {
   tab: AccountTab | undefined;
   tabs: Array<{ id: AccountTab; label: string; icon: ReactNode }>;
   onTab: (tab: AccountTab) => void;
-  onBack?: (() => void) | undefined;
   runtimeApiPath: string;
   routed: RoutedPageProps;
   onChanged: () => void;
@@ -119,12 +118,10 @@ function AccountDetail(props: {
   const web = usesWebViewer(props.tab, params);
   const runtime = selectAccountRuntime(props.account.runtimes);
   const accountHome = props.tab === undefined;
-  const navigate = useNavigate();
   const accountProfiles = useOptionalPageData<Array<{ id: string; kind: string; name: string }>>(accountHome && runtime?.runtimeBindingId
     ? '/api/v1/scopes/list?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId }) : null, props.routed.refreshKey, props.routed.onAuthLost);
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
   const activeProfile = toolProfiles.find(profile => profile.id === params.get('toolProfile'))?.id;
-  const mobileHeader = useMediaQuery('(max-width: 991px)');
   const compactDevices = useIsPhone();
   const devices = [
     { value: 'bot', label: compactDevices ? 'Bot' : 'Bot connection' },
@@ -134,11 +131,8 @@ function AccountDetail(props: {
     const next = new URLSearchParams(params);
     next.set('tab', 'linked'); next.set('device', value); setParams(next);
   };
-  const accountPath = lifecycleDestination(props.routed.page.path, props.account);
   return <>
     <DetailHeader visibleTabs
-      onBack={mobileHeader ? undefined : accountHome ? props.onBack : () => navigate(accountPath)}
-      backLabel={accountHome ? "Back to accounts" : props.account.displayLabel + " · Account overview"}
       leading={<AccountAvatar name={props.account.displayLabel} src={props.account.profilePictureUrl} size={40} />}
       title={props.account.displayLabel}
       subtitle={props.account.whatsAppAccountFormattedPhoneNumber ?? props.account.whatsAppAccountPhoneNumber}
@@ -171,11 +165,8 @@ function AccountDetail(props: {
         refreshKey={props.routed.refreshKey} onAuthLost={props.routed.onAuthLost} /> : null}
       {accountHome && runtime && props.account.whatsAppAccountId ? <>
         <CloudConnectionPanel binding={runtime.runtimeBindingId} accountType={props.account.appType} onChanged={props.onChanged} />
-        <Section boxed title="Account tools">
-          <SettingRow label="Chats and contacts">
-            <SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} />
-          </SettingRow>
-          <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
+        <Section boxed title="Account Tools">
+          <div className="pref-button"><SyncChatsAndContacts runtimeBindingId={runtime.runtimeBindingId} onSynced={props.onChanged} /></div>
           {toolProfiles.length > 0 && <SettingRow label="Bot Profile">
             <ProfilePicker aria-label="Bot Profile for account tools" placeholder="Choose a Bot Profile"
               value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
@@ -184,9 +175,12 @@ function AccountDetail(props: {
           {activeProfile && <ContextualExtensions {...props.routed} target="account" targetId={props.account.whatsAppAccountId} profileId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
         </Section>
       </> : null}
-      {accountHome && props.account.whatsAppAccountId && <DangerZone>
-        <DangerRow title="Delete this account" description="Removes this account, its device links and bot runtime. Shared Bot Profiles, groups and communities owned by the account block deletion." action={<DeleteAccountButton account={props.account} onDeleted={props.onDeleted} />} />
-      </DangerZone>}
+      {accountHome && runtime && <Section boxed>
+        <NativeActionsPanel runtimeBindingId={runtime.runtimeBindingId} />
+      </Section>}
+      {accountHome && props.account.whatsAppAccountId && <Section boxed>
+        <div className="pref-button"><DeleteAccountButton account={props.account} onDeleted={props.onDeleted} /></div>
+      </Section>}
     </DetailBody>
   </>;
 }
@@ -248,11 +242,11 @@ function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: 
     const label = props.account.displayLabel;
     dialogs.confirm({
       title: `Delete ${label}?`,
-      content: props.account.runningRuntimes > 0
+      content: (props.account.runningRuntimes > 0
         ? `The running bot for ${label} is stopped first. Its device links and settings are removed from WAAP.`
-        : `This removes ${label}, its device links and its bot from WAAP.`,
+        : `This removes ${label}, its device links and its bot from WAAP.`) + " Shared Bot Profiles, groups and communities owned by the account block deletion.",
       confirm: {
-        label: 'Delete account',
+        label: 'Delete Account',
         destructive: true,
         async onPress() {
           try {
@@ -269,7 +263,7 @@ function DeleteAccountButton(props: { account: WhatsAppAccountGroup; onDeleted: 
       },
     });
   };
-  return <Button destructive icon={<Trash2 size={14} />} onClick={deleteAccount}>Delete account</Button>;
+  return <Button destructive icon={<Trash2 size={14} />} onClick={deleteAccount}>Delete Account…</Button>;
 }
 
 function SessionWorkspace(props: {

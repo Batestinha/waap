@@ -1,7 +1,7 @@
 import { useFeedback } from "#ui";
-import { StringListInput } from '../../components/SchemaForm';
+import { HeaderSlot, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useState } from 'react';
-import { Alert, Button, Checkbox, Empty, Input, ConfirmAction, ComboBox, Space, LoadingIndicator, Switch, ViewTabs } from '#ui';
+import { Alert, Button, Popover, ConfirmationDialog, Checkbox, Empty, Input, ConfirmAction, ComboBox, Space, LoadingIndicator, Switch, ViewTabs } from '#ui';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
@@ -50,6 +50,7 @@ export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
 export function UnitWorkspace({ page, chatId, initial, identityId }: {
   page: RoutedPageProps; chatId?: string; initial?: string; identityId?: string | null | undefined
 }) {
+  const header = useHeaderSlot("actions");
   const { data, error, reload } = useBotLibrary(page.refreshKey);
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState('');
@@ -58,6 +59,9 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const [bot, setBot] = useState('');
   const [gap, setGap] = useState(false);
   const [selection, select] = useState(params.get('party') ?? '');
+  const [selecting, setSelecting] = useState(false);
+  const [dialog, setDialog] = useState<'personal' | 'batch' | 'single' | null>(null);
+  const [showInactive, setShowInactive] = useState(false);
   const [batch, choose] = useState<string[]>([]);
   const [draft, setPerson] = useState('');
   const person = identityId ?? draft;
@@ -72,16 +76,18 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     : managed.find(u => u.id === params.get('unitId')) ?? (matches.length === 1 ? matches[0] : undefined);
   const open = (unitId: string) => setParams({ unitId, ...(legacy && { profileId: legacy }) });
   if (selected) return <Space direction="vertical" className="full-width">
-    {!chatId && <Button onClick={() => setParams({})}>All units</Button>}
+    {!chatId && <Button onClick={() => setParams({})}>All Units</Button>}
     <UnitEditor key={[selected.id, params.get('tab'), legacy, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
       requested={legacy} embedded={!!chatId} />
   </Space>;
   const create = async (target?: string) => {
+    setWorking(true);
     try {
       const result = await postBot<{ unitId: string }>({ party: party(selection), ...(target
         ? { action: 'manage', chatId: target } : { action: 'personal', identityId: person.trim() }) });
-      fail(''); reload(); if (!chatId) open(result.unitId);
+      fail(''); setDialog(null); choose([]); reload(); if (!chatId) open(result.unitId);
     } catch (e) { fail(errorMessage(e)); }
+    finally { setWorking(false); }
   };
   const assignBatch = async () => {
     setWorking(true); fail('');
@@ -91,7 +97,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
         await postBot({ action: 'manage', chatId, party: party(selection) });
         completed.add(chatId);
       }
-      setParams({});
+      setDialog(null); setSelecting(false); setParams({});
     } catch (e) { fail(completed.size + ' assigned. ' + errorMessage(e)); }
     finally { setWorking(false); choose(batch.filter(id => !completed.has(id))); reload(); }
   };
@@ -102,54 +108,86 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     (!owner || owner === (u.owner.crewId ? 'crew:' + u.owner.crewId : 'solo:' + u.owner.soloBotId)) &&
     (!bot || u.members.some(m => m.botId === bot)) && found([u.name, u.id, u.responsible, ...u.members.map(m => m.name),
       ...u.chats.flatMap(c => [c.name, c.chatId]), ...u.profiles.map(p => p.name)]));
-  const candidates = unassigned.filter(c => (!chatId || c.chatId === chatId) && found([c.name, c.chatId, c.parentName ?? '']));
-  return <div className="m-page">
-    {!chatId && <>
-      <PageViewSelector label="Unit directory" value={awaiting ? 'unassigned' : 'managed'}
-        options={[{ value: 'managed', label: 'Managed' }, { value: 'unassigned', label: 'Unassigned' }]} onChange={view => setParams({ view })} />
-      <PageSearch query={search} onQuery={setSearch} label="Find a unit, bot or chat" />
-    </>}
-    {failure && <Alert tone="error" title={failure} />}
-    {awaiting ? <>
-      <Section title="Assign responsibility">
-        <ComboBox className="full-width" aria-label="Responsible party" placeholder="Choose a crew or solo bot" searchable searchField="label"
-          value={selection || undefined} options={parties(data)} onChange={select} disabled={working} />
-        {!chatId && <Space direction="vertical" className="full-width">
-          <StringListInput optionsOnly ariaLabel="Units to assign" placeholder="Select one or more units"
-            disabled={working} value={batch} onChange={choose}
-            options={unassigned.filter(c => !c.parent && c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED'))
-              .map(c => ({ value: c.chatId, label: c.name }))} />
-          <ConfirmAction confirm={{ onPress: assignBatch }} title={'Assign ' + batch.length + ' units to ' + parties(data).find(p => p.value === selection)?.label + '?'}
-            detail="Each unit gets a separate default profile. All serving members start as generalists.">
-            <Button disabled={!batch.length || !selection} busy={working}>Assign selected units</Button>
-          </ConfirmAction>
-        </Space>}
-        {(!chatId || identityId) && <Space wrap>
-          <Input aria-label="Personal identity ID" placeholder="Verified identity ID" value={person} disabled={!!identityId} onChange={e => setPerson(e.target.value)} />
-          <ConfirmAction confirm={{ onPress: () => create() }} title="Create a separately managed Personal unit?">
-            <Button icon={<Plus size={16} />} disabled={!person || !selection}>Create Personal unit</Button>
-          </ConfirmAction>
-        </Space>}
-      </Section>
-      {[...new Set(candidates.map(c => c.parent ?? (c.community ? c.chatId : '')))].map(parent =>
-        <Section key={parent} title={unassigned.find(c => c.chatId === parent)?.name ?? candidates.find(c => c.parent === parent)?.parentName ?? 'Independent groups'}>
-          {candidates.filter(c => (c.parent ?? (c.community ? c.chatId : '')) === parent).map(c =>
-            <SettingRow key={c.chatId} label={c.name} help={c.statuses.join(' · ')}>
-              <ConfirmAction confirm={{ onPress: () => create(c.chatId) }} title={'Manage ' + c.name + ' with the selected party?'}>
-                <Button disabled={working || !selection || !c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED')}>Assign</Button>
-              </ConfirmAction>
-            </SettingRow>)}
-        </Section>)}
-    </> : <>
-      {matches.length > 1 && <Alert tone="info" title="This legacy profile has independent copies. Choose the owning unit." />}
-      <Space wrap>
+  type Candidate = typeof unassigned[number];
+  const eligible = (c: Candidate) => c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED');
+  const name = (c: Pick<Candidate, 'name' | 'community'>) => !c.name || /^\d+@/.test(c.name) ? (c.community ? 'Unnamed Community' : 'Unnamed Group') : c.name;
+  const target = unassigned.find(c => c.chatId === batch[0]);
+  const available = new Set(unassigned.filter(c => eligible(c) && !c.parent).map(c => c.chatId));
+  const labels = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const c of unassigned) {
+    if (labels.has(name(c))) duplicates.add(name(c));
+    labels.add(name(c));
+  }
+  const filters = <Popover trigger="click" title="Filter Units" content={<Space direction="vertical">
         <ComboBox aria-label="Unit type" value={kind} onChange={setKind} options={[{ label: 'All types', value: '' }, ...Object.entries(types).map(([value,label]) => ({ value,label }))]} />
         <ComboBox aria-label="Responsible party" value={owner} onChange={setOwner} searchable searchField="label" options={[{ label: 'All owners', value: '' }, ...parties(data)]} />
         <ComboBox aria-label="Serving bot" value={bot} onChange={setBot} searchable searchField="label" options={[{ label: 'All bots', value: '' }, ...data.bots.map(option)]} />
         <Checkbox checked={gap} onChange={e => setGap(e.target.checked)}>Coverage gaps</Checkbox>
-      </Space>
-      {rows.map(u => <EntityRow key={u.id} title={u.name} onClick={() => open(u.id)}
-        subtitle={[types[u.kind], u.responsible, u.members.map(m => m.name).join(', '), u.profiles.filter(p => !p.retired).length + ' profiles', coverageLabel(u.gaps)].join(' · ')} />)}
+    </Space>}>
+      <Button variant="text">{kind || owner || bot || gap ? 'Filters Active' : 'Filters'}</Button>
+    </Popover>;
+  const assignmentActions = <>
+    {!chatId && <Button variant="text" onClick={() => { choose([]); setSelecting(!selecting); }}>{selecting ? 'Cancel' : 'Select'}</Button>}
+    {!selecting && (!chatId || identityId) && <Button variant="text" icon={<Plus size={16} />} title="Create Personal Unit…"
+      aria-label="Create Personal Unit…" onClick={() => { fail(''); setDialog('personal'); }} />}
+  </>;
+  const candidates = unassigned.filter(c => (chatId || eligible(c) || showInactive) && (!chatId || c.chatId === chatId) && found([c.name, c.chatId, c.parentName ?? '']));
+  return <div className="m-page pref-page">
+    {!chatId && <>
+      <PageViewSelector label="Unit directory" value={awaiting ? 'unassigned' : 'managed'}
+        options={[{ value: 'managed', label: 'Managed' }, { value: 'unassigned', label: 'Unassigned' }]} onChange={view => { choose([]); setSelecting(false); setParams({ view }); }} />
+      <PageSearch query={search} onQuery={setSearch} label="Find a unit, bot or chat" actions={awaiting ? undefined : filters} />
+    </>}
+    {failure && !dialog && <Alert tone="error" title={failure} />}
+    {awaiting ? <>
+      {header && !chatId ? <HeaderSlot name="actions">{assignmentActions}</HeaderSlot> : assignmentActions}
+      {!chatId && <Checkbox checked={showInactive} onChange={e => setShowInactive(e.target.checked)}>Show Inactive Units</Checkbox>}
+      {dialog && <ConfirmationDialog open title={dialog === 'personal' ? 'Create Personal Unit' : dialog === 'batch'
+        ? 'Assign ' + batch.length + (batch.length === 1 ? ' Unit' : ' Units') : 'Assign ' + (target ? name(target) : 'Unavailable Unit')}
+        onDismiss={() => { if (!working) { setDialog(null); fail(''); } }}
+        confirm={{ label: dialog === 'personal' ? 'Create' : 'Assign', busy: working,
+          disabled: !selection || (dialog === 'personal' ? !person.trim() : dialog === 'single' ? !target || !eligible(target) : !batch.length || batch.some(id => !available.has(id))),
+          onPress: () => dialog === 'batch' ? assignBatch() : create(dialog === 'single' ? batch[0] : undefined) }}>
+        {failure && <Alert tone="error" title={failure} />}
+        <Section boxed>
+          {dialog === 'personal' && <SettingRow label="Verified Identity ID">
+            <Input aria-label="Verified identity ID" value={person} disabled={!!identityId || working} onChange={e => setPerson(e.target.value)} />
+          </SettingRow>}
+          <SettingRow label="Assign To">
+            <ComboBox aria-label="Responsible party" placeholder="Crew or solo bot" searchable searchField="label"
+              value={selection || undefined} options={parties(data)} onChange={select} disabled={working} />
+          </SettingRow>
+        </Section>
+        Each unit gets a separate default profile. All serving members start as generalists.
+      </ConfirmationDialog>}
+      {!candidates.length && <Empty description="No matching unassigned units" />}
+      {[...new Set(candidates.map(c => c.parent ?? (c.community ? c.chatId : '')))].map(parent =>
+        <Section boxed key={parent} title={parent ? name(unassigned.find(c => c.chatId === parent) ?? {name: candidates.find(c => c.parent === parent)?.parentName ?? '', community: true}) : 'Independent Groups'}>
+          {candidates.filter(c => (c.parent ?? (c.community ? c.chatId : '')) === parent).map(c =>
+            <SettingRow key={c.chatId} label={name(c)} help={[
+              duplicates.has(name(c)) || name(c) !== c.name ? c.chatId : null,
+              ...c.statuses.map(s => s.slice(0,1) + s.slice(1).toLowerCase())].filter(Boolean).join(' · ')}>
+              {selecting ? <Checkbox aria-label={'Select ' + name(c)} disabled={!!c.parent || !eligible(c)}
+                checked={batch.includes(c.chatId)} onChange={e => choose(e.target.checked ? [...batch, c.chatId] : batch.filter(id => id !== c.chatId))} />
+                : <Button variant="text" disabled={working || !eligible(c)} onClick={() => { choose([c.chatId]); fail(''); setDialog('single'); }}>Assign…</Button>}
+            </SettingRow>)}
+        </Section>)}
+      {selecting && <div className="pref-actions" role="toolbar" aria-label="Selection">
+        {batch.length} selected
+        <Button variant="primary" disabled={!batch.length} onClick={() => { fail(''); setDialog('batch'); }}>Assign To…</Button>
+      </div>}
+    </> : <>
+      {matches.length > 1 && <Alert tone="info" title="This legacy profile has independent copies. Choose the owning unit." />}
+      <Section boxed title="Managed Units">
+        {rows.map(u => {
+          const count = u.profiles.filter(p => !p.retired).length;
+          const fields = new Set([types[u.kind], u.responsible, u.members.map(m => m.name).join(', ')]);
+          fields.delete(u.name);
+          return <EntityRow key={u.id} title={u.name} onClick={() => open(u.id)}
+            subtitle={<>{[...fields].filter(Boolean).join(' · ')} · {count} {count === 1 ? 'profile' : 'profiles'} · <span className={u.gaps ? 'pref-warning' : 'pref-success'}>{coverageLabel(u.gaps)}</span></>} />;
+        })}
+      </Section>
       {!rows.length && <Empty description="No matching managed units" />}
     </>}
   </div>;
@@ -266,7 +304,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     </>}
     <Button onClick={() => navigate('profiles', owner.defaultProfileId, true)}>Edit default language and replies</Button>
   </Section>;
-  return <div className="m-page">
+  return <div className="m-page pref-page">
     <h2>{u.name}</h2><p>{types[u.kind]} · {u.responsible} · {coverageLabel(u.gaps)}</p>
     <details><summary>Changes apply to {u.members.map(m => m.name).join(', ')} across {u.chats.length} managed chats</summary>
       {u.chats.map(c => <div key={c.id}>{c.name} · {c.origin}</div>)}

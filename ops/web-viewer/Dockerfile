@@ -30,16 +30,16 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 # snapshot date and the chromium version together.
 RUN set -eux; \
   printf '%s\n' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261202T000000Z bookworm main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261202T000000Z bookworm-updates main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261202T000000Z bookworm-security main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261217T000000Z bookworm main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261217T000000Z bookworm-updates main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261217T000000Z bookworm-security main' \
     > /etc/apt/sources.list; \
   rm -f /etc/apt/sources.list.d/*; \
   apt-get update; \
   apt-get -y --no-install-recommends --with-new-pkgs --no-remove upgrade; \
   apt-get install -y --no-install-recommends \
     ca-certificates=20250419~deb12u2 \
-    chromium=156.0.8078.114-1~deb12u1 \
+    chromium=156.0.8078.149-1~deb12u1 \
     dumb-init=1.2.5-2 \
     gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u8 \
     gir1.2-gst-plugins-base-1.0=1.22.0-3+deb12u7 \
@@ -55,10 +55,19 @@ RUN set -eux; \
     xvfb=2:21.1.7-3+deb12u13 \
     fonts-liberation=1:1.07.4-11 \
     fonts-noto-color-emoji=2.042-0+deb12u1 \
+    fonts-noto-core=20201225-1 \
+    fonts-noto-cjk=1:20220127+repack1-1 \
     ; \
   rm -rf /var/lib/apt/lists/*; \
   groupadd --gid 62003 topomare-wabp; \
   useradd --uid 62003 --gid 62003 --home-dir /app --no-create-home --shell /usr/sbin/nologin topomare-wabp
+
+# Chats can hold any script: each needs a font, and Latin text keeps the fonts it had.
+COPY ops/web-viewer/fonts.conf /etc/fonts/local.conf
+RUN set -eu; \
+  for lang in ar fa he hi bn ta th ja zh-cn ko am; do test -n "$(fc-list ":lang=$lang" family)" || { echo "no font for $lang"; exit 1; }; done; \
+  for pair in 'sans-serif=Liberation Sans' 'serif=Liberation Serif' 'monospace=Liberation Mono' 'emoji=Noto Color Emoji'; do \
+    test "$(fc-match -f '%{family}' "${pair%%=*}")" = "${pair#*=}" || { echo "wrong default font: $pair"; exit 1; }; done
 
 WORKDIR /app
 COPY ops/web-viewer/package.json ops/web-viewer/package-lock.json ./

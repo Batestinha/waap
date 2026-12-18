@@ -97,7 +97,7 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
       <Accordion key={title === open ? linkKey : 'local'} flat className="chat-panel-disclosure"
       defaultValue={open === title ? [title] : []} sections={[{
         key: title, label: title,
-        extra: <span className="chat-panel-source"><Puzzle size={12} aria-hidden /> {[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
+        extra: <span className="whatsapp-info-value">{[...new Set(list.map(slot => slot.pluginName))].join(', ')}</span>,
         children: list.length === 1 ? <InlinePanel host={host} slot={list[0]!} member={member} insideCollapse />
           : <Accordion flat defaultValue={title === open && nested ? [nested] : []} sections={list.map(slot => ({
             key: slot.pluginId + '/' + slot.id, label: slot.pluginName,

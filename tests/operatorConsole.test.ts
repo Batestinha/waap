@@ -4436,7 +4436,7 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('function HealthPanel');
-    expect(app).toContain('<HealthPanel focused=');
+    expect(app).toContain('<HealthPanel state={health} focused=');
     expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}');
     expect(app).toContain("runtime.running ? 'restart' : 'start'");
     expect(modules).toContain("id: 'operator-overview'");
@@ -4498,7 +4498,7 @@ describe('operator console', () => {
     expect(notificationBell).toContain('Open attention');
     expect(notificationCenter).toContain('aria-label="Needs attention"');
     expect(notificationCenter).toContain('aria-label="Attention options"');
-    expect(notificationCenter).toContain('Quiet and past notifications');
+    expect(notificationCenter).toContain('Quiet and Past Notifications');
     expect(notificationCenter).toContain('Actions for ${item.title}');
     expect(notificationCenter).toContain('Details and options');
     expect(notificationCenter).toContain('<OperatorConsoleActions actions={[firstAction]}');

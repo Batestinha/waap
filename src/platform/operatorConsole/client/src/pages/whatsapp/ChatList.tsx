@@ -3,7 +3,7 @@ import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, Tooltip, useAppearance, BodyText } from '#ui';
+import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
@@ -87,15 +87,11 @@ export function ChatList(props: {
     if (!chat || bots.length < 2) return null;
     const here = bots.filter(bot => chat.bots.some(row => row.bindingId === bot.bindingId && row.present));
     if (!here.length) return null;
-    return <span className="chat-row-bots" aria-label={`In this chat: ${here.map(bot => bot.name).join(', ')}`}>
-      {here.map(bot => {
-        const row = chat.bots.find(cell => cell.bindingId === bot.bindingId);
-        const quiet = !row?.acts && chat.kind !== 'personal';
-        return <Tooltip key={bot.bindingId} title={`${bot.name}${quiet ? ' · does not act here' : ''}`}>
-          <span className={`chat-row-bot${quiet ? ' is-quiet' : ''}`}>{bot.name.slice(0, 1)}</span>
-        </Tooltip>;
-      })}
-    </span>;
+    const names = here.map(bot => {
+      const row = chat.bots.find(cell => cell.bindingId === bot.bindingId);
+      return bot.name + (!row?.acts && chat.kind !== 'personal' ? ' (does not act here)' : '');
+    }).join(', ');
+    return <span className="chat-row-members" title={names}>{names}</span>;
   };
 
   const filterPanel = <Space direction="vertical" className="chat-list-filter-panel">
@@ -129,10 +125,13 @@ export function ChatList(props: {
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
 
     {props.focusedChat && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
+    {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle" aria-label="Chat Type" value={filters.filter}
+      options={props.filterChips.map(chip => ({ value: chip.id, label: chip.label }))}
+      onChange={value => props.onFilters({ filter: value })} />}
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={false}
-      chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
+
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
       toolbar={trigger}
 

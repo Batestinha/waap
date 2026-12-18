@@ -227,6 +227,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.get('/api/v1/bots', (request, reply) => {
     if (!requireAuthenticatedPrincipal(authenticatedPrincipals, request).permissions.full) return reply.code(403).send();
+    const query = request.query as { view?: string };
+    if (query.view === 'legacy-voices') {
+      const { after } = z.object({ after: z.string().max(160).optional() }).parse(query);
+      return deps.operations.botDirectory.pendingVoices(after);
+    }
     return deps.operations.botDirectory.read();
   });
   server.post('/api/v1/bots', async (request, reply) => {

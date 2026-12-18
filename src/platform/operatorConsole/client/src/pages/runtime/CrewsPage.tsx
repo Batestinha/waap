@@ -1,8 +1,12 @@
+import type { BotDirectory } from '../../../../botDirectory';
+import { usePageData } from '../../app/hooks';
+import { AsyncBoundary } from '../../components/AsyncState';
 import {
   useFormController, Field, useFeedback, Alert, Button, Checkbox, Empty, Form, Input, ConfirmationDialog, ConfirmAction, ComboBox, Space,
-  LoadingIndicator, TextArea,
+  LoadingIndicator, TextArea, AdwaitaBanner, DialogPanel,
 } from "#ui";
 
+import { HeaderSlot } from '../../layout/HeaderSlots';
 import { UnitLinks, coverageLabel } from '../groups/UnitWorkspace';
 import { BotDetails, availability } from './BotDirectoryPage';
 import { option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
@@ -44,6 +48,7 @@ function CrewRoster(props: RoutedPageProps) {
   const { toast } = useFeedback();
   const [params, setParams] = useSearchParams();
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
+  const [review, setReview] = useState(false);
   const [removal, setRemoval] = useState<{ crew: Crew; binding: Binding } | null>(null);
   const [view, setView] = useState(() => localStorage.getItem('waap.roster.view') === 'crew' ? 'crew' : 'bot');
   const [specialties, setSpecialties] = useState<Record<string,string>>({});
@@ -193,24 +198,28 @@ function CrewRoster(props: RoutedPageProps) {
     const units = data.units.managed.filter(u => u.members.some(m => m.botId === bot.id));
     const crews = overview.crews.filter(c => members(c).some(m => botFor(m)?.id === bot.id));
     return <EntityRow key={bot.id} title={bot.name} leading={<AccountAvatar name={bot.name} src={bot.avatar} size={38} />}
-      subtitle={[availability(account), crews.map(c => c.name || members(c).map(nameOf).join(' + ')).join(', '),
-        units.length + ' units', coverageLabel(units.reduce((n,u) => n + (u.members.find(m => m.botId === bot.id)?.gaps ?? 0), 0))].filter(Boolean).join(' · ')}
+      subtitle={<span className={account && !account.running ? "pref-error" : undefined}>{[availability(account), crews.map(c => c.name || members(c).map(nameOf).join(' + ')).join(', '),
+        units.length + (units.length === 1 ? ' unit' : ' units'), coverageLabel(units.reduce((n,u) => n + (u.members.find(m => m.botId === bot.id)?.gaps ?? 0), 0))].filter(Boolean).join(' · ')}</span>}
       onClick={() => setParams({ botId: bot.id })} />;
   };
   const grouped = new Set(overview.crews.flatMap(crew => members(crew).map(b => botFor(b)?.id)));
   const independent = data.bots.filter(bot => !grouped.has(bot.id) && matches(bot));
   const matchesCrew = (crew: Crew) => Boolean(crew.name?.toLocaleLowerCase().includes(needle));
-  return <div className="m-page">
+  return <div className="m-page pref-page">
     <Space wrap>
-      <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreate('bot')}>Create bot</Button>
-      <Button icon={<Plus size={16} />} disabled={!options.length} onClick={() => { setAdding(''); setCrewName(''); setCreate('crew'); }}>Create crew</Button>
-      <Link to={profilesPath}>Units</Link>
+      <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreate('bot')}>Create Bot…</Button>
+      <Button icon={<Plus size={16} />} disabled={!options.length} onClick={() => { setAdding(''); setCrewName(''); setCreate('crew'); }}>Create Crew…</Button>
     </Space>
-    <PageViewSelector label="Roster view" value={view} options={[{ value: 'bot', label: 'By bot' }, { value: 'crew', label: 'By crew' }]}
+    <PageViewSelector label="Roster view" value={view} options={[{ value: 'bot', label: 'By Bot' }, { value: 'crew', label: 'By Crew' }]}
       onChange={v => { setView(v); localStorage.setItem('waap.roster.view', v); }} />
     <PageSearch query={search} onQuery={setSearch} label="Find a crew, bot or account" />
-    {data.pendingVoices > 0 && <Alert tone="info" title={data.pendingVoices + ' legacy voices await migration review.'} />}
-    {create && <ConfirmationDialog confirm={{ label: "Create", onPress: () => create === 'bot' ? createBot() : change('crew.create', { employerBindingId: adding, ...(crewName.trim() ? { name: crewName.trim() } : {}) }), busy: busy, disabled: create === 'bot' ? !draft.trim() || !accountId : !adding }} open onDismiss={() => setCreate(undefined)} title={create === 'bot' ? 'Create bot' : 'Create crew'}>
+    {data.pendingVoices > 0 && <HeaderSlot name="banner"><AdwaitaBanner action={<Button variant="text" onClick={() => setReview(true)}>Review</Button>}>
+      {data.pendingVoices} {data.pendingVoices === 1 ? 'legacy voice awaits' : 'legacy voices await'} migration review.
+    </AdwaitaBanner></HeaderSlot>}
+    {review && <DialogPanel open title="Review Legacy Voices" onDismiss={() => setReview(false)}>
+      <VoiceReview refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />
+    </DialogPanel>}
+    {create && <ConfirmationDialog confirm={{ label: "Create", onPress: () => create === 'bot' ? createBot() : change('crew.create', { employerBindingId: adding, ...(crewName.trim() ? { name: crewName.trim() } : {}) }), busy: busy, disabled: create === 'bot' ? !draft.trim() || !accountId : !adding }} open onDismiss={() => setCreate(undefined)} title={create === 'bot' ? 'Create Bot' : 'Create Crew'}>
       {create === 'bot' ? <Space direction="vertical" className="full-width">
         <Input aria-label="Bot name" placeholder="Bot name" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} />
         <ComboBox className="full-width" aria-label="Linked account" placeholder="Choose a stopped, linked account" searchable searchField="label"
@@ -228,17 +237,36 @@ function CrewRoster(props: RoutedPageProps) {
         <div className="m-list roster-identities roster-crew">
           <EntityRow title={crew.name ?? (bots.map(b => b.name).join(' + ') || 'Review crew')} leading={<RowIcon><Users size={18} /></RowIcon>}
             subtitle="Members, assignments, coverage and handover" onClick={() => select(crew.id)} />
-          <details><summary>{bots.length} members and assigned units</summary>
+          <details className="pref-expander"><summary>{bots.length} {bots.length === 1 ? 'Member' : 'Members'} and Assigned Units</summary>
             {bots.map(rosterRow)}<UnitLinks data={data} path={profilesPath} crewId={crew.id} />
           </details>
         </div>
       </Section>;
     })}
-    {view === 'crew' && !!independent.length && <Section title="Independent bots" flush><div className="m-list roster-identities">
+    {view === 'crew' && !!independent.length && <Section title="Independent Bots" flush><div className="m-list roster-identities">
       {independent.map(rosterRow)}
     </div></Section>}
     {!data.bots.some(matches) && !overview.crews.some(matchesCrew) && <Empty description={needle ? 'No matching bots' : 'Create a bot using a linked account.'} />}
   </div>;
+}
+
+function VoiceReview(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'>) {
+  const [pages, setPages] = useState<string[]>(['']);
+  const path = '/api/v1/bots?view=legacy-voices&after=' + encodeURIComponent(pages.at(-1)!);
+  const state = usePageData<Awaited<ReturnType<BotDirectory['pendingVoices']>>>(path, props.refreshKey, props.onAuthLost);
+  return <AsyncBoundary state={state}>{({ voices, next }) => <>
+    <Section boxed title="Voices Without an Owner" description="Review the original profile and unit before choosing an owner. This list is read-only.">
+      {voices.map(voice => <EntityRow key={voice.id} title={voice.name} subtitle={[
+        voice.scope?.name || 'No original profile', voice.unit?.name || 'No unit',
+        voice._count.assignments + (voice._count.assignments === 1 ? ' assignment' : ' assignments')
+      ].join(' · ')} />)}
+      {!voices.length && <Empty description="No more voices to review" />}
+    </Section>
+    <Space>
+      {pages.length > 1 && <Button disabled={state.loading} onClick={() => setPages(pages.slice(0, -1))}>Previous</Button>}
+      {next && <Button disabled={state.loading} onClick={() => setPages([...pages, next])}>Next</Button>}
+    </Space>
+  </>}</AsyncBoundary>;
 }
 
 function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
