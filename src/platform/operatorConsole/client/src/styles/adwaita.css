@@ -295,7 +295,9 @@
   padding: 8px 8px max(8px, env(safe-area-inset-bottom));
 }
 .pref-actions { position: sticky; bottom: 0; z-index: 2; }
-[data-workspace-area="body"]:has(> .pref-bottom:not(:empty)) { flex-direction: column; }
+.pref-selection-slot:empty { display: none; }
+.pref-selection-slot { flex: none; }
+[data-workspace-area="body"]:has(> :is(.pref-selection-slot,.pref-bottom):not(:empty)) { flex-direction: column; }
 .pref-bottom { flex: none; }
 .pref-bottom .pref-toggle { width: 100%; }
 [data-theme] .plugin-directory-entry .plugin-description-preview {
