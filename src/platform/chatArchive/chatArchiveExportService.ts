@@ -259,7 +259,7 @@ export function isChatArchiveExportPartLimitError(error: unknown): error is Chat
 }
 
 /** Owner-console extension; never supplied to public archive exports. */
-type OperatorDeliveryTicks = ReadonlyMap<string, { documentId: string; status: DeliveryTick }>;
+type OperatorDeliveryTicks = ReadonlyMap<string, { documentId: string; status: DeliveryTick | undefined }>;
 export interface OperatorArchiveMessageContext { providerMessageId:string; sender?:string; senderName:string; fromMe:boolean }
 export class ChatArchiveExportService {
   constructor(
@@ -349,7 +349,7 @@ export class ChatArchiveExportService {
       ? new Map(messages.flatMap(message => {
           const documentId = message.searchDocumentId;
           const status = input.operatorDelivery?.get(documentId);
-          if (!status || !input.operatorMessageContexts?.get(documentId)?.fromMe) return [];
+          if (!input.operatorMessageContexts?.get(documentId)?.fromMe) return [];
           return [[input.deferredMedia ? documentId : message.waMsgId, { documentId, status }] as const];
         }))
       : undefined;
@@ -1584,6 +1584,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     body { font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; margin: 0; color: var(--text); background: var(--app); }
     main { max-width: 1000px; min-height: 100vh; margin: 0 auto; padding: 0 24px 32px; background-color: var(--chat); background-image: radial-gradient(circle at 18px 18px, rgba(161,184,171,.045) 1.2px, transparent 1.4px), radial-gradient(circle at 4px 42px, rgba(161,184,171,.03) 1px, transparent 1.3px); background-size: 52px 52px, 64px 64px; }
     html[data-archive-embedded="true"] main { max-width: none; padding: 8px; }
+    html.archive-following-latest { overflow-anchor: none; }
     body { font-family: Inter, system-ui, sans-serif; }
     header { position: static; margin: 0 -24px 20px; padding: 18px 24px; background: #1c2e25; border-bottom: 1px solid var(--line); }
     h1 { font-size: 22px; margin: 0 0 6px; }
@@ -1783,11 +1784,11 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     }
   </style>
   ${input.operatorDelivery ? `<style>
-    .archive-delivery { display: inline-block; inline-size: 1.5em; text-align: center; color: var(--muted); line-height: 1; user-select: none; }
+    .archive-delivery:not([hidden]) { display: inline-block; inline-size: 1.5em; text-align: center; color: var(--muted); line-height: 1; user-select: none; }
     .archive-delivery::before { content: "✓✓"; letter-spacing: -.3em; padding-inline-end: .3em; }
     .archive-delivery[data-status="sent"]::before { content: "✓"; letter-spacing: normal; padding-inline-end: 0; }
     .archive-delivery[data-status="read"] { color: #51c7f0; }
-    .message > .archive-delivery { display: block; margin-inline-start: auto; }
+    .message > .archive-delivery:not([hidden]) { display: block; margin-inline-start: auto; }
   </style>` : ''}<style id="archive-avatar-assets">${renderAvatarAssetCss(avatarAssets)}</style>
 </head>
 <body>
@@ -2122,7 +2123,7 @@ function renderHtmlMessage(
   locale?: 'en' | 'pt-PT',
   offerStickerSend?: boolean,
   operatorForm = false,
-  delivery?: { documentId: string; status: DeliveryTick }
+  delivery?: { documentId: string; status: DeliveryTick | undefined }
 ): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId), locale);
@@ -2141,9 +2142,9 @@ function renderHtmlMessage(
   return renderBubbleRow(message.direction, message.author, article, avatarAssets);
 }
 
-function renderDeliveryTick(id: string, tick: DeliveryTick, locale?: 'en' | 'pt-PT'): string {
-  const label = archiveDeliveryLabels[locale ?? 'en'][tick];
-  return `<span class="archive-delivery" data-archive-delivery="${escapeHtml(id)}" data-status="${tick}" role="img" aria-label="${label}"></span>`;
+function renderDeliveryTick(id: string, tick: DeliveryTick | undefined, locale?: 'en' | 'pt-PT'): string {
+  const attributes = tick ? `data-status="${tick}" role="img" aria-label="${archiveDeliveryLabels[locale ?? 'en'][tick]}"` : 'role="img" hidden';
+  return `<span class="archive-delivery" data-archive-delivery="${escapeHtml(id)}" ${attributes}></span>`;
 }
 
 import { formAnswerRows } from '../whatsappControls/nativeContent';

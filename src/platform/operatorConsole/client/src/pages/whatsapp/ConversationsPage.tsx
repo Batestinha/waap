@@ -480,7 +480,13 @@ export function ConversationsPage(props: RoutedPageProps) {
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}
-                    onQueued={() => { page.reload(); arrivals.notify(); }}/>}
+                    onQueued={() => {
+                      archiveHost.current?.querySelector('iframe')?.contentWindow?.postMessage({
+                        channel: 'topomare.archive', version: 1, type: 'composer-queued'
+                      }, '*');
+                      page.reload();
+                      arrivals.notify();
+                    }}/>}
             </>}
           </section>
           <section hidden={!settingsOpen} id="panel-settings"

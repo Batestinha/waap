@@ -27,6 +27,7 @@ export const ARCHIVE_DELIVERY_FRAME_SCRIPT = `(() => {
         if (!Object.hasOwn(labels, status) || tick.dataset.status === status) continue;
         tick.dataset.status = status;
         tick.setAttribute('aria-label', labels[status]);
+        tick.hidden = false;
       }
     }
   });

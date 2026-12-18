@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatStateStore, deliveryTick, mergeChatState, mergeReceipts } from '../src/platform/chatState/chatStateStore';
 import { Prisma } from '@prisma/client';
-import { inboxAccountFactsQuery, readInboxAccountFacts, readInboxListState } from '../src/platform/chatState/chatStateReads';
+import { inboxAccountFactsQuery, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../src/platform/chatState/chatStateReads';
 import type { ChatReceipt, ChatStateObservation } from '../src/platform/transport/chatStateEvents';
 import { createKeyedResultCache } from '../src/platform/operatorConsole/keyedResultCache';
 
@@ -129,7 +129,7 @@ describe('delivery and chat-state writes', () => {
     const blank = { markedUnread: null, mentioned: null, pinned: null, muted: false, mutedUntil: null, archived: null, own: false };
     const $queryRaw = vi.fn(async () => [
       { ...blank, id: chatId, unreadCount: null, markedUnread: true },
-      { ...blank, id: '456@g.us', unreadCount: 100, mentioned: true, own: true, readAt: new Date(at(3)) }
+      { ...blank, id: '456@g.us', unreadCount: 100, mentioned: true, own: true, hasDelivery: true, readAt: new Date(at(3)) }
     ]);
     const result = await readInboxAccountFacts({ $queryRaw } as never, [
       { chatId, bindingId: 'one', aliases: [] }, { chatId: '456@g.us', bindingId: 'two', aliases: [] }
@@ -137,6 +137,26 @@ describe('delivery and chat-state writes', () => {
     expect($queryRaw).toHaveBeenCalledOnce();
     expect(result.get(chatId)).toEqual({ unreadCount: null, markedUnread: true });
     expect(result.get('456@g.us')).toEqual({ unreadCount: 100, delivery: 'read', mentioned: true });
+  });
+
+  it('distinguishes a missing delivery row from a row with an unconfirmed receipt', async () => {
+    const stages = [
+      { id: 'unknown', hasDelivery: false, deliveredAt: null, readAt: null },
+      { id: 'sent', hasDelivery: true, deliveredAt: null, readAt: null },
+      { id: 'delivered', hasDelivery: true, deliveredAt: new Date(at(2)), readAt: null },
+      { id: 'read', hasDelivery: true, deliveredAt: new Date(at(2)), readAt: new Date(at(3)) }
+    ];
+    const db = {
+      waMessageDelivery: { findMany: vi.fn().mockResolvedValue(stages.slice(1).map(row => ({ ...row, waMsgId: row.id }))) },
+      $queryRaw: vi.fn().mockResolvedValue(stages.map(row => ({
+        ...row, own: true, markedUnread: null, mentioned: null, pinned: null, muted: null, archived: null
+      })))
+    } as never;
+    const transcript = await transcriptDelivery(db, 'account', stages.map(({ id }) => ({ searchDocumentId: id, waMsgId: id })));
+    expect([...transcript]).toEqual([['sent', 'sent'], ['delivered', 'delivered'], ['read', 'read']]);
+    const inbox = await readInboxAccountFacts(db, stages.map(({ id }) => ({ chatId: id, bindingId: 'account', aliases: [] })), false);
+    expect([...inbox]).toEqual([['unknown', {}], ['sent', { delivery: 'sent' }],
+      ['delivered', { delivery: 'delivered' }], ['read', { delivery: 'read' }]]);
   });
 
   it('keeps JSON input bound when composing the PostgreSQL EXPLAIN statement', () => {

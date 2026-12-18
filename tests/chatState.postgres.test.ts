@@ -70,7 +70,7 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
 
       const archive = new ChatArchiveService(db, giz, { runtimeBindingId: giz });
       expect(await archive.inboxChatHeads()).toMatchObject([{ chatId, searchDocumentId: mentionDocumentId }]);
-      expect((await transcriptDelivery(db, mag, [{ searchDocumentId: documentId, waMsgId: 'own' }])).get(documentId)).toBe('sent');
+      expect((await transcriptDelivery(db, mag, [{ searchDocumentId: documentId, waMsgId: 'own' }])).has(documentId)).toBe(false);
       expect((await transcriptDelivery(db, giz, [{ searchDocumentId: documentId, waMsgId: 'own' }])).get(documentId)).toBe('read');
 
       await db.waMessage.createMany({ data: Array.from({ length: 110 }, (_, index) => ({
