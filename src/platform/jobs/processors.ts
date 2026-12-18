@@ -263,7 +263,8 @@ async function main(): Promise<void> {
     groups: groupManager,
     transport,
     identityAddresses,
-    chatArchive
+    chatArchive,
+    translatorForIdentity: (identityId, scopeId) => i18n.translatorForIdentity(identityId, scopeId)
   });
   const pluginEphemeralStores = createRedisPluginEphemeralStoreFactory(config.REDIS_URL);
   const pluginDatabaseRegistries = new Set<ReturnType<typeof createPluginDatabaseRegistry>>();

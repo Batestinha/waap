@@ -2,6 +2,7 @@ import {
   Field, AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, ComboBox,
   Space, Switch, Tooltip, dialogs, BodyText,
 } from "#ui";
+import { RequirementScope, RequirementScopeProvider, RequiresGate } from './PluginRequirements';
 import { isLocalizedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { WHATSAPP_TEXT_SURFACES, whatsAppTextLength } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { TranslationPreview } from './ConfiguredTextContext';
@@ -9,7 +10,7 @@ import { TemplateMentionScopeContext } from './TemplateMentionEditor';
 import { useRowKeys } from './rowKeys';
 import { queueControlMutation } from '../api/controlMutations';
 import type { ReactElement, ReactNode } from 'react';
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ComboBoxProps } from '#ui';
 
 import { ArrowDown, ArrowUp, CircleHelp } from "lucide-react";
@@ -34,6 +35,7 @@ export function SchemaForm(props: {
   renderAfterControl?: (control: ControlValueResponse) => ReactNode;
 }): ReactElement {
   const boxed = props.preferenceRows;
+  const requirementScope = useContext(RequirementScope);
   const visible = useMemo(() => props.controls
     .filter((control) => control.descriptor.visibility !== 'internal')
     .sort((left, right) => props.sectionOrder === 'control'
@@ -57,7 +59,7 @@ export function SchemaForm(props: {
         const title = props.showSectionTitles !== false ? <>{sentenceCase(section)}</> : null;
         const fields = controls.map((control) => (
           <Fragment key={control.descriptor.id}>
-            {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <ControlField
+            {control.descriptor.ui.widget === 'builder' && props.renderAfterControl ? null : <RequiresGate requires={control.descriptor.ui.requires}><ControlField
               control={control}
               onChanged={props.onChanged}
               onSaved={props.onSaved}
@@ -65,7 +67,7 @@ export function SchemaForm(props: {
               onMessage={props.onMessage}
               {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
               {...(props.scopeId ? { scopeId: props.scopeId } : {})}
-            />}
+            /></RequiresGate>}
             {props.renderAfterControl?.(control)}
           </Fragment>
         ));
@@ -77,8 +79,14 @@ export function SchemaForm(props: {
       })}
     </Space>
   );
-  return props.preferenceRows ? <PreferenceSession>{form}</PreferenceSession> : form;
+  const session = props.preferenceRows ? <PreferenceSession>{form}</PreferenceSession> : form;
+  // Core API 0.3.103: "Needs …" marks read the Bot Profile this form edits, unless a builder host already named one.
+  return !requirementScope && props.scopeId && props.runtimeBindingId
+    ? <RequirementScopeProvider scopeId={props.scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={0} onAuthLost={ignoreAuthLost}>{session}</RequirementScopeProvider>
+    : session;
 }
+
+const ignoreAuthLost = () => undefined;
 
 function ControlField(props: {
   preferenceRow?: boolean | undefined;

@@ -1,3 +1,4 @@
+import type { PluginRequirementState } from '../../../../packages/plugin-sdk/src/plugin-requires';
 import { webSearchAccountControls } from './webSearchAccountControls';
 import { usableProfileWhere } from '../../governance/units/sharedProfiles';
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
@@ -211,6 +212,19 @@ export class ControlCatalogService {
       ...feature, status: feature.status === 'compatible' && !enabled.has(section.peer)
         ? 'disabled' as const : feature.status
     })) }));
+  }
+
+  /**
+   * Core API 0.3.103: every installed plugin with its name and whether it is on in the Bot Profile (itself or inherited),
+   * for the console's "Needs …" marks (plugin-requires.ts).
+   */
+  async pluginRequirementStates(context: ControlReadContext): Promise<{ plugins: PluginRequirementState[] }> {
+    if (!context.scopeId || !this.hasInstallationModel()) return { plugins: [] };
+    const manifests = await this.integrationManifests();
+    const enabled = await this.enabledPluginIds({ ...context, scopeId: context.scopeId });
+    return { plugins: [...manifests.entries()].map(([pluginId, manifest]) => ({
+      pluginId, name: manifest.name || pluginId, installed: true, enabled: enabled.has(pluginId)
+    })).sort((a, b) => a.pluginId.localeCompare(b.pluginId)) };
   }
 
   /** Core API 0.3.73: the peers' text variable sets the plugin's texts may offer, and whether each peer is enabled here. */

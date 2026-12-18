@@ -1,4 +1,5 @@
 import { structuredGet, structuredSet } from '../../../../../../packages/plugin-sdk/src/structured-list';
+import { RequirementScopeProvider, RequiresGate } from '../components/PluginRequirements';
 import { ConfiguredTextOwnerContext, resolveSourceTextTree } from '../components/ConfiguredTextContext';
 import { MessageCatalogBuilder } from './MessageCatalogBuilder';
 import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from '../components/TemplateMentionEditor';
@@ -60,7 +61,7 @@ export function OperatorControlBuilderHost(props: {
       return (
         <TemplateBuilderCapabilitiesContext.Provider key={operatorControlBuilderKey(builderId, props.context)} value={{
           dialect: control.descriptor.ui.builderTemplateDialect, mentions: control.descriptor.ui.builderTemplateMentions
-        }}><ConfiguredTextOwnerContext.Provider value={control.descriptor.id}><Builder
+        }}><ConfiguredTextOwnerContext.Provider value={control.descriptor.id}><RequiresGate requires={control.descriptor.ui.requires}><Builder
           context={props.context}
           config={props.config}
           controls={props.controls}
@@ -70,14 +71,16 @@ export function OperatorControlBuilderHost(props: {
           onChanged={props.onChanged}
           onControlReadback={props.onControlReadback}
           onConfigSaved={props.onConfigSaved}
-        /></ConfiguredTextOwnerContext.Provider></TemplateBuilderCapabilitiesContext.Provider>
+        /></RequiresGate></ConfiguredTextOwnerContext.Provider></TemplateBuilderCapabilitiesContext.Provider>
       );
     })
     .filter((element): element is ReactElement => Boolean(element));
-  return rendered.length ? <TemplateMentionScopeContext.Provider value={{
+  return rendered.length ? <RequirementScopeProvider scopeId={builderContextValue(props.context, 'scopeId')}
+    runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}>
+    <TemplateMentionScopeContext.Provider value={{
     runtimeBindingId: builderContextValue(props.context, 'runtimeBindingId'), scopeId: builderContextValue(props.context, 'scopeId'),
     pluginId: builderContextValue(props.context, 'pluginId')
-  }}>{rendered}</TemplateMentionScopeContext.Provider> : null;
+  }}>{rendered}</TemplateMentionScopeContext.Provider></RequirementScopeProvider> : null;
 }
 
 export function builderControlsFor(controls: ControlValueResponse[]): ControlValueResponse[] {

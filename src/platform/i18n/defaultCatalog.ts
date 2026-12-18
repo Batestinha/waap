@@ -491,7 +491,15 @@ export const CORE_EN_MESSAGES: MessageCatalog = {
   'language.reloadedAll': 'Reloaded runtime language catalogs for locales: {locales}.',
   'language.reloadedAllForLocale': 'Reloaded all runtime language catalogs. Locale-specific reload for {locale} is not supported; active locales: {locales}.',
   'language.reloadFailed': 'Language catalog reload failed: {reason}. Previous runtime catalogs were preserved.',
-  'language.builtInSource': 'built-in'
+  'language.builtInSource': 'built-in',
+  // Core API 0.3.103: the host's notice to a required creator the bot could not add (requiredCreatorNotice.ts).
+  "subgroup.creatorNotice.invitePending": "WhatsApp did not let me add you to the new group “{title}” because of your group privacy settings, so it sent you a group invitation. Accept it, or join with this link: {link}\n\nTo let me add you directly next time, save this number in your contacts, or allow everyone to add you to groups in WhatsApp (Settings > Privacy > Groups).",
+  "subgroup.creatorNotice.invitePendingNoLink": "WhatsApp did not let me add you to the new group “{title}” because of your group privacy settings, so it sent you a group invitation. Accept it to join.\n\nTo let me add you directly next time, save this number in your contacts, or allow everyone to add you to groups in WhatsApp (Settings > Privacy > Groups).",
+  "subgroup.creatorNotice.privacy": "Your WhatsApp group privacy settings did not let me add you to the new group “{title}”. Join with this link: {link}\n\nTo let me add you directly next time, save this number in your contacts, or allow everyone to add you to groups in WhatsApp (Settings > Privacy > Groups).",
+  "subgroup.creatorNotice.inviteUncertain": "Your WhatsApp group privacy settings did not let me add you to the new group “{title}”. I asked WhatsApp to send you an invitation, but could not confirm that it arrived. Accept it if you have it, or join with this link: {link}\n\nTo let me add you directly next time, save this number in your contacts, or allow everyone to add you to groups in WhatsApp (Settings > Privacy > Groups).",
+  "subgroup.creatorNotice.rejected": "WhatsApp did not let me add you to the new group “{title}”. Join with this link: {link}",
+  "subgroup.creatorNotice.unconfirmed": "I could not confirm that you are in the new group “{title}”. If you are not, join with this link: {link}",
+  "subgroup.creatorNotice.notSeen": "I added you to the new group “{title}”, but WhatsApp does not show you in it yet. If you cannot see the group, join with this link: {link}"
 };
 
 export const CORE_PT_PT_SECURITY_MESSAGES: MessageCatalog = {

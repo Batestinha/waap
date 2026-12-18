@@ -39,6 +39,7 @@
  * plugin's built-in steps never sit inside one; `structuredBranch*` read and check this. A row of an arm is asked only
  * when its arm (and every arm around it) holds: `structuredRowBranchCondition` gives that as one condition.
  */
+import { parsePluginRequires } from './plugin-requires';
 import { parseTemplatePredicate, type TemplateScalar } from './template-predicates';
 
 export const STRUCTURED_LIST_KIND = 'structured-list.v1' as const;
@@ -116,6 +117,8 @@ export interface StructuredField {
    * template with the capabilities of its own path ([...field, index, 'template']).
    */
   variablePath?: string | undefined;
+  /** Core API 0.3.103: other plugins this setting works with (plugin-requires.ts); drawn "Needs …", greyed out without them. */
+  requires?: string[] | undefined;
 }
 
 /** v2: a badge on a row or step. `labels` maps the value; `label` is shown when the value is in `when` (or truthy). */
@@ -168,6 +171,8 @@ export interface StructuredSection {
   fields: StructuredField[];
   /** A console-view panel for the saved item from an endpoint key; params may reference item paths as {path}. */
   panel?: { endpoint: string; params?: Record<string, string> | undefined } | undefined;
+  /** Core API 0.3.103: other plugins every setting of the section works with (plugin-requires.ts). */
+  requires?: string[] | undefined;
 }
 
 /**
@@ -210,6 +215,8 @@ export interface StructuredStage {
   visibleWhen?: { path: string; values: StructuredValue[] } | undefined;
   /** Core API 0.3.80: the variables this stage gives later texts (a built-in step's answer), drawn as chips. */
   provides?: string[] | undefined;
+  /** Core API 0.3.103: other plugins the stage works with (plugin-requires.ts); drawn "Needs …", greyed out without them. */
+  requires?: string[] | undefined;
 }
 
 /** Core API 0.3.82: one built-in step placed among a steps list's rows; `stage` is drawn there, not in its own place. */
@@ -269,6 +276,14 @@ export interface StructuredListLayout {
 export type StructuredListParseResult = { ok: true; layout: StructuredListLayout } | { ok: false; reason: string };
 
 class LayoutError extends Error {}
+const requiresOf = (value: Record<string, unknown>, where: string): { requires?: string[] } => {
+  try {
+    const requires = parsePluginRequires(value.requires, where);
+    return requires ? { requires } : {};
+  } catch (error) {
+    throw new LayoutError(error instanceof Error ? error.message : String(error));
+  }
+};
 const KINDS = new Set(['text', 'textarea', 'number', 'switch', 'select', 'multiselect', 'time', 'string-list', 'template', 'list', 'permission']);
 const V2_KINDS = new Set([...KINDS, 'condition', 'variable', 'option-values']);
 const PATH = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*){0,5}$/;
@@ -402,6 +417,7 @@ function field(raw: unknown, where: string, endpoints: ReadonlySet<string>, dept
   }
   if (kind === 'option-values') out.variablePath = path(f.variablePath, `${where}.variablePath`);
   else if (f.variablePath !== undefined) throw new LayoutError(`${where}.variablePath is only for an option-values field`);
+  Object.assign(out, requiresOf(f, where));
   return out;
 }
 
@@ -494,7 +510,7 @@ function section(raw: unknown, where: string, endpoints: ReadonlySet<string>, v2
   const sectionPanel = panel(s.panel, `${where}.panel`, endpoints);
   return { title: text(s.title, `${where}.title`), ...(s.help !== undefined ? { help: text(s.help, `${where}.help`) } : {}),
     fields: list(s.fields ?? [], `${where}.fields`, STRUCTURED_LIST_LIMITS.fields).map((f, fieldIndex) => field(f, `${where}.fields[${fieldIndex}]`, endpoints, 1, v2)),
-    ...(s.collapsed === true ? { collapsed: true } : {}), ...(sectionPanel ? { panel: sectionPanel } : {}) };
+    ...(s.collapsed === true ? { collapsed: true } : {}), ...(sectionPanel ? { panel: sectionPanel } : {}), ...requiresOf(s, where) };
 }
 
 function preview(raw: unknown, where: string): StructuredPreviewBlock {
@@ -568,7 +584,8 @@ function stage(raw: unknown, where: string, endpoints: ReadonlySet<string>): Str
     ...(s.icon !== undefined ? { icon: s.icon as StructuredIcon } : {}), ...(enabledPath ? { enabledPath } : {}), fields,
     ...(provides?.length ? { provides } : {}),
     ...(stagePreview ? { preview: stagePreview } : {}), ...(steps ? { steps } : {}), ...(stagePanel ? { panel: stagePanel } : {}),
-    ...(s.when !== undefined ? { when: text(s.when, `${where}.when`) } : {}), ...(visibleWhen ? { visibleWhen } : {}) };
+    ...(s.when !== undefined ? { when: text(s.when, `${where}.when`) } : {}), ...(visibleWhen ? { visibleWhen } : {}),
+    ...requiresOf(s, where) };
 }
 
 function stepBuiltIns(raw: unknown, where: string): StructuredStepBuiltIns {
