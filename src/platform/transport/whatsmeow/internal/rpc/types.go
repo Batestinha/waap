@@ -31,7 +31,33 @@ type HealthResponse struct {
 	BusinessAccount        bool   `json:"businessAccount,omitempty"`
 }
 
+type ChatReceipt struct {
+	ChatID           string   `json:"chatId"`
+	MessageIDs       []string `json:"messageIds"`
+	Participant      string   `json:"participant"`
+	ParticipantAlias string   `json:"participantAlias,omitempty"`
+	Type             string   `json:"type"`
+	At               string   `json:"at"`
+}
+
+type ChatState struct {
+	ChatID        string  `json:"chatId"`
+	At            string  `json:"at"`
+	FromFullSync  bool    `json:"fromFullSync"`
+	Snapshot      bool    `json:"snapshot,omitempty"`
+	ReadThroughAt string  `json:"readThroughAt,omitempty"`
+	MarkedUnread  *bool   `json:"markedUnread,omitempty"`
+	SeededUnread  *uint32 `json:"seededUnread,omitempty"`
+	Pinned        *bool   `json:"pinned,omitempty"`
+	// nil omits the fact. A pointer to nil represents an explicit unmute.
+	MutedUntil **string `json:"mutedUntil,omitempty"`
+	Archived   *bool    `json:"archived,omitempty"`
+}
+
 type Event struct {
+	Receipts   []ChatReceipt `json:"receipts,omitempty"`
+	ChatStates []ChatState   `json:"chatStates,omitempty"`
+
 	Type               string                            `json:"type"`
 	At                 string                            `json:"at"`
 	DeliveryID         string                            `json:"deliveryId,omitempty"`

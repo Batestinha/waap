@@ -90,6 +90,7 @@ describe('shared operator archive browser', () => {
       botSetting: { findUnique: vi.fn(async () => null) },
       runtimeBinding: { findMany: vi.fn(async () => []) },
       waMessage: { findMany: vi.fn(async () => [recordedMessage]) },
+      waMessageDelivery: { findMany: vi.fn(async () => [{ waMsgId: 'message-1', deliveredAt: new Date(), readAt: null }]) },
     };
     const operations = new OperatorConsoleOperationsService(db as never, loadConfig({ DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1', SECRET_ENCRYPTION_KEY: '0'.repeat(64), WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'fixture-runtime' }));
     const archive = {
@@ -123,6 +124,7 @@ describe('shared operator archive browser', () => {
     expect(exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({
       messages: expect.any(Array), avatarDataUrls: new Map([['bot', 'data:image/png;base64,aGVsbG8=']]),
       embeddedOwnMessageIds: new Set(['message-1']),
+      operatorDelivery: new Map([['message-1', 'delivered']]),
     }));
     expect(archive.avatarDataUrlsForMessages).toHaveBeenCalledWith([expect.objectContaining({ searchDocumentId: 'message-1' })],
       { maxDataUrlCharacters: 2 * 1024 * 1024, prioritizeMessageOrder: true });

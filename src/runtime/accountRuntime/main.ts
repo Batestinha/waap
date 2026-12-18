@@ -1,3 +1,4 @@
+import { ChatStateStore } from '../../platform/chatState/chatStateStore';
 import { createRedisChatEventPublisher, type ChatEventPublisher } from '../../platform/chatEvents/chatEvents';
 import { archiveLiveMessage } from '../../platform/chatEvents/liveArchive';
 import { bindConversationProvider } from '../../platform/pluginRuntime/runtime/conversationProvider';
@@ -375,8 +376,11 @@ async function main(): Promise<void> {
   const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
+  const chatEvents = createRedisChatEventPublisher(config.REDIS_URL, config.RUNTIME_BINDING_ID);
+  const chatState = new ChatStateStore(prisma, config.RUNTIME_BINDING_ID, chatEvents);
   const runtimeTransport = createRuntimeTransport(config, {
     restrictionDb: prisma,
+    chatStateObserver: chatState,
     companion: await reserveCompanion(prisma, config.WHATSAPP_ACCOUNT_ID, config.WHATSAPP_SESSION_ID),
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
@@ -419,7 +423,6 @@ async function main(): Promise<void> {
   const deploymentPreparation = await prepareDeploymentIntegrations({ config, prisma, identityAddresses, runtimeTransport, logger,
     accountDeploymentDigest: loadedEnv.WABP_ACCOUNT_DEPLOYMENT_SHA256 });
   // Remembers which feature sent each message, so the assistant can speak for all of them.
-  const chatEvents = createRedisChatEventPublisher(config.REDIS_URL, config.RUNTIME_BINDING_ID);
   const botSendOrigins = createRedisBotSendOriginStore(config.REDIS_URL, config.RUNTIME_BINDING_ID);
   const originRecordingTransport = createSendOriginRecordingTransport(runtimeTransport, {
     store: botSendOrigins,
@@ -3655,6 +3658,12 @@ async function main(): Promise<void> {
         // Provider history and alternate event sources must be filtered before
         // admission, assistant memory, or any message ledger can persist bytes.
         if (!await sensitiveMessages.sanitize(message)) return;
+        if (observation.kind === 'content' && message.fromMe && message.fromPrimaryPhone) {
+          const addresses = await privateChatAliases(message.chatId);
+          const chatId = addresses.find(address => address.endsWith('@c.us')) ?? message.chatId;
+          await chatState.primaryPhoneMessage({ ...message, chatId: chatId.replace(/@s\.whatsapp\.net$/u, '@c.us') })
+            .catch(error => logger.warn({ error }, 'Could not record the primary phone read marker'));
+        }
         const receivedAt = new Date();
         let readReceiptCandidate: ReadReceiptCandidate | undefined;
         const admission = await admitInboundMessage({

@@ -1,0 +1,222 @@
+import { Prisma, type PrismaClient } from '@prisma/client';
+import type { ChatEventPublisher } from '../chatEvents/chatEvents';
+import type { ChatReceipt, ChatStateObservation } from '../transport/chatStateEvents';
+
+type Stage = ChatReceipt['type'];
+type Recipient = Partial<Record<Stage, string>>;
+type Recipients = Record<string, Recipient>;
+export type DeliveryTick = 'sent' | 'delivered' | 'read';
+const stages = ['delivered', 'read', 'played'] as const;
+const BATCH_SIZE = 200;
+
+export interface DeliveryFacts {
+  chatId: string;
+  recipientCount: number | null;
+  deliveredAt: Date | null;
+  readAt: Date | null;
+  playedAt: Date | null;
+  deliveredCount: number;
+  readCount: number;
+  playedCount: number;
+}
+
+export function deliveryTick(facts?: Pick<DeliveryFacts, 'deliveredAt' | 'readAt'>): DeliveryTick {
+  return facts?.readAt ? 'read' : facts?.deliveredAt ? 'delivered' : 'sent';
+}
+
+function latest(...values: Array<string | undefined>): string | undefined {
+  return values.reduce((a, b) => b && (!a || Date.parse(b) > Date.parse(a)) ? b : a, undefined);
+}
+
+export function mergeReceipts(previous: (DeliveryFacts & { recipients: Recipients }) | undefined, receipts: ChatReceipt[]) {
+  const chatId = previous?.chatId ?? receipts[0]!.chatId;
+  const recipientCount = previous?.recipientCount ?? (chatId.endsWith('@g.us')
+    ? receipts.find(receipt => receipt.recipientCount !== undefined)?.recipientCount ?? null : 1);
+  const recipients = new Map(Object.entries(previous?.recipients ?? {}));
+  let changed = !previous || recipientCount !== previous.recipientCount;
+  for (const receipt of receipts) {
+    const key = receipt.participant;
+    const alias = receipt.participantAlias;
+    const old = recipients.get(key) ?? {};
+    const alternate = alias && alias !== key ? recipients.get(alias) : undefined;
+    const merged = { ...old };
+    const rank = stages.indexOf(receipt.type);
+    for (const [index, stage] of stages.entries()) {
+      const known = latest(old[stage], alternate?.[stage]);
+      const value = index === rank ? latest(known, receipt.at) : known ?? (index < rank ? receipt.at : undefined);
+      if (value) merged[stage] = value;
+      if (value !== old[stage]) changed = true;
+    }
+    recipients.set(key, merged);
+    if (alternate) {
+      recipients.delete(alias!);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const stageFacts = (stage: Stage) => {
+    const times = [...recipients.values()].flatMap(recipient => recipient[stage] ? [recipient[stage]!] : []);
+    const at = recipientCount !== null && times.length >= recipientCount ? latest(...times) : undefined;
+    return { count: times.length, at: at ? new Date(at) : null };
+  };
+  const delivered = stageFacts('delivered');
+  const read = stageFacts('read');
+  const played = stageFacts('played');
+  return {
+    chatId, recipientCount, recipients: Object.fromEntries(recipients),
+    deliveredAt: delivered.at, readAt: read.at, playedAt: played.at,
+    deliveredCount: delivered.count, readCount: read.count, playedCount: played.count
+  };
+}
+
+export interface ChatStateFacts {
+  chatId: string;
+  readThroughAt: Date | null;
+  markedUnread: boolean | null;
+  markedUnreadAt: Date | null;
+  seededUnread: number | null;
+  seededUnreadAt: Date | null;
+  pinnedAt: Date | null;
+  pinObservedAt: Date | null;
+  mutedUntil: Date | null;
+  muteObservedAt: Date | null;
+  archived: boolean | null;
+  archiveObservedAt: Date | null;
+}
+
+function later(at: Date, previous: Date | null): boolean {
+  return previous === null || at > previous;
+}
+
+export function mergeChatState(previous: ChatStateFacts | undefined, observation: ChatStateObservation): ChatStateFacts | undefined {
+  const current: ChatStateFacts = previous ?? {
+    chatId: observation.chatId, readThroughAt: null, markedUnread: null, markedUnreadAt: null,
+    seededUnread: null, seededUnreadAt: null, pinnedAt: null, pinObservedAt: null,
+    mutedUntil: null, muteObservedAt: null, archived: null, archiveObservedAt: null
+  };
+  const next = { ...current };
+  const at = new Date(observation.at);
+  if (observation.readThroughAt !== undefined) {
+    const through = new Date(observation.readThroughAt);
+    if (later(through, current.readThroughAt)) next.readThroughAt = through;
+  }
+  if (observation.markedUnread !== undefined && later(at, current.markedUnreadAt)) {
+    next.markedUnread = observation.markedUnread;
+    next.markedUnreadAt = at;
+  }
+  if (observation.seededUnread !== undefined && later(at, current.seededUnreadAt)) {
+    next.seededUnread = observation.seededUnread;
+    next.seededUnreadAt = at;
+  }
+  if (observation.pinned !== undefined && later(at, current.pinObservedAt) &&
+      (!observation.snapshot || current.pinObservedAt === null || observation.pinned !== Boolean(current.pinnedAt))) {
+    next.pinnedAt = observation.pinned ? current.pinnedAt ?? at : null;
+    next.pinObservedAt = at;
+  }
+  if (observation.mutedUntil !== undefined && later(at, current.muteObservedAt)) {
+    const until = observation.mutedUntil === null ? null : new Date(observation.mutedUntil);
+    if (!observation.snapshot || current.muteObservedAt === null || until?.getTime() !== current.mutedUntil?.getTime()) {
+      next.mutedUntil = until;
+      next.muteObservedAt = at;
+    }
+  }
+  if (observation.archived !== undefined && later(at, current.archiveObservedAt) &&
+      (!observation.snapshot || observation.archived !== current.archived)) {
+    next.archived = observation.archived;
+    next.archiveObservedAt = at;
+  }
+  return (Object.keys(next) as Array<keyof ChatStateFacts>).some(key => next[key] !== current[key]) ? next : undefined;
+}
+
+export class ChatStateStore {
+  constructor(
+    private readonly db: PrismaClient,
+    private readonly bindingId: string,
+    private readonly events: Pick<ChatEventPublisher, 'publish'>
+  ) {}
+
+  async onReceipts(receipts: ChatReceipt[]): Promise<void> {
+    const byId = new Map<string, ChatReceipt[]>();
+    for (const receipt of receipts) for (const id of new Set(receipt.messageIds)) {
+      let events = byId.get(id);
+      if (!events) byId.set(id, events = []);
+      events.push(receipt);
+    }
+    const ids = [...byId.keys()];
+    for (let offset = 0; offset < ids.length; offset += BATCH_SIZE) {
+      const batch = ids.slice(offset, offset + BATCH_SIZE);
+      const changed = await this.db.$transaction(async tx => {
+        await this.lock(tx);
+        const existing = new Map((await tx.waMessageDelivery.findMany({ where: {
+          runtimeBindingId: this.bindingId, waMsgId: { in: batch }
+        } })).map(row => [row.waMsgId, row]));
+        const rows = batch.flatMap(id => {
+          const previous = existing.get(id);
+          const next = mergeReceipts(previous && { ...previous, recipients: previous.recipients as Recipients }, byId.get(id)!);
+          return next ? [{ ...next, waMsgId: id }] : [];
+        });
+        if (rows.length) await tx.$executeRaw`INSERT INTO "WaMessageDelivery"
+          ("runtimeBindingId", "waMsgId", "chatId", "recipientCount", "deliveredAt", "readAt", "playedAt",
+           "deliveredCount", "readCount", "playedCount", "recipients")
+          VALUES ${Prisma.join(rows.map(row => Prisma.sql`(${this.bindingId}, ${row.waMsgId}, ${row.chatId},
+            ${row.recipientCount}, ${row.deliveredAt}, ${row.readAt}, ${row.playedAt},
+            ${row.deliveredCount}, ${row.readCount}, ${row.playedCount}, ${JSON.stringify(row.recipients)}::jsonb)`))}
+          ON CONFLICT ("runtimeBindingId", "waMsgId") DO UPDATE SET
+            "recipientCount" = EXCLUDED."recipientCount", "deliveredAt" = EXCLUDED."deliveredAt",
+            "readAt" = EXCLUDED."readAt", "playedAt" = EXCLUDED."playedAt",
+            "deliveredCount" = EXCLUDED."deliveredCount", "readCount" = EXCLUDED."readCount",
+            "playedCount" = EXCLUDED."playedCount", "recipients" = EXCLUDED."recipients"`;
+        return new Set(rows.map(row => row.chatId));
+      });
+      for (const chatId of changed) this.events.publish(chatId, 'receipt');
+    }
+  }
+
+  async onState(observations: ChatStateObservation[]): Promise<void> {
+    for (let offset = 0; offset < observations.length; offset += BATCH_SIZE) {
+      const batch = observations.slice(offset, offset + BATCH_SIZE);
+      const changed = await this.db.$transaction(async tx => {
+        await this.lock(tx);
+        const ids = [...new Set(batch.map(row => row.chatId))];
+        const existing = new Map<string, ChatStateFacts>((await tx.waChatState.findMany({ where: {
+          runtimeBindingId: this.bindingId, chatId: { in: ids }
+        } })).map(row => [row.chatId, row]));
+        const changes = new Map<string, ChatStateFacts>();
+        for (const observation of batch) {
+          const next = mergeChatState(existing.get(observation.chatId), observation);
+          if (!next) continue;
+          existing.set(next.chatId, next);
+          changes.set(next.chatId, next);
+        }
+        const rows = [...changes.values()];
+        if (rows.length) await tx.$executeRaw`INSERT INTO "WaChatState"
+          ("runtimeBindingId", "chatId", "readThroughAt", "markedUnread", "markedUnreadAt", "seededUnread",
+           "seededUnreadAt", "pinnedAt", "pinObservedAt", "mutedUntil", "muteObservedAt", "archived", "archiveObservedAt", "updatedAt")
+          VALUES ${Prisma.join(rows.map(row => Prisma.sql`(${this.bindingId}, ${row.chatId}, ${row.readThroughAt},
+            ${row.markedUnread}, ${row.markedUnreadAt}, ${row.seededUnread}, ${row.seededUnreadAt}, ${row.pinnedAt},
+            ${row.pinObservedAt}, ${row.mutedUntil}, ${row.muteObservedAt}, ${row.archived}, ${row.archiveObservedAt}, CURRENT_TIMESTAMP)`))}
+          ON CONFLICT ("runtimeBindingId", "chatId") DO UPDATE SET
+            "readThroughAt" = EXCLUDED."readThroughAt", "markedUnread" = EXCLUDED."markedUnread",
+            "markedUnreadAt" = EXCLUDED."markedUnreadAt", "seededUnread" = EXCLUDED."seededUnread",
+            "seededUnreadAt" = EXCLUDED."seededUnreadAt", "pinnedAt" = EXCLUDED."pinnedAt",
+            "pinObservedAt" = EXCLUDED."pinObservedAt", "mutedUntil" = EXCLUDED."mutedUntil",
+            "muteObservedAt" = EXCLUDED."muteObservedAt", "archived" = EXCLUDED."archived",
+            "archiveObservedAt" = EXCLUDED."archiveObservedAt", "updatedAt" = EXCLUDED."updatedAt"`;
+        return rows.map(row => row.chatId);
+      });
+      for (const chatId of changed) this.events.publish(chatId, 'state');
+    }
+  }
+
+  async primaryPhoneMessage(message: { chatId: string; fromMe: boolean; fromPrimaryPhone?: boolean | undefined; timestamp: Date }): Promise<void> {
+    if (!message.fromMe || !message.fromPrimaryPhone) return;
+    const at = message.timestamp.toISOString();
+    await this.onState([{ chatId: message.chatId, at, readThroughAt: at, markedUnread: false, fromFullSync: false }]);
+  }
+
+  private async lock(tx: Prisma.TransactionClient): Promise<void> {
+    // All runtime instances for this binding merge the same rows serially. The lock
+    // is released on commit and does not lock or rewrite any archive rows.
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${'chat-state:' + this.bindingId}, 0))`;
+  }
+}

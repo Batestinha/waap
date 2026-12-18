@@ -102,6 +102,34 @@ describe('ChatArchiveExportService', () => {
     await withArchiveHtmlPage(html,async page=>{expect(await page.$eval('[data-archive-menu-context]',node=>JSON.parse(node.getAttribute('data-archive-menu-context')!))).toMatchObject({providerMessageId:'private-provider-id',senderName:'Ana'});});
   });
 
+  it('keeps delivery ticks and their frame script exclusive to the operator transcript', async () => {
+    const pdf = vi.fn(async (html: string) => Buffer.from(html));
+    const service = new ChatArchiveExportService({} as never, {} as never, pdf);
+    const own = message('Own', { searchDocumentId: 'own', fromMe: true });
+    const inbound = message('Inbound', { searchDocumentId: 'inbound' });
+    const base = { chatId: 'group@g.us', chatTitle: 'Delivery', format: 'html' as const,
+      locale: 'pt-PT' as const, generatedAt: new Date('2026-12-18T12:00:00Z'), messages: [own, inbound] };
+    const member = { ...base, presentation: 'embedded' as const, deferredMedia: true };
+    const ticks = new Map([['own', 'read'], ['inbound', 'read']] as const);
+    const context = new Map([
+      ['own', { providerMessageId: own.waMsgId, fromMe: true, senderName: 'Own' }],
+      ['inbound', { providerMessageId: inbound.waMsgId, fromMe: false, senderName: 'Inbound' }]
+    ]);
+    const html = (await service.exportAuthorizedMessages({
+      ...member, embeddedOwnMessageIds: new Set(['own']), operatorMessageContexts: context, operatorDelivery: ticks
+    })).buffer.toString();
+    expect(html).toContain('data-archive-delivery="own" data-status="read" role="img" aria-label="Lida"');
+    expect(html).not.toContain('data-archive-delivery="inbound"');
+    expect(html).toContain('wabp.archive-delivery');
+    await expect(service.exportAuthorizedMessages({ ...member, operatorDelivery: ticks }))
+      .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(member)).buffer });
+    await expect(service.exportAuthorizedMessages({ ...base, operatorDelivery: ticks, operatorMessageContexts: context }))
+      .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(base)).buffer });
+    const pdfInput = { ...base, format: 'pdf' as const };
+    await expect(service.exportAuthorizedMessages({ ...pdfInput, operatorDelivery: ticks, operatorMessageContexts: context }))
+      .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(pdfInput)).buffer });
+  });
+
   it('uses embedded ownership and distinct speaker identities without changing downloaded direction', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
     const row = (id: string, fromMe: boolean) => message(id, {

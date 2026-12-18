@@ -160,6 +160,7 @@ type StartOptions struct {
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
 
 type Server struct {
+	chatReceiptBatch       chatReceiptBatch
 	startMu                sync.Mutex
 	companionStore         *sql.DB
 	companion              *companionDevice
@@ -268,6 +269,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/health", s.handleHealth)
 	mux.HandleFunc("GET /v1/capabilities", s.handleCapabilities)
 	mux.HandleFunc("GET /v1/events", s.handleEvents)
+	mux.HandleFunc("GET /v1/chats/state", s.handleChatStateSnapshot)
 	mux.HandleFunc("GET /v1/messages/pending", s.handlePendingMessages)
 	mux.HandleFunc("GET /v1/messages/review", s.handleReviewMessages)
 	mux.HandleFunc("POST /v1/messages/start", s.handleInboundReceipt)
@@ -2951,6 +2953,7 @@ func selectWhatsmeowDevice(devices []*store.Device, phoneNumber string, createNe
 }
 
 func (s *Server) Stop() {
+	s.flushChatReceipts()
 	s.mu.Lock()
 	client := s.client
 	qrCancel := s.qrCancel
@@ -3265,6 +3268,12 @@ func (s *Server) observeWhatsAppMessage(event *events.Message) {
 		MessageKind:       ingested.messageKind,
 		NormalizedMessage: &normalized,
 	}
+	if !normalized.FromPrimaryPhone && normalized.FromMe {
+		lids, _ := s.chatStateIdentity()
+		if state := primaryPhonePrivateChatState(event, ingested, lids, s.currentBotAliasJIDs); state != nil {
+			messageEvent.ChatStates = []rpc.ChatState{*state}
+		}
+	}
 	if !isSensitiveInboundMessage(normalized) {
 		messageEvent.DeliveryID = ingested.sourceEventID + ":" + ingested.revision
 		if err := s.persistInbound(messageEvent); err != nil {
@@ -3327,8 +3336,19 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.observeWhatsAppMessage(event)
 	case *events.Receipt:
 		s.receipts.note(event)
-		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
+		receipt, state := s.mapChatReceipt(event)
+		if receipt != nil {
+			s.queueChatReceipt(*receipt)
+		}
+		if state != nil {
+			s.publish(rpc.Event{Type: "chat_state", ChatStates: []rpc.ChatState{*state}})
+		}
+	case *events.Pin, *events.Mute, *events.Archive, *events.MarkChatAsRead:
+		if state := s.mapChatAppState(evt); state != nil {
+			s.publish(rpc.Event{Type: "chat_state", ChatStates: []rpc.ChatState{*state}})
+		}
 	case *events.HistorySync:
+		s.publishHistoryUnread(event)
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
 	case *events.TemporaryBan:

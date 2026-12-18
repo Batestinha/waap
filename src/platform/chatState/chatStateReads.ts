@@ -1,0 +1,133 @@
+import type { PrismaClient } from '@prisma/client';
+import type { InboxAccountFacts, InboxAccountRead } from '../governance/units/crewInbox';
+import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
+import { deliveryTick, type DeliveryTick } from './chatStateStore';
+
+export const UNREAD_COUNT_LIMIT = 100;
+
+function receiptStanzaId(messageId: string): string {
+  return parseSerializedWhatsAppMessageId(messageId)?.stanzaId ?? messageId;
+}
+
+export async function transcriptDelivery(
+  db: PrismaClient, bindingId: string, messages: Array<{ searchDocumentId: string; waMsgId: string }>,
+): Promise<Map<string, DeliveryTick>> {
+  if (!messages.length) return new Map();
+  const ids = [...new Set(messages.map(message => receiptStanzaId(message.waMsgId)))];
+  const deliveries = new Map((await db.waMessageDelivery.findMany({
+    where: { runtimeBindingId: bindingId, waMsgId: { in: ids } },
+    select: { waMsgId: true, deliveredAt: true, readAt: true }
+  })).map(row => [row.waMsgId, row]));
+  return new Map(messages.map(message => [message.searchDocumentId, deliveryTick(deliveries.get(receiptStanzaId(message.waMsgId)))]));
+}
+
+function chatAddresses(read: InboxAccountRead): string[] {
+  return [...new Set([read.chatId, ...read.aliases].flatMap(id => [
+    id, id.replace(/@c\.us$/u, '@s.whatsapp.net'), id.replace(/@s\.whatsapp\.net$/u, '@c.us')
+  ]))];
+}
+
+interface InboxFactRow {
+  id: string;
+  unreadCount: number | null;
+  markedUnread: boolean | null;
+  mentioned: boolean | null;
+  pinned: boolean | null;
+  muted: boolean;
+  mutedUntil: Date | null;
+  archived: boolean | null;
+  own: boolean | null;
+  deliveredAt: Date | null;
+  readAt: Date | null;
+}
+
+/** One bounded set of account/chat ranges, selected by the inbox after paging. */
+export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccountRead[]): Promise<Map<string, InboxAccountFacts>> {
+  if (!chats.length) return new Map();
+  const input = JSON.stringify(chats.map(chat => ({
+    id: chat.chatId, binding: chat.bindingId, addresses: chatAddresses(chat), preview: chat.searchDocumentId
+  })));
+  const rows = await db.$queryRaw<InboxFactRow[]>`
+    WITH requested AS MATERIALIZED (
+      SELECT * FROM jsonb_to_recordset(${input}::jsonb)
+        AS r(id text, binding text, addresses text[], preview text)
+    ), account_addresses AS MATERIALIZED (
+      SELECT rb.id, ARRAY(
+        SELECT DISTINCT regexp_replace(wid, ':[0-9]+@', '@')
+        FROM (
+          SELECT a.wid UNION ALL SELECT s.wid UNION ALL SELECT i.wid
+          UNION ALL SELECT ia.wid FROM "WaIdentityAlias" ia WHERE ia."identityId" = a."identityId"
+        ) AS names(wid) WHERE wid IS NOT NULL
+      ) AS wids
+      FROM "RuntimeBinding" rb
+      JOIN "WhatsAppAccount" a ON a.id = rb."whatsAppAccountId"
+      JOIN "WhatsAppSession" s ON s.id = rb."whatsAppSessionId"
+      LEFT JOIN "WaIdentity" i ON i.id = a."identityId"
+      WHERE rb.id IN (SELECT binding FROM requested)
+    )
+    SELECT r.id,
+      CASE WHEN facts.marker IS NOT NULL THEN LEAST(${UNREAD_COUNT_LIMIT}::int, unread.count) END AS "unreadCount",
+      facts."markedUnread", facts.pinned, facts.muted, facts."mutedUntil", facts.archived,
+      CASE WHEN facts.marker IS NOT NULL THEN EXISTS (
+        SELECT 1
+        FROM "WaMessageSearchDocument" d
+        JOIN "WaMessage" m ON m.id = d."waMessageId"
+        JOIN "WaMessageMention" mention ON mention."searchDocumentId" = d.id
+        WHERE d."runtimeBindingId" = r.binding AND d."chatId" = ANY(r.addresses)
+          AND d.timestamp > facts.marker AND NOT d."fromMe" AND d."redactedAt" IS NULL
+          AND (d."expiresAt" IS NULL OR d."expiresAt" > CURRENT_TIMESTAMP)
+          AND m."archiveDisposition" = 'user_content'
+          AND mention."mentionedWid" = ANY(account.wids || ARRAY(
+            SELECT replace(wid, '@c.us', '@s.whatsapp.net') FROM unnest(account.wids) AS wid
+            UNION SELECT replace(wid, '@s.whatsapp.net', '@c.us') FROM unnest(account.wids) AS wid
+          ))
+      ) END AS mentioned,
+      (preview."runtimeBindingId" = r.binding AND preview."fromMe")
+        OR regexp_replace(regexp_replace(preview."authorWid", ':[0-9]+@', '@'), '@s[.]whatsapp[.]net$', '@c.us')
+          = ANY(ARRAY(SELECT replace(wid, '@s.whatsapp.net', '@c.us') FROM unnest(account.wids) AS wid)) AS own,
+      delivery."deliveredAt", delivery."readAt"
+    FROM requested r
+    JOIN account_addresses account ON account.id = r.binding
+    LEFT JOIN LATERAL (
+      SELECT max(cs."readThroughAt") AS marker,
+        (array_agg(cs."markedUnread" ORDER BY cs."markedUnreadAt" DESC, cs."chatId")
+          FILTER (WHERE cs."markedUnreadAt" IS NOT NULL))[1] AS "markedUnread",
+        (array_agg(cs."pinnedAt" IS NOT NULL ORDER BY cs."pinObservedAt" DESC, cs."chatId")
+          FILTER (WHERE cs."pinObservedAt" IS NOT NULL))[1] AS pinned,
+        count(cs."muteObservedAt") > 0 AS muted,
+        (array_agg(cs."mutedUntil" ORDER BY cs."muteObservedAt" DESC, cs."chatId")
+          FILTER (WHERE cs."muteObservedAt" IS NOT NULL))[1] AS "mutedUntil",
+        (array_agg(cs.archived ORDER BY cs."archiveObservedAt" DESC, cs."chatId")
+          FILTER (WHERE cs."archiveObservedAt" IS NOT NULL))[1] AS archived
+      FROM "WaChatState" cs WHERE cs."runtimeBindingId" = r.binding AND cs."chatId" = ANY(r.addresses)
+    ) facts ON true
+    LEFT JOIN LATERAL (
+      SELECT count(*)::int AS count FROM (
+        SELECT 1 FROM unnest(r.addresses) AS address(id)
+        CROSS JOIN LATERAL (
+          SELECT 1 FROM "WaMessage" m
+          WHERE facts.marker IS NOT NULL AND m."runtimeBindingId" = r.binding AND m."chatId" = address.id
+            AND m.timestamp > facts.marker AND NOT m."fromMe" AND m."archiveDisposition" = 'user_content'
+          ORDER BY m.timestamp DESC
+          LIMIT ${UNREAD_COUNT_LIMIT}
+        ) AS address_messages
+        LIMIT ${UNREAD_COUNT_LIMIT}
+      ) AS bounded
+    ) unread ON true
+    LEFT JOIN "WaMessageSearchDocument" d ON d.id = r.preview AND d."chatId" = ANY(r.addresses)
+    LEFT JOIN "WaMessage" preview ON preview.id = d."waMessageId"
+    LEFT JOIN "WaMessageDelivery" delivery ON delivery."runtimeBindingId" = r.binding
+      AND delivery."waMsgId" = CASE WHEN preview."waMsgId" ~ '^(true|false)_[^_]+_[^_]+'
+        THEN split_part(preview."waMsgId", '_', 3) ELSE preview."waMsgId" END
+      AND delivery."chatId" = ANY(r.addresses)`;
+  const now = Date.now();
+  return new Map(rows.map(row => [row.id, {
+    unreadCount: row.unreadCount,
+    ...(row.markedUnread !== null ? { markedUnread: row.markedUnread } : {}),
+    ...(row.mentioned !== null ? { mentioned: row.mentioned } : {}),
+    ...(row.pinned !== null ? { pinned: row.pinned } : {}),
+    ...(row.muted ? { mutedUntil: row.mutedUntil && row.mutedUntil.getTime() > now ? row.mutedUntil.toISOString() : null } : {}),
+    ...(row.archived !== null ? { archived: row.archived } : {}),
+    ...(row.own ? { delivery: deliveryTick(row) } : {})
+  }]));
+}

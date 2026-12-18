@@ -2,6 +2,8 @@ import { Field } from "#ui";
 import { MessageComposer } from '../whatsapp/MessageComposer';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import { createArrivalSignal, type ArrivalSignal } from '../whatsapp/arrivalSignal';
+import { useChatEvents } from '../whatsapp/useChatEvents';
+import { useArchiveDelivery } from './useArchiveDelivery';
 import { ArchiveBrowser, type ArchiveAdapter, type ArchiveLanguage, type MessageMenuLoader } from '@topomare/archive-ui';
 import '@topomare/archive-ui/styles.css';
 import './archive-adwaita.css';
@@ -39,11 +41,18 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   const navigate = useNavigate();
   const { resolvedTheme } = useAppearance();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
+  const conversationId = props.conversation?.id ?? new URLSearchParams(location.search).get('chatId') ?? '';
+  const frameHost = useRef<HTMLDivElement>(null);
   const conversation = useRef(props.conversation);
   conversation.current = props.conversation;
   // The WhatsApp page shares its composer's signal; this page's own composer uses its own.
   const ownArrivals = useMemo(createArrivalSignal, []);
   const arrivals = props.arrivalSignal ?? ownArrivals;
+  useChatEvents(!props.arrivalSignal && conversationId ? runtimeBindingId ?? '' : '', hint => {
+    if (hint.kind === 'receipt' || hint.kind === 'resync') ownArrivals.notifyDelivery();
+  });
+  useArchiveDelivery(frameHost, arrivals, runtimeBindingId, props.viewerBindingId, conversationId,
+    Boolean(props.conversation && !conversationId.endsWith('@g.us')), props.onAuthLost);
   const [chatLabels,setChatLabels]=useState<Record<string,string>>({});
   const [language] = useState<ArchiveLanguage>(() => navigator.language.startsWith('pt') ? 'pt' : 'en');
   const options = asRecord(props.page.rendererOptions);
@@ -119,10 +128,9 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     navigate(target, { state: navigationState });
   }, [navigate, location.pathname, location.hash, location.state, props.conversation?.id]);
   if (!runtimeBindingId) return <Alert tone="info" withIcon title="Select a bot in the header to browse the archive." />;
-  const conversationId = new URLSearchParams(location.search).get('chatId') ?? '';
   return <>
-    <ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
-    />
+    <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+    /></div>
     {!props.conversation && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
       <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} onQueued={arrivals.notify} />
       <Card title="WhatsApp conversation actions"><ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={conversationId} target="chat" /></Card>

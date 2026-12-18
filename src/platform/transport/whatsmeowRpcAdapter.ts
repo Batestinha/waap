@@ -1,3 +1,4 @@
+import { chatReceiptSchema, chatStateObservationSchema, type ChatStateObserver } from './chatStateEvents';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { companionRoutingRequired, type CompanionBinding } from '../whatsapp/companion';
@@ -190,6 +191,7 @@ interface WhatsmeowRpcAdapterOptions {
   /** The chat archive, which keeps group messages across restarts, for native history shares. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
   /** WhatsApp's notice that it time-locked (or released) messaging people who never wrote; the pace gate holds them. */
+  chatStateObserver?: ChatStateObserver | undefined;
   onReachoutTimelock?: ((lock: { active: boolean; endsAt?: number | undefined; enforcementType?: string | undefined; temporary?: boolean }) => void | Promise<void>) | undefined;
 }
 
@@ -356,6 +358,8 @@ interface RpcEvent {
   normalizedMessage?: RpcNormalizedMessage | undefined;
   pollVote?: RpcPollVoteEvent | undefined;
   objectStateUpdate?: unknown;
+  receipts?: unknown;
+  chatStates?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
   reachoutTimelock?: { active?: unknown; endsAt?: unknown; enforcementType?: unknown } | undefined;
 }
@@ -500,6 +504,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly community: CommunityOperations;
   private readonly groupHistoryMutations: NativeGroupMutationPacer;
   private readonly readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
+  private readonly chatStateObserver: ChatStateObserver | undefined;
   private readonly expectedAccountPhoneNumber: string | undefined;
   private readonly createNewDevice: boolean;
 
@@ -508,6 +513,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     options: WhatsmeowRpcAdapterOptions = {}
   ) {
     this.companion = options.companion;
+    this.chatStateObserver = options.chatStateObserver;
     this.baseUrl = trimTrailingSlash(options.baseUrl ?? config.WA_WHATSMEOW_DAEMON_URL);
     this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
     this.spawnDaemon = options.spawnDaemon ?? true;
@@ -565,10 +571,12 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         ...(this.config.WA_PAIRING_PHONE_NUMBER ? { resetPhoneNumber: this.config.WA_PAIRING_PHONE_NUMBER } : {})
       } : {})
     });
+    const readyEventSeen = this.ready;
     this.readinessKnown = true;
     const botWid = platformBotWidFromUserJid(health.userJid);
     this.ready = health.ready && Boolean(botWid);
     if (health.ready && botWid) {
+      if (!readyEventSeen && this.eventAbortController) this.reconcileChatState(this.eventAbortController.signal);
       await this.emitReady(botWid, health.displayName);
     }
     this.pendingPollTimer = setInterval(() => this.wakePendingDrain(), 2000);
@@ -2651,6 +2659,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         throw new Error(`Whatsmeow event stream failed with HTTP ${response.status}.`);
       }
       onConnected();
+      this.reconcileChatState(streamController.signal);
       reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -2672,6 +2681,28 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       controller.signal.removeEventListener('abort', abortStream);
       abortStream();
     }
+  }
+
+  private reconcileChatState(signal: AbortSignal): void {
+    const observer = this.chatStateObserver;
+    if (!observer || signal.aborted) return;
+    const task = this.eventHandlerContext.run(true, async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const result = await this.request<unknown>('GET', '/v1/chats/state', undefined, 30_000, false, undefined, signal);
+          if (!signal.aborted) await observer.onState(chatStateObservationSchema.array().parse(result));
+          return;
+        } catch (error) {
+          if (signal.aborted) return;
+          if (attempt === 1) throw error;
+          await delayWithAbort(1000, signal);
+        }
+      }
+    });
+    this.activeHandlers.add(task);
+    void task.catch(error => {
+      if (!signal.aborted) logger.warn({ error }, 'Could not reconcile local WhatsApp chat settings');
+    }).finally(() => this.activeHandlers.delete(task));
   }
 
   private handleSseChunk(chunk: string): void {
@@ -2876,13 +2907,30 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       this.readinessKnown = true;
       this.ready = true;
       this.wakeReadyWaiters();
+      // The SSE connection for initial startup can precede the daemon opening its device store.
+      if (this.eventAbortController) this.reconcileChatState(this.eventAbortController.signal);
       await this.emitReady(botWid, event.displayName);
       return;
     }
     if (event.type === 'message') {
       const observation = normalizeRpcMessageObservation(event);
       await this.handlers.onMessage?.(observation);
+      if (event.chatStates && this.chatStateObserver) {
+        try {
+          await this.chatStateObserver.onState(chatStateObservationSchema.array().parse(event.chatStates));
+        } catch (error) {
+          logger.warn({ error }, 'Could not record the primary phone read marker');
+        }
+      }
       return { status: observation.processingReceiptStatus ?? 'completed', reason: observation.processingReceiptReason };
+    }
+    if (event.type === 'receipt' && this.chatStateObserver) {
+      await this.chatStateObserver.onReceipts(chatReceiptSchema.array().parse(event.receipts));
+      return;
+    }
+    if (event.type === 'chat_state' && this.chatStateObserver) {
+      await this.chatStateObserver.onState(chatStateObservationSchema.array().parse(event.chatStates));
+      return;
     }
     if (event.type === 'poll_vote' && event.pollVote) {
       const vote = normalizeRpcPollVoteEvent(event.pollVote);
@@ -3216,6 +3264,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
 function isWhatsmeowLifecyclePath(path: string): boolean {
   return path === '/v1/health' ||
+    path === '/v1/chats/state' ||
     path === '/v1/start' ||
     path === '/v1/stop' ||
     path === '/v1/pairing-code' ||

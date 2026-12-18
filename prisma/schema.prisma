@@ -467,6 +467,8 @@ model RuntimeBinding {
   pluginQuotaUsages          PluginQuotaUsage[]
   groupDiscoverySuppressions GroupDiscoverySuppression[]
   waMessages                 WaMessage[]
+  waMessageDeliveries        WaMessageDelivery[]
+  waChatStates               WaChatState[]
   waMessageMedia             WaMessageMedia[]
   waMessageReactions         WaMessageReaction[]
   waObjectStateEvents        WaObjectStateEvent[]
@@ -1978,6 +1980,44 @@ model WaMessage {
   @@index([chatId, timestamp])
   @@index([authorWid, timestamp])
   @@index([processedAt])
+}
+
+model WaMessageDelivery {
+  runtimeBindingId String
+  /// Provider stanza ID, independent of the address used in a serialized archive message ID.
+  waMsgId          String
+  chatId           String
+  deliveredAt      DateTime?
+  readAt           DateTime?
+  playedAt         DateTime?
+  recipientCount   Int?
+  deliveredCount   Int            @default(0)
+  readCount        Int            @default(0)
+  playedCount      Int            @default(0)
+  recipients       Json
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@id([runtimeBindingId, waMsgId])
+}
+
+model WaChatState {
+  runtimeBindingId  String
+  chatId            String
+  readThroughAt     DateTime?
+  markedUnread      Boolean?
+  markedUnreadAt    DateTime?
+  seededUnread      Int?
+  seededUnreadAt    DateTime?
+  pinnedAt          DateTime?
+  pinObservedAt     DateTime?
+  mutedUntil        DateTime?
+  muteObservedAt    DateTime?
+  archived          Boolean?
+  archiveObservedAt DateTime?
+  updatedAt         DateTime
+  binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@id([runtimeBindingId, chatId])
 }
 
 model WaMessageReply {

@@ -3007,6 +3007,40 @@ describe('WhatsmeowRpcAdapter', () => {
     })).rejects.toThrow(expectedField);
   });
 
+  it('reconciles local chat settings on each SSE connection', async () => {
+    let connections = 0;
+    let closeFirst: (() => void) | undefined;
+    const at = '2026-12-18T12:00:00.000Z';
+    const onState = vi.fn(async () => {});
+    const onReceipts = vi.fn(async () => {});
+    const health = { providerId: 'whatsmeow', ready: true, connected: true, userJid: 'bot@s.whatsapp.net' };
+    const fetchImpl = vi.fn<typeof fetch>(async url => {
+      const path = String(url);
+      if (path.endsWith('/v1/chats/state')) {
+        return jsonResponse([{ chatId: 'group@g.us', at, snapshot: true, fromFullSync: false, pinned: connections === 1 }]);
+      }
+      if (!path.endsWith('/v1/events')) return jsonResponse(health);
+      connections++;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(': connected\n\n: heartbeat\n\n'));
+          if (connections === 1) closeFirst = () => controller.close();
+        }
+      }));
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, chatStateObserver: { onState, onReceipts } });
+    try {
+      await adapter.start({});
+      await vi.waitFor(() => expect(onState).toHaveBeenCalledWith([expect.objectContaining({ pinned: true })]));
+      closeFirst?.();
+      await vi.waitFor(() => expect(onState).toHaveBeenCalledWith([expect.objectContaining({ pinned: false })]), { timeout: 2_500 });
+      expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/chats/state'))).toHaveLength(3);
+      expect(onReceipts).not.toHaveBeenCalled();
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   it('reconnects daemon event streams after an unexpected close', async () => {
     let eventRequests = 0;
     let resolveSecondMessage: () => void = () => undefined;

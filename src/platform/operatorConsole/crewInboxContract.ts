@@ -23,7 +23,13 @@ export const INBOX_PAGE_SIZE = 100;
 export const INBOX_MAX_PAGE_SIZE = 500;
 
 /** The same shape as the archive's last message preview. */
-export interface InboxMessagePreview { sentAt: string; authorName: string; text: string; type: string }
+export interface InboxMessagePreview {
+  sentAt: string;
+  authorName: string;
+  text: string;
+  type: string;
+  delivery?: 'sent' | 'delivered' | 'read';
+}
 
 /** One crew bot in one chat. For a person, `present` means the bot has a private chat with them. */
 export interface InboxBotPresence {
@@ -49,6 +55,13 @@ export interface InboxChat {
   lastMessage?: InboxMessagePreview | undefined;
   lastMessageAt: string | null;
   messageCount: number;
+  /** Null until the selected account has supplied a read marker. 100 is displayed as 99+. */
+  unreadCount?: number | null;
+  markedUnread?: boolean;
+  mentioned?: boolean;
+  pinned?: boolean;
+  mutedUntil?: string | null;
+  archived?: boolean;
   /** A community chat's place in it. */
   role?: 'root' | 'announcement' | 'general' | 'linked' | 'adopted' | undefined;
   bots: InboxBotPresence[];
@@ -205,4 +218,18 @@ export function filterInbox(items: InboxItem[], query: CrewInboxQuery): InboxIte
     const unfiltered = !needle && !query.state && fixtures === 'both' && when === 'both';
     return [{ type: 'community', community: unfiltered ? community : { ...community, children, former } }];
   });
+}
+
+export function resolveChatSender(bots: InboxBot[], chat: Pick<InboxChat, 'kind' | 'bots' | 'former' | 'defaultSender'> | null,
+  employer: string, requested: string, remembered: string) {
+  const senders = !chat || chat.former ? [] : bots.filter(bot => chat.kind === 'personal' ||
+    chat.bots.some(row => row.bindingId === bot.bindingId && row.present && !row.departure));
+  const preferred = [requested, remembered, chat?.defaultSender, employer];
+  const sendAs = preferred.find(id => id && senders.some(bot => bot.bindingId === id)) ?? senders[0]?.bindingId ?? '';
+  const fallback = requested || remembered || employer;
+  const previous = bots.find(bot => bot.bindingId === fallback);
+  const reason = !sendAs || sendAs === fallback ? '' : !previous ? 'Preferred sender unavailable.'
+    : !senders.includes(previous) ? `${previous.name} is not in this group.`
+    : 'This chat uses a different sender.';
+  return { senders, sendAs, reason, reader: sendAs || chat?.bots.find(row => row.departure)?.bindingId || employer };
 }

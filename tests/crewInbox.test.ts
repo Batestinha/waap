@@ -86,6 +86,25 @@ describe('crew.inbox', () => {
     expect(standalone).not.toContain('photo@g.us');
   });
 
+  it('takes unread, settings and ticks from the default reader of each chat in the crew', async () => {
+    const archive = deps();
+    const facts = vi.fn(async (chats: Array<{ chatId: string; bindingId: string }>) =>
+      new Map(chats.map(chat => [chat.chatId, { unreadCount: chat.bindingId === 'giz' ? 7 : 2 }])));
+    const inbox = await crewInbox(db(), { crewId: 'crew-1', fixtures: 'both', when: 'both', chatId: 'old@g.us' }, {
+      ...archive, archive: { ...archive.archive, accountFacts: facts }
+    });
+    const requested = facts.mock.calls[0]![0];
+    expect(requested).toEqual(expect.arrayContaining([
+      expect.objectContaining({ chatId: '351910000001@s.whatsapp.net', bindingId: 'giz', aliases: ['1234@lid'] }),
+      expect.objectContaining({ chatId: 'book@g.us', bindingId: 'mag' }),
+      expect.objectContaining({ chatId: 'old@g.us', bindingId: 'mag' }),
+      expect.objectContaining({ chatId: '351910000003@s.whatsapp.net', bindingId: 'mag' })
+    ]));
+    expect(inbox.items).toContainEqual(expect.objectContaining({ chat: expect.objectContaining({
+      id: '351910000001@s.whatsapp.net', unreadCount: 7
+    }) }));
+  });
+
   it('lists every person, with or without messages, matching archived chats by alias', async () => {
     const inbox = await crewInbox(db(), { crewId: 'crew-1', filter: 'people', sort: 'az' }, deps());
     const people = inbox.items.flatMap(item => item.type === 'chat' ? [item.chat] : []);

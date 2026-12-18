@@ -287,6 +287,42 @@ export class ChatArchiveMessagePageCursorError extends Error {
   }
 }
 
+interface ArchiveOwnerPredicate {
+  OR?: ArchiveOwnerPredicate[];
+  NOT?: ArchiveOwnerPredicate;
+  runtimeBindingId?: string | { in: string[] };
+  chatId?: { in?: string[]; notIn?: string[]; endsWith?: string };
+  timestamp?: { gte?: Date; lt?: Date };
+  waMessageId?: { in: string[] };
+}
+
+function archiveOwnerSql(rule: ArchiveOwnerPredicate): Prisma.Sql {
+  const conditions: Prisma.Sql[] = [];
+  const { OR, NOT, runtimeBindingId, chatId, timestamp, waMessageId } = rule;
+  if (OR) conditions.push(OR.length ? Prisma.sql`(${Prisma.join(OR.map(archiveOwnerSql), ' OR ')})` : Prisma.sql`FALSE`);
+  if (NOT) conditions.push(Prisma.sql`NOT (${archiveOwnerSql(NOT)})`);
+  if (typeof runtimeBindingId === 'string') conditions.push(Prisma.sql`d."runtimeBindingId" = ${runtimeBindingId}`);
+  else if (runtimeBindingId) conditions.push(Prisma.sql`d."runtimeBindingId" = ANY(${runtimeBindingId.in}::text[])`);
+  if (chatId?.in) conditions.push(Prisma.sql`d."chatId" = ANY(${chatId.in}::text[])`);
+  if (chatId?.notIn) conditions.push(Prisma.sql`d."chatId" <> ALL(${chatId.notIn}::text[])`);
+  if (chatId?.endsWith) conditions.push(Prisma.sql`right(d."chatId", ${chatId.endsWith.length}::int) = ${chatId.endsWith}`);
+  if (timestamp?.gte) conditions.push(Prisma.sql`d.timestamp >= ${timestamp.gte}`);
+  if (timestamp?.lt) conditions.push(Prisma.sql`d.timestamp < ${timestamp.lt}`);
+  if (waMessageId) conditions.push(Prisma.sql`d."waMessageId" = ANY(${waMessageId.in}::text[])`);
+  return conditions.length ? Prisma.sql`(${Prisma.join(conditions, ' AND ')})` : Prisma.sql`TRUE`;
+}
+
+type ArchivePreviewRow = {
+  id: string;
+  chatId: string;
+  timestamp: Date;
+  authorWid: string | null;
+  fromMe: boolean;
+  bodyText: string;
+  messageType: string;
+  mentions: Array<{ mentionedWid: string; token: string; startOffset: number | null; length: number | null }>;
+};
+
 export interface ChatArchiveChatSummary {
   chatId: string;
   chatDisplayName?: string | null | undefined;
@@ -1614,6 +1650,10 @@ export class ChatArchiveService {
       select: { id: true, chatId: true, timestamp: true, authorWid: true, fromMe: true, bodyText: true, messageType: true,
         mentions: { select: { mentionedWid: true, token: true, startOffset: true, length: true } } }
     });
+    return this.formatMessagePreviews(rows);
+  }
+
+  private async formatMessagePreviews(rows: ArchivePreviewRow[]) {
     const addresses = uniqueStrings(rows.flatMap(row => [row.authorWid ?? '', ...row.mentions.map(mention => mention.mentionedWid)]));
     const identities = addresses.length ? await this.authorIdentities(addresses) : new Map<string, ChatArchiveAuthorIdentity>();
     return rows.map(row => {
@@ -2376,6 +2416,114 @@ export class ChatArchiveService {
     };
   }
 
+  /** Minimal authorized projection for receipt refreshes in an open transcript. */
+  async operatorDeliveryMessages(chatId: string, searchDocumentIds: string[]) {
+    await this.lineage();
+    const [chatFilter, owner] = await Promise.all([
+      this.resolveSearchChatIds({ query: '*', chatIds: [chatId] }),
+      this.messageOwnerWhere()
+    ]);
+    if (chatFilter.kind !== 'some') return [];
+    return this.db.$queryRaw<Array<Pick<ChatArchiveSearchResult, 'searchDocumentId' | 'chatId' | 'waMessageId' |
+      'waMsgId' | 'fromMe' | 'authorWid' | 'timestamp'>>>`
+      SELECT d.id AS "searchDocumentId", d."waMessageId", d."chatId", d."fromMe", d."authorWid", d.timestamp, m."waMsgId"
+      FROM "WaMessageSearchDocument" d
+      JOIN "WaMessage" m ON m.id = d."waMessageId"
+      LEFT JOIN "WaMessageReply" reply ON reply."waMessageId" = m.id
+      WHERE d.id = ANY(${searchDocumentIds}::text[]) AND d."chatId" = ANY(${chatFilter.chatIds}::text[])
+        AND ${archiveOwnerSql(owner)} AND ${this.visibleOperatorMessageSql(new Date())}`;
+  }
+
+  private visibleOperatorMessageSql(now: Date): Prisma.Sql {
+    return Prisma.sql`
+      d."redactedAt" IS NULL AND (d."expiresAt" IS NULL OR d."expiresAt" > ${now})
+      AND m."archiveDisposition" NOT IN ('technical_hidden', 'unsupported_diagnostic')
+      AND NOT EXISTS (
+        SELECT 1 FROM "SensitiveMessageSuppression" s
+        WHERE s."runtimeBindingId" = m."runtimeBindingId" AND s."providerMessageId" IN (
+          m."waMsgId", split_part(m."waMsgId", '_', 3),
+          reply."targetWaMsgId", split_part(reply."targetWaMsgId", '_', 3)
+        )
+      )`;
+  }
+
+  /** Fresh activity for sorting and paging, with one timestamp/index seek per archive chat. */
+  async inboxChatHeads() {
+    const lineage = this.viewBindings(await this.lineage());
+    const [roots, owner] = await Promise.all([this.communityRootGroupChatIds(), this.messageOwnerWhere()]);
+    const rows = await this.db.$queryRaw<Array<{
+      chatId: string; context: PrismaChatContext; displayName: string | null; runtimeBindingId: string;
+      groupDisplayName: string | null; enrollmentStatus: EnrollmentStatus | null; id: string | null; timestamp: Date | null;
+    }>>`
+      SELECT c."chatId", c.context::text AS context, c."displayName", c."runtimeBindingId",
+        g."displayName" AS "groupDisplayName", g."enrollmentStatus"::text AS "enrollmentStatus", head.id, head.timestamp
+      FROM "WaChat" c
+      LEFT JOIN "GroupRegistry" g ON g.id = c."groupId"
+      LEFT JOIN LATERAL (
+        SELECT d.id, d.timestamp
+        FROM "WaMessageSearchDocument" d
+        JOIN "WaMessage" m ON m.id = d."waMessageId"
+        LEFT JOIN "WaMessageReply" reply ON reply."waMessageId" = m.id
+        WHERE d."runtimeBindingId" = c."runtimeBindingId" AND d."chatId" = c."chatId"
+          AND ${archiveOwnerSql(owner)} AND ${this.visibleOperatorMessageSql(new Date())}
+        ORDER BY d.timestamp DESC, d.id DESC
+        LIMIT 1
+      ) head ON true
+      WHERE c."runtimeBindingId" = ANY(${lineage}::text[]) AND c."chatId" <> ALL(${roots}::text[])
+        AND (g.id IS NULL OR NOT EXISTS (
+          SELECT 1 FROM "GroupCommunityMetadata" gm WHERE gm."groupId" = g.id AND gm."isCommunity" = true
+        ))`;
+    const rank = new Map(lineage.map((id, index) => [id, index]));
+    const chatRows = new Map<string, typeof rows[number]>();
+    const heads = new Map<string, { id: string; timestamp: Date }>();
+    for (const row of rows) {
+      const current = chatRows.get(row.chatId);
+      if (!current || rank.get(row.runtimeBindingId)! < rank.get(current.runtimeBindingId)!) chatRows.set(row.chatId, row);
+      const saved = heads.get(row.chatId);
+      if (row.id && row.timestamp && (!saved || row.timestamp > saved.timestamp
+          || (+row.timestamp === +saved.timestamp && row.id > saved.id))) {
+        heads.set(row.chatId, { id: row.id, timestamp: row.timestamp });
+      }
+    }
+    const names = await this.privateChatDisplayNames([...heads.keys()].filter(id => {
+      const row = chatRows.get(id)!;
+      return row.context === PrismaChatContext.PRIVATE && !archiveChatDisplayName(row.displayName, id);
+    }));
+    return [...heads].map(([chatId, head]) => {
+      const row = chatRows.get(chatId)!;
+      return {
+        chatId,
+        private: row.context === PrismaChatContext.PRIVATE,
+        title: archiveChatDisplayName(row.displayName, chatId)
+          ?? archiveChatDisplayName(row.groupDisplayName, chatId) ?? names.get(chatId) ?? null,
+        retired: row.enrollmentStatus === EnrollmentStatus.LEFT,
+        lastMessageAt: head.timestamp.toISOString(),
+        searchDocumentId: head.id
+      };
+    });
+  }
+
+  /** Preview only the authorized document IDs already selected for the displayed inbox page. */
+  async inboxMessagePreviews(searchDocumentIds: string[]) {
+    if (searchDocumentIds.length > 100) throw new TypeError('At most 100 chat previews are supported.');
+    if (!searchDocumentIds.length) return [];
+    const bindings = this.viewBindings(await this.lineage());
+    const owner = await this.messageOwnerWhere();
+    const rows = await this.db.$queryRaw<ArchivePreviewRow[]>`
+      SELECT d.id, d."chatId", d.timestamp, d."authorWid", d."fromMe", d."bodyText", d."messageType",
+        COALESCE((
+          SELECT jsonb_agg(jsonb_build_object('mentionedWid', n."mentionedWid", 'token', n.token,
+            'startOffset', n."startOffset", 'length', n.length) ORDER BY n.ordinal)
+          FROM "WaMessageMention" n WHERE n."searchDocumentId" = d.id
+        ), '[]'::jsonb) AS mentions
+      FROM "WaMessageSearchDocument" d
+      JOIN "WaMessage" m ON m.id = d."waMessageId"
+      LEFT JOIN "WaMessageReply" reply ON reply."waMessageId" = m.id
+      WHERE d.id = ANY(${searchDocumentIds}::text[]) AND d."runtimeBindingId" = ANY(${bindings}::text[])
+        AND ${archiveOwnerSql(owner)} AND ${this.visibleOperatorMessageSql(new Date())}`;
+    return this.formatMessagePreviews(rows);
+  }
+
   async listChats(input: {
     chatIds?: string[] | undefined;
     includeExpired?: boolean | undefined;
@@ -2784,6 +2932,7 @@ export class ChatArchiveService {
   private readBindings?: readonly string[] | undefined;
   private lineageSource?: (() => Promise<ArchiveView>) | undefined;
   private lineageCache?: { at: number; view: ArchiveView } | undefined;
+  private lineageInFlight: Promise<ArchiveView> | undefined;
 
   private ownView(): ArchiveView {
     return { segments: [{ runtimeBindingId: this.runtimeBindingId }], extraBindings: [], primaryGroupChatIds: [] };
@@ -2793,14 +2942,18 @@ export class ChatArchiveService {
   private async lineage(): Promise<ArchiveView> {
     if (!this.lineageSource) return this.ownView();
     const now = Date.now();
-    if (!this.lineageCache || now - this.lineageCache.at > 60_000) {
-      const view = await this.lineageSource().catch(() => this.lineageCache?.view ?? this.ownView());
-      this.lineageCache = { at: now, view: view.segments.length ? view : this.ownView() };
-    }
-    return this.lineageCache.view;
+    if (this.lineageCache && now - this.lineageCache.at <= 60_000) return this.lineageCache.view;
+    this.lineageInFlight ??= this.lineageSource()
+      .catch(() => this.lineageCache?.view ?? this.ownView())
+      .then(result => {
+        const view = result.segments.length ? result : this.ownView();
+        this.lineageCache = { at: now, view };
+        return view;
+      }).finally(() => { this.lineageInFlight = undefined; });
+    return this.lineageInFlight;
   }
 
-  private privateChatClauses(view: ArchiveView): Prisma.WaMessageSearchDocumentWhereInput[] {
+  private privateChatClauses(view: ArchiveView): ArchiveOwnerPredicate[] {
     const hidden = new Map((view.hiddenPrivateChats ?? []).map((entry) => [entry.runtimeBindingId, entry.chatIds]));
     const plain = this.viewBindings(view).filter((bindingId) => !hidden.has(bindingId));
     return [
@@ -2818,7 +2971,7 @@ export class ChatArchiveService {
    * from the bot that was the employer in each period (never twice); private chats from every bot in the chain.
    * An explicit read view (forReadBindings, the members' archive website) keeps its own windows.
    */
-  private async messageOwnerWhere(): Promise<Prisma.WaMessageSearchDocumentWhereInput> {
+  private async messageOwnerWhere(): Promise<ArchiveOwnerPredicate> {
     if (this.readBindings?.length) return { runtimeBindingId: this.readBindingFilter() };
     const view = await this.lineage();
     const segments = view.segments;

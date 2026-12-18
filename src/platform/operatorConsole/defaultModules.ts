@@ -332,6 +332,7 @@ function platformSettingsModule(): OperatorConsoleModule {
       server.get('/api/v1/chat/archive', async (request) => deps.operations.chatArchiveBrowse(request.query as Record<string, unknown>));
       server.get('/api/v1/chat/archive/chats', async (request) => deps.operations.chatArchiveChats(request.query));
       server.get('/api/v1/chat/archive/view', async (request) => deps.operations.chatArchiveView(request.query));
+      server.post('/api/v1/chat/archive/delivery', async (request) => deps.operations.chatArchiveDelivery(request.body));
       server.get('/api/v1/chat/archive/message-location', async (request) => deps.operations.chatArchiveMessageLocation(request.query));
       server.get('/api/v1/chat/archive/page-location', async (request) => deps.operations.chatArchivePageLocation(request.query));
       server.get('/api/v1/chat/archive/messages', async (request) => deps.operations.chatArchiveMessages(request.query));

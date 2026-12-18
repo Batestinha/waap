@@ -978,13 +978,14 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH = createHash('sha256')
 export function chatArchiveHtmlContentSecurityPolicy(input: {
   frameAncestors?: boolean | undefined;
   mediaBlobs?: boolean | undefined;
+  additionalScriptHash?: string | undefined;
 } = {}): string {
   return [
     "default-src 'none'",
     `img-src 'self' data:${input.mediaBlobs ? ' blob:' : ''}`,
     `media-src 'self' data:${input.mediaBlobs ? ' blob:' : ''}`,
     "style-src 'unsafe-inline'",
-    `script-src 'sha256-${CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH}'`,
+    `script-src 'sha256-${CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH}'${input.additionalScriptHash ? ` 'sha256-${input.additionalScriptHash}'` : ''}`,
     "script-src-attr 'none'",
     "connect-src 'none'",
     "object-src 'none'",

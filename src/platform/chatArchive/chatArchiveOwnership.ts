@@ -4,13 +4,15 @@ import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsApp
 import type { ChatArchiveSearchResult } from './chatArchiveService';
 import { archiveMessageKey } from './chatArchiveMessageKey';
 
+type OwnershipMessage = Pick<ChatArchiveSearchResult, 'waMsgId' | 'chatId' | 'authorWid' | 'authorIdentity' |
+  'searchDocumentId' | 'fromMe' | 'waMessageId' | 'timestamp'>;
 type OwnershipDb = Pick<PrismaClient, 'runtimeBinding' | 'waMessage'>;
 
 function observedAddress(value: string | null | undefined): string {
   return normalizeDeviceWid(value ?? '').toLowerCase();
 }
 
-function authorAddresses(message: ChatArchiveSearchResult): string[] {
+function authorAddresses(message: OwnershipMessage): string[] {
   const author = message.authorIdentity;
   const key = parseSerializedWhatsAppMessageId(message.waMsgId);
   return [
@@ -24,7 +26,7 @@ function authorAddresses(message: ChatArchiveSearchResult): string[] {
 export async function archiveOwnedMessages(
   db: OwnershipDb,
   bindingId: string,
-  messages: readonly ChatArchiveSearchResult[],
+  messages: readonly OwnershipMessage[],
 ): Promise<ReadonlySet<string>> {
   if (messages.length === 0) return new Set();
   const matchesAccount = await readRuntimeAccountIdentityMatcher(db, [bindingId]);

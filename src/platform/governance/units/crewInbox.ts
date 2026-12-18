@@ -1,7 +1,7 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { crewChats, type ConsoleChat, type ConsoleUnit } from './crewConsole';
 import {
-  decodeInboxCursor, filterInbox, pageInbox, sortInbox, type CrewInbox, type CrewInboxQuery, type InboxAnnotation, type InboxBotPresence,
+  decodeInboxCursor, filterInbox, pageInbox, resolveChatSender, sortInbox, type CrewInbox, type CrewInboxQuery, type InboxAnnotation, type InboxBotPresence,
   type InboxChat, type InboxCommunity, type InboxItem, type InboxMessagePreview
 } from '../../operatorConsole/crewInboxContract';
 
@@ -10,6 +10,7 @@ type Db = PrismaClient;
 /** What the crew's archive knows about one chat (the crew perspective: the employer's archive, gaps filled from members). */
 export interface InboxArchiveChat {
   chatId: string;
+  searchDocumentId?: string;
   private: boolean;
   title: string | null;
   retired: boolean;
@@ -18,12 +19,22 @@ export interface InboxArchiveChat {
 }
 
 /** The archive reads `crew.inbox` needs; the operations service binds them to the crew's employer. */
+export type InboxAccountFacts = Pick<InboxChat, 'unreadCount' | 'markedUnread' | 'mentioned' | 'pinned' | 'mutedUntil' | 'archived'> &
+  Pick<InboxMessagePreview, 'delivery'>;
+export interface InboxAccountRead {
+  chatId: string;
+  aliases: string[];
+  bindingId: string;
+  searchDocumentId?: string | undefined;
+}
+
 export interface InboxArchive {
   chats(): Promise<InboxArchiveChat[]>;
   /** At most 100 chats per call. */
   previews(chatIds: string[]): Promise<Map<string, InboxMessagePreview>>;
   /** At most 200 chats per call. */
   avatars(chatIds: string[]): Promise<Map<string, string>>;
+  accountFacts?(chats: InboxAccountRead[]): Promise<Map<string, InboxAccountFacts>>;
 }
 
 /** A plugin's reading of a dismantled chat: it still belongs to its former community, under the plugin's label. */
@@ -184,18 +195,36 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     : input.unitId ? communities.find(block => block.unitId === input.unitId)?.root : undefined;
   const focusCommunity = focusChat ? communities.find(block => [block.root, ...block.children, ...block.former.flatMap(row => row.chats)].includes(focusChat)) : undefined;
   const enrich = [...new Set([...shownChats, ...(focusChat ? [focusChat] : [])])];
-  const archiveIdOf = (chat: InboxChat) => [chat.id, ...(chat.aliases ?? [])].find(id => archive.has(id)) ?? chat.id;
-  const previewIds = enrich.filter(chat => chat.messageCount > 0).map(archiveIdOf);
-  const previews = new Map<string, InboxMessagePreview>();
-  for (let start = 0; start < previewIds.length; start += 100) for (const [id, preview] of await deps.archive.previews(previewIds.slice(start, start + 100))) previews.set(id, preview);
-  const avatarIds = enrich.map(archiveIdOf);
-  const avatars = new Map<string, string>();
-  for (let start = 0; start < avatarIds.length; start += 200) for (const [id, url] of await deps.archive.avatars(avatarIds.slice(start, start + 200))) avatars.set(id, url);
+  const archiveIdOf = (chat: InboxChat) => [chat.id, ...(chat.aliases ?? [])]
+    .filter(id => archive.has(id))
+    .sort((a, b) => (archive.get(b)?.lastMessageAt ?? '').localeCompare(archive.get(a)?.lastMessageAt ?? ''))[0] ?? chat.id;
+  const previewIds = [...new Set(enrich.filter(chat => chat.messageCount > 0).map(archiveIdOf))];
+  const avatarIds = [...new Set(enrich.map(archiveIdOf))];
+  const batches = async <T>(values: string[], size: number, read: (ids: string[]) => Promise<Map<string, T>>) => {
+    const result = new Map<string, T>();
+    for (let start = 0; start < values.length; start += size) {
+      for (const [id, value] of await read(values.slice(start, start + size))) result.set(id, value);
+    }
+    return result;
+  };
+  const employer = base.bots.find(bot => bot.standing === 'employer')?.bindingId ?? ids[0] ?? '';
+  const [previews, avatars, accountFacts] = await Promise.all([
+    batches(previewIds, 100, ids => deps.archive.previews(ids)),
+    batches(avatarIds, 200, ids => deps.archive.avatars(ids)),
+    deps.archive.accountFacts?.(enrich.map(chat => ({
+      chatId: chat.id, aliases: chat.aliases ?? [], searchDocumentId: archive.get(archiveIdOf(chat))?.searchDocumentId,
+      // Use the ordinary sender with no explicit or remembered override. Former
+      // chats follow the same departed-member fallback as the transcript.
+      bindingId: resolveChatSender(base.bots, chat, employer, '', '').reader
+    })).filter(chat => chat.bindingId))
+  ]);
   for (const chat of enrich) {
     const id = archiveIdOf(chat);
     const preview = previews.get(id);
     const avatar = avatars.get(id) ?? avatars.get(chat.id);
-    if (preview) chat.lastMessage = preview;
+    const { delivery, ...facts } = accountFacts?.get(chat.id) ?? {};
+    Object.assign(chat, facts);
+    if (preview) chat.lastMessage = delivery ? { ...preview, delivery } : preview;
     if (avatar) chat.avatarDataUrl = avatar;
   }
 

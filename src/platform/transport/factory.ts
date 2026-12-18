@@ -1,3 +1,4 @@
+import type { ChatStateObserver } from './chatStateEvents';
 import type { PrismaClient } from '@prisma/client';
 import { automationHold, observeRestriction, type RestrictionNotice } from './accountRestrictions';
 import type { CompanionBinding } from '../whatsapp/companion';
@@ -34,6 +35,7 @@ export interface CreateRuntimeTransportOptions {
   companion?: CompanionBinding | undefined;
   expectedAccountPhoneNumber?: string | undefined;
   createNewWhatsmeowDevice?: boolean | undefined;
+  chatStateObserver?: ChatStateObserver | undefined;
   isIngressOpen?: (() => boolean) | undefined;
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   /** Account-wide message limits. Without them the transport refuses every message (pace gate: nothing goes unpaced). */
@@ -109,6 +111,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     createNewDevice: options.createNewWhatsmeowDevice,
     nativeGroupMutationPolicy,
     isIngressOpen: options.isIngressOpen,
+    chatStateObserver: options.chatStateObserver,
     identityAddresses: options.identityAddresses,
     nativeGroupMutationPacer: featureNativeGroupMutations,
     readArchivedGroupHistory: options.readArchivedGroupHistory,

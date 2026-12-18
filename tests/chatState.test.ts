@@ -1,0 +1,118 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ChatStateStore, deliveryTick, mergeChatState, mergeReceipts } from '../src/platform/chatState/chatStateStore';
+import { readInboxAccountFacts } from '../src/platform/chatState/chatStateReads';
+import type { ChatReceipt, ChatStateObservation } from '../src/platform/transport/chatStateEvents';
+import { createKeyedResultCache } from '../src/platform/operatorConsole/keyedResultCache';
+
+const chatId = '123@g.us';
+const at = (second: number) => new Date(Date.UTC(2026, 11, 18, 12, 0, second)).toISOString();
+const receipt = (type: ChatReceipt['type'], participant: string, second: number, recipientCount?: number): ChatReceipt =>
+  ({ chatId, type, participant, at: at(second), messageIds: ['stanza'], recipientCount });
+const fact = (second: number, fields: Partial<ChatStateObservation>): ChatStateObservation =>
+  ({ chatId, at: at(second), fromFullSync: false, ...fields });
+
+describe('delivery and chat-state writes', () => {
+  it('deduplicates recipients, keeps stronger out-of-order receipts and requires each group recipient', () => {
+    const first = mergeReceipts(undefined, [receipt('read', 'one@lid', 5, 2)])!;
+    expect(first).toMatchObject({ deliveredCount: 1, readCount: 1, deliveredAt: null, readAt: null });
+    expect(deliveryTick(first)).toBe('sent');
+    expect(mergeReceipts(first, [receipt('delivered', 'one@lid', 2), receipt('read', 'one@lid', 4)])).toBeUndefined();
+    const delivered = mergeReceipts(first, [
+      { ...receipt('read', 'one@c.us', 5), participantAlias: 'one@lid' }, receipt('delivered', 'two@lid', 3)
+    ])!;
+    expect(deliveryTick(delivered)).toBe('delivered');
+    expect(delivered).toMatchObject({ deliveredCount: 2, readCount: 1, deliveredAt: new Date(at(5)) });
+    const read = mergeReceipts(delivered, [receipt('played', 'two@lid', 7)])!;
+    expect(read).toMatchObject({ deliveredCount: 2, readCount: 2, playedCount: 1, readAt: new Date(at(7)) });
+    expect(deliveryTick(read)).toBe('read');
+    expect(mergeReceipts(read, [receipt('played', 'two@lid', 7)])).toBeUndefined();
+  });
+
+  it('retains individual progress when the group recipient count is unknown', () => {
+    const unknown = mergeReceipts(undefined, [receipt('read', 'one@lid', 3), receipt('read', 'two@lid', 4)])!;
+    expect(unknown).toMatchObject({ recipientCount: null, deliveredCount: 2, readCount: 2 });
+    expect(deliveryTick(unknown)).toBe('sent');
+    expect(deliveryTick(mergeReceipts(undefined, [{ ...receipt('read', 'one@lid', 3), chatId: '44@lid' }]))).toBe('read');
+  });
+
+  it('reconciles independent facts and never rewinds a read marker or replaces live marked-unread with an older seed', () => {
+    const read = mergeChatState(undefined, fact(5, { readThroughAt: at(4), markedUnread: false, pinned: true }))!;
+    const marked = mergeChatState(read, fact(8, { markedUnread: true }))!;
+    const seeded = mergeChatState(marked, fact(1, { seededUnread: 5, markedUnread: false, fromFullSync: true }))!;
+    expect(seeded).toMatchObject({ readThroughAt: new Date(at(4)), markedUnread: true, seededUnread: 5 });
+    expect(mergeChatState(seeded, fact(2, { readThroughAt: at(2), markedUnread: false }))).toBeUndefined();
+    const snapshot = mergeChatState(seeded, fact(9, { snapshot: true, pinned: false, archived: true, mutedUntil: at(30) }))!;
+    expect(snapshot).toMatchObject({ pinnedAt: null, archived: true, mutedUntil: new Date(at(30)) });
+    expect(mergeChatState(snapshot, fact(10, { snapshot: true, pinned: false, archived: true, mutedUntil: at(30) }))).toBeUndefined();
+    expect(mergeChatState(snapshot, fact(6, { pinned: true, archived: false }))).toBeUndefined();
+  });
+
+  it('writes one batch and publishes after commit, skips duplicate writes and ignores bot-sent messages for unread', async () => {
+    const sent = receipt('read', 'one@lid', 3, 1);
+    const existing = { ...mergeReceipts(undefined, [sent])!, waMsgId: 'stanza' };
+    const waMessageDelivery = { findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([existing]) };
+    const waChatState = { findMany: vi.fn().mockResolvedValue([]) };
+    const writes = vi.fn();
+    const tx = {
+      waMessageDelivery, waChatState,
+      $queryRaw: vi.fn(async () => [{ one: 1 }]),
+      $executeRaw: vi.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {
+        if (sql[0]?.includes('INSERT INTO')) writes(sql.join('?'), values);
+        return 1;
+      })
+    };
+    let inTransaction = false;
+    const db = { $transaction: async (run: (transaction: typeof tx) => Promise<unknown>) => {
+      inTransaction = true;
+      try { return await run(tx); } finally { inTransaction = false; }
+    } };
+    const publish = vi.fn(() => expect(inTransaction).toBe(false));
+    const store = new ChatStateStore(db as never, 'binding', { publish });
+    await store.onReceipts([sent, { ...sent, messageIds: ['other'] }, sent]);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenLastCalledWith(chatId, 'receipt');
+    await store.onReceipts([sent, sent]);
+    expect(writes).toHaveBeenCalledTimes(1);
+    await store.primaryPhoneMessage({ chatId, fromMe: true, timestamp: new Date(at(8)) });
+    expect(writes).toHaveBeenCalledTimes(1);
+    await store.primaryPhoneMessage({ chatId, fromMe: true, fromPrimaryPhone: true, timestamp: new Date(at(9)) });
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenLastCalledWith(chatId, 'state');
+  });
+
+  it('reads the whole visible page in one query and preserves unknown unread independently of the marked flag', async () => {
+    const blank = { markedUnread: null, mentioned: null, pinned: null, muted: false, mutedUntil: null, archived: null, own: false };
+    const $queryRaw = vi.fn(async () => [
+      { ...blank, id: chatId, unreadCount: null, markedUnread: true },
+      { ...blank, id: '456@g.us', unreadCount: 100, mentioned: true, own: true, readAt: new Date(at(3)) }
+    ]);
+    const result = await readInboxAccountFacts({ $queryRaw } as never, [
+      { chatId, bindingId: 'one', aliases: [] }, { chatId: '456@g.us', bindingId: 'two', aliases: [] }
+    ]);
+    expect($queryRaw).toHaveBeenCalledOnce();
+    expect(result.get(chatId)).toEqual({ unreadCount: null, markedUnread: true });
+    expect(result.get('456@g.us')).toEqual({ unreadCount: 100, delivery: 'read', mentioned: true });
+  });
+});
+
+describe('strict inbox count cache', () => {
+  it('joins callers, partitions by scope, and forgets a count even if deletion overlaps its query', async () => {
+    let now = 0;
+    let complete!: (value: number) => void;
+    const slow = vi.fn(() => new Promise<number>(resolve => { complete = resolve; }));
+    const cache = createKeyedResultCache<number>({ ttlMs: 30_000, now: () => now, staleWhileRevalidate: false });
+    const inFlight = cache.get('crew one', slow);
+    expect(cache.get('crew one', slow)).toBe(inFlight);
+    expect(slow).toHaveBeenCalledOnce();
+    expect(await cache.get('crew two', async () => 4)).toBe(4);
+    cache.clear();
+    complete(20);
+    expect(await inFlight).toBe(20);
+    expect(await cache.get('crew one', async () => 2)).toBe(2);
+    now = 29_999;
+    expect(await cache.get('crew one', async () => 3)).toBe(2);
+    now++;
+    expect(await cache.get('crew one', async () => 3)).toBe(3);
+  });
+});

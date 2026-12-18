@@ -1,3 +1,5 @@
+import type { DeliveryTick } from '../chatState/chatStateStore';
+import { archiveDeliveryLabels, ARCHIVE_DELIVERY_FRAME_HASH, ARCHIVE_DELIVERY_FRAME_SCRIPT } from './chatArchiveDeliveryFrame';
 import { createHash } from 'node:crypto';
 import { archiveCopy } from '@topomare/archive-ui/copy';
 import { whatsAppFormattingCss, whatsAppTextHtml } from '@topomare/archive-ui/whatsapp-format';
@@ -257,6 +259,7 @@ export function isChatArchiveExportPartLimitError(error: unknown): error is Chat
 }
 
 /** Owner-console extension; never supplied to public archive exports. */
+type OperatorDeliveryTicks = ReadonlyMap<string, { documentId: string; status: DeliveryTick }>;
 export interface OperatorArchiveMessageContext { providerMessageId:string; sender?:string; senderName:string; fromMe:boolean }
 export class ChatArchiveExportService {
   constructor(
@@ -269,6 +272,7 @@ export class ChatArchiveExportService {
   /** Render an already authorized, sanitized selection. This path performs no archive
    * selection or identity authorization and cannot broaden the supplied rows. */
   async exportAuthorizedMessages(input: {
+    operatorDelivery?: ReadonlyMap<string, DeliveryTick> | undefined;
     operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
     chatId: string; chatTitle: string; format: 'html' | 'pdf';
     messages: ChatArchiveSearchResult[]; maxBytes?: number | undefined;
@@ -340,11 +344,21 @@ export class ChatArchiveExportService {
     const filename = input.snippet ? `${safeFilename(input.chatTitle)}-archive-snippet.${input.format}` : coverage.completeness === 'partial'
       ? `${safeFilename(input.chatTitle)}-archive-partial.${input.format}`
       : `${safeFilename(input.chatTitle)}-archive.${input.format}`;
+    const operatorDelivery = input.format === 'html' && input.presentation === 'embedded' && !input.mediaBrowser
+      && input.operatorMessageContexts && input.operatorDelivery
+      ? new Map(messages.flatMap(message => {
+          const documentId = message.searchDocumentId;
+          const status = input.operatorDelivery?.get(documentId);
+          if (!status || !input.operatorMessageContexts?.get(documentId)?.fromMe) return [];
+          return [[input.deferredMedia ? documentId : message.waMsgId, { documentId, status }] as const];
+        }))
+      : undefined;
     const prepared: PreparedChatArchiveExport = {
       renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
         snippet: input.snippet,
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
         viewerIdentityIds, privateViewerPerspective: input.privateViewerPerspective,
+        operatorDelivery,
         operatorMessageContexts: input.operatorMessageContexts, generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
         ...(input.offerStickerSend === false ? { offerStickerSend: false } : {}),
         ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
@@ -1274,6 +1288,7 @@ interface ArchiveRenderPart extends ChatArchiveExportDocumentPart {
 }
 
 interface ArchiveRenderInput {
+  operatorDelivery?: OperatorDeliveryTicks | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   snippet?: ArchiveSnippetPresentation | undefined;
   order?: 'asc' | 'desc' | undefined;
@@ -1552,7 +1567,9 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
   const messagePage = new Map(messagePages.flatMap((messages, pageIndex) =>
     messages.map((message) => [message, pageIndex + 1] as const)
   ));
-  const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy({ mediaBlobs: embedded });
+  const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy({
+    mediaBlobs: embedded, additionalScriptHash: input.operatorDelivery ? ARCHIVE_DELIVERY_FRAME_HASH : undefined
+  });
   return `<!doctype html>
 <html lang="${input.locale ?? 'en'}" data-archive-embedded="${embedded}" data-archive-media-browser="${input.mediaBrowser === true}" data-archive-show-messages="${text.showMessages}" data-archive-page-label="${text.page}" data-archive-return-page="${text.returnPage}" data-archive-preview-unavailable="${text.previewUnavailable}" data-archive-initial-order="${input.order ?? 'desc'}">
 <head>
@@ -1765,7 +1782,13 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       html:not(.archive-enhanced) main #archive-view-media:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #media-panel { display: block !important; }
     }
   </style>
-  <style id="archive-avatar-assets">${renderAvatarAssetCss(avatarAssets)}</style>
+  ${input.operatorDelivery ? `<style>
+    .archive-delivery { display: inline-block; inline-size: 1.5em; text-align: center; color: var(--muted); line-height: 1; user-select: none; }
+    .archive-delivery::before { content: "✓✓"; letter-spacing: -.3em; padding-inline-end: .3em; }
+    .archive-delivery[data-status="sent"]::before { content: "✓"; letter-spacing: normal; padding-inline-end: 0; }
+    .archive-delivery[data-status="read"] { color: #51c7f0; }
+    .message > .archive-delivery { display: block; margin-inline-start: auto; }
+  </style>` : ''}<style id="archive-avatar-assets">${renderAvatarAssetCss(avatarAssets)}</style>
 </head>
 <body>
   <main>
@@ -1790,6 +1813,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       ${renderSnippetGap(input, 'before')}
       <div class="archive-message-pages" id="archive-message-pages" data-page-size="${DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE}">
       ${messagePages.map((messages, index) => renderHtmlMessagePage({
+        operatorDelivery: input.operatorDelivery,
         operatorMessageContexts: input.operatorMessageContexts,
         messages,
         pageNumber: index + 1,
@@ -1818,7 +1842,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       )).join('\n')}</div>
     </section>
   </main>
-  <script>${CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT}</script>
+  <script>${CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT}</script>${input.operatorDelivery ? `
+  <script>${ARCHIVE_DELIVERY_FRAME_SCRIPT}</script>` : ''}
 </body>
 </html>`;
 }
@@ -1871,6 +1896,7 @@ function renderHtmlAgeOrderControls(timelineEntryCount: number, locale?: 'en' | 
 }
 
 function renderHtmlMessagePage(input: {
+  operatorDelivery?: OperatorDeliveryTicks | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
   messages: ChatArchiveTranscriptMessage[];
@@ -1893,6 +1919,7 @@ function renderHtmlMessagePage(input: {
     ${navigation}
     <div class="archive-message-page-entries">
       ${input.messages.map((message, pageIndex) => renderHtmlTimelineEntry({
+        operatorDelivery: input.operatorDelivery,
         operatorMessageContexts: input.operatorMessageContexts,
         message,
         showDay: pageIndex === 0
@@ -1911,6 +1938,7 @@ function renderHtmlMessagePage(input: {
 }
 
 function renderHtmlTimelineEntry(input: {
+  operatorDelivery?: OperatorDeliveryTicks | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   message: ChatArchiveTranscriptMessage;
   showDay: boolean;
@@ -1940,7 +1968,8 @@ function renderHtmlTimelineEntry(input: {
       input.linkedMediaUrlForId,
       input.avatarAssets,
       input.locale,
-      input.offerStickerSend, Boolean(operatorContext)
+      input.offerStickerSend, Boolean(operatorContext),
+      input.message.kind === 'message' ? input.operatorDelivery?.get(input.message.id) : undefined
     )}
   </div>`;
 }
@@ -2092,7 +2121,8 @@ function renderHtmlMessage(
   avatarAssets: Map<string, string>,
   locale?: 'en' | 'pt-PT',
   offerStickerSend?: boolean,
-  operatorForm = false
+  operatorForm = false,
+  delivery?: { documentId: string; status: DeliveryTick }
 ): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId), locale);
@@ -2106,9 +2136,14 @@ function renderHtmlMessage(
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
     ${renderReply(message, Boolean(linkedMediaUrlForId))}
     <div class="body">${body}</div>
-    ${renderReactions(message)}
+    ${renderReactions(message)}${delivery ? renderDeliveryTick(delivery.documentId, delivery.status, locale) : ''}
   </article>`;
   return renderBubbleRow(message.direction, message.author, article, avatarAssets);
+}
+
+function renderDeliveryTick(id: string, tick: DeliveryTick, locale?: 'en' | 'pt-PT'): string {
+  const label = archiveDeliveryLabels[locale ?? 'en'][tick];
+  return `<span class="archive-delivery" data-archive-delivery="${escapeHtml(id)}" data-status="${tick}" role="img" aria-label="${label}"></span>`;
 }
 
 import { formAnswerRows } from '../whatsappControls/nativeContent';

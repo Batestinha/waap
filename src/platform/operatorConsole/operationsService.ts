@@ -1,3 +1,4 @@
+import { readInboxAccountFacts, transcriptDelivery } from '../chatState/chatStateReads';
 import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -152,7 +153,7 @@ import { requireReviewedUpdates } from './pluginUpdates';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
 import { ScopeTransferConsole } from './scopeTransferConsole';
-import { crewNameSchema, CrewRegistry, CREW_DUTIES, readCrews, type Crew, type CrewDuty } from '../governance/crews/crewRegistry';
+import { crewNameSchema, CrewRegistry, CREW_DUTIES, readCrews, crewRoleOf, type Crew, type CrewDuty } from '../governance/crews/crewRegistry';
 import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
 import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
 import { profileUsage } from '../governance/units/profileUsage';
@@ -285,6 +286,13 @@ const chatArchiveViewInputSchema = z.object({
   deferredMedia: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   includeTimelineEvents: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   knownRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(), snapshot: z.string().datetime().optional()
+}).strict();
+const chatArchiveDeliveryInputSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  viewerBindingId: requiredRuntimeBindingIdSchema.optional(),
+  perspective: z.literal('account').optional(),
+  chatId: requiredArchiveQueryParam,
+  messageIds: z.array(z.string().min(1).max(160)).min(1).max(200)
 }).strict();
 const chatArchiveLocationInputSchema = z.object({
   perspective: z.literal('account').optional(),
@@ -737,6 +745,12 @@ export class OperatorConsoleOperationsService {
   private readonly operatorConsoleOwner: OperatorConsoleOwner;
   private readonly operatorConsoleActorWid: string;
   private readonly nativeControlOperations: NativeControlOperationService;
+  private readonly crewInboxCounts = createKeyedResultCache<Map<string, number>>({
+    ttlMs: 30_000, maxEntries: 32, staleWhileRevalidate: false
+  });
+  private readonly crewArchiveReaders = createKeyedResultCache<ChatArchiveService>({
+    ttlMs: 30_000, maxEntries: 32, staleWhileRevalidate: false
+  });
   private readonly migratedOfficialPluginRuntimeIds = new Set<string>();
 
   aiRoutingPreview(query: unknown) {
@@ -3355,10 +3369,25 @@ export class OperatorConsoleOperationsService {
   private async resolveCrewInbox(crewId: string) {
     const database = await this.databaseStatus();
     if (!database.ok) throw httpError(503, 'Chat archive storage is unavailable.');
-    const crew = (await readCrews(this.db)).crews.find(candidate => candidate.id === crewId);
+    const directory = await readCrews(this.db);
+    const crew = directory.crews.find(candidate => candidate.id === crewId);
     const employer = crew?.employerBindingId ?? crewId;
     const context = await this.runtimeContextFromBody({ runtimeBindingId: employer });
-    return { crew, employer, context };
+    return { crew, employer, context, archiveCrew: crewRoleOf(directory, employer)?.crew };
+  }
+
+  private async crewArchiveReader(context: SelectedRuntimeContext, crew?: Crew) {
+    // Applied transfers and the actual archive roster together determine the scope.
+    // Read them before sharing either archive ownership resolution or message counts.
+    const transfers = await this.db.scopeAccountTransfer.findMany({
+      where: { status: 'applied', appliedAt: { not: null } },
+      select: { id: true, appliedAt: true },
+      orderBy: { id: 'asc' }
+    });
+    const key = JSON.stringify([context.runtimeBindingId, context.whatsAppAccountId, context.whatsAppSessionId,
+      crew?.id, crew?.employerBindingId, crew?.workers.map(worker => worker.bindingId), transfers]);
+    const service = await this.crewArchiveReaders.get(key, async () => this.chatArchiveForRuntime(context));
+    return { key, service };
   }
 
   async crewInboxEventBindings(crewId: string): Promise<string[]> {
@@ -3368,38 +3397,61 @@ export class OperatorConsoleOperationsService {
 
   /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
   private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>) {
-    const { crew, employer, context } = await this.resolveCrewInbox(input.crewId);
-    const service = this.chatArchiveForRuntime(context);
+    const { crew, employer, context, archiveCrew } = await this.resolveCrewInbox(input.crewId);
+    const { key, service } = await this.crewArchiveReader(context, archiveCrew);
+    const counts = this.crewInboxCounts.get(key, async () => {
+      const rows = await service.messageCountsByChat({});
+      return new Map(rows.map(row => [row.chatId, row.count]));
+    });
+    let headIds = new Map<string, string>();
     const archive: InboxArchive = {
       chats: async () => {
-        const [chats, counts] = await Promise.all([service.listChats({ includeExpired: false }), service.messageCountsByChat({})]);
-        const countOf = new Map(counts.map(row => [row.chatId, row.count]));
-        return chats.flatMap(chat => (countOf.get(chat.chatId) ?? 0) > 0 ? [{ chatId: chat.chatId, private: chat.context === 'private',
-          title: chat.chatDisplayName || chat.groupDisplayName || null, retired: chat.retired,
-          lastMessageAt: chat.lastMessageAt?.toISOString() ?? null, messageCount: countOf.get(chat.chatId) ?? 0 }] : []);
+        const [messageCounts, chats] = await Promise.all([counts, service.inboxChatHeads()]);
+        headIds = new Map(chats.map(row => [row.chatId, row.searchDocumentId]));
+        return chats.map(chat => ({ ...chat, messageCount: messageCounts.get(chat.chatId) ?? 1 }));
       },
-      previews: async chatIds => new Map((await service.latestMessagePreviews({ chatIds, includeExpired: false }))
-        .map(({ searchDocumentId: _id, chatId, ...preview }) => [chatId, preview as never])),
+      previews: async chatIds => {
+        const rows = await service.inboxMessagePreviews(chatIds.flatMap(id => headIds.has(id) ? [headIds.get(id)!] : []));
+        return new Map(rows.map(({ searchDocumentId: _id, chatId, ...preview }) => [chatId, preview]));
+      },
       avatars: async chatIds => {
         const avatarArchive = await this.crewInboxAvatarArchive(context, crew);
         return avatarArchive.conversationAvatarDataUrls(chatIds, true);
-      }
+      },
+      accountFacts: chats => readInboxAccountFacts(this.db, chats)
     };
     return crewInbox(this.db, input, { archive, relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
         { runtimeBindingId: employer }, 'operator', 'read')) });
   }
 
-  async chatArchiveView(input: unknown = {}) {
-    const parsed = chatArchiveViewInputSchema.parse(input);
-    const context = await this.resolveRuntimeContext(parsed);
-    const viewerBindingId = parsed.viewerBindingId ?? context.runtimeBindingId;
+  private async resolveArchiveViewer(context: SelectedRuntimeContext, requested?: string): Promise<string> {
+    const viewerBindingId = requested ?? context.runtimeBindingId;
     if (viewerBindingId !== context.runtimeBindingId) {
       const crew = (await readCrews(this.db)).crews.find(candidate => candidate.employerBindingId === context.runtimeBindingId);
       if (!crew?.workers.some(worker => worker.bindingId === viewerBindingId)) {
         throw httpError(400, 'Choose a viewer from the archive’s crew.');
       }
     }
+    return viewerBindingId;
+  }
+
+  async chatArchiveDelivery(input: unknown) {
+    const parsed = chatArchiveDeliveryInputSchema.parse(input);
+    const context = await this.resolveRuntimeContext(parsed);
+    const viewer = await this.resolveArchiveViewer(context, parsed.viewerBindingId);
+    const perspective = conversationPerspective(parsed);
+    const archive = perspective === 'account' ? this.chatArchiveForRuntime(context, perspective)
+      : (await this.crewArchiveReader(context, crewRoleOf(await readCrews(this.db), context.runtimeBindingId)?.crew)).service;
+    const messages = await archive.operatorDeliveryMessages(parsed.chatId, parsed.messageIds);
+    const owned = await archiveOwnedMessages(this.db, viewer, messages);
+    return Object.fromEntries(await transcriptDelivery(this.db, viewer, messages.filter(message => owned.has(message.searchDocumentId))));
+  }
+
+  async chatArchiveView(input: unknown = {}) {
+    const parsed = chatArchiveViewInputSchema.parse(input);
+    const context = await this.resolveRuntimeContext(parsed);
+    const viewerBindingId = await this.resolveArchiveViewer(context, parsed.viewerBindingId);
     const archive = this.chatArchiveForRuntime(context, conversationPerspective(parsed));
     const { locale } = parsed;
     const criteria = { chatId: parsed.chatId, query: parsed.query,
@@ -3434,8 +3486,10 @@ export class OperatorConsoleOperationsService {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
     });
     const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, viewerBindingId, renderedDetails);
+    const operatorDelivery = parsed.mediaOnly ? undefined
+      : await transcriptDelivery(this.db, viewerBindingId, renderedDetails.filter(message => embeddedOwnMessageIds.has(message.searchDocumentId)));
     const document = await exporter.exportAuthorizedMessages({
-      avatarDataUrls, embeddedOwnMessageIds,
+      avatarDataUrls, embeddedOwnMessageIds, operatorDelivery,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
       operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:embeddedOwnMessageIds.has(detail.searchDocumentId),senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
@@ -3571,6 +3625,8 @@ export class OperatorConsoleOperationsService {
     if (result.deletedMessages === 0 && !result.deletedChat) {
       throw httpError(404, `Unknown archived chat: ${parsed.chatId}`);
     }
+    this.crewInboxCounts.clear();
+    this.crewArchiveReaders.clear();
     await this.auditOperatorConsoleAction('chat.archive.delete', {
       runtimeBindingId: context.runtimeBindingId,
       chatId: parsed.chatId,

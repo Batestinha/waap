@@ -179,6 +179,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const { senders, sendAs, reader, reason } = resolveChatSender(bots, selected, employer,
     params.get('as') ?? '', sessionDrafts.get(senderMemoryKey));
   const setSendAs = (bindingId: string) => { sessionDrafts.set(senderMemoryKey, bindingId); update({ as: bindingId }, true); };
+  const historyReader = chatId.endsWith('@g.us') ? employer : reader;
+  const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
   const senderName = bots.find(bot => bot.bindingId === sendAs)?.name ?? '';
 
   const [reply, setReply] = useState<ReplySelection | null>(null);
@@ -197,12 +199,20 @@ export function ConversationsPage(props: RoutedPageProps) {
   useEffect(() => eventRefresh.cancel, [eventRefresh]);
   useChatEvents(crewId, hint => {
     eventRefresh.request();
-    if (!chatId) return;
-    if (hint.kind === 'resync') arrivals.notify();
-    else {
-      const aliases = [...new Set([chatId, selected?.id ?? chatId, ...(selected?.aliases ?? [])])];
+    if (!chatId || hint.kind === 'state' || hint.kind === 'presence') return;
+    if (hint.kind === 'resync') {
+      arrivals.notify();
+      arrivals.notifyDelivery();
+    } else {
+      const addresses = [chatId, selected?.id ?? chatId, ...(selected?.aliases ?? [])];
+      const aliases = [...new Set(addresses.flatMap(id => [
+        id, id.replace(/@c\.us$/u, '@s.whatsapp.net'), id.replace(/@s\.whatsapp\.net$/u, '@c.us')
+      ]))];
       void chatEventMatches(hint.chatId, aliases).then(matches => {
-        if (matches && selectedChat.current.crewId === crewId && selectedChat.current.chatId === chatId) arrivals.notify();
+        if (!matches || selectedChat.current.crewId !== crewId || selectedChat.current.chatId !== chatId) return;
+        if (hint.kind === 'receipt') {
+          if (hint.bindingId === viewerBindingId) arrivals.notifyDelivery();
+        } else arrivals.notify();
       }).catch(() => undefined);
     }
   });
@@ -274,8 +284,6 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
   const location = useLocation();
   const [exportKey, setExportKey] = useState('');
-  const historyReader = chatId.endsWith('@g.us') ? employer : reader;
-  const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
   const conversationKey = JSON.stringify([crewId, historyReader, viewerBindingId, chatId]);
   // Plugin surfaces follow the profile of the bot that sends here (R2).
   const surfaceBot = sendAs || reader;
