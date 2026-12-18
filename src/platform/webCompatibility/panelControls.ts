@@ -128,6 +128,27 @@ export async function checkControl(page: Page, selector: string, click = false, 
   try { if (click) await handle.click(); } finally { await handle.dispose(); }
 }
 
+/**
+ * Waits until a control in a scrolling panel can receive a native pointer event, scrolling to it for as long as it is out
+ * of reach. WhatsApp keeps filling or folding a drawer's sections after it opens, which moves the row away after a single
+ * scroll: the contact information step failed that way three times on 12-18, in three languages. A control that never
+ * comes into reach still fails.
+ */
+export async function scrolledControl(page: Page, selector: string): Promise<void> {
+  const handle = await page.waitForFunction(selector => {
+    const nodes = Array.from(document.querySelectorAll(selector));
+    for (const node of nodes) {
+      const r = node.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.left >= -1 && r.top >= -1 &&
+          r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 &&
+          node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return true;
+    }
+    nodes.find(node => node.getClientRects().length > 0)?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    return false;
+  }, { polling: 200 }, selector);
+  await handle.dispose();
+}
+
 export async function atCompactSizes(page: Page, verify: () => Promise<void>): Promise<void> {
   for (const size of compactSizes) {
     await page.setViewport(browserViewportForDisplay(size));
