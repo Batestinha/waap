@@ -148,6 +148,12 @@
   line-height: var(--operator-caption-leading);
 }
 [data-theme] .operator-content .m-section-description { color: var(--console-text-soft); }
+[data-theme] .operator-content .m-section-box {
+  border-radius: 12px;
+  border: 1px solid var(--console-divider);
+  background: var(--adw-card);
+  box-shadow: var(--adw-card-shadow);
+}
 [data-theme] .operator-content :is(.m-list, .plugin-inventory, .attention-tasks, .activity-feed) {
   display: flex;
   flex-direction: column;
@@ -175,7 +181,7 @@
 [data-theme] .operator-content .archive-directory-page :is(.m-row, [data-ui="directory-heading"]) { position: static; }
 [data-theme] .operator-content .account-settings-workspace .m-detail-header { padding-inline: 0; border: 0; background: transparent; }
 [data-theme] .operator-content .m-panel-tabs { gap: 2px; border-radius: 8px; padding: 2px; background: var(--console-hover); flex-wrap: wrap; }
-[data-theme] .operator-content .m-panel-tabs [aria-pressed="true"] { background: var(--console-selected); color: var(--console-text); }
+[data-theme] .operator-content .m-panel-tabs button[aria-pressed="true"] { background: var(--console-selected); color: var(--console-text); }
 [data-theme] .operator-content [data-adwaita-status-compact] [data-ui="adwaita-status-page"] { padding-block: 20px; }
 [data-theme] .operator-content [data-adwaita-status-compact] [data-adwaita-status-icon] svg { width: 34px; height: 34px; }
 [data-theme] [data-workspace-shell="adwaita"] [data-ui="adwaita-navigation"][data-variant="bottom"] { flex-shrink: 0; }

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode, Ref } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AdwaitaStatusPage, Badge, Button, Input, ListDetail, Tooltip, BodyText } from '#ui';
 import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import { ChevronDown, ChevronRight, Search } from "#ui/icons";
@@ -48,16 +48,18 @@ export function Section(props: {
   className?: string | undefined;
   id?: string | undefined;
   flush?: boolean | undefined;
+  boxed?: boolean | undefined;
 }): ReactElement {
-  return <section id={props.id} className={['m-section', props.flush ? 'm-section-flush' : '', props.className].filter(Boolean).join(' ')}>
+  const titleId = useId();
+  return <section id={props.id} aria-labelledby={props.title ? titleId : undefined} className={['m-section', props.boxed || props.flush ? 'm-section-flush' : '', props.className].filter(Boolean).join(' ')}>
     {props.title || props.description || props.actions ? <header className="m-section-header">
       <div className="m-section-heading">
-        {props.title ? <h3 className="m-section-title"><>{props.title}</></h3> : null}
+        {props.title ? <h3 id={titleId} className="m-section-title">{props.title}</h3> : null}
         {props.description ? <p className="m-section-description">{props.description}</p> : null}
       </div>
       {props.actions ? <div className="m-section-actions">{props.actions}</div> : null}
     </header> : null}
-    {props.children}
+    {props.boxed ? <div className="m-section-box">{props.children}</div> : props.children}
   </section>;
 }
 
@@ -133,7 +135,7 @@ export function TechnicalDetails(props: { items: Fact[]; title?: string | undefi
 }
 
 export function SettingsSection(props: { title: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode; id?: string | undefined }): ReactElement {
-  return <Section id={props.id} className="m-settings-section" title={props.title} description={props.description} actions={props.actions}>
+  return <Section boxed id={props.id} className="m-settings-section" title={props.title} description={props.description} actions={props.actions}>
     <div className="m-setting-rows">{props.children}</div>
   </Section>;
 }
@@ -149,7 +151,7 @@ export function SettingRow(props: { label: ReactNode; help?: ReactNode; children
 }
 
 export function DangerZone(props: { title?: ReactNode; description?: ReactNode; children: ReactNode }): ReactElement {
-  return <Section className="m-danger" title={props.title ?? 'Danger zone'} description={props.description}>
+  return <Section boxed className="m-danger" title={props.title ?? 'Danger zone'} description={props.description}>
     <div className="m-danger-rows">{props.children}</div>
   </Section>;
 }
@@ -222,12 +224,12 @@ export function DetailHeader(props: {
     {props.onBack ? <Button className="m-detail-back" data-keyboard-back variant="text" icon={<ArrowLeft size={18} />} aria-label={props.backLabel ?? 'Back to list'} onClick={props.onBack} /> : null}
     {props.leading ? <span className="m-detail-leading">{props.leading}</span> : null}
     <div className="m-detail-title">
-      <BodyText strong ellipsis>{props.title}</BodyText>
+      <h2 className="m-detail-name">{props.title}</h2>
       {props.subtitle ? <span className="m-detail-subtitle">{props.subtitle}</span> : null}
     </div>
     {props.tabs?.length ? <nav className="m-panel-tabs" data-visible-tabs={props.visibleTabs} aria-label="Panels">
       {props.tabs.map(tab => <Tooltip key={tab.id} title={tab.label} className="m-panel-tab-tip">
-        <Button variant={tab.id === props.activeTab ? 'primary' : 'text'} icon={tab.icon} aria-label={tab.label} aria-pressed={tab.id === props.activeTab} onClick={() => props.onTab?.(tab.id)}>
+        <Button variant="text" icon={tab.icon} aria-label={tab.label} aria-pressed={tab.id === props.activeTab} onClick={() => props.onTab?.(tab.id)}>
           <span className="m-panel-tab-label">{tab.label}</span>{tab.badge ? <Badge count={tab.badge} size="small" className="m-panel-tab-badge" /> : null}
         </Button>
       </Tooltip>)}

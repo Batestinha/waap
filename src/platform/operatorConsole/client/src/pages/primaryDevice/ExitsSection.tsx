@@ -83,16 +83,16 @@ export function ExitsSection(props: { exits: ExitsView; reload: () => void }): R
     }
   };
   if (!exits.reported) {
-    return <Section title="Exits">
+    return <Section boxed title="Exits">
       <Alert tone="info" withIcon title="The host does not report exits"
         detail="silver-rabbit-net reports its exits here once it has the console's folder (console = … in silver-rabbit-net.toml). Until then exits are set up on the host." />
     </Section>;
   }
   return <>
-    <Section title="Exits"
+    <Section boxed title="Exits"
       description="An identity of its own leaves through an exit: a WireGuard connection from any provider or your own server. Add one with a provider's WireGuard config, or have the host make the key and register it with the provider first."
       actions={<Space>
-        <Button icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Edit</Button>
+        <Button variant="text" icon={<Pencil size={15} />} onClick={() => setEditing(true)}>Edit</Button>
         <Button variant="primary" icon={<Plus size={15} />} onClick={() => setAdding(true)}>Add exit</Button>
       </Space>}>
       <FactList facts={[

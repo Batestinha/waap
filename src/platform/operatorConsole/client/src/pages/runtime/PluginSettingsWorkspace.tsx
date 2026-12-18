@@ -15,7 +15,7 @@ import { useOperatorActionRunner } from '../../app/useOperatorActionRunner';
 import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { EmptyState, SettingRow, useIsPhone } from '../../components/modern';
+import { EmptyState, SettingRow, SettingsSection, useIsPhone } from '../../components/modern';
 import type { ControlValueResponse } from '../../types';
 import { PluginConfigEditor } from '../plugins/PluginConfigEditor';
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
@@ -39,12 +39,11 @@ function ReadPluginSettings(props: RoutedPageProps) {
   return <AsyncBoundary state={read}>{data => {
     const settings = data.settings ?? [];
     return <Space className="full-width" direction="vertical"><Heading level={2}>{data.settingsPluginName ?? 'Plugin settings'}</Heading>
-      {[...new Set(settings.map(s => s.section))].map(section => <section key={section} className="m-section">
-        <h3 className="m-section-title">{section}</h3>
-        <div className="m-setting-rows">{settings.filter(s => s.section === section).map(s => <SettingRow key={s.label} label={s.label}>
+      {[...new Set(settings.map(s => s.section))].map(section => <SettingsSection key={section} title={section}>
+        {settings.filter(s => s.section === section).map(s => <SettingRow key={s.label} label={s.label}>
           <BodyText>{s.value === undefined ? 'Inherited' : typeof s.value === 'boolean' ? (s.value ? 'On' : 'Off') : String(s.value)}</BodyText>
-        </SettingRow>)}</div>
-      </section>)}
+        </SettingRow>)}
+      </SettingsSection>)}
       {!settings.length ? <BodyText>No readable plugin settings for this entry.</BodyText> : null}
     </Space>;
   }}</AsyncBoundary>;
