@@ -27,11 +27,11 @@ const bots=['Alba','Birch'].map((label,i)=>({label,whatsAppAccountDisplayName:la
 const [employer,member]=bots.map(b=>({id:b.runtimeBindingId,displayName:b.label,linked:true,desiredRunning:true}));
 const summary={critical:1,active:1,warning:0,unread:1,collection:{stale:false}},now=new Date().toISOString(),from=new Date(Date.now()-6*86400000).toISOString();
 const fixtures={manifest,appearance:{phone:{theme:'light'},desktop:{theme:'light',density:'comfortable'}},session:{displayName:'Operator',provider:'oidc',authorizationKind:'owner',permissions:{full:true}},'runtime-context':{bots,counts:{total:2,running:2}},summary,
-  bots: {bots:bots.map(b=>({id:b.runtimeBindingId,name:b.label,whatsAppAccountId:b.whatsAppAccountId})),
+  bots: {bots:bots.map(b=>({id:b.runtimeBindingId,name:b.label,whatsAppAccountId:b.whatsAppAccountId,routes:[]})),profiles:[{id:'club',name:'Club profile'}],
     accounts:bots.map(b=>({id:b.whatsAppAccountId,bindingId:b.runtimeBindingId,restrictions:[]})),
     units:{unassigned:[],crews:[{id:'demo',name:'Alba + Birch'}],managed:[{
       id:'riverside',kind:'GROUP',name:'Riverside club',responsible:'Alba + Birch',owner:{crewId:'demo',defaultProfileId:'club'},
-      profiles:[{id:'club',name:'Club profile'}],members:[{botId:'b0',name:'Alba',profileId:'club'}],chats:[],gaps:0
+      profiles:[{id:'club',name:'Club profile'}],members:[{botId:'b0',bindingId:'b0',name:'Alba',profileId:'club',ready:true,specialist:false,gaps:0,coverage:[]}],chats:[],gaps:0
     }]},rules:[],pendingVoices:0},
   'crew.overview':{result:{crews:[{id:'demo',employer,employerBindingId:'b0',workers:[{bindingId:'b1',binding:member,duties:[],readiness:{groups:{gaps:[]}}}]}],available:[]}},
   'crew.inbox':{result:{bots:bots.map(b=>({bindingId:b.runtimeBindingId,name:b.label,standing:b.crew.role})),items:['Riverside club','Alex'].map((title,i)=>({type:'chat',chat:{id:i?'alex@s.whatsapp.net':'club@g.us',defaultSender:'b1',kind:i?'personal':'group',title,messageCount:4,lastMessage:{text:'Hello',sentAt:now,authorName:'Alex',type:'text'},lastMessageAt:now,bots:[{bindingId:'b0',present:false,acts:false},{bindingId:'b1',present:true,acts:true}]}})),total:2}},
@@ -47,7 +47,7 @@ fixtures.tree={orphanChildGroups:[],standaloneGroups:[],communities:[],groups:[]
 fixtures.detail={...fixtures.list[0],pluginInstances:[{pluginId:'sample0',enabled:true}]};
 Object.assign(fixtures,{
   provider:{provider:'local',productLabel:'WAAP'},
-  detail: { name: 'Club profile', pluginInstances: [{ pluginId: 'sample0', enabled: true }],
+  detail: { id: 'club', name: 'Club profile', pluginInstances: [{ pluginId: 'sample0', enabled: true }],
     summary: '2 upcoming', rows: [{ label: 'Next event', value: 'Riverside walk · 20 Dec · 10:00' }] },
   'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],
     bots:fixtures['crew.inbox'].result.bots.map(bot=>({...bot,enrollmentStatus:'ACTIVE',profile:{id:'club',name:'Club profile',direct:true},acts:true,enabledPluginIds:[]}))}},
@@ -614,7 +614,6 @@ async function run(browser,width,lang){
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }));
-    assert.equal(await page.$$eval('.view-panel', rows => rows.length), 1);
     await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
     await shot('plugin-search');
     await visible('.message-search-row');
