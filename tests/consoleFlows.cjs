@@ -194,6 +194,7 @@ async function run(browser,width,lang){
       {pluginId:'sample3',name:'Albums',description:'Browse shared photos.',category:'Media',compatible:true,latestCompatibleVersion:'1.0'},
       {pluginId:'sample4',name:'Legacy',category:'Tools',compatible:false,installBlockedReason:'Requires a newer version.'});
     for (const plugin of fixtures['plugin-store'].plugins) fixtures[plugin.pluginId] = { plugin, enabledProfiles: [] };
+    fixtures.sample2.databases = [{ name: 'Weather observations', engine: 'PostgreSQL', status: 'Ready' }];
   }
   let messageMenuReads = 0;
   let dismissed = false;
@@ -403,6 +404,15 @@ async function run(browser,width,lang){
     await click('.plugin-get-actions button');
     await see('[aria-label="Manage Plugin…"]');
     await snap('management');
+    await click('.plugin-product summary');
+    await see('.plugin-product .resource-list-frame');
+    await page.$eval('.plugin-product .resource-list-frame', el=>el.scrollIntoView({block:'center'}));
+    await snap('database');
+    assert(await page.$eval('.plugin-product .resource-list-frame', frame => {
+      const row = frame.getBoundingClientRect();
+      const bounds = frame.closest('details').getBoundingClientRect();
+      return row.left >= bounds.left && row.right <= bounds.right;
+    }), 'Database list exceeds technical details at ' + width);
     await click('[aria-label="Manage Plugin…"]');
     await see(dialog);
     await snap('permissions');
