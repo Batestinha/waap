@@ -106,6 +106,9 @@ export interface ReadIntegrationTextValuesInput {
   serviceId: string;
   method: string;
   setId: string;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId: string;
   context: IntegrationTextContext;
   /** The tokens the text uses (e.g. valueTemplateReferences(text).tokens); the ones the set lacks are ignored. */

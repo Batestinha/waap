@@ -74,6 +74,7 @@ export const historicalChatRelationshipsSchema = z.object({
 }).strict();
 
 export interface ConsoleExtensionContext {
+  unitId?: string | undefined;
   target: ConsoleExtensionTarget;
   targetId: string;
   profileId: string;

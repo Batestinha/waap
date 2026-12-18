@@ -74,17 +74,18 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
   const { consoleExtension, consoleTool, target, targetId, contextKey, memberWid, ...payload } = fields;
   if (consoleExtension !== undefined && consoleTool !== undefined && consoleExtension !== consoleTool) deny('Conflicting console extension.');
   const toolId = consoleExtension ?? consoleTool;
-  const profileId = payload.scopeId;
+  const profileId = payload.profileId ?? payload.scopeId;
   if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete extension target.');
   const { metadata, tool } = await declaredExtension(db, pluginId, toolId, target, profileId, enabled);
   const prefix = `/api/v1/plugins/${pluginId}/:scopeId/operations/${operation}`;
-  if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.split('?')[0] === prefix))) deny('Operation unavailable in this extension.');
-  let domainId = profileId;
+  if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.replace('/:unitId/', '/:scopeId/').split('?')[0] === prefix))) deny('Operation unavailable in this extension.');
+  let domainId = targetId;
+  let unitId: string | undefined;
   let identityId: string | undefined;
   if (target === 'group' || target === 'community') {
     const [chat] = await chatToolContexts(db, runtime, targetId);
     if (!chat || chat.target !== target || chat.profileId !== profileId) deny('The chat is outside this profile or has no unit.');
-    domainId = chat.domainId;
+    unitId = domainId = chat.domainId;
     if (memberWid !== undefined) {
       if (typeof memberWid !== 'string' || !/^\d{5,24}@(lid|c\.us|s\.whatsapp\.net)$/.test(memberWid)
         || !metadata.chatPanels?.some(slot => slot.placement === 'member' && consoleExtensionId(slot) === toolId && slot.targets.includes(target)))
@@ -102,10 +103,22 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
     const match = contextKey === undefined && contexts.length === 1 ? contexts[0]
       : contexts.find(context => context.key === contextKey);
     if (!match) deny('Choose a current community or profile context for this person.');
-    domainId = match.domainId;
+    unitId = domainId = match.domainId;
     identityId = match.identityId;
   } else if (target === 'account' && targetId !== runtime.whatsAppAccountId || target === 'profile' && targetId !== profileId ||
       target === 'installation' && targetId !== 'installation') deny('Target does not match the selected context.');
-  const toolContext: ConsoleExtensionContext = { target: target as ConsoleExtensionTarget, targetId, profileId, domainId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
-  return { payload: { ...payload, scopeId: domainId }, toolContext };
+  if (target === 'profile' || target === 'account') {
+    const units = new Set((await profileExtensionChats(db, runtime.runtimeBindingId, profileId)).map(row => row.domainId));
+    const requested = payload.unitId;
+    if (typeof requested === 'string' && requested !== '_target') {
+      if (!units.has(requested)) deny('Choose a unit served by this profile.');
+      unitId = requested;
+    } else if (units.size === 1) {
+      unitId = units.values().next().value;
+    }
+    if (unitId) domainId = unitId;
+  }
+  const toolContext: ConsoleExtensionContext = { target: target as ConsoleExtensionTarget, targetId, profileId, domainId, unitId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
+  const { unitId: _unit, scopeId: _path, profileId: _profile, ...operationFields } = payload;
+  return { payload: { ...operationFields, ...(unitId ? { unitId, scopeId: unitId } : {}) }, toolContext };
 }

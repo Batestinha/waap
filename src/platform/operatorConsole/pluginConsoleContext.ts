@@ -13,6 +13,8 @@ import { usableProfileWhere } from '../governance/units/sharedProfiles';
 import { createPluginConsoleArchive, type PluginConsoleArchiveDependencies } from './pluginConsoleArchive';
 
 export function createPluginConsoleContext(input: {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   tool?: PluginConsoleContext['tool'];
   db: PrismaClient;
   manifest: PluginManifest;
@@ -32,11 +34,16 @@ export function createPluginConsoleContext(input: {
 }): { context: PluginConsoleContext; close(): void } {
   const home = input.databaseHome ?? { rootDir: input.databaseRoot, owner: input.runtime.whatsAppAccountId };
   const registries: PluginDatabaseRegistry[] = [];
-  const unitId = input.tool && (input.tool.target === 'group' || input.tool.target === 'community' || input.tool.domainId !== input.tool.profileId) ? input.tool.domainId : undefined;
+  const unitId = input.unitId ?? (input.tool && (input.tool.target === 'group' || input.tool.target === 'community' || input.tool.domainId !== input.tool.profileId) ? input.tool.domainId : undefined);
   const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId, unitId);
   const groups = new PluginConsoleGroupDirectory(input.db, input.runtime, input.tool);
   const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);
-  const settingsId = (id: string) => input.tool && input.tool.domainId === id ? input.tool.profileId : id;
+  const settingsId = (id: string) => {
+    if (input.profileId && (id === input.unitId || id === input.profileId)) return input.profileId;
+    if (input.tool && id === input.tool.domainId) return input.tool.profileId;
+    if (input.unitId === id) throw forbidden("No Bot Profile is bound to this unit.", 403);
+    return id;
+  };
   const assertScope = (scopeId: string) => scopes.assertScope(scopeId);
   const assertProfile = async (scopeId: string) => {
     if (!await consoleScopeExists(input.db, input.runtime.whatsAppAccountId, scopeId)) throw forbidden('Bot Profile not found.', 404);
@@ -64,6 +71,7 @@ export function createPluginConsoleContext(input: {
       select: { id: true, configJson: true, updatedAt: true } });
   };
   const context: PluginConsoleContext = {
+    unitId: input.unitId, profileId: input.profileId,
     ...(input.tool ? { extension: input.tool, tool: input.tool } : {}),
     pluginId: input.manifest.pluginId,
     runtimeBindingId: input.runtime.runtimeBindingId,

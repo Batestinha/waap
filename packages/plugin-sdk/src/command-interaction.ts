@@ -13,6 +13,8 @@ export type CommandInteractionPolicy = z.infer<typeof commandInteractionPolicySc
 
 /** Host-issued context; plugins pass it through without changing requester or origin. */
 export interface CommandConversationContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   id: string;
   runtimeBindingId: string;
   actorIdentityId: string;

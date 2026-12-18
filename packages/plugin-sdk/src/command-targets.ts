@@ -46,6 +46,9 @@ export interface ResolveCommandTargetsInput {
   metadata: ResolvedCommandMetadata;
   command: ParsedCommand;
   message: NormalizedMessage;
+  unitId?: string | undefined;
+  profileId?: string | undefined;
+  /** @deprecated Use unitId for data and profileId for settings. */
   scopeId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;

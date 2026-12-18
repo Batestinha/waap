@@ -364,6 +364,8 @@ export interface PluginManifest {
   kind: PluginKind;
   execution?: ExecutionDeclaration | undefined;
   version: string;
+  /** Build-time SDK from the lockfile, independent of the supported Core API range. */
+  sdkVersion?: string | undefined;
   coreApiRange: string;
   messageNamespace: string;
   descriptionKey: string;

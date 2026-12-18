@@ -36,6 +36,8 @@ export interface PluginCrewWorker {
 }
 
 export interface PluginOperatorActionContext extends PluginHookContext {
+  unitId?: string | undefined;
+  profileId?: string | undefined;
   operator?: PluginOperatorCapabilities | undefined;
   i18n: Pick<PluginScopedI18n, 'translatorForIdentity'>;
   audit: PluginAuditLogger;
