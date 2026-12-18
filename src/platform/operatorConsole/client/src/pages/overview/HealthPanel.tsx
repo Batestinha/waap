@@ -1,4 +1,4 @@
-import { needsAttention, healthMessage } from './healthSummary';
+import { needsAttention, healthMessage, connectionSummary } from './healthSummary';
 import { useEffect, useRef, type ReactElement } from 'react';
 import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
 import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
@@ -32,6 +32,7 @@ export function useHealth(refresh: number, onAuthLost: RoutedPageProps['onAuthLo
 export function HealthPanel(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & {
   state: ReturnType<typeof useHealth>;
   focused: boolean;
+  healthStatus: string;
   /** Source ids of the problems the page already lists as open; undefined while they load. */
   listed: string[] | undefined;
   reloadRuntimes: () => void;
@@ -45,7 +46,7 @@ export function HealthPanel(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthL
   return <section ref={section} className="diagnostics-page m-sections">
     <h2 className="m-section-title">Health</h2>
     <AsyncBoundary state={state}>
-      {(data) => <HealthContent data={data} listed={props.listed} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
+      {(data) => <HealthContent healthStatus={props.healthStatus} data={data} listed={props.listed} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         reload={() => { state.reload(); props.reloadRuntimes(); }} />}
     </AsyncBoundary>
   </section>;
@@ -65,16 +66,17 @@ function unlistedIncidents(data: OperatorConsoleOverviewState, listed: string[] 
 }
 
 function HealthContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & {
-  data: OperatorConsoleOverviewState; listed: string[] | undefined; reload: () => void
+  healthStatus: string; data: OperatorConsoleOverviewState; listed: string[] | undefined; reload: () => void
 }): ReactElement {
   const { data } = props;
   const summary = data.summary;
+  const connection = connectionSummary(data);
   const database = data.health.database;
   const bridge = data.health.runtimeBridge;
   const unlisted = unlistedIncidents(data, props.listed);
   return <>
-    <p className="m-section-description"><StatusLabel tone={data.overallStatus === 'ok' && data.runtimes.some(needsAttention) ? 'warning' : overallTone(data.overallStatus)}>
-      {healthMessage(data)}
+    <p className="m-section-description"><StatusLabel tone={data.overallStatus === 'ok' && props.healthStatus ? 'warning' : overallTone(data.overallStatus)}>
+      {props.healthStatus || healthMessage(data)}
     </StatusLabel></p>
     <div className="diagnostics-sections">
       {unlisted.length ? <Section title="Also Happening Now" description="Dismissed above, or too recent for a notification." flush>
@@ -91,11 +93,11 @@ function HealthContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'>
           <EntityRow leading={<RowIcon tone={bridge.unavailable ? 'warning' : 'ok'}><SymbolicIcon name="runtime" size={17} /></RowIcon>}
             title="Bot Services" subtitle={bridge.unavailable ? `${bridge.unavailable} unavailable · ${bridge.available} reachable`
               : bridge.available ? 'All bot services reachable' : 'No bot services connected'} />
-          <EntityRow leading={<RowIcon tone={summary.whatsappReadyRuntimes < summary.totalRuntimes ? 'warning' : 'ok'}><SymbolicIcon name="primary-device" size={17} /></RowIcon>}
-            title="WhatsApp" subtitle={`${summary.whatsappReadyRuntimes} of ${summary.totalRuntimes} connected · ${summary.runningRuntimes} running`} to={CONNECTIONS_PATH} />
+          <EntityRow leading={<RowIcon tone={connection.warning ? 'warning' : 'ok'}><SymbolicIcon name="primary-device" size={17} /></RowIcon>}
+            title="WhatsApp" subtitle={connection.text} to={CONNECTIONS_PATH} />
         </div>
       </Section>
-      <OverviewRuntimes runtimes={data.runtimes} reload={props.reload} />
+      <OverviewRuntimes incomplete={connection.incomplete || Boolean(props.healthStatus)} runtimes={data.runtimes} reload={props.reload} />
       <OverviewPlugins data={data} />
       <Section boxed title="Diagnostics">
       <TechnicalDetails title="System Counts" items={[
@@ -112,7 +114,7 @@ function HealthContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'>
   </>;
 }
 
-function OverviewRuntimes(props: { runtimes: OperatorConsoleOverviewRuntime[]; reload: () => void }): ReactElement {
+function OverviewRuntimes(props: { incomplete: boolean; runtimes: OperatorConsoleOverviewRuntime[]; reload: () => void }): ReactElement {
   const attention = props.runtimes.filter(needsAttention);
   const running = props.runtimes.filter(runtime => !needsAttention(runtime));
   const rows = (items: OperatorConsoleOverviewRuntime[]) => <div className="m-list diagnostics-list">
@@ -124,7 +126,7 @@ function OverviewRuntimes(props: { runtimes: OperatorConsoleOverviewRuntime[]; r
       <summary><>Healthy Bots</> ({running.length})</summary>
       {rows(running)}
     </details> : null}
-    {!props.runtimes.length ? <EmptyState compact icon={<SymbolicIcon name="runtime" size={22} />} title="No bots yet"
+    {!props.runtimes.length && props.incomplete ? <p className="m-section-description">No bot status reported.</p> : !props.runtimes.length ? <EmptyState compact icon={<SymbolicIcon name="runtime" size={22} />} title="No bots yet"
       description="Link a WhatsApp account under Accounts to start a bot." /> : null}
   </Section>;
 }
@@ -147,7 +149,7 @@ function RuntimeRow(props: { runtime: OperatorConsoleOverviewRuntime; reload: ()
   return (
     <div>
     <EntityRow
-      leading={<RowIcon tone={runtime.running ? 'neutral' : 'warning'}><SymbolicIcon name="primary-device" size={18} /></RowIcon>}
+      leading={<RowIcon tone={runtime.running ? 'neutral' : 'warning'}><SymbolicIcon name="bot" size={18} /></RowIcon>}
       title={runtime.whatsAppAccountLabel || runtime.label}
       subtitle={<span className={needsAttention(runtime) ? 'pref-error' : undefined}>
         {[runtime.running ? 'Running' : 'Stopped', !runtime.bridgeActionsAvailable ? 'Bot service unreachable' : whatsapp,
@@ -172,7 +174,7 @@ function OverviewPlugins(props: { data: OperatorConsoleOverviewState }): ReactEl
   return (
     <Section boxed>
       <EntityRow leading={<RowIcon><SymbolicIcon name="plugins" size={16} /></RowIcon>} title="Plugins" to={PLUGINS_PATH}
-        subtitle={[`${plugins.installed} installed`, ...issues, plugins.updatesAvailable ? `${plugins.updatesAvailable} updates available` : 'Nothing to update'].join(' · ')} />
+        subtitle={[`${plugins.installed} installed`, ...issues, plugins.updatesAvailable ? `${plugins.updatesAvailable} ${plugins.updatesAvailable === 1 ? 'update' : 'updates'} available` : 'Nothing to update'].join(' · ')} />
       {rows.length ? (
         <div className="m-list">
           {rows.map((plugin) => (

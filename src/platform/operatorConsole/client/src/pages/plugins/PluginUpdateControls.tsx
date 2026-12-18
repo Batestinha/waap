@@ -67,26 +67,28 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
     } finally { policy.reload(); props.onUpdated(); setPending(null); }
   }
   return <Card><AsyncBoundary state={policy}>{data => <Space direction="vertical" className="full-width" size="middle">
-    <Space wrap>
-      <Switch aria-label="Automatic plugin updates" checked={data.enabled} disabled={pending !== null}
-        onChange={enabled => void change({ enabled })} />
-      <BodyText strong>Automatic updates</BodyText>
-      <BodyText type="secondary">Check hourly for compatible releases across all bot accounts.</BodyText>
-    </Space>
-    <div>
-      <label htmlFor="plugin-update-exemptions">Exclude from automatic updates</label>
-      <StringListInput id="plugin-update-exemptions" optionsOnly allowClear={false}
-        placeholder="Select plugins" disabled={pending !== null} value={data.exemptPluginIds}
-        options={Array.from(new Set([...names.keys(), ...data.exemptPluginIds])).map(value => ({ value, label: names.get(value) ?? value }))}
-        onChange={next => void change(
-          ...next.filter(id => !data.exemptPluginIds.includes(id)).map(pluginId => ({ pluginId, exempt: true })),
-          ...data.exemptPluginIds.filter(id => !next.includes(id)).map(pluginId => ({ pluginId, exempt: false }))
-        )} />
-    </div>
     <Space wrap><Button ref={reviewTrigger} variant="primary" busy={pending === 'update' || running} disabled={!count || pending !== null || running}
       onClick={() => void preview()}>Review updates{count ? ` (${count})` : ''}</Button>
       <BodyText type="secondary">Manual updates include exempt plugins.</BodyText>
     </Space>
+    <details className="pref-expander plugin-auto-updates">
+      <summary>Automatic Updates · {data.enabled ? 'On' : 'Off'}</summary>
+      <div className="plugin-auto-policy">
+        <BodyText type="secondary">Check hourly for compatible releases across all bot accounts.</BodyText>
+        <Switch aria-label="Automatic plugin updates" checked={data.enabled} disabled={pending !== null}
+          onChange={enabled => void change({ enabled })} />
+      </div>
+      <div>
+        <label htmlFor="plugin-update-exemptions">Exclude from automatic updates</label>
+        <StringListInput ariaLabel="Exclude from automatic updates" id="plugin-update-exemptions" optionsOnly allowClear={false}
+          placeholder="Select plugins" disabled={pending !== null} value={data.exemptPluginIds}
+          options={Array.from(new Set([...names.keys(), ...data.exemptPluginIds])).map(value => ({ value, label: names.get(value) ?? value }))}
+          onChange={next => void change(
+            ...next.filter(id => !data.exemptPluginIds.includes(id)).map(pluginId => ({ pluginId, exempt: true })),
+            ...data.exemptPluginIds.filter(id => !next.includes(id)).map(pluginId => ({ pluginId, exempt: false }))
+          )} />
+      </div>
+    </details>
     <ConfirmationDialog finalFocus={reviewTrigger} cancelButton={{ disabled: pending === 'update' }} closable={!pending}
       confirm={{ label: `Update all (${review?.length ?? 0})`, onPress: updateAll, busy: pending === 'update', disabled: !review?.length || running, destructive: true }} open={Boolean(review)} title="Update plugins across all accounts?"
       onDismiss={() => { if (!pending) { setReview(undefined); setError(''); } }}>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OperatorConsoleOverviewState } from '../src/platform/operatorConsole/client/src/types';
-import { attentionHealth } from '../src/platform/operatorConsole/client/src/pages/overview/healthSummary';
+import { attentionHealth, connectionSummary } from '../src/platform/operatorConsole/client/src/pages/overview/healthSummary';
 
 const bot = { label: 'Test Bot', running: true, bridgeActionsAvailable: true, whatsappReady: true };
 function overview(...runtimes: Array<Partial<typeof bot> & { lastError?: string }>) {
@@ -30,4 +30,13 @@ describe('Attention health summary', () => {
     expect(attentionHealth(overview({ bridgeActionsAvailable: false }), false)).toContain('Bot service unreachable');
     expect(attentionHealth(overview({ lastError: 'Private details' }, { whatsappReady: false }), false)).toBe('2 bots need attention');
   });
+});
+
+it('does not present missing or stopped runtimes as connected when totals are stale', () => {
+  const data = overview({ running: false });
+  data.summary = { ...data.summary, totalRuntimes: 2, runningRuntimes: 2, whatsappReadyRuntimes: 2 };
+  expect(connectionSummary(data)).toEqual({ incomplete: true, warning: true, text: 'Incomplete status · 1 reported · 0 running' });
+  data.summary.totalRuntimes = 1;
+  expect(connectionSummary(data).text).toBe('0 of 1 connected · 0 running');
+  expect(attentionHealth({ ...data, runtimes: [] }, false)).toBe('Incomplete bot status');
 });

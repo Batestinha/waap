@@ -6,7 +6,7 @@ const baseline = process.env.BASELINE === '1';
 const [dir, shots] = process.argv.slice(2);
 require('tsx/cjs');
 const { workspacePresentation: present } = require('../src/platform/operatorConsole/workspacePresentation.ts');
-const { installedPluginsPath } = require('../src/platform/operatorConsole/pluginNavigation.ts');
+const { installedPluginsPath, waapsPath } = require('../src/platform/operatorConsole/pluginNavigation.ts');
 const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
   ['whatsapp-web','WhatsApp Remote','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
@@ -15,6 +15,7 @@ const pages = [
   ['platform-language','Language','language'],['primary-device','Device pool','primaryDevice']
 ].map(([id,title,renderer],order)=>({id,title,navLabel:title,renderer,order,apiPath:'/api/'+id,path:'/'+id,
   ...(id==='chat-archive'?{runtimeContext:'single-required'}:{}),
+  ...(id==='plugin-catalog'?{path:waapsPath,title:'WAAPS'}:{}),
   ...(id==='installed-plugins'?{path:installedPluginsPath,apiPath:'/api/plugin-store'}:{}),
   rendererOptions: id==='installed-plugins'? {installed:true,sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
@@ -66,9 +67,10 @@ async function checkSidebarBrand(page) {
     const title = header.querySelector('.operator-product-name');
     const menu = header.querySelector('[data-adwaita-header=end] [data-main-menu]');
     const bounds = header.getBoundingClientRect();
+    const mark = header.querySelector('.operator-sidebar-brand svg')?.getBoundingClientRect();
     const text = title.getBoundingClientRect();
     const button = menu.getBoundingClientRect();
-    return title.textContent === 'WAAP' && text.width > 0 && text.right <= button.left
+    return mark?.width === 24 && mark.right <= text.left && title.textContent === 'WAAP' && text.width > 0 && text.right + 16 <= button.left && bounds.right - button.right < 24
       && button.right <= bounds.right && button.bottom <= bounds.bottom;
   }), 'sidebar title and main menu fit on one row');
 }
@@ -187,12 +189,18 @@ async function run(browser,width,lang){
         context:{providerMessageId:'crew-key',senderName:'Alex',fromMe:false}},'*')">Message actions</button>
     </body></html>` };
   }
+  if (process.env.WAAPS_STORE) {
+    fixtures['plugin-store'].plugins.splice(3, Infinity,
+      {pluginId:'sample3',name:'Albums',description:'Browse shared photos.',category:'Media',compatible:true,latestCompatibleVersion:'1.0'},
+      {pluginId:'sample4',name:'Legacy',category:'Tools',compatible:false,installBlockedReason:'Requires a newer version.'});
+    for (const plugin of fixtures['plugin-store'].plugins) fixtures[plugin.pluginId] = { plugin, enabledProfiles: [] };
+  }
   let messageMenuReads = 0;
   let dismissed = false;
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -316,6 +324,113 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if (process.env.WAAPS_STORE) {
+    page.setDefaultTimeout(7500);
+    const see = selector => page.waitForSelector(selector, { visible: true });
+    const snap = async name => {
+      await wait(180);
+      const overflow = await page.evaluate(() => Array.from(document.querySelectorAll(
+        '.operator-content,.waaps-grid,.waaps-tile,.waaps-detail,.waaps-categories,.plugin-inventory,.plugin-get,.pref-switcher,[data-ui=modal-body]'
+      )).filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2).map(el => el.className));
+      assert.deepEqual(overflow, [], name + ' at ' + width);
+      if (shots) await page.screenshot({path: shots + '/' + name + '-' + width + '.png'});
+    };
+    const click = async selector => { await see(selector); await page.click(selector); await wait(220); };
+    const back = () => click('[data-keyboard-back]');
+    const escape = async () => { await page.keyboard.press('Escape'); await wait(320); };
+    const dialog = '[role=dialog][aria-modal=true][data-open],[role=alertdialog][data-open]';
+    const choose = async text => {
+      const option = await page.evaluateHandle(text => Array.from(document.querySelectorAll('.pref-switcher [role=radio],.waaps-categories button'))
+        .find(node => node.textContent.trim() === text && node.getClientRects().length), text);
+      assert(option.asElement(), 'missing view ' + text);
+      await option.asElement().click(); await wait(250);
+    };
+    await go('/plugins/waaps');
+    await see('.waaps-tile');
+    assert.equal(await page.$$eval('.waaps-tile', rows => rows.length), 5);
+    assert.equal(await page.$('.waaps-store [role=switch]'), null);
+    if (await page.$('.operator-phone-app-bar')) {
+      await click('[aria-label="Open workspaces"]');
+      await see('.operator-drawer-brand svg');
+      await snap('drawer');
+      await escape();
+    } else await checkSidebarBrand(page);
+    await snap('explore');
+    await click('[aria-label="Next featured plugin"]');
+    assert.equal(await page.$eval(".waaps-spotlight h2", el => el.textContent), "Club Calendar");
+    await click('[aria-label="Previous featured plugin"]');
+    assert.equal(await page.$eval(".waaps-spotlight h2", el => el.textContent), "Albums");
+    const tiles = () => page.$$eval('.waaps-tile', rows=>rows.map(row=>new URL(row.href).searchParams.get('plugin')));
+    const original = await tiles();
+    for (const order of ['Z to A','A to Z']) {
+      if (await page.$('.operator-phone-app-bar')) await openPageActions();
+      await click('[aria-label="Plugin filters"]');
+      await page.locator('::-p-text(Sort by name '+order+')').click();
+      await wait(300);
+      if (await page.$('[data-ui=drawer][data-open]')) await escape();
+      assert.deepEqual(await tiles(), order === 'Z to A' ? original.slice().reverse() : original);
+    }
+    await choose('Media');
+    assert.equal(await page.$$eval('.waaps-tile', rows => rows.length), 1);
+    await click('.waaps-tile');
+    await see('.plugin-get-actions button');
+    await snap('product');
+    await click('.plugin-get-actions button');
+    await see(dialog);
+    await snap('install');
+    assert.match(await page.$eval(dialog, node => node.innerText), /restart affected bots/);
+    await escape();
+    assert.equal(await page.$(dialog), null);
+    await click('.plugin-product summary');
+    await snap('technical');
+    await back();
+    await see('.waaps-tile');
+    assert.equal(await page.$$eval('.waaps-tile', rows => rows.length), 1);
+    await choose('All');
+    await click('[data-ui=directory-search-trigger]');
+    await see('input[aria-label="Search plugins"]');
+    await page.type('input[aria-label="Search plugins"]', 'unavailable');
+    await page.waitForFunction(() => document.body.innerText.includes('No plugins match'));
+    await snap('no-results');
+    await escape();
+    await see('.waaps-tile');
+    await click('a.waaps-tile[href*="sample4"]');
+    assert(await page.$eval('.plugin-get-actions button', el => el.disabled));
+    await back();
+    await click('a.waaps-tile[href*="sample2"]');
+    await click('.plugin-get-actions button');
+    await see('[aria-label="Manage Plugin…"]');
+    await snap('management');
+    await click('[aria-label="Manage Plugin…"]');
+    await see(dialog);
+    await snap('permissions');
+    await escape();
+    await back();
+    await see('.plugin-get');
+    await back();
+    await choose('Installed');
+    await see('.plugin-inventory');
+    await snap('installed');
+    await page.focus('[data-plugin-row-menu]');
+    await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift');
+    await see('[role=menuitem]');
+    await snap('menu');
+    await escape();
+    await choose('Updates');
+    await see('.plugin-auto-updates');
+    await click('.plugin-auto-updates summary');
+    await snap('policy');
+    await click('.plugin-auto-updates summary');
+    await click('.plugin-management button[data-variant=primary]');
+    await see(dialog);
+    await snap('review');
+    await escape();
+    assert(!writes.some(x => ['install','remove','update','update-all','trust','update-policy'].includes(x.key)));
+    assert.deepEqual(errors, []);
+    console.log('WAAPS workflows passed', width);
+    await browserContext.close();
+    return;
+  }
   if (process.env.HIG_WORKFLOWS) {
     page.setDefaultTimeout(5000);
     await go(installedPluginsPath + '?view=updates');
@@ -409,9 +524,9 @@ async function run(browser,width,lang){
     await page.click('[aria-label="Actions for Service unavailable"]');
     await page.locator('::-p-text(Restore)').filter(el => el.closest('[role=menuitem],button')).click();
     await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Attention summary' &&
-      document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent.startsWith('Notification restored.'));
+      document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent.startsWith('Notification restored. Health unavailable for 2 bots.'));
     assert.match(await page.evaluate(() => document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent),
-      /^Notification restored\. .*critical\. .*warnings?\. .*unread\./);
+      /^Notification restored\. Health unavailable for 2 bots\. 1 critical\. 1 unread\./);
     assert.deepEqual(errors, []);
     console.log('Plugin review, notification filters, dismissal and restore passed at ' + width);
     await browserContext.close();
@@ -567,6 +682,69 @@ async function run(browser,width,lang){
     await browserContext.close();
     return;
   }
+  if (process.env.UNIT_DIRECTORY) {
+    fixtures.bots.pendingVoices = 1;
+    fixtures.bots.units.unassigned = ['Meetup','Meetup','123@lid','Former group'].map((name,i)=>({
+      name, chatId: i===2 ? name : i+'@g.us', community:false, statuses:[i===3?'RETIRED':'DISCOVERED']
+    }));
+    page.setDefaultTimeout(4500);
+    const clickText = async text => {
+      const match = await page.evaluateHandle(text=>Array.from(document.querySelectorAll('button,[role=radio]'))
+        .find(e=>e.getClientRects().length && e.textContent.trim()===text),text);
+      assert(match.asElement(),text);
+      await match.asElement().click(); await wait(300);
+    };
+    const screen = async name => {
+      await shot(name);
+      const over = await page.$$eval('body,.operator-content,.pref-page,.pref-actions,.pref-switcher,[data-ui=modal-body],.roster-identities',
+        nodes=>nodes.filter(e=>e.clientWidth && e.scrollWidth-e.clientWidth>2).map(e=>e.className));
+      assert.deepEqual(over,[],name);
+      return page.evaluate(()=>document.body.innerText);
+    };
+    await go('/bots/units');
+    assert.match(await screen('managed'),/1 profile · Complete/);
+    await page.click('[aria-label="Filters"]');
+    await page.waitForSelector('[aria-label="Serving bot"]',{visible:true});
+    await screen('filters');
+    await cancel();
+    await clickText('Unassigned');
+    const list=await screen('unassigned');
+    assert.match(list,/0@g.us[\s\S]*1@g.us[\s\S]*Unnamed Group[\s\S]*123@lid/);
+    assert.doesNotMatch(list,/Former group/);
+    await clickText('Assign…');
+    assert.match(await screen('assign-one'),/Assign Meetup · 0@g.us/);
+    await cancel();
+    await page.click('[aria-label="Create Personal Unit…"]');
+    await page.waitForSelector('input[aria-label="Verified identity ID"]',{visible:true});
+    await screen('personal');
+    await cancel();
+    await clickText('Select');
+    const boxes=await page.$$('[aria-label^="Select Meetup"]');
+    assert.equal(boxes.length,2);
+    for(const box of boxes) await box.click();
+    assert.match(await screen('selection'),/2 selected/);
+    await clickText('Assign To…');
+    assert.match(await screen('assign-many'),/Assign 2 Units/);
+    await page.click('[aria-label="Responsible party"]');
+    await page.waitForSelector('[role=option]',{visible:true});
+    await page.click('[role=option]');
+    await wait(250);
+    await cancel();
+    await clickText('Cancel');
+    await go('/crews');
+    assert.match(await screen('by-bot'),/1 legacy voice awaits migration review/);
+    assert.equal(await page.$eval('.roster-identities .pref-error',e=>e.textContent), 'Stopped');
+    await clickText('By Crew');
+    await page.click('.roster-crew summary');
+    assert.match(await screen('by-crew'),/Riverside club/);
+    await clickText('Create Bot…');
+    await page.waitForSelector('input[aria-label="Bot name"]',{visible:true});
+    await screen('new-bot');
+    await cancel();
+    assert.deepEqual(errors,[]);
+    await browserContext.close();
+    return;
+  }
   if (process.env.LAYOUT_AUDIT) {
     const phone = width < 761;
     if (phone) await page.setViewport({width,height:800,isMobile:true,hasTouch:true});
@@ -610,7 +788,8 @@ async function run(browser,width,lang){
     await visible('.diagnostics-list .m-row-trailing');
     const health = await page.$eval('.diagnostics-page',el=>el.innerText);
     assert.match(health,/Also Happening Now[\s\S]*Workflows are stalled/);
-    assert.doesNotMatch(health,/Bot runtime is stopped/);
+    assert.doesNotMatch(health,/Bot runtime is stopped|2 of 2 connected/);
+    assert.match(health,/Incomplete status · 1 reported · 0 running/);
     await labelsFit(['Queues']);
     if (phone) assert(await page.$eval('.diagnostics-list .m-row:has(.m-row-trailing)',row=>{
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
@@ -983,14 +1162,20 @@ async function run(browser,width,lang){
       const box = section.querySelector(':scope > .m-section-box');
       return { title: title.textContent.trim(), size: getComputedStyle(title).fontSize, border: getComputedStyle(box).borderTopWidth };
     }));
-    assert.deepEqual(pluginSections.map(({ title }) => title), ['Used by', 'What it may do', 'Works with']);
+    assert.deepEqual(pluginSections.map(({ title }) => title), ['What It May Do', 'Works With', 'Used By']);
     assert(pluginSections.every(({ size, border }) => size === wanted[0].size && border === '1px'));
     await shot('plugin-section-layout');
 
+    fixtures.preview = {routes:[{task:'assistant', title:'Assistant Conversations', status:'Ready',
+      reason:'Matches the selected profile.', accounts:[
+        {id:'first',label:'Primary',model:'Large'}, {id:'second',label:'Secondary',model:'Small'}
+      ]}]};
     await go('/ai-routing?previewBot=b0');
-    const routing = await page.waitForSelector('section[aria-labelledby] .m-section-box:has(.routes)', { visible: true });
+    const routing = await page.waitForSelector('section[aria-labelledby] .pref-routes:has(.pref-expander)', { visible: true });
     const heading = await routing.evaluate(list => document.getElementById(list.closest('section').getAttribute('aria-labelledby')).textContent);
-    assert.equal(heading, 'Installation-wide availability');
+    assert.equal(heading, 'Installation-Wide Availability');
+    await page.click('.pref-routes summary');
+    assert.match(await routing.evaluate(list => list.innerText), /Assistant Conversations[\s\S]*Primary · Large[\s\S]*Fallback Order[\s\S]*Secondary · Small/);
     await shot('routing-section-layout');
     assert.deepEqual(errors, []);
     await browserContext.close();
@@ -1050,27 +1235,24 @@ async function run(browser,width,lang){
     };
     await audit('profiles');
     assert(await page.evaluate(()=>document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.documentElement).backgroundColor));
-    await sections(['roster','bot profiles']);
+    await sections(['roster','units']);
     assert.equal(await page.$('[data-ui=page-fab]'),null);
     if (mobile) {
       assert.equal(await page.$$eval('[data-keyboard-back]',nodes=>nodes.length),1);
       assert(await page.$('.scope-plugin-list a[href*="/sample0/settings"]'));
       assert(!await page.$('.scope-plugin-list [title=Settings]'));
-      await press('.page-overflow');
-      await audit('overflow');
-      assert.match(await page.$eval('.operator-overflow',el=>el.innerText),/Rename[\s\S]*Duplicate/i);
-      await cancel();
-      await page.$eval('.profile-sections [role=tab]:last-child',el=>el.click());
-      await wait();
-      assert(await page.$eval('.profile-sections [aria-selected=true]',el=>{
-        const b=el.getBoundingClientRect();
-        return b.left>=0 && b.right<=innerWidth;
-      }));
     } else {
       await checkSidebarBrand(page);
-      for(const label of ['Rename','Duplicate']) assert(await page.$('button[aria-label="'+label+'"][title="'+label+'"]'));
       assert(await page.$('.scope-plugin-list [title=Settings]'));
     }
+    // Profile links now open the unit editor. Renaming is inline and copying is an expander.
+    assert.equal(await page.$eval('input[aria-label="Profile name"]', el=>el.value), 'Club profile');
+    const copy = await page.evaluateHandle(()=>Array.from(document.querySelectorAll('summary'))
+      .find(el=>el.textContent.includes('Create, Duplicate or Import')));
+    await copy.asElement().click();
+    await page.waitForSelector('input[aria-label="New profile name"]',{visible:true,timeout:3000});
+    await audit('profile-copy');
+    await copy.asElement().click();
     await go('/whatsapp-accounts-providers');
     await audit('accounts');
     await sections(['accounts','device pool']);
@@ -1098,10 +1280,10 @@ async function run(browser,width,lang){
         const title=document.getElementById(dialog.getAttribute('aria-labelledby'));
         const description=document.getElementById(dialog.getAttribute('aria-describedby'));
         const brand=dialog.querySelector('.operator-drawer-brand');
-        const close=dialog.querySelector('[data-slot=sheet-close]');
+        const close=dialog.querySelector('[data-ui=drawer-close] button');
         return title?.textContent==='WAAP' && description?.textContent==='Platform for WhatsApp Automation'
           && brand.querySelector('svg[aria-hidden=true]') !== null
-          && brand.getBoundingClientRect().right<=close.getBoundingClientRect().left;
+          && brand.querySelector('div').getBoundingClientRect().right<=close.getBoundingClientRect().left;
       }));
       assert.match(await page.$eval('.operator-mobile-nav',el=>el.innerText),/Bots/i);
       await press('.operator-mobile-nav [data-ui=drawer-close] button');
@@ -1111,14 +1293,14 @@ async function run(browser,width,lang){
     await page.waitForSelector('label[data-ui=radio]',{visible:true,timeout:3000});
     await audit('connect');
     await cancel();
-    await go('/crews?crewId=demo&tab=coverage');
-    await page.waitForSelector('label[data-ui=checkbox]',{visible:true,timeout:3000});
+    await go('/bots/units?unitId=riverside&tab=coverage');
+    await page.waitForFunction(()=>document.body.innerText.includes('Chat Coverage'),{timeout:3000});
     await audit('coverage');
-    await go('/crews?tab=move&unitId=club');
+    await go('/bots/units?unitId=riverside&tab=overview');
     await audit('transfer');
-    await press('[data-ui=select] button[aria-hidden=true]');
-    await page.waitForSelector('[data-ui=select-option]',{visible:true,timeout:2000});
-    await press('[data-ui=select-option]');
+    await press('[aria-label="New responsible party"]');
+    await page.waitForSelector('[role=option]',{visible:true,timeout:3000});
+    await press('[role=option]');
     await go('/primary-device');
     await audit('device-pool');
     if (mobile) {
@@ -1174,7 +1356,7 @@ async function run(browser,width,lang){
     fixtures.appearance = { phone: { theme: 'light' }, desktop: { theme: 'light', density: 'compact' } };
     await page.goto('http://test.invalid/chats?inbox=list');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light' &&
-      document.querySelectorAll('.chat-list-chips button').length === 4);
+      document.querySelectorAll('.chat-type-filter [role=radio]').length === 6);
     const fits = async selector => {
       await page.waitForSelector(selector, { visible: true, timeout: 3500 });
       const clipped = await page.$$eval(selector, nodes => nodes.filter(node => {
@@ -1187,7 +1369,7 @@ async function run(browser,width,lang){
     };
     await wait();
     await shot('adwaita-list');
-    await fits('.chat-list-chips button');
+    await fits('.chat-type-filter [role=radio]');
     await fits('.chat-list-toolbar button');
     assert(await page.$eval('.conversation-rail', rail => {
       const list = rail.querySelector('.conversation-list').getBoundingClientRect();

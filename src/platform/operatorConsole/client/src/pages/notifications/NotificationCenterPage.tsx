@@ -71,6 +71,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
   const [healthRefresh, setHealthRefresh] = useState(0);
   const health = useHealth(props.refreshKey + healthRefresh, props.onAuthLost);
   const overview = health.error || health.loading ? null : health.data;
+  const healthStatus = attentionHealth(overview, Boolean(health.error), props.runtimeContext.state?.bots);
   const listed = state.data || state.error
     ? (state.data?.notifications ?? []).filter(item => !item.dismissedAt && !item.resolvedAt && !item.archivedAt).map(item => item.sourceId)
     : undefined;
@@ -78,7 +79,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={state}>
       {(data) => (
         <NotificationCenterContent
-          health={attentionHealth(overview, Boolean(health.error), props.runtimeContext.state?.bots)}
+          health={healthStatus}
           data={data}
           fresh={!state.loading && !state.error && data.summary.collection?.stale === false}
           preferencesApiPath={String(props.page.rendererOptions?.preferencesApiPath ?? '')}
@@ -100,7 +101,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
       )}
     </AsyncBoundary>
     <div className="m-page attention-health">
-      <HealthPanel state={health} focused={params.get('focus') === 'health'} listed={listed} refreshKey={props.refreshKey + healthRefresh}
+      <HealthPanel healthStatus={healthStatus} state={health} focused={params.get('focus') === 'health'} listed={listed} refreshKey={props.refreshKey + healthRefresh}
         onAuthLost={props.onAuthLost} reloadRuntimes={() => { setHealthRefresh(value => value + 1); void props.runtimeContext.reload(); }} />
     </div>
   </>);

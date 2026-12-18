@@ -69,7 +69,7 @@ describe('machine reader plugin catalog', () => {
     const names = query === 'view=store'
       ? Array.from(html.matchAll(/aria-label="(?:View|Manage) ([^"]+)"/g), match => match[1])
       : Array.from(html.matchAll(/<h4\b[^>]*>([^<]+)<\/h4>/g), match => match[1]);
-    expect(html).toContain(query === 'view=store' ? 'plugin-compact-directory' : 'plugin-inventory');
+    expect(html).toContain(query === 'view=store' ? 'waaps-grid' : 'plugin-inventory');
     expect(names).toEqual(expected);
   });
 
@@ -130,7 +130,7 @@ describe('machine reader plugin catalog', () => {
     loading:false,error:'',reload:vi.fn()});
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos&scopeId=scope-a']}>
       <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
-    for (const label of ['Works with','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
+    for (const label of ['Works With','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
       'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
   });
 
@@ -140,21 +140,23 @@ describe('machine reader plugin catalog', () => {
       loading: false, error: '', reload: vi.fn() }));
     const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?view=updates']}>
       <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{updates:{policyPath:'/api/v1/plugins/update-policy',updateAllPath:'/api/v1/plugins/update-all'}}}} /></MemoryRouter>);
-    for (const text of ['Automatic updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
+    for (const text of ['Automatic Updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
   });
 
-  it.each(['/plugins/waaps', '/plugins/waaps?sort=desc'])('returns Manage to the same WAAPS directory %s', directory => {
+  it.each(['/plugins/waaps', '/plugins/waaps?sort=desc'])('keeps installed product links in the WAAPS directory %s', directory => {
     usePageData.mockReturnValue({ data: store, loading: false, error: '', reload: vi.fn() });
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={[directory]}><PluginsPage {...props} page={{ ...props.page, rendererOptions: {} }} /></MemoryRouter>);
     expect(html).toContain('Group Administration Assistant');
-    expect(html).toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*aria-label="Manage Group Administration Assistant"/);
-    expect(html).not.toMatch(/<a [^>]*class="plugin-directory-entry"[^>]*>\s*<button/);
+    expect(html).toMatch(/<a [^>]*class="waaps-tile"[^>]*aria-label="View Group Administration Assistant"/);
+    expect(html).not.toMatch(/<a [^>]*class="waaps-tile"[^>]*>\s*<button/);
     expect(html).not.toContain('View plugin');
-    const href = html.match(/<a [^>]*class="plugin-directory-entry"[^>]*href="([^"]+)"/)?.[1];
+    const href = html.match(/<a [^>]*class="waaps-tile"[^>]*href="([^"]+)"/)?.[1];
     const target = new URL(href?.replaceAll('&amp;', '&') ?? '', 'https://console.example');
-    expect(target.pathname).toBe('/platform/plugins');
+    expect(target.pathname).toBe('/plugins/waaps');
     expect(target.searchParams.get('plugin')).toBe('official.community-admin');
-    expect(target.searchParams.get('returnTo')).toBe(directory);
+    target.searchParams.delete('plugin');
+    expect(target.pathname + target.search).toBe(directory);
+    expect(html).not.toContain('role="switch"');
     for (const label of ['Plugin runtime status', 'Sources', 'Updates (', 'Installed (', 'Sideload']) expect(html).not.toContain(label);
   });
 
@@ -164,7 +166,7 @@ describe('machine reader plugin catalog', () => {
     const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=example.calendar']}>
       <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
     expect(html).toContain('>Install<');
-    for (const label of ['Set trust', 'Purge data', '>Verify<', '>Update<', 'Configure in Bots']) expect(html).not.toContain(label);
+    for (const label of ['Set Trust', 'Purge Data', '>Verify<', '>Update<', 'Configure in Bots']) expect(html).not.toContain(label);
   });
 
   it('links enabled profiles to the editor with the owning runtime, even when another bot is selected', () => {
@@ -179,8 +181,45 @@ describe('machine reader plugin catalog', () => {
       }]}} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
     expect(html).toContain('/bot/plugins/example.photos/settings?runtimeBindingId=runtime-2&amp;scopeId=profile-b');
     expect(html).toContain('Bookings · Second bot');
-    expect(html).toContain('aria-label="Manage plugin"');
+    expect(html).toContain('aria-label="Manage Plugin…"');
     expect(html).not.toContain('<summary>Manage plugin</summary>');
     expect(html).not.toContain('>Install<');
+  });
+  it('disambiguates matching titles, preserves publisher art, and keeps blocked plugins out of Spotlight', () => {
+    const plugins = [
+      { pluginId: 'one', name: 'Albums', description: 'Unavailable release', installBlockedReason: 'Unsupported' },
+      { pluginId: 'two', name: 'Albums', description: 'Browse photos', registryNames: ['Local'], iconUrl: 'https://example.invalid/icon.svg' },
+      { pluginId: 'three', name: 'Calendar', description: 'Create events', removalPending: true },
+    ];
+    usePageData.mockReturnValue({ data: { plugins }, loading: false, error: '', reload: vi.fn() });
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}>
+      <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+    expect(html).toMatch(/class="waaps-spotlight"[^>]+href="[^"]*plugin=two"/);
+    expect(html).toContain('View Albums one');
+    expect(html).toContain('View Albums two');
+    expect(html).toContain('https://example.invalid/icon.svg');
+    expect(html).toContain('Removal pending');
+    expect(html).toContain('Local');
+    expect(html).not.toContain('role="switch"');
+  });
+
+  it.each([{compatible:false}, {installBlockedReason:'Unsupported'}, {removalPending:true}])(
+    'keeps Install disabled for blocked packages %o', flags => {
+      const plugin = { ...catalog[2], ...flags };
+      usePageData.mockReturnValue({data:{plugins:[plugin]},loading:false,error:'',reload:vi.fn()});
+      useOptionalPageData.mockReturnValue({data:{plugin},loading:false,error:'',reload:vi.fn()});
+      const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=example.calendar']}>
+        <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>[^<]*Install/);
+    });
+
+  it('does not infer runtime liveness from an installed package or an empty skip list', () => {
+    usePageData.mockReturnValue({data:{plugins:catalog},loading:false,error:'',reload:vi.fn()});
+    useOptionalPageData.mockReturnValue({data:{plugin:catalog[0], skippedRuntimePlugins:[]},loading:false,error:'',reload:vi.fn()});
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps?plugin=example.photos']}>
+      <PluginsPage {...props} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
+    expect(html).toContain('Installed');
+    expect(html).not.toContain('>Running<');
+    expect(html).not.toContain('>Manage<');
   });
 });
