@@ -1,4 +1,4 @@
-import { encodeProfilePicture } from './encodeProfilePicture';
+import { encodeProfilePicture, pictureFrame } from './encodeProfilePicture';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, DialogPanel, Slider, Space } from '#ui';
 
@@ -10,7 +10,7 @@ function PictureEditor({ file, disabled, close, apply }: {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [image, setImage] = useState<ImageBitmap>();
   const [error, setError] = useState('');
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(0);
   const [x, setX] = useState(50);
   const [y, setY] = useState(50);
 
@@ -35,14 +35,19 @@ function PictureEditor({ file, disabled, close, apply }: {
     if (!image) return;
     const context = canvas.current?.getContext('2d');
     if (!context) { setError('Picture editing is unavailable in this browser.'); return; }
-    const edge = Math.min(image.width, image.height) / zoom;
     const size = context.canvas.width;
     context.fillStyle = '#fff';
     context.fillRect(0, 0, size, size);
     context.imageSmoothingQuality = 'high';
-    context.drawImage(image, (image.width - edge) * x / 100, (image.height - edge) * y / 100,
-      edge, edge, 0, 0, size, size);
+    const frame = pictureFrame(image, size, zoom, x, y);
+    context.drawImage(image, frame.left, frame.top, frame.width, frame.height);
   }, [image, zoom, x, y]);
+
+  function center(value: number) {
+    setZoom(value);
+    setX(50);
+    setY(50);
+  }
 
   function submit() {
     if (!canvas.current || !image || disabled) return;
@@ -60,11 +65,15 @@ function PictureEditor({ file, disabled, close, apply }: {
       <Space direction="vertical" className="full-width">
         <canvas ref={canvas} width={640} height={640} role="img" aria-label="Profile picture preview"
           style={{ display: 'block', width: 'min(100%, 240px, 35dvh)', height: 'auto', borderRadius: '50%', margin: 'auto' }} />
-        <label>Zoom<Slider aria-label="Zoom" min={1} max={3} step={0.05} value={zoom} onChange={setZoom} /></label>
+        <Space wrap>
+          <Button onClick={() => center(0)}>Fit whole picture</Button>
+          <Button onClick={() => center(50)}>Fill circle</Button>
+        </Space>
+        <label>Zoom<Slider aria-label="Zoom" min={0} max={100} value={zoom} onChange={setZoom} /></label>
         <label>Horizontal position<Slider aria-label="Horizontal position" value={x} onChange={setX}
-          disabled={zoom === 1 && image.width <= image.height} /></label>
+          disabled={zoom === 50 && image.width <= image.height} /></label>
         <label>Vertical position<Slider aria-label="Vertical position" value={y} onChange={setY}
-          disabled={zoom === 1 && image.height <= image.width} /></label>
+          disabled={zoom === 50 && image.height <= image.width} /></label>
       </Space>}
   </DialogPanel>;
 }
