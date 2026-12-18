@@ -1,0 +1,25 @@
+@import "@topomare/ui/palettes/whatsapp-ui.css";
+
+[data-theme] [data-adwaita-alert-dialog] [data-ui="modal-footer"] [data-variant="primary"]:not([data-destructive]) {
+  color: var(--ui-accent-fg);
+}
+
+@media (prefers-contrast: more) {
+  :root[data-theme][data-theme] {
+    --adw-dim: var(--adw-text);
+    --adw-border: var(--adw-text);
+    --adw-divider: var(--adw-text);
+    --ui-frame: var(--adw-text);
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-theme][data-theme] {
+    --adw-accent: Highlight;
+    --adw-accent-text: LinkText;
+    --adw-text: CanvasText;
+    --adw-dim: CanvasText;
+    --adw-view: Canvas;
+    --ui-focus: Highlight;
+  }
+}

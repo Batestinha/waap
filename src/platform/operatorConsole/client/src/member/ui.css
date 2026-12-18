@@ -1,5 +1,5 @@
-/* UI kit (@topomare/ui) with the Chat Archive palette, for the member archive. */
+/* UI kit (@topomare/ui) with WAAP’s palette for the member archive. */
 @import "tailwindcss";
 @import "@topomare/ui/styles.css";
-@import "@topomare/ui/palettes/archive.css";
+@import "../styles/whatsapp-palette.css";
 @source "../../../../../../vendor/topomare-ui/src";

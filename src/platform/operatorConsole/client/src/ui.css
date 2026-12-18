@@ -1,5 +1,5 @@
 /* UI kit (@topomare/ui, synced into vendor/topomare-ui) with the console palette. Imported before styles.css. */
 @import "tailwindcss";
 @import "@topomare/ui/styles.css";
-@import "@topomare/ui/palettes/wabp-console.css";
+@import "./styles/whatsapp-palette.css";
 @source "../../../../../vendor/topomare-ui/src";
