@@ -28,7 +28,7 @@ function MessagesFixture() {
     control, controls: [control], context: {}, communityLocale: 'en',
     config: { messages: { defaultLocale: 'en', catalogs: { en: { 'example.0': 'Sample message' } } } },
   }} />;
-  return <div className="m-page"><Tabs className="plugin-config-tabs" orientation={window.innerWidth < 761 ? "horizontal" : "vertical"}
+  return <div className="m-page"><ViewTabs className="plugin-config-tabs" orientation={window.innerWidth < 761 ? "horizontal" : "vertical"}
     views={[{ key: 'messages', label: 'Messages', children: editor }, { key: 'settings', label: 'Settings', children: 'Settings' }]} /></div>;
 }
 
