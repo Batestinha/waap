@@ -1,3 +1,4 @@
+import { WORKSPACE_ORDER_BODY_LIMIT, WORKSPACE_ORDER_PATH, workspaceOrderBodySchema, type OperatorWorkspaceOrderService } from './workspaceOrder';
 import { APPEARANCE_BODY_LIMIT, APPEARANCE_PATH, parseAppearancePatch, profileSchema, type OperatorAppearanceService } from './appearance';
 import { isPlatformTransportSetting } from '../config/configModel';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../pluginRuntime/manager/pluginIntegrationSettings';
@@ -77,6 +78,7 @@ export interface OperatorConsoleServerDeps {
   operations: OperatorConsoleOperationsService;
   registry: OperatorConsoleModuleRegistry;
   appearance?: OperatorAppearanceService | undefined;
+  workspaceOrder?: OperatorWorkspaceOrderService | undefined;
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
   whatsappWeb?: OperatorConsoleWhatsAppWebSessionService | undefined;
   controlCatalog?: ControlCatalogService | undefined;
@@ -382,6 +384,16 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (!fields.success) return reply.code(400).send({ error: 'Invalid appearance settings.' });
     if (!deps.appearance) return reply.code(503).send({ error: 'Appearance synchronization is unavailable.' });
     return deps.appearance.patch(requireAuthenticatedPrincipal(authenticatedPrincipals, request), request, profile.data, fields.data);
+  });
+  server.get(WORKSPACE_ORDER_PATH, async (request, reply) => {
+    if (!deps.workspaceOrder) return reply.code(503).send({ error: 'The workspace order is unavailable.' });
+    return deps.workspaceOrder.get(requireAuthenticatedPrincipal(authenticatedPrincipals, request));
+  });
+  server.put(WORKSPACE_ORDER_PATH, { bodyLimit: WORKSPACE_ORDER_BODY_LIMIT }, async (request, reply) => {
+    const body = workspaceOrderBodySchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'Invalid workspace order.' });
+    if (!deps.workspaceOrder) return reply.code(503).send({ error: 'The workspace order is unavailable.' });
+    return deps.workspaceOrder.save(requireAuthenticatedPrincipal(authenticatedPrincipals, request), body.data.order);
   });
   server.get('/api/v1/operator-console/manifest', async (request) =>
     deps.registry.manifest(deps.config, await pluginPages.moduleManifests(), frontendStatusForRequest(frontendBuild, request)));

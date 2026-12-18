@@ -4178,6 +4178,8 @@ button.conversation-preview-message {
 .language-pack-options summary { cursor: pointer; color: var(--console-text-soft); }
 .language-pack-options[open] summary { margin-bottom: 8px; }
 
+.attention-health { margin-top: 24px; }
+.diagnostics-sections > :not(summary) { margin-top: 18px; }
 .diagnostics-disclosure summary, .work-queues summary { cursor: pointer; padding: 8px 0; color: var(--console-text-soft); }
 .diagnostics-list .m-row-heading strong, .work-queue-items .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
 .diagnostics-list .m-row-subtitle { display: block; overflow-wrap: anywhere; }

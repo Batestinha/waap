@@ -18,7 +18,7 @@ import type { OperatorConsoleOperationsService } from './operationsService';
 
 const OVERVIEW_ACCOUNTS_PATH = '/platform/whatsapp-accounts-providers';
 const OVERVIEW_PLUGINS_PATH = installedPluginsPath;
-const OVERVIEW_REMOTE_ACCESS_PATH = '/operator-console/overview';
+const OVERVIEW_REMOTE_ACCESS_PATH = '/operator-console/notifications?focus=health';
 
 function assistantWorkflowIncident(count: number): OperatorConsoleOverviewIncident {
   return { id: 'assistant-workflows-stalled', severity: 'warning', domain: 'runtime',

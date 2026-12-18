@@ -22,6 +22,7 @@ import { crewAnchor } from '../app/accountSelection';
 
 import { MobileSections } from './MobileSections';
 import { WorkspaceMenu } from './WorkspaceMenu';
+import { useWorkspaceOrder } from './workspaceOrder';
 import { navIcon } from '../components/NavigationIcon';
 import { AccountMenu } from './AccountMenu';
 import { HeaderSlotContext } from './HeaderSlots';
@@ -235,6 +236,7 @@ export function OperatorLayout(props: {
   }
   const groups = [...workspaceTargets.values()].flatMap(page => page.workspace ? [page.workspace] : []);
   const storageKey = 'wabp.workspaceOrder.v1.' + JSON.stringify([props.session?.provider, props.session?.operatorId]);
+  const workspaceOrder = useWorkspaceOrder(storageKey, Boolean(props.session?.operatorId) && !machineRead);
   const sidebarKey = storageKey + '.sidebar';
   const [sidebarHidden, setSidebarHidden] = useState(() => {
     try { return localStorage.getItem(sidebarKey) === 'hidden'; } catch { return false; }
@@ -277,7 +279,7 @@ export function OperatorLayout(props: {
       icon: navIcon(page.accountNavigation?.icon ?? VIEW_ICONS[page.renderer]) ?? <List size={16} />,
     })) : [];
   const pageMenuLabel = `${activePage?.workspace?.label ?? 'Workspace'} pages`;
-  const workspaceLinks = !machineRead && groups.length ? <WorkspaceMenu key={storageKey} storageKey={storageKey} collapsed={false}
+  const workspaceLinks = !machineRead && groups.length ? <WorkspaceMenu key={storageKey} saved={workspaceOrder.saved} onReorder={workspaceOrder.reorder} collapsed={false}
       selected={workspaceId ?? activePageId} groups={groups}
       hrefFor={id => hrefFor(workspaceTargets.get(id)!, true)} onNavigate={() => setMobileNav(false)} /> :
       <AdwaitaNavigation className="operator-nav-menu" label="Operator pages"
@@ -442,15 +444,13 @@ export function OperatorLayout(props: {
 }
 
 const VIEW_ICONS: Partial<Record<OperatorConsolePageDescriptor['renderer'], Parameters<typeof navIcon>[0]>> = {
-  activity: 'activity',
   chatArchive: 'database',
   controls: 'settings',
   conversations: 'messages',
   notifications: 'attention',
-  overview: 'diagnostics',
   pluginCatalog: 'plugins',
   scopes: 'bot',
-  statistics: 'statistics',
+  statistics: 'activity',
   whatsAppAccountsProviders: 'devices',
 };
 

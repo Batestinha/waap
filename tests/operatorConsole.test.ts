@@ -19,6 +19,7 @@ import { pageIdForPath, routeForPage } from '../src/platform/operatorConsole/cli
 import { ResourceList } from '../src/platform/operatorConsole/client/src/components/ResourceList';
 import { TopContextBar } from '../src/platform/operatorConsole/client/src/layout/TopContextBar';
 import { archiveChatSections, archiveDirectoryGroups } from '../src/platform/operatorConsole/client/src/pages/archive/archiveHierarchy';
+import { OperatorWorkspaceOrderService, WORKSPACE_ORDER_PATH } from '../src/platform/operatorConsole/workspaceOrder';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import {
   OperatorConsoleOperationsService,
@@ -235,6 +236,39 @@ describe('operator console', () => {
     })).toBe('Unknown runtime admin action: official.community-events.adopt');
   });
 
+  it('keeps each operator\'s own workspace order on the server', async () => {
+    const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
+    const rows = new Map<string, unknown>();
+    const db = { botSetting: {
+      findUnique: vi.fn(async ({ where }: { where: { key: string } }) => rows.has(where.key) ? { valueJson: rows.get(where.key) } : null),
+      upsert: vi.fn(async ({ where, create }: { where: { key: string }; create: { valueJson: unknown } }) => { rows.set(where.key, create.valueJson); })
+    } };
+    const workspaceOrder = new OperatorWorkspaceOrderService(db as never);
+    const server = createOperatorConsoleServer({
+      config, auth: testOperatorConsoleAuth(config), workspaceOrder,
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: {} as never, operations: {} as never
+    });
+    try {
+      const url = WORKSPACE_ORDER_PATH;
+      const headers = authenticatedRequestHeaders();
+      const order = ['installation', 'operations', 'whatsapp'];
+      expect((await server.inject({ url, headers: { host: headers.host } })).statusCode).toBe(401);
+      expect((await server.inject({ url, headers })).json()).toEqual({ order: null });
+      const unsafe = { ...headers };
+      delete unsafe['x-topomare-csrf'];
+      expect((await server.inject({ method: 'PUT', url, headers: unsafe, payload: { order } })).statusCode).toBe(403);
+      for (const invalid of [{}, { order: [] }, { order: ['bots', 'bots'] }, { order: [1] }, { order, other: true }]) {
+        expect((await server.inject({ method: 'PUT', url, headers, payload: invalid })).statusCode).toBe(400);
+      }
+      expect(rows.size).toBe(0);
+      expect((await server.inject({ method: 'PUT', url, headers, payload: { order } })).json()).toEqual({ order });
+      expect((await server.inject({ url, headers })).json()).toEqual({ order });
+      const other = { provider: 'topomare', operatorId: 'somebody-else' } as never;
+      expect(await workspaceOrder.get(other)).toEqual({ order: null });
+    } finally { await server.close(); }
+  });
+
   it('authorizes bot directory requests and keeps presentation data out of the audit log', async () => {
     const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
     const read = vi.fn(async () => ({ bots: [] }));
@@ -278,21 +312,18 @@ describe('operator console', () => {
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
     expect(operationsTabs.find(page => page.id === 'work-queues')?.contextPicker).toBe('account');
-    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'Activity', 'Diagnostics', 'Statistics']);
+    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'History']);
     const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
       .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
     expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device pool' });
     expect(withDevices.find(page => page.id === 'dovecote')).toMatchObject({ renderer: 'dovecote', navLabel: 'Number inventory' });
     expect(withDevices.find(page => page.id === 'dovecote')?.navParentId).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
-      'operator-overview',
-      'operator-statistics',
+      'operator-history',
       'operator-notifications',
-      'operator-activity',
       'work-queues',
       'ai-routing',
       'chat-archive',
-      'profile-replies',
       'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
@@ -312,7 +343,8 @@ describe('operator console', () => {
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
-      navLabel: 'Profiles', path: '/settings/bot-profiles', routeAliases: [{ path: '/bot/scopes' }, { path: '/settings/shared-settings' }]
+      navLabel: 'Units', path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, { path: '/bot/scopes' }, { path: '/settings/shared-settings' },
+        { path: '/bots/profile-replies', search: '?scopeTab=replies' }, { path: '/runtime/messages', search: '?scopeTab=replies' }]
     });
     expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
     expect(settingsPages.find(page => page.id === 'chat-archive')).toMatchObject({
@@ -323,7 +355,7 @@ describe('operator console', () => {
       ] }
     });
     expect(settingsPages.filter(page => page.workspace?.id === 'bots' && !page.navHidden).map(page => page.navLabel).sort())
-      .toEqual(['Profiles', 'Roster']);
+      .toEqual(['Roster', 'Units']);
     expect(settingsPages.find(page => page.id === 'message-formats')).toMatchObject({
       path: '/platform/message-formats', controlFilter: { ids: expect.any(Array) }
     });
@@ -336,13 +368,18 @@ describe('operator console', () => {
     for (const removed of ['group.addGroup', 'group.mode', 'account.setKnownType', 'account.setAccessPlane', 'account.setScopedRole']) {
       expect(actionIds).not.toContain(removed);
     }
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-overview')).toMatchObject({
-      title: 'Diagnostics',
-      renderer: 'overview',
-      apiPath: '/api/v1/operator-console/overview',
-      path: '/operator-console/overview',
-      mutation: 'none',
-      refreshIntervalMs: 10000
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-notifications')).toMatchObject({
+      title: 'Attention',
+      renderer: 'notifications',
+      path: '/operator-console/notifications',
+      routeAliases: ['/operator-console/overview', '/runtime/remote-access', '/runtime/secrets'].map(path => ({ path, search: '?focus=health' }))
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-history')).toMatchObject({
+      title: 'History',
+      renderer: 'statistics',
+      apiPath: '/api/v1/operator-console/statistics',
+      path: '/operations/history',
+      routeAliases: [{ path: '/operations/activity', search: '?view=activity' }, { path: '/operations/statistics', search: '?view=statistics' }]
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');
@@ -395,7 +432,7 @@ describe('operator console', () => {
       'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'WhatsApp Remote', 'Platform', 'Operations'
     ]);
     expect(settingsPages.filter(page => page.navParentId).map(page => [page.id, page.navParentId])).toEqual([
-      ['profile-replies', 'scopes'], ['dovecote', 'whatsapp-accounts-providers']
+      ['dovecote', 'whatsapp-accounts-providers']
     ]);
     expect(manifest.modules.find((module) => module.id === 'container-runtime')?.actions).toEqual([]);
     expect(manifest.modules.find((module) => module.id === 'platform-settings')?.actions).not.toEqual(expect.arrayContaining([
@@ -3916,8 +3953,8 @@ describe('operator console', () => {
     expect(scopesPage).not.toContain("setFieldValue('scopeId'");
     expect(app).toContain('Community member archive access');
     expect(app).not.toContain('Command history fetch');
-    expect(scopesPage).toContain("withQueryParams('/bots/profile-replies', {");
-    expect(scopesPage).toContain('Edit profile replies and notices');
+    expect(scopesPage).toContain('<ProfileRepliesPanel');
+    expect(scopesPage).not.toContain('/bots/profile-replies');
     expect(app).toContain('function ArchiveEntryPolicy');
     expect(app).toContain('Enabled by the account policy');
     expect(app).not.toContain('Global toggle enabled: /history fetch is on for all archived groups.');
@@ -4398,13 +4435,13 @@ describe('operator console', () => {
     const app = operatorClientSource();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(app).toContain('function OverviewPage');
-    expect(app).toContain('overview: (props) => <OverviewPage');
+    expect(app).toContain('function HealthPanel');
+    expect(app).toContain('<HealthPanel focused=');
     expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}');
     expect(app).toContain("runtime.running ? 'restart' : 'start'");
     expect(modules).toContain("id: 'operator-overview'");
-    expect(modules).toContain("path: '/operator-console/overview'");
-    expect(modules).toContain("renderer: 'overview'");
+    expect(modules).toContain("'/operator-console/overview'");
+    expect(modules).not.toContain("renderer: 'overview'");
     expect(app).toContain('function QuickActions');
     expect(app).toContain('function WorkbenchPage');
     expect(modules).not.toContain("title: 'Command Parity'");

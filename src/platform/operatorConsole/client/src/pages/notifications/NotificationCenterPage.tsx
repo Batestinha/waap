@@ -10,6 +10,7 @@ import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
 import { PageSearch } from '../../components/PageSearch';
+import { HealthPanel } from '../overview/HealthPanel';
 import { NotificationPreferences } from './NotificationPreferences';
 import type { AsyncState } from '../../components/AsyncState';
 import { ApiError, api, errorMessage } from '../../api/client';
@@ -66,7 +67,11 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
     q: query
   }), [props.page.apiPath, status, severity, domain, query]);
   const state = useNotificationPages(path, props.refreshKey, props.onAuthLost);
-  return (
+  const [healthRefresh, setHealthRefresh] = useState(0);
+  const listed = state.data || state.error
+    ? (state.data?.notifications ?? []).filter(item => !item.dismissedAt && !item.resolvedAt && !item.archivedAt).map(item => item.sourceId)
+    : undefined;
+  return (<>
     <AsyncBoundary state={state}>
       {(data) => (
         <NotificationCenterContent
@@ -84,11 +89,16 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
           setQuery={setQuery}
           reload={() => {
             state.reload();
+            setHealthRefresh(value => value + 1);
           }}
         />
       )}
     </AsyncBoundary>
-  );
+    <div className="m-page attention-health">
+      <HealthPanel focused={params.get('focus') === 'health'} listed={listed} refreshKey={props.refreshKey + healthRefresh}
+        onAuthLost={props.onAuthLost} reloadRuntimes={() => void props.runtimeContext.reload()} />
+    </div>
+  </>);
 }
 
 function NotificationCenterContent(props: {
@@ -148,8 +158,6 @@ function NotificationCenterContent(props: {
   const summary = props.data.summary;
   const moreFilters = (props.severity ? 1 : 0) + (props.domain ? 1 : 0);
   const filtered = Boolean(moreFilters || props.query.trim());
-  const emptyDescription = !filtered && props.status === 'active'
-    ? 'This list shows open notifications. Check Diagnostics for service health and connection details.' : undefined;
   const title = attentionEmpty(props.status, filtered, summary.active, props.fresh);
   const clear = () => {
     props.setQuery(''); props.setSeverity(undefined); props.setDomain(undefined); select(null);
@@ -196,7 +204,7 @@ function NotificationCenterContent(props: {
       </div>
       <>
         {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
-        {!props.data.notifications.length && <EmptyState compact icon={<BellOff size={22} />} title={title} description={emptyDescription}
+        {!props.data.notifications.length && <EmptyState compact icon={<BellOff size={22} />} title={title}
           action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />}
         {quietHistory(showTask)}
         {loadMore}

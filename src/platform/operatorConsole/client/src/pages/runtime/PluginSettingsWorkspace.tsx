@@ -94,7 +94,6 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const scopeId = params.get('scopeId') ?? '';
   const options = asRecord(props.page.rendererOptions);
   const allowAccountDefault = options.allowAccountDefault === true;
-  const profileReplies = options.profileOnly === true;
   const pluginId = stringValue(options.pluginId);
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const scopeRows = asArray(scopes.data).map(asRecord).filter(scope => scope.kind !== 'GLOBAL');
@@ -125,7 +124,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
     .flatMap(module => module.pages.filter(page => page.renderer === 'pluginSettings'))
     .sort((a,b) => a.title.localeCompare(b.title));
   const profilePicker = <div className="plugin-config-scope m-setting-rows">
-        <SettingRow label="Bot Profile" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : profileReplies ? 'These replies apply to conversations that use this Bot Profile.' : 'Each Bot Profile keeps its own plugin settings.'}>
+        <SettingRow label="Bot Profile" help={allowAccountDefault ? 'Bot defaults apply everywhere unless a Bot Profile overrides them.' : 'Each Bot Profile keeps its own plugin settings.'}>
           <ProfilePicker aria-label="Bot Profile" value={scopeId || (allowAccountDefault ? '' : null)}
             placeholder="Choose a Bot Profile" options={scopeOptions}
             onChange={value => { choose({ runtimeBindingId, scopeId: value ?? '' }); setContextOpen(false); }} />
@@ -149,7 +148,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
       {scopeId && scopes.data && !validScope ? <Alert tone="warning" withIcon title="This Bot Profile is unavailable. Choose a profile from the library." /> : null}
       {!phone && profileSwitch}
       {validScope ? <AsyncBoundary state={controls}>{data => <PluginConfigEditor desktopChrome key={`${pluginId}:${runtimeBindingId}:${scopeId}`}
-        pluginId={pluginId} pluginName={props.page.title} profileReplies={profileReplies} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
+        pluginId={pluginId} pluginName={props.page.title} scopeId={scopeId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         workspacePanel={panel => {
           if (!configurationIds.has(panel.descriptor.id)) return undefined;
@@ -160,7 +159,7 @@ function EditablePluginSettings(props: RoutedPageProps) {
             : <Alert tone="info" title="This plugin is disabled in this profile." />}</AsyncBoundary>;
         }}
         onChanged={() => {}} controls={data.controls.filter(control => !toolControls.has(control.descriptor.id))} reloadControls={controls.reload} />}</AsyncBoundary>
-        : !scopeId ? <EmptyState icon={<Package size={22} />} title={profileReplies ? "Choose whose replies to edit" : "Choose where these settings apply"} description={profileReplies ? "Select a Bot Profile to see its replies and notices." : "Plugins are set up separately for each Bot Profile, and apply to chats using that profile."} /> : null}
+        : !scopeId ? <EmptyState icon={<Package size={22} />} title="Choose where these settings apply" description="Plugins are set up separately for each Bot Profile, and apply to chats using that profile." /> : null}
     </>}
   </div>;
   return <div className="m-page plugin-config-page">

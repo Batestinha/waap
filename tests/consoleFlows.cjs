@@ -11,7 +11,7 @@ const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
   ['whatsapp-web','WhatsApp Remote','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
   ['plugin-catalog','Store','pluginCatalog'],['installed-plugins','Plugins','pluginCatalog'],['operator-notifications','Attention','notifications'],
-  ['operator-overview','Diagnostics','overview'],['operator-statistics','Statistics','statistics'],['ai-routing','AI Routing','aiRouting'],
+  ['operator-history','History','statistics'],['ai-routing','AI Routing','aiRouting'],
   ['platform-language','Language','language'],['primary-device','Device pool','primaryDevice']
 ].map(([id,title,renderer],order)=>({id,title,navLabel:title,renderer,order,apiPath:'/api/'+id,path:'/'+id,
   ...(id==='chat-archive'?{runtimeContext:'single-required'}:{}),
@@ -27,16 +27,16 @@ const bots=['Alba','Birch'].map((label,i)=>({label,whatsAppAccountDisplayName:la
 const [employer,member]=bots.map(b=>({id:b.runtimeBindingId,displayName:b.label,linked:true,desiredRunning:true}));
 const summary={critical:1,active:1,warning:0,unread:1,collection:{stale:false}},now=new Date().toISOString(),from=new Date(Date.now()-6*86400000).toISOString();
 const fixtures={manifest,appearance:{phone:{theme:'light'},desktop:{theme:'light',density:'comfortable'}},session:{displayName:'Operator',provider:'oidc',authorizationKind:'owner',permissions:{full:true}},'runtime-context':{bots,counts:{total:2,running:2}},summary,
-  bots: {bots:bots.map(b=>({id:b.runtimeBindingId,name:b.label,whatsAppAccountId:b.whatsAppAccountId})),
+  bots: {bots:bots.map(b=>({id:b.runtimeBindingId,name:b.label,whatsAppAccountId:b.whatsAppAccountId,routes:[]})),profiles:[{id:'club',name:'Club profile'}],
     accounts:bots.map(b=>({id:b.whatsAppAccountId,bindingId:b.runtimeBindingId,restrictions:[]})),
     units:{unassigned:[],crews:[{id:'demo',name:'Alba + Birch'}],managed:[{
       id:'riverside',kind:'GROUP',name:'Riverside club',responsible:'Alba + Birch',owner:{crewId:'demo',defaultProfileId:'club'},
-      profiles:[{id:'club',name:'Club profile'}],members:[{botId:'b0',name:'Alba',profileId:'club'}],chats:[],gaps:0
+      profiles:[{id:'club',name:'Club profile'}],members:[{botId:'b0',bindingId:'b0',name:'Alba',profileId:'club',ready:true,specialist:false,gaps:0,coverage:[]}],chats:[],gaps:0
     }]},rules:[],pendingVoices:0},
   'crew.overview':{result:{crews:[{id:'demo',employer,employerBindingId:'b0',workers:[{bindingId:'b1',binding:member,duties:[],readiness:{groups:{gaps:[]}}}]}],available:[]}},
   'crew.inbox':{result:{bots:bots.map(b=>({bindingId:b.runtimeBindingId,name:b.label,standing:b.crew.role})),items:['Riverside club','Alex'].map((title,i)=>({type:'chat',chat:{id:i?'alex@s.whatsapp.net':'club@g.us',defaultSender:'b1',kind:i?'personal':'group',title,messageCount:4,lastMessage:{text:'Hello',sentAt:now,authorName:'Alex',type:'text'},lastMessageAt:now,bots:[{bindingId:'b0',present:false,acts:false},{bindingId:'b1',present:true,acts:true}]}})),total:2}},
   'whatsapp-accounts-providers':{runtimes:bots,sessions:[],accounts:bots.map(b=>({whatsAppAccountId:b.whatsAppAccountId,displayName:b.label,providerLinks:[],sessionIds:[]}))},
-  'operator-statistics':{crews:[],commands:[],series:[],from,historicalFrom:from,started:from,totals:{messages:23},averageSendMs:null},
+  'operator-history':{crews:[],commands:[],series:[],from,historicalFrom:from,started:from,totals:{messages:23},averageSendMs:null},
   'operator-notifications':{generatedAt:now,summary,notifications:[{id:'power',title:'Service unavailable',primaryLabel:'Alba',severity:'critical',domain:'runtime',detail:'Service did not respond.',occurredAt:now,actions:[]}]},
   inventory:{available:false,numbers:[],slots:[]},list:[{name:'Club profile',kind:'GROUP',id:'club',pluginCount:1}],
   'plugin-store':{plugins:['Club Calendar','Photo Library','Weather'].map((name,i)=>({name,pluginId:'sample'+i,installed:true,installedVersion:'1.2.0',latestCompatibleVersion:'1.3.0',category:'Tools',description:'Example plugin for club members.',updateAvailable:i===2}))},
@@ -47,7 +47,7 @@ fixtures.tree={orphanChildGroups:[],standaloneGroups:[],communities:[],groups:[]
 fixtures.detail={...fixtures.list[0],pluginInstances:[{pluginId:'sample0',enabled:true}]};
 Object.assign(fixtures,{
   provider:{provider:'local',productLabel:'WAAP'},
-  detail: { name: 'Club profile', pluginInstances: [{ pluginId: 'sample0', enabled: true }],
+  detail: { id: 'club', name: 'Club profile', pluginInstances: [{ pluginId: 'sample0', enabled: true }],
     summary: '2 upcoming', rows: [{ label: 'Next event', value: 'Riverside walk · 20 Dec · 10:00' }] },
   'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],
     bots:fixtures['crew.inbox'].result.bots.map(bot=>({...bot,enrollmentStatus:'ACTIVE',profile:{id:'club',name:'Club profile',direct:true},acts:true,enabledPluginIds:[]}))}},
@@ -55,7 +55,7 @@ Object.assign(fixtures,{
   'transfer-units':fixtures.list,'scope.transfer.overview':{result:{scope:fixtures.detail,ownerBindings:[employer],candidates:[member],plan:null,queuedJobs:null,transfers:[]}},
   onboarding:{available:true,onboarding:null},controls:{controls:[]},targets:[{id:'club@g.us',label:'Riverside club'}],
   'control-panel':{installed:[],available:[],packs:[],languages:[]},'audit.recent':{result:[]},
-  'operator-overview':{overallStatus:'ok',generatedAt:now,summary:{totalAccounts:2,totalRuntimes:2,whatsappReadyRuntimes:2,runningRuntimes:2,installedPlugins:3,actionRequired:1,pluginUpdates:1},
+  overview:{overallStatus:'ok',generatedAt:now,summary:{totalAccounts:2,totalRuntimes:2,whatsappReadyRuntimes:2,runningRuntimes:2,installedPlugins:3,actionRequired:1,pluginUpdates:1},
     health:{database:{ok:true},runtimeBridge:{unavailable:0}},incidents:[],runtimes:[],plugins:{rows:[],installed:3,updatesAvailable:1}},
   status:{available:false,connected:false,settings:{overlayEnabled:false},state:"idle",providers:[],slots:[],capacity:[]},'primary-device':{available:true,slots:[],activity:{kind:'idle',text:'Ready'},capacity:[]},
   'chat.serving':{result:{crews:[],kind:'group',chatId:'club@g.us',fixture:{fixture:false,reason:null,source:null}}},'native-controls':{controls:[]}
@@ -595,7 +595,7 @@ async function run(browser,width,lang){
         storage:{kind:'internal'},sensitivity:{sensitive:false},ui:{widget:'builder',builderId:'generic.console-view.v1',
           builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda',create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}}
     ]};
-    fixtures['operator-overview'].runtimes = [{...bots[0],running:false,whatsappReady:false,bridgeActionsAvailable:true,
+    fixtures.overview.runtimes = [{...bots[0],running:false,whatsappReady:false,bridgeActionsAvailable:true,
       lifecycleActionsAvailable:true,lastError:'Connection unavailable. Check this account before continuing.'}];
     const visible = selector => page.waitForSelector(selector,{visible:true,timeout:4500});
     const bar = '[data-ui=workspace-mobile-bar]';
@@ -605,9 +605,15 @@ async function run(browser,width,lang){
       for (const [label,extra] of labels) assert.equal(extra,0,label+' overflow');
       for (const label of expected) assert(labels.some(([value])=>value===label),JSON.stringify(labels));
     };
-    await go('/operator-overview');
+    // A problem dismissed from the list but still happening stays visible in Health; a stopped bot shows once, in its own row.
+    fixtures.overview.incidents = [['workflows-stalled','Workflows are stalled'],['runtime-stopped-'+bots[0].runtimeBindingId,'Bot runtime is stopped']]
+      .map(([id,title])=>({id,title,severity:'warning',domain:'runtime',detail:'Still happening.',actions:[]}));
+    await go('/operator-notifications?focus=health');
     await shot('diagnostics');
     await visible('.diagnostics-list .m-row-trailing');
+    const health = await page.$eval('.diagnostics-page',el=>el.innerText);
+    assert.match(health,/Also happening now[\s\S]*Workflows are stalled/);
+    assert.doesNotMatch(health,/Bot runtime is stopped/);
     await labelsFit(['Queues']);
     if (phone) assert(await page.$eval('.diagnostics-list .m-row:has(.m-row-trailing)',row=>{
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
@@ -641,11 +647,14 @@ async function run(browser,width,lang){
     await go('/bots/profile-replies?scopeId=club&runtimeBindingId=b0');
     await shot('replies');
     await visible('.profile-reply-preview strong');
+    // The old page opens the Replies tab of the profile, inside its unit.
+    assert.equal(new URL(page.url()).searchParams.get('scopeTab'),'replies');
+    assert.equal(await page.$eval('.profile-sections [role=tab][aria-selected=true]',el=>el.innerText.trim()),'Replies');
+    await page.$eval('.profile-reply-preview strong',el=>el.scrollIntoView({block:'center'}));
     assert(await page.$eval('.profile-reply-preview strong',el=>{
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }));
-    assert.equal(await page.$$eval('.view-panel', rows => rows.length), 1);
     await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
     await shot('plugin-search');
     await visible('.message-search-row');
@@ -674,6 +683,70 @@ async function run(browser,width,lang){
       assert.equal(await page.$eval('[aria-label="Sync chats and contacts"]',el=>el.innerText.trim()),'Sync chats and contacts');
     }
     assert.deepEqual(errors,[]);
+    await browserContext.close();
+    return;
+  }
+  if (process.env.WORKSPACE_ORDER) {
+    page.setDefaultTimeout(8000);
+    const phone = width < 992;
+    const cacheKey = 'wabp.workspaceOrder.v1.' + JSON.stringify(['oidc', 'order-operator']);
+    const standard = ['Operations', 'Chats', 'Bots', 'WhatsApp Remote', 'WAAPS', 'Accounts & Devices', 'Platform'];
+    const menu = 'nav[aria-label="Workspaces"]';
+    const saves = () => writes.filter(write => write.key === 'workspace-order').map(write => JSON.parse(write.data).order);
+    const order = async () => {
+      if (phone && !await page.$(menu)) await page.click('[aria-label="Open workspaces"]');
+      await page.waitForSelector(menu + ' a', { visible: true });
+      return page.$$eval(menu + ' li a', links => links.map(link => link.textContent.trim()));
+    };
+    // The order arrives after the first paint, so wait for it instead of reading once.
+    const expectOrder = async expected => {
+      let actual;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        actual = await order();
+        if (actual.join() === expected.join()) return;
+        await wait(100);
+      }
+      assert.deepEqual(actual, expected);
+    };
+    fixtures.session = { ...fixtures.session, operatorId: 'order-operator' };
+    fixtures['workspace-order'] = { order: null };
+    await page.goto('http://test.invalid/');
+    await page.waitForFunction(() => location.pathname === '/operator-notifications');
+    await expectOrder(standard);
+    assert.deepEqual(saves(), [], 'the default order is not saved as a choice');
+    await shot('workspace-order-default');
+
+    await page.evaluate(label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label).click(), 'Edit order');
+    await page.waitForSelector('[aria-label="Drag Platform"]', { visible: true });
+    await page.focus('[aria-label="Drag Platform"]');
+    await page.keyboard.press('Space'); await wait();
+    await page.keyboard.press('ArrowUp'); await wait();
+    await page.keyboard.press('Space'); await wait();
+    const moved = [...standard.slice(0, 5), 'Platform', 'Accounts & Devices'];
+    await expectOrder(moved);
+    const savedIds = ['operations', 'whatsapp', 'bots', 'native-ui', 'plugins', 'installation', 'accounts'];
+    assert.deepEqual(saves(), [savedIds]);
+
+    // Another browser, or the same one at a new address: only the server knows the order.
+    fixtures['workspace-order'] = { order: savedIds };
+    await page.evaluate(() => localStorage.clear());
+    await page.goto('http://test.invalid/');
+    await expectOrder(moved);
+    assert.deepEqual(saves(), [savedIds]);
+
+    // An order from before the server kept it is handed over once.
+    fixtures['workspace-order'] = { order: null };
+    await page.evaluate((key, ids) => localStorage.setItem(key, JSON.stringify(ids)), cacheKey, ['bots', 'operations']);
+    await page.goto('http://test.invalid/');
+    await expectOrder(['Bots', 'Operations', 'Chats', 'WhatsApp Remote', 'WAAPS', 'Accounts & Devices', 'Platform']);
+    assert.deepEqual(saves(), [savedIds, ['bots', 'operations']]);
+
+    // The server's order wins over an older copy in this browser.
+    fixtures['workspace-order'] = { order: savedIds };
+    await page.goto('http://test.invalid/');
+    await expectOrder(moved);
+    assert.deepEqual(saves(), [savedIds, ['bots', 'operations']]);
+    assert.deepEqual(errors, []);
     await browserContext.close();
     return;
   }
@@ -724,7 +797,7 @@ async function run(browser,width,lang){
       return [fontSize, fontWeight, lineHeight];
     });
     fixtures.notifications = fixtures['operator-notifications'];
-    await go('/operator-overview');
+    await go('/operator-notifications?focus=health');
     await page.waitForSelector('.diagnostics-page .m-section-title', { visible: true });
     assert.deepEqual(await typography(title), ['16px', '700', '20px']);
     const section = await typography('.diagnostics-page .m-section-title');
@@ -739,11 +812,11 @@ async function run(browser,width,lang){
     const icons = new Map(await page.$$eval(pages + ' a', links =>
       links.map(link => [link.innerText.trim(), link.querySelector('svg')?.classList[1]])));
     if (mobile && await page.$(more)) await cancel();
-    assert.deepEqual(['Attention', 'Activity', 'Diagnostics', 'Statistics'].map(label => icons.get(label)),
-      ['lucide-bell', 'lucide-activity', 'lucide-stethoscope', 'lucide-chart-no-axes-column']);
+    assert.deepEqual(['Attention', 'History'].map(label => icons.get(label)),
+      ['lucide-bell', 'lucide-activity']);
     await shot('consistent-diagnostics');
 
-    await go('/operator-statistics');
+    await go('/operator-history?view=statistics');
     await page.waitForSelector('.statistics-page .m-section-title', { visible: true });
     assert.deepEqual(await typography('.statistics-page .m-section-title'), section);
     assert.deepEqual(await typography('.statistics-page [data-ui="card-title"]'), section);
@@ -901,7 +974,7 @@ async function run(browser,width,lang){
   if (process.env.SECTION_LAYOUT) {
     const mobile = width < 600;
     const available = manifest.modules[0].pages;
-    const source = available.find(p=>p.id==='operator-overview');
+    const source = available.find(p=>p.id==='operator-history');
     if (!available.some(p=>p.id==='sample-5')) for(let n=5;n<=7;n++) {
       available.push({...source,id:'sample-'+n,path:'/sample-'+n,navLabel:'Report '+n,order:100+n});
     }
@@ -1424,8 +1497,8 @@ async function run(browser,width,lang){
       ['transfer','/crews?tab=move&unitId=club'],['profiles','/settings/bot-profiles'],
       ['accounts','/whatsapp-accounts-providers'],['connect','/whatsapp-accounts-providers?connect=external'],
       ['native','/native-ui'],['pool','/primary-device'],['installed','/plugin-catalog'],['store','/plugin-catalog?view=store'],
-      ['sources','/plugin-catalog?view=sources'],['setup','/sample-settings?scopeId=club&runtimeBindingId=b0'],['tools','/sample-settings?scopeId=club&runtimeBindingId=b0&tab=tools&targetId=club%40g.us'],['queues','/operations/work?scopeId=stale'],['activity','/operations/activity'],
-      ['diagnostics','/operator-overview'],['statistics','/operator-statistics'],['routing','/ai-routing?previewBot=b0'],
+      ['sources','/plugin-catalog?view=sources'],['setup','/sample-settings?scopeId=club&runtimeBindingId=b0'],['tools','/sample-settings?scopeId=club&runtimeBindingId=b0&tab=tools&targetId=club%40g.us'],['queues','/operations/work?scopeId=stale'],['activity','/operator-history'],
+      ['health','/operator-notifications?focus=health'],['statistics','/operator-history?view=statistics'],['routing','/ai-routing?previewBot=b0'],
       ['languages','/installation/language-packs']
     ]){
       await go(path);
