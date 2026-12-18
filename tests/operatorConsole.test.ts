@@ -309,7 +309,8 @@ describe('operator console', () => {
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
-      navLabel: 'Profiles', path: '/settings/bot-profiles', routeAliases: [{ path: '/bot/scopes' }, { path: '/settings/shared-settings' }]
+      navLabel: 'Units', path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, { path: '/bot/scopes' }, { path: '/settings/shared-settings' },
+        { path: '/bots/profile-replies', search: '?scopeTab=replies' }, { path: '/runtime/messages', search: '?scopeTab=replies' }]
     });
     expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
     expect(settingsPages.find(page => page.id === 'chat-archive')).toMatchObject({
@@ -320,7 +321,7 @@ describe('operator console', () => {
       ] }
     });
     expect(settingsPages.filter(page => page.workspace?.id === 'bots' && !page.navHidden).map(page => page.navLabel).sort())
-      .toEqual(['Profiles', 'Roster']);
+      .toEqual(['Roster', 'Units']);
     expect(settingsPages.find(page => page.id === 'message-formats')).toMatchObject({
       path: '/platform/message-formats', controlFilter: { ids: expect.any(Array) }
     });
