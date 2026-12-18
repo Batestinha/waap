@@ -331,3 +331,11 @@ html[data-theme], html[data-theme] body { background-color: var(--console-bg); }
   [data-theme] .whatsapp-web-floating .whatsapp-web-tool-label { display: none; }
   [data-theme] .whatsapp-web-floating-tools button { padding-inline: 4px; }
 }
+/* Give longer names their natural share of the five navigation targets. */
+@media (max-width: 380px) {
+  [data-theme] .operator-shell [data-ui="workspace-mobile-bar"] > :is(a, button) {
+    flex: 1 1 auto;
+    min-inline-size: 44px;
+    padding-inline: 0;
+  }
+}
