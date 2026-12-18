@@ -141,7 +141,13 @@ describe('operator WhatsApp boundaries',() => {
     expect(pages.find(page=>page.id === 'chat-archive')).toMatchObject({ path:'/chats', title:'Chats', contextPicker:'crew' });
     // A page may move (scopes: /bot/scopes -> /settings/bot-profiles), but its original path stays a plain route alias.
     for(const page of original){
-      const replacement = page.id === 'platform-messages' ? 'profile-replies' : page.id === 'platform-language' ? 'language-packs' : page.id;
+      if (page.id === 'platform-messages') {
+        // Replies are a tab of the Bot Profile editor; both old pages open it there.
+        const aliases = pages.find(candidate => candidate.id === 'scopes')?.routeAliases;
+        for (const path of [page.path, '/bots/profile-replies']) expect(aliases).toContainEqual({ path, search: '?scopeTab=replies' });
+        continue;
+      }
+      const replacement = page.id === 'platform-language' ? 'language-packs' : page.id;
       const presented=pages.find(candidate=>candidate.id === replacement);
       expect(presented,page.id).toBeDefined();
       expect([presented?.path,...(presented?.routeAliases ?? []).filter(alias=>!alias.search).map(alias=>alias.path)],page.id).toContain(page.path);

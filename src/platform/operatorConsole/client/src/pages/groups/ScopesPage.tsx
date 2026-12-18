@@ -5,8 +5,9 @@ import { ActionIcon } from '../../components/ActionIcon';
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { pluginSettingsPath } from '../../../../pluginSettingsLayout';
+import { ProfileRepliesPanel } from './ProfileRepliesPanel';
 import { ProfileUsagePanel } from './ProfileUsagePanel';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -62,7 +63,6 @@ export function ScopeDetail(props: {
 }): ReactElement {
   const [params] = useSearchParams();
   const scopeId = stringValue(props.scope.id);
-  const navigate = useNavigate();
   const requestedTab = params.get('scopeTab');
   const linkedTab = props.language ? 'language' : params.get('scopeId') === scopeId && (requestedTab === 'receipts' || requestedTab === 'ai' || requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
@@ -96,14 +96,10 @@ export function ScopeDetail(props: {
   }, [activeDrawer]);
   const isGlobal = stringValue(props.scope.kind) === 'GLOBAL';
 
-  const repliesPath = withQueryParams('/bots/profile-replies', { scopeId, runtimeBindingId: props.runtimeBindingId });
-  const selectPanel = (key: string) => {
-    if (key === 'replies') navigate(repliesPath);
-    else setActiveDrawer(key as ScopeConfigDrawer);
-  };
   const panels = [
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel settingsPaths={props.settingsPaths} runAction={lifecycle.runAction} scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
-      ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<Button href={repliesPath}>Edit profile replies and notices</Button> }] : []),
+      ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<ProfileRepliesPanel key={scopeId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId}
+        actions={props.actions} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /> }] : []),
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'receipts', label:'Read receipts', children:<Space direction="vertical">
         <BodyText type="secondary">Send a read receipt after the bot processes a message.</BodyText>
@@ -121,7 +117,7 @@ export function ScopeDetail(props: {
       detail={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
       action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
         refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
-    <div ref={sections} className="profile-section-frame"><ViewTabs className="profile-sections" value={activeDrawer} onValueChange={selectPanel} views={panels} /></div>
+    <div ref={sections} className="profile-section-frame"><ViewTabs className="profile-sections" value={activeDrawer} onValueChange={key => setActiveDrawer(key as ScopeConfigDrawer)} views={panels} /></div>
   </Space>;
 }
 
