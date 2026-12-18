@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { FailoverAssistantModel, type AssistantAccountRecord } from '../src/platform/nlAssistant/accounts';
-import { resolveAssistantScopeLocality } from '../src/platform/nlAssistant/aiRouting';
+import { assertAssistantScopeUsable, type AssistantTaskLocality } from '../src/platform/nlAssistant/aiRouting';
 import { protectTemplateSyntax } from '../src/platform/i18n/protectedTranslationText';
 import { buildTranslationEntry, validateTranslatedValue } from '../src/platform/i18n/languagePackTranslation';
 import { qualificationEvidence, translationCorpus } from '../src/platform/i18n/translationQualification';
@@ -14,36 +14,35 @@ const local: AssistantAccountRecord = { id: 'local', label: 'Local', provider: '
   endpoint: 'http://localhost:11434/api/chat', position: 2, encryptedCredential: null, enabled: true, health: 'ready', cooldownUntil: null, consecutiveFailures: 0 };
 const cloud: AssistantAccountRecord = { ...local, id: 'cloud', provider: 'openai', position: 1, endpoint: null };
 const request = { system: 'translate', data: '[]', schema: { type: 'object' }, inputBytes: 1024, outputTokens: 64 };
-function router(scope: () => Promise<'any' | 'local-only'>, reservations: string[]) {
+function router(assertScope: () => Promise<void>, reservations: string[], locality: AssistantTaskLocality = 'local-first') {
   return new FailoverAssistantModel({ store: { listActive: async () => [cloud, local], recordFailure: vi.fn(async () => {}), recordSuccess: vi.fn(async () => {}) },
-    task: { pluginId: 'official.example', locality: 'local-first' }, scopeLocality: scope, attemptTimeoutMs: 2000,
+    task: { pluginId: 'official.example', locality }, assertScope, attemptTimeoutMs: 2000,
     createModel: account => ({ decide: async () => { throw new Error('conversation'); },
       classify: async () => { reservations.push(account.id); return { text: account.id === 'local' ? 'bad' : '{"value":1}', inputTokens: 3 }; } }) });
 }
 describe('routed translation', () => {
   it('tries local first and charges malformed structured output before failing over', async () => {
     const calls: string[] = [];
-    const execution = router(async () => 'any', calls);
+    const execution = router(async () => {}, calls);
     expect(await execution.structured(request, () => true, (text, account) => [JSON.parse(text), account.provider])).toEqual([{ value: 1 }, 'openai']);
     expect(calls).toEqual(['local','cloud']);
     expect(execution.usageSummary()).toMatchObject({ calls: 2, failedCalls: 1, inputTokens: 6 });
   });
-  it('rechecks the current scope before a cloud fallback', async () => {
-    let reads = 0;
+  it('sends nothing for a scope this bot may not use, and keeps a local-only task off the cloud', async () => {
     const calls: string[] = [];
-    const execution = router(async () => ++reads === 1 ? 'any' : 'local-only', calls);
-    await expect(execution.structured(request, () => true, text => JSON.parse(text))).rejects.toThrow();
+    await expect(router(async () => { throw new Error('AI scope is unavailable.'); }, calls)
+      .structured(request, () => true, text => JSON.parse(text))).rejects.toThrow('unavailable');
+    expect(calls).toEqual([]);
+    await expect(router(async () => {}, calls, 'local-only').structured(request, () => true, text => JSON.parse(text))).rejects.toThrow();
     expect(calls).toEqual(['local']);
   });
-  it('fails closed across account boundaries and walks inherited locality', async () => {
-    const findUnique = vi.fn().mockResolvedValueOnce({ parentScopeId: 'parent' }).mockResolvedValueOnce({ assistantAiPolicy: { locality: 'local-only' } }).mockResolvedValue(null);
-    const db = { botProfile: { findUnique } } as unknown as PrismaClient;
-    expect(await resolveAssistantScopeLocality(db, 'child', 'account')).toBe('local-only');
-    expect(findUnique.mock.calls.every(([arg]) => arg.where.whatsAppAccountId === 'account')).toBe(true);
-    await expect(resolveAssistantScopeLocality(db, 'foreign', 'account')).rejects.toThrow('unavailable');
-    await expect(resolveAssistantScopeLocality(db, 'missing')).rejects.toThrow('unavailable');
-    findUnique.mockResolvedValue({ parentScopeId: 'cycle' });
-    await expect(resolveAssistantScopeLocality(db, 'cycle')).rejects.toThrow('hierarchy');
+  it('refuses a scope across account boundaries', async () => {
+    const findFirst = vi.fn().mockResolvedValueOnce({ id: 'own' }).mockResolvedValue(null);
+    const db = { botProfile: { findFirst }, unitChat: { findMany: async () => [] } } as unknown as PrismaClient;
+    await expect(assertAssistantScopeUsable(db, 'own', 'account')).resolves.toBeUndefined();
+    await expect(assertAssistantScopeUsable(db, 'foreign', 'account')).rejects.toThrow('unavailable');
+    await expect(assertAssistantScopeUsable(db, 'missing')).rejects.toThrow('unavailable');
+    await expect(assertAssistantScopeUsable(db, undefined, 'account')).resolves.toBeUndefined();
   });
   it('requires complete reviewed evidence, and restricts candidate traffic to the fixed public corpus', async () => {
     expect(translationCorpus('en','pt-PT')).toHaveLength(40);

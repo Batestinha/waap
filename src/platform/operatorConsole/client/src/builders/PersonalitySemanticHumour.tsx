@@ -1,4 +1,4 @@
-import { useFeedback, InputNumber, ComboBox, BodyParagraph } from "#ui";
+import { useFeedback, InputNumber, Switch, BodyParagraph } from "#ui";
 
 import { useId } from 'react';
 import type { ConsolePersonalityState } from '../../../types';
@@ -23,16 +23,6 @@ const limits = [
   ['historyDays', 'Archive lookback in days', 0, 7]
 ] as const;
 
-function accountOptions(accounts: State['accounts'], provider: 'ollama' | 'openai', selected: string | null) {
-  const options = accounts.filter(account => account.provider === provider).map(account => ({
-    value: account.id, label: account.label + ' · ' + account.model, disabled: false
-  }));
-  if (selected && !options.some(option => option.value === selected)) {
-    options.push({ value: selected, label: 'Previously selected account is unavailable', disabled: true });
-  }
-  return options;
-}
-
 export function PersonalitySemanticHumour({ state, disabled, change }: {
   state: State;
   disabled: boolean;
@@ -41,45 +31,29 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
   const id = useId();
   const { dialogs } = useFeedback();
   const { config } = state;
-  const local = accountOptions(state.accounts, 'ollama', config.localAccountId);
-  const cloud = accountOptions(state.accounts, 'openai', config.cloudAccountId);
-  const localReady = local.some(option => option.value === config.localAccountId && !option.disabled);
-  const cloudReady = cloud.some(option => option.value === config.cloudAccountId && !option.disabled);
 
   function save(patch: Partial<Config>) {
-    const external = (patch.mode ?? config.mode) === 'hybrid' &&
-      (patch.mode !== undefined || patch.cloudAccountId !== undefined || patch.localAccountId !== undefined);
-    if (!external) return void change('SEMANTIC_HUMOUR', { config: patch });
+    const next = { ...config, ...patch };
+    const opensCloud = !state.cloudAllowed && next.mode === 'semantic' && next.dailyEscalations > 0 && next.monthlyEscalations > 0;
+    if (!opensCloud) return void change('SEMANTIC_HUMOUR', { config: patch });
     dialogs.confirm({
       title: 'Allow cloud processing for this Bot Profile?',
-      content: 'If local classification is unavailable or inconclusive, the selected OpenAI account can receive the eligible remark and its linked setup. Cloud requests count against both limits.',
+      content: 'When no local account can classify a remark, a cloud account from AI Routing can receive it with its linked setup. Cloud requests count against both limits. Set a cloud limit to 0 to keep remarks off the cloud.',
       confirm: { label: 'Allow cloud processing', onPress: () => change('SEMANTIC_HUMOUR', { config: patch, confirmCloud: true }) },
     });
   }
 
   const statuses = {
     deterministic: 'Deterministic only', paused: 'Waiting for active conversation learning',
-    unavailable: 'No eligible classification account. Deterministic learning is available.',
+    unavailable: 'No account in AI Routing can classify humour. Deterministic learning is available.',
     budget: 'Request limit reached. Deterministic learning is available.',
-    enabled: state.cloudReady && !localReady ? 'Using the cloud classification account' : 'Semantic processing enabled'
+    enabled: state.cloudOnly ? 'Using a cloud account' : 'Semantic processing enabled'
   };
   return <div className="m-setting-rows">
-    <SettingRow label="Local classification account" htmlFor={id + '-local'}>
-      <ComboBox id={id + '-local'} className="full-width" value={config.localAccountId ?? undefined} searchable clearable={config.mode !== 'local'}
-        searchField="label" placeholder="Optional Ollama account" options={local} disabled={disabled}
-        onChange={localAccountId => save({ localAccountId: localAccountId ?? null })} />
-    </SettingRow>
-    <SettingRow label="Cloud classification account" htmlFor={id + '-cloud'}>
-      <ComboBox id={id + '-cloud'} className="full-width" value={config.cloudAccountId ?? undefined} searchable
-        searchField="label" placeholder="Optional OpenAI account" options={cloud} disabled={disabled}
-        onChange={cloudAccountId => save({ cloudAccountId: cloudAccountId ?? null })} />
-    </SettingRow>
-    <SettingRow label="Humour recognition" htmlFor={id + '-mode'}>
-      <ComboBox id={id + '-mode'} className="full-width" value={config.mode} disabled={disabled} options={[
-        { value: 'deterministic', label: 'Deterministic only' },
-        { value: 'local', label: 'Local semantic classification', disabled: !localReady },
-        { value: 'hybrid', label: 'Automatic (local when available, cloud fallback)', disabled: !cloudReady }
-      ]} onChange={mode => save({ mode })} />
+    <SettingRow label="Recognise humour with AI" htmlFor={id + '-mode'}
+      help="AI Routing chooses the account. Off uses the built-in rules only.">
+      <Switch id={id + '-mode'} checked={config.mode === 'semantic'} disabled={disabled}
+        onChange={on => save({ mode: on ? 'semantic' : 'deterministic' })} />
     </SettingRow>
     <BodyParagraph role="status">{statuses[state.status]}</BodyParagraph>
     {state.metrics && <BodyParagraph>
@@ -89,11 +63,11 @@ export function PersonalitySemanticHumour({ state, disabled, change }: {
       <br />{state.metrics.deterministicEvidence} deterministic and {state.metrics.semanticEvidence} semantic evidence records
       <br />{state.metrics.localToday} local and {state.metrics.cloudToday} cloud requests today
       {' · '}{state.metrics.dailyRemaining} available today · {state.metrics.monthlyRemaining} available this month
-      {config.mode === 'hybrid' && <> · {state.metrics.cloudDailyRemaining} cloud requests available today
+      {state.cloudAllowed && <> · {state.metrics.cloudDailyRemaining} cloud requests available today
         {' · '}{state.metrics.cloudMonthlyRemaining} available this month</>}
       <br />{state.metrics.inputTokens} reported input and {state.metrics.outputTokens} reported output tokens in retained results
     </BodyParagraph>}
-    {limits.filter(([key]) => config.mode === 'hybrid' || (key !== 'dailyEscalations' && key !== 'monthlyEscalations')).map(([key, label, min, max]) =>
+    {limits.map(([key, label, min, max]) =>
       <SettingRow key={key} label={label} htmlFor={id + '-' + key}>
         <InputNumber id={id + '-' + key} min={min} max={max} precision={0} defaultValue={config[key]} disabled={disabled}
           controls={false} onBlur={event => {

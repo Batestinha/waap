@@ -11,10 +11,10 @@ import { hasAvailableTaskAccount, PrismaAssistantAccountRouteStore, type Assista
 import { PrismaAssistantBudgetStore, usageTotals, type AssistantBudgetSnapshot } from '../nlAssistant/aiBudget';
 import {
   ASSISTANT_CONVERSATION_TASK, ASSISTANT_TURN_OUTPUT_TOKENS, assistantAccountIsCooling, assistantAccountLocality,
-  monthlyLimitReached, planAssistantRoute, resolveAssistantScopeLocality, type AssistantScopeLocality, type AssistantTaskLocality
+  monthlyLimitReached, planAssistantRoute, assertAssistantScopeUsable, type AssistantTaskLocality
 } from '../nlAssistant/aiRouting';
 import { assistantConfigSchema } from '../nlAssistant/config';
-import { readSemanticHumourPolicy, semanticHumourQuotaRemaining } from '../nlAssistant/palhacoteCoreSemanticConfig';
+import { readSemanticHumourPolicy, semanticHumourCloudAllowed, semanticHumourQuotaRemaining } from '../nlAssistant/palhacoteCoreSemanticConfig';
 import { eligibleHumourAccount, humourModelRoutes } from '../nlAssistant/palhacoteCoreSemanticProvider';
 import { conversationSetting, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
 import { PluginManager } from '../pluginRuntime/manager/pluginManager';
@@ -43,13 +43,12 @@ async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: st
   if (!scope?.account || !scope.whatsAppAccountId) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const accountId = scope.whatsAppAccountId;
   const manager = new PluginManager(db, [], undefined, { whatsAppAccountId: accountId, runtimeBindingId });
-  const [instance, locality] = await Promise.all([
-    manager.resolveScopeInstanceConfig(assistantId, scopeId), resolveAssistantScopeLocality(db, scopeId, accountId)
+  const [instance] = await Promise.all([
+    manager.resolveScopeInstanceConfig(assistantId, scopeId), assertAssistantScopeUsable(db, scopeId, accountId)
   ]);
   const params = new URLSearchParams({ runtimeBindingId, scopeId });
-  return { name: scope.name, scopeId, runtimeBindingId, accountId, identityId: scope.account.identityId, locality,
+  return { name: scope.name, scopeId, runtimeBindingId, accountId, identityId: scope.account.identityId,
     enabled: instance.enabled, reply: replyConfig.safeParse(instance.config),
-    localityHref: '/settings/bot-profiles?' + params + '&scopeTab=ai',
     assistantHref: pluginSettingsPath(assistantId) + '?' + params };
 }
 type Scope = Awaited<ReturnType<typeof readScope>>;
@@ -63,7 +62,7 @@ function outcome(task: TaskRoutePreview['task'], status: string, reason: string,
   return { task, status, reason, accounts };
 }
 
-function routed(task: 'conversations' | 'translation' | 'plugin', available: AssistantAccountRecord[], scope: AssistantScopeLocality,
+function routed(task: 'conversations' | 'translation' | 'plugin', available: AssistantAccountRecord[],
   locality: AssistantTaskLocality, promptTokens: number, outputTokens: number, budget: AssistantBudgetSnapshot, now: Date, declaration: PluginAiTask = conversationTask,
   eligible?: (account: AssistantAccountRecord) => boolean, replyEffort?: string, timeoutMs?: number): TaskRoutePreview {
   const fallback = task === 'translation' ? 'Stored wording' : 'Unavailable';
@@ -71,11 +70,11 @@ function routed(task: 'conversations' | 'translation' | 'plugin', available: Ass
     return outcome(task, fallback, 'The installation has reached its monthly AI limit.');
   }
   const callable = available.filter(account => account.accessType === 'subscription' || Boolean(account.encryptedCredential));
-  const plan = planAssistantRoute({ accounts: callable, scope, task: locality, promptTokens, outputTokens, now, tier: declaration.tier, selection: { ...declaration.reasoning,
+  const plan = planAssistantRoute({ accounts: callable, task: locality, promptTokens, outputTokens, now, tier: declaration.tier, selection: { ...declaration.reasoning,
       ...(task === 'conversations' && { conversation: true, hint: replyEffort === 'auto' ? undefined : replyEffort }) },
     deadlineMs: timeoutMs ?? (task === 'translation' ? 45_000 : 30_000), eligible,
     usage: accountId => usageTotals(budget.accounts.get(accountId)) });
-  const reasons = { locality: 'excluded by the locality policy', budget: 'at the monthly limit', context: 'too little model context', deadline: 'benchmark latency exceeds the deadline' };
+  const reasons = { locality: 'not where this task may run', budget: 'at the monthly limit', context: 'too little model context', deadline: 'benchmark latency exceeds the deadline' };
   const accounts = plan.attempts.map(account => publicAccount(account, now));
   if (accounts.length) {
     const first = accounts[0]!;
@@ -103,7 +102,7 @@ function conversations(accounts: AssistantAccountRecord[], scope: Scope | null, 
   if (!hasAvailableTaskAccount(pool, ASSISTANT_CONVERSATION_TASK, now)) {
     return outcome('conversations', 'Deterministic replies', 'There is no available cloud account enabled for conversations.');
   }
-  return routed('conversations', pool, scope?.locality ?? 'any', ASSISTANT_CONVERSATION_TASK.locality,
+  return routed('conversations', pool, ASSISTANT_CONVERSATION_TASK.locality,
     0, ASSISTANT_TURN_OUTPUT_TOKENS, budget, now, conversationTask, undefined, config?.model.reasoningEffort,
     config && config.model.turnTimeoutSeconds * 1000);
 }
@@ -120,7 +119,7 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
     return outcome(task, available.length ? 'Available to the Bot Profile' : 'Unavailable',
       installationCapped ? 'The installation has reached its monthly AI limit.'
         : compatible.length && !available.length ? 'The compatible accounts have reached their monthly limits.'
-          : 'Choose classification accounts and allow cloud processing in Personality for each Bot Profile.',
+          : 'Turn on humour recognition in Personality for each unit. Cloud requests count against its limits.',
       available.map(account => publicAccount(account, now)));
   }
   const { identityId, accountId, runtimeBindingId } = scope;
@@ -139,22 +138,11 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
     db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: conversationSetting(accountId, scopeId, identityId) }, select: { valueJson: true } }),
     semanticHumourQuotaRemaining(db, runtimeBindingId, scopeId, identityId, config, now)
   ]);
-  const selectedIds = [config.localAccountId, config.cloudAccountId].filter((id): id is string => Boolean(id));
-  const missing = selectedIds.filter(id => !accounts.some(account => account.id === id));
-  const inactive = missing.length ? await db.assistantModelAccount.findMany({ where: { id: { in: missing } },
-    select: { id: true, label: true, model: true } }) : [];
-  function selectedLabel(id: string | null) {
-    if (!id) return 'None selected';
-    const account = accounts.find(row => row.id === id) ?? inactive.find(row => row.id === id);
-    return account ? account.label + ' · ' + account.model : 'Selected account unavailable';
-  }
   function finish(status: string, reason: string, attempts: PreviewAccount[] = []): TaskRoutePreview {
     const details = [
-      { label: 'Classification mode', value: config.mode === 'hybrid' ? 'Automatic' : 'Local only' },
-      { label: 'Selected local account', value: selectedLabel(config.localAccountId) },
-      { label: 'Cloud processing', value: config.mode === 'hybrid' ? 'Approved for ' + selectedLabel(config.cloudAccountId) : 'Off' }
+      { label: 'Cloud processing', value: semanticHumourCloudAllowed(config) ? 'Allowed within the unit limits' : 'Off' }
     ];
-    if (config.mode === 'hybrid') details.push({ label: 'Unit cloud allowance',
+    if (semanticHumourCloudAllowed(config)) details.push({ label: 'Unit cloud allowance',
       value: remaining.cloudDailyRemaining + ' left today · ' + remaining.cloudMonthlyRemaining + ' left this month' });
     return { ...outcome(task, status, reason, attempts), details };
   }
@@ -162,17 +150,17 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
     return finish('Learning paused', 'Personality learning from conversations must be active for classification.');
   }
   const cloudQuota = remaining.cloudDailyRemaining > 0 && remaining.cloudMonthlyRemaining > 0;
-  const plan = humourModelRoutes(config, scope.locality === 'local-only', accounts, now, { budget, cloudAllowance: cloudQuota });
+  const plan = humourModelRoutes(config, accounts, now, { budget, cloudAllowance: cloudQuota });
   const first = plan.attempts[0];
   if (installationCapped || !remaining.dailyRemaining || !remaining.monthlyRemaining ||
-    (!first && (plan.skipped.some(s => s.code === 'budget') || (config.mode === 'hybrid' && !cloudQuota))))
+    (!first && (plan.skipped.some(s => s.code === 'budget') || (semanticHumourCloudAllowed(config) && !cloudQuota))))
     return finish('Budget reached', 'The installation, account or Bot Profile has reached its limit.');
-  if (!first) return finish('Unavailable', scope.locality === 'local-only' ? 'This Bot Profile requires a local account, and the selected local route is unavailable.'
-    : 'No selected classification account is available.');
+  if (!first) return finish('Unavailable', semanticHumourCloudAllowed(config) ? 'No account in AI Routing can classify humour.'
+    : 'This unit keeps classification on local accounts, and AI Routing has none for it.');
   const provider = first.provider;
   const attempts = plan.attempts.map(account => publicAccount(account, now));
-  const reason = provider === 'openai' ? 'Automatic mode can use the cloud account approved in this Bot Profile immediately.'
-    : 'This Bot Profile uses the selected local account, followed by eligible fallback models in order.';
+  const reason = provider === 'openai' ? 'No local account is ready, so this unit uses its cloud allowance.'
+    : 'Local accounts come first, followed by eligible cloud models within the unit limits.';
   return finish(provider === 'openai' ? 'Cloud' : 'Local', reason, attempts);
 }
 
@@ -200,7 +188,7 @@ export async function aiRoutingPreview(db: PrismaClient, input: unknown, now = n
     if (!accounts.some(account => modelCandidates(account, declaration.tier, declaration.reasoning).some(eligible))) {
       return outcome('translation', 'Stored wording', 'No active model is qualified for this direction at the requested tier or above.');
     }
-    return routed('translation', accounts, scope?.locality ?? 'any', 'local-first', minimum.tokens - minimum.request.outputTokens,
+    return routed('translation', accounts, 'local-first', minimum.tokens - minimum.request.outputTokens,
       minimum.request.outputTokens, budget, now, declaration, eligible);
   }
   const translation = translationRoute(translationTask);
@@ -228,10 +216,10 @@ export async function aiRoutingPreview(db: PrismaClient, input: unknown, now = n
     const task = parsed.data;
     const preview = enabled && !enabled.has(row.pluginId) ? outcome('plugin', 'Disabled', 'This plugin is disabled in this Bot Profile.')
       : task.operation === 'translation' ? translationRoute(task)
-      : routed('plugin', accounts.filter(account => account.conversationEnabled), scope?.locality ?? 'any',
+      : routed('plugin', accounts.filter(account => account.conversationEnabled),
         'local-first', 0, 1024, budget, now, task);
     routes.push({ ...withTask(preview, task, row.pluginId), task: 'plugin', title: row.title });
   }
-  return { scope: scope && { name: scope.name, locality: scope.locality, settingsHref: scope.localityHref },
+  return { scope: scope && { name: scope.name },
     sourceLocale, targetLocale, routes };
 }

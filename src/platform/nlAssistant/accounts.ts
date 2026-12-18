@@ -17,13 +17,12 @@ import {
   assistantAccountLocality,
   estimatePromptTokens,
   planAssistantRoute,
-  resolveAssistantScopeLocality,
+  assertAssistantScopeUsable,
   summarizeAssistantModelCalls,
   type AssistantLocalityInput,
   type AssistantModelCallRecord,
   type AssistantModelUsageSummary,
   type AssistantRouteSkip,
-  type AssistantScopeLocality,
   type AssistantTask
 } from './aiRouting';
 import { PrismaAssistantBudgetStore, usageTotals, type AssistantBudgetStore } from './aiBudget';
@@ -487,8 +486,8 @@ export class FailoverAssistantModel implements AssistantModel {
     now?: (() => Date) | undefined;
     task?: AssistantTask | undefined;
     reasoningMode?: AssistantReasoningMode | undefined;
-    /** Read once per turn; a read error stops the turn rather than risk the cloud. */
-    scopeLocality?: (() => Promise<AssistantScopeLocality>) | undefined;
+    /** Runs once per turn, before any call; a rejection stops the turn. */
+    assertScope?: (() => Promise<void>) | undefined;
     budget?: AssistantBudgetStore | undefined;
   }) {}
 
@@ -531,12 +530,11 @@ export class FailoverAssistantModel implements AssistantModel {
     const now = this.options.now ?? (() => new Date());
     const deadline = now().getTime() + this.turnBudgetMs;
     const task = this.options.task ?? ASSISTANT_CONVERSATION_TASK;
-    const [available, scope, snapshot] = await Promise.all([
+    const [accounts, snapshot] = await Promise.all([
       this.options.store.listActive(),
-      this.options.scopeLocality?.() ?? Promise.resolve<AssistantScopeLocality>('any'),
-      this.options.budget?.snapshot(now())
+      this.options.budget?.snapshot(now()),
+      this.options.assertScope?.()
     ]);
-    const accounts = available;
     const promptTokens = typeof input.promptTokens === 'number' ? input.promptTokens : input.promptTokens();
     const failures: Array<{ accountId: string; code: string }> = [];
     const installation = snapshot?.installation;
@@ -545,7 +543,7 @@ export class FailoverAssistantModel implements AssistantModel {
       throw new AssistantAccountsExhaustedError(failures, this.usageSummary());
     }
     const plan = planAssistantRoute({
-      accounts, now: now(), task: task.locality, scope, tier: task.tier, selection: { ...task.reasoning, ...input.selection },
+      accounts, now: now(), task: task.locality, tier: task.tier, selection: { ...task.reasoning, ...input.selection },
       deadlineMs: Math.min(this.options.attemptTimeoutMs, deadline - now().getTime()), eligible: input.eligible, promptTokens, outputTokens: input.outputTokens,
       usage: (accountId) => usageTotals(snapshot?.accounts.get(accountId))
     });
@@ -558,11 +556,6 @@ export class FailoverAssistantModel implements AssistantModel {
       const taskUsage = { taskId: task.id ?? 'reply', requested: task.tier ?? 'balanced' as const, served: account.servedTier, model: account.model, effort: account.selectedEffort,
         minimum: task.reasoning?.minimum, preferred: task.reasoning?.preferred };
       input.signal?.throwIfAborted();
-      if (this.options.scopeLocality && assistantAccountLocality(account) === 'cloud' &&
-        await this.options.scopeLocality() === 'local-only') {
-        failures.push({ accountId: account.id, code: 'locality_local_only' });
-        continue;
-      }
       const remaining = deadline - now().getTime();
       if (remaining <= 0) break;
       if ((account.grade?.latencyMs ?? 0) > remaining) continue;
@@ -680,7 +673,7 @@ export async function createAssistantModelFromSettings(
     store?: AssistantAccountRouteStore | undefined;
     subscription?: AssistantAccountModelFactory | undefined;
     task?: AssistantTask | undefined;
-    /** The scope whose AI rule applies; omitted only where no scope exists. */
+    /** The scope the call is for; omitted only where no scope exists. */
     scopeId?: string | null | undefined;
     budget?: AssistantBudgetStore | undefined;
     db?: PrismaClient | undefined;
@@ -695,7 +688,7 @@ export async function createAssistantModelFromSettings(
   return new FailoverAssistantModel({
     store,
     task,
-    scopeLocality: () => resolveAssistantScopeLocality(db, options.scopeId),
+    assertScope: () => assertAssistantScopeUsable(db, options.scopeId),
     budget: options.budget ?? new PrismaAssistantBudgetStore(db),
     attemptTimeoutMs: config.model.turnTimeoutSeconds * 1000,
     reasoningMode: config.model.reasoningEffort,

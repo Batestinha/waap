@@ -147,7 +147,6 @@ import { PrismaAuditLogger } from '../audit/auditLog';
 import { AssistantPersonalityService } from './assistantPersonalityService';
 import { aiRoutingPreview } from './aiRoutingPreview';
 import { AssistantAccountsService } from './assistantAccountsService';
-import { ASSISTANT_SCOPE_LOCALITIES } from '../nlAssistant/aiRouting';
 import { logger } from '../logging/logger';
 import { requireReviewedUpdates } from './pluginUpdates';
 import { PluginStoreService } from './pluginStoreService';
@@ -535,11 +534,6 @@ const actionSchemas = {
   scopeRename: z.object({
     scopeId: z.string().trim().min(1),
     name: z.string().trim().min(1),
-    runtimeBindingId: z.string().trim().min(1).optional()
-  }).strict(),
-  scopeAiLocality: z.object({
-    scopeId: z.string().trim().min(1),
-    locality: z.enum(ASSISTANT_SCOPE_LOCALITIES),
     runtimeBindingId: z.string().trim().min(1).optional()
   }).strict(),
   scopeDuplicate: z.object({
@@ -2418,13 +2412,6 @@ export class OperatorConsoleOperationsService {
         const result = await this.scopeManagerForRuntime(context).setReceipts(input.scopeId, input.field, input.enabled);
         if (!result.count) throw httpError(404, 'Bot Profile unavailable.');
         return { changed: true };
-      }
-      case 'scope.aiLocality': {
-        const input = actionSchemas.scopeAiLocality.parse(body);
-        const context = await this.runtimeContextFromBody(input);
-        const result = await this.scopeManagerForRuntime(context).setAiLocality(input.scopeId, input.locality);
-        if (!result) throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
-        return result;
       }
       case 'scope.rename': {
         const context = await this.runtimeContextFromBody(body);

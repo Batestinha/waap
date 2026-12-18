@@ -108,12 +108,11 @@ export async function copyProfile(db: PrismaClient, id: string, label: string) {
 }
 
 export async function copyProfileIn(tx: Prisma.TransactionClient, id: string, label: string) {
-    const source = await tx.botProfile.findFirstOrThrow({ where: { id, kind: { not: 'GLOBAL' } }, include: { pluginInstances: true, assistantAiPolicy: true } });
+    const source = await tx.botProfile.findFirstOrThrow({ where: { id, kind: { not: 'GLOBAL' } }, include: { pluginInstances: true } });
     const copy = await tx.botProfile.create({ data: {
       name: name.parse(label), kind: source.kind, parentScopeId: null,
       timezone: source.timezone, groupReadReceipts: source.groupReadReceipts, privateReadReceipts: source.privateReadReceipts,
       settingsReview: source.settingsReview,
-      ...(source.assistantAiPolicy && { assistantAiPolicy: { create: { locality: source.assistantAiPolicy.locality } } }),
       pluginInstances: { create: source.pluginInstances.map(({ pluginId, enabled, configJson }) => ({
         pluginId, enabled, configJson: configJson ?? Prisma.JsonNull
       })) }

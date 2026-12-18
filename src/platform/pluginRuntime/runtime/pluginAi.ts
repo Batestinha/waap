@@ -9,7 +9,7 @@ import { currentInvocationScopeId } from '../../governance/scopes/scopeClockCont
 import type { I18nService } from '../../i18n/i18nService';
 import { AssistantAccountsExhaustedError, assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAccountRouteStore } from '../../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore } from '../../nlAssistant/aiBudget';
-import { resolveAssistantScopeLocality } from '../../nlAssistant/aiRouting';
+import { assertAssistantScopeUsable } from '../../nlAssistant/aiRouting';
 
 const signalSchema = z.custom<AbortSignal>(value => value instanceof AbortSignal).optional();
 const promptSchema = z.object({ prompt: z.string().trim().min(1).max(16_384), instructions: z.string().max(4096).optional(),
@@ -53,7 +53,7 @@ export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: Ap
     const router = new FailoverAssistantModel({
       store: new PrismaAssistantAccountRouteStore(db), budget: new PrismaAssistantBudgetStore(db),
       task: { pluginId, id: task.id, tier: task.tier, reasoning: task.reasoning, locality: 'local-first' },
-      scopeLocality: () => resolveAssistantScopeLocality(db, scopeId, config.WHATSAPP_ACCOUNT_ID),
+      assertScope: () => assertAssistantScopeUsable(db, scopeId, config.WHATSAPP_ACCOUNT_ID),
       createModel: assistantAccountModelFactory(config), attemptTimeoutMs: 30_000, turnBudgetMs: 60_000
     });
     try {

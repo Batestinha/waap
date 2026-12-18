@@ -98,19 +98,13 @@ describe('account locality', () => {
 describe('route planning', () => {
   const accounts = [local('l1', 0), account('c1', 1), local('l2', 2), account('c2', 3)];
   const plan = (overrides: Partial<Parameters<typeof planAssistantRoute>[0]> = {}) => planAssistantRoute({
-    accounts, now: NOW, task: 'cloud-required', scope: 'any', promptTokens: 0, outputTokens: 0, ...overrides
+    accounts, now: NOW, task: 'cloud-required', promptTokens: 0, outputTokens: 0, ...overrides
   });
 
   it('keeps a cloud-required task off local accounts and a local-only task off cloud accounts', () => {
     expect(plan().attempts.map((entry) => entry.id)).toEqual(['c1', 'c2']);
     expect(plan({ task: 'local-only' }).attempts.map((entry) => entry.id)).toEqual(['l1', 'l2']);
     expect(plan().skipped).toEqual([{ accountId: 'l1', code: 'locality' }, { accountId: 'l2', code: 'locality' }]);
-  });
-
-  it('lets a scope that keeps AI local override the task', () => {
-    const result = plan({ scope: 'local-only' });
-    expect(result.locality).toBe('local-only');
-    expect(result.attempts.map((entry) => entry.id)).toEqual(['l1', 'l2']);
   });
 
   it('tries every local account before escalating a local-first task', () => {
@@ -121,7 +115,7 @@ describe('route planning', () => {
     const result = planAssistantRoute({
       accounts: [local('small', 0), local('big', 1, { contextTokens: 32_000 }), account('limited', 2, { monthlyCallLimit: 10 }),
         account('tokens', 3, { monthlyTokenLimit: 1000 }), account('free', 4)],
-      now: NOW, task: 'local-first', scope: 'any', promptTokens: 5000, outputTokens: 1024,
+      now: NOW, task: 'local-first', promptTokens: 5000, outputTokens: 1024,
       usage: (id) => ({ limited: { calls: 10, tokens: 0 }, tokens: { calls: 1, tokens: 1000 } } as Record<string, { calls: number; tokens: number }>)[id]
     });
     expect(result.attempts.map((entry) => entry.id)).toEqual(['big', 'free']);
@@ -133,15 +127,15 @@ describe('route planning', () => {
     const cooling = { cooldownUntil: new Date(NOW.getTime() + 60_000) };
     const result = planAssistantRoute({
       accounts: [local('l1', 0, cooling), local('l2', 1), account('c1', 2, cooling), account('c2', 3)],
-      now: NOW, task: 'local-first', scope: 'any', promptTokens: 0, outputTokens: 0
+      now: NOW, task: 'local-first', promptTokens: 0, outputTokens: 0
     });
     expect(result.attempts.map((entry) => entry.id)).toEqual(['l2', 'c2', 'l1', 'c1']);
   });
 
-  it('starts on cloud when no local accounts are usable and keeps local-only scopes off it', () => {
+  it('starts on cloud when no local accounts are usable and keeps local-only tasks off it', () => {
     const accounts = [local('disabled', 0, { enabled: false }), local('auth', 1, { health: 'needs_sign_in' }), account('cloud', 2)];
     expect(plan({ accounts, task: 'local-first' }).attempts.map(entry => entry.id)).toEqual(['cloud']);
-    expect(plan({ accounts, task: 'local-first', scope: 'local-only' }).attempts).toEqual([]);
+    expect(plan({ accounts, task: 'local-only' }).attempts).toEqual([]);
   });
 
   it('overestimates prompt tokens', () => {
@@ -220,19 +214,19 @@ describe('failover with routing and budgets', () => {
     expect(assistantErrorModelUsage(error)).toMatchObject({ calls: 0, skipped: [{ accountId: 'l', code: 'locality' }] });
   });
 
-  it('stops instead of using the cloud when the scope keeps AI local', async () => {
+  it('stops instead of using the cloud when the task must stay local', async () => {
     let called = false;
     const model = failover([account('c', 0)], { c: async () => { called = true; return final; } },
-      { scopeLocality: async () => 'local-only' });
+      { task: { pluginId: 'core.test', locality: 'local-only' } });
     const error = await model.decide(input).catch((reason: unknown) => reason) as AssistantAccountsExhaustedError;
     expect(error.failures).toEqual([{ accountId: 'c', code: 'locality_local_only' }]);
     expect(called).toBe(false);
   });
 
-  it('fails closed when the scope rule cannot be read', async () => {
+  it('sends nothing when the scope cannot be checked', async () => {
     let called = false;
     const model = failover([account('c', 0)], { c: async () => { called = true; return final; } },
-      { scopeLocality: async () => { throw new Error('database unavailable'); } });
+      { assertScope: async () => { throw new Error('database unavailable'); } });
     await expect(model.decide(input)).rejects.toThrow('database unavailable');
     expect(called).toBe(false);
   });

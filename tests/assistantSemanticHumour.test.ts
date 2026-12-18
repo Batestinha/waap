@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { eligibleSemanticHumourText, humourSignals } from '../src/platform/nlAssistant/palhacoteCore';
 import { parseSemanticHumourBatch, semanticHumourFingerprint, semanticHumourSchema, semanticHumourSystem } from '../src/platform/nlAssistant/palhacoteCoreSemantic';
-import { eligibleHumourAccount } from '../src/platform/nlAssistant/palhacoteCoreSemanticProvider';
-import { semanticHumourConfig, semanticHumourSince } from '../src/platform/nlAssistant/palhacoteCoreSemanticConfig';
+import { eligibleHumourAccount, humourModelRoutes } from '../src/platform/nlAssistant/palhacoteCoreSemanticProvider';
+import { semanticHumourCloudAllowed, semanticHumourConfig, semanticHumourSince } from '../src/platform/nlAssistant/palhacoteCoreSemanticConfig';
 import { OllamaAssistantModel, OpenAiAssistantModel, testAssistantModel } from '../src/platform/nlAssistant/model';
 import fixture from './fixtures/palhacote-semantic-humour.json';
 
@@ -44,11 +44,36 @@ describe('semantic humour contract', () => {
     expect(eligibleHumourAccount({ ...local, provider: 'openai', endpoint: null }, 'openai')).toBe(true);
     expect(eligibleHumourAccount({ ...local, provider: 'openai', endpoint: 'https://other.example/v1/responses' }, 'openai')).toBe(false);
     expect(semanticHumourConfig.parse({}).mode).toBe('deterministic');
-    expect(() => semanticHumourConfig.parse({ mode: 'hybrid', localAccountId: 'a' })).toThrow();
-    expect(semanticHumourConfig.parse({ mode: 'hybrid', cloudAccountId: 'b' }).localAccountId).toBeNull();
-    expect(() => semanticHumourConfig.parse({ mode: 'local', cloudAccountId: 'b' })).toThrow();
     const policy = { enabledAt: '2026-11-27T00:00:00.000Z', config: semanticHumourConfig.parse({ historyDays: 7 }) };
     expect(semanticHumourSince(policy, new Date('2026-01-01'))).toEqual(new Date('2026-11-20'));
+  });
+
+  it('reads settings saved with named accounts, and keeps a local-only unit off the cloud', () => {
+    const hybrid = semanticHumourConfig.parse({ mode: 'hybrid', cloudAccountId: 'b', localAccountId: null, dailyEscalations: 3 });
+    expect(hybrid).toMatchObject({ mode: 'semantic', dailyEscalations: 3, monthlyEscalations: 20 });
+    expect(hybrid).not.toHaveProperty('cloudAccountId');
+    expect(semanticHumourCloudAllowed(hybrid)).toBe(true);
+    const local = semanticHumourConfig.parse({ mode: 'local', localAccountId: 'a', cloudAccountId: null, dailyEscalations: 3 });
+    expect(local).toMatchObject({ mode: 'semantic', dailyEscalations: 0, monthlyEscalations: 0 });
+    expect(semanticHumourCloudAllowed(local)).toBe(false);
+    expect(() => semanticHumourConfig.parse({ mode: 'semantic', speaker: 'invented' })).toThrow();
+  });
+
+  it('tries the local accounts of AI Routing first and the cloud only within the unit limits', () => {
+    const base = { enabled: true, accessType: 'api', position: 0, health: 'ready', cooldownUntil: null, consecutiveFailures: 0, encryptedCredential: 'mock' };
+    const accounts = [
+      { ...base, id: 'anthropic', provider: 'anthropic', model: 'claude-test', endpoint: null },
+      { ...base, id: 'cloud', provider: 'openai', model: 'gpt-test', endpoint: null },
+      { ...base, id: 'local', provider: 'ollama', model: 'test-local', endpoint: 'http://ollama:11434/api/chat',
+        modelInventory: { source: 'provider', models: [{ id: 'test-local', label: 'Local' }] } }
+    ] as Array<Parameters<typeof humourModelRoutes>[1][number]>;
+    const now = new Date('2026-12-18T12:00:00Z');
+    const ids = (values: object, options = {}) => humourModelRoutes(semanticHumourConfig.parse({ mode: 'semantic', ...values }), accounts, now, options)
+      .attempts.map(row => row.id);
+    expect(ids({})).toEqual(['local', 'cloud']);
+    expect(ids({ dailyEscalations: 0 })).toEqual(['local']);
+    expect(ids({ monthlyEscalations: 0 })).toEqual(['local']);
+    expect(ids({}, { cloudAllowance: false })).toEqual(['local']);
   });
 
   it('exposes gaps in deterministic recognition on labeled pt-PT and English exchanges', () => {

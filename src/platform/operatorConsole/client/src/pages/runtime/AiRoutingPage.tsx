@@ -109,8 +109,6 @@ function RoutePreview(props: RoutedPageProps) {
     <AsyncBoundary state={preview}>{data => <Space direction="vertical" size="small" className="full-width">
       <Heading level={4}>{data.scope?.name || 'Installation-wide availability'}</Heading>
       <BodyText type="secondary">Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.</BodyText>
-      {data.scope && <Space wrap><BodyText>{data.scope.locality === 'local-only' ? 'Local AI only' : 'Local and cloud AI permitted'}</BodyText>
-        <Link to={data.scope.settingsHref}>AI policy in the Bot Profile</Link></Space>}
       <ul className="routes">{data.routes.map(row => <RouteResult key={row.pluginId + '/' + (row.declaration?.id ?? row.task)} row={row} availability={!data.scope} />)}</ul>
     </Space>}</AsyncBoundary>
   </Space>;

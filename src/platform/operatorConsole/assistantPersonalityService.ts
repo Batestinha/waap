@@ -11,8 +11,7 @@ import { conversationPracticeEstablished, conversationPracticeLabel, conversatio
 import { conversationSetting, newConversationLearning, readConversationSetting } from '../nlAssistant/personalityArchiveLearning';
 import { historyGroupIds, historySetting, personalitySources, selectedPersonalitySources } from '../nlAssistant/personalitySources';
 import { exampleIds, historyFilter, historyGroupsFor, historyPreview, practiceLabel } from './assistantPersonalityHistory';
-import { defaultSemanticHumour, readSemanticHumourPolicy, semanticHumourConfig, semanticHumourPatch, semanticHumourSetting } from '../nlAssistant/palhacoteCoreSemanticConfig';
-import { humourAccountOptions } from '../nlAssistant/palhacoteCoreSemanticProvider';
+import { defaultSemanticHumour, readSemanticHumourPolicy, semanticHumourCloudAllowed, semanticHumourConfig, semanticHumourPatch, semanticHumourSetting } from '../nlAssistant/palhacoteCoreSemanticConfig';
 import { purgeSemanticHumour } from '../nlAssistant/palhacoteCoreSemanticStore';
 import { semanticHumourState } from './assistantSemanticHumourState';
 import { evidenceQuery, humourLabels, personalityEvidencePage } from './assistantPersonalityEvidence';
@@ -216,18 +215,11 @@ export class AssistantPersonalityService {
         } else if (change.mode === 'SEMANTIC_HUMOUR') {
           const current = await readSemanticHumourPolicy(tx, scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
           const config = semanticHumourConfig.parse({ ...(current?.config ?? defaultSemanticHumour), ...change.config });
-          const routeChanged = config.mode !== current?.config.mode || config.localAccountId !== current?.config.localAccountId ||
-            config.cloudAccountId !== current?.config.cloudAccountId;
-          if (config.mode === 'hybrid' && routeChanged && !change.confirmCloud) {
+          const opensCloud = semanticHumourCloudAllowed(config) && !(current && semanticHumourCloudAllowed(current.config));
+          // Newly allowed cloud processing starts from now: remarks from before the approval are not sent.
+          const routeChanged = config.mode !== current?.config.mode || opensCloud;
+          if (opensCloud && !change.confirmCloud) {
             throw Object.assign(new Error('Confirm external processing for this bot and unit.'), { statusCode: 400 });
-          }
-          if (config.mode !== 'deterministic' && routeChanged) {
-            const accounts = await humourAccountOptions(tx);
-            const requiresLocal = config.mode === 'local' || Boolean(change.config.localAccountId);
-            if ((requiresLocal && !accounts.some(account => account.id === config.localAccountId && account.provider === 'ollama')) ||
-                (config.mode === 'hybrid' && !accounts.some(account => account.id === config.cloudAccountId && account.provider === 'openai'))) {
-              throw Object.assign(new Error('Choose an available classification account for each enabled provider.'), { statusCode: 400 });
-            }
           }
           if (JSON.stringify(current?.config) === JSON.stringify(config)) return state;
           const enabledAt = routeChanged ? new Date().toISOString() : current?.enabledAt ?? new Date().toISOString();
