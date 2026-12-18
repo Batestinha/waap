@@ -948,7 +948,7 @@ async function run(browser,width,lang){
     await page.waitForFunction(selector =>
       [...document.querySelectorAll(selector + ' button')].some(button => button.textContent.trim() === 'Connect Meta Cloud'), {}, details);
     assert.equal(await page.$('.account-settings-workspace .m-panel-tabs'), null);
-    const sections = await page.$$eval(details + ' > section', sections => sections.map(section => {
+    const sections = await page.$$eval(details + ' section[aria-labelledby]', sections => sections.map(section => {
       const title = section.querySelector('.m-section-title');
       const panel = section.querySelector(':scope > .m-section-box, :scope > .account-connections');
       return { title: title?.textContent.trim(), level: title?.tagName, label: section.getAttribute('aria-labelledby'),
