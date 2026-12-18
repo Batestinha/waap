@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { errorMessage, withQueryParams } from '../../api/client';
-import { Section, EntityRow, SettingRow } from '../../components/modern';
+import { Section, EntityRow, SettingRow, ComboRow, EntryRow } from '../../components/modern';
 import { PageSearch } from '../../components/PageSearch';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { option, postBot, useBotLibrary, type Directory } from '../runtime/CrewRuleEditor';
@@ -29,7 +29,7 @@ export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
   return <Section title={coverage ? 'Coverage' : 'Units'}>
     {relevant.map(u => <div key={u.id}>
       <Link to={withQueryParams(path, { unitId: u.id, tab: coverage ? 'coverage' : 'overview' })}>{u.name}</Link> · {types[u.kind]} · {u.responsible}
-      {u.members.filter(m => !botId || m.botId === botId).map(m => <details key={m.botId}>
+      {u.members.filter(m => !botId || m.botId === botId).map(m => <details className="pref-expander" key={m.botId}>
         <summary>{m.name} · {m.specialist ? 'Specialist' : 'Generalist'} · {u.profiles.find(p => p.id === m.profileId)?.name} · {coverageLabel(m.gaps)}</summary>
         {m.coverage.map(c => <div key={c.chatId}>{c.name} · {c.status}</div>)}
       </details>)}
@@ -151,13 +151,13 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
           onPress: () => dialog === 'batch' ? assignBatch() : create(dialog === 'single' ? batch[0] : undefined) }}>
         {failure && <Alert tone="error" title={failure} />}
         <Section boxed>
-          {dialog === 'personal' && <SettingRow label="Verified Identity ID">
+          {dialog === 'personal' && <EntryRow label="Verified Identity ID">
             <Input aria-label="Verified identity ID" value={person} disabled={!!identityId || working} onChange={e => setPerson(e.target.value)} />
-          </SettingRow>}
-          <SettingRow label="Assign To">
+          </EntryRow>}
+          <ComboRow label="Assign To">
             <ComboBox aria-label="Responsible party" placeholder="Crew or solo bot" searchable searchField="label"
               value={selection || undefined} options={parties(data)} onChange={select} disabled={working} />
-          </SettingRow>
+          </ComboRow>
         </Section>
         Each unit gets a separate default profile. All serving members start as generalists.
       </ConfirmationDialog>}
@@ -167,7 +167,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
           {candidates.filter(c => (c.parent ?? (c.community ? c.chatId : '')) === parent).map(c =>
             <SettingRow key={c.chatId} label={name(c)} help={[
               duplicates.has(name(c)) || name(c) !== c.name ? c.chatId : null,
-              ...c.statuses.map(s => s.slice(0,1) + s.slice(1).toLowerCase())].filter(Boolean).join(' · ')}>
+              ...c.statuses.map(s => s.slice(0,1).toUpperCase() + s.slice(1).toLowerCase().replaceAll('_', ' '))].filter(Boolean).join(' · ')}>
               {selecting ? <Checkbox aria-label={'Select ' + name(c)} disabled={!!c.parent || !eligible(c)}
                 checked={batch.includes(c.chatId)} onChange={e => choose(e.target.checked ? [...batch, c.chatId] : batch.filter(id => id !== c.chatId))} />
                 : <Button variant="text" disabled={working || !eligible(c)} onClick={() => { choose([c.chatId]); fail(''); setDialog('single'); }}>Assign…</Button>}
@@ -262,7 +262,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
         <Button destructive disabled={busy || owner.defaultProfileId === profile.id || u.members.some(m => m.profileId === profile.id)}>Retire</Button>
       </ConfirmAction>
     </Space>}
-    <details><summary>Create, duplicate or import</summary>
+    <details className="pref-expander"><summary>Create, Duplicate or Import</summary>
       <Input aria-label="New profile name" placeholder="Profile name" value={name} onChange={e => rename(e.target.value)} />
       <ComboBox className="full-width" searchable searchField="label" aria-label="Copy settings from" value={source} onChange={copy}
         options={[{ value: '', label: 'Empty profile' }, ...data.units.managed.flatMap(unit => unit.profiles.map(p => ({ value: p.id, label: unit.name + ' · ' + p.name }))),
@@ -306,7 +306,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   </Section>;
   return <div className="m-page pref-page">
     <h2>{u.name}</h2><p>{types[u.kind]} · {u.responsible} · {coverageLabel(u.gaps)}</p>
-    <details><summary>Changes apply to {u.members.map(m => m.name).join(', ')} across {u.chats.length} managed chats</summary>
+    <details className="pref-expander"><summary>Changes apply to {u.members.map(m => m.name).join(', ')} across {u.chats.length} managed {u.chats.length === 1 ? 'chat' : 'chats'}</summary>
       {u.chats.map(c => <div key={c.id}>{c.name} · {c.origin}</div>)}
     </details>
     {error && <Alert tone="error" title={error} action={<Button icon={<RefreshCw size={15} />} onClick={reload}>Refresh</Button>} />}

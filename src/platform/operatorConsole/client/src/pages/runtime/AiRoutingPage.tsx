@@ -46,7 +46,7 @@ function RouteResult({ row }: { row: TaskRoutePreview }) {
         </span>
       </span></summary>
       {row.settings && <Link to={row.settings.href}>{row.settings.label}</Link>}
-      <p>{row.reason}</p>
+      <div className="pref-route-children"><p>{row.reason}</p>
       {asked && <p>The task asks for {asked}.</p>}
       {first && <p>First choice · {describe(first)}{first.servedTier ? ' · ' + first.servedTier + ' tier' : ''}{first.locality === 'local' ? ' · local' : ' · cloud'}</p>}
       {fallbacks.length > 0 && <strong>Fallback Order</strong>}
@@ -54,6 +54,7 @@ function RouteResult({ row }: { row: TaskRoutePreview }) {
         {describe(account)}{account.servedTier ? ` · ${account.servedTier} tier` : ''}{account.effort ? ` · ${account.effort} effort` : ''} · {account.locality === 'local' ? 'local' : 'cloud'}{account.cooling ? ' · resting' : ''}
       </li>)}</ol> : null}
       {row.details?.length ? <dl className="route-details">{row.details.map(detail => <div key={detail.label}><dt>{detail.label}</dt><dd>{detail.value}</dd></div>)}</dl> : null}
+      </div>
     </details>
   </li>;
 }

@@ -35,6 +35,7 @@ export function OperatorConsoleActions(props: {
         const button = (
           <Button
             key={`${action.kind}-${action.label}-${action.path}`}
+            variant="text"
             size={props.size ?? 'small'}
             icon={operatorConsoleActionIcon(action.icon)}
             onClick={() => {

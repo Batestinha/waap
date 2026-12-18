@@ -78,7 +78,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={state}>
       {(data) => (
         <NotificationCenterContent
-          health={attentionHealth(overview, Boolean(health.error))}
+          health={attentionHealth(overview, Boolean(health.error), props.runtimeContext.state?.bots)}
           data={data}
           fresh={!state.loading && !state.error && data.summary.collection?.stale === false}
           preferencesApiPath={String(props.page.rendererOptions?.preferencesApiPath ?? '')}
@@ -94,13 +94,14 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
           reload={() => {
             state.reload();
             setHealthRefresh(value => value + 1);
+            void props.runtimeContext.reload();
           }}
         />
       )}
     </AsyncBoundary>
     <div className="m-page attention-health">
       <HealthPanel state={health} focused={params.get('focus') === 'health'} listed={listed} refreshKey={props.refreshKey + healthRefresh}
-        onAuthLost={props.onAuthLost} reloadRuntimes={() => void props.runtimeContext.reload()} />
+        onAuthLost={props.onAuthLost} reloadRuntimes={() => { setHealthRefresh(value => value + 1); void props.runtimeContext.reload(); }} />
     </div>
   </>);
 }

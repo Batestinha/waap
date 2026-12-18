@@ -395,8 +395,11 @@ export function OperatorLayout(props: {
           <h2 className="pref-nav-label">Workspaces</h2>
           {workspaceLinks}
           {sidebarPages}
-          {otherLinks}
-          {!isMobile && !sidebarHidden && crewContext && <footer className="pref-account">{crewContext}</footer>}
+          {extraPages.length > 0 && <><h2 className="pref-nav-label">Other</h2>{otherLinks}</>}
+          {!isMobile && !sidebarHidden && <footer className="pref-account">
+            {crewContext}
+            <div className="pref-remote" ref={setToolsSlot} />
+          </footer>}
         </div>,
         header: isMobile ? phoneHeader : <AdwaitaHeaderBar headerRef={headerRef}
           title={<><div className="pref-switcher" ref={setSwitcher} />{adwaitaTitle}</>}
@@ -405,10 +408,11 @@ export function OperatorLayout(props: {
             {detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={18} />}
               onClick={() => origin === detailBack ? navigate(-1) : navigate(detailBack, { replace: true })} />}
             <div className="operator-page-actions" ref={setActionsSlot} />
+            <div className="operator-chrome-actions" ref={setChromeSlot} />
           </>}
           end={<>
-            <div className="operator-chrome-actions" ref={setChromeSlot} />
-            <div className="operator-header-tools" ref={setToolsSlot} />
+            <div className="operator-header-search-action" ref={setSearchActionSlot} />
+            {sidebarHidden && <div className="operator-header-tools" ref={setToolsSlot} />}
             {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
             {sidebarHidden && crewContext}
             {sidebarHidden && accountMenu}

@@ -142,10 +142,10 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
 
         {!filtered.length ? <Empty description={view === 'updates' && !packages.some(plugin => plugin.updateAvailable)
           ? 'No updates available' : 'No plugins match this view'} /> :
-          split ? <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} /> :
+          split ? <PluginDirectory onChanged={packagesChanged} catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} /> :
           management ? <PluginInventory plugins={filtered} skipped={data.skippedRuntimePlugins} search={search} /> :
           machineRead ? <div className="plugin-store-grid">{filtered.map(storeCard)}</div> :
-          <PluginDirectory catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} />}
+          <PluginDirectory onChanged={packagesChanged} catalog={!management} plugins={filtered} selection={selectedPluginId} search={search} />}
       </>}
       {management && sideloadQuery ? <DrawerPanel title="Sideload plugin" open={Boolean(sideloadQuery && search.get(sideloadQuery) === '1')} onDismiss={() => updateQuery({[sideloadQuery]:null})} width={560} unmountOnClose>
         <PluginSideloadForm apiPath={stringValue(sideload.apiPath)} onInstalled={() => { updateQuery({[sideloadQuery]:null}); packagesChanged(); }} />
@@ -162,10 +162,39 @@ function pluginDetailHref(plugin: JsonRecord, search: URLSearchParams): string {
   return `${plugin.installed ? installedPluginsPath : waapsPath}?${next}`;
 }
 
-function PluginDirectory({ catalog, plugins, selection, search }: {
+function PluginDirectory({ catalog, plugins, selection, search, onChanged }: {
+  onChanged: () => void;
   catalog: boolean; plugins: JsonRecord[]; selection: string; search: URLSearchParams;
 }) {
   const navigate = useNavigate();
+  const { dialogs, toast } = useFeedback();
+  const [pending, setPending] = useState(false);
+  function confirmInstallation(plugin: JsonRecord) {
+    const installed = plugin.installed === true;
+    const pluginId = stringValue(plugin.pluginId);
+    const name = pluginTitle(plugin);
+    dialogs.confirm({
+      title: installed ? `Remove ${name}?` : `Install ${name}?`,
+      content: installed
+        ? 'Removal keeps stored data. If a Bot Profile requires this plugin, review its dependencies in Manage first. Affected bots may restart.'
+        : 'Installation grants the plugin its declared permissions and may restart affected bots. Open the plugin page to review permissions first.',
+      confirm: { label: installed ? 'Remove' : 'Install', destructive: installed, onPress: async () => {
+        setPending(true);
+        try {
+          const result = await api<JsonRecord>(installed ? '/api/v1/plugins/remove' : '/api/v1/plugins/install', {
+            method: 'POST', bodyJson: installed ? { pluginId, force: false, purgeData: false } : { pluginId }
+          });
+          if (result.kind === 'removing') toast.warning('Removal pending. Open the plugin for details.');
+          else toast.success(installed ? 'Plugin removed.' : 'Plugin installed.');
+          onChanged();
+        } catch (error) {
+          toast.error(errorMessage(error));
+        } finally {
+          setPending(false);
+        }
+      } }
+    });
+  }
   const titles = new Map<string, number>();
   for (const plugin of plugins) {
     const title = pluginTitle(plugin);
@@ -187,16 +216,20 @@ function PluginDirectory({ catalog, plugins, selection, search }: {
     const label = [plugin.installed ? 'Manage' : 'View', pluginTitle(plugin), duplicate && identity].filter(Boolean).join(' ');
     return <DirectoryItem key={id} roving label={`Actions for ${pluginTitle(plugin)}`} actions={[
       { key: 'open', label, onClick: () => navigate(href) },
-    ]}><Link className="plugin-directory-entry" data-roving-item to={href}
+    ]}><div className="pref-plugin-row"><Link className="plugin-directory-entry" data-roving-item to={href}
       aria-label={label}
       aria-current={id === selection ? 'page' : undefined}>
       <span className="plugin-directory-label"><strong>{pluginTitle(plugin)}</strong>
         {identity && <span className="plugin-origin">{identity}</span>}
         {(stringValue(plugin.description) || !identity) && <span className="plugin-description-preview">{stringValue(plugin.description) || stringValue(asRecord(plugin.author).name)}</span>}
         {plugin.compatible === false ? <span>Not compatible</span> : plugin.updateAvailable === true
-          ? <span>Update available</span> : plugin.installed === true ? <span>Installed</span> : null}
+          ? <span>Update available</span> : plugin.removalPending ? <span>Removal pending</span> : null}
       </span>
-    </Link></DirectoryItem>;
+    </Link>
+      {catalog && <Switch aria-label={`Installed: ${pluginTitle(plugin)}`} checked={plugin.installed === true}
+        disabled={pending || Boolean(plugin.removalPending) || (!plugin.installed && Boolean(plugin.supersededBy || plugin.installBlockedReason || plugin.compatible === false))}
+        onChange={() => confirmInstallation(plugin)} />}
+    </div></DirectoryItem>;
   };
   return <WorkspaceCollection className="plugin-compact-directory">{plugins.map(row)}</WorkspaceCollection>;
 }

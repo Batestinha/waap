@@ -1,6 +1,6 @@
 import { useChatOpening } from './openingUnread';
 import { useChatPresence } from './useChatPresence';
-import { Section, SettingRow } from '../../components/modern';
+import { Section, ComboRow } from '../../components/modern';
 import {
   useFeedback, AdwaitaHeaderBar, AdwaitaStatusPage, Alert, Button, ActionMenu, Input, RecordList, ComboBox, Space,
   BodyText, Heading, ListRow,
@@ -488,7 +488,7 @@ export function ConversationsPage(props: RoutedPageProps) {
             className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
             {surfaces.error ? <Alert withIcon tone="warning" title="Chat extensions are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
-            {senders.length > 1 ? <Section boxed><SettingRow label="WhatsApp Settings As">{senderSwitch}</SettingRow></Section> : null}
+            {senders.length > 1 ? <Section boxed><ComboRow label="WhatsApp Settings As">{senderSwitch}</ComboRow></Section> : null}
             <ChatPanelsContext.Provider value={panelHost}>
             {selected.kind === 'personal'
               ? <ContactSettingsPanel runtimeBindingId={reader} chatId={chatId} label={title}

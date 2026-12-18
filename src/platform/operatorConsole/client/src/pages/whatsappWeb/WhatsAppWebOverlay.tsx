@@ -10,7 +10,7 @@ import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSe
 import { pageIdForPath } from '../../app/paths';
 import { WhatsAppRemoteViewer } from './WhatsAppRemoteViewer';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
-import { WhatsAppIcon } from '../../components/WaapMark';
+import { Smartphone } from '../../components/ActionSymbols';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
 
@@ -177,9 +177,9 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   const launcherButton = <Tooltip title={`Open WhatsApp Remote in a floating window (${status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Stopped'})`} placement="bottom">
     <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open WhatsApp Remote overlay"
       onClick={() => { dismissHeaderMenu?.(); setOpen(true); }}>
-      <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><WhatsAppIcon size={18} /></span>
+      <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><Smartphone size={16} /></span>
       <span className="whatsapp-web-overlay-button-label">WhatsApp Remote</span>
-      <span className={`whatsapp-web-status-dot ${tone}`} aria-hidden="true" />
+      <span className={`pref-remote-state is-${tone}`}>{status ? STATUS_COPY[status.state]?.label : null}</span>
     </button>
   </Tooltip>;
   return (
@@ -323,7 +323,6 @@ function WhatsAppWebFloatingWindow(props: {
         <span className="whatsapp-web-floating-heading">
           <strong>{account || 'WhatsApp Remote'}</strong>
           <span className="whatsapp-web-floating-subtitle">
-            <span className={`whatsapp-web-status-dot ${status.tone}`} aria-hidden="true" />
             <span>WhatsApp Remote · {status.label}</span>
             {mismatched ? <span className="whatsapp-web-floating-warning">· different account</span> : null}
           </span>
