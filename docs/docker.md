@@ -444,6 +444,9 @@ For a release that keeps the installed provider, carry forward the full
 and `adapter.cjs`, and the matching `WABP_ACCOUNT_DEPLOYMENT_SHA256` in the
 application image. Verify that the runtime user can load the adapter with
 `loadAccountDeployment` before switching the first account.
+A full build from the Dockerfile contains neither the directory nor the
+variable. An account on such an image connects and runs, but it never answers
+the sender readiness check, so the activation waits and then rolls back.
 
 Named account launches select `docker-compose.topomare-mfa.yml` only when the
 account descriptor supplies all seven MFA identity and file settings. Ordinary
