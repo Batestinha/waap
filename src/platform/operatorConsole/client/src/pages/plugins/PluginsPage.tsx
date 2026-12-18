@@ -668,8 +668,8 @@ function PluginPackagePanel(props: { canManage: boolean; management: boolean; na
             <div><dt>Core API</dt><dd>{stringValue(props.detail.coreApiVersion)}</dd></div>
           </> : null}
         </dl>
-        {props.plugin.installed && skipped.length > 0 && <div><ResourceList rows={skipped} /></div>}
-        {props.plugin.installed && databases.length > 0 && <div><ResourceList rows={databases} /></div>}
+        {props.plugin.installed === true && skipped.length > 0 && <div><ResourceList rows={skipped} /></div>}
+        {props.plugin.installed === true && databases.length > 0 && <div><ResourceList rows={databases} /></div>}
       </details>
       {props.management && props.plugin.removalPending === true ? (
         <Section boxed title={`Removal is waiting · ${pendingConsumers.length} pending`}>
