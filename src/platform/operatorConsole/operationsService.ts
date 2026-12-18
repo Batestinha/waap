@@ -1257,8 +1257,18 @@ export class OperatorConsoleOperationsService {
       }
     }
     if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    let chatId = body.chatId;
+    if (body.operation.kind === 'message') {
+      const { runtimeBindingId } = context;
+      const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
+      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.operation.messageId, addresses);
+      if (!source) throw httpError(404, 'The message is unavailable in this conversation.');
+      chatId = source.chatId;
+      body.operation.messageId = source.waMsgId;
+    }
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId: body.chatId, operation: body.operation },
+    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId, operation: body.operation },
       context.runtimeBindingId, { requireWhatsappReady: true });
   }
 
@@ -1346,6 +1356,33 @@ export class OperatorConsoleOperationsService {
     });
   }
 
+  private async findOperatorMessage(runtimeBindingId: string, chatId: string, messageId: string, addresses: string[]) {
+    const isGroup = chatId.endsWith('@g.us');
+    const where = { runtimeBindingId, chatId: isGroup ? chatId : { in: addresses } };
+    const select = { chatId: true, waMsgId: true, authorWid: true, fromMe: true } as const;
+    const exact = await this.db.waMessage.findFirst({ where: { ...where, waMsgId: messageId }, select });
+    if (exact) return exact;
+
+    const key = parseSerializedWhatsAppMessageId(messageId);
+    if (!key) return null;
+    if (isGroup) {
+      if (key.remoteChatId !== chatId) return null;
+      const ids = [`true_${chatId}_${key.stanzaId}`, `false_${chatId}_${key.stanzaId}`];
+      // Prisma's startsWith uses LIKE. Match the literal separator before the participant.
+      const matches = await this.db.waMessage.findMany({
+        where: { ...where, OR: [
+          { waMsgId: { in: ids } },
+          ...ids.map(id => ({ waMsgId: { startsWith: `${id}_`.replace(/[\\%_]/g, '\\$&') } }))
+        ] }, select, take: 2
+      });
+      return matches.length === 1 ? matches[0]! : null;
+    }
+    if (!addresses.includes(key.remoteChatId)) return null;
+    const ids = addresses.map(remoteChatId => serializeWhatsAppMessageKey({ ...key, remoteChatId })!);
+    const matches = await this.db.waMessage.findMany({ where: { ...where, waMsgId: { in: ids } }, select, take: 2 });
+    return matches.length === 1 ? matches[0]! : null;
+  }
+
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
     if(body.content.kind==='album') {
@@ -1377,7 +1414,6 @@ export class OperatorConsoleOperationsService {
       const { chatId } = body;
       const { runtimeBindingId } = context;
       const sourceChatId = body.content.quotedChatId ?? chatId;
-      const quotedMessageId = body.content.quotedMessageId;
       const identities = new IdentityAddressService(this.db);
       const sourceIsGroup = sourceChatId.endsWith('@g.us');
       const privateReply = sourceIsGroup && sourceChatId !== chatId && !chatId.endsWith('@g.us');
@@ -1385,28 +1421,7 @@ export class OperatorConsoleOperationsService {
       const aliases = sourceIsGroup || chatId.endsWith('@g.us') ? [] : await identities.savedPrivateAddresses(chatId) ?? [];
       const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
       if (!privateReply && !addresses.includes(sourceChatId)) throw forbidden();
-      const select = { waMsgId: true, authorWid: true, fromMe: true } as const;
-      let source = await this.db.waMessage.findFirst({
-        where: { runtimeBindingId, chatId: sourceIsGroup ? sourceChatId : { in: addresses }, waMsgId: quotedMessageId }, select
-      });
-      const key = parseSerializedWhatsAppMessageId(quotedMessageId);
-      if (!source && sourceIsGroup && key?.remoteChatId === sourceChatId) {
-        const ids = [`true_${sourceChatId}_${key.stanzaId}`, `false_${sourceChatId}_${key.stanzaId}`];
-        // Prisma's startsWith uses LIKE. Match the literal separator before the participant.
-        const matches = await this.db.waMessage.findMany({
-          where: { runtimeBindingId, chatId: sourceChatId, OR: [
-            { waMsgId: { in: ids } },
-            ...ids.map(id => ({ waMsgId: { startsWith: `${id}_`.replace(/[\\%_]/g, '\\$&') } }))
-          ] }, select, take: 2
-        });
-        if (matches.length === 1) source = matches[0]!;
-      }
-      if (!source && !sourceIsGroup && key && addresses.includes(key.remoteChatId)) {
-        const ids = addresses.map(remoteChatId => serializeWhatsAppMessageKey({ ...key, remoteChatId })!);
-        source = await this.db.waMessage.findFirst({
-          where: { runtimeBindingId, chatId: { in: addresses }, waMsgId: { in: ids } }, select
-        });
-      }
+      const source = await this.findOperatorMessage(runtimeBindingId, sourceChatId, body.content.quotedMessageId, addresses);
       if (!source) throw httpError(404, 'The quoted message is unavailable.');
       if (privateReply) {
         if (source.fromMe || !source.authorWid) throw forbidden();

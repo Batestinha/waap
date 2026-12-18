@@ -74,6 +74,64 @@ describe('operator WhatsApp boundaries',() => {
     await expect(service.operatorSend({runtimeBindingId:'runtime',chatId:'123@lid',requestId,content:{kind:'text',text:'Reply',quotedMessageId:'original',quotedChatId:'group@g.us'}},'owner')).rejects.toThrow('original group message sender');
     expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({where:{runtimeBindingId:'runtime',chatId:'group@g.us',waMsgId:'original'}}));
   });
+  describe('message actions use the selected binding’s stored message', () => {
+    const phone = '351900000001@c.us';
+    const lid = '123@lid';
+    const group = 'group@g.us';
+    const privateId = `false_${lid}_original`;
+    const groupId = `true_${group}_original_${lid}`;
+    const crewId = `false_${group}_original_${lid}`;
+    const row = (chatId: string, waMsgId: string, runtimeBindingId = 'runtime') => ({ chatId, waMsgId, runtimeBindingId });
+    const privateRow = row(lid, privateId);
+    const groupRow = row(group, groupId);
+
+    it.each([
+      { name: 'resolves a stored LID row from a phone chat', chatId: phone, messageId: privateId, rows: [privateRow], source: privateRow },
+      { name: 'rewrites a phone key to the saved LID key', chatId: phone, messageId: `false_${phone}_original`, rows: [privateRow], source: privateRow },
+      { name: 'uses the exact group message ahead of a stanza match', chatId: group, messageId: groupId, rows: [groupRow, row(group, crewId)], source: groupRow },
+      { name: 'uses the one matching group stanza', chatId: group, messageId: crewId, rows: [groupRow], source: groupRow },
+      { name: 'rejects a row in another binding', chatId: phone, messageId: privateId, rows: [row(lid, privateId, 'other')] },
+      { name: 'rejects a row in another private chat', chatId: phone, messageId: privateId, rows: [row('456@lid', privateId)] },
+      { name: 'rejects a row in another group', chatId: group, messageId: crewId, rows: [row('other@g.us', groupId)] },
+      { name: 'rejects ambiguous group stanzas', chatId: group, messageId: crewId, rows: [groupRow, row(group, `false_${group}_original`)] },
+      { name: 'rejects ambiguous private alias keys', chatId: phone, messageId: `false_${phone}_original`,
+        rows: [privateRow, row(phone, 'false_351900000001@s.whatsapp.net_original')] }
+    ])('$name', async ({ chatId, messageId, rows, source }) => {
+      type Filter = { in: string[] } | { startsWith: string } | string;
+      type Where = { runtimeBindingId: string; chatId: Filter; waMsgId?: Filter; OR?: Array<{ waMsgId: Filter }> };
+      const matches = (value: string, filter: Filter) => typeof filter === 'string' ? value === filter
+        : 'in' in filter ? filter.in.includes(value) : value.startsWith(filter.startsWith.replace(/\\([\\%_])/g, '$1'));
+      const select = (where: Where) => rows.filter(candidate => candidate.runtimeBindingId === where.runtimeBindingId
+        && matches(candidate.chatId, where.chatId)
+        && (where.waMsgId === undefined || matches(candidate.waMsgId, where.waMsgId))
+        && (where.OR === undefined || where.OR.some(({ waMsgId }) => matches(candidate.waMsgId, waMsgId))));
+      const bridge = vi.fn(async () => ({ completed: true }));
+      const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+      Object.assign(service, {
+        db: {
+          waMessage: {
+            findFirst: async ({ where }: { where: Where }) => select(where)[0] ?? null,
+            findMany: async ({ where, take }: { where: Where; take: number }) => select(where).slice(0, take)
+          },
+          waIdentity: { findMany: async () => [{ id: 'peer', wid: phone, aliases: [{ wid: lid }] }] }
+        },
+        runtimeContextFromBody: async () => ({ runtimeBindingId: 'runtime' }),
+        executeRuntimeBridgeActionForBinding: bridge,
+        auditOperatorConsoleSystemAction: vi.fn()
+      });
+      const operation = { kind: 'message', action: 'forward', messageId, destinationChatId: '456@c.us' };
+      const result = service.operatorChatAction({ runtimeBindingId: 'runtime', chatId, operation }, 'owner');
+      if (source) {
+        await expect(result).resolves.toEqual({ completed: true });
+        expect(bridge).toHaveBeenCalledExactlyOnceWith('operator.chat', {
+          chatId: source.chatId, operation: { ...operation, messageId: source.waMsgId }
+        }, 'runtime', { requireWhatsappReady: true });
+      } else {
+        await expect(result).rejects.toMatchObject({ statusCode: 404 });
+        expect(bridge).not.toHaveBeenCalled();
+      }
+    });
+  });
   it('lists contacts with one account-scoped read and no per-contact governance lookups',async()=>{
     const contacts=Array.from({length:100},(_,index)=>({wid:`${index}@s.whatsapp.net`,displayName:`Contact ${index}`}));
     const findMany=vi.fn(async()=>contacts);
@@ -96,12 +154,15 @@ describe('operator WhatsApp boundaries',() => {
     const findFirst = vi.fn(async ({ where }: { where: { chatId: string | { in: string[] }; waMsgId: string | { in: string[] } } }) => {
       const ids = typeof where.waMsgId === 'string' ? [where.waMsgId] : where.waMsgId.in;
       return typeof where.chatId === 'object' && where.chatId.in.includes('123@lid') && ids.includes(storedId)
-        ? { waMsgId: storedId, authorWid: '123@lid', fromMe: false } : null;
+        ? { chatId: '123@lid', waMsgId: storedId, authorWid: '123@lid', fromMe: false } : null;
     });
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     Object.assign(service, {
       db: {
-        waMessage: { findFirst },
+        waMessage: { findFirst, findMany: async (query: Parameters<typeof findFirst>[0]) => {
+          const row = await findFirst(query);
+          return row ? [row] : [];
+        } },
         waIdentity: { findMany: vi.fn(async () => [{ id: 'peer', wid: chatId, aliases: [{ wid: '123@lid' }] }]) },
         outboxMessage: { findUnique: vi.fn(async () => null) }
       },
