@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { InboxAccountFacts, InboxAccountRead } from '../governance/units/crewInbox';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 import { deliveryTick, type DeliveryTick } from './chatStateStore';
@@ -33,7 +33,7 @@ interface InboxFactRow {
   markedUnread: boolean | null;
   mentioned: boolean | null;
   pinned: boolean | null;
-  muted: boolean;
+  muted: boolean | null;
   mutedUntil: Date | null;
   archived: boolean | null;
   own: boolean | null;
@@ -41,17 +41,80 @@ interface InboxFactRow {
   readAt: Date | null;
 }
 
+const requested = (input: string) => Prisma.sql`
+    WITH requested AS MATERIALIZED (
+      SELECT * FROM jsonb_to_recordset(${input}::jsonb)
+        AS r(id text, binding text, addresses text[], preview text)
+    )`;
+const chatState = Prisma.sql`
+    , facts AS MATERIALIZED (
+      SELECT r.id, max(cs."readThroughAt") AS marker,
+        (array_agg(cs."markedUnread" ORDER BY cs."markedUnreadAt" DESC, cs."chatId")
+          FILTER (WHERE cs."markedUnreadAt" IS NOT NULL))[1] AS "markedUnread",
+        (array_agg(cs."pinnedAt" IS NOT NULL ORDER BY cs."pinObservedAt" DESC, cs."chatId")
+          FILTER (WHERE cs."pinObservedAt" IS NOT NULL))[1] AS pinned,
+        count(cs."muteObservedAt") > 0 AS muted,
+        (array_agg(cs."mutedUntil" ORDER BY cs."muteObservedAt" DESC, cs."chatId")
+          FILTER (WHERE cs."muteObservedAt" IS NOT NULL))[1] AS "mutedUntil",
+        (array_agg(cs.archived ORDER BY cs."archiveObservedAt" DESC, cs."chatId")
+          FILTER (WHERE cs."archiveObservedAt" IS NOT NULL))[1] AS archived
+      FROM requested r
+      CROSS JOIN LATERAL unnest(r.addresses) AS address(id)
+      JOIN "WaChatState" cs ON cs."runtimeBindingId" = r.binding AND cs."chatId" = address.id
+      GROUP BY r.id
+    )`;
+const unreadCount = Prisma.sql`CASE WHEN facts.marker IS NOT NULL THEN LEAST(${UNREAD_COUNT_LIMIT}::int, unread.count) END`;
+const unreadJoin = Prisma.sql`
+    LEFT JOIN LATERAL (
+      SELECT count(*)::int AS count FROM (
+        SELECT 1 FROM unnest(r.addresses) AS address(id)
+        CROSS JOIN LATERAL (
+          SELECT 1 FROM "WaMessage" m
+          WHERE facts.marker IS NOT NULL AND m."runtimeBindingId" = r.binding AND m."chatId" = address.id
+            AND m.timestamp > facts.marker AND NOT m."fromMe" AND m."archiveDisposition" = 'user_content'
+          ORDER BY m.timestamp DESC
+          LIMIT ${UNREAD_COUNT_LIMIT}
+        ) AS address_messages
+        LIMIT ${UNREAD_COUNT_LIMIT}
+      ) AS bounded
+    ) unread ON true`;
+
+type InboxListRow = Pick<InboxFactRow, 'id' | 'markedUnread' | 'pinned' | 'muted' | 'mutedUntil' | 'archived' | 'unreadCount'>;
+
+function listFacts(row: InboxListRow, now: number) {
+  return {
+    ...(row.markedUnread !== null ? { markedUnread: row.markedUnread } : {}),
+    ...(row.pinned !== null ? { pinned: row.pinned } : {}),
+    ...(row.muted ? { mutedUntil: row.mutedUntil && row.mutedUntil.getTime() > now ? row.mutedUntil.toISOString() : null } : {}),
+    ...(row.archived !== null ? { archived: row.archived } : {})
+  };
+}
+
+/** One SQL statement for the crew's chosen account/chat keys. Message ranges are scanned only for Unread. */
+export async function readInboxListState(db: PrismaClient, chats: InboxAccountRead[], includeUnread: boolean): Promise<Map<string, InboxAccountFacts>> {
+  if (!chats.length) return new Map();
+  const input = JSON.stringify(chats.map(chat => ({ id: chat.chatId, binding: chat.bindingId, addresses: chatAddresses(chat) })));
+  const rows = await db.$queryRaw<InboxListRow[]>`
+    ${requested(input)}${chatState}
+    SELECT r.id, facts."markedUnread", facts.pinned, facts.muted, facts."mutedUntil", facts.archived
+      ${includeUnread ? Prisma.sql`, ${unreadCount} AS "unreadCount"` : Prisma.empty}
+    FROM requested r
+    LEFT JOIN facts ON facts.id = r.id
+    ${includeUnread ? unreadJoin : Prisma.empty}`;
+  const now = Date.now();
+  return new Map(rows.map(row => [row.id, {
+    ...listFacts(row, now), ...(includeUnread ? { unreadCount: row.unreadCount } : {})
+  }]));
+}
+
 /** One bounded set of account/chat ranges, selected by the inbox after paging. */
-export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccountRead[]): Promise<Map<string, InboxAccountFacts>> {
+export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccountRead[], includeUnread = true): Promise<Map<string, InboxAccountFacts>> {
   if (!chats.length) return new Map();
   const input = JSON.stringify(chats.map(chat => ({
     id: chat.chatId, binding: chat.bindingId, addresses: chatAddresses(chat), preview: chat.searchDocumentId
   })));
   const rows = await db.$queryRaw<InboxFactRow[]>`
-    WITH requested AS MATERIALIZED (
-      SELECT * FROM jsonb_to_recordset(${input}::jsonb)
-        AS r(id text, binding text, addresses text[], preview text)
-    ), account_addresses AS MATERIALIZED (
+    ${requested(input)}${chatState}, account_addresses AS MATERIALIZED (
       SELECT rb.id, ARRAY(
         SELECT DISTINCT regexp_replace(wid, ':[0-9]+@', '@')
         FROM (
@@ -66,7 +129,7 @@ export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccoun
       WHERE rb.id IN (SELECT binding FROM requested)
     )
     SELECT r.id,
-      CASE WHEN facts.marker IS NOT NULL THEN LEAST(${UNREAD_COUNT_LIMIT}::int, unread.count) END AS "unreadCount",
+      ${includeUnread ? unreadCount : Prisma.sql`NULL::int`} AS "unreadCount",
       facts."markedUnread", facts.pinned, facts.muted, facts."mutedUntil", facts.archived,
       CASE WHEN facts.marker IS NOT NULL THEN EXISTS (
         SELECT 1
@@ -88,32 +151,8 @@ export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccoun
       delivery."deliveredAt", delivery."readAt"
     FROM requested r
     JOIN account_addresses account ON account.id = r.binding
-    LEFT JOIN LATERAL (
-      SELECT max(cs."readThroughAt") AS marker,
-        (array_agg(cs."markedUnread" ORDER BY cs."markedUnreadAt" DESC, cs."chatId")
-          FILTER (WHERE cs."markedUnreadAt" IS NOT NULL))[1] AS "markedUnread",
-        (array_agg(cs."pinnedAt" IS NOT NULL ORDER BY cs."pinObservedAt" DESC, cs."chatId")
-          FILTER (WHERE cs."pinObservedAt" IS NOT NULL))[1] AS pinned,
-        count(cs."muteObservedAt") > 0 AS muted,
-        (array_agg(cs."mutedUntil" ORDER BY cs."muteObservedAt" DESC, cs."chatId")
-          FILTER (WHERE cs."muteObservedAt" IS NOT NULL))[1] AS "mutedUntil",
-        (array_agg(cs.archived ORDER BY cs."archiveObservedAt" DESC, cs."chatId")
-          FILTER (WHERE cs."archiveObservedAt" IS NOT NULL))[1] AS archived
-      FROM "WaChatState" cs WHERE cs."runtimeBindingId" = r.binding AND cs."chatId" = ANY(r.addresses)
-    ) facts ON true
-    LEFT JOIN LATERAL (
-      SELECT count(*)::int AS count FROM (
-        SELECT 1 FROM unnest(r.addresses) AS address(id)
-        CROSS JOIN LATERAL (
-          SELECT 1 FROM "WaMessage" m
-          WHERE facts.marker IS NOT NULL AND m."runtimeBindingId" = r.binding AND m."chatId" = address.id
-            AND m.timestamp > facts.marker AND NOT m."fromMe" AND m."archiveDisposition" = 'user_content'
-          ORDER BY m.timestamp DESC
-          LIMIT ${UNREAD_COUNT_LIMIT}
-        ) AS address_messages
-        LIMIT ${UNREAD_COUNT_LIMIT}
-      ) AS bounded
-    ) unread ON true
+    LEFT JOIN facts ON facts.id = r.id
+    ${includeUnread ? unreadJoin : Prisma.empty}
     LEFT JOIN "WaMessageSearchDocument" d ON d.id = r.preview AND d."chatId" = ANY(r.addresses)
     LEFT JOIN "WaMessage" preview ON preview.id = d."waMessageId"
     LEFT JOIN "WaMessageDelivery" delivery ON delivery."runtimeBindingId" = r.binding
@@ -122,12 +161,9 @@ export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccoun
       AND delivery."chatId" = ANY(r.addresses)`;
   const now = Date.now();
   return new Map(rows.map(row => [row.id, {
-    unreadCount: row.unreadCount,
-    ...(row.markedUnread !== null ? { markedUnread: row.markedUnread } : {}),
+    ...(includeUnread ? { unreadCount: row.unreadCount } : {}),
+    ...listFacts(row, now),
     ...(row.mentioned !== null ? { mentioned: row.mentioned } : {}),
-    ...(row.pinned !== null ? { pinned: row.pinned } : {}),
-    ...(row.muted ? { mutedUntil: row.mutedUntil && row.mutedUntil.getTime() > now ? row.mutedUntil.toISOString() : null } : {}),
-    ...(row.archived !== null ? { archived: row.archived } : {}),
     ...(row.own ? { delivery: deliveryTick(row) } : {})
   }]));
 }

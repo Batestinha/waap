@@ -78,7 +78,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'chat-archive' ? { path: '/chats', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], renderer: 'conversations',
         title: 'Chats', description: 'Every chat and person of the selected crew. Read, reply and see who serves each chat.', contextPicker: 'crew' as const,
         rendererOptions: { ...page.rendererOptions, sharedSettingsPath: '/settings/bot-profiles', rosterPath: '/bot/crews',
-          conversationFilters: [{ id: 'all', label: 'All' }, { id: 'people', label: 'People' }, { id: 'community', label: 'Communities' }, { id: 'standalone', label: 'Groups' }],
+          conversationFilters: [{ id: 'all', label: 'All' }, { id: 'people', label: 'People' }, { id: 'community', label: 'Communities' }, { id: 'standalone', label: 'Groups' }, { id: 'unread', label: 'Unread' }, { id: 'favourites', label: 'Favourites' }],
           conversationPanels: [{ id: 'chat', label: 'Chat', targets: ['personal', 'group', 'community'] }, { id: 'settings', label: 'Settings', targets: ['personal', 'group', 'community'] }] } } : {}),
     } satisfies OperatorConsolePageDescriptor;
   });

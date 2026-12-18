@@ -1,6 +1,7 @@
 import { useFeedback, Alert, Button, Input, ComboBox, Space, BodyText, TextLink } from "#ui";
 import { useEffect, useState } from 'react';
 
+import { blockContactLabel, confirmContactBlock, postContactAction, requireCompleted, type ChatOperation } from './conversationActions';
 import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { Bell, Building2, Contact, Shield, Users } from 'lucide-react';
@@ -9,7 +10,7 @@ import { FactList } from '../../components/modern';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 
 /** Contact management stays with the selected conversation: one page of sections, like the group panel. */
-export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode; extraPages?: WhatsAppInfoPage[] | undefined }) {
+export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode; onContactChanged?: (() => void) | undefined; extraPages?: WhatsAppInfoPage[] | undefined }) {
   const { dialogs, toast } = useFeedback();
   const [profile, setProfile] = useState<Record<string, unknown>>();
   const [profileError, setProfileError] = useState('');
@@ -36,11 +37,12 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
     return () => controller.abort();
   }, [runtimeBindingId, chatId, profileRevision]);
 
-  const changeContact = async (operation: Record<string, unknown>) => {
-    const result = await api<{ completed?: boolean }>('/api/v1/whatsapp/contact-actions', {
-      method: 'POST', bodyJson: { runtimeBindingId, chatId, operation, confirm: true }
-    });
-    if (result.completed === false) throw new Error('WhatsApp declined the change.');
+  const changeContact = async (operation: ChatOperation) => {
+    try {
+      requireCompleted(await postContactAction({ runtimeBindingId, chatId }, operation, true));
+    } finally {
+      if (operation.kind === 'block' || operation.kind === 'unblock') props.onContactChanged?.();
+    }
     setProfileRevision(value => value + 1);
     void toast.success('WhatsApp accepted the change.');
   };
@@ -76,7 +78,6 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
     if (typeof value === 'string') return value;
     return stringValue(asRecord(value)._serialized);
   }).filter(id => id.endsWith('@g.us'));
-  const blockAction = profile?.blocked === true ? 'Unblock' : 'Block';
   const refresh = () => setProfileRevision(value => value + 1);
   const pages: WhatsAppInfoPage[] = [
     { id: 'contact', title: 'Contact details', icon: Contact,
@@ -120,9 +121,8 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       action={<Button busy={loading} onClick={refresh}>Retry</Button>} /> : null}
     technical={<Space direction="vertical"><BodyText copyable>{chatId}</BodyText>
       {profileError ? <BodyText>{profileError}</BodyText> : null}</Space>}
-    footer={typeof profile?.blocked === 'boolean' && !profileError ? <Button variant="text" destructive={blockAction === 'Block'} icon={<Shield size={16} />}
-      onClick={() => dialogs.confirm({ title: `${blockAction} ${profileName}?`,
-        confirm: { onPress: () => changeContact({ kind: blockAction.toLowerCase() }) } })}>{blockAction} contact</Button> : null} />;
+    footer={typeof profile?.blocked === 'boolean' && !profileError ? <Button variant="text" destructive={profile.blocked === false} icon={<Shield size={16} />}
+      onClick={() => confirmContactBlock(dialogs, profileName, profile.blocked === true, changeContact)}>{blockContactLabel(profile.blocked)}</Button> : null} />;
 }
 
 function ContactCatalog(props: { runtimeBindingId: string; chatId: string }) {

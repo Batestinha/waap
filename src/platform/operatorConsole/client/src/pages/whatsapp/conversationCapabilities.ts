@@ -11,7 +11,8 @@ export interface ConversationCapabilities {
   chatControls?: Array<{ id: string; availability?: { enabled: boolean } }>;
   contactActions: boolean;
   messageActions?: string[];
-  group?: { canDeleteMessages?: boolean };
+  nativeMethods?: string[];
+  group?: { canDeleteMessages?: boolean; botIsMember?: boolean };
 }
 
 interface Snapshot {
@@ -21,6 +22,12 @@ interface Snapshot {
 }
 const cache = new Map<string, Snapshot>();
 let generation = readGeneration();
+
+/** Row menus reuse a recent capability read when the composer has already loaded it. */
+export function cachedConversationCapabilities(runtimeBindingId: string, chatId: string): ConversationCapabilities | undefined {
+  const entry = cache.get(`${runtimeBindingId}:${chatId}`);
+  return generation === readGeneration() && entry && Date.now() - entry.at <= 60_000 ? entry.value : undefined;
+}
 
 /** The composer and message menus share the conversation's provider snapshot. */
 export function conversationCapabilities(runtimeBindingId: string, chatId: string, refresh = false): Promise<ConversationCapabilities> {

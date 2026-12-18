@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
-import { readInboxAccountFacts, transcriptDelivery } from '../src/platform/chatState/chatStateReads';
+import { readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../src/platform/chatState/chatStateReads';
 import { ChatStateStore } from '../src/platform/chatState/chatStateStore';
 
 const url = process.env.WABP_CHAT_STATE_TEST_DATABASE_URL;
@@ -58,6 +58,11 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       await store.primaryPhoneMessage({ chatId, fromMe: true, timestamp: at(8) });
       await store.onReceipts([{ chatId, type: 'read', messageIds: ['own'], participant: '333@lid', at: at(8).toISOString() }]);
       await store.onGroupMessageSent({ chatId, messageId: 'own', recipientCount: 1 });
+      await expect(readInboxListState(db, request, false)).resolves.toEqual(new Map([[chatId, { markedUnread: false }], [emptyChat, {}]]));
+      expect(statements.at(-1)?.query).not.toContain('FROM "WaMessage"');
+      await expect(readInboxListState(db, request, true)).resolves.toEqual(new Map([
+        [chatId, { unreadCount: 1, markedUnread: false }], [emptyChat, { unreadCount: null }]
+      ]));
       const one = await readInboxAccountFacts(db, request);
       expect(one.get(chatId)).toEqual({ unreadCount: 1, markedUnread: false, mentioned: true, delivery: 'read' });
       expect(one.get(emptyChat)).toEqual({ unreadCount: null });

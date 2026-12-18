@@ -52,7 +52,7 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 
 	switch request.Kind {
 	case "chat-favorites":
-		writeJSON(w, http.StatusOK, map[string]any{"favorite": slices.Contains(snapshot.favorites, jid), "complete": true})
+		writeJSON(w, http.StatusOK, map[string]any{"favorite": slices.Contains(snapshot.favorites, jid), "complete": true, "organization": organizationSnapshot(snapshot, true)})
 	case "set-chat-favorite":
 		if request.Enabled == nil {
 			writeError(w, http.StatusBadRequest, "a favorite selection is required")
@@ -76,10 +76,11 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 				writeError(w, http.StatusConflict, "WhatsApp did not return the expected favorites order")
 				return
 			}
+			snapshot = fresh
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"favorite": *request.Enabled, "complete": true})
+		writeJSON(w, http.StatusOK, map[string]any{"favorite": *request.Enabled, "complete": true, "organization": organizationSnapshot(snapshot, true)})
 	case "chat-lists":
-		writeJSON(w, http.StatusOK, map[string]any{"items": organizationListsForChat(snapshot, jid), "complete": true})
+		writeJSON(w, http.StatusOK, map[string]any{"items": organizationListsForChat(snapshot, jid), "complete": true, "organization": organizationSnapshot(snapshot, false)})
 	case "set-chat-list-member":
 		if request.Enabled == nil || !isPersonalChatList(snapshot.lists[request.ListID]) {
 			writeError(w, http.StatusBadRequest, "choose a current personal chat list and membership")
@@ -96,8 +97,9 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 				writeError(w, http.StatusConflict, "WhatsApp did not confirm the requested list membership")
 				return
 			}
+			snapshot = fresh
 		}
-		writeGroupSettingsMutationOK(w)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "organization": organizationSnapshot(snapshot, false)})
 	case "create-chat-list", "rename-chat-list", "delete-chat-list":
 		id, action, err := prepareChatListEdit(snapshot, request)
 		if err != nil {
@@ -115,7 +117,7 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 			writeError(w, http.StatusConflict, "WhatsApp did not confirm the requested list change")
 			return
 		}
-		writeGroupSettingsMutationOK(w)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "organization": organizationSnapshot(fresh, false)})
 	}
 }
 
@@ -168,6 +170,32 @@ func (s *Server) readNativeOrganization(ctx context.Context, client *whatsmeow.C
 	}
 	*cache = state
 	return state, nil
+}
+
+// The console can filter its inbox from this verified snapshot after an explicit organization operation.
+func organizationSnapshot(snapshot *nativeOrganizationSnapshot, favorites bool) map[string]any {
+	version := strconv.FormatUint(snapshot.version, 10)
+	if favorites {
+		chats := make([]string, 0, len(snapshot.favorites))
+		for _, chat := range snapshot.favorites {
+			chats = append(chats, chat.String())
+		}
+		return map[string]any{"version": version, "favorites": chats}
+	}
+	lists := make([]map[string]any, 0)
+	for id, action := range snapshot.lists {
+		if !isPersonalChatList(action) {
+			continue
+		}
+		chats := make([]string, 0, len(snapshot.members[id]))
+		for chat, member := range snapshot.members[id] {
+			if member {
+				chats = append(chats, chat.String())
+			}
+		}
+		lists = append(lists, map[string]any{"id": id, "name": action.GetName(), "chats": chats})
+	}
+	return map[string]any{"version": version, "lists": lists}
 }
 
 func organizationListsForChat(snapshot *nativeOrganizationSnapshot, chat types.JID) []map[string]any {

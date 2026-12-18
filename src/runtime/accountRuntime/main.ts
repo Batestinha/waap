@@ -4291,6 +4291,10 @@ function createRuntimeAdminActions(input: {
           if (input.transport.operateNativeContact) {
             const profile = await input.transport.operateNativeContact(chatId, operation.kind);
             if (operation.kind === 'remove') await input.accounts.forgetSavedContact(chatId);
+            if (operation.kind === 'block' || operation.kind === 'unblock') {
+              if (typeof profile.blocked === 'boolean') input.chatEvents.publish(chatId, 'state');
+              return profile;
+            }
             if (operation.kind !== 'inspect') return profile;
             const commonGroups = await input.transport.operateContact?.(chatId, { kind: 'common-groups' }).catch(() => undefined);
             return { ...profile, ...(Array.isArray(commonGroups) ? { commonGroups } : {}) };
@@ -4312,7 +4316,11 @@ function createRuntimeAdminActions(input: {
               operation.kind === 'set-chat-list-member' || operation.kind === 'create-chat-list' ||
               operation.kind === 'rename-chat-list' || operation.kind === 'delete-chat-list') {
             if (!input.transport.operateNativeChatSettings) throw httpError(501, 'Synchronized chat organization is unavailable.');
-            return input.transport.operateNativeChatSettings(chatId, operation);
+            const result = await input.transport.operateNativeChatSettings(chatId, operation);
+            if (operation.kind === 'set-chat-favorite' && objectValue(result).complete === true) {
+              input.chatEvents.publish(chatId, 'state');
+            }
+            return result;
           }
           if (operation.kind === 'inspect-settings') {
             if (input.transport.operateNativeChatSettings) {
@@ -4428,7 +4436,11 @@ function createRuntimeAdminActions(input: {
               return input.transport.deleteMessage(operation.messageId);
             }
           }
-          return operateOperatorChat(input.transport,chatId,operation as ChatOperation);
+          const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
+          if ((operation.kind === 'clear' || operation.kind === 'delete') && objectValue(result).completed === true) {
+            input.chatEvents.publish(chatId, 'state');
+          }
+          return result;
         }
         case 'operator.archivedStickerOffer':
         case 'operator.archivedStickerSend': {
@@ -4609,9 +4621,13 @@ function createRuntimeAdminActions(input: {
         case 'group.leaveLive': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const startedAt = new Date();
+          if (!(await input.transport.getGroupCapabilities(parsed.chatId)).botIsMember) {
+            throw httpError(403, 'The WhatsApp account is no longer in this group.');
+          }
           await input.transport.leaveGroup(parsed.chatId);
           await input.groups.recordWhatsAppMembership(parsed.chatId, startedAt, 'LEFT');
           await input.groups.markLeft(parsed.chatId);
+          input.chatEvents.publish(parsed.chatId, 'state');
           return { chatId: parsed.chatId, left: true };
         }
         case 'group.dismantle': {

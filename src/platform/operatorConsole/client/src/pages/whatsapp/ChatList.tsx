@@ -1,4 +1,6 @@
-import { Component, useMemo, useRef, type ReactElement, type RefObject } from 'react';
+import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
+import type { ChatListRowAction } from '@topomare/archive-ui';
+import { sessionDrafts } from '../../app/sessionDrafts';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
@@ -12,7 +14,7 @@ const STATE_LABEL: Record<string, string> = { left: 'Left', removed: 'Removed', 
 
 export interface ChatListFilters {
   filter: string; sort: InboxSort; fixtures: string; when: string; state: string;
-  savedBy: string; inboundTo: string; profileSource: string; profileId: string;
+  listKey: string; savedBy: string; inboundTo: string; profileSource: string; profileId: string;
 }
 
 function entry(chat: InboxChat): ChatListEntry {
@@ -22,9 +24,16 @@ function entry(chat: InboxChat): ChatListEntry {
     ...(state ? [{ label: state, tone: 'former' as const }] : []),
     ...(chat.annotations ?? []).map(note => ({ label: note.label, tone: 'plugin' as const, title: `From ${note.pluginId}` }))
   ];
+  const draft = chat.actionBindingId
+    ? [chat.id, ...(chat.aliases ?? [])].map(id => sessionDrafts.get(`${chat.actionBindingId}:${id}`).trim()).find(Boolean)
+    : undefined;
   return {
     id: chat.id, kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',
     title: readableChatTitle(chat.title, chat.id), avatarDataUrl: chat.avatarDataUrl, lastMessage: chat.lastMessage, lastMessageAt: chat.lastMessageAt,
+    unreadCount: chat.former ? 0 : chat.unreadCount,
+    markedUnread: !chat.former && chat.markedUnread === true, mentioned: !chat.former && chat.mentioned === true,
+    pinned: chat.pinned, muted: Boolean(chat.mutedUntil && Date.parse(chat.mutedUntil) > Date.now()), archived: chat.archived,
+    draft, openable: chat.openable,
     messageCount: chat.messageCount, members: chat.members, phone: chat.phone, role: chat.role, former: chat.former, tags
   };
 }
@@ -37,36 +46,6 @@ function block(community: InboxCommunity): ChatListBlock {
   };
 }
 
-type ListSnapshot = { viewport: HTMLElement; top: number; focus: HTMLElement | null };
-
-class PreserveListPosition extends Component<{
-  rail: RefObject<HTMLElement | null>;
-  listKey: string;
-  items: CrewInbox['items'] | undefined;
-  children: ReactElement;
-}, object, ListSnapshot | null> {
-  getSnapshotBeforeUpdate(previous: Readonly<typeof this.props>): ListSnapshot | null {
-    if (previous.listKey !== this.props.listKey || previous.items === this.props.items) return null;
-    const viewport = this.props.rail.current?.querySelector<HTMLElement>('[data-roving-list]');
-    if (!viewport) return null;
-    const active = viewport.ownerDocument.activeElement;
-    return { viewport, top: viewport.scrollTop, focus: active instanceof HTMLElement && viewport.contains(active) ? active : null };
-  }
-
-  componentDidUpdate(_props: Readonly<typeof this.props>, _state: object, snapshot: ListSnapshot | null) {
-    if (!snapshot) return;
-    const { viewport, top, focus } = snapshot;
-    if (focus?.isConnected && viewport.ownerDocument.activeElement === viewport.ownerDocument.body) {
-      focus.focus({ preventScroll: true });
-    }
-    viewport.scrollTop = top;
-  }
-
-  render() {
-    return this.props.children;
-  }
-}
-
 /**
  * The Chats composer's list (USER 12-11): one crew-wide list that is the inbox and the contact list. Its rows are
  * archive-ui's shared ChatList, the same list the members' archive shows (USER 12-11: the archive never falls behind
@@ -75,7 +54,6 @@ class PreserveListPosition extends Component<{
  */
 export function ChatList(props: {
   crewId: string;
-  listKey: string;
   inbox: CrewInbox | null;
   loading: boolean;
   error: string | null;
@@ -91,15 +69,16 @@ export function ChatList(props: {
   profiles: Array<{ value: string; label: string }>;
   onFilters: (changes: Partial<ChatListFilters>) => void;
   onSelect: (chat: InboxChat) => void;
+  rowActions: (chat: InboxChat) => readonly ChatListRowAction[];
   onMore: () => void;
   moreBusy: boolean;
 }): ReactElement {
   const phone = useIsPhone();
-  const rail = useRef<HTMLElement>(null);
+  const draftRevision = useSyncExternalStore(sessionDrafts.subscribe, sessionDrafts.revision, sessionDrafts.revision);
   const bots = props.inbox?.bots ?? [];
   const { filters } = props;
   const extraFilters = [filters.fixtures !== 'both', filters.when !== 'both', Boolean(filters.state), Boolean(filters.savedBy),
-    Boolean(filters.inboundTo), Boolean(filters.profileSource), Boolean(filters.profileId)].filter(Boolean).length;
+    Boolean(filters.inboundTo), Boolean(filters.listKey), Boolean(filters.profileSource), Boolean(filters.profileId)].filter(Boolean).length;
   const peopleFilters = filters.filter === 'people' || filters.filter === 'all';
   const { blocks, chats } = useMemo(() => {
     const byId = new Map<string, InboxChat>();
@@ -113,7 +92,7 @@ export function ChatList(props: {
       list.push({ type: 'chat', chat: entry(remember(props.focusedChat)) });
     }
     return { blocks: list, chats: byId };
-  }, [props.inbox, props.focusedChat]);
+  }, [props.inbox, props.focusedChat, draftRevision]);
 
   const presence = (shown: ChatListEntry) => {
     const chat = chats.get(shown.id);
@@ -131,6 +110,13 @@ export function ChatList(props: {
     </span>;
   };
 
+  const organization = props.inbox?.organization;
+  const lists = organization?.lists ?? [];
+  const listOptions = lists.map(list => ({
+    value: list.key,
+    label: bots.length > 1 ? `${list.name} · ${bots.find(bot => bot.bindingId === list.bindingId)?.name ?? list.bindingId}` : list.name
+  }));
+
   const filterPanel = <Space direction="vertical" className="chat-list-filter-panel">
     <BodyText strong>Production or test</BodyText>
     <Segmented aria-label="Production or test" value={filters.fixtures} onChange={value => props.onFilters({ fixtures: String(value) })}
@@ -143,27 +129,38 @@ export function ChatList(props: {
       onChange={value => props.onFilters({ state: value ?? '' })}
       options={[{ value: 'left', label: 'Left' }, { value: 'removed', label: 'Kicked out' }, { value: 'dismantled', label: 'Dismantled' },
         { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} />
+    {listOptions.length || filters.listKey ? <>
+      <BodyText strong>WhatsApp list</BodyText>
+      <ComboBox aria-label="WhatsApp list" className="full-width" clearable searchable searchField="label"
+        placeholder="Any list" value={filters.listKey || undefined} onChange={value => props.onFilters({ listKey: value ?? '' })}
+        options={listOptions} />
+      {filters.listKey && !lists.some(list => list.key === filters.listKey)
+        ? <BodyText role="status" type="secondary">This WhatsApp list is unavailable locally.</BodyText> : null}
+    </> : organization?.listsAvailable === false
+      ? <BodyText type="secondary">WhatsApp lists are unavailable locally. Load chat lists in Settings to use this filter.</BodyText> : null}
     {peopleFilters ? <>
       <BodyText strong>People</BodyText>
       <PeopleFilters bots={bots} state={props.profileState} profiles={props.profiles} values={filters}
         onChange={(key, value) => props.onFilters({ [key]: value })} />
     </> : null}
-    {extraFilters ? <Button size="small" onClick={() => props.onFilters({ fixtures: 'both', when: 'both', state: '', ...clearPeopleFilters })}>
+    {extraFilters ? <Button size="small" onClick={() => props.onFilters({ fixtures: 'both', when: 'both', state: '', listKey: '', ...clearPeopleFilters })}>
       Clear filters</Button> : null}
   </Space>;
 
+  const favouritesUnavailable = filters.filter === 'favourites' && organization?.favouritesAvailable === false
+    ? <BodyText role="status">Favourites are unavailable locally. Load favorite status in Settings to use this filter.</BodyText> : undefined;
   const { resolvedTheme } = useAppearance();
   const headerSearch = !phone || !props.selectedId;
   const trigger = <Button size="small" variant={extraFilters ? 'primary' : 'text'}
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
     onClick={() => props.onFiltersOpen(true)}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
   const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
-  return <aside ref={rail} className="conversation-rail" aria-label="Chats">
+  return <aside className="conversation-rail" aria-label="Chats">
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
 
     {props.focusedChat && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
-    <PreserveListPosition rail={rail} listKey={props.listKey} items={props.inbox?.items}>
-    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim())}
+    {props.focusedChat ? favouritesUnavailable : null}
+    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim() || filters.listKey || ['unread', 'favourites'].includes(filters.filter))}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={false}
       chips={{ value: filters.filter, onChange: value => props.onFilters({ filter: value }), options: props.filterChips.map(chip => ({ value: chip.id, label: chip.label })) }}
@@ -171,10 +168,12 @@ export function ChatList(props: {
       toolbar={trigger}
 
       rowAside={presence}
+      rowActions={shown => { const chat = chats.get(shown.id); return chat ? props.rowActions(chat) : []; }}
+      empty={favouritesUnavailable}
       error={props.error ? <BodyText type="danger">{props.error}</BodyText> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.moreBusy}
       listClassName="conversation-list" aria-label="Chats and people" />
-    </PreserveListPosition>
+
     {count && <div className="conversation-adwaita-count">{count}</div>}
     {!phone && props.filtersOpen && <DialogPanel title="Filters" open onDismiss={() => props.onFiltersOpen(false)}>{filterPanel}</DialogPanel>}
     {phone && <DrawerPanel title="Filters" side="bottom" height="auto" open={props.filtersOpen} onDismiss={() => props.onFiltersOpen(false)}

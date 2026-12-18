@@ -26,6 +26,7 @@ import { DEFAULT_ARCHIVE_FILTERS } from '../archive/archiveTranscriptState';
 import { ArchivePage, ArchiveExportDialog } from '../archive/ArchivePage';
 import { createArrivalSignal } from './arrivalSignal';
 import { chatEventMatches, throttleInboxRefresh, useChatEvents } from './useChatEvents';
+import { useChatRowActions } from './useChatRowActions';
 import { useCrewInbox } from './useCrewInbox';
 import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ContactSettingsPanel } from './ContactsPage';
@@ -48,7 +49,7 @@ const PANEL_ALIASES: Record<string, { panel: string; info?: string }> = { whatsa
 
 function inboxChats(items: InboxItem[]): Array<{ chat: InboxChat; community?: InboxCommunity }> {
   return items.flatMap(item => item.type === 'chat' ? [{ chat: item.chat }] : [
-    { chat: item.community.root, community: item.community },
+    ...(item.community.root.openable === false ? [] : [{ chat: item.community.root, community: item.community }]),
     ...item.community.children.map(chat => ({ chat, community: item.community })),
     ...item.community.former.flatMap(group => group.chats.map(chat => ({ chat, community: item.community })))
   ]);
@@ -109,7 +110,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const storedSort = (() => { try { return localStorage.getItem(SORT_KEY) ?? ''; } catch { return ''; } })();
   const sortParam = params.get('sort') ?? storedSort;
   const filters: ChatListFilters = {
-    filter: params.get('filter') ?? 'all',
+    filter: params.get('filter') ?? 'all', listKey: params.get('listKey') ?? '',
     sort: (SORTS.includes(sortParam as InboxSort) ? sortParam : 'recent') as InboxSort,
     fixtures: params.get('fixtures') ?? 'both', when: params.get('when') ?? 'both', state: params.get('state') ?? '',
     savedBy: params.get('savedBy') ?? '', inboundTo: params.get('inboundTo') ?? '', profileSource: params.get('profileSource') ?? '', profileId: params.get('profileId') ?? ''
@@ -122,7 +123,7 @@ export function ConversationsPage(props: RoutedPageProps) {
 
   // The list: the crew's inbox, filtered, sorted and paged by the server; "Show more" appends the next page.
   const listInput = crewId ? { crewId, ...(search ? { query: search } : {}), filter: filters.filter, sort: filters.sort, fixtures: filters.fixtures,
-    when: filters.when, ...Object.fromEntries((['state', 'savedBy', 'inboundTo', 'profileSource', 'profileId'] as const)
+    when: filters.when, ...Object.fromEntries((['state', 'listKey', 'savedBy', 'inboundTo', 'profileSource', 'profileId'] as const)
       .filter(key => filters[key]).map(key => [key, filters[key]])) } : null;
   const listKey = JSON.stringify(listInput);
   const page = useCrewInbox(listKey, props.refreshKey, props.onAuthLost);
@@ -197,6 +198,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   refreshInbox.current = () => { page.reload(); focus.reload(); };
   const eventRefresh = useMemo(() => throttleInboxRefresh(() => refreshInbox.current()), [crewId]);
   useEffect(() => eventRefresh.cancel, [eventRefresh]);
+  const rowActions = useChatRowActions({ canChangeChats: props.canAggregate === true, runtimes: props.runtimeContext.state?.bots ?? [],
+    onSnapshotChanged: eventRefresh.request });
   useChatEvents(crewId, hint => {
     eventRefresh.request();
     if (!chatId || hint.kind === 'state' || hint.kind === 'presence') return;
@@ -346,7 +349,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       records={current} renderRow={child => renderChild(child, linked !== undefined)} />;
   };
   const chatSettings = selected && selected.kind !== 'community' && reader
-    ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} /> : null;
+    ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} onOrganizationChanged={eventRefresh.request} /> : null;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
   const extraPages = selected ? [...wabpSettingsPages({ page: props, chatId, person: selected.kind === 'personal', serving, paths }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
@@ -425,10 +428,10 @@ export function ConversationsPage(props: RoutedPageProps) {
     />
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
       initialWidth={380} storageKey="wabp-conversation-list-width">
-    <ChatList crewId={crewId} listKey={listKey} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
+    <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
-      onFilters={setFilters} onSelect={chat => select(chat.id)}
+      rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
       onMore={page.more} moreBusy={page.moreBusy}
       />
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
@@ -476,7 +479,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               ? <ContactSettingsPanel runtimeBindingId={reader} chatId={chatId} label={title}
                 contact={contact} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
                 groups={new Map(loaded.filter(row => row.chat.kind === 'group').map(row => [row.chat.id, row.chat.title]))}
-                onOpenChat={id => select(id)} onShareContact={shareContact} chatSettings={chatSettings} extraPages={extraPages} />
+                onOpenChat={id => select(id)} onShareContact={shareContact} onContactChanged={eventRefresh.request} chatSettings={chatSettings} extraPages={extraPages} />
               : <GroupDetailWorkspace avatarUrl={selected.avatarDataUrl} parentName={selected.parentName ?? found?.community?.root.title}
                 selected={selectedGroup ?? { group: { id: chatId, chatId, displayName: title, enrollmentStatus: '' }, kind: selected.kind === 'community' ? 'community' : 'standalone' }}
                 runtimeBindingId={reader} nativeCatalogControls={nativeCatalog.data?.controls}

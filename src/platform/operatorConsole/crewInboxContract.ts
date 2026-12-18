@@ -5,7 +5,7 @@
  */
 
 export type InboxSort = 'recent' | 'az' | 'za' | 'messages' | 'size' | 'oldest';
-export type InboxFilter = 'all' | 'people' | 'community' | 'standalone';
+export type InboxFilter = 'all' | 'people' | 'community' | 'standalone' | 'unread' | 'favourites';
 export type InboxFixtures = 'production' | 'fixture' | 'both';
 export type InboxWhen = 'current' | 'former' | 'both';
 export type InboxState = 'left' | 'removed' | 'dismantled' | 'unknown' | 'ignored';
@@ -62,6 +62,12 @@ export interface InboxChat {
   pinned?: boolean;
   mutedUntil?: string | null;
   archived?: boolean;
+  favourite?: boolean;
+  blocked?: boolean;
+  listKeys?: string[];
+  openable?: false;
+  /** Account used for this row’s native actions. */
+  actionBindingId?: string;
   /** A community chat's place in it. */
   role?: 'root' | 'announcement' | 'general' | 'linked' | 'adopted' | undefined;
   bots: InboxBotPresence[];
@@ -91,10 +97,17 @@ export type InboxItem = { type: 'community'; community: InboxCommunity } | { typ
 
 export interface InboxBot { bindingId: string; name: string; standing: 'employer' | 'worker' | 'solo'; avatarDataUrl?: string | undefined }
 
+export interface InboxOrganization {
+  favouritesAvailable: boolean;
+  listsAvailable: boolean;
+  lists: Array<{ key: string; name: string; bindingId: string }>;
+}
+
 export interface CrewInbox {
   crewId: string;
   bots: InboxBot[];
   items: InboxItem[];
+  organization?: InboxOrganization;
   total: number;
   nextCursor: string | null;
   counts: { people: number; communities: number; groups: number; fixtures: number; former: number };
@@ -105,6 +118,7 @@ export interface CrewInbox {
 export interface CrewInboxQuery {
   crewId: string;
   query?: string | undefined;
+  listKey?: string | undefined;
   filter?: InboxFilter | undefined;
   sort?: InboxSort | undefined;
   fixtures?: InboxFixtures | undefined;
@@ -152,21 +166,50 @@ function compare(a: SortKey, b: SortKey, sort: InboxSort): number {
   return (sort === 'oldest' ? at : -at) || byName;
 }
 
+function compareState(a: InboxChat, b: InboxChat, sort: InboxSort): number {
+  return Number(Boolean(a.archived)) - Number(Boolean(b.archived))
+    || (sort === 'recent' ? Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) : 0);
+}
+
+/** Move archived conversations out of active community blocks before assigning page slots. */
+export function separateArchivedInboxChats(items: InboxItem[], query: CrewInboxQuery): InboxItem[] {
+  const chatMatches = inboxChatMatcher(query);
+  return items.flatMap((item): InboxItem[] => {
+    if (item.type === 'chat') return [item];
+    const { root, children, former } = item.community;
+    const activeChildren = children.filter(chat => !chat.archived);
+    const activeFormer = former.map(group => ({ ...group, chats: group.chats.filter(chat => !chat.archived) }))
+      .filter(group => group.chats.length);
+    const archived = [...(root.archived && chatMatches(root) ? [root] : []), ...children.filter(chat => chat.archived),
+      ...former.flatMap(group => group.chats.filter(chat => chat.archived))];
+    const heading: InboxChat = { id: `heading:${root.id}`, kind: root.kind, title: root.title, bots: [],
+      lastMessageAt: null, messageCount: 0, fixture: root.fixture, former: false, dismantled: false, ignored: false, openable: false };
+    const hasActiveChildren = activeChildren.length > 0 || activeFormer.length > 0;
+    const showRoot = !root.archived && (chatMatches(root) || hasActiveChildren && inboxStateMatches(root, query));
+    return [
+      ...(showRoot || hasActiveChildren
+        ? [{ type: 'community' as const, community: { ...item.community, root: showRoot ? root : heading, children: activeChildren, former: activeFormer } }]
+        : []),
+      ...archived.map(chat => ({ type: 'chat' as const, chat }))
+    ];
+  });
+}
+
 export function sortChats(chats: InboxChat[], sort: InboxSort): InboxChat[] {
-  return [...chats].sort((a, b) => compare(chatKey(a), chatKey(b), sort) || a.id.localeCompare(b.id));
+  return [...chats].sort((a, b) => compareState(a, b, sort) || compare(chatKey(a), chatKey(b), sort) || a.id.localeCompare(b.id));
 }
 
 /** Sorts top-level rows and, inside each community, its groups by the same key. Announcements stay first. */
 export function sortInbox(items: InboxItem[], sort: InboxSort): InboxItem[] {
   const keyed = items.map(item => {
-    if (item.type === 'chat') return { item, key: chatKey(item.chat), id: item.chat.id };
+    if (item.type === 'chat') return { item, key: chatKey(item.chat), chat: item.chat, id: item.chat.id };
     const children = sortChats(item.community.children, sort)
-      .sort((a, b) => Number(b.role === 'announcement') - Number(a.role === 'announcement'));
+      .sort((a, b) => compareState(a, b, sort) || Number(b.role === 'announcement') - Number(a.role === 'announcement'));
     const former = item.community.former.map(group => ({ ...group, chats: sortChats(group.chats, sort) }));
     const community = { ...item.community, children, former };
-    return { item: { type: 'community' as const, community }, key: blockKey(community, sort), id: community.root.id };
+    return { item: { type: 'community' as const, community }, key: blockKey(community, sort), chat: community.root, id: community.root.id };
   });
-  return keyed.sort((a, b) => compare(a.key, b.key, sort) || a.id.localeCompare(b.id)).map(row => row.item);
+  return keyed.sort((a, b) => compareState(a.chat, b.chat, sort) || compare(a.key, b.key, sort) || a.id.localeCompare(b.id)).map(row => row.item);
 }
 
 /** Opaque page cursor: an offset into the filtered, sorted list. */
@@ -189,23 +232,34 @@ function stateOf(chat: InboxChat): InboxState | undefined {
   return chat.departure;
 }
 
-/** Text, kind, test/production, current/former and state filters. People filters (saved by, wrote to, profiles) are the server's. */
-export function filterInbox(items: InboxItem[], query: CrewInboxQuery): InboxItem[] {
+function inboxStateMatches(chat: InboxChat, query: CrewInboxQuery): boolean {
+  if (query.filter === 'unread' && (chat.former || !((chat.unreadCount ?? 0) > 0 || chat.markedUnread))) return false;
+  if (query.filter === 'favourites' && !chat.favourite) return false;
+  return !query.listKey || Boolean(chat.listKeys?.includes(query.listKey));
+}
+
+function inboxChatMatcher(query: CrewInboxQuery) {
   const needle = (query.query ?? '').trim().toLocaleLowerCase();
-  const filter = query.filter ?? 'all';
   const fixtures = query.fixtures ?? 'both';
   const when = query.when ?? 'both';
-  const chatMatches = (chat: InboxChat) => {
+  return (chat: InboxChat) => {
     if (fixtures !== 'both' && (fixtures === 'fixture') !== chat.fixture) return false;
     if (when !== 'both' && (when === 'former') !== chat.former) return false;
     const state = stateOf(chat);
     if (query.state ? state !== query.state : state === 'ignored') return false;
-    return !needle || [chat.title, chat.phone ?? '', chat.id, ...(chat.aliases ?? [])].some(text => text.toLocaleLowerCase().includes(needle));
+    return inboxStateMatches(chat, query) && (!needle || [chat.title, chat.phone ?? '', chat.id, ...(chat.aliases ?? [])]
+      .some(text => text.toLocaleLowerCase().includes(needle)));
   };
+}
+
+/** Text, kind, test/production, current/former and state filters. People filters (saved by, wrote to, profiles) are the server's. */
+export function filterInbox(items: InboxItem[], query: CrewInboxQuery): InboxItem[] {
+  const filter = query.filter ?? 'all';
+  const chatMatches = inboxChatMatcher(query);
   return items.flatMap((item): InboxItem[] => {
     if (item.type === 'chat') {
       const chat = item.chat;
-      const kindOk = filter === 'all' || (filter === 'people' ? chat.kind === 'personal' : filter === 'standalone' ? chat.kind !== 'personal' : false);
+      const kindOk = ['all', 'unread', 'favourites'].includes(filter) || (filter === 'people' ? chat.kind === 'personal' : filter === 'standalone' ? chat.kind !== 'personal' : false);
       return kindOk && chatMatches(chat) ? [item] : [];
     }
     if (filter === 'people' || filter === 'standalone') return [];
@@ -215,8 +269,7 @@ export function filterInbox(items: InboxItem[], query: CrewInboxQuery): InboxIte
     const rootOk = chatMatches(community.root);
     // A community shows when its main group or any of its groups match; only the matching groups show under it.
     if (!rootOk && !children.length && !former.length) return [];
-    const unfiltered = !needle && !query.state && fixtures === 'both' && when === 'both';
-    return [{ type: 'community', community: unfiltered ? community : { ...community, children, former } }];
+    return [{ type: 'community', community: { ...community, children, former } }];
   });
 }
 

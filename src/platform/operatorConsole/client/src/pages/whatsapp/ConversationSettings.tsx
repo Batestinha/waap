@@ -2,6 +2,10 @@ import { useFeedback, Alert, Button, ComboBox, Space, BodyText } from "#ui";
 import { useEffect, useState } from 'react';
 
 import { api, errorMessage, withQueryParams } from '../../api/client';
+import {
+  chatActionSuccess, chatRemovalActions, confirmChatRemoval, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction,
+  requireCompleted, type ChatOperation
+} from './conversationActions';
 import { ChatOrganizationSection } from './ChatOrganization';
 import { StringListInput } from '../../components/SchemaForm';
 import { conversationCapabilities } from './conversationCapabilities';
@@ -16,11 +20,6 @@ interface ConversationDetails {
   advancedChatPrivacy?: boolean;
 }
 
-const MUTE_OPTIONS = [
-  { value: 'eight-hours', label: '8 hours' },
-  { value: 'one-week', label: '1 week' },
-  { value: 'always', label: 'Always' }
-];
 const TIMER_OPTIONS = [
   { value: 0, label: 'Off' },
   { value: 86400, label: '24 hours' },
@@ -32,6 +31,7 @@ export function ConversationSettings(props: {
   runtimeBindingId: string;
   chatId: string;
   isDirect: boolean;
+  onOrganizationChanged?: (() => void) | undefined;
 }) {
   const { toast, dialogs } = useFeedback();
   const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
@@ -61,18 +61,15 @@ export function ConversationSettings(props: {
     return () => controller.abort();
   }, [runtimeBindingId, chatId, revision]);
 
-  async function apply(operation: Record<string, unknown>, after?: () => void, confirm = false) {
+  async function apply(operation: ChatOperation, after?: () => void, confirm = false) {
     setBusy(true);
     setError('');
     try {
-      const result = await api<{ completed?: boolean; status?: string }>('/api/v1/whatsapp/chat-actions', {
-        method: 'POST',
-        bodyJson: { runtimeBindingId, chatId, operation, confirm }
-      });
-      if (result.completed === false) throw new Error('WhatsApp declined the change.');
+      const result = await postChatAction<{ completed?: boolean; status?: string }>({ runtimeBindingId, chatId }, operation, confirm);
+      requireCompleted(result);
       after?.();
       setRevision(value => value + 1);
-      void toast.success(result.status === 'requested' ? 'Change requested. Refresh to check the native value.' : 'WhatsApp accepted the change.');
+      void toast.success(chatActionSuccess(result));
     } catch (error) {
       setError(errorMessage(error));
     } finally {
@@ -97,10 +94,7 @@ export function ConversationSettings(props: {
     <div className="m-setting-rows">
       <SettingRow label="Mute notifications" help={muteLabel}>
         <ComboBox aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
-          options={MUTE_OPTIONS} onChange={(choice: string) => {
-            const hours = choice === 'eight-hours' ? 8 : choice === 'one-week' ? 168 : 0;
-            void apply({ kind: 'mute', ...(hours ? { until: Date.now() + hours * 3600000 } : {}) });
-          }} value={null} />
+          options={MUTE_OPTIONS} onChange={(choice: string) => void apply(muteOperation(choice))} value={null} />
         {detail?.muted !== false ? <Button disabled={busy} onClick={() => void apply({ kind: 'unmute' })}>Unmute</Button> : null}
       </SettingRow>
       {props.isDirect ? <SettingRow label="Disappearing messages"
@@ -117,14 +111,8 @@ export function ConversationSettings(props: {
       </SettingRow> : null}
       <SettingRow label="Organize chat">
         <Space wrap>
-          <Button disabled={busy} onClick={() => void apply({ kind: detail?.archived ? 'unarchive' : 'archive' })}>
-            {detail?.archived ? 'Unarchive' : 'Archive'}
-          </Button>
-          <Button disabled={busy} onClick={() => void apply({ kind: detail?.pinned ? 'unpin' : 'pin' })}>
-            {detail?.pinned ? 'Unpin chat' : 'Pin chat'}
-          </Button>
-          <Button disabled={busy} onClick={() => void apply({ kind: 'read' })}>Mark read</Button>
-          <Button disabled={busy} onClick={() => void apply({ kind: 'unread' })}>Mark unread</Button>
+          {organizeChatActions(detail).map(({ kind, label }) => <Button key={kind} disabled={busy}
+            onClick={() => void apply({ kind })}>{label}</Button>)}
           {detail?.archived === undefined || detail?.pinned === undefined
             ? <BodyText type="secondary">Some chat settings are unknown</BodyText> : null}
         </Space>
@@ -141,18 +129,15 @@ export function ConversationSettings(props: {
       {pinnedMessages?.length === 0 ? <BodyText type="secondary">No pinned messages</BodyText> : null}
       {pinnedMessages?.map(item => <div key={item.id} className="m-row">{item.body || 'Pinned media'}</div>)}
     </Space>
-    <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} />
+    <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} onChanged={props.onOrganizationChanged} />
     {canLabel ? <Button disabled={busy} onClick={() => {
       let labelIds: string[] = [];
       dialogs.confirm({ title: 'WhatsApp Business labels', content: <StringListInput placeholder="Label IDs" onChange={values => { labelIds = values; }} />,
         confirm: { label: 'Save labels', onPress: () => apply({ kind: 'labels', labelIds }) },});
     }}>Business labels</Button> : null}
     <Space wrap>
-      {(['clear', 'delete'] as const).map(kind => <Button destructive key={kind} disabled={busy} onClick={() => dialogs.confirm({
-        title: kind === 'clear' ? 'Clear WhatsApp messages?' : 'Delete WhatsApp chat?',
-        content: 'This changes the chat on this WhatsApp account. WAAP keeps its saved history.',
-        confirm: { destructive: true, onPress: () => apply({ kind }, undefined, true) },
-      })}>{kind === 'clear' ? 'Clear chat' : 'Delete chat'}</Button>)}
+      {chatRemovalActions.map(action => <Button destructive key={action.kind} disabled={busy}
+        onClick={() => confirmChatRemoval(dialogs, action, () => apply({ kind: action.kind }, undefined, true))}>{action.label}</Button>)}
     </Space>
   </Section>;
 }

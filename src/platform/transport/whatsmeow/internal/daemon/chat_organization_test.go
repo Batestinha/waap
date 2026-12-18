@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"reflect"
 	"testing"
 
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
@@ -39,5 +40,29 @@ func TestOrganizationListsExposeOnlyPersonalListsForSelectedChat(t *testing.T) {
 	}
 	if rows := organizationListsForChat(snapshot, jid); len(rows) != 1 || rows[0]["id"] != "1" || rows[0]["member"] != true {
 		t.Fatalf("unexpected lists for chat: %+v", rows)
+	}
+}
+
+func TestOrganizationSnapshotIncludesAccountMembership(t *testing.T) {
+	favorite := types.NewJID("123", types.HiddenUserServer)
+	member := types.NewJID("456", types.GroupServer)
+	snapshot := &nativeOrganizationSnapshot{
+		version: 23, favorites: []types.JID{favorite},
+		lists: map[string]*waSyncAction.LabelEditAction{
+			"1": {Name: proto.String("Trips"), Type: waSyncAction.LabelEditAction_CUSTOM.Enum()},
+			"2": {Name: proto.String("Deleted"), Type: waSyncAction.LabelEditAction_CUSTOM.Enum(), Deleted: proto.Bool(true)},
+			"3": {Name: proto.String("Business"), Type: waSyncAction.LabelEditAction_BUSINESS.Enum()},
+		},
+		members: map[string]map[types.JID]bool{"1": {favorite: false, member: true}, "2": {favorite: true}},
+	}
+	if got := organizationSnapshot(snapshot, true); !reflect.DeepEqual(got, map[string]any{
+		"version": "23", "favorites": []string{favorite.String()},
+	}) {
+		t.Fatalf("unexpected favourites: %+v", got)
+	}
+	if got := organizationSnapshot(snapshot, false); !reflect.DeepEqual(got, map[string]any{
+		"version": "23", "lists": []map[string]any{{"id": "1", "name": "Trips", "chats": []string{member.String()}}},
+	}) {
+		t.Fatalf("unexpected lists: %+v", got)
 	}
 }

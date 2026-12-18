@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatStateStore, deliveryTick, mergeChatState, mergeReceipts } from '../src/platform/chatState/chatStateStore';
-import { readInboxAccountFacts } from '../src/platform/chatState/chatStateReads';
+import { Prisma } from '@prisma/client';
+import { readInboxAccountFacts, readInboxListState } from '../src/platform/chatState/chatStateReads';
 import type { ChatReceipt, ChatStateObservation } from '../src/platform/transport/chatStateEvents';
 import { createKeyedResultCache } from '../src/platform/operatorConsole/keyedResultCache';
 
@@ -137,6 +138,22 @@ describe('delivery and chat-state writes', () => {
     expect(result.get(chatId)).toEqual({ unreadCount: null, markedUnread: true });
     expect(result.get('456@g.us')).toEqual({ unreadCount: 100, delivery: 'read', mentioned: true });
   });
+
+  it('only reads crew-wide message ranges for the unread filter', async () => {
+    const $queryRaw = vi.fn(async (_strings: TemplateStringsArray, ..._values: unknown[]) => []);
+    const db = { $queryRaw } as never;
+    const chats = [{ chatId, bindingId: 'one', aliases: ['999@lid'] }];
+    await readInboxListState(db, chats, false);
+    await readInboxListState(db, chats, true);
+    await readInboxAccountFacts(db, chats, false);
+    const queries = $queryRaw.mock.calls.map(([strings, ...values]) => Prisma.sql(strings, ...values).sql);
+    expect(queries[0]).toContain('JOIN "WaChatState"');
+    expect(queries[0]).not.toContain('FROM "WaMessage"');
+    expect(queries[1]).toContain('FROM "WaMessage"');
+    expect(queries[2]).not.toContain('FROM "WaMessage"');
+    expect(queries[2]).toContain('WaMessageDelivery');
+  });
+
 });
 
 describe('strict inbox count cache', () => {

@@ -1,4 +1,5 @@
-import { readInboxAccountFacts, transcriptDelivery } from '../chatState/chatStateReads';
+import { InboxOrganizationCache } from './inboxOrganization';
+import { readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
 import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -407,7 +408,7 @@ const actionSchemas = {
   crewInboxAvatars: z.object({ crewId: z.string().trim().min(1).max(200),
     chatIds: z.array(z.string().trim().min(1).max(200)).min(1).max(80) }).strict(),
   crewInbox: z.object({ crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(),
-    filter: z.enum(['all', 'people', 'community', 'standalone']).optional(), sort: z.enum(['recent', 'az', 'za', 'messages', 'size', 'oldest']).optional(),
+    filter: z.enum(['all', 'people', 'community', 'standalone', 'unread', 'favourites']).optional(), listKey: z.string().max(512).optional(), sort: z.enum(['recent', 'az', 'za', 'messages', 'size', 'oldest']).optional(),
     fixtures: z.enum(['production', 'fixture', 'both']).optional(), when: z.enum(['current', 'former', 'both']).optional(),
     state: z.enum(['left', 'removed', 'dismantled', 'unknown', 'ignored']).optional(),
     savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(), profileId: z.string().max(200).optional(),
@@ -745,6 +746,7 @@ export class OperatorConsoleOperationsService {
   private readonly operatorConsoleOwner: OperatorConsoleOwner;
   private readonly operatorConsoleActorWid: string;
   private readonly nativeControlOperations: NativeControlOperationService;
+  private readonly inboxOrganization = new InboxOrganizationCache();
   private readonly crewInboxCounts = createKeyedResultCache<Map<string, number>>({
     ttlMs: 30_000, maxEntries: 32, staleWhileRevalidate: false
   });
@@ -1092,7 +1094,21 @@ export class OperatorConsoleOperationsService {
     const context = await this.runtimeContextFromBody(body);
     if(['block','unblock','remove'].includes(body.operation.kind) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp contact operation.');
     if(body.operation.kind !== 'inspect' && body.operation.kind !== 'business-catalog') await this.auditOperatorConsoleSystemAction('operator_console.contact.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    return this.executeRuntimeBridgeActionForBinding('operator.contact', {chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
+    const kind = body.operation.kind;
+    const startedAt = performance.now();
+    try {
+      const result = await this.executeRuntimeBridgeActionForBinding('operator.contact', { chatId: body.chatId, operation: body.operation },
+        context.runtimeBindingId, { requireWhatsappReady: true });
+      if (result && typeof result === 'object' && 'blocked' in result && typeof result.blocked === 'boolean') {
+        this.inboxOrganization.observeContact(context.runtimeBindingId, body.chatId, result.blocked, startedAt);
+      }
+      return result;
+    } catch (error) {
+      if (kind === 'block' || kind === 'unblock') {
+        this.inboxOrganization.observeContact(context.runtimeBindingId, body.chatId, undefined, startedAt);
+      }
+      throw error;
+    }
   }
 
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
@@ -1119,7 +1135,26 @@ export class OperatorConsoleOperationsService {
     }
     if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    return this.executeRuntimeBridgeActionForBinding('operator.chat',{chatId:body.chatId,operation:body.operation},context.runtimeBindingId,{requireWhatsappReady:true});
+    const kind = body.operation.kind;
+    const organization = kind === 'chat-favorites' || kind === 'set-chat-favorite' ? 'favourites'
+      : kind === 'chat-lists' || ['set-chat-list-member', 'create-chat-list', 'rename-chat-list', 'delete-chat-list'].includes(kind) ? 'lists' : undefined;
+    const organizationMutation = kind !== 'chat-favorites' && kind !== 'chat-lists' ? organization : undefined;
+    const startedAt = performance.now();
+    try {
+      const result = await this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId: body.chatId, operation: body.operation },
+        context.runtimeBindingId, { requireWhatsappReady: true });
+      if (organization && result && typeof result === 'object' && 'organization' in result) {
+        const { organization: snapshot, ...chatResult } = result;
+        const observed = this.inboxOrganization.observe(context.runtimeBindingId, snapshot, startedAt);
+        if (!observed && organizationMutation) this.inboxOrganization.forget(context.runtimeBindingId, organizationMutation, startedAt);
+        return chatResult;
+      }
+      if (organizationMutation) this.inboxOrganization.forget(context.runtimeBindingId, organizationMutation, startedAt);
+      return result;
+    } catch (error) {
+      if (organizationMutation) this.inboxOrganization.forget(context.runtimeBindingId, organizationMutation, startedAt);
+      throw error;
+    }
   }
 
   async operatorAttachmentContent(input: unknown) {
@@ -1483,7 +1518,7 @@ export class OperatorConsoleOperationsService {
 
   async leaveWhatsappGroup(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
-    return this.executeRuntimeBridgeActionForBinding('group.leaveLive', { chatId: parsed.chatId }, parsed.runtimeBindingId);
+    return this.executeRuntimeBridgeActionForBinding('group.leaveLive', { chatId: parsed.chatId }, parsed.runtimeBindingId, { requireWhatsappReady: true });
   }
 
   async dismantleWhatsappGroup(input: unknown = {}) {
@@ -3362,7 +3397,7 @@ export class OperatorConsoleOperationsService {
     const crew = (await readCrews(this.db)).crews.find(candidate => candidate.id === input.crewId);
     const context = await this.runtimeContextFromBody({ runtimeBindingId: crew?.employerBindingId ?? input.crewId });
     const archive = await this.crewInboxAvatarArchive(context, crew);
-    const photos = await archive.conversationAvatarDataUrls(input.chatIds);
+    const photos = await archive.conversationAvatarDataUrls(input.chatIds, true);
     return [...new Set(input.chatIds)].map(id => ({ id, avatarDataUrl: photos.get(id) }));
   }
 
@@ -3416,11 +3451,12 @@ export class OperatorConsoleOperationsService {
       },
       avatars: async chatIds => {
         const avatarArchive = await this.crewInboxAvatarArchive(context, crew);
-        return avatarArchive.conversationAvatarDataUrls(chatIds, true);
+        return avatarArchive.conversationAvatarDataUrls(chatIds);
       },
-      accountFacts: chats => readInboxAccountFacts(this.db, chats)
+      listState: (chats, includeUnread) => readInboxListState(this.db, chats, includeUnread),
+      accountFacts: (chats, includeUnread) => readInboxAccountFacts(this.db, chats, includeUnread)
     };
-    return crewInbox(this.db, input, { archive, relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
+    return crewInbox(this.db, input, { archive, organization: (ids, listKey) => this.inboxOrganization.forInbox(ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
         { runtimeBindingId: employer }, 'operator', 'read')) });
   }

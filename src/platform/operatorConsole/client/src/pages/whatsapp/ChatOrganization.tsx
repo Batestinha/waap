@@ -1,7 +1,8 @@
 import { useFeedback, Alert, Button, Checkbox, Accordion, Input, Space, BodyText } from "#ui";
 import { useState } from 'react';
 
-import { api, errorMessage } from '../../api/client';
+import { errorMessage } from '../../api/client';
+import { favouriteAction, postChatAction, type ChatOperation } from './conversationActions';
 
 interface ChatList {
   id: string;
@@ -9,17 +10,19 @@ interface ChatList {
   member: boolean;
 }
 
-export function ChatOrganization(props: { runtimeBindingId: string; chatId: string }) {
+export function ChatOrganization(props: { runtimeBindingId: string; chatId: string; onChanged?: (() => void) | undefined }) {
   const { dialogs } = useFeedback();
   const [favorite, setFavorite] = useState<boolean>();
   const [lists, setLists] = useState<ChatList[]>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  function operate<T>(operation: Record<string, unknown>, confirm = false) {
-    return api<T>('/api/v1/whatsapp/chat-actions', {
-      method: 'POST', bodyJson: { ...props, operation, confirm }
-    });
+  async function operate<T>(operation: ChatOperation, confirm = false) {
+    try {
+      return await postChatAction<T>({ runtimeBindingId: props.runtimeBindingId, chatId: props.chatId }, operation, confirm);
+    } finally {
+      props.onChanged?.();
+    }
   }
 
   async function loadLists() {
@@ -51,12 +54,13 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
     });
   }
 
+  const favourite = favorite === undefined ? undefined : favouriteAction(favorite);
   return <Space direction="vertical" className="full-width">
     <Space wrap>
       <Button busy={busy} onClick={() => void run(loadFavorite)}>{favorite === undefined ? 'Load favorite status' : 'Refresh favorite status'}</Button>
-      {favorite !== undefined ? <Button busy={busy} onClick={() => void run(async () => {
-            setFavorite((await operate<{ favorite: boolean }>({ kind: 'set-chat-favorite', enabled: !favorite })).favorite);
-          })}>{favorite ? 'Remove from Favorites' : 'Add to Favorites'}</Button> : null}
+      {favourite ? <Button busy={busy} onClick={() => void run(async () => {
+            setFavorite((await operate<{ favorite: boolean }>(favourite.operation)).favorite);
+          })}>{favourite.label}</Button> : null}
       <Button busy={busy} onClick={() => void run(loadLists)}>{lists ? 'Refresh lists' : 'Load chat lists'}</Button>
       <Button disabled={busy} onClick={() => edit()}>New list</Button>
     </Space>
@@ -81,6 +85,6 @@ export function ChatOrganization(props: { runtimeBindingId: string; chatId: stri
   </Space>;
 }
 
-export function ChatOrganizationSection(props: { runtimeBindingId: string; chatId: string }) {
+export function ChatOrganizationSection(props: { runtimeBindingId: string; chatId: string; onChanged?: (() => void) | undefined }) {
   return <Accordion sections={[{ key: 'lists', label: 'Favorites and custom lists', children: <ChatOrganization {...props} /> }]} />;
 }

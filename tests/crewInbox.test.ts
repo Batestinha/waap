@@ -1,3 +1,5 @@
+import { InboxOrganizationCache } from '../src/platform/operatorConsole/inboxOrganization';
+import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConsoleChat, CrewChats } from '../src/platform/governance/units/crewConsole';
 
@@ -54,7 +56,7 @@ function deps(relations = vi.fn(async () => [{ pluginId: 'gov', label: 'Retired'
   };
 }
 
-function db() {
+function dbFixtures() {
   return {
     waChat: { findMany: vi.fn(async () => [{ runtimeBindingId: 'giz', chatId: '1234@lid' }, { runtimeBindingId: 'mag', chatId: '351910000002@s.whatsapp.net' }]) },
     groupCommunityMetadata: { findMany: vi.fn(async () => [{ group: { chatId: 'ann@g.us' } }]) },
@@ -62,8 +64,10 @@ function db() {
       { chatId: 'ev@g.us', formerParentChatId: 'root@g.us', formerUnitId: 'u-walk', formerRelationOwner: 'gov', dismantledAt: new Date('2026-12-01T10:00:00.000Z') },
       { chatId: 'photo@g.us', formerParentChatId: null, formerUnitId: 'u-walk', formerRelationOwner: null, dismantledAt: new Date('2026-12-02T10:00:00.000Z') }]) },
     groupRegistry: { findMany: vi.fn(async () => [{ chatId: 'ign@g.us', displayName: 'Spam group', runtimeBindingId: 'mag' }]) }
-  } as never;
+  };
 }
+
+function db() { return dbFixtures() as never; }
 
 describe('crew.inbox', () => {
   beforeEach(() => { crewChatsMock.mockReset(); crewChatsMock.mockResolvedValue(base()); });
@@ -147,5 +151,135 @@ describe('crew.inbox', () => {
     if (block?.type !== 'community') throw new Error('expected a community');
     expect(block.community.former.map(group => group.label)).toEqual(['Former groups']);
     expect(block.community.former[0]!.chats.map(chat => chat.id).sort()).toEqual(['ev@g.us', 'old@g.us', 'photo@g.us']);
+  });
+});
+
+describe('live list state before paging', () => {
+  beforeEach(() => {
+    crewChatsMock.mockReset();
+    crewChatsMock.mockResolvedValue(base());
+  });
+
+  async function twoPages(input: Omit<import('../src/platform/operatorConsole/crewInboxContract').CrewInboxQuery, 'crewId'>,
+    archive: import('../src/platform/governance/units/crewInbox').InboxArchive,
+    organization?: Parameters<typeof crewInbox>[2]['organization']) {
+    const query = { crewId: 'crew-1', pageSize: 2, ...input };
+    const dependencies = { archive, ...(organization ? { organization } : {}) };
+    const first = await crewInbox(db(), query, dependencies);
+    expect(first.nextCursor).toBe(`o${query.pageSize}`);
+    const second = await crewInbox(db(), { ...query, cursor: first.nextCursor! }, dependencies);
+    return [first, second].map(page => page.items.map(item => item.type === 'chat' ? item.chat.id : item.community.root.id));
+  }
+
+  it('moves an older pinned chat to the first recent page and an active archived chat to the last page', async () => {
+    const listState = vi.fn(async () => new Map([
+      ['gone@g.us', { pinned: true }],
+      ['book@g.us', { archived: true, pinned: true }]
+    ]));
+    const accountFacts = vi.fn(async () => new Map());
+    const archive = { ...deps().archive, listState, accountFacts };
+    expect(await twoPages({ filter: 'standalone', pageSize: 1 }, archive)).toEqual([
+      ['gone@g.us'], ['book@g.us']
+    ]);
+    expect(await twoPages({ filter: 'standalone', pageSize: 1, sort: 'az' }, archive)).toEqual([
+      ['gone@g.us'], ['book@g.us']
+    ]);
+    // Recent promotes the older pinned person over the newer unpinned person. A–Z keeps name order.
+    listState.mockResolvedValue(new Map([['999@s.whatsapp.net', { pinned: true }], ['351910000002@s.whatsapp.net', { archived: true }]]));
+    expect((await twoPages({ filter: 'people' }, archive))[0]).toEqual(['999@s.whatsapp.net', '351910000001@s.whatsapp.net']);
+    expect((await twoPages({ filter: 'people', sort: 'az' }, archive))[0]).toEqual(['351910000001@s.whatsapp.net', '999@s.whatsapp.net']);
+    expect(listState).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ chatId: 'sat@g.us' })]), false);
+    expect(accountFacts).toHaveBeenCalledWith([expect.anything(), expect.anything()], true);
+  });
+
+  it('sends archived community children to the archived page and keeps the remaining community together', async () => {
+    const archive = { ...deps().archive, listState: async () => new Map([
+      ['root@g.us', { archived: true }], ['sat@g.us', { archived: true }]
+    ]) };
+    const first = await crewInbox(db(), { crewId: 'crew-1', filter: 'community', pageSize: 1 }, { archive });
+    expect(first.items).toMatchObject([{ type: 'community', community: { root: { openable: false }, children: [{ id: 'ann@g.us' }] } }]);
+    const second = await crewInbox(db(), { crewId: 'crew-1', filter: 'community', cursor: first.nextCursor!, pageSize: 2 }, { archive });
+    expect(second.items).toMatchObject([{ chat: { id: 'sat@g.us', archived: true } }, { chat: { id: 'root@g.us', archived: true } }]);
+  });
+
+  it('includes known positive and manually marked chats across pages and excludes zero, unknown and former chats', async () => {
+    const listState = vi.fn(async () => new Map([
+      ['book@g.us', { unreadCount: 0 }],
+      ['1234@lid', { unreadCount: null }],
+      ['999@s.whatsapp.net', { unreadCount: null }],
+      ['351910000001@s.whatsapp.net', { unreadCount: 2 }],
+      ['351910000002@s.whatsapp.net', { unreadCount: null, markedUnread: true }],
+      ['351910000003@s.whatsapp.net', { unreadCount: 0, markedUnread: true }],
+      ['gone@g.us', { unreadCount: 20, markedUnread: true }]
+    ]));
+    const accountFacts = vi.fn(async () => new Map());
+    const archive = { ...deps().archive, listState, accountFacts };
+    expect(await twoPages({ filter: 'unread' }, archive)).toEqual([
+      ['351910000001@s.whatsapp.net', '351910000002@s.whatsapp.net'], ['351910000003@s.whatsapp.net']
+    ]);
+    expect(listState).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ chatId: 'book@g.us' })]), true);
+    expect(accountFacts).toHaveBeenCalledWith(expect.any(Array), false);
+  });
+
+  it('filters favourites and named list membership by default sender and aliases across pages', async () => {
+    const cache = new InboxOrganizationCache();
+    cache.observe('mag', {
+      version: '1', favorites: ['book@g.us', '351910000002@c.us', '351910000003@c.us'],
+      lists: [{ id: '17', name: 'Trips', chats: ['book@g.us', '351910000002@c.us', '351910000003@c.us'] }]
+    }, 1);
+    cache.observe('giz', {
+      version: '1', favorites: ['1234@lid'], lists: [{ id: '17', name: 'Clubs', chats: ['book@g.us', '1234@lid', '351910000003@c.us'] }]
+    }, 1);
+    const organization = (ids: string[], listKey?: string) => cache.forInbox(ids, listKey);
+    expect(await twoPages({ filter: 'favourites' }, deps().archive, organization)).toEqual([
+      ['351910000001@s.whatsapp.net', 'book@g.us'], ['351910000002@s.whatsapp.net', '351910000003@s.whatsapp.net']
+    ]);
+    expect(await twoPages({ listKey: JSON.stringify(['mag', '17']) }, deps().archive, organization)).toEqual([
+      ['book@g.us', '351910000002@s.whatsapp.net'], ['351910000003@s.whatsapp.net']
+    ]);
+    expect(await twoPages({ listKey: JSON.stringify(['giz', '17']) }, deps().archive, organization)).toEqual([
+      ['351910000001@s.whatsapp.net', 'book@g.us'], ['351910000003@s.whatsapp.net']
+    ]);
+  });
+
+  it('keeps verified snapshots account-scoped and discards stale results after a failed mutation', () => {
+    const cache = new InboxOrganizationCache();
+    cache.observe('mag', { version: '2', lists: [{ id: '17', name: 'Trips', chats: ['1234@lid'] }] }, 2);
+    cache.observe('mag', { version: '4', favorites: ['1234@lid'] }, 1);
+    cache.observeContact('mag', '1234@lid', true, 3);
+    const read = { chatId: '351910000001@c.us', aliases: ['1234@lid'], bindingId: 'mag' };
+    const listKey = JSON.stringify(['mag', '17']);
+    expect(cache.forInbox(['mag', 'giz'], listKey).match(read)).toEqual({ blocked: true, favourite: true, listKeys: [listKey] });
+    expect(cache.forInbox(['mag', 'giz']).match({ ...read, bindingId: 'giz' })).toEqual({});
+    cache.forget('mag', 'favourites', 4);
+    cache.observe('mag', { version: '3', favorites: [] }, 3);
+    expect(cache.forInbox(['mag'], listKey).match(read)).toEqual({ blocked: true, listKeys: [listKey] });
+  });
+
+  it('keeps the normal inbox entry point on local reads, including thumbnails', async () => {
+    const conversationAvatarDataUrls = vi.fn(async () => new Map());
+    const bridge = vi.fn();
+    const provider = vi.fn();
+    const database = Object.assign(dbFixtures(), { $queryRaw: vi.fn(async () => []) });
+    database.dismantledChat.findMany.mockResolvedValue([]);
+    const service: { executeImplementedOperatorConsoleAction(id: string, input: unknown): Promise<unknown> } = Object.assign(
+      Object.create(OperatorConsoleOperationsService.prototype), {
+        db: database,
+        resolveCrewInbox: async () => ({ context: {}, employer: 'mag' }),
+        crewArchiveReader: async () => ({
+          key: 'crew-1',
+          service: { inboxChatHeads: async () => [], inboxMessagePreviews: async () => [], getProfilePicture: provider }
+        }),
+        crewInboxAvatarArchive: async () => ({ conversationAvatarDataUrls, getProfilePicture: provider }),
+        crewInboxCounts: { get: async () => new Map() },
+        inboxOrganization: new InboxOrganizationCache(),
+        executeRuntimeBridgeActionForBinding: bridge
+      });
+    await service.executeImplementedOperatorConsoleAction('crew.inbox', { crewId: 'crew-1', filter: 'favourites' });
+    await service.executeImplementedOperatorConsoleAction('crew.inbox', { crewId: 'crew-1', filter: 'people', pageSize: 2 });
+    expect(conversationAvatarDataUrls).toHaveBeenCalledExactlyOnceWith(expect.any(Array));
+    expect(database.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(bridge).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
   });
 });

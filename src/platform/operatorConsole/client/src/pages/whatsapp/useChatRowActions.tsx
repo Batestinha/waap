@@ -1,0 +1,130 @@
+import { useRef, useState } from 'react';
+import { useFeedback } from '#ui';
+import { ShieldAlert, Trash2 } from 'lucide-react';
+import type { ChatListRowAction } from '@topomare/archive-ui';
+import type { InboxChat } from '../../../../crewInboxContract';
+import type { RuntimeContextBot } from '../../types';
+import { errorMessage } from '../../api/client';
+import {
+  blockContactLabel, chatActionSuccess, chatRemovalActions, confirmChatRemoval, confirmContactBlock, confirmExitGroup, exitGroupLabel, exitGroupSuccess,
+  favouriteAction, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction, postContactAction, postExitGroup,
+  requireCompleted, type ChatOperation
+} from './conversationActions';
+import { cachedConversationCapabilities } from './conversationCapabilities';
+import { readableChatTitle } from './conversationDirectory';
+
+export function useChatRowActions(props: {
+  canChangeChats: boolean;
+  runtimes: readonly RuntimeContextBot[];
+  onSnapshotChanged: () => void;
+}) {
+  const { dialogs, toast } = useFeedback();
+  const pending = useRef(new Set<string>());
+  const [, changed] = useState(0);
+
+  return (chat: InboxChat): ChatListRowAction[] => {
+    if (chat.former || chat.dismantled || chat.openable === false || !chat.id.includes('@')) return [];
+    const { actionBindingId: runtimeBindingId, id: chatId } = chat;
+    const caps = runtimeBindingId ? cachedConversationCapabilities(runtimeBindingId, chatId) : undefined;
+    const runtime = props.runtimes.find(bot => bot.runtimeBindingId === runtimeBindingId);
+    const key = `${runtimeBindingId}:${chatId}`;
+    const disabledReason = !props.canChangeChats ? 'You do not have permission to change WhatsApp chats.'
+      : !runtimeBindingId ? 'No crew account can act in this chat.'
+      : runtime?.running === false ? 'The default sender’s bot is stopped.'
+      : runtime?.whatsAppSessionState && runtime.whatsAppSessionState !== 'READY' ? 'The default sender’s WhatsApp session is disconnected.'
+      : pending.current.has(key) ? 'A chat action is in progress.' : undefined;
+
+    function run(work: () => Promise<void>, reportError = true) {
+      if (disabledReason || pending.current.has(key)) return Promise.resolve();
+      pending.current.add(key);
+      changed(value => value + 1);
+      return work().catch(error => {
+        if (!reportError) throw error;
+        void toast.error(errorMessage(error));
+      }).finally(() => {
+        pending.current.delete(key);
+        changed(value => value + 1);
+      });
+    }
+
+    async function apply(operation: ChatOperation, confirm = false) {
+      if (!runtimeBindingId) return;
+      const isFavourite = operation.kind === 'set-chat-favorite';
+      try {
+        const result = await postChatAction<{ completed?: boolean; status?: string }>({ runtimeBindingId, chatId }, operation, confirm);
+        requireCompleted(result);
+        void toast.success(chatActionSuccess(result));
+      } finally {
+        if (isFavourite) props.onSnapshotChanged();
+      }
+    }
+
+    const [archive, pin, read, unread] = organizeChatActions(chat);
+    const readAction = chat.markedUnread || (chat.unreadCount ?? 0) > 0 ? read : unread;
+    const chatReason = disabledReason ?? (caps?.chatActions === false ? 'The default sender does not support WhatsApp conversation operations.' : undefined);
+    const muteReason = caps?.nativeMethods?.includes('operateNativeChatSettings') ? disabledReason : chatReason;
+    const direct = (kind: string, label: string, reason: string | undefined): ChatListRowAction => ({
+      key: kind, label, disabledReason: reason,
+      onClick: () => { if (!reason) void run(() => apply({ kind })); }
+    });
+    const favourite = favouriteAction(chat.favourite === true);
+    const muted = Boolean(chat.mutedUntil && Date.parse(chat.mutedUntil) > Date.now());
+    const favouriteReason = disabledReason ?? (caps?.nativeMethods && !caps.nativeMethods.includes('operateNativeChatSettings')
+      ? 'Synchronized chat organization is unavailable for this account.'
+      : chat.favourite === undefined ? 'Load favorite status in Settings first.' : undefined);
+    const blockReason = disabledReason ?? (caps?.contactActions === false && !caps.nativeMethods?.includes('operateNativeContact')
+      ? 'Contact operations are unavailable for this account.' : undefined);
+    const leaveReason = disabledReason ?? (caps?.group?.botIsMember === false ? 'The WhatsApp account is no longer in this group.' : undefined);
+    return [
+      direct(readAction.kind, readAction.label, chatReason),
+      direct(pin.kind, pin.label, chatReason),
+      muted ? direct('unmute', 'Unmute', muteReason) : {
+        key: 'mute', label: 'Mute notifications', disabledReason: muteReason,
+        children: MUTE_OPTIONS.map(option => ({ key: option.value, label: option.label, onClick: () => { if (!muteReason) void run(() => apply(muteOperation(option.value))); } }))
+      },
+      direct(archive.kind, archive.label, chatReason),
+      {
+        key: 'favourite', label: favourite.label,
+        disabledReason: favouriteReason,
+        onClick: () => { if (!favouriteReason) void run(() => apply(favourite.operation)); }
+      },
+      ...(chat.kind === 'personal' ? [{
+        key: 'block', label: blockContactLabel(chat.blocked === true), disabledReason: blockReason, danger: chat.blocked !== true, icon: <ShieldAlert size={16} />,
+        onClick: () => void run(async () => {
+          if (!runtimeBindingId || blockReason) return;
+          const target = { runtimeBindingId, chatId };
+          const profile = await postContactAction<{ blocked?: boolean; name?: string }>(target, { kind: 'inspect' });
+          if (typeof profile.blocked !== 'boolean') throw new Error('Block status is unavailable.');
+          if (profile.blocked !== (chat.blocked === true)) {
+            props.onSnapshotChanged();
+            throw new Error('The contact’s block status changed. Open the chat actions again.');
+          }
+          confirmContactBlock(dialogs, profile.name || readableChatTitle(chat.title, chatId), profile.blocked, operation => run(async () => {
+            try {
+              requireCompleted(await postContactAction(target, operation, true));
+              void toast.success(chatActionSuccess({}));
+            } finally {
+              props.onSnapshotChanged();
+            }
+          }, false));
+        })
+      }] : []),
+      ...(chat.kind === 'group' && runtimeBindingId && chat.bots.some(bot => bot.bindingId === runtimeBindingId && bot.present && !bot.departure) ? [{
+        key: 'leave', label: exitGroupLabel, disabledReason: leaveReason, danger: true, icon: <Trash2 size={16} />,
+        onClick: () => { if (!leaveReason) confirmExitGroup(dialogs, () => run(async () => {
+          await postExitGroup(chatId, runtimeBindingId);
+          void toast.success(exitGroupSuccess);
+        }, false)); }
+      }] : []),
+      ...chatRemovalActions.map(action => {
+        const reason = action.kind === 'clear' ? chatReason
+          : disabledReason ?? (caps?.chatControls && !caps.chatControls.some(control => control.id === 'delete')
+            ? 'The default sender cannot delete WhatsApp chats.' : undefined);
+        return {
+          key: action.kind, label: action.label, disabledReason: reason, danger: true, icon: <Trash2 size={16} />,
+          onClick: () => { if (!reason) confirmChatRemoval(dialogs, action, () => run(() => apply({ kind: action.kind }, true), false)); }
+        };
+      })
+    ];
+  };
+}
