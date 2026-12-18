@@ -12,6 +12,8 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -74,7 +76,9 @@ public final class ViewerBridge extends ContentProvider {
             }
             if ("list".equals(action) && "r".equals(mode) && path.size() == 2) {
                 JSONArray list = new JSONArray();
-                for (File item : ViewerFiles.entries(new File(root, "outgoing"))) {
+                File[] outgoing = ViewerFiles.entries(new File(root, "outgoing"));
+                Arrays.sort(outgoing, Comparator.comparingLong(File::lastModified).reversed().thenComparing(File::getName));
+                for (File item : outgoing) {
                     if (!ViewerFiles.uuid(item.getName())) continue;
                     for (File file : ViewerFiles.entries(item)) if (file.isFile()) {
                         list.put(new JSONObject().put("id", item.getName()).put("name", file.getName()));

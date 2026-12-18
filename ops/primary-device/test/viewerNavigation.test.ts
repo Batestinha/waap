@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Adb } from '../../../packages/primary-device/src/adb';
+import type { Ui, UiNode } from '../../../packages/primary-device/src/ui';
+import { AndroidViewerNavigation } from '../../../packages/primary-device/src/viewerNavigation';
+
+const pkg = 'com.whatsapp.w4b';
+const display = { width: 720, height: 1600 };
+const chatId = '120363123456789012@g.us';
+
+function node(id: string, text = ''): UiNode {
+  return {
+    id: pkg + ':id/' + id, text, desc: '', cls: 'android.view.View', pkg,
+    enabled: true, clickable: true, editable: false, password: false,
+    checkable: false, checked: false, depth: 1, bounds: [20, 200, 680, 1200]
+  };
+}
+
+function fixture(screens: UiNode[][]) {
+  const starts: string[] = [];
+  const taps: string[] = [];
+  const swipes: number[][] = [];
+  const next = () => {
+    const nodes = screens.shift();
+    assert.ok(nodes, 'unexpected Android screen read');
+    return nodes;
+  };
+  const adb = {
+    shell: async (_args: string[], options: { input: string }) => {
+      starts.push(options.input);
+      return { stdout: 'Status: ok\nActivity: ' + pkg + '/com.whatsapp.Conversation\n', code: 0 };
+    }
+  } as unknown as Adb;
+  const ui = {
+    snapshot: async () => next(),
+    waitFor: async <T>(probe: (nodes: UiNode[]) => T | undefined) => {
+      const match = probe(next());
+      if (match === undefined) throw new Error('Unverified Android screen');
+      return match;
+    },
+    act: async () => 'refused',
+    tap: async (target: UiNode) => { taps.push(target.id); },
+    swipe: async (...points: number[]) => { swipes.push(points); }
+  } as unknown as Ui;
+  return { navigation: new AndroidViewerNavigation(adb, ui), starts, taps, swipes };
+}
+
+test('a group shortcut opens the exact JID and only reveals the requested native control', async () => {
+  const info = node('group_chat_info_layout_root');
+  const { navigation, starts, taps, swipes } = fixture([
+    [node('conversation_contact_name', 'Fixture group')],
+    [info],
+    [info, node('report_group_btn')]
+  ]);
+  const reached = await navigation.openPanel(10, pkg, { chatId, panel: 'report', title: 'Fixture group' }, display, async () => {});
+  assert.equal(reached, 'report');
+  assert.match(starts[0]!, /--user 10 -a com\.whatsapp\.Conversation -n com\.whatsapp\.w4b\/com\.whatsapp\.Conversation/);
+  assert.ok(starts[0]?.includes(chatId));
+  assert.deepEqual(taps, [pkg + ':id/conversation_contact_name']);
+  assert.equal(swipes.length, 1);
+});
+
+test('a group shortcut refuses an unrelated conversation before opening its info', async () => {
+  const { navigation, taps } = fixture([[node('conversation_contact_name', 'Another group')]]);
+  await assert.rejects(navigation.openPanel(10, pkg, { chatId, panel: 'info', title: 'Fixture group' }, display,
+    async () => {}), /Unverified Android screen/);
+  assert.deepEqual(taps, []);
+});
+
+test('a phone contact opens its native search without handing off to Web', async () => {
+  const { navigation, starts, taps } = fixture([
+    [node('conversation_contact_name', 'Fixture contact')],
+    [node('menuitem_search', 'Pesquisar')],
+    [node('search_src_text')]
+  ]);
+  const reached = await navigation.openPanel(10, pkg, { chatId: '491519999999@s.whatsapp.net', panel: 'search' },
+    display, async () => {});
+  assert.equal(reached, 'search');
+  assert.ok(starts[0]?.includes('whatsapp://send?phone=491519999999'));
+  assert.deepEqual(taps, [pkg + ':id/menuitem_search']);
+});
+
+test('navigation stops before acting when the operator loses control', async () => {
+  const { navigation, taps } = fixture([[node('conversation_contact_name', 'Fixture group')]]);
+  let checks = 0;
+  const check = async () => { if (++checks > 1) throw new Error('Control was released'); };
+  await assert.rejects(navigation.openPanel(10, pkg, { chatId, panel: 'info', title: 'Fixture group' }, display, check),
+    /Control was released/);
+  assert.deepEqual(taps, []);
+});

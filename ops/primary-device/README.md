@@ -414,13 +414,16 @@ links without a verified caller. Keep the existing browser role when testing fil
 Enable `PRIMARY_DEVICE_REMOTE_FILES=1` after testing the helper in the Android profile. While
 in control, upload or drop files from the local browser, then choose **WhatsApp Remote** in the
 Android document picker. To export a file or image, use the Android WhatsApp share menu and
-choose **WhatsApp Remote**. Shared images can be copied to the local clipboard from the viewer's
-download menu. Transfers live in the helper's private profile storage and expire when control
-ends. No upload sends a WhatsApp message.
+choose **WhatsApp Remote**. **Copy image from WhatsApp** in the viewer tools copies the latest
+shared image. The download menu can copy any shared image. Transfers live in the helper's private
+profile storage and expire when control ends. No upload sends a WhatsApp message.
 
-Enable `PRIMARY_DEVICE_REMOTE_NAVIGATION=1` after verifying direct phone chat shortcuts on the
-target WhatsApp builds under task pinning. This covers phone-number chats. Group, LID and
-subpanel shortcuts require Linked until an Android implementation can verify their destination.
+Enable `PRIMARY_DEVICE_REMOTE_NAVIGATION=1` after verifying shortcuts on the target WhatsApp
+builds under task pinning. Phone shortcuts open the phone number via Android. Group and LID
+shortcuts launch the exact chat ID and validate the on-device title against the account's
+known chat. The shortcut can open chat information and search, or bring a media, starred,
+privacy, encryption, report or chat lock control into view without changing it. The viewer
+ends navigation if control changes or Android leaves the pinned task.
 
 The optional `wabp-primary-audio.service` takes the place of the PulseAudio placeholder socket
 for the isolated Waydroid profile. Start it before the Android session so the HAL can connect.
