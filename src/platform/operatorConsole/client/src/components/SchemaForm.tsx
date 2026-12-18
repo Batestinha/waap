@@ -204,6 +204,9 @@ function ControlField(props: {
           pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
           {renderControlInput({ control: props.control, draft, disabled, setDraft, save, compact: props.preferenceRow === true && !stackPreference })}
         </TemplateMentionScopeContext.Provider>
+        <span className="sr-only" role="status" aria-atomic="true">
+          {!saveError && feedback ? `${descriptor.label}. ${feedback}` : ''}
+        </span>
       </div>;
   if (props.preferenceRow) {
     const toggle = descriptor.schema.type === 'boolean' || descriptor.ui.widget === 'toggle';
@@ -214,7 +217,8 @@ function ControlField(props: {
     return <PreferenceField label={descriptor.label} help={[help, tooltip].filter(Boolean).join(' ')}
       inline={toggle} fullWidth={stackPreference} kind={kind}
       summary={preferenceSummary(props.control, draft)}
-      feedback={feedback ? <BodyText type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : 'status'}>{feedback}</BodyText> : null}>
+      feedback={feedback ? <BodyText type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : undefined}
+        aria-hidden={!saveError || undefined}>{feedback}</BodyText> : null}>
       {editor}
     </PreferenceField>;
   }
@@ -280,6 +284,7 @@ function renderControlInput(input: {
   }
   return (
     <SchemaValueInput
+      label={descriptor.label}
       schema={descriptor.schema}
       ui={descriptor.ui}
       value={input.draft}
@@ -310,6 +315,7 @@ function ControlLabel(props: { label: string; tooltip?: string | undefined }): R
 }
 
 export function SchemaValueInput(props: {
+  label?: string | undefined;
   schema: ControlSchemaMetadata;
   ui?: ControlUiHint | undefined;
   value: unknown;
@@ -323,11 +329,13 @@ export function SchemaValueInput(props: {
   onChange: (value: unknown) => void;
   onCommit: (value: unknown) => void;
 }): ReactElement {
+  const label = props.label ?? props.ui?.label ?? props.schema.label;
   const options = props.ui?.options ?? props.schema.enum ?? timezoneOptionsForSchema(props.schema);
   const stringOptions = props.stringOptions ?? props.stringOptionsByPath?.[(props.path ?? []).join('.')];
   if (props.schema.type === 'secret' && props.schema.format === 'json') {
     return (
       <StringListInput
+        ariaLabel={label}
         value={jsonStringArray(props.value)}
         disabled={Boolean(props.disabled)}
         placeholder={props.redacted ? 'Replace saved values' : 'Add values'}
@@ -342,6 +350,7 @@ export function SchemaValueInput(props: {
     if (props.ui?.widget === 'tags' || ((props.schema.items?.type === 'string' || !props.schema.items) && !props.ui?.multiline)) {
       return (
         <StringListInput
+          ariaLabel={label}
           value={arrayDraft(props.value).map(String)}
           optionsOnly={props.ui?.widget === 'entity-picker'}
           disabled={Boolean(props.disabled)}
@@ -383,6 +392,7 @@ export function SchemaValueInput(props: {
   if (props.schema.type === 'boolean' || props.ui?.widget === 'toggle') {
     return (
       <Switch
+        aria-label={label}
         disabled={Boolean(props.disabled)}
         checked={props.value === true || props.value === 'true'}
         onChange={(checked) => {
@@ -395,6 +405,7 @@ export function SchemaValueInput(props: {
   if (props.ui?.widget === 'select' || props.ui?.widget === 'segmented' || props.schema.type === 'enum') {
     return (
       <ComboBox
+        aria-label={label}
         disabled={Boolean(props.disabled)}
         value={props.value === '' ? undefined : String(props.value)}
         placeholder="Unset"
@@ -415,6 +426,7 @@ export function SchemaValueInput(props: {
     const values = current ? [current] : [];
     return (
       <StringListInput
+        ariaLabel={label}
         value={values}
         disabled={Boolean(props.disabled)}
         optionsOnly
@@ -430,6 +442,7 @@ export function SchemaValueInput(props: {
   if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
     return (
       <InputNumber
+        aria-label={label}
         style={props.compact && !props.schema.unit ? { width: 'min(100%, 14rem)' } : undefined}
         disabled={Boolean(props.disabled)}
         value={typeof props.value === 'number' ? props.value : Number(props.value)}
@@ -447,7 +460,7 @@ export function SchemaValueInput(props: {
   ) {
     return (
       <BuilderTokenTemplateInput
-        label={props.ui.label ?? 'Message template'}
+        label={label ?? 'Message template'}
         value={String(props.value ?? '')}
         variables={props.ui.templateVariables ?? []}
         templateDialect={props.ui.templateDialect}
@@ -472,6 +485,7 @@ export function SchemaValueInput(props: {
   }
   return (
     <Input
+      aria-label={label}
       style={props.compact ? { width: 'min(100%, 24rem)' } : undefined}
       disabled={Boolean(props.disabled)}
       value={String(props.value ?? '')}
@@ -556,7 +570,7 @@ export interface StringListInputOption {
 }
 
 export function StringListInput(props: {
-  ariaLabel?: string;
+  ariaLabel?: string | undefined;
   id?: string | undefined;
   value?: string[] | undefined;
   disabled?: boolean | undefined;
@@ -725,6 +739,7 @@ function ObjectInput(props: {
         <label className="events-field" key={key}>
           <span>{schema.label ?? key}</span>
           <SchemaValueInput
+            label={schema.label ?? key}
             schema={schema}
             value={props.value[key] ?? defaultForSchema(schema)}
             disabled={Boolean(props.disabled)}

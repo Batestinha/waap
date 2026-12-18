@@ -608,12 +608,17 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (event.defaultPrevented || event.isComposing || event.altKey || event.repeat) return;
     const editing = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]');
     const key = event.key.toLowerCase();
-    const search = (event.ctrlKey || event.metaKey) && key === 'k';
+    const control = event.ctrlKey && !event.metaKey;
+    const search = (event.ctrlKey || event.metaKey) && !event.shiftKey && key === 'k';
+    const preferences = control && !event.shiftKey && key === ',';
+    const shortcuts = control && (key === '?' || event.code === 'Slash' && key === '/' && event.shiftKey);
     const unmodified = !event.ctrlKey && !event.metaKey;
-    const shortcut = search || unmodified && !editing && (key === '/' || key === '?');
+    const mainMenu = unmodified && !event.shiftKey && event.key === 'F10';
+    const shortcut = search || preferences || shortcuts || mainMenu || (unmodified && !editing && key === '/');
     if (shortcut && embedded && hostedControls) {
       event.preventDefault();
-      window.parent.postMessage({channel:archiveChannel,version:1,type:'keyboard-shortcut',key,ctrlKey:search}, '*');
+      window.parent.postMessage({channel:archiveChannel,version:1,type:'keyboard-shortcut',
+        key: shortcuts ? '?' : mainMenu ? 'F10' : key, ctrlKey: search || preferences || shortcuts}, '*');
       return;
     }
     if (event.key !== 'Escape') return;

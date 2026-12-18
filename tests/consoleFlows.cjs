@@ -77,7 +77,7 @@ async function checkSidebarBrand(page) {
 }
 
 async function run(browser,width,lang){
-  if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS) {
+  if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS || process.env.INLINE_PANELS) {
     fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
     fixtures['chat-surfaces'] = {
       chatId: 'club@g.us', runtimeBindingId: 'b1', profileId: 'club',
@@ -177,6 +177,10 @@ async function run(browser,width,lang){
   if (process.env.ACCOUNT_AVATAR) {
     fixtures.session = { ...fixtures.session, operatorId: 'fixture-operator' };
     fixtures['account-profile'] = { displayName: 'Alex Operator', avatarDataUrl: avatar };
+  }
+  if (process.env.ARCHIVE_SHORTCUTS) {
+    const documents = JSON.parse(fs.readFileSync(process.env.ARCHIVE_SHORTCUTS, 'utf8'));
+    fixtures.view = { ...fixtures.view, html: documents.timelineHistory.replaceAll('__ORDER__', 'asc'), total: 4 };
   }
   if (process.env.MESSAGE_MENU) {
     fixtures.view = { ...fixtures.view, total: 1, html: `<!doctype html><html><body>
@@ -432,6 +436,36 @@ async function run(browser,width,lang){
     assert.equal(await page.$eval('.account-menu-identity img', img => img.getAttribute('src')), avatar);
     console.log('Account avatar and menu verified at ' + width);
     await browserContext.close();
+    return;
+  }
+  if (process.env.ARCHIVE_SHORTCUTS) {
+    await go('/chats?account=a0&runtimeBindingId=b0&inbox=list');
+    await page.locator('::-p-text(Riverside club)').click();
+    const frame = await (await page.waitForSelector('iframe.rich-history', { visible: true })).contentFrame();
+    await frame.waitForSelector('html.archive-hosted-controls');
+    const message = '.archive-timeline-entry[tabindex="-1"]';
+    for (const [key, modifiers, target, name] of [
+      ['Comma', ['Control'], '[role="dialog"]', 'Preferences'],
+      ['Slash', ['Control', 'Shift'], '[role="dialog"]', 'Keyboard shortcuts'],
+      ['F10', [], '[role="menu"]', 'Main Menu'],
+    ]) {
+      await frame.focus(message);
+      for (const modifier of modifiers) await page.keyboard.down(modifier);
+      await page.keyboard.press(key);
+      for (const modifier of [...modifiers].reverse()) await page.keyboard.up(modifier);
+      await page.waitForSelector(target, { visible: true, timeout: 5000 });
+      const opened = await page.$eval(target, element =>
+        element.getAttribute('aria-label') ?? document.getElementById(element.getAttribute('aria-labelledby'))?.textContent);
+      assert.equal(opened, name);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector(target, { hidden: true, timeout: 5000 });
+    }
+    await frame.focus(message);
+    assert(await frame.evaluate(() =>
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true, cancelable: true }))));
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    console.log('Transcript shortcuts verified at', width);
     return;
   }
   if (process.env.MESSAGE_MENU) {
@@ -1261,8 +1295,14 @@ async function run(browser,width,lang){
     assert.match(policy, /From Club Calendar/);
     assert.match(policy,/See affected chats/);
     assert.doesNotMatch(policy,/Additional notice option/);
-    await page.click('[id="control-plugin.sample0.notices"] [role=switch]');
-    await page.waitForFunction(()=>document.body.innerText.includes('Additional notice option'),{timeout:5000});
+    const archiveNotice = '[id="control-plugin.sample0.notices"] [role="switch"][aria-label="Send archive notices"]';
+    await page.focus(archiveNotice);
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => document.body.innerText.includes('Additional notice option'), { timeout: 5000 });
+    await page.waitForFunction(selector =>
+      document.activeElement?.matches(selector) && document.activeElement.getAttribute('aria-checked') === 'true'
+      && document.activeElement.closest('[id="control-plugin.sample0.notices"]')
+        .querySelector('[role="status"]').textContent.includes('Send archive notices. Saved'), { timeout: 5000 }, archiveNotice);
     assert.deepEqual(writes.filter(row=>row.key==='plugin.sample0.notices').map(row=>JSON.parse(row.data)),
       [{runtimeBindingId:'b1',scopeId:'club',expectedValue:false,value:true}]);
     assert.equal(writes.filter(request=>['messages','create'].includes(request.key)).length,0);

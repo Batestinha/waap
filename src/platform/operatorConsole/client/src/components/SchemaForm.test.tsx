@@ -20,7 +20,18 @@ describe('schema field presentation', () => {
     expect(html).toContain('>Message</span>');
     expect(html).toContain('Acceptance message · 18:00');
     expect(html).toContain('role="combobox"');
+    expect(html).toContain('aria-label="Message"');
     expect(html).not.toContain('value="stable-message-id"');
+  });
+
+  it.each([
+    { schema: { type: 'boolean' } as const, value: true },
+    { schema: { type: 'number' } as const, value: 30 },
+    { schema: { type: 'string' } as const, value: 'sample' },
+  ])('names the editable $schema.type control', ({ schema, value }) => {
+    const html = renderToStaticMarkup(<SchemaValueInput label="Plugin setting" schema={schema}
+      value={value} onChange={() => {}} onCommit={() => {}} />);
+    expect(html).toMatch(/<(?:input\b|[^>]+role="switch")[^>]*aria-label="Plugin setting"/u);
   });
 
   it('does not offer arbitrary fields for an explicitly fieldless action', () => {
