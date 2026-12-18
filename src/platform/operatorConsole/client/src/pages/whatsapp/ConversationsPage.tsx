@@ -25,6 +25,8 @@ import { asArray, asRecord, stringValue, type JsonRecord } from '../../component
 import { DEFAULT_ARCHIVE_FILTERS } from '../archive/archiveTranscriptState';
 import { ArchivePage, ArchiveExportDialog } from '../archive/ArchivePage';
 import { createArrivalSignal } from './arrivalSignal';
+import { chatEventMatches, throttleInboxRefresh, useChatEvents } from './useChatEvents';
+import { useCrewInbox } from './useCrewInbox';
 import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ContactSettingsPanel } from './ContactsPage';
 import { ConversationSettings } from './ConversationSettings';
@@ -123,11 +125,8 @@ export function ConversationsPage(props: RoutedPageProps) {
     when: filters.when, ...Object.fromEntries((['state', 'savedBy', 'inboundTo', 'profileSource', 'profileId'] as const)
       .filter(key => filters[key]).map(key => [key, filters[key]])) } : null;
   const listKey = JSON.stringify(listInput);
-  const [cursor, setCursor] = useState('');
-  const [earlier, setEarlier] = useState<InboxItem[]>([]);
-  useEffect(() => { setCursor(''); setEarlier([]); }, [listKey]);
-  const page = useDirectoryRead<CrewInbox>('crew.inbox', listInput && { ...listInput, ...(cursor ? { cursor } : {}) }, props.refreshKey, props.onAuthLost);
-  const inboxItems = useMemo(() => page.data ? [...earlier, ...page.data.items] : [], [earlier, page.data]);
+  const page = useCrewInbox(listKey, props.refreshKey, props.onAuthLost);
+  const inboxItems = page.data?.items ?? [];
   const [refreshedAvatars, setRefreshedAvatars] = useState<{ listKey: string; photos: Map<string, ChatAvatarUpdate> }>();
   useChatAvatarRefresh(crewId, inboxChats(inboxItems).map(item => item.chat.id), crewId ? async (chatIds, signal) => {
     const response = await api<{ result: ChatAvatarUpdate[] }>('/api/v1/operator-console/actions/crew.inbox.avatars', {
@@ -161,7 +160,15 @@ export function ConversationsPage(props: RoutedPageProps) {
     const root = focus.data?.focus?.chat.id;
     if (unitId && root) update({ chatId: root, unit: '' }, true);
   }, [unitId, focus.data?.focus?.chat.id]);
-  const found = inList ?? (focus.data?.focus ? { chat: focus.data.focus.chat, community: focus.data.focus.community } : undefined);
+  const resolved = inList ?? (focus.data?.focus ? { chat: focus.data.focus.chat, community: focus.data.focus.community } : undefined);
+  const lastResolved = useRef<{ crewId: string; chatId: string; value: NonNullable<typeof resolved> } | undefined>(undefined);
+  useEffect(() => {
+    if (resolved) lastResolved.current = { crewId, chatId, value: resolved };
+  }, [resolved, crewId, chatId]);
+  // A selected chat can move beyond the refreshed window. Keep its sender and
+  // composer mounted until the focused read resolves.
+  const previous = lastResolved.current;
+  const found = resolved ?? (focus.loading && previous?.chatId === chatId && previous.crewId === crewId ? previous.value : undefined);
   const bots = inbox?.bots ?? focus.data?.bots ?? [];
   const selected: InboxChat | null = found?.chat ?? (chatId ? { id: chatId, kind: chatId.endsWith('@g.us') ? 'group' : 'personal', title: chatId,
     lastMessageAt: null, messageCount: 0, bots: bots.map(bot => ({ bindingId: bot.bindingId, present: !chatId.endsWith('@g.us'), acts: true })),
@@ -182,6 +189,23 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [historyHeaderTarget, setHistoryHeaderTarget] = useState<HTMLDivElement | null>(null);
   const archiveHost = useRef<HTMLDivElement>(null);
   const arrivals = useMemo(createArrivalSignal, []);
+  const selectedChat = useRef({ crewId, chatId });
+  selectedChat.current = { crewId, chatId };
+  const refreshInbox = useRef(() => { page.reload(); focus.reload(); });
+  refreshInbox.current = () => { page.reload(); focus.reload(); };
+  const eventRefresh = useMemo(() => throttleInboxRefresh(() => refreshInbox.current()), [crewId]);
+  useEffect(() => eventRefresh.cancel, [eventRefresh]);
+  useChatEvents(crewId, hint => {
+    eventRefresh.request();
+    if (!chatId) return;
+    if (hint.kind === 'resync') arrivals.notify();
+    else {
+      const aliases = [...new Set([chatId, selected?.id ?? chatId, ...(selected?.aliases ?? [])])];
+      void chatEventMatches(hint.chatId, aliases).then(matches => {
+        if (matches && selectedChat.current.crewId === crewId && selectedChat.current.chatId === chatId) arrivals.notify();
+      }).catch(() => undefined);
+    }
+  });
   useEffect(() => { setReply(null); }, [chatId, sendAs]);
 
   const options = asRecord(props.page.rendererOptions);
@@ -204,7 +228,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     reader && selected?.kind === 'community' && panel === 'chat' ? withQueryParams(`/api/v1/groups/${encodeURIComponent(chatId)}/live`, { runtimeBindingId: reader }) : null,
     0, props.onAuthLost);
   const contact = contacts.data?.rows.find(row => row.wid === chatId || row.chatId === chatId || asArray(row.aliases).includes(chatId));
-  const reload = () => { setEarlier([]); setCursor(''); page.reload(); groups.reload(); communityDirectory.reload(); serving.reload(); };
+  const reload = () => { page.reload(); groups.reload(); communityDirectory.reload(); serving.reload(); };
 
   const entries = useMemo(() => loaded.map(row => entryOf(row.chat)), [loaded]);
   const select = (id: string) => {
@@ -393,11 +417,11 @@ export function ConversationsPage(props: RoutedPageProps) {
     />
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
       initialWidth={380} storageKey="wabp-conversation-list-width">
-    <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
+    <ChatList crewId={crewId} listKey={listKey} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       onFilters={setFilters} onSelect={chat => select(chat.id)}
-      onMore={() => { if (page.data?.nextCursor) { setEarlier(current => [...current, ...(page.data?.items ?? [])]); setCursor(page.data.nextCursor); } }}
+      onMore={page.more} moreBusy={page.moreBusy}
       />
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>

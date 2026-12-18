@@ -1,0 +1,133 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { chatResync, type ChatEventHint } from '../chatEvents/chatEventContract';
+import type { ChatEventSubscriber } from '../chatEvents/chatEvents';
+
+export const CHAT_EVENT_STREAM_PATH = '/api/v1/whatsapp/chat-events';
+const STREAMS_PER_OPERATOR = 6;
+const HEARTBEAT_MS = 20_000;
+const querySchema = z.object({ crewId: z.string().trim().min(1) }).strict();
+
+export function createChatEventStream(subscriber: ChatEventSubscriber) {
+  const streams = new Map<string, Set<() => void>>();
+  let stopping = false;
+
+  return {
+    async open(request: FastifyRequest, reply: FastifyReply, operatorId: string, access: (crewId: string) => Promise<string[] | null>) {
+      const { crewId } = querySchema.parse(request.query);
+      const owned = streams.get(operatorId) ?? new Set();
+      if (owned.size >= STREAMS_PER_OPERATOR) return reply.code(429).send({ error: 'Too many chat event streams.' });
+      if (stopping) return reply.code(503).send({ error: 'Chat event stream is unavailable.' });
+
+      const raw = reply.raw;
+      let closed = false;
+      let blocked = false;
+      let needsResync = false;
+      let checking = false;
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      let initialSync: ReturnType<typeof setTimeout> | undefined;
+      let missedWhileChecking = false;
+      let unsubscribe: (() => void) | undefined;
+
+      function cleanup() {
+        if (closed) return;
+        closed = true;
+        clearInterval(heartbeat);
+        clearTimeout(initialSync);
+        raw.off('close', cleanup);
+        raw.off('error', stop);
+        raw.off('drain', drain);
+        unsubscribe?.();
+        owned.delete(stop);
+        if (!owned.size) streams.delete(operatorId);
+      }
+      function end() {
+        cleanup();
+        if (!raw.destroyed) raw.end();
+      }
+      function stop() {
+        cleanup();
+        raw.destroy();
+      }
+      function write(frame: string) {
+        if (closed || blocked) return;
+        try {
+          blocked = !raw.write(frame);
+        } catch {
+          stop();
+        }
+      }
+      function send(hint: ChatEventHint) {
+        if (hint.kind === 'resync') needsResync = blocked;
+        write('data: ' + JSON.stringify(hint) + '\n\n');
+      }
+      function drain() {
+        blocked = false;
+        if (needsResync) send(chatResync);
+      }
+
+      owned.add(stop);
+      streams.set(operatorId, owned);
+      raw.once('close', cleanup);
+      raw.once('error', stop);
+      try {
+        const bindings = await access(crewId);
+        if (closed) return;
+        if (!bindings) {
+          cleanup();
+          return reply.code(403).send({ error: 'Chat inbox access is required.' });
+        }
+
+        reply.hijack();
+        raw.writeHead(200, {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store, no-transform',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no'
+        });
+        raw.flushHeaders();
+        raw.on('drain', drain);
+        const bindingSet = new Set(bindings);
+        // Usually the first resync follows Redis's subscription acknowledgement.
+        // If Redis is down, the browser still gets an initial resync.
+        initialSync = setTimeout(() => send(chatResync), 1000);
+        initialSync.unref();
+        unsubscribe = subscriber.subscribe(bindings, event => {
+          if (!bindingSet.has(event.bindingId)) return;
+          if (!checking) send(event);
+          else missedWhileChecking = true;
+        }, () => {
+          clearTimeout(initialSync);
+          if (!checking) send(chatResync);
+          else missedWhileChecking = true;
+        });
+        if (closed) unsubscribe();
+        else {
+          heartbeat = setInterval(() => {
+            write(': heartbeat\n\n');
+            if (checking || closed) return;
+            checking = true;
+            void access(crewId).then(current => {
+              if (closed) return;
+              if (!current || new Set(current).size !== bindingSet.size || current.some(id => !bindingSet.has(id))) end();
+              else if (missedWhileChecking) {
+                missedWhileChecking = false;
+                send(chatResync);
+              }
+            }, end).finally(() => { checking = false; });
+          }, HEARTBEAT_MS);
+          heartbeat.unref();
+        }
+      } catch (error) {
+        cleanup();
+        if (reply.sent) stop();
+        else throw error;
+      }
+    },
+    close() {
+      stopping = true;
+      for (const owned of streams.values()) for (const stop of owned) stop();
+      subscriber.close();
+    }
+  };
+}

@@ -107,6 +107,7 @@ export type ChatArchiveObjectStateWriteResult =
   | {
       archived: true;
       eventId: string;
+      chatId: string;
       sourceWaMsgId: string;
       targetWaMsgId: string;
     }
@@ -731,7 +732,8 @@ export class ChatArchiveService {
   async recoverPendingObjectStateUpdates(
     transport: TransportAdapter,
     limit = 250,
-    now: Date = new Date()
+    now: Date = new Date(),
+    onArchived?: (chatId: string) => void
   ): Promise<ChatArchiveObjectStateRecoveryResult> {
     if (!transport.getPendingObjectStateUpdates || !transport.acknowledgeObjectStateUpdates) {
       return { supported: false, fetched: 0, archived: 0, acknowledged: 0, deferred: 0 };
@@ -756,7 +758,7 @@ export class ChatArchiveService {
     const candidates = rawCandidates
       .filter((candidate) => candidate.sourceWaMsgId.trim())
       .sort(compareObjectStateCandidates);
-    const resolved = await this.archiveAndResolveObjectStateCandidates(transport, candidates, now);
+    const resolved = await this.archiveAndResolveObjectStateCandidates(transport, candidates, now, onArchived);
     return {
       supported: true,
       fetched: rawCandidates.length,
@@ -772,7 +774,8 @@ export class ChatArchiveService {
       'acknowledgeObjectStateUpdates' | 'deleteArchiveShadows'
     >,
     candidates: readonly ChatArchiveObjectStateCandidate[],
-    now: Date = new Date()
+    now: Date = new Date(),
+    onArchived?: (chatId: string) => void
   ): Promise<{ archived: number; acknowledged: number; deferred: number }> {
     const sourcesToAcknowledge: string[] = [];
     const privacyTerminalCandidates: ChatArchiveObjectStateCandidate[] = [];
@@ -786,6 +789,7 @@ export class ChatArchiveService {
         if (result.archived) {
           archived += 1;
           sourcesToAcknowledge.push(candidate.sourceWaMsgId);
+          onArchived?.(result.chatId);
           continue;
         }
         if (result.reason === 'invalid-event') {
@@ -1547,6 +1551,7 @@ export class ChatArchiveService {
       return {
         archived: true as const,
         eventId: event.id,
+        chatId: target.chatId,
         sourceWaMsgId,
         targetWaMsgId
       };

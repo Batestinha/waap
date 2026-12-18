@@ -14,6 +14,7 @@ describe('chat archive transport capture', () => {
   });
 
   it('archives the successful outbound text payload under the returned WhatsApp message id', async () => {
+    const publish = vi.fn();
     const archiveMessageIfEligible = vi.fn(async () => ({
       archived: true as const,
       waMessageId: 'row-1',
@@ -23,7 +24,8 @@ describe('chat archive transport capture', () => {
     const base = transportMock();
     const transport = createChatArchiveTransport(base, {
       archive: { archiveMessageIfEligible } as never,
-      now: () => new Date('2026-07-27T10:41:16.000Z')
+      now: () => new Date('2026-07-27T10:41:16.000Z'),
+      chatEvents: { publish }
     });
 
     await expect(transport.sendText('group@g.us', 'weather report', {
@@ -53,6 +55,8 @@ describe('chat archive transport capture', () => {
       },
       context: 'group'
     }), {});
+    expect(publish).toHaveBeenCalledExactlyOnceWith('group@g.us', 'message');
+    expect(archiveMessageIfEligible.mock.invocationCallOrder[0]).toBeLessThan(publish.mock.invocationCallOrder[0]!);
   });
 
   it('archives the actual private fallback destination and formatted payload', async () => {

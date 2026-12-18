@@ -19,9 +19,12 @@ import {
   type TransportFile
 } from '../transport/transportTypes';
 import type { ChatArchiveService } from './chatArchiveService';
+import type { ChatEventPublisher } from '../chatEvents/chatEvents';
+import { archiveLiveMessage } from '../chatEvents/liveArchive';
 
 export interface ChatArchiveTransportOptions {
   archive: ChatArchiveService;
+  chatEvents?: Pick<ChatEventPublisher, 'publish'>;
   now?: (() => Date) | undefined;
 }
 
@@ -225,7 +228,8 @@ class ChatArchiveTransportCapture {
         links: [],
         context: observation.chatId.endsWith('@g.us') ? 'group' : 'private'
       };
-      await this.options.archive.archiveMessageIfEligible(
+      await archiveLiveMessage(
+        this.options.archive,
         message,
         {
           ...(downloadMedia ? { downloadMedia } : {}),
@@ -235,7 +239,8 @@ class ChatArchiveTransportCapture {
                   this.transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null)
               }
             : {})
-        }
+        },
+        this.options.chatEvents
       );
     } catch (error) {
       logger.warn({

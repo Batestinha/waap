@@ -1370,6 +1370,7 @@ describe('ChatArchiveService', () => {
     const archivePollVote = vi.spyOn(service, 'archivePollVote').mockResolvedValue({
       archived: true,
       eventId: 'state-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'poll-update-1',
       targetWaMsgId: 'poll-1'
     });
@@ -1481,6 +1482,7 @@ describe('ChatArchiveService', () => {
       return {
         archived: true,
         eventId: update.sourceWaMsgId,
+        chatId: update.chatId,
         sourceWaMsgId: update.sourceWaMsgId,
         targetWaMsgId: update.targetWaMsgId
       };
@@ -1490,6 +1492,7 @@ describe('ChatArchiveService', () => {
       return {
         archived: true,
         eventId: update.sourceWaMsgId ?? '',
+        chatId: 'group@g.us',
         sourceWaMsgId: update.sourceWaMsgId ?? '',
         targetWaMsgId: update.pollWaMsgId
       };
@@ -1545,6 +1548,7 @@ describe('ChatArchiveService', () => {
       .mockResolvedValueOnce({
         archived: true,
         eventId: 'state-1',
+        chatId: 'group@g.us',
         sourceWaMsgId: vote.sourceWaMsgId,
         targetWaMsgId: vote.pollWaMsgId
       });
@@ -1619,6 +1623,7 @@ describe('ChatArchiveService', () => {
       : {
           archived: true,
           eventId: 'state-valid',
+          chatId: 'group@g.us',
           sourceWaMsgId: vote.sourceWaMsgId ?? '',
           targetWaMsgId: vote.pollWaMsgId
         });
@@ -1786,6 +1791,7 @@ describe('ChatArchiveService', () => {
       return {
         archived: true,
         eventId: update.sourceWaMsgId,
+        chatId: update.chatId,
         sourceWaMsgId: update.sourceWaMsgId,
         targetWaMsgId: update.targetWaMsgId
       };

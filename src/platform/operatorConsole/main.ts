@@ -9,6 +9,7 @@ import { createOperatorConsoleAuth } from './authFactory';
 import { OperatorConsoleAccountRuntimeService } from './accountRuntimeService';
 import { OperatorConsoleOperationsService } from './operationsService';
 import { createOperatorConsoleServer } from './server';
+import { createRedisChatEventSubscriber } from '../chatEvents/chatEvents';
 import { startMemberArchiveSite } from './memberArchiveSiteStartup';
 import { OperatorConsoleModuleRegistry } from './moduleRegistry';
 import { createDefaultOperatorConsoleModules } from './defaultModules';
@@ -117,7 +118,7 @@ async function main(): Promise<void> {
   const server = createOperatorConsoleServer({
     config, auth, accountRuntimes, operations, registry, appearance,
     workspaceOrder: new OperatorWorkspaceOrderService(prisma, { issuer: config.oidc?.issuer }), whatsappLinks, whatsappWeb, notifications, primaryDeviceOnboarding,
-    primaryDevice: primaryDeviceManagement, dovecote
+    primaryDevice: primaryDeviceManagement, dovecote, chatEvents: createRedisChatEventSubscriber(loadConfig().REDIS_URL)
   });
 
   await server.listen({ host: config.host, port: config.port });

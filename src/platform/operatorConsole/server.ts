@@ -12,6 +12,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { CHAT_EVENT_STREAM_PATH, createChatEventStream } from './chatEventStream';
+import type { ChatEventSubscriber } from '../chatEvents/chatEvents';
 import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
 import {
   OperatorConsoleAuthenticationError,
@@ -81,6 +83,7 @@ export interface OperatorConsoleServerDeps {
   workspaceOrder?: OperatorWorkspaceOrderService | undefined;
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
   whatsappWeb?: OperatorConsoleWhatsAppWebSessionService | undefined;
+  chatEvents?: ChatEventSubscriber | undefined;
   controlCatalog?: ControlCatalogService | undefined;
   pluginPages?: OperatorConsolePluginPageProvider | undefined;
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;
@@ -105,6 +108,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const controlReads = createControlReadCoordinator(catalog);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
+  const chatEventStream = deps.chatEvents && createChatEventStream(deps.chatEvents);
+  server.addHook('preClose', async () => { chatEventStream?.close(); });
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
   const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({ accountRuntimes: deps.accountRuntimes, operations: deps.operations });
   // 12-09: saved text is translated in the background once editing pauses; a finished translation changes stored settings.
@@ -142,11 +147,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         deps.auth.requireCsrf(request);
       }
       authenticatedPrincipals.set(request, principal);
+      const pathname = new URL(request.url, requestOrigin).pathname;
+      if (!principalAllowsApi(principal, request.method, pathname)) {
+        return reply.code(403).send({ error: 'Machine browser reader cannot access this API.' });
+      }
       if (principal.authorizationKind === 'machine-e2e' && !principal.permissions.full) {
-        const pathname = new URL(request.url, requestOrigin).pathname;
-        if (!machineReadApiAllowed(request.method, pathname)) {
-          return reply.code(403).send({ error: 'Machine browser reader cannot access this API.' });
-        }
         if (pathname === '/api/v1/operator-console/session') return reply.send(principal);
         if (pathname === APPEARANCE_PATH) return;
         if (pathname === '/api/v1/operator-console/manifest') {
@@ -486,6 +491,17 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       return principal.permissions.full && principal.operatorId === owner;
     });
   });
+  server.get(CHAT_EVENT_STREAM_PATH, { exposeHeadRoute: false }, (req, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, req);
+    if (!chatEventStream) return reply.code(503).send({ error: 'Chat event stream is unavailable.' });
+    let opening = true;
+    return chatEventStream.open(req, reply, principal.operatorId, async crewId => {
+      const current = opening ? principal : await deps.auth.authenticateRequest(req);
+      opening = false;
+      if (current.operatorId !== principal.operatorId || !principalAllowsApi(current, req.method, CHAT_EVENT_STREAM_PATH)) return null;
+      return deps.operations.crewInboxEventBindings(crewId);
+    });
+  });
   server.post('/api/v1/whatsapp-web/control', req => { requireViewer(req, req.body); return whatsappWeb.setControl(req.body); });
   // An operator moves the account's window between the primary device's display and WhatsApp Web.
   server.post('/api/v1/whatsapp-web/display', req => { requireViewer(req, req.body); return whatsappWeb.switchDisplay(req.body); });
@@ -774,6 +790,14 @@ function assertTrustedOrigin(
   ) {
     throw Object.assign(new Error('Cross-site requests are not allowed.'), { statusCode: 403 });
   }
+}
+
+function principalAllowsApi(principal: OperatorConsolePrincipal, method: string, pathname: string): boolean {
+  if (principal.authorizationKind !== 'machine-e2e' || principal.permissions.full) return true;
+  // EventSource performs a GET under the same read authorization as the inbox action.
+  return pathname === CHAT_EVENT_STREAM_PATH
+    ? machineReadApiAllowed('POST', '/api/v1/operator-console/actions/crew.inbox')
+    : machineReadApiAllowed(method, pathname);
 }
 
 function isMutationRequest(request: FastifyRequest): boolean {

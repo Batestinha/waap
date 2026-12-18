@@ -1,3 +1,4 @@
+import { createRedisChatEventPublisher } from '../chatEvents/chatEvents';
 import { recoverHistory } from '../chatArchive/historyRecovery';
 import { OperationalAssignments } from '../governance/crews/operationalAssignments';
 import { ChatArchiveExportService } from '../chatArchive/chatArchiveExportService';
@@ -95,6 +96,7 @@ async function main(): Promise<void> {
   const runtimeConfig = new RuntimeConfigService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAddresses = new IdentityAddressService(prisma, 'whatsmeow', logger);
   const accessRestrictions = new AccessRestrictionService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const chatEvents = createRedisChatEventPublisher(config.REDIS_URL, config.RUNTIME_BINDING_ID);
   const chatArchive = new ChatArchiveService(prisma, config.WHATSAPP_ACCOUNT_ID, {
     mediaStore: new LocalChatArchiveMediaStore(config.MEDIA_STORAGE_DIR),
     runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -125,7 +127,7 @@ async function main(): Promise<void> {
   const transport: TransportAdapter = withPromotionPolicy(() => deliveryEvents, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(
     runtimeTransport,
     {
-      archive: chatArchive,
+      archive: chatArchive, chatEvents,
     }
   ), {
     db: prisma,
@@ -656,6 +658,7 @@ async function main(): Promise<void> {
         await assistantContinuationQueue.close();
         await outboxQueue.close();
         await shutdownDurableJobs();
+        chatEvents.close();
         await pluginEphemeralStores.close();
         await actionIntents.close?.();
         for (const registry of pluginDatabaseRegistries) {

@@ -158,6 +158,7 @@ import { changePersonProfiles, crewPersonOverview } from '../governance/units/cr
 import { profileUsage } from '../governance/units/profileUsage';
 import { crewUnits } from '../governance/units/crewUnits';
 import { crewChats, unitDetail } from '../governance/units/crewConsole';
+import { INBOX_MAX_PAGE_SIZE } from './crewInboxContract';
 import { crewInbox, type InboxArchive } from '../governance/units/crewInbox';
 import { chatServing } from '../governance/units/chatServing';
 import { createdChatId, setChatFixture } from '../governance/units/chatFixtures';
@@ -403,7 +404,7 @@ const actionSchemas = {
     state: z.enum(['left', 'removed', 'dismantled', 'unknown', 'ignored']).optional(),
     savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(), profileId: z.string().max(200).optional(),
     profileSource: z.enum(['direct', 'inherited']).optional(), cursor: z.string().regex(/^o\d+$/).optional(),
-    pageSize: z.coerce.number().int().min(1).max(500).optional(), chatId: z.string().trim().max(200).optional(), unitId: z.string().trim().max(200).optional() }),
+    pageSize: z.coerce.number().int().min(1).max(INBOX_MAX_PAGE_SIZE).optional(), chatId: z.string().trim().max(200).optional(), unitId: z.string().trim().max(200).optional() }),
   chatServing: z.object({ chatId: z.string().trim().min(3).max(200), bindingId: z.string().trim().min(1).optional() }),
   chatFixture: z.object({ chatId: groupChatIdSchema, mark: z.enum(['fixture', 'production', 'inherit']) }),
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
@@ -3351,13 +3352,23 @@ export class OperatorConsoleOperationsService {
     return [...new Set(input.chatIds)].map(id => ({ id, avatarDataUrl: photos.get(id) }));
   }
 
-  /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
-  private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>) {
+  private async resolveCrewInbox(crewId: string) {
     const database = await this.databaseStatus();
     if (!database.ok) throw httpError(503, 'Chat archive storage is unavailable.');
-    const crew = (await readCrews(this.db)).crews.find(candidate => candidate.id === input.crewId);
-    const employer = crew?.employerBindingId ?? input.crewId;
+    const crew = (await readCrews(this.db)).crews.find(candidate => candidate.id === crewId);
+    const employer = crew?.employerBindingId ?? crewId;
     const context = await this.runtimeContextFromBody({ runtimeBindingId: employer });
+    return { crew, employer, context };
+  }
+
+  async crewInboxEventBindings(crewId: string): Promise<string[]> {
+    const { crew, context } = await this.resolveCrewInbox(crewId);
+    return [context.runtimeBindingId, ...(crew?.workers.map(worker => worker.bindingId) ?? [])];
+  }
+
+  /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
+  private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>) {
+    const { crew, employer, context } = await this.resolveCrewInbox(input.crewId);
     const service = this.chatArchiveForRuntime(context);
     const archive: InboxArchive = {
       chats: async () => {

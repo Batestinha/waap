@@ -1,3 +1,5 @@
+import { createRedisChatEventPublisher, type ChatEventPublisher } from '../../platform/chatEvents/chatEvents';
+import { archiveLiveMessage } from '../../platform/chatEvents/liveArchive';
 import { bindConversationProvider } from '../../platform/pluginRuntime/runtime/conversationProvider';
 import { recoverHistory, scheduleRecovery } from '../../platform/chatArchive/historyRecovery';
 import { dispatchConversation } from '../../platform/bots/conversations';
@@ -417,6 +419,7 @@ async function main(): Promise<void> {
   const deploymentPreparation = await prepareDeploymentIntegrations({ config, prisma, identityAddresses, runtimeTransport, logger,
     accountDeploymentDigest: loadedEnv.WABP_ACCOUNT_DEPLOYMENT_SHA256 });
   // Remembers which feature sent each message, so the assistant can speak for all of them.
+  const chatEvents = createRedisChatEventPublisher(config.REDIS_URL, config.RUNTIME_BINDING_ID);
   const botSendOrigins = createRedisBotSendOriginStore(config.REDIS_URL, config.RUNTIME_BINDING_ID);
   const originRecordingTransport = createSendOriginRecordingTransport(runtimeTransport, {
     store: botSendOrigins,
@@ -426,7 +429,7 @@ async function main(): Promise<void> {
   // Join requests WhatsApp reported or this bot approved: plugins are told an approved request from an add (arrivalKind.ts).
   const arrivalRequests = createRedisArrivalRequests(config.REDIS_URL);
   const transport: TransportAdapter = withApprovedRequestMemory(withPromotionPolicy(() => pluginEventDispatcher, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
-    archive: chatArchive,
+    archive: chatArchive, chatEvents,
   }), {
     db: prisma,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -1903,6 +1906,7 @@ async function main(): Promise<void> {
       }
     }),
     runtimeActions: createRuntimeAdminActions({
+      chatEvents,
       groups: groupManager,
       accounts: accountManager,
       accountSession,
@@ -2490,7 +2494,9 @@ async function main(): Promise<void> {
     try {
       const result = await chatArchive.recoverPendingObjectStateUpdates(
         transport,
-        OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE
+        OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE,
+        undefined,
+        chatId => chatEvents.publish(chatId, 'message')
       );
       if (result.supported && result.fetched > 0) {
         logger.info({ reason, ...result }, 'Recovered pending WhatsApp object state archive updates');
@@ -2545,13 +2551,13 @@ async function main(): Promise<void> {
     receivedAt?: Date
   ): Promise<ChatArchiveEligibleWriteResult | undefined> => {
     try {
-      return await chatArchive.archiveMessageIfEligible(message, {
+      return await archiveLiveMessage(chatArchive, message, {
         ...(receivedAt ? { receivedAt } : {}),
         downloadMedia: (messageId) => transport.downloadMedia(messageId),
         ...(transport.downloadProfilePicture
           ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
           : {})
-      });
+      }, chatEvents);
     } catch (error) {
       logger.warn({
         error,
@@ -3875,6 +3881,7 @@ async function main(): Promise<void> {
           }, 'Poll vote was not eligible for the chat archive');
         }
         if (archiveResult?.archived) {
+          chatEvents.publish(archiveResult.chatId, 'message');
           await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, 'poll_vote');
         }
         if (routeDecision.disposition !== 'process') {
@@ -3935,6 +3942,7 @@ async function main(): Promise<void> {
           }, 'WhatsApp object state update was not eligible for the chat archive');
         }
         if (archiveResult?.archived) {
+          chatEvents.publish(archiveResult.chatId, 'message');
           await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, update.payload.kind);
         }
       },
@@ -4021,6 +4029,7 @@ async function main(): Promise<void> {
         await crewGroupPace.close();
         await crewGroupCooldown.close();
         await pluginEphemeralStores.close();
+        chatEvents.close();
         await botSendOrigins.close();
         await arrivalRequests.close();
         for (const registry of pluginDatabaseRegistries) {
@@ -4176,6 +4185,7 @@ const runtimeActionSchemas = {
 };
 
 function createRuntimeAdminActions(input: {
+  chatEvents: ChatEventPublisher;
   groups: GroupManager;
   accounts: AccountManager;
   accountSession: AccountSessionBinding;
@@ -4737,7 +4747,9 @@ function createRuntimeAdminActions(input: {
         }
         case 'chatArchive.delete': {
           const parsed = runtimeActionSchemas.chatArchiveDelete.parse(body);
-          return input.chatArchive.deleteChat(parsed.chatId);
+          const deleted = await input.chatArchive.deleteChat(parsed.chatId);
+          if (deleted.deletedMessages || deleted.deletedChat) input.chatEvents.publish(deleted.chatId, 'message');
+          return deleted;
         }
         case 'account.refreshContacts':
           return { count: await input.accounts.refreshContacts(input.transport) };

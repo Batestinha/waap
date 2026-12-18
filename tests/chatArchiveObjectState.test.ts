@@ -403,6 +403,7 @@ describe('chat archive object state', () => {
     await expect(service.archivePollVote(vote)).resolves.toEqual({
       archived: true,
       eventId: 'state-event-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'vote-update-1',
       targetWaMsgId: 'poll-1'
     });
@@ -435,6 +436,7 @@ describe('chat archive object state', () => {
     const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
       archived: true,
       eventId: 'state-event-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'vote-update-1',
       targetWaMsgId: 'poll-1'
     });
@@ -547,6 +549,7 @@ describe('chat archive object state', () => {
     const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
       archived: true,
       eventId: 'state-event-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'update-1',
       targetWaMsgId: 'object-1'
     });

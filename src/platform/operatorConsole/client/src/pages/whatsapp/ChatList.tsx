@@ -1,4 +1,4 @@
-import { useMemo, type ReactElement } from 'react';
+import { Component, useMemo, useRef, type ReactElement, type RefObject } from 'react';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { useIsPhone } from '../../components/modern';
@@ -37,6 +37,36 @@ function block(community: InboxCommunity): ChatListBlock {
   };
 }
 
+type ListSnapshot = { viewport: HTMLElement; top: number; focus: HTMLElement | null };
+
+class PreserveListPosition extends Component<{
+  rail: RefObject<HTMLElement | null>;
+  listKey: string;
+  items: CrewInbox['items'] | undefined;
+  children: ReactElement;
+}, object, ListSnapshot | null> {
+  getSnapshotBeforeUpdate(previous: Readonly<typeof this.props>): ListSnapshot | null {
+    if (previous.listKey !== this.props.listKey || previous.items === this.props.items) return null;
+    const viewport = this.props.rail.current?.querySelector<HTMLElement>('[data-roving-list]');
+    if (!viewport) return null;
+    const active = viewport.ownerDocument.activeElement;
+    return { viewport, top: viewport.scrollTop, focus: active instanceof HTMLElement && viewport.contains(active) ? active : null };
+  }
+
+  componentDidUpdate(_props: Readonly<typeof this.props>, _state: object, snapshot: ListSnapshot | null) {
+    if (!snapshot) return;
+    const { viewport, top, focus } = snapshot;
+    if (focus?.isConnected && viewport.ownerDocument.activeElement === viewport.ownerDocument.body) {
+      focus.focus({ preventScroll: true });
+    }
+    viewport.scrollTop = top;
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
+
 /**
  * The Chats composer's list (USER 12-11): one crew-wide list that is the inbox and the contact list. Its rows are
  * archive-ui's shared ChatList, the same list the members' archive shows (USER 12-11: the archive never falls behind
@@ -45,6 +75,7 @@ function block(community: InboxCommunity): ChatListBlock {
  */
 export function ChatList(props: {
   crewId: string;
+  listKey: string;
   inbox: CrewInbox | null;
   loading: boolean;
   error: string | null;
@@ -61,8 +92,10 @@ export function ChatList(props: {
   onFilters: (changes: Partial<ChatListFilters>) => void;
   onSelect: (chat: InboxChat) => void;
   onMore: () => void;
+  moreBusy: boolean;
 }): ReactElement {
   const phone = useIsPhone();
+  const rail = useRef<HTMLElement>(null);
   const bots = props.inbox?.bots ?? [];
   const { filters } = props;
   const extraFilters = [filters.fixtures !== 'both', filters.when !== 'both', Boolean(filters.state), Boolean(filters.savedBy),
@@ -125,10 +158,11 @@ export function ChatList(props: {
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
     onClick={() => props.onFiltersOpen(true)}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
   const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
-  return <aside className="conversation-rail" aria-label="Chats">
+  return <aside ref={rail} className="conversation-rail" aria-label="Chats">
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
 
     {props.focusedChat && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
+    <PreserveListPosition rail={rail} listKey={props.listKey} items={props.inbox?.items}>
     <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId} forceOpen={Boolean(props.query.trim())}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={false}
@@ -138,8 +172,9 @@ export function ChatList(props: {
 
       rowAside={presence}
       error={props.error ? <BodyText type="danger">{props.error}</BodyText> : undefined}
-      loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.loading}
+      loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.moreBusy}
       listClassName="conversation-list" aria-label="Chats and people" />
+    </PreserveListPosition>
     {count && <div className="conversation-adwaita-count">{count}</div>}
     {!phone && props.filtersOpen && <DialogPanel title="Filters" open onDismiss={() => props.onFiltersOpen(false)}>{filterPanel}</DialogPanel>}
     {phone && <DrawerPanel title="Filters" side="bottom" height="auto" open={props.filtersOpen} onDismiss={() => props.onFiltersOpen(false)}

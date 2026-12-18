@@ -20,6 +20,7 @@ export const INBOX_SORTS: ReadonlyArray<{ id: InboxSort; label: string }> = [
   { id: 'oldest', label: 'Oldest activity' }
 ];
 export const INBOX_PAGE_SIZE = 100;
+export const INBOX_MAX_PAGE_SIZE = 500;
 
 /** The same shape as the archive's last message preview. */
 export interface InboxMessagePreview { sentAt: string; authorName: string; text: string; type: string }
@@ -163,7 +164,7 @@ export function decodeInboxCursor(cursor: string | undefined): number {
 }
 
 export function pageInbox(items: InboxItem[], query: Pick<CrewInboxQuery, 'cursor' | 'pageSize'>): { items: InboxItem[]; nextCursor: string | null } {
-  const size = Math.max(1, Math.min(query.pageSize ?? INBOX_PAGE_SIZE, 500));
+  const size = Math.max(1, Math.min(query.pageSize ?? INBOX_PAGE_SIZE, INBOX_MAX_PAGE_SIZE));
   const offset = decodeInboxCursor(query.cursor);
   const page = items.slice(offset, offset + size);
   return { items: page, nextCursor: offset + size < items.length ? encodeInboxCursor(offset + size) : null };
