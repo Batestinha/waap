@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppearance, type DesktopDensity, type ThemeChoice } from "../appearance.js";
 import { Menu as MenuIcon } from "../icons.js";
 import { Button } from "./button.js";
@@ -23,6 +23,21 @@ export function MainMenu({ app, description, language = "en", languagePicker, ac
   const about = (pt ? "Acerca de " : "About ") + app;
   const [panel, setPanel] = useState<"preferences" | "about" | "account">();
   const trigger = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const button = trigger.current;
+    const openPreferences = (event: Event) => {
+      event.preventDefault();
+      returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : button;
+      setPanel("preferences");
+    };
+    button?.addEventListener("topomare:preferences", openPreferences);
+    return () => button?.removeEventListener("topomare:preferences", openPreferences);
+  }, []);
+  const openPanel = (next: NonNullable<typeof panel>) => {
+    returnFocus.current = trigger.current;
+    setPanel(next);
+  };
   const z = usePopupZ(50);
   const { theme, density, device, editable, error, retry, setAppearance } = useAppearance();
   const themeLabel = pt ? "Tema" : "Theme";
@@ -36,18 +51,18 @@ export function MainMenu({ app, description, language = "en", languagePicker, ac
         <Menu.Positioner align="end" sideOffset={4} style={{ zIndex: z }}>
           <Menu.Popup data-ui="main-menu" aria-label={label} className="ui-menu">
             {pageActions && <Menu.Item className="ui-menu-item" onClick={pageActions}>Page Actions</Menu.Item>}
-            {account && <Menu.Item className="ui-menu-item" onClick={() => setPanel("account")}>{accountLabel}</Menu.Item>}
-            <Menu.Item className="ui-menu-item" onClick={() => setPanel("preferences")}>{preferences}</Menu.Item>
+            {account && <Menu.Item className="ui-menu-item" onClick={() => openPanel("account")}>{accountLabel}</Menu.Item>}
+            <Menu.Item className="ui-menu-item" aria-keyshortcuts="Control+," onClick={() => openPanel("preferences")}>{preferences}</Menu.Item>
             <Menu.Item className="ui-menu-item" onClick={() => {
               trigger.current?.focus();
               showKeyboardShortcuts();
             }}>{pt ? "Atalhos de teclado" : "Keyboard Shortcuts"}</Menu.Item>
-            <Menu.Item className="ui-menu-item" onClick={() => setPanel("about")}>{about}</Menu.Item>
+            <Menu.Item className="ui-menu-item" onClick={() => openPanel("about")}>{about}</Menu.Item>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
-    {panel && <DialogPanel open unmountOnClose finalFocus={trigger} onDismiss={() => setPanel(undefined)}
+    {panel && <DialogPanel open unmountOnClose finalFocus={returnFocus} onDismiss={() => setPanel(undefined)}
       title={panel === "preferences" ? preferences : panel === "account" ? accountLabel : about}>
       {panel === "account" ? <div onClick={event => {
         if ((event.target as Element).closest("a, button")) setPanel(undefined);

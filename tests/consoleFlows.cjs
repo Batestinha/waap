@@ -190,7 +190,7 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU);
+  const touch = width <= 760 && Boolean(process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -317,6 +317,32 @@ async function run(browser,width,lang){
   if (process.env.HIG_WORKFLOWS) {
     page.setDefaultTimeout(5000);
     await go(installedPluginsPath + '?view=updates');
+    const activeDialog = '[data-ui=modal][role=dialog][aria-modal=true][data-open]';
+    const chord = async (modifiers, key) => {
+      for (const modifier of modifiers) await page.keyboard.down(modifier);
+      try { await page.keyboard.press(key); }
+      finally { for (const modifier of modifiers.reverse()) await page.keyboard.up(modifier); }
+    };
+    await page.waitForSelector('[data-main-menu]', {visible:true});
+    await page.focus('[data-main-menu]');
+    await chord(['Control'], ',');
+    await page.waitForSelector(activeDialog, {visible:true});
+    assert.equal(await page.$eval(activeDialog + ' [data-ui=modal-title]', el => el.textContent), 'Preferences');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(activeDialog, {hidden:true});
+    await page.waitForFunction(() => document.activeElement.matches('[data-main-menu]'));
+    await chord(['Shift'], '?');
+    assert.equal(await page.$(activeDialog), null);
+    await chord(['Control', 'Shift'], '?');
+    await page.waitForSelector('[data-ui=keyboard-shortcuts]', {visible:true});
+    assert.match(await page.$eval('[data-ui=keyboard-shortcuts]', el => el.textContent), /Ctrl\+,.*Ctrl\+\?/);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(activeDialog, {hidden:true});
+    await page.waitForFunction(() => document.activeElement.matches('[data-main-menu]'));
+    if (process.env.HIG_ACCESSIBILITY) {
+      await (await page.createCDPSession()).send('Emulation.setEmulatedMedia', {features:[{name:'forced-colors',value:'active'}, {name:'prefers-contrast',value:'more'}]});
+      await page.addStyleTag({content:'html {font-size: 200% !important}'});
+    }
     await page.locator('::-p-text(Review updates)').filter(el => el.tagName === 'BUTTON').wait();
     await page.evaluate(() => Array.from(document.querySelectorAll('button')).find(el => el.innerText.includes('Review updates')).focus());
     await page.keyboard.press('Enter');
@@ -324,6 +350,12 @@ async function run(browser,width,lang){
     await wait();
     const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim().slice(0,40));
     assert.equal(await focused(), 'Cancel');
+    if (process.env.HIG_ACCESSIBILITY) {
+      assert(await page.$eval(activeDialog, el => {
+        const body=el.querySelector('[data-ui=modal-body]');
+        return matchMedia('(forced-colors: active)').matches && body.scrollWidth <= body.clientWidth+2;
+      }));
+    }
     assert(await page.$eval('[data-ui=modal][role=dialog][aria-modal=true][data-open]', node =>
       document.getElementById(node.getAttribute('aria-describedby'))?.textContent.includes('restart bots')));
     for (let i=0; i<6; i++) {
@@ -335,6 +367,20 @@ async function run(browser,width,lang){
     await wait();
     assert.match(await focused(), /^Review updates/);
     await go('/operator-notifications');
+    if (process.env.HIG_ACCESSIBILITY && width < 760) {
+      // An on-screen keyboard commits text via input events and reduces the available height.
+      await chord(['Control'], 'k');
+      const search = 'input[aria-label="Search alerts"]';
+      await page.waitForSelector(search, {visible:true});
+      await page.setViewport({width, height:420, isMobile:true, hasTouch:true});
+      await page.keyboard.sendCharacter('unavailable');
+      await page.waitForFunction(selector => document.activeElement.matches(selector) &&
+        document.activeElement.value === 'unavailable' && document.activeElement.getBoundingClientRect().bottom <= innerHeight,
+      {}, search);
+      await chord(['Control'], 'a');
+      await page.keyboard.press('Backspace');
+      await page.setViewport({width, height:800, isMobile:true, hasTouch:true});
+    }
     if (width < 760) await openPageActions();
     await page.click('[aria-label="Attention options"]');
     await page.locator('::-p-text(Filters)').click();
