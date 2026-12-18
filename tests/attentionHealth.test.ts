@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { OperatorConsoleOverviewState } from '../../types';
-import { attentionHealth } from './healthSummary';
+import type { OperatorConsoleOverviewState } from '../src/platform/operatorConsole/client/src/types';
+import { attentionHealth } from '../src/platform/operatorConsole/client/src/pages/overview/healthSummary';
 
 const bot = { label: 'Test Bot', running: true, bridgeActionsAvailable: true, whatsappReady: true };
 function overview(...runtimes: Array<Partial<typeof bot> & { lastError?: string }>) {
