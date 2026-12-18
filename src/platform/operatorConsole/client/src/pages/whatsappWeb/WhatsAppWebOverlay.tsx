@@ -10,7 +10,6 @@ import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSe
 import { pageIdForPath } from '../../app/paths';
 import { WhatsAppRemoteViewer } from './WhatsAppRemoteViewer';
 import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
-import { Smartphone } from '../../components/ActionSymbols';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
 

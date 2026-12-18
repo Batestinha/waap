@@ -110,7 +110,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
       ...u.chats.flatMap(c => [c.name, c.chatId]), ...u.profiles.map(p => p.name)]));
   type Candidate = typeof unassigned[number];
   const eligible = (c: Candidate) => c.statuses.some(s => s === 'DISCOVERED' || s === 'ENROLLED');
-  const name = (c: Pick<Candidate, 'name' | 'community'>) => !c.name || /^\d+@/.test(c.name) ? (c.community ? 'Unnamed Community' : 'Unnamed Group') : c.name;
+  const name = (c: Pick<Candidate, 'name' | 'community'>) => !c.name || /^[\d-]+@/.test(c.name) ? (c.community ? 'Unnamed Community' : 'Unnamed Group') : c.name;
   const target = unassigned.find(c => c.chatId === batch[0]);
   const available = new Set(unassigned.filter(c => eligible(c) && !c.parent).map(c => c.chatId));
   const labels = new Set<string>();
@@ -142,7 +142,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     {failure && !dialog && <Alert tone="error" title={failure} />}
     {awaiting ? <>
       {header && !chatId ? <HeaderSlot name="actions">{assignmentActions}</HeaderSlot> : assignmentActions}
-      {!chatId && <Checkbox checked={showInactive} onChange={e => setShowInactive(e.target.checked)}>Show Inactive Units</Checkbox>}
+      {!chatId && <Section boxed><SettingRow label="Show Inactive Units"><Checkbox aria-label="Show Inactive Units" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /></SettingRow></Section>}
       {dialog && <ConfirmationDialog open title={dialog === 'personal' ? 'Create Personal Unit' : dialog === 'batch'
         ? 'Assign ' + batch.length + (batch.length === 1 ? ' Unit' : ' Units') : 'Assign ' + (target ? name(target) : 'Unavailable Unit')}
         onDismiss={() => { if (!working) { setDialog(null); fail(''); } }}
@@ -184,7 +184,9 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
           const count = u.profiles.filter(p => !p.retired).length;
           const fields = new Set([types[u.kind], u.responsible, u.members.map(m => m.name).join(', ')]);
           fields.delete(u.name);
-          return <EntityRow key={u.id} title={u.name} onClick={() => open(u.id)}
+          const unnamed = !u.name || /^[\d-]+@/.test(u.name);
+          if (unnamed) fields.add(u.name || u.id);
+          return <EntityRow key={u.id} title={unnamed ? 'Unnamed ' + types[u.kind] : u.name} onClick={() => open(u.id)}
             subtitle={<>{[...fields].filter(Boolean).join(' · ')} · {count} {count === 1 ? 'profile' : 'profiles'} · <span className={u.gaps ? 'pref-warning' : 'pref-success'}>{coverageLabel(u.gaps)}</span></>} />;
         })}
       </Section>

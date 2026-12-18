@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
-import { useIsPhone } from '../../components/modern';
+import { ComboRow, Section, useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
 import { Button, DrawerPanel, Popover, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from '../../components/ActionSymbols';
@@ -125,16 +125,16 @@ export function ChatList(props: {
     <BodyText strong>Current or former</BodyText>
     <Segmented className="pref-toggle" aria-label="Current or former" value={filters.when} onChange={value => props.onFilters({ when: String(value) })}
       options={[{ value: 'both', label: 'Both' }, { value: 'current', label: 'Current' }, { value: 'former', label: 'Former' }]} />
-    <BodyText strong>State</BodyText>
-    <ComboBox aria-label="State" className="full-width" clearable placeholder="Any state" value={filters.state || undefined}
+    <Section boxed><ComboRow label="State">
+    <ComboBox aria-label="State" clearable placeholder="Any state" value={filters.state || undefined}
       onChange={value => props.onFilters({ state: value ?? '' })}
       options={[{ value: 'left', label: 'Left' }, { value: 'removed', label: 'Kicked out' }, { value: 'dismantled', label: 'Dismantled' },
-        { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} />
+        { value: 'unknown', label: 'Unknown departure' }, { value: 'ignored', label: 'Ignored' }]} /></ComboRow></Section>
     {listOptions.length || filters.listKey ? <>
-      <BodyText strong>WhatsApp list</BodyText>
-      <ComboBox aria-label="WhatsApp list" className="full-width" clearable searchable searchField="label"
+      <Section boxed><ComboRow label="WhatsApp List">
+      <ComboBox aria-label="WhatsApp list" clearable searchable searchField="label"
         placeholder="Any list" value={filters.listKey || undefined} onChange={value => props.onFilters({ listKey: value ?? '' })}
-        options={listOptions} />
+        options={listOptions} /></ComboRow></Section>
       {filters.listKey && !lists.some(list => list.key === filters.listKey)
         ? <BodyText role="status" type="secondary">This WhatsApp list is unavailable locally.</BodyText> : null}
     </> : organization?.listsAvailable === false

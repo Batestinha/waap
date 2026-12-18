@@ -22,7 +22,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead } from '../../app/hooks';
 import { ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AccountAvatar } from '../../components/AccountAvatar';
-import { EntityRow, RowIcon, Section } from '../../components/modern';
+import { EntityRow, RowIcon, Section, EntryRow, ComboRow, ButtonRow } from '../../components/modern';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
 import { CrewChatsPage } from '../crew/CrewChatsPage';
@@ -220,15 +220,19 @@ function CrewRoster(props: RoutedPageProps) {
       <VoiceReview refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />
     </DialogPanel>}
     {create && <ConfirmationDialog confirm={{ label: "Create", onPress: () => create === 'bot' ? createBot() : change('crew.create', { employerBindingId: adding, ...(crewName.trim() ? { name: crewName.trim() } : {}) }), busy: busy, disabled: create === 'bot' ? !draft.trim() || !accountId : !adding }} open onDismiss={() => setCreate(undefined)} title={create === 'bot' ? 'Create Bot' : 'Create Crew'}>
-      {create === 'bot' ? <Space direction="vertical" className="full-width">
-        <Input aria-label="Bot name" placeholder="Bot name" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} />
-        <ComboBox className="full-width" aria-label="Linked account" placeholder="Choose a stopped, linked account" searchable searchField="label"
-          value={accountId || undefined} options={data.accounts.filter(a => a.ready).map(option)} onChange={setAccount} />
-        <Link to={accountsPath}>Manage available accounts</Link>
-      </Space> : <Space direction="vertical" className="full-width">
-        <Input aria-label="Crew name" placeholder="Crew name (optional)" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} />
-        {picker}
-      </Space>}
+      <Section boxed>
+        {create === 'bot' ? <>
+          <EntryRow label="Bot Name"><Input aria-label="Bot name" maxLength={100} value={draft} onChange={event => setDraft(event.target.value)} /></EntryRow>
+          <ComboRow label="Linked Account">
+            <ComboBox aria-label="Linked account" placeholder="Choose a stopped, linked account" searchable searchField="label"
+              value={accountId || undefined} options={data.accounts.filter(a => a.ready).map(option)} onChange={setAccount} />
+          </ComboRow>
+          <ButtonRow><Link to={accountsPath}>Manage Available Accounts</Link></ButtonRow>
+        </> : <>
+          <EntryRow label="Crew Name"><Input aria-label="Crew name" placeholder="Optional" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} /></EntryRow>
+          <ComboRow label="Available Bot">{picker}</ComboRow>
+        </>}
+      </Section>
     </ConfirmationDialog>}
     {view === 'bot' ? <div className="m-list roster-identities">{data.bots.filter(matches).map(rosterRow)}</div> : overview.crews.map(crew => {
       const bots = members(crew).flatMap(binding => botFor(binding) ?? []);

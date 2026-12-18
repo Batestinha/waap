@@ -177,12 +177,12 @@ function NotificationCenterContent(props: {
   };
   const filterActions = [
     { key: 'filters', label: moreFilters ? `Filters (${moreFilters})` : 'Filters', onClick: () => setFiltersOpen(true) },
-    ...(filtered ? [{ key: 'clear', label: 'Clear filters', onClick: clear }] : []),
+    ...(filtered ? [{ key: 'clear', label: 'Clear Filters', onClick: clear }] : []),
     ...(props.status !== 'active' ? [{ key: 'open', label: 'Show open tasks', onClick: () => props.setStatus('active') }] : []),
   ];
-  const readAction = { key: 'read', label: 'Mark all read', icon: <ActionIcon name="mark-all-read" />, disabled: !summary.unread, onClick: () => void markAllRead() };
+  const readAction = { key: 'read', label: 'Mark All Read', icon: <ActionIcon name="mark-all-read" />, disabled: !summary.unread, onClick: () => void markAllRead() };
   const settings = props.preferencesApiPath ? [{
-    key: 'settings', label: 'Notification settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true),
+    key: 'settings', label: 'Notification Settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true),
   }] : [];
   const loadMore = props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null;
   const criticalCount = summary.critical ? `${summary.critical} critical` : props.fresh ? '0 critical notifications' : 'Checking critical alerts';
@@ -197,7 +197,7 @@ function NotificationCenterContent(props: {
           <Button variant="text" icon={<ActionIcon name="refresh" />} onClick={() => { refreshing.current = true; props.reload(); }} aria-label="Refresh" />
           <ActionMenu actions={[...filterActions, readAction, ...settings]}><Button variant="text" icon={<ActionIcon name="overflow" />} aria-label="Attention options" /></ActionMenu>
         </>} />
-      {filtersOpen && <DialogPanel title="Filter notifications" open onDismiss={() => setFiltersOpen(false)}>
+      {filtersOpen && <DialogPanel title="Filter Notifications" open onDismiss={() => setFiltersOpen(false)}>
         <Space direction="vertical">
           <ComboBox value={props.status} onChange={props.setStatus} options={STATUS_OPTIONS} aria-label="Notification status" />
           <ComboBox clearable value={props.severity} onChange={props.setSeverity} options={SEVERITY_OPTIONS} placeholder="Any severity" aria-label="Severity" />
@@ -219,11 +219,11 @@ function NotificationCenterContent(props: {
       <>
         {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
         {!props.data.notifications.length && !props.health && props.fresh && <EmptyState compact icon={<BellOff size={22} />} title={title}
-          action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />}
+          action={filtered ? <Button onClick={clear}>Clear Filters</Button> : undefined} />}
         {quietHistory(showTask)}
         {loadMore}
       </>
-      <DrawerPanel title="Notification settings" open={preferencesOpen} onDismiss={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} unmountOnClose>
+      <DrawerPanel title="Notification Settings" open={preferencesOpen} onDismiss={() => setPreferencesOpen(false)} width={phone ? '100%' : 560} unmountOnClose>
         <NotificationPreferences apiPath={props.preferencesApiPath} />
       </DrawerPanel>
     </div>
