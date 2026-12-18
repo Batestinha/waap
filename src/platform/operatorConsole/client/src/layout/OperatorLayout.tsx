@@ -9,8 +9,8 @@ import {
   useAppearance, type WorkspaceDestination, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle,
   LayoutContent as Content, BodyText, useBreakpoint,
 } from '#ui';
-import { List, PanelLeft } from "../components/ActionSymbols";
-import { ChevronLeft as ArrowLeft, Menu as MenuIcon, X } from "#ui/icons";
+import { ArrowLeft, List, PanelLeft } from "../components/ActionSymbols";
+import { X } from "#ui/icons";
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import type { OperatorConsoleManifest, OperatorConsolePageDescriptor, OperatorConsoleSession, RuntimeContextSelection } from '../types';
 import { WaapMark } from '../components/WaapMark';
@@ -359,7 +359,7 @@ export function OperatorLayout(props: {
   const workspaceName = activePage?.workspace?.label ?? activePage?.title ?? props.manifest.product.name;
   const sectionBar = <MobileSections key={workspaceId} sections={pageDestinations} label={pageMenuLabel} />;
   const phoneHeader = <header ref={headerRef} className="operator-phone-app-bar">
-    <Button ref={workspaceTrigger} variant="text" aria-label="Open workspaces" title="Open workspaces" icon={<MenuIcon size={22} />}
+    <Button ref={workspaceTrigger} variant="text" aria-label="Open workspaces" title="Open workspaces" icon={<PanelLeft size={22} />}
       aria-haspopup="dialog" aria-expanded={mobileNav} onClick={() => setMobileNav(true)} />
     {isDetail && detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={22} />}
       onClick={() => {
