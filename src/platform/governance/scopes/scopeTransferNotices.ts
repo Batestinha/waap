@@ -16,7 +16,7 @@ const KEEP_DELIVERED = 200;
 type Db = Pick<PrismaClient, 'scopeAccountTransfer' | 'whatsAppAccount' | 'botSetting'>;
 
 export interface ScopeTransferNotice {
-  scopeId: string;
+  unitId: string;
   transferId: string;
   fromRuntimeBindingId: string;
   toRuntimeBindingId: string;
@@ -63,7 +63,7 @@ export class ScopeTransferNotices {
     const transfers = await db.scopeAccountTransfer.findMany({
       where: { toBindingId: bindingId, status: 'applied', appliedAt: { gte: new Date(now.getTime() - LOOKBACK_MS) } },
       orderBy: { appliedAt: 'asc' },
-      select: { id: true, scopeId: true, fromBindingId: true, toBindingId: true, fromAccountId: true, toAccountId: true, appliedAt: true }
+      select: { id: true, unitId: true, fromBindingId: true, toBindingId: true, fromAccountId: true, toAccountId: true, appliedAt: true }
     });
     if (!transfers.length) return 0;
     const row = await db.botSetting.findUnique({ where: { key: this.key } });
@@ -79,7 +79,7 @@ export class ScopeTransferNotices {
     let count = 0;
     for (const transfer of pending) {
       const notice: ScopeTransferNotice = {
-        scopeId: transfer.scopeId,
+        unitId: transfer.unitId,
         transferId: transfer.id,
         fromRuntimeBindingId: transfer.fromBindingId,
         toRuntimeBindingId: transfer.toBindingId,
@@ -91,14 +91,14 @@ export class ScopeTransferNotices {
         await this.options.dispatch(notice);
       } catch (error) {
         // Not marked delivered: the next pass tries again.
-        this.options.logger?.error({ transferId: transfer.id, scopeId: transfer.scopeId, error: error instanceof Error ? error.message : String(error) },
+        this.options.logger?.error({ transferId: transfer.id, unitId: transfer.unitId, error: error instanceof Error ? error.message : String(error) },
           'Scope transfer notice failed');
         continue;
       }
       delivered = [...delivered, { transferId: transfer.id, deliveredAt: now.toISOString() }].slice(-KEEP_DELIVERED);
       const valueJson = { version: 1, delivered } as unknown as Prisma.InputJsonValue;
       await db.botSetting.upsert({ where: { key: this.key }, create: { key: this.key, valueJson }, update: { valueJson } });
-      this.options.logger?.info({ transferId: transfer.id, scopeId: transfer.scopeId }, 'Scope transfer notice delivered');
+      this.options.logger?.info({ transferId: transfer.id, unitId: transfer.unitId }, 'Scope transfer notice delivered');
       count += 1;
     }
     return count;

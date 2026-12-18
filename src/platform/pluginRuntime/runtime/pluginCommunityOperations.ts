@@ -67,13 +67,13 @@ export interface PluginCommunityOperationsDeps {
    * Core API 0.3.103: the person's translator for the host's notice to a required creator the bot could not add
    * (requiredCreatorNotice.ts). Without it no notice is sent.
    */
-  translatorForIdentity?: ((identityId: string, scopeId?: string | undefined) => Promise<TranslateFn>) | undefined;
+  translatorForIdentity?: ((identityId: string, unitId?: string | undefined) => Promise<TranslateFn>) | undefined;
 }
 
 /** Tells a blocked required creator how to join; never hides the provisioning error the caller is about to get. */
 async function noticeRequiredCreator(
   deps: PluginCommunityOperationsDeps,
-  scopeId: string | undefined,
+  unitId: string | undefined,
   created: ManagedCommunitySubgroup,
   reason: TransportCommunityLinkPreconditionReason
 ): Promise<void> {
@@ -83,10 +83,10 @@ async function noticeRequiredCreator(
       transport: deps.transport,
       identityAddresses: deps.identityAddresses,
       translatorForIdentity: deps.translatorForIdentity
-    }, { scopeId, created, reason });
+    }, { unitId, created, reason });
   } catch (error) {
     await createAuditRow(deps.db, {
-      ...(scopeId ? { scopeId } : {}),
+      ...(unitId ? { unitId } : {}),
       action: 'community_subgroup.creator_notice.failed',
       targetJson: { chatId: created.chatId },
       metadataJson: { reason, error: error instanceof Error ? error.message : String(error) }
@@ -119,14 +119,14 @@ export function createPluginCommunityOperations(
 ): PluginCommunityOperations {
   const runtimeBindingId = deps.runtimeBindingId ?? deps.config.RUNTIME_BINDING_ID;
   const reconcileParentCommunityPolicy = parentCommunityPolicyReconciler(deps.transport);
-  const communityGroupWidForScope = async (scopeId: string): Promise<string | undefined> => {
+  const communityGroupWidForScope = async (unitId: string): Promise<string | undefined> => {
     const group = await deps.db.groupRegistry.findFirst({
       where: {
         runtimeBindingId,
         topologyCoverageGrants: { some: { enabled: true } },
         chatProfiles: {
           some: {
-            botProfileId: scopeId,
+            botProfileId: unitId,
             directlyAttached: true
           }
         }
@@ -136,7 +136,7 @@ export function createPluginCommunityOperations(
     if (group) return group.chatId;
     // Unit topology is readable by a serving member without delegating coverage writes.
     const unit = await deps.db.unit?.findFirst({
-      where: { id: scopeId, ...usableUnitWhere(deps.whatsAppAccountId), kind: 'COMMUNITY' },
+      where: { id: unitId, ...usableUnitWhere(deps.whatsAppAccountId), kind: 'COMMUNITY' },
       select: { rootChatId: true }
     });
     if (!unit?.rootChatId) return undefined;
@@ -150,18 +150,18 @@ export function createPluginCommunityOperations(
   const resolveCommunitySuggestionTarget = async (
     input: CommunitySuggestionTargetInput
   ): Promise<CommunitySuggestionTarget> => {
-    const scopeId = requireExactValue(input.scopeId, 'scopeId');
+    const unitId = requireExactValue(input.unitId, 'unitId');
     // Bot Profiles v2: the scope is a unit, whichever bot set it up; a community unit's community is its root chat.
-    const unit = await deps.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(deps.whatsAppAccountId) }, select: { id: true, kind: true, rootChatId: true } });
+    const unit = await deps.db.unit.findFirst({ where: { id: unitId, ...usableUnitWhere(deps.whatsAppAccountId) }, select: { id: true, kind: true, rootChatId: true } });
     const scope = unit !== undefined ? unit : await deps.db.botProfile.findFirst({
       where: {
-        id: scopeId,
+        id: unitId,
         whatsAppAccountId: deps.whatsAppAccountId
       },
       select: { id: true }
     });
     if (!scope) {
-      throw new Error(`Scope ${scopeId} does not belong to this WhatsApp account.`);
+      throw new Error(`Scope ${unitId} does not belong to this WhatsApp account.`);
     }
 
     const requestedCommunityJid = input.communityJid === undefined
@@ -191,7 +191,7 @@ export function createPluginCommunityOperations(
           ...(unit?.kind === UnitKind.COMMUNITY && unit.rootChatId ? { chatId: unit.rootChatId } : {
             chatProfiles: {
               some: {
-                botProfileId: scopeId,
+                botProfileId: unitId,
                 directlyAttached: true
               }
             }
@@ -202,7 +202,7 @@ export function createPluginCommunityOperations(
       });
       if (parents.length !== 1 || !parents[0]) {
         throw new Error(
-          `Scope ${scopeId} must have exactly one directly attached enabled community; found ${parents.length}.`
+          `Scope ${unitId} must have exactly one directly attached enabled community; found ${parents.length}.`
         );
       }
       communityJid = requireExactGroupJid(parents[0].chatId, 'resolved communityJid');
@@ -260,12 +260,12 @@ export function createPluginCommunityOperations(
   };
 
   return {
-    communityGroupWidForScope(scopeId) {
-      return communityGroupWidForScope(scopeId);
+    communityGroupWidForScope(unitId) {
+      return communityGroupWidForScope(unitId);
     },
 
-    async communityAnnouncementGroupWidForScope(scopeId) {
-      const communityGroupWid = await communityGroupWidForScope(scopeId);
+    async communityAnnouncementGroupWidForScope(unitId) {
+      const communityGroupWid = await communityGroupWidForScope(unitId);
       if (!communityGroupWid) {
         return undefined;
       }
@@ -325,7 +325,7 @@ export function createPluginCommunityOperations(
           .resolveGroupParticipantEvidenceByIdentityId(creatorIdentityId);
       } catch (error) {
         throw new ManagedCommunitySubgroupPreCreateError({
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           parentCommunityWid: input.parentCommunityWid,
           title,
           creatorIdentityId,
@@ -351,7 +351,7 @@ export function createPluginCommunityOperations(
       } catch (error) {
         if (isTransportCommunitySubgroupPreCreateError(error)) {
           throw new ManagedCommunitySubgroupPreCreateError({
-            scopeId: input.scopeId,
+            unitId: input.unitId,
             parentCommunityWid: input.parentCommunityWid,
             title,
             creatorIdentityId,
@@ -363,7 +363,7 @@ export function createPluginCommunityOperations(
         if (isTransportCommunitySubgroupCandidateCreationError(error)) {
           assertRequiredCreatorBinding(error.created.requiredCreator, requiredCreator);
           return checkpointIncompleteCommunitySubgroupCandidate(deps, {
-            scopeId: input.scopeId,
+            unitId: input.unitId,
             parentCommunityWid: input.parentCommunityWid,
             created: error.created,
             cause: error
@@ -375,7 +375,7 @@ export function createPluginCommunityOperations(
       await createPostCreateSubgroupStage(
         'create_candidate',
         {
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           parentCommunityWid: input.parentCommunityWid,
           created,
           standaloneRegistered: false,
@@ -398,7 +398,7 @@ export function createPluginCommunityOperations(
       await createPostCreateSubgroupStage(
         'register_standalone',
         {
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           parentCommunityWid: input.parentCommunityWid,
           created,
           standaloneRegistered: false,
@@ -406,7 +406,7 @@ export function createPluginCommunityOperations(
           communityLinkConfirmed: false,
           linkedChildRegistered: false
         },
-        () => deps.groups.attach(input.scopeId, created.chatId, created.title)
+        () => deps.groups.attach(input.unitId, created.chatId, created.title)
       );
       return { created };
     },
@@ -449,7 +449,7 @@ export function createPluginCommunityOperations(
         requiredCreator
       );
       const provisioning: ManagedCommunitySubgroupProvisioningContext = {
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         parentCommunityWid: input.parentCommunityWid,
         created,
         standaloneRegistered: true,
@@ -473,7 +473,7 @@ export function createPluginCommunityOperations(
       }
       created = reconciliation.created;
       if (reconciliation.status === 'blocked') {
-        await noticeRequiredCreator(deps, input.scopeId, created, reconciliation.preconditionReason);
+        await noticeRequiredCreator(deps, input.unitId, created, reconciliation.preconditionReason);
         throw new ManagedCommunitySubgroupProvisioningError(
           'reconcile_creator',
           snapshotManagedCommunitySubgroupProvisioningContext({ ...provisioning, created }),
@@ -500,7 +500,7 @@ export function createPluginCommunityOperations(
       await authoritativeRequiredCreatorEvidence(deps.identityAddresses, input.requiredCreator);
       const participantWids = uniqueStrings(input.participantWids);
       return completeManagedCommunitySubgroup(deps, {
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         parentCommunityWid: input.parentCommunityWid,
         created: existingCreatedGroup(
           chatId,
@@ -537,7 +537,7 @@ export function createPluginCommunityOperations(
         input.requiredCreator
       );
       await configureManagedCommunitySubgroup(deps, {
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         parentCommunityWid: input.parentCommunityWid,
         created,
         creationPolicy: input.creationPolicy,
@@ -548,11 +548,11 @@ export function createPluginCommunityOperations(
 
     async registerManagedGroup(input) {
       await deps.groups.syncGroupCommunityMetadata(input.chatId, deps.transport, input.displayName);
-      await deps.groups.attach(input.scopeId, input.chatId, input.displayName);
+      await deps.groups.attach(input.unitId, input.chatId, input.displayName);
     },
 
     async detachManagedGroup(input) {
-      await deps.groups.detach(input.scopeId, input.chatId);
+      await deps.groups.detach(input.unitId, input.chatId);
       await deps.groups.markLeft(input.chatId);
     },
 
@@ -572,7 +572,7 @@ export function createPluginCommunityOperations(
         groups: deps.groups,
         transport: deps.transport,
         identityAddresses: deps.identityAddresses,
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         chatId: input.chatId
       });
       const managementMarkedLeft = lifecycle.managementMarkedLeft ?? false;
@@ -603,7 +603,7 @@ export function createPluginCommunityOperations(
 }
 
 interface ManagedCommunitySubgroupProvisioningRunInput {
-  scopeId: string;
+  unitId: string;
   parentCommunityWid: string;
   created: ManagedCommunitySubgroup;
   participantWids?: string[] | undefined;
@@ -614,7 +614,7 @@ interface ManagedCommunitySubgroupProvisioningRunInput {
 }
 
 interface ManagedCommunitySubgroupConfigurationRunInput {
-  scopeId: string;
+  unitId: string;
   parentCommunityWid: string;
   created: ManagedCommunitySubgroup;
   description?: string | undefined;
@@ -626,7 +626,7 @@ async function configureManagedCommunitySubgroup(
   input: ManagedCommunitySubgroupConfigurationRunInput
 ): Promise<void> {
   const provisioning: ManagedCommunitySubgroupProvisioningContext = {
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     parentCommunityWid: input.parentCommunityWid,
     created: input.created,
     standaloneRegistered: true,
@@ -681,7 +681,7 @@ async function completeManagedCommunitySubgroup(
     const startedAt = Date.now();
     const record = async (status: 'started' | 'completed' | 'failed', error?: unknown) => {
       await createAuditRow(deps.db, {
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         action: `community_subgroup.complete.${status}`,
         targetJson: { chatId: input.created.chatId, parentCommunityWid: input.parentCommunityWid },
         metadataJson: {
@@ -705,7 +705,7 @@ async function completeManagedCommunitySubgroup(
   };
   let created = input.created;
   let provisioning: ManagedCommunitySubgroupProvisioningContext = {
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     parentCommunityWid: input.parentCommunityWid,
     created,
     standaloneRegistered: false,
@@ -716,7 +716,7 @@ async function completeManagedCommunitySubgroup(
   await runStage('register_standalone', () => createPostCreateSubgroupStage(
     'register_standalone',
     provisioning,
-    () => deps.groups.attach(input.scopeId, created.chatId, created.title)
+    () => deps.groups.attach(input.unitId, created.chatId, created.title)
   ));
   provisioning = {
     ...provisioning,
@@ -740,7 +740,7 @@ async function completeManagedCommunitySubgroup(
   created = creatorReconciliation.created;
   provisioning = { ...provisioning, created };
   if (creatorReconciliation.status === 'blocked') {
-    await noticeRequiredCreator(deps, input.scopeId, created, creatorReconciliation.preconditionReason);
+    await noticeRequiredCreator(deps, input.unitId, created, creatorReconciliation.preconditionReason);
     const cause = new TransportCommunityLinkPreconditionError(
       created.chatId,
       input.parentCommunityWid,
@@ -811,7 +811,7 @@ async function completeManagedCommunitySubgroup(
       childChatId: created.chatId,
       parentCommunityChatId: input.parentCommunityWid,
       displayName: created.title,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       metadataSource: 'plugin.communitySubgroup.complete',
       transport: deps.transport
     })
@@ -834,7 +834,7 @@ async function completeManagedCommunitySubgroup(
 }
 
 interface IncompleteCommunitySubgroupCheckpointInput {
-  scopeId: string;
+  unitId: string;
   parentCommunityWid: string;
   created: CreatedCommunitySubgroupCandidate;
   cause: unknown;
@@ -846,7 +846,7 @@ async function checkpointIncompleteCommunitySubgroupCandidate(
 ): Promise<never> {
   const created = input.created;
   let provisioning: ManagedCommunitySubgroupProvisioningContext = {
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     parentCommunityWid: input.parentCommunityWid,
     created,
     standaloneRegistered: false,
@@ -857,7 +857,7 @@ async function checkpointIncompleteCommunitySubgroupCandidate(
   await createPostCreateSubgroupStage(
     'register_standalone',
     provisioning,
-    () => deps.groups.attach(input.scopeId, created.chatId, created.title)
+    () => deps.groups.attach(input.unitId, created.chatId, created.title)
   );
   provisioning = {
     ...provisioning,

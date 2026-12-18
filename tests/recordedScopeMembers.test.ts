@@ -10,7 +10,7 @@ describe('recorded archive scope members', () => {
     const where = findMany.mock.calls[0]?.[0].where;
     expect(where).toMatchObject({
       runtimeBindingId: 'runtime',
-      scopeId: 'scope',
+      unitId: 'scope',
       active: true,
       group: { is: { runtimeBindingId: 'runtime', enrollmentStatus: 'ENROLLED' } }
     });
@@ -30,7 +30,7 @@ describe('recorded archive scope members', () => {
     const where = findFirst.mock.calls[0]?.[0].where;
     expect(where).toMatchObject({
       runtimeBindingId: 'runtime',
-      scopeId: 'scope',
+      unitId: 'scope',
       identityId: 'ada',
       active: true,
       group: { is: { runtimeBindingId: 'runtime', enrollmentStatus: 'ENROLLED' } }

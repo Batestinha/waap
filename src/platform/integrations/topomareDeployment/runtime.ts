@@ -143,8 +143,8 @@ export async function createTopomareDeployment(
       pluginLoaded: loadedPluginIds.has(connectionOwnerId),
       listProfiles: () => manager.listEnabledScopes(connectionOwnerId),
       actingChats: () => new UnitResolver(prisma, bindingId).actingChats(),
-      resolveConfig: async scopeId => {
-        const { config: settings } = await manager.resolveConfig(connectionOwnerId, scopeId);
+      resolveConfig: async unitId => {
+        const { config: settings } = await manager.resolveConfig(connectionOwnerId, unitId);
         return managerLoaded ? settings : { ...settings, websiteAccountAccess: Array.isArray(settings.allowedCapabilities) &&
           settings.allowedCapabilities.some(id => id === 'account.registration.v1' || id === 'account.whatsapp-link.v1') };
       }
@@ -167,7 +167,7 @@ export async function createTopomareDeployment(
         const employerScopes = await scopesOf(pluginManager.readViewForAccount(account.whatsAppAccountId, account.bindingId), account.bindingId)
           .catch(() => []);
         for (const scope of employerScopes) {
-          if (!result.some((existing) => existing.scopeId === scope.scopeId)) result.push(scope);
+          if (!result.some((existing) => existing.unitId === scope.unitId)) result.push(scope);
         }
       }
       return result;
@@ -175,7 +175,7 @@ export async function createTopomareDeployment(
     const eligibleScopes = async (identityId: string) => {
       const eligible = [];
       for (const scope of await registrationScopes()) {
-        const members = await storedRegistrationIdentityIds(prisma, scope.scopeId, connectionOwnerId);
+        const members = await storedRegistrationIdentityIds(prisma, scope.unitId, connectionOwnerId);
         if (members?.includes(identityId)) eligible.push(scope);
       }
       return eligible;
@@ -257,7 +257,7 @@ export async function createTopomareDeployment(
             if (!loadedPluginIds.has(pluginId)) return {};
             return resolveWorkspaceOtpMessageSettings({
               pluginId, db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
-              resolveConfig: (id, scopeId) => pluginManager.resolveConfig(id, scopeId)
+              resolveConfig: (id, unitId) => pluginManager.resolveConfig(id, unitId)
             });
           }
         })

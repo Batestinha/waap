@@ -44,34 +44,34 @@ interface PostgresSnapshot {
   scopes: Array<{
     id: string;
     whatsAppAccountId: string;
-    parentScopeId: string | null;
+    parentProfileId: string | null;
     kind: string;
   }>;
   subowners: Array<{ whatsAppAccountId: string; identityId: string; status: string }>;
   roleAssignments: Array<{
     identityId: string;
-    scopeId: string;
+    unitId: string;
     expiresAt: Date | null;
     revokedAt: Date | null;
     role: { name: string };
   }>;
   permissionOverrides: Array<{
     identityId: string;
-    scopeId: string;
+    unitId: string;
     effect: string;
     expiresAt: Date | null;
     permission: { action: string };
   }>;
   accessRecords: Array<{
     identityId: string;
-    scopeId: string | null;
+    unitId: string | null;
     plane: string;
     sourceKind: string;
   }>;
   pluginIdentityConfigs: Array<{
     whatsAppAccountId: string;
     identityId: string;
-    scopeId: string | null;
+    unitId: string | null;
     configJson: unknown;
   }>;
 }
@@ -79,7 +79,7 @@ interface PostgresSnapshot {
 interface GalleryIdentityRow {
   accountId: string;
   sourceKey: string;
-  scopeId: string;
+  unitId: string;
   identityId: string;
   jidAliases: string[];
 }
@@ -246,7 +246,7 @@ async function readPostgresSnapshot(db: PrismaClient): Promise<PostgresSnapshot>
         orderBy: { id: 'asc' }
       }),
       tx.botProfile.findMany({
-        select: { id: true, whatsAppAccountId: true, parentScopeId: true, kind: true },
+        select: { id: true, whatsAppAccountId: true, parentProfileId: true, kind: true },
         orderBy: { id: 'asc' }
       }),
       tx.subowner.findMany({
@@ -256,27 +256,27 @@ async function readPostgresSnapshot(db: PrismaClient): Promise<PostgresSnapshot>
       tx.roleAssignment.findMany({
         select: {
           identityId: true,
-          scopeId: true,
+          unitId: true,
           expiresAt: true,
           revokedAt: true,
           role: { select: { name: true } }
         },
-        orderBy: [{ identityId: 'asc' }, { scopeId: 'asc' }, { roleId: 'asc' }]
+        orderBy: [{ identityId: 'asc' }, { unitId: 'asc' }, { roleId: 'asc' }]
       }),
       tx.permissionOverride.findMany({
         select: {
           identityId: true,
-          scopeId: true,
+          unitId: true,
           effect: true,
           expiresAt: true,
           permission: { select: { action: true } }
         },
-        orderBy: [{ identityId: 'asc' }, { scopeId: 'asc' }, { permissionId: 'asc' }]
+        orderBy: [{ identityId: 'asc' }, { unitId: 'asc' }, { permissionId: 'asc' }]
       }),
       tx.identityAccessRecord.findMany({
         where: { active: true },
-        select: { identityId: true, scopeId: true, plane: true, sourceKind: true },
-        orderBy: [{ identityId: 'asc' }, { scopeId: 'asc' }, { id: 'asc' }]
+        select: { identityId: true, unitId: true, plane: true, sourceKind: true },
+        orderBy: [{ identityId: 'asc' }, { unitId: 'asc' }, { id: 'asc' }]
       }),
       tx.pluginIdentityConfig.findMany({
         where: { pluginId: GALLERY_PLUGIN_ID },
@@ -287,7 +287,7 @@ async function readPostgresSnapshot(db: PrismaClient): Promise<PostgresSnapshot>
           configJson: true
         },
         orderBy: [{ whatsAppAccountId: 'asc' }, { identityId: 'asc' }, { id: 'asc' }]
-      }).then((rows) => rows.map(({ botProfileId, ...row }) => ({ ...row, scopeId: botProfileId })))
+      }).then((rows) => rows.map(({ botProfileId, ...row }) => ({ ...row, unitId: botProfileId })))
     ]);
     return {
       identities,
@@ -458,7 +458,7 @@ function galleryIdentityRows(db: DatabaseSync, accountId: string): GalleryIdenti
   return rows.map((row) => ({
     accountId,
     sourceKey: String(row.source_key),
-    scopeId: String(row.scope_id),
+    unitId: String(row.scope_id),
     identityId: String(row.identity_id),
     jidAliases: [...new Set([row.actor_wid, row.piwigo_linked_wid]
       .filter((value): value is string => typeof value === 'string' && value.length > 0))]
@@ -483,20 +483,20 @@ function sourceRowsFromFrozenState(
   }
   const bindings = new Map<string, {
     identityId: string;
-    scopeId: string;
+    unitId: string;
     jidAliases: Set<string>;
     provenance: Map<string, WabpPiwigoScopeBindingProvenance>;
   }>();
   const addBinding = (
     identityId: string,
-    scopeId: string,
+    unitId: string,
     aliases: readonly string[],
     provenance: WabpPiwigoScopeBindingProvenance
   ): void => {
-    const key = `${identityId}\u0000${scopeId}`;
+    const key = `${identityId}\u0000${unitId}`;
     const binding = bindings.get(key) ?? {
       identityId,
-      scopeId,
+      unitId,
       jidAliases: new Set<string>(),
       provenance: new Map<string, WabpPiwigoScopeBindingProvenance>()
     };
@@ -506,48 +506,48 @@ function sourceRowsFromFrozenState(
   };
   for (const account of postgres.accounts) {
     if (!account.identityId) continue;
-    for (const scopeId of scopesByAccount.get(account.id) ?? []) {
-      addBinding(account.identityId, scopeId, identityAliases.get(account.identityId) ?? [], {
+    for (const unitId of scopesByAccount.get(account.id) ?? []) {
+      addBinding(account.identityId, unitId, identityAliases.get(account.identityId) ?? [], {
         kind: 'ACTIVE_IDENTITY_ACCESS_RECORD', plane: 'BOT_ADMIN', sourceKind: 'OWNER'
       });
     }
   }
   for (const subowner of postgres.subowners) {
     if (subowner.status !== 'ACTIVE') continue;
-    for (const scopeId of scopesByAccount.get(subowner.whatsAppAccountId) ?? []) {
-      addBinding(subowner.identityId, scopeId, identityAliases.get(subowner.identityId) ?? [], {
+    for (const unitId of scopesByAccount.get(subowner.whatsAppAccountId) ?? []) {
+      addBinding(subowner.identityId, unitId, identityAliases.get(subowner.identityId) ?? [], {
         kind: 'ACTIVE_IDENTITY_ACCESS_RECORD', plane: 'BOT_ADMIN', sourceKind: 'SUBOWNER'
       });
     }
   }
   for (const access of postgres.accessRecords) {
-    if (!access.scopeId) continue;
-    addBinding(access.identityId, access.scopeId, identityAliases.get(access.identityId) ?? [], {
+    if (!access.unitId) continue;
+    addBinding(access.identityId, access.unitId, identityAliases.get(access.identityId) ?? [], {
       kind: 'ACTIVE_IDENTITY_ACCESS_RECORD',
       plane: access.plane as 'BOT_ADMIN' | 'GROUP_ADMIN' | 'GROUP_MEMBER',
       sourceKind: access.sourceKind as WabpPiwigoScopeBindingProvenance & string
     } as WabpPiwigoScopeBindingProvenance);
   }
   for (const config of postgres.pluginIdentityConfigs) {
-    const scopeIds = config.scopeId === null
+    const unitIds = config.unitId === null
       ? scopesByAccount.get(config.whatsAppAccountId) ?? []
-      : [config.scopeId];
-    for (const scopeId of scopeIds) {
-      addBinding(config.identityId, scopeId, identityAliases.get(config.identityId) ?? [], {
+      : [config.unitId];
+    for (const unitId of unitIds) {
+      addBinding(config.identityId, unitId, identityAliases.get(config.identityId) ?? [], {
         kind: 'PIWIGO_GALLERY_IDENTITY_CONFIG'
       });
     }
   }
   for (const gallery of galleryRows) {
-    addBinding(gallery.identityId, gallery.scopeId, gallery.jidAliases, {
+    addBinding(gallery.identityId, gallery.unitId, gallery.jidAliases, {
       kind: 'PIWIGO_GALLERY_UPLOAD'
     });
   }
   return {
     identities: postgres.identities.map((identity) => ({ identityId: identity.id })),
     scopes: postgres.scopes.map((scope) => ({
-      scopeId: scope.id,
-      parentScopeId: scope.parentScopeId,
+      unitId: scope.id,
+      parentProfileId: scope.parentProfileId,
       kind: scope.kind as WabpIdentitySourceRows['scopes'][number]['kind'],
       accountId: scope.whatsAppAccountId
     })),
@@ -561,21 +561,21 @@ function sourceRowsFromFrozenState(
     })),
     roleAssignments: postgres.roleAssignments.map((row) => ({
       identityId: row.identityId,
-      scopeId: row.scopeId,
+      unitId: row.unitId,
       roleKey: row.role.name,
       expiresAt: row.expiresAt,
       revokedAt: row.revokedAt
     })),
     permissionOverrides: postgres.permissionOverrides.map((row) => ({
       identityId: row.identityId,
-      scopeId: row.scopeId,
+      unitId: row.unitId,
       permissionKey: row.permission.action,
       effect: row.effect as 'ALLOW' | 'DENY',
       expiresAt: row.expiresAt
     })),
     piwigoScopeBindings: [...bindings.values()].map((binding) => ({
       identityId: binding.identityId,
-      scopeId: binding.scopeId,
+      unitId: binding.unitId,
       jidAliases: canonicalMigrationAliases(
         binding.jidAliases,
         identityAliases.get(binding.identityId) ?? []
@@ -652,7 +652,7 @@ function validateCrossStoreRelations(
     }
   }
   for (const row of galleryRows) {
-    if (scopeAccounts.get(row.scopeId) !== row.accountId) {
+    if (scopeAccounts.get(row.unitId) !== row.accountId) {
       throw new FrozenWabpSourceExportError(
         'A gallery identity row crosses its frozen WABP account boundary.'
       );

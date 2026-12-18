@@ -42,11 +42,11 @@ function matches(row: Row, where: Row | undefined): boolean {
 
 const enrolled = EnrollmentStatus.ENROLLED;
 const profiles = (): Row[] => [
-  { id: 'global-a', whatsAppAccountId: 'acct-a', kind: 'GLOBAL', name: 'Global', parentScopeId: null, timezone: 'Asia/Tokyo' },
-  { id: 'global-b', whatsAppAccountId: 'acct-b', kind: 'GLOBAL', name: 'Global', parentScopeId: null, timezone: 'America/New_York' },
-  { id: 'walking', whatsAppAccountId: 'acct-a', kind: 'GROUP_BUNDLE', name: 'Walking club', parentScopeId: null, timezone: 'Europe/Lisbon' },
+  { id: 'global-a', whatsAppAccountId: 'acct-a', kind: 'GLOBAL', name: 'Global', parentProfileId: null, timezone: 'Asia/Tokyo' },
+  { id: 'global-b', whatsAppAccountId: 'acct-b', kind: 'GLOBAL', name: 'Global', parentProfileId: null, timezone: 'America/New_York' },
+  { id: 'walking', whatsAppAccountId: 'acct-a', kind: 'GROUP_BUNDLE', name: 'Walking club', parentProfileId: null, timezone: 'Europe/Lisbon' },
   // A legacy profile of A whose parent is A's own defaults.
-  { id: 'walking-child', whatsAppAccountId: 'acct-a', kind: 'SINGLE_GROUP', name: 'Walking child', parentScopeId: 'global-a', timezone: null }
+  { id: 'walking-child', whatsAppAccountId: 'acct-a', kind: 'SINGLE_GROUP', name: 'Walking child', parentProfileId: 'global-a', timezone: null }
 ];
 const units = (): Row[] => [
   { id: 'global-a', kind: 'ACCOUNT', name: 'Global', whatsAppAccountId: 'acct-a', rootChatId: null },
@@ -149,11 +149,11 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
   it("reads the clock of a shared profile, but never another bot's own defaults", async () => {
     const db = fakeDb({ v2: true });
     const clocks = new ScopeClockService(db as never, 'acct-b');
-    expect(await clocks.clockFor('walking')).toMatchObject({ scopeId: 'walking', timezone: 'Europe/Lisbon', timezoneSource: { kind: 'scope', scopeId: 'walking' } });
+    expect(await clocks.clockFor('walking')).toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon', timezoneSource: { kind: 'scope', unitId: 'walking' } });
     expect((await clocks.clockFor('global-b')).timezone).toBe('America/New_York');
     await expect(clocks.clockFor('global-a')).rejects.toThrow('Unknown scope: global-a');
     // A shared profile's chain ends at another bot's defaults: B keeps UTC where A reads its own Tokyo.
-    expect(await clocks.resolve('walking-child')).toEqual({ configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } });
+    expect(await clocks.resolve('walking-child')).toEqual({ configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
     expect((await new ScopeClockService(db as never, 'acct-a').resolve('walking-child')).effectiveTimezone).toBe('Asia/Tokyo');
   });
 
@@ -161,18 +161,18 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
     const db = fakeDb({ v2: true });
     const { units, plugins } = botB(db);
     const settings = new PluginScopeSettings(units, plugins);
-    const inChat = await withScopeClockContext({ scopeId: 'walking', groupWid: 'root@g.us' }, () => settings.clockFor('walking'));
+    const inChat = await withScopeClockContext({ unitId: 'walking', groupWid: 'root@g.us' }, () => settings.clockFor('walking'));
     expect(inChat).toMatchObject({ timezone: 'Europe/Lisbon' });
     expect((await settings.clockFor('unit-0123abcd')).timezone).toBe('Europe/Lisbon');
     // B acts in no chat of unit-elsewhere: the unit id is not read as a profile id (it would be "Unknown scope").
-    expect(await settings.clockFor('unit-elsewhere')).toMatchObject({ scopeId: 'unit-elsewhere', timezone: 'America/New_York',
-      configuredTimezone: null, timezoneSource: { kind: 'ancestor', scopeId: 'global-b' } });
+    expect(await settings.clockFor('unit-elsewhere')).toMatchObject({ unitId: 'unit-elsewhere', timezone: 'America/New_York',
+      configuredTimezone: null, timezoneSource: { kind: 'ancestor', unitId: 'global-b' } });
     expect(db.botProfile.findFirst).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'unit-elsewhere' }) }));
 
     const withoutDefaults = fakeDb({ v2: true, withoutProfiles: ['global-b'] });
     const bare = botB(withoutDefaults);
     expect(await new PluginScopeSettings(bare.units, bare.plugins).clockFor('unit-elsewhere')).toMatchObject({
-      scopeId: 'unit-elsewhere', timezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } });
+      unitId: 'unit-elsewhere', timezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
   });
 
   it("allows AI for a shared profile, but never for another bot's own defaults", async () => {
@@ -201,14 +201,14 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
   it('records access restrictions in the unit, its chats as this bot registered them', async () => {
     const db = fakeDb({ v2: true });
     const restrictions = new AccessRestrictionService(db as never, 'acct-b', 'bind-b');
-    const restrict = (scopeId: string, allowedChatIds: string[]) => restrictions.restrict({ pluginId: 'acme.moderation', scopeId,
-      capability: 'chat-archive.read', identityId: 'member', ref: `case-${scopeId}`, allowedChatIds, reason: 'spam' });
+    const restrict = (unitId: string, allowedChatIds: string[]) => restrictions.restrict({ pluginId: 'acme.moderation', unitId,
+      capability: 'chat-archive.read', identityId: 'member', ref: `case-${unitId}`, allowedChatIds, reason: 'spam' });
     await expect(restrict('walking', ['root@g.us', 'left@g.us', 'choir@g.us'])).resolves.toBe('recorded');
     expect(db.accessRestriction.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ scopeId: 'walking', allowedGroupIds: ['bind-b:left@g.us', 'bind-b:root@g.us'] }) }));
+      create: expect.objectContaining({ unitId: 'walking', allowedGroupIds: ['bind-b:left@g.us', 'bind-b:root@g.us'] }) }));
     await expect(restrict('unit-0123abcd', ['choir@g.us'])).resolves.toBe('recorded');
     expect(db.accessRestriction.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ scopeId: 'unit-0123abcd', allowedGroupIds: ['bind-b:choir@g.us'] }) }));
+      create: expect.objectContaining({ unitId: 'unit-0123abcd', allowedGroupIds: ['bind-b:choir@g.us'] }) }));
     await expect(restrictions.scopeTreeIds('walking')).resolves.toEqual(['walking']);
     await expect(restrict('global-a', [])).rejects.toThrow('not part of this WhatsApp account');
   });
@@ -231,11 +231,11 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
       executeRuntimeAction: vi.fn(), actorWid: () => 'operator@system', actorIdentityId: async () => 'operator', audit: vi.fn() });
     try {
       await expect(context.assertScope('walking')).resolves.toBeUndefined();
-      await expect(context.clockFor('walking')).resolves.toMatchObject({ scopeId: 'walking', timezone: 'Europe/Lisbon' });
+      await expect(context.clockFor('walking')).resolves.toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon' });
       await expect(context.scopes.lineage('unit-0123abcd')).resolves.toEqual(['unit-0123abcd']);
       await expect(context.scopes.descendants('walking')).resolves.toEqual(['walking']);
       // A unit that is no profile keeps the time of the profile B uses there.
-      await expect(context.clockFor('unit-0123abcd')).resolves.toMatchObject({ scopeId: 'walking', timezone: 'Europe/Lisbon' });
+      await expect(context.clockFor('unit-0123abcd')).resolves.toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon' });
       await expect(context.configuration.enabled('unit-0123abcd')).resolves.toBe(true);
       await expect(context.assertScope('global-a')).rejects.toMatchObject({ statusCode: 404 });
       await expect(context.groups.communityForScope('global-a')).rejects.toMatchObject({ statusCode: 404 });
@@ -255,15 +255,15 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
 
   it("finds a community unit's community for subgroup suggestions by its root chat", async () => {
     const { operations, registry } = communityOperations(fakeDb({ v2: true }), 'acct-b');
-    await expect(operations.resolveCommunitySuggestionTarget({ scopeId: 'walking' }))
+    await expect(operations.resolveCommunitySuggestionTarget({ unitId: 'walking' }))
       .resolves.toEqual({ communityJid: 'root@g.us', joinedSubgroupHintJid: 'sub@g.us' });
     expect(registry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ chatId: 'root@g.us' }) }));
-    await expect(operations.resolveCommunitySuggestionTarget({ scopeId: 'global-a' })).rejects.toThrow('does not belong to this WhatsApp account');
+    await expect(operations.resolveCommunitySuggestionTarget({ unitId: 'global-a' })).rejects.toThrow('does not belong to this WhatsApp account');
   });
 
   it('runs a unit\'s plugin jobs only where this bot acts in one of its chats', async () => {
     const { scopes } = botB(fakeDb({ v2: true }));
-    expect(await scopes.resolveScope('walking')).toMatchObject({ scopeId: 'walking', botProfileId: 'walking', groupWid: 'root@g.us' });
+    expect(await scopes.resolveScope('walking')).toMatchObject({ unitId: 'walking', botProfileId: 'walking', groupWid: 'root@g.us' });
     expect(await scopes.resolveScope('unit-elsewhere')).toBeUndefined();
     expect(await new UnitResolver(fakeDb({ v2: true }) as never, 'bind-b').profileForUnit('unit-elsewhere')).toBeNull();
     expect(await scopes.isUnit('unit-elsewhere')).toBe(true);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupPluginCommand, requireScopeId } from '../../src/plugins/official/shared';
+import { groupPluginCommand, requireUnitId } from '../../src/plugins/official/shared';
 
 describe('official plugin command helpers', () => {
   it('adds explicit scope target support to group plugin commands', () => {
@@ -9,8 +9,8 @@ describe('official plugin command helpers', () => {
   });
 
   it('prefers resolved scope targets over current context scope', () => {
-    expect(requireScopeId({
-      scopeId: 'scope-current',
+    expect(requireUnitId({
+      unitId: 'scope-current',
       targets: {
         scope: { kind: 'scope', name: 'scope', id: 'scope-explicit', source: 'flag' }
       }

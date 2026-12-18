@@ -32,10 +32,8 @@ export interface AssistantToolContext {
   signal?: AbortSignal | undefined;
   message: NormalizedMessage;
   actor: MessageActor;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;

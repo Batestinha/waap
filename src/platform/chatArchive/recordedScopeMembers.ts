@@ -9,12 +9,12 @@ const RECORDED_MEMBER_SOURCES = [
 export async function recordedScopeMemberIds(
   db: PrismaClient,
   runtimeBindingId: string,
-  scopeId: string
+  unitId: string
 ): Promise<string[]> {
   const records = await db.identityAccessRecord.findMany({
     where: {
       runtimeBindingId,
-      scopeId,
+      unitId,
       active: true,
       sourceKind: { in: [...RECORDED_MEMBER_SOURCES] },
       group: { is: { runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED } }
@@ -28,13 +28,13 @@ export async function recordedScopeMemberIds(
 export async function recordedScopeMember(
   db: PrismaClient,
   runtimeBindingId: string,
-  scopeId: string,
+  unitId: string,
   identityId: string
 ): Promise<boolean> {
   const record = await db.identityAccessRecord.findFirst({
     where: {
       runtimeBindingId,
-      scopeId,
+      unitId,
       identityId,
       active: true,
       sourceKind: { in: [...RECORDED_MEMBER_SOURCES] },

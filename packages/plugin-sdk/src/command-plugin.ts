@@ -20,7 +20,7 @@ export interface PluginCommandContext {
   i18n: Partial<PluginTranslationService> & { translator(locale: string): TranslateFn };
   logger?: PluginDiagnosticLogger | undefined;
   services?: PluginServiceCaller | undefined;
-  clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
 }
 
 export interface CommandPlugin<C extends PluginCommandContext = PluginCommandContext, S extends ServicePluginContext = ServicePluginContext> extends PluginAuthorization {

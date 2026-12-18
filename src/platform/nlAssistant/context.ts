@@ -49,7 +49,7 @@ export interface AssistantTargetGroupSummary {
 export interface AssistantContext {
   plane: AssistantPlane;
   scope: {
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE' | 'UNKNOWN';
@@ -258,7 +258,7 @@ export type AssistantPluginConfigSummarizer = (input: {
 }) => AssistantPluginConfigSummary | Promise<AssistantPluginConfigSummary>;
 
 export async function buildAssistantContext(input: {
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
@@ -289,7 +289,7 @@ export async function buildAssistantContext(input: {
   return {
     plane,
     scope: {
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       managementMode: input.managementMode ?? 'UNKNOWN'
@@ -333,7 +333,7 @@ export async function buildAssistantContext(input: {
     plugins: await Promise.all(manifests.map((manifest) =>
       summarizePlugin(
         manifest,
-        input.scopeId,
+        input.unitId,
         input.catalog,
         input.summarizePluginConfig,
         input.translatePluginMessage
@@ -424,7 +424,7 @@ export async function commandInventoryForAssistant(input: {
   commands: RegisteredCommand[];
   plane: AssistantPlane;
   actorIdentityId: string;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
@@ -455,13 +455,13 @@ export async function commandInventoryForAssistant(input: {
     if (!commandVisibleForPlane(command, input.plane)) {
       continue;
     }
-    if (command.metadata.pluginId && input.scopeId && input.catalog) {
-      const enabled = await safeBoolean(() => input.catalog!.enabledFor(command.metadata.pluginId!, input.scopeId!));
+    if (command.metadata.pluginId && input.unitId && input.catalog) {
+      const enabled = await safeBoolean(() => input.catalog!.enabledFor(command.metadata.pluginId!, input.unitId!));
       if (!enabled) {
         continue;
       }
     }
-    if (command.metadata.permission && input.scopeId && input.explainPermission) {
+    if (command.metadata.permission && input.unitId && input.explainPermission) {
       const requiresManagedGroup = command.metadata.requiresManagedGroup
         ?? command.metadata.plane === 'group_operation';
       const requiresCurrentManagedGroupMembership = command.metadata.requiresCurrentManagedGroupMembership
@@ -469,13 +469,13 @@ export async function commandInventoryForAssistant(input: {
       const allowCurrentManagedGroupMember = await assistantCommandAllowsCurrentManagedGroupMember({
         command,
         actorIdentityId: input.actorIdentityId,
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         catalog: input.catalog
       });
       const permission = await input.explainPermission({
         actorIdentityId: input.actorIdentityId,
         action: command.metadata.permission,
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         ...(command.metadata.pluginId ? { pluginId: command.metadata.pluginId } : {}),
         ...(input.groupId ? { groupId: input.groupId } : {}),
         ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -501,7 +501,7 @@ export async function commandInventoryForAssistant(input: {
 async function assistantCommandAllowsCurrentManagedGroupMember(input: {
   command: RegisteredCommand;
   actorIdentityId: string;
-  scopeId: string;
+  unitId: string;
   catalog?: PluginRuntimeCatalog | undefined;
 }): Promise<boolean> {
   const metadata = input.command.metadata;
@@ -515,7 +515,7 @@ async function assistantCommandAllowsCurrentManagedGroupMember(input: {
     return false;
   }
   return safeBoolean(async () => nestedConfigBoolean(
-    await catalog.configFor(pluginId, input.scopeId, input.actorIdentityId),
+    await catalog.configFor(pluginId, input.unitId, input.actorIdentityId),
     configPath
   ) === true);
 }
@@ -608,13 +608,13 @@ function capabilityIsAvailable(capability: string, capabilities: PluginGroupCapa
 
 async function summarizePlugin(
   manifest: PluginManifest,
-  scopeId: string,
+  unitId: string,
   catalog?: PluginRuntimeCatalog | undefined,
   summarizeConfig?: AssistantPluginConfigSummarizer | undefined,
   translatePluginMessage?: ((key: string) => string) | undefined
 ): Promise<AssistantPluginSummary> {
-  const enabled = catalog ? await safeBoolean(() => catalog.enabledFor(manifest.pluginId, scopeId)) : false;
-  const config = catalog ? await safeRecord(() => catalog.configFor(manifest.pluginId, scopeId)) : {};
+  const enabled = catalog ? await safeBoolean(() => catalog.enabledFor(manifest.pluginId, unitId)) : false;
+  const config = catalog ? await safeRecord(() => catalog.configFor(manifest.pluginId, unitId)) : {};
   const controls = pluginConfigControls(manifest);
   const summary = controls.length ? summarizePluginConfigFromControls(config, controls) : summarizeConfig
     ? await summarizeConfig({ manifest, pluginId: manifest.pluginId, config })

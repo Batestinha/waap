@@ -16,10 +16,8 @@ export interface ManagedCommunitySubgroupConfigurationResult {
 }
 
 export interface CompleteManagedCommunitySubgroupInput {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   chatId: string;
   title: string;
   requiredCreator: RequiredCreatorBinding;
@@ -31,10 +29,8 @@ export interface CompleteManagedCommunitySubgroupInput {
 }
 
 export interface ConfigureManagedCommunitySubgroupInput {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   chatId: string;
   title: string;
   requiredCreator: RequiredCreatorBinding;
@@ -45,10 +41,8 @@ export interface ConfigureManagedCommunitySubgroupInput {
 }
 
 export interface ReconcileManagedCommunitySubgroupCreatorInput {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   chatId: string;
   title: string;
   requiredCreator: PersistedRequiredCreatorReference;
@@ -71,10 +65,8 @@ export interface ManagedCommunitySubgroupCreationPolicy {
 export interface PluginCommunitySubgroupOperations {
   createManagedCommunitySubgroupCandidate(input: {
     membershipApprovalMode?: boolean | undefined;
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     title: string;
     parentCommunityWid: string;
     creatorIdentityId: string;
@@ -100,7 +92,7 @@ export interface CommunityCommandPluginContext extends StatefulPluginCommandCont
   unitId?: string | undefined;
   profileId?: string | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
-  communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityGroupWidForScope?(unitId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
 }

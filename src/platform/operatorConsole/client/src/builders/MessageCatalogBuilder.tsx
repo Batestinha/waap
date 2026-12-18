@@ -13,13 +13,13 @@ export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
   useEffect(() => setControl(props.control), [props.control]);
   const automatic = control.descriptor.storage.kind === 'message-catalog' && control.descriptor.storage.namespace === 'core';
   const runtimeBindingId = stringValue(props.context.runtimeBindingId);
-  const scopeId = stringValue(props.context.scopeId);
+  const profileId = stringValue(props.context.profileId);
   const reload = () => {
-    const query = new URLSearchParams({ runtimeBindingId, ...(scopeId ? { scopeId } : {}) });
+    const query = new URLSearchParams({ runtimeBindingId, ...(profileId ? { profileId } : {}) });
     void api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}?${query.toString()}`).then(setControl).catch(() => undefined);
   };
   return <>
-    {automatic ? <TextTranslationNotice controlId={control.descriptor.id} runtimeBindingId={runtimeBindingId} scopeId={scopeId || undefined} onTranslated={reload} /> : null}
+    {automatic ? <TextTranslationNotice controlId={control.descriptor.id} runtimeBindingId={runtimeBindingId} profileId={profileId || undefined} onTranslated={reload} /> : null}
     <ConfiguredMessagesBuilder {...props} control={control} controls={[control]}
     config={{ messages: asRecord(control.effectiveValue) }} communityLocale={stringValue(props.context.communityLocale, 'en')}
     onConfigSaved={async (_next, _message, options) => {
@@ -27,7 +27,7 @@ export function MessageCatalogBuilder(props: OperatorControlBuilderProps) {
       const edit = options.fieldEdit;
       await queueControlMutation(runtimeBindingId, async () => {
         const saved = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(control.descriptor.id)}`, {
-          method: 'PATCH', bodyJson: { ...edit, runtimeBindingId, ...(scopeId ? { scopeId } : {}) }
+          method: 'PATCH', bodyJson: { ...edit, runtimeBindingId, ...(profileId ? { profileId } : {}) }
         });
         setControl(saved);
       });

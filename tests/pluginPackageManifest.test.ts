@@ -43,7 +43,7 @@ describe('plugin package manifest', () => {
           [key]: [{ id: 'delivery', label: 'Delivery', targets: ['group'], panelIds: ['editor'] }],
           panels: [{ id: 'editor', label: 'Editor', description: 'Edit', order: 1, purpose,
             builderId: 'generic.console-view.v1', stateOperation: 'read',
-            builderEndpoints: { state: '/api/v1/plugins/vendor.plugin/:scopeId/operations/read' } }]
+            builderEndpoints: { state: '/api/v1/plugins/vendor.plugin/:unitId/operations/read' } }]
         }
       }));
       expect(() => parse('^0.3.100')).not.toThrow();

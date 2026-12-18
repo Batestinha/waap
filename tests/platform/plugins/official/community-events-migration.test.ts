@@ -521,13 +521,13 @@ describe('official.community-events event-record migrations', () => {
     const repairAssignments = [
       {
         eventId: 'legacy-calendar-cancelled',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         profileId: 'removed-profile',
         calendarId: 'events'
       },
       {
         eventId: 'legacy-calendar-hidden',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         profileId: 'renamed-profile',
         calendarId: 'events'
       }
@@ -632,7 +632,7 @@ describe('official.community-events event-record migrations', () => {
     );
     expect(finalization).toMatchObject({
       eventId: 'legacy-unplanned-finalization',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventUpdatedAt: '2026-07-10T10:00:00.000Z',
       generation: expect.stringMatching(/^migration-[a-f0-9]{32}$/),
       attempt: 1,
@@ -652,7 +652,7 @@ describe('official.community-events event-record migrations', () => {
       payload: expect.objectContaining({
         pluginId: EVENTS_PLUGIN_ID,
         jobName: EVENTS_JOBS.unplannedFinalization,
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         payload: {
           eventId: 'legacy-unplanned-finalization',
           generation: finalization?.generation,
@@ -1249,7 +1249,7 @@ describe('official.community-events event-record migrations', () => {
     });
     const bound = bindEventPollAssistantAttendanceLifecycle(migratedDb, {
       eventId: 'pa-lifecycle-event',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       generation: 1,
       sourceIdempotencyKey: request.sourceIdempotencyKey,
       pollId: 'pa-poll-1',
@@ -1259,7 +1259,7 @@ describe('official.community-events event-record migrations', () => {
     });
     const duplicate = bindEventPollAssistantAttendanceLifecycle(migratedDb, {
       eventId: bound.id,
-      scopeId: bound.scopeId,
+      unitId: bound.unitId,
       generation: 1,
       sourceIdempotencyKey: request.sourceIdempotencyKey,
       pollId: 'pa-poll-1',
@@ -1302,7 +1302,7 @@ describe('official.community-events event-record migrations', () => {
     const snapshotSha256 = eventAttendanceSnapshotSha256(snapshot);
     persistEventPollAssistantAttendanceSnapshot(migratedDb, {
       eventId: bound.id,
-      scopeId: bound.scopeId,
+      unitId: bound.unitId,
       generation: 1,
       sourceIdempotencyKey: request.sourceIdempotencyKey,
       pollId: 'pa-poll-1',
@@ -1486,7 +1486,7 @@ function insertPrePollReplacementEvent(
       subgroup_chat_id, subgroup_title, created_at, updated_at, error
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     event.id,
-    event.scopeId,
+    event.unitId,
     event.profileId,
     event.profileRevision,
     event.profileLabel,
@@ -1529,7 +1529,7 @@ function insertPreAttendanceLifecycleEvent(
   );
   const entries: Array<[string, string | number | null]> = [
     ['id', event.id],
-    ['scope_id', event.scopeId],
+    ['scope_id', event.unitId],
     ['group_id', event.groupId ?? null],
     ['group_wid', event.groupWid ?? null],
     ['profile_id', event.profileId],
@@ -1624,7 +1624,7 @@ function migrationEvent(
   const now = '2026-07-10T10:00:00.000Z';
   return {
     id,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     profileId: 'climbing',
     profileRevision: 'profile-revision-test',
     profileLabel: 'Climbing',

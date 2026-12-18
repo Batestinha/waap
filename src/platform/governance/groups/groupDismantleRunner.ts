@@ -27,7 +27,7 @@ export async function dismantleManagedGroupWithArchiveReplay(input: {
   transport: TransportAdapter;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   chatId: string;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
 }): Promise<DismantleManagedGroupWithArchiveReplayResult> {
   const { archiveReplays, replayBeforeMutation } = await replayContext(input);
 
@@ -53,7 +53,7 @@ export async function dismantleCommunityWithArchiveReplay(input: {
   transport: TransportAdapter;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentity'>;
   chatId: string;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
 }): Promise<DismantleManagedGroupWithArchiveReplayResult> {
   const { archiveReplays, replayBeforeMutation } = await replayContext(input);
 
@@ -76,7 +76,7 @@ async function replayContext(input: {
   runtimeConfig: RuntimeConfigService;
   chatArchive: ChatArchiveService;
   transport: TransportAdapter;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
 }): Promise<{
   archiveReplays: Map<string, ChatArchiveReplayResult>;
   replayBeforeMutation(chatId: string): Promise<void>;

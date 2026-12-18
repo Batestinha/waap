@@ -110,7 +110,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     const plan = await prepare();
     await adoptPluginRelease(db, plan, admittedFixture);
     await db.pluginInstance.update({ where: { id: 'preserved-instance' }, data: { configJson: { newlyAccepted: ['keep', 0] } } });
-    await db.pluginDataRecord.create({ data: { id: 'accepted-receipt', pluginId: adopted.packageManifest.pluginId, scopeId: 'fixture-scope', key: 'delivery-receipt', valueJson: { sent: true } } });
+    await db.pluginDataRecord.create({ data: { id: 'accepted-receipt', pluginId: adopted.packageManifest.pluginId, unitId: 'fixture-scope', key: 'delivery-receipt', valueJson: { sent: true } } });
     await db.pluginDataMigration.create({ data: { whatsAppAccountId: 'fixture-account', pluginId: adopted.packageManifest.pluginId, toDataVersion: '6', status: 'APPLIED' } });
     await db.pluginInstallation.update({ where: { id: 'preserved-installation' }, data: { dataVersion: '6' } });
     const accepted = (await capturePluginAdoptionSnapshot(db)).protectedStateSha256;

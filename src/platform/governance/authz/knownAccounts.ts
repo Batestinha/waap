@@ -36,12 +36,12 @@ export class KnownAccountService {
   async classify(input: {
     wid: string;
     transport?: TransportAdapter | undefined;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<KnownAccountClassification> {
     const accessPlanes = await this.access.getAccessPlanes({
       wid: input.wid,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       groupId: input.groupId
     });
 
@@ -65,7 +65,7 @@ export class KnownAccountService {
   async classifyIdentity(input: {
     identityId: string;
     transport?: TransportAdapter | undefined;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<KnownAccountClassification> {
     const identityId = input.identityId.trim();
@@ -80,7 +80,7 @@ export class KnownAccountService {
     }
     const accessPlanes = await this.access.getAccessPlanesForIdentity({
       identityId,
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.unitId ? { unitId: input.unitId } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {})
     });
     if (accessPlanes.includes('group_admin') || accessPlanes.includes('group_member')) {

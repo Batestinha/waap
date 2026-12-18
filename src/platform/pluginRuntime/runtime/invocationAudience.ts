@@ -9,8 +9,8 @@ export async function withInvocationAudience<T>(audience: PluginInvocationAudien
   try { return await storage.run(invocation, run); }
   finally { invocation.active = false; }
 }
-export function invocationAudience(scopeId: string, actorId?: string) {
+export function invocationAudience(unitId: string, actorId?: string) {
   const current = storage.getStore();
-  return current?.active && current.audience.scopeId === scopeId && current.audience.actorIdentityId === actorId
+  return current?.active && current.audience.unitId === unitId && current.audience.actorIdentityId === actorId
     ? current.audience : undefined;
 }

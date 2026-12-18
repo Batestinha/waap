@@ -58,9 +58,9 @@ export const textPathKey = (path: ReadonlyArray<string | number>) => JSON.string
 
 export function GenericConfiguredMessagesBuilder(props: OperatorControlBuilderProps): ReactElement {
   const endpoint = props.control.descriptor.ui.builderEndpoints?.capabilities;
-  const scopeId = stringValue(props.context.scopeId);
-  const path = endpoint && scopeId
-    ? withQueryParams(endpoint.replace(':unitId', encodeURIComponent(stringValue(props.context.unitId) || '_target')).replace(':scopeId', encodeURIComponent(scopeId)), { profileId: scopeId, runtimeBindingId: stringValue(props.context.runtimeBindingId) })
+  const profileId = stringValue(props.context.profileId);
+  const path = endpoint && profileId
+    ? withQueryParams(endpoint.replace(':unitId', encodeURIComponent(stringValue(props.context.unitId) || '_target')).replace(':profileId', encodeURIComponent(profileId)), { profileId: profileId, runtimeBindingId: stringValue(props.context.runtimeBindingId) })
     : null;
   const state = useOptionalPageData<unknown>(path, props.refreshKey, props.onAuthLost);
   const parsed = useMemo(() => state.data === null || state.data === undefined ? undefined : parseTextCapabilities(state.data), [state.data]);

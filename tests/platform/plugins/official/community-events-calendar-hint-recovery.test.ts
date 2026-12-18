@@ -88,7 +88,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     fixture.context.sendText = sendText;
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordCalendarPublicationStatus(fixture.db, {
-      scopeId: fixture.event.scopeId,
+      unitId: fixture.event.unitId,
       calendarId: 'events',
       generation: 1,
       generatedAt: '2026-08-15T12:01:00.000Z',
@@ -502,7 +502,7 @@ async function prepareUnavailableHint(
     db: fixture.db,
     activeTransport: { sendText },
     trigger: 'poll_published',
-    scopeId: fixture.event.scopeId,
+    unitId: fixture.event.unitId,
     announcementGroupWid: 'announce@g.us',
     event: fixture.event,
     profile,
@@ -515,7 +515,7 @@ async function prepareUnavailableHint(
 
 function recordHealthyPublication(fixture: RecoveryFixture): void {
   recordCalendarPublicationStatus(fixture.db, {
-    scopeId: fixture.event.scopeId,
+    unitId: fixture.event.unitId,
     calendarId: 'events',
     generation: 1,
     generatedAt: '2026-08-15T12:01:00.000Z',
@@ -536,7 +536,7 @@ function recordHealthyPublication(fixture: RecoveryFixture): void {
 
 function recordUnhealthyPublication(fixture: RecoveryFixture): void {
   recordCalendarPublicationStatus(fixture.db, {
-    scopeId: fixture.event.scopeId,
+    unitId: fixture.event.unitId,
     calendarId: 'events',
     generation: 2,
     generatedAt: '2026-08-15T12:02:30.000Z',
@@ -557,7 +557,7 @@ function recordUnhealthyPublication(fixture: RecoveryFixture): void {
 async function runCalendarHintRecoveryJob(fixture: RecoveryFixture) {
   return createEventsHooks(fixture.context, { recoverJobs: false }).onPluginJob!({
     pluginId: EVENTS_PLUGIN_ID,
-    scopeId: fixture.event.scopeId,
+    unitId: fixture.event.unitId,
     receivedAt: new Date('2026-08-15T12:02:00.000Z'),
     jobName: EVENTS_JOBS.announcementDelivery,
     payload: {
@@ -573,7 +573,7 @@ async function runCalendarHintRecoveryJob(fixture: RecoveryFixture) {
 function eventFixture(): NewStoredEventRecord & StoredEventRecord {
   return {
     id: 'event-calendar-hint-recovery',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
@@ -612,7 +612,7 @@ function eventFixture(): NewStoredEventRecord & StoredEventRecord {
 
 function coveredAnnouncementGroup(managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE') {
   return {
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'announcement-group',
     groupWid: 'announce@g.us',
     managementMode

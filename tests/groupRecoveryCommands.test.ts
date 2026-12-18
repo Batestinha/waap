@@ -72,7 +72,7 @@ describe('group recovery commands', () => {
         chatId: GROUP_CHAT_ID,
         previousStatus: EnrollmentStatus.LEFT,
         newStatus: EnrollmentStatus.DISCOVERED,
-        preservedScopeIds: ['scope-1']
+        preservedUnitIds: ['scope-1']
       })
     }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
@@ -80,7 +80,7 @@ describe('group recovery commands', () => {
       targetJson: expect.objectContaining({
         previousStatus: EnrollmentStatus.DISCOVERED,
         newStatus: EnrollmentStatus.IGNORED,
-        preservedScopeIds: ['scope-1']
+        preservedUnitIds: ['scope-1']
       })
     }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
@@ -88,7 +88,7 @@ describe('group recovery commands', () => {
       targetJson: expect.objectContaining({
         previousStatus: EnrollmentStatus.IGNORED,
         newStatus: EnrollmentStatus.DISCOVERED,
-        preservedScopeIds: ['scope-1']
+        preservedUnitIds: ['scope-1']
       })
     }));
   });
@@ -247,7 +247,7 @@ interface RecoveryGroupRecord {
       id: string;
       name: string;
       kind: BotProfileKind;
-      parentScopeId: string | null;
+      parentProfileId: string | null;
       parent: null;
     };
   }>;
@@ -270,7 +270,7 @@ function groupRecord(input: { enrollmentStatus: EnrollmentStatus }): RecoveryGro
           id: 'scope-1',
           name: 'Ops',
           kind: BotProfileKind.GROUP_BUNDLE,
-          parentScopeId: null,
+          parentProfileId: null,
           parent: null
         }
       }

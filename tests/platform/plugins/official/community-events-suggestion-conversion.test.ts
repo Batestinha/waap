@@ -61,13 +61,13 @@ describe('official.community-events subgroup suggestion conversion', () => {
     }));
 
     const result = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       now: new Date('2026-08-05T10:00:00.000Z'),
       starter: { startAutomatic }
     });
 
     expect(startAutomatic).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey:
         'official.community-events:suggestion:scope-1:community@g.us:suggested@g.us:creator@lid',
@@ -97,7 +97,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
     }));
 
     const result = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       starter: { startAutomatic }
     });
 
@@ -131,7 +131,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
       });
 
     const interrupted = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       now: new Date('2026-08-05T10:00:00.000Z'),
       starter: { startAutomatic }
     });
@@ -144,7 +144,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
     });
 
     const recovered = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       now: new Date('2026-08-05T10:01:00.000Z'),
       starter: { startAutomatic }
     });
@@ -178,7 +178,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
     }));
 
     const first = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       starter: { startAutomatic }
     });
     expect(first).toMatchObject({ flowsStarted: 1, failed: 1, rejected: 0 });
@@ -193,14 +193,14 @@ describe('official.community-events subgroup suggestion conversion', () => {
       throw new Error('identity provider temporarily unavailable');
     });
     const second = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       starter: { startAutomatic }
     });
     expect(second.rejected).toBe(1);
     expect(startAutomatic).toHaveBeenCalledTimes(1);
     expect(harness.context.resolveIdentityAddress).not.toHaveBeenCalled();
     expect(harness.resolveTarget).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       communityJid: 'community@g.us'
     });
     expect(getEventSuggestionConversion(eventsDatabase(registry), conversionKey())).toMatchObject({
@@ -212,7 +212,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
   it('does not enumerate or mutate suggestions while the scoped policy is off', async () => {
     const harness = runtimeHarness(registry, [exactSuggestion()], 'off');
     const result = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       starter: { startAutomatic: vi.fn(async (_input: AutomaticEventCreationStartInput) => ({
         kind: 'unavailable' as const,
         reason: 'plugin_disabled' as const
@@ -239,7 +239,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
         payload: expect.objectContaining({
           pluginId: EVENTS_PLUGIN_ID,
           jobName: 'event.suggestionReconcile',
-          scopeId: 'scope-1'
+          unitId: 'scope-1'
         })
       }),
       expect.objectContaining({
@@ -255,7 +255,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
 
     await handleEventSuggestionReconcileJob(harness.context, {
       pluginId: EVENTS_PLUGIN_ID,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       jobName: 'event.suggestionReconcile',
       payload: {},
       runAt: new Date('2026-08-05T08:00:00.000Z'),
@@ -278,11 +278,11 @@ describe('official.community-events subgroup suggestion conversion', () => {
     }));
 
     const first = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       starter: { startAutomatic }
     });
     const second = await reconcileEventSuggestionsForScope(harness.context, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       starter: { startAutomatic }
     });
 
@@ -291,7 +291,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
     expect(startAutomatic).toHaveBeenCalledTimes(11);
     expect(harness.reject).toHaveBeenCalledTimes(11);
     expect(getEventSuggestionConversion(eventsDatabase(registry), {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       communityJid: 'community@g.us',
       suggestedGroupJid: 'suggested-11@g.us',
       suggestionCreatorJid: 'creator@lid'
@@ -309,7 +309,7 @@ function runtimeHarness(
   const list = vi.fn(async (communityJid: string) =>
     currentSuggestions.filter((suggestion) => suggestion.communityJid === communityJid));
   const reject = vi.fn(async () => ({ status: 'rejected' as const }));
-  const resolveTarget = vi.fn(async (input: { scopeId: string; communityJid?: string }) => {
+  const resolveTarget = vi.fn(async (input: { unitId: string; communityJid?: string }) => {
     const communityJid = input.communityJid ?? currentCommunityJid;
     return {
       communityJid,
@@ -407,7 +407,7 @@ function stableCreator() {
 
 function conversionKey() {
   return {
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     communityJid: 'community@g.us',
     suggestedGroupJid: 'suggested@g.us',
     suggestionCreatorJid: 'creator@lid'
@@ -419,7 +419,7 @@ function memoryDataStore() {
   return {
     get: async <T>(key: string) => values.get(key) as T | undefined,
     list: async () => [],
-    accountScopeIds: async () => ['scope-1'],
+    accountUnitIds: async () => ['scope-1'],
     set: async (key: string, value: unknown) => {
       values.set(key, value);
     },

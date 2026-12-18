@@ -260,7 +260,7 @@ describe('operator event provisioning resume recovery', () => {
 
         const result = await resumeEventProvisioningFromOperator({
           context,
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -397,7 +397,7 @@ describe('operator event provisioning resume recovery', () => {
         const verifyAt = initialNow;
         const verifyResult = await resumeEventProvisioningFromOperator({
           context,
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -417,7 +417,7 @@ describe('operator event provisioning resume recovery', () => {
         vi.setSystemTime(mutationAt);
         const mutationResult = await resumeEventProvisioningFromOperator({
           context,
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -437,7 +437,7 @@ describe('operator event provisioning resume recovery', () => {
         vi.setSystemTime(operatorAt);
         const operatorResult = await resumeEventProvisioningFromOperator({
           context,
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -507,7 +507,7 @@ function failedKnownChildEvent(input: {
 }): NewStoredEventRecord {
   return {
     id: input.id,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
@@ -585,7 +585,7 @@ function linkFailure(
   return new ManagedCommunitySubgroupProvisioningError(
     'link_parent',
     {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       parentCommunityWid: 'community@g.us',
       created,
       standaloneRegistered: true,

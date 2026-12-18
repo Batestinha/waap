@@ -43,7 +43,7 @@ async function verifyMediaAndActions(db, transport, binding, peer, t) {
   const principal = {
     source: 'flow_completion',
     ownerPluginId: owner,
-    scopeId: 'fixture-scope',
+    unitId: 'fixture-scope',
     actorIdentityId: 'fixture-actor',
     chatId: peer,
     runtimeBindingId: binding

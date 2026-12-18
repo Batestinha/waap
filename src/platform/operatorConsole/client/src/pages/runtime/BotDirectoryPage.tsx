@@ -102,7 +102,7 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
         const assign = (profileId: string | null, ordinarySelfPlugins: string[] = []) =>
           change({ action: 'route', botId: bot.id, profileId, surface, ordinarySelfPlugins });
         return <Section key={surface} title={label}>
-          {use && <Link to={withQueryParams(profilesPath, { scopeId: use.id })}>Open bot unit · {use.name}</Link>}
+          {use && <Link to={withQueryParams(profilesPath, { profileId: use.id })}>Open bot unit · {use.name}</Link>}
           {use && route && data.plugins.filter(p => p.environments.some(env => surface === 'bot' ? ['console','integration','background'].includes(env)
             : env === (surface === 'self' ? 'self' : 'private'))).map(({ name, pluginId, environments }) => {
             if (!use.pluginInstances.some(p => p.pluginId === pluginId)) return null;

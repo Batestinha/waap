@@ -110,18 +110,18 @@ export async function copyProfile(db: PrismaClient, id: string, label: string) {
 export async function copyProfileIn(tx: Prisma.TransactionClient, id: string, label: string) {
     const source = await tx.botProfile.findFirstOrThrow({ where: { id, kind: { not: 'GLOBAL' } }, include: { pluginInstances: true } });
     const copy = await tx.botProfile.create({ data: {
-      name: name.parse(label), kind: source.kind, parentScopeId: null,
+      name: name.parse(label), kind: source.kind, parentProfileId: null,
       timezone: source.timezone, groupReadReceipts: source.groupReadReceipts, privateReadReceipts: source.privateReadReceipts,
       settingsReview: source.settingsReview,
       pluginInstances: { create: source.pluginInstances.map(({ pluginId, enabled, configJson }) => ({
         pluginId, enabled, configJson: configJson ?? Prisma.JsonNull
       })) }
     } });
-    const packs = await tx.languagePackInstallation.findMany({ where: { scopeKind: 'SCOPE', scopeId: id } });
+    const packs = await tx.languagePackInstallation.findMany({ where: { scopeKind: 'SCOPE', subjectId: id } });
     for (const pack of packs) {
       const { whatsAppAccountId, packId, version, locale, displayName, source, enabled } = pack;
       await tx.languagePackInstallation.create({ data: {
-        whatsAppAccountId, scopeKind: 'SCOPE', scopeId: copy.id, packId, version, locale, displayName, source, enabled,
+        whatsAppAccountId, scopeKind: 'SCOPE', subjectId: copy.id, packId, version, locale, displayName, source, enabled,
         manifestJson: pack.manifestJson ?? Prisma.JsonNull, catalogsJson: pack.catalogsJson ?? Prisma.JsonNull,
         sourceCatalogsJson: pack.sourceCatalogsJson ?? Prisma.DbNull, sourceProvenanceJson: pack.sourceProvenanceJson ?? Prisma.DbNull,
         refreshConflictsJson: pack.refreshConflictsJson ?? Prisma.DbNull

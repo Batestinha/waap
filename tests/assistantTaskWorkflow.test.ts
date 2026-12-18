@@ -37,7 +37,7 @@ function fixture() {
   const context = {
     assistantConfig: parseAssistantConfig({ enabled: true, requireConfirmation: false }),
     actor: testMessageActor('requester@c.us', undefined, { identityId: 'requester' }),
-    scopeId: 'scope', plane: 'managed_group', invocation: 'mention', chatSurface: 'group', threadRole: 'new',
+    unitId: 'scope', plane: 'managed_group', invocation: 'mention', chatSurface: 'group', threadRole: 'new',
     message: { id: 'request', chatId: 'group@g.us', timestamp: new Date(), body: 'Make a crashpad poll' },
     context: { caller: { permission: { allowed: true } } }, flowEngine: engine
   } as unknown as AssistantToolContext;
@@ -122,7 +122,7 @@ describe('confirmed assistant tasks', () => {
   it('records a worker response in the original quote thread', async () => {
     const f = fixture();
     const threads = new MemoryAssistantThreadStore();
-    await threads.remember({ scopeId: 'scope', message: f.context.message, role: 'user', source: 'assistant.mention' });
+    await threads.remember({ unitId: 'scope', message: f.context.message, role: 'user', source: 'assistant.mention' });
     await f.run([{ kind: 'clarify', question: 'Ask before applying the winner?' }]);
     const pending = taskContinuation((await f.store.list())[0]!).pending;
     await rememberAssistantTaskResponse({ getCurrentBotWid: async () => 'bot@lid',
@@ -272,7 +272,7 @@ describe('confirmed assistant tasks', () => {
         executeTool: vi.fn(), executeApproved: vi.fn(), deferPreparation: true });
       const run = (await f.store.list())[0]!;
       const rendered = await renderAssistantAcknowledgement(config, undefined, {
-        message: f.context.message, actor: f.context.actor, scopeId: f.context.scopeId,
+        message: f.context.message, actor: f.context.actor, unitId: f.context.unitId,
         chatSurface: f.context.chatSurface, invocation: f.context.invocation,
         runtime: { templateMentions: {} }
       });

@@ -106,10 +106,8 @@ export interface ReadIntegrationTextValuesInput {
   serviceId: string;
   method: string;
   setId: string;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   context: IntegrationTextContext;
   /** The tokens the text uses (e.g. valueTemplateReferences(text).tokens); the ones the set lacks are ignored. */
   tokens: Iterable<string>;
@@ -137,7 +135,7 @@ export async function readIntegrationTextValues(services: PluginServiceCaller, i
   if (!tokens.length) return { values: {}, unavailable: 'not-used' };
   try {
     const raw = await services.call({
-      serviceId: input.serviceId, method: input.method, scopeId: input.scopeId,
+      serviceId: input.serviceId, method: input.method, unitId: input.unitId,
       ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {}), ...(input.groupWid ? {groupWid:input.groupWid} : {}), ...(input.signal ? { signal: input.signal } : {}),
       input: integrationTextValuesInputSchema.parse({ setId: input.setId, context: input.context, tokens, ...(input.language ? { language: input.language } : {}) })

@@ -13,7 +13,7 @@ const MIGRATION_NAMES = [
 ];
 const MIGRATION_FILES = MIGRATION_NAMES.map((name) => resolve(
   fileURLToPath(new URL('..', import.meta.url)),
-  `prisma/migrations/${name}/migration.sql`
+  `prisma/upgrades/${name}/migration.sql`
 ));
 const OPERATION = 'topomare-mfa-whatsapp-delivery-schema';
 

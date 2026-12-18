@@ -1964,7 +1964,7 @@ function flowSession(state: FlowState) {
     originContext: ChatContext.PRIVATE,
     conversationChatId: 'owner@c.us',
     conversationContext: ChatContext.PRIVATE,
-    scopeId: null,
+    unitId: null,
     identityId: 'identity:owner@c.us',
     stateJson: state,
     expiresAt: new Date(Date.now() + 10 * 60_000),

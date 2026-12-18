@@ -5,7 +5,7 @@ import { journalEvidence, releaseJournal } from './releaseJournal';
 import type { PrismaClient } from '@prisma/client';
 import type { PluginReleaseCheckpoint, PluginReleaseContext, PluginReleaseEvidence } from '../../../../packages/plugin-sdk/src/ai';
 import { communitySetupFacts, type CommunitySetupSources } from './communitySetup';
-import { currentInvocationScopeId } from '../../governance/scopes/scopeClockContext';
+import { currentInvocationUnitId } from '../../governance/scopes/scopeClockContext';
 import type { PluginManager } from '../manager/pluginManager';
 import { MAX_PLUGIN_PACKAGE_MANIFEST_BYTES, PLUGIN_PACKAGE_MANIFEST_FILE } from '../manager/pluginPackageManifest';
 
@@ -130,16 +130,16 @@ export async function componentEvidence(component: Component, before: PluginRele
 export function scopedReleaseContext(manager: Pick<PluginManager, 'listManifests' | 'isEnabled'>,
   db: Pick<PrismaClient, 'pluginInstallation'>, coreRevision: string | undefined, setup?: CommunitySetupSources): PluginReleaseContext {
   const scope = () => {
-    const scopeId = currentInvocationScopeId();
-    if (!scopeId) throw new Error('Release evidence requires a scope.');
-    return scopeId;
+    const unitId = currentInvocationUnitId();
+    if (!unitId) throw new Error('Release evidence requires a scope.');
+    return unitId;
   };
   return { async setup(input) {
-    const scopeId = scope();
+    const unitId = scope();
     input?.signal?.throwIfAborted();
-    return { facts: setup ? await communitySetupFacts(scopeId, setup) : [] };
+    return { facts: setup ? await communitySetupFacts(unitId, setup) : [] };
   }, async read(input) {
-    const scopeId = scope();
+    const unitId = scope();
     const { since, checkpoints } = inputSchema.parse(input);
     const manifests = manager.listManifests();
     const installed = await db.pluginInstallation.findMany({ where: { status: 'INSTALLED', pluginId: { in: manifests.map(m => m.pluginId) } },
@@ -147,7 +147,7 @@ export function scopedReleaseContext(manager: Pick<PluginManager, 'listManifests
     const components: Component[] = [{ name: 'WABP', title: 'WAAP', version: coreRevision?.slice(0, 12) ?? 'unknown',
       repo: 'Batestinha/waap', ...(coreRevision && sha.safeParse(coreRevision).success && { ref: coreRevision }) }];
     for (const m of manifests) {
-      if (!await manager.isEnabled(m.pluginId, scopeId)) continue;
+      if (!await manager.isEnabled(m.pluginId, unitId)) continue;
       const row = installed.find(r => r.pluginId === m.pluginId && r.version === m.version);
       if (row?.sourceKind === 'BUNDLED') continue;
       const source = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/download\/([\w.-]+)\//i.exec(row?.sourceUri ?? '');

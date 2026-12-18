@@ -28,7 +28,7 @@ export async function sendTextResolvingSlot(input: SlotDeliveryDeps & {
   const slot = input.options?.messageSlot;
   if (!slot?.key) return input.sendText(input.chatId, input.text, input.options);
   const store = new MessageAttachmentStore(input.db, input.whatsAppAccountId);
-  const attachments = await store.slot(slot.key, slot.scopeId);
+  const attachments = await store.slot(slot.key, slot.unitId);
   const mentioned = applyConcreteMentions(input.text);
   const steps = planMessageSlot(mentioned.text, attachments);
   if (steps.length === 0) return {};
@@ -218,7 +218,7 @@ async function operate(input: { transport: TransportAdapter; chatId: string }, o
   return result?.providerMessageId ? { messageId: result.providerMessageId } : {};
 }
 
-export function scopeMessageSlot(slot: MessageSlotRef | undefined, scopeId?: string | null): MessageSlotRef | undefined {
+export function scopeMessageSlot(slot: MessageSlotRef | undefined, unitId?: string | null): MessageSlotRef | undefined {
   if (!slot?.key) return undefined;
-  return { key: slot.key, scopeId: slot.scopeId ?? scopeId ?? null };
+  return { key: slot.key, unitId: slot.unitId ?? unitId ?? null };
 }

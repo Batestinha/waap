@@ -37,8 +37,8 @@ it('does not expose capture or retention changes to console plugins', () => {
 
 it('rechecks current group coverage and fixes export authorization, actor and maximum bytes', async () => {
   const f = fixture();
-  const input = { scopeId: 'scope-root', chatId: 'owned@g.us', format: 'html' as const };
-  await expect(f.capabilities.exportChatSet({ ...input, scopeId: 'foreign-scope' })).rejects.toMatchObject({ statusCode: 404 });
+  const input = { unitId: 'scope-root', chatId: 'owned@g.us', format: 'html' as const };
+  await expect(f.capabilities.exportChatSet({ ...input, unitId: 'foreign-scope' })).rejects.toMatchObject({ statusCode: 404 });
   await expect(f.capabilities.exportChatSet({ ...input, chatId: 'outside@g.us' })).rejects.toMatchObject({ statusCode: 404 });
   expect(f.exporter.exportChatSet).not.toHaveBeenCalled();
   for (const maxBytes of [0, -1, Number.NaN, 1.5]) {

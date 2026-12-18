@@ -144,7 +144,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
   const packs = asArray(props.data.installedPacks).map(asRecord);
   const run = (actionId: string, pack: JsonRecord, successMessage: string) => props.runAction({
     actionId,
-    body: { locale: stringValue(pack.locale), scope: { kind: stringValue(pack.scopeKind, 'GLOBAL'), subjectId: stringValue(pack.scopeId, 'global') } },
+    body: { locale: stringValue(pack.locale), scope: { kind: stringValue(pack.scopeKind, 'GLOBAL'), subjectId: stringValue(pack.subjectId, 'global') } },
     confirm: actionId === 'language.uninstall',
     ...(actionId === 'language.uninstall' ? { confirmTitle: 'Delete this language pack?', confirmContent: 'Conversations that use it fall back to the default language.' } : {}),
     successMessage
@@ -163,7 +163,7 @@ function InstalledPacksSection(props: { data: JsonRecord; runAction: RunAction }
               <TechnicalDetails items={[
                 { label: 'Locale', value: stringValue(pack.locale) },
                 { label: 'Version', value: stringValue(pack.version) },
-                { label: 'Applies to', value: stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'Whole account' : 'Bot Profile ' + stringValue(pack.scopeId) }
+                { label: 'Applies to', value: stringValue(pack.scopeKind, 'GLOBAL') === 'GLOBAL' ? 'Whole account' : 'Bot Profile ' + stringValue(pack.subjectId) }
               ]} />
               <Button size="small" destructive icon={<Trash2 size={14} />} onClick={() => void run('language.uninstall', pack, 'Language pack deleted.')}><>Delete pack</></Button>
             {revisions.length > 0 && <section><h3>Translation revisions</h3>

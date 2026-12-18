@@ -26,8 +26,8 @@ describe('PrivateAssistantScopeFlow', () => {
       question: 'Which group?',
       failedText: 'Assistant failed.',
       choices: [
-        { id: 'scope-a:a@g.us', scopeId: 'scope-a', label: 'Community A' },
-        { id: 'scope-b:b@g.us', scopeId: 'scope-b', label: 'Community B' }
+        { id: 'scope-a:a@g.us', unitId: 'scope-a', label: 'Community A' },
+        { id: 'scope-b:b@g.us', unitId: 'scope-b', label: 'Community B' }
       ],
       t: translate
     });
@@ -66,7 +66,7 @@ describe('PrivateAssistantScopeFlow', () => {
       actor: expect.objectContaining({ wid: 'person@c.us' }),
       text: 'What events are coming up?',
       targetId: 'scope-b:b@g.us',
-      scopeId: 'scope-b'
+      unitId: 'scope-b'
     });
   });
 });
@@ -110,8 +110,8 @@ function completedState(): FlowState {
         question: 'Which group?',
         failedText: 'Assistant failed.',
         choices: [
-          { id: 'scope-a:a@g.us', scopeId: 'scope-a', label: 'Community A' },
-          { id: 'scope-b:b@g.us', scopeId: 'scope-b', label: 'Community B' }
+          { id: 'scope-a:a@g.us', unitId: 'scope-a', label: 'Community A' },
+          { id: 'scope-b:b@g.us', unitId: 'scope-b', label: 'Community B' }
         ],
         actor: testMessageActor('person@c.us'),
         message: {

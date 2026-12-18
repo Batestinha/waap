@@ -76,7 +76,7 @@ describe('plugin configuration metadata', () => {
       operatorConsole: packaged.operatorConsole });
     registerPluginConfigControls(manifest, controls);
     expect(pluginConfigControls({ ...manifest })).toEqual([]);
-    const context = await buildAssistantContext({ plane: 'managed_group', scopeId: 'scope', actorWid: 'actor@c.us',
+    const context = await buildAssistantContext({ plane: 'managed_group', unitId: 'scope', actorWid: 'actor@c.us',
       assistantConfig: parseAssistantConfig({ enabled: true }), permission: { allowed: true, reasons: [] },
       catalog: { listManifests: () => [manifest], enabledFor: async () => true,
         configFor: async () => ({ enabled: true, credential: 'private-fixture-value' }) } });

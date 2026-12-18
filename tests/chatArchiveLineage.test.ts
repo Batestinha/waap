@@ -150,8 +150,8 @@ describe('archive scope segments (a community moved away and back keeps its hist
     const away = new Date('2026-11-30T15:26:47Z');
     const back = new Date('2026-12-01T13:57:45Z');
     const transfers = [
-      { scopeId: 'tm', fromBindingId: 'mag', toBindingId: 'giz', fromAccountId: 'acct-mag', appliedAt: away },
-      { scopeId: 'tm', fromBindingId: 'giz', toBindingId: 'mag', fromAccountId: 'acct-giz', appliedAt: back,
+      { unitId: 'tm', fromBindingId: 'mag', toBindingId: 'giz', fromAccountId: 'acct-mag', appliedAt: away },
+      { unitId: 'tm', fromBindingId: 'giz', toBindingId: 'mag', fromAccountId: 'acct-giz', appliedAt: back,
         planJson: { groups: [{ chatId: 'principal@g.us' }, { chatId: 'principal@g.us' }, { chatId: 'x@c.us' }] } }
     ];
     const fake = {

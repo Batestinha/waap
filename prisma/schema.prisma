@@ -8,7 +8,7 @@ generator client {
 model WorkflowRun {
   id               String                  @id
   runtimeBindingId String
-  scopeId          String
+  unitId          String
   actorIdentityId  String
   chatId           String
   source           String
@@ -814,7 +814,7 @@ model BotProfile {
   timezone                String?
   id                      String                      @id @default(cuid())
   whatsAppAccountId       String?
-  parentScopeId           String?
+  parentProfileId           String?
   kind                    BotProfileKind
   name                    String
   /// Preserved for reading historical migrations. Current membership belongs to UnitChat.
@@ -822,7 +822,7 @@ model BotProfile {
   createdByIdentityId     String?
   createdAt               DateTime                    @default(now())
   account                 WhatsAppAccount?             @relation(fields: [whatsAppAccountId], references: [id], onDelete: SetNull)
-  parent                  BotProfile?                 @relation("ScopeTree", fields: [parentScopeId], references: [id], onDelete: SetNull)
+  parent                  BotProfile?                 @relation("ScopeTree", fields: [parentProfileId], references: [id], onDelete: SetNull)
   children                BotProfile[]                @relation("ScopeTree")
   createdBy               WaIdentity?                 @relation("ScopeCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
   chats                   ChatProfile[]
@@ -832,9 +832,9 @@ model BotProfile {
   privateContextChoices   PrivateContextChoice[]
 
   @@index([whatsAppAccountId])
-  @@index([whatsAppAccountId, parentScopeId])
+  @@index([whatsAppAccountId, parentProfileId])
   @@index([whatsAppAccountId, kind])
-  @@index([parentScopeId])
+  @@index([parentProfileId])
   @@index([kind])
   @@map("Scope")
 }
@@ -933,24 +933,24 @@ model IdentityAccessRecord {
   plane            KnownAccessPlane
   sourceKind       KnownAccessSourceKind
   sourceId         String?
-  scopeId          String?
+  unitId          String?
   groupId          String?
   active           Boolean               @default(true)
   firstSeenAt      DateTime              @default(now())
   lastSeenAt       DateTime              @default(now())
   binding          RuntimeBinding        @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity         WaIdentity            @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  /// The unit the access was seen in; scopeId is the stored name of the unit id.
-  unit             Unit?                 @relation(fields: [scopeId], references: [id], onDelete: SetNull, map: "IdentityAccessRecord_scopeId_fkey")
+  /// The unit the access was seen in; unitId is the stored name of the unit id.
+  unit             Unit?                 @relation(fields: [unitId], references: [id], onDelete: SetNull, map: "IdentityAccessRecord_unitId_fkey")
   group            GroupRegistry?        @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@index([runtimeBindingId])
   @@index([runtimeBindingId, identityId, plane, active])
-  @@index([runtimeBindingId, scopeId, plane, active])
+  @@index([runtimeBindingId, unitId, plane, active])
   @@index([runtimeBindingId, groupId, plane, active])
   @@index([runtimeBindingId, sourceKind, active])
   @@index([identityId, plane, active])
-  @@index([scopeId, plane, active])
+  @@index([unitId, plane, active])
   @@index([groupId, plane, active])
   @@index([sourceKind, active])
 }
@@ -959,7 +959,7 @@ model IdentityAccessRecord {
 model ChatProfile {
   assistantPersonalityRooms     AssistantPersonalityRoom[]
   id                            String                     @id @default(cuid())
-  botProfileId                  String                     @map("scopeId")
+  botProfileId                  String
   groupId                       String
   directlyAttached              Boolean                    @default(true)
   /// The observed WhatsApp parent the link was derived from. Kept under its
@@ -1085,7 +1085,7 @@ model PluginCrewItem {
   key             String
   value           Json
   revision        Int      @default(1)
-  sourceScopeId   String
+  sourceUnitId   String
   sourceBindingId String
   deleted         Boolean  @default(false)
   updatedAt       DateTime @updatedAt
@@ -1132,7 +1132,7 @@ model OperationalWork {
   leaseUntil   DateTime?
   observedBindingId String?
   observedRevision  Int?
-  observedScopeId   String?
+  observedUnitId   String?
   recoveryJson      Json?
   expiresAt         DateTime?
   localReplayOnly   Boolean @default(false)
@@ -1228,7 +1228,7 @@ model HostDecisionOwnership {
 }
 
 /// A plugin-recorded confinement of one identity's access to one host capability:
-/// within the chats covered by `scopeId` and its descendant scopes, the identity
+/// within the chats covered by `unitId` and its descendant scopes, the identity
 /// reaches exactly `allowedGroupIds` (GroupRegistry ids), membership or not.
 /// The host enforces it without knowing the plugin's reason.
 model AccessRestriction {
@@ -1237,7 +1237,7 @@ model AccessRestriction {
   pluginId         String
   ref              String
   capability       String
-  scopeId          String
+  unitId          String
   identityId       String
   allowedGroupIds  Json           @default("[]")
   reason           String
@@ -1247,13 +1247,13 @@ model AccessRestriction {
   active           Boolean        @default(true)
   updatedAt        DateTime       @updatedAt
   binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  /// The unit the restriction applies in; scopeId is the stored name of the unit id.
-  unit             Unit           @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "AccessRestriction_scopeId_fkey")
+  /// The unit the restriction applies in; unitId is the stored name of the unit id.
+  unit             Unit           @relation(fields: [unitId], references: [id], onDelete: Cascade, map: "AccessRestriction_unitId_fkey")
   identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
 
   @@unique([runtimeBindingId, pluginId, capability, ref])
   @@index([runtimeBindingId, identityId, capability, active], map: "AccessRestriction_identity_capability_active_idx")
-  @@index([runtimeBindingId, pluginId, capability, scopeId, active], map: "AccessRestriction_plugin_capability_scope_active_idx")
+  @@index([runtimeBindingId, pluginId, capability, unitId, active], map: "AccessRestriction_plugin_capability_scope_active_idx")
 }
 
 /// Root changes made outside the account runtime (operator console, worker)
@@ -1327,7 +1327,7 @@ model PluginDefinition {
 model PluginInstance {
   id           String     @id @default(cuid())
   pluginId     String
-  botProfileId String     @map("scopeId")
+  botProfileId String
   enabled      Boolean    @default(false)
   configJson   Json       @default("{}")
   createdAt    DateTime   @default(now())
@@ -1343,7 +1343,7 @@ model PluginIdentityConfig {
   whatsAppAccountId String
   pluginId          String
   identityId        String
-  botProfileId      String?         @map("scopeId")
+  botProfileId      String?
   configJson        Json            @default("{}")
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
@@ -1363,7 +1363,7 @@ model PluginQuotaUsage {
   runtimeBindingId String
   pluginId         String
   identityId       String
-  scopeId          String?
+  unitId          String?
   scopeKey         String         @default("__global__")
   provider         String
   periodKind       String
@@ -1375,14 +1375,14 @@ model PluginQuotaUsage {
   identity         WaIdentity     @relation(fields: [identityId], references: [id], onDelete: Cascade)
   /// The unit the usage counts in (a plugin's scope id is its unit's; 12-14 it referenced BotProfile, which failed every
   /// count in a chat whose Bot Profile has its own id).
-  scope            Unit?          @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "PluginQuotaUsage_scopeId_fkey")
+  scope            Unit?          @relation(fields: [unitId], references: [id], onDelete: Cascade, map: "PluginQuotaUsage_unitId_fkey")
 
   @@unique([runtimeBindingId, pluginId, identityId, scopeKey, provider, periodKind, periodKey])
   @@index([runtimeBindingId, identityId, periodKind, periodKey])
-  @@index([runtimeBindingId, scopeId, periodKind, periodKey])
+  @@index([runtimeBindingId, unitId, periodKind, periodKey])
   @@index([runtimeBindingId, pluginId, provider, periodKind, periodKey])
   @@index([identityId, periodKind, periodKey])
-  @@index([scopeId, periodKind, periodKey])
+  @@index([unitId, periodKind, periodKey])
   @@index([pluginId, provider, periodKind, periodKey])
 }
 
@@ -1400,7 +1400,7 @@ model AssistantScopePersonality {
   @@unique([ownerBotId, unitId])
   id               String                     @id @default(cuid())
   botIdentityId    String?
-  scopeId          String?
+  profileId          String?
   name             String                     @default("Voice")
   replyStyle       Json?
   assignments      AssistantVoiceAssignment[]
@@ -1408,25 +1408,25 @@ model AssistantScopePersonality {
   generation       Int                        @default(1)
   summary          Json                       @default("[]")
   bot              WaIdentity?                 @relation(fields: [botIdentityId], references: [id], onDelete: SetNull)
-  scope            BotProfile?                 @relation(fields: [scopeId], references: [id], onDelete: SetNull)
+  scope            BotProfile?                 @relation(fields: [profileId], references: [id], onDelete: SetNull)
   evidence         AssistantScopeEvidence[]
   humourCandidates AssistantHumourCandidate[]
 
-  @@unique([botIdentityId, scopeId])
-  @@index([scopeId])
+  @@unique([botIdentityId, profileId])
+  @@index([profileId])
 }
 
 // A personality may serve any number of bot/profile pairs. The nullable source fields above preserve its origins.
 model AssistantVoiceAssignment {
   botIdentityId String
-  scopeId       String
+  profileId       String
   voiceId       String?
   assignedAt    DateTime @default(now())
   bot           WaIdentity @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
-  scope         BotProfile @relation(fields: [scopeId], references: [id], onDelete: Cascade)
+  scope         BotProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
   voice         AssistantScopePersonality? @relation(fields: [voiceId], references: [id], onDelete: SetNull)
 
-  @@id([botIdentityId, scopeId])
+  @@id([botIdentityId, profileId])
   @@index([voiceId])
 }
 
@@ -1442,7 +1442,7 @@ model AssistantScopeEvidence {
   sourceChatId        String?
   sourceMessageId     String?
   sourceBotIdentityId String?
-  sourceScopeId       String?
+  sourceUnitId       String?
   semanticCandidateId String?
   semanticCandidate   AssistantHumourCandidate? @relation(fields: [profileId, semanticCandidateId], references: [profileId, id], onDelete: Cascade)
   profile             AssistantScopePersonality @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -1450,7 +1450,7 @@ model AssistantScopeEvidence {
   @@id([profileId, sourceKey])
   @@index([profileId, practice, occurredAt])
   @@index([profileId, semanticCandidateId])
-  @@index([profileId, sourceBotIdentityId, sourceScopeId], map: "AssistantScopeEvidence_source_context_idx")
+  @@index([profileId, sourceBotIdentityId, sourceUnitId], map: "AssistantScopeEvidence_source_context_idx")
 }
 
 // Queue and classification cache. Text stays in the archive.
@@ -1460,7 +1460,7 @@ model AssistantHumourCandidate {
   chatId       String
   targetId     String
   sourceBotIdentityId String?
-  sourceScopeId String?
+  sourceUnitId String?
   discoveredAt DateTime                  @default(now())
   nextCheckAt  DateTime
   leaseUntil   DateTime?
@@ -1478,7 +1478,7 @@ model AssistantHumourCandidate {
   @@id([profileId, id])
   @@unique([profileId, chatId, targetId])
   @@index([profileId, nextCheckAt])
-  @@index([profileId, sourceBotIdentityId, sourceScopeId, nextCheckAt], map: "AssistantHumourCandidate_source_context_idx")
+  @@index([profileId, sourceBotIdentityId, sourceUnitId, nextCheckAt], map: "AssistantHumourCandidate_source_context_idx")
   @@index([profileId, status])
   @@index([sourceIds], type: Gin)
 }
@@ -1494,7 +1494,7 @@ enum AssistantLearningMode {
 model AssistantPersonalityRoom {
   id            String                      @id @default(cuid())
   botIdentityId String
-  scopeId       String
+  unitId       String
   groupWid      String
   scopeGroupId  String
   mode          AssistantLearningMode
@@ -1505,7 +1505,7 @@ model AssistantPersonalityRoom {
   link          ChatProfile                 @relation(fields: [scopeGroupId], references: [id], onDelete: Cascade)
   evidence      AssistantPracticeEvidence[]
 
-  @@unique([botIdentityId, scopeId, groupWid])
+  @@unique([botIdentityId, unitId, groupWid])
   @@index([botIdentityId, mode])
   @@index([scopeGroupId])
 }
@@ -1527,7 +1527,7 @@ model AssistantPracticeEvidence {
 model AssistantThread {
   id                String                   @id @default(cuid())
   runtimeBindingId  String
-  scopeId           String
+  unitId           String
   chatSurface       String
   starterInvocation String
   rootMessageId     String?
@@ -1538,12 +1538,12 @@ model AssistantThread {
   expiresAt         DateTime
   binding           RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   /// The unit the conversation belongs to (a plugin's scope id is its unit's; 12-14 it referenced BotProfile).
-  scope             Unit                     @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "AssistantThread_scopeId_fkey")
+  scope             Unit                     @relation(fields: [unitId], references: [id], onDelete: Cascade, map: "AssistantThread_unitId_fkey")
   messages          AssistantThreadMessage[]
 
-  @@index([runtimeBindingId, scopeId, lastActivityAt])
+  @@index([runtimeBindingId, unitId, lastActivityAt])
   @@index([runtimeBindingId, expiresAt])
-  @@index([scopeId, expiresAt])
+  @@index([unitId, expiresAt])
 }
 
 model AssistantThreadMessage {
@@ -1551,7 +1551,7 @@ model AssistantThreadMessage {
   runtimeBindingId        String
   threadId                String
   parentId                String?
-  scopeId                 String
+  unitId                 String
   role                    String
   providerMessageId       String
   quotedProviderMessageId String?
@@ -1566,7 +1566,7 @@ model AssistantThreadMessage {
   createdAt               DateTime                 @default(now())
   expiresAt               DateTime
   binding                 RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  scope                   Unit                     @relation(fields: [scopeId], references: [id], onDelete: Cascade, map: "AssistantThreadMessage_scopeId_fkey")
+  scope                   Unit                     @relation(fields: [unitId], references: [id], onDelete: Cascade, map: "AssistantThreadMessage_unitId_fkey")
   thread                  AssistantThread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
   parent                  AssistantThreadMessage?  @relation("AssistantThreadMessageBranch", fields: [parentId], references: [id], onDelete: SetNull)
   children                AssistantThreadMessage[] @relation("AssistantThreadMessageBranch")
@@ -1576,7 +1576,7 @@ model AssistantThreadMessage {
   @@index([runtimeBindingId, expiresAt])
   @@index([threadId, createdAt])
   @@index([parentId])
-  @@index([scopeId, expiresAt])
+  @@index([unitId, expiresAt])
 }
 
 model PluginInstallation {
@@ -1713,15 +1713,15 @@ model PluginRegistrySource {
 model PluginDataRecord {
   id        String   @id @default(cuid())
   pluginId  String
-  scopeId   String?
+  unitId   String?
   key       String
   valueJson Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([pluginId, scopeId, key])
+  @@unique([pluginId, unitId, key])
   @@index([pluginId])
-  @@index([scopeId])
+  @@index([unitId])
 }
 
 model PluginDataMigration {
@@ -1743,7 +1743,7 @@ model LanguagePackInstallation {
   id                   String                      @id @default(cuid())
   whatsAppAccountId    String
   scopeKind            LocalePreferenceSubjectKind @default(GLOBAL)
-  scopeId              String                      @default("global")
+  subjectId              String                      @default("global")
   packId               String
   version              String
   locale               String
@@ -1761,11 +1761,11 @@ model LanguagePackInstallation {
   updatedAt            DateTime                    @updatedAt
   account              WhatsAppAccount             @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
 
-  @@unique([whatsAppAccountId, scopeKind, scopeId, packId, version, locale])
-  @@index([whatsAppAccountId, scopeKind, scopeId, locale, enabled])
+  @@unique([whatsAppAccountId, scopeKind, subjectId, packId, version, locale])
+  @@index([whatsAppAccountId, scopeKind, subjectId, locale, enabled])
   @@index([whatsAppAccountId, locale, enabled])
   @@index([whatsAppAccountId, enabled])
-  @@index([scopeKind, scopeId, locale, enabled])
+  @@index([scopeKind, subjectId, locale, enabled])
   @@index([locale, enabled])
   @@index([enabled])
 }
@@ -1828,7 +1828,7 @@ model FlowNativeEvent {
   id String @id @default(cuid())
   binding String
   owner String
-  scopeId String
+  unitId String
   eventKey String
   chatId String
   requestId String
@@ -1844,7 +1844,7 @@ model FlowNativeEvent {
   lastError String?
   updatedAt DateTime @default(now()) @updatedAt
   responses FlowNativeRsvp[]
-  @@unique([binding, owner, scopeId, eventKey])
+  @@unique([binding, owner, unitId, eventKey])
   @@unique([binding, chatId, stanzaId])
 }
 model FlowNativeRsvp {
@@ -1883,7 +1883,7 @@ model FlowSession {
   originContext          ChatContext?
   conversationChatId     String?
   conversationContext    ChatContext?
-  scopeId                String?
+  unitId                String?
   identityId             String
   stateJson              Json              @default("{}")
   status                 FlowSessionStatus @default(ACTIVE)
@@ -1893,7 +1893,7 @@ model FlowSession {
   binding                RuntimeBinding    @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
   identity               WaIdentity        @relation(fields: [identityId], references: [id], onDelete: Cascade)
   /// The unit the flow runs in (a plugin's scope id is its unit's; 12-14 it referenced BotProfile).
-  scope                  Unit?             @relation(fields: [scopeId], references: [id], onDelete: SetNull, map: "FlowSession_scopeId_fkey")
+  scope                  Unit?             @relation(fields: [unitId], references: [id], onDelete: SetNull, map: "FlowSession_unitId_fkey")
   menuOptions            MenuOption[]
   prompts                FlowPrompt[]
 
@@ -2337,7 +2337,7 @@ model ActionRateLimit {
   runtimeBindingId String
   actorIdentityId  String
   action           String
-  scopeId          String?
+  unitId          String?
   scopeKey         String     @default("")
   lastAttemptAt    DateTime   @default(now())
   createdAt        DateTime   @default(now())
@@ -2388,7 +2388,7 @@ model JobRecord {
 model AuditLog {
   id              String         @id @default(cuid())
   actorIdentityId String?
-  scopeId         String?
+  unitId         String?
   groupId         String?
   action          String
   targetJson      Json?
@@ -2396,11 +2396,11 @@ model AuditLog {
   createdAt       DateTime       @default(now())
   actor           WaIdentity?    @relation("AuditActor", fields: [actorIdentityId], references: [id], onDelete: SetNull)
   /// The unit the event happened in. An action on a Bot Profile itself keeps the profile id in metadataJson.botProfileId.
-  scope           Unit?          @relation(fields: [scopeId], references: [id], onDelete: SetNull, map: "AuditLog_scopeId_fkey")
+  scope           Unit?          @relation(fields: [unitId], references: [id], onDelete: SetNull, map: "AuditLog_unitId_fkey")
   group           GroupRegistry? @relation(fields: [groupId], references: [id], onDelete: SetNull)
 
   @@index([actorIdentityId, createdAt])
-  @@index([scopeId, createdAt])
+  @@index([unitId, createdAt])
   @@index([action, createdAt])
 }
 
@@ -2443,7 +2443,7 @@ model WaChatArchiveScopeLink {
   whatsAppAccountId    String
   runtimeBindingId     String
   chatId               String
-  scopeId              String
+  unitId              String
   displayName          String?
   linkedParentChatId   String?
   isHidden             Boolean?
@@ -2454,7 +2454,7 @@ model WaChatArchiveScopeLink {
   evidenceKey          String    @unique
   createdAt            DateTime  @default(now())
 
-  @@index([runtimeBindingId, scopeId, chatId])
+  @@index([runtimeBindingId, unitId, chatId])
   @@index([runtimeBindingId, chatId, validUntil])
   @@index([whatsAppAccountId])
 }
@@ -2475,7 +2475,7 @@ model SensitiveMessageSuppression {
 /// the receipt of every row the transfer changed, so it can be reversed.
 model ScopeAccountTransfer {
   id            String    @id @default(cuid())
-  scopeId       String
+  unitId       String
   fromAccountId String
   toAccountId   String
   fromBindingId String
@@ -2489,7 +2489,7 @@ model ScopeAccountTransfer {
   appliedAt     DateTime?
   rolledBackAt  DateTime?
 
-  @@index([scopeId, createdAt])
+  @@index([unitId, createdAt])
 }
 
 model StatisticPolicy {

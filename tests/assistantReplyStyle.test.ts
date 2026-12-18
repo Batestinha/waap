@@ -10,7 +10,7 @@ import { conversationPractices, learnedScopeVoice } from '../src/platform/nlAssi
 const chart = { title: 'Inscrições', unit: 'pessoas', points: [{ label: 'Sábado', value: 12 }, { label: 'Domingo', value: 8 }] };
 const config = parseAssistantConfig({});
 async function context(replyStyle?: ReturnType<typeof configuredReplyStyle>) {
-  return buildAssistantContext({ scopeId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config,
+  return buildAssistantContext({ unitId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config,
     permission: { allowed: true, reasons: [] }, replyStyle });
 }
 

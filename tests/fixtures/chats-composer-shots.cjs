@@ -40,7 +40,7 @@ const shots = [
   ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
   ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
-  ['28-profile-usage', '/settings/bot-profiles?runtimeBindingId=mara&scopeId=p-walk', 1200, 780]
+  ['28-profile-usage', '/settings/bot-profiles?runtimeBindingId=mara&unitId=p-walk', 1200, 780]
 ];
 
 async function checkMembers(page) {

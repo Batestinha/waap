@@ -5,7 +5,7 @@ import type { PluginDatabaseRegistry } from './pluginDatabase';
 /** Providers own their lookup; the host supplies account-isolated storage and validates the result. */
 export function createPluginGroupTimezoneResolver(input: {
   plugins: readonly BotPlugin[];
-  isEnabled(pluginId: string, scopeId: string): Promise<boolean>;
+  isEnabled(pluginId: string, unitId: string): Promise<boolean>;
   databasesFor(plugin: BotPlugin): PluginDatabaseRegistry | undefined;
 }): GroupTimezoneResolver {
   const providers = input.plugins.filter((plugin) => {
@@ -15,13 +15,13 @@ export function createPluginGroupTimezoneResolver(input: {
     }
     return declared;
   });
-  return async (scopeId, groupWid) => {
+  return async (unitId, groupWid) => {
     let result: Awaited<ReturnType<GroupTimezoneResolver>>;
     for (const plugin of providers) {
-      if (!await input.isEnabled(plugin.manifest.pluginId, scopeId)) continue;
-      const resource = await plugin.resolveGroupTimezone!({ scopeId, groupWid, databases: input.databasesFor(plugin) });
+      if (!await input.isEnabled(plugin.manifest.pluginId, unitId)) continue;
+      const resource = await plugin.resolveGroupTimezone!({ unitId, groupWid, databases: input.databasesFor(plugin) });
       if (!resource) continue;
-      if (result) throw new ScopeClockResolutionError(`Multiple resources provide the clock for this group: ${scopeId}`);
+      if (result) throw new ScopeClockResolutionError(`Multiple resources provide the clock for this group: ${unitId}`);
       if (!resource.resourceId.trim()) throw new ScopeClockResolutionError('Group timezone requires a resource identity');
       result = { timezone: canonicalTimezone(resource.timezone), resourceId: resource.resourceId, pluginId: plugin.manifest.pluginId };
     }

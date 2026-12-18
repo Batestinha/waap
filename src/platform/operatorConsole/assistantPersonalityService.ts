@@ -17,9 +17,9 @@ import { semanticHumourState } from './assistantSemanticHumourState';
 import { evidenceQuery, humourLabels, personalityEvidencePage } from './assistantPersonalityEvidence';
 import type { ConsolePersonalityPractice, ConsolePersonalityState } from './types';
 
-interface ConsoleScope { runtimeBindingId: string; scopeId: string }
+interface ConsoleScope { runtimeBindingId: string; unitId: string }
 const target = z.object({
-  scopeId: z.string().min(1), botIdentityId: z.string().min(1),
+  unitId: z.string().min(1), botIdentityId: z.string().min(1),
   expected: z.object({ id: z.string().min(1), generation: z.number().int().positive() }).strict().nullable()
 });
 const previewRequest = target.extend({ filter: historyFilter }).strict();
@@ -42,7 +42,7 @@ function conflict() {
   return Object.assign(new Error('The personality or historical evidence has changed. Refresh and preview again.'), { statusCode: 409 });
 }
 function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof target>) {
-  if (state.bot.identityId !== change.botIdentityId || state.scope.id !== change.scopeId ||
+  if (state.bot.identityId !== change.botIdentityId || state.scope.id !== change.unitId ||
     state.expected?.id !== change.expected?.id || state.expected?.generation !== change.expected?.generation) throw conflict();
 }
 
@@ -65,20 +65,20 @@ export async function availableUnits(db: Prisma.TransactionClient, runtimeBindin
   return units;
 }
 
-async function consoleProfile(db: Prisma.TransactionClient, runtimeBindingId: string, scopeId: string) {
+async function consoleProfile(db: Prisma.TransactionClient, runtimeBindingId: string, unitId: string) {
   const bot = await db.runtimeBinding.findUnique({ where: { id: runtimeBindingId },
     select: { whatsAppAccountId: true, displayName: true, account: { select: { identityId: true, bot: { select: { id: true, name: true } } } } } });
   if (!bot?.account.bot) return null;
-  const unit = (await availableUnits(db, runtimeBindingId)).find(unit => unit.id === scopeId);
+  const unit = (await availableUnits(db, runtimeBindingId)).find(unit => unit.id === unitId);
   return unit ? { ...unit, whatsAppAccountId: bot.whatsAppAccountId,
     account: { identityId: bot.account.identityId, displayName: bot.account.bot.name, runtimeBinding: { displayName: bot.displayName } } } : null;
 }
 
-async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scopeId }: ConsoleScope, includeLabels = true): Promise<ConsolePersonalityState> {
-  const scope = await consoleProfile(db, runtimeBindingId, scopeId);
+async function readState(db: Prisma.TransactionClient, { runtimeBindingId, unitId }: ConsoleScope, includeLabels = true): Promise<ConsolePersonalityState> {
+  const scope = await consoleProfile(db, runtimeBindingId, unitId);
   if (!scope) throw Object.assign(new Error('This unit is unavailable for the selected bot.'), { statusCode: 404 });
   const { identityId, displayName, runtimeBinding } = scope.account;
-  const key = identityId ? { botIdentityId: identityId, scopeId } : undefined;
+  const key = identityId ? { botIdentityId: identityId, unitId } : undefined;
   const profile = key ? await selectedVoice(db, key) : null;
   const practices = practiceSummary(profile ? profile.summary : []).flatMap<ConsolePersonalityPractice>(practice => {
     const key = practice.practice;
@@ -93,11 +93,11 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
     return [{ key, kind, label, established: conversation ? conversationPracticeEstablished(practice) : established(practice),
       people: practice.people, days: practice.days, score: practice.score }];
   });
-  const groups = await personalitySources(db, scopeId, runtimeBindingId);
-  const historyGroupIdsForScope = await selectedPersonalitySources(db, identityId ? { botIdentityId: identityId, scopeId } : undefined,
+  const groups = await personalitySources(db, unitId, runtimeBindingId);
+  const historyGroupIdsForScope = await selectedPersonalitySources(db, identityId ? { botIdentityId: identityId, unitId } : undefined,
     scope.whatsAppAccountId, groups);
   const setting = profile && identityId && await db.runtimeSetting.findUnique({
-    where: { whatsAppAccountId_key: conversationSetting(scope.whatsAppAccountId, scopeId, identityId) }, select: { valueJson: true }
+    where: { whatsAppAccountId_key: conversationSetting(scope.whatsAppAccountId, unitId, identityId) }, select: { valueJson: true }
   });
   const learning = readConversationSetting(setting ? setting.valueJson : undefined);
   const conversationLearning = learning?.profileId === (profile || undefined)?.id ? learning : undefined;
@@ -119,7 +119,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
     bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
     expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups, historyGroupIds: historyGroupIdsForScope,
-    ...(includeLabels && identityId && { semanticHumour: await semanticHumourState(db, runtimeBindingId, scope.whatsAppAccountId, scopeId,
+    ...(includeLabels && identityId && { semanticHumour: await semanticHumourState(db, runtimeBindingId, scope.whatsAppAccountId, unitId,
       identityId, profile ? profile.id : undefined, Boolean(conversationLearning && profile && profile.mode !== 'PAUSED')) }),
     conversationLearning: conversationLearning ? { scanned: conversationLearning.scanned, since: conversationLearning.since } : null,
     imports: batches.flatMap(batch => batch.seedBatchId && batch.seededAt
@@ -128,7 +128,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, scope
 
 type ImportChange = Extract<z.infer<typeof changeSchema>, { mode: 'IMPORT' | 'UNDO_IMPORT' }>;
 async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope, state: ConsolePersonalityState, change: ImportChange) {
-  const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
+  const key = { botIdentityId: change.botIdentityId, unitId: context.unitId };
   const profile = async () => { const voice = await selectedVoice(tx, key); if (!voice) throw conflict(); return voice; };
   let affected: string[], count: number, batchId: string;
   if (change.mode === 'IMPORT') {
@@ -191,16 +191,16 @@ export class AssistantPersonalityService {
       return await this.db.$transaction(async tx => {
         const state = await readState(tx, context);
         checkTarget(state, change);
-        const key = { botIdentityId: change.botIdentityId, scopeId: context.scopeId };
+        const key = { botIdentityId: change.botIdentityId, unitId: context.unitId };
         // Bot Profiles v2: the bot's settings belong to the selected bot, whoever owns the shared profile.
-        const scope = { whatsAppAccountId: (await consoleProfile(tx, context.runtimeBindingId, context.scopeId))!.whatsAppAccountId };
-        const conversation = conversationSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
+        const scope = { whatsAppAccountId: (await consoleProfile(tx, context.runtimeBindingId, context.unitId))!.whatsAppAccountId };
+        const conversation = conversationSetting(scope.whatsAppAccountId, key.unitId, key.botIdentityId);
         const conversationWhere = { whatsAppAccountId_key: conversation };
         const setConversation = async (profileId: string, fromHistory: boolean) => {
-          const valueJson = newConversationLearning(key.scopeId, profileId, new Date(), fromHistory);
+          const valueJson = newConversationLearning(key.unitId, profileId, new Date(), fromHistory);
           await tx.runtimeSetting.upsert({ where: conversationWhere, create: { ...conversation, valueJson }, update: { valueJson } });
         };
-        const semanticSetting = semanticHumourSetting(scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
+        const semanticSetting = semanticHumourSetting(scope.whatsAppAccountId, key.unitId, key.botIdentityId);
         let batch;
         let semanticMode;
         if (change.mode === 'CREATE_VOICE') {
@@ -213,7 +213,7 @@ export class AssistantPersonalityService {
           if (!state.expected || !await tx.assistantScopePersonality.updateMany({ where: { id: state.expected.id, generation: state.expected.generation },
             data: { generation: { increment: 1 }, ...(change.mode === 'RENAME_VOICE' ? { name: change.name } : { replyStyle: change.style }) } }).then(row => row.count)) throw conflict();
         } else if (change.mode === 'SEMANTIC_HUMOUR') {
-          const current = await readSemanticHumourPolicy(tx, scope.whatsAppAccountId, key.scopeId, key.botIdentityId);
+          const current = await readSemanticHumourPolicy(tx, scope.whatsAppAccountId, key.unitId, key.botIdentityId);
           const config = semanticHumourConfig.parse({ ...(current?.config ?? defaultSemanticHumour), ...change.config });
           const opensCloud = semanticHumourCloudAllowed(config) && !(current && semanticHumourCloudAllowed(current.config));
           // Newly allowed cloud processing starts from now: remarks from before the approval are not sent.
@@ -270,8 +270,8 @@ export class AssistantPersonalityService {
           }
         }
         await tx.auditLog.create({ data: {
-          action: 'operator_console.assistant.personality', scopeId: context.scopeId,
-          targetJson: { runtimeBindingId: context.runtimeBindingId, botIdentityId: change.botIdentityId, scopeId: context.scopeId },
+          action: 'operator_console.assistant.personality', unitId: context.unitId,
+          targetJson: { runtimeBindingId: context.runtimeBindingId, botIdentityId: change.botIdentityId, unitId: context.unitId },
           metadataJson: { source: 'operator-console', ...operatorAuditSubject(operatorPrincipalId), previousMode: state.mode, operation: change.mode, ...(semanticMode && { semanticMode }), ...batch }
         } });
         return readState(tx, context);

@@ -5,7 +5,7 @@ import type { PluginAi, PluginAiResult } from '../../../../packages/plugin-sdk/s
 import type { PluginManifest } from '../manifest';
 import type { AppConfig } from '../../config/runtimeConfig';
 import { prisma } from '../../db/prisma';
-import { currentInvocationScopeId } from '../../governance/scopes/scopeClockContext';
+import { currentInvocationUnitId } from '../../governance/scopes/scopeClockContext';
 import type { I18nService } from '../../i18n/i18nService';
 import { AssistantAccountsExhaustedError, assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAccountRouteStore } from '../../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore } from '../../nlAssistant/aiBudget';
@@ -23,20 +23,20 @@ export const PLUGIN_TASK_OUTPUT_TOKENS = 4096;
 
 /** Bind ownership at registration and use the host invocation's scope at dispatch. */
 export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: AppConfig,
-  manager: { isEnabled(pluginId: string, scopeId: string): Promise<boolean> }, db: PrismaClient = prisma): PluginAi {
+  manager: { isEnabled(pluginId: string, unitId: string): Promise<boolean> }, db: PrismaClient = prisma): PluginAi {
   const pluginId = manifest.pluginId;
   const tasks = new Map((manifest.aiTasks ?? []).map(task => [task.id, { ...task }]));
   return { async run(id, input): Promise<PluginAiResult> {
     const task = tasks.get(id);
     // Conversation providers use metered turns and separate account-consent checks.
     if (!task || manifest.hostContracts?.some(item => item.contract === 'host.conversation.v1')) return { kind: 'unavailable', reason: 'undeclared' };
-    const scopeId = currentInvocationScopeId();
-    if (!scopeId || !await manager.isEnabled(pluginId, scopeId)) return { kind: 'unavailable', reason: 'scope' };
+    const unitId = currentInvocationUnitId();
+    if (!unitId || !await manager.isEnabled(pluginId, unitId)) return { kind: 'unavailable', reason: 'scope' };
     if (input?.signal?.aborted) return { kind: 'unavailable', reason: 'cancelled' };
     if (task.operation === 'translation') {
       const parsed = translationSchema.safeParse(input);
       if (!parsed.success) return { kind: 'unavailable', reason: 'invalid-input' };
-      const result = await i18n.translateText(parsed.data, { config, scopeId, pluginId, task });
+      const result = await i18n.translateText(parsed.data, { config, unitId, pluginId, task });
       return result.kind === 'translated' ? { kind: 'text', text: result.text } : result;
     }
     const parsed = (task.operation === 'structured' ? structuredSchema : promptSchema).safeParse(input);
@@ -53,7 +53,7 @@ export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: Ap
     const router = new FailoverAssistantModel({
       store: new PrismaAssistantAccountRouteStore(db), budget: new PrismaAssistantBudgetStore(db),
       task: { pluginId, id: task.id, tier: task.tier, reasoning: task.reasoning, locality: 'local-first' },
-      assertScope: () => assertAssistantScopeUsable(db, scopeId, config.WHATSAPP_ACCOUNT_ID),
+      assertScope: () => assertAssistantScopeUsable(db, unitId, config.WHATSAPP_ACCOUNT_ID),
       createModel: assistantAccountModelFactory(config), attemptTimeoutMs: 30_000, turnBudgetMs: 60_000
     });
     try {

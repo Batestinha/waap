@@ -370,7 +370,7 @@ function labelFromAuditValue(value: unknown): string | null {
     record.name,
     record.title,
     record.pluginId,
-    record.scopeId,
+    record.unitId,
     record.chatId,
     record.wid,
     record.targetWid,

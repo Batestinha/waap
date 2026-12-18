@@ -17,7 +17,7 @@ function fixture() {
     groupRegistry: { findUnique: vi.fn().mockResolvedValue(group) },
     unitChat: { findUnique: vi.fn().mockResolvedValue({ unitId: 'unit', unit: { rootChatId: 'parent@g.us', kind: 'COMMUNITY', name: 'Community' } }) },
     dismantledChat: { findUnique: vi.fn().mockResolvedValue(null) },
-    botProfile: { findFirst: vi.fn().mockImplementation(({where}) => ({ parentScopeId: where.id === 'sub-profile' ? 'parent-profile' : null })) },
+    botProfile: { findFirst: vi.fn().mockImplementation(({where}) => ({ parentProfileId: where.id === 'sub-profile' ? 'parent-profile' : null })) },
     pluginInstance: { findMany: vi.fn().mockResolvedValue([{ pluginId: installation.pluginId, botProfileId: 'parent-profile' }]) },
     pluginInstallation: { findMany: vi.fn().mockResolvedValue([installation]) }
   };
@@ -58,7 +58,7 @@ describe('chat plugin context', () => {
     const fields = { day: { type: 'enum' as const, label: 'Day', required: true, enum: [{ value: '1', label: 'Tomorrow' }] } };
     expect(validateChatDraftInput(fields, { day: '1' })).toEqual({ day: '1' });
     expect(() => validateChatDraftInput(fields, { day: '8' })).toThrow();
-    expect(() => validateChatDraftInput(fields, { day: '1', scopeId: 'another' })).toThrow();
+    expect(() => validateChatDraftInput(fields, { day: '1', unitId: 'another' })).toThrow();
     expect(chatComposerDraftResultSchema.safeParse({ draft: { kind: 'text', text: 'Ready', send: true } }).success).toBe(false);
     expect(chatComposerDraftResultSchema.safeParse({ draft: {
       kind: 'event', title: 'Hike', startsAt: '2027-01-03T12:00:00Z', endsAt: '2027-01-03T10:00:00Z'

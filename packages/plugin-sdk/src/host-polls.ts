@@ -133,10 +133,8 @@ export type HostPrivatePollReleaseOutput = z.infer<typeof hostPrivatePollRelease
 
 /** The host derives the caller plugin and WhatsApp actor from this scoped identity. */
 export interface HostPollEnvelope<Input> {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   actorIdentityId: string;
   groupId?: string | undefined;
   groupWid: string;

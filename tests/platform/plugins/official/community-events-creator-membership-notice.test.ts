@@ -30,7 +30,7 @@ describe('community event creator membership notice', () => {
     const failure = new ManagedCommunitySubgroupProvisioningError(
       'reconcile_creator',
       {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         created,
         standaloneRegistered: true,
@@ -172,7 +172,7 @@ describe('community event creator membership notice', () => {
     const failure = new ManagedCommunitySubgroupProvisioningError(
       'reconcile_creator',
       {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         created,
         standaloneRegistered: true,

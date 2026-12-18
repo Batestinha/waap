@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import {
   PIWIGO_ALBUM_UPLOAD_OBSERVED_ACTION,
@@ -14,6 +15,10 @@ import type {
   PiwigoGalleryCallbackTokenVerifier
 } from './tokenVerifier';
 import { piwigoGalleryUploadOnlyBoundary } from './contracts/uploadOnlyBoundary';
+
+const uploadPayload = PiwigoAlbumUploadObservedPayloadV3Schema.pick({
+  eventId: true, albumId: true, albumName: true, siteLabel: true, userDisplayName: true, observedAt: true, files: true
+}).extend({ unitId: z.string().trim().min(1).max(200) }).strict();
 
 export const PIWIGO_GALLERY_CALLBACK_PATH =
   piwigoGalleryUploadOnlyBoundary.inboundPiwigoCallback.path;
@@ -96,7 +101,7 @@ export class PiwigoGalleryCallbackService {
     principal: PiwigoGalleryCallbackPrincipal
   ): Promise<PiwigoAlbumObservedCallbackReceiptV1> {
     let eventId: string | undefined;
-    let scopeId: string | undefined;
+    let unitId: string | undefined;
     let payloadSha256: string | undefined;
     let claimToken: string | undefined;
     try {
@@ -119,11 +124,11 @@ export class PiwigoGalleryCallbackService {
       } catch {
         throw new PiwigoGalleryCallbackHttpError(400, 'invalid_request');
       }
-      const payloadResult = PiwigoAlbumUploadObservedPayloadV3Schema.safeParse(parsedPayload);
+      const payloadResult = uploadPayload.safeParse(parsedPayload);
       if (!payloadResult.success || payloadResult.data.eventId !== request.eventId) {
         throw new PiwigoGalleryCallbackHttpError(400, 'invalid_request');
       }
-      scopeId = payloadResult.data.scopeId;
+      unitId = payloadResult.data.unitId;
 
       const claim = await this.options.receipts.claim({
         whatsAppAccountId: this.whatsAppAccountId,
@@ -138,7 +143,7 @@ export class PiwigoGalleryCallbackService {
         await this.audit(principal, {
           status: 'duplicate',
           eventId: request.eventId,
-          scopeId,
+          unitId,
           payloadSha256: request.payloadSha256
         });
         return receipt;
@@ -159,7 +164,7 @@ export class PiwigoGalleryCallbackService {
       await this.audit(principal, {
         status: 'processed',
         eventId: request.eventId,
-        scopeId,
+        unitId,
         payloadSha256: request.payloadSha256
       });
       return receipt;
@@ -175,7 +180,7 @@ export class PiwigoGalleryCallbackService {
       await this.audit(principal, {
         status: 'failed',
         ...(eventId ? { eventId } : {}),
-        ...(scopeId ? { scopeId } : {}),
+        ...(unitId ? { unitId } : {}),
         ...(payloadSha256 ? { payloadSha256 } : {}),
         failureCode: callbackFailureCode(error)
       });
@@ -188,13 +193,13 @@ export class PiwigoGalleryCallbackService {
     input: {
       status: 'processed' | 'duplicate' | 'failed';
       eventId?: string | undefined;
-      scopeId?: string | undefined;
+      unitId?: string | undefined;
       payloadSha256?: string | undefined;
       failureCode?: string | undefined;
     }
   ): Promise<void> {
     await this.options.audit.record({
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.unitId ? { unitId: input.unitId } : {}),
       action: input.status === 'failed'
         ? 'piwigo.galleryCallback.failed'
         : 'piwigo.galleryCallback.processed',

@@ -38,25 +38,25 @@ export function InlinePanel(props: InlineProps) {
 function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps & { selected: ChatPlacement['contexts'][number] }) {
   const { pluginId, pluginName } = slot;
   const { runtimeBindingId, refreshKey, onAuthLost } = host;
-  const scopeId = selected.profileId;
-  const profile = useOptionalPageData<{ name: string }>(withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, scopeId }), refreshKey, onAuthLost);
+  const profileId = selected.profileId;
+  const profile = useOptionalPageData<{ name: string }>(withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, profileId }), refreshKey, onAuthLost);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[]; locale?: string }>(
-    withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, scopeId, pluginId }), refreshKey, onAuthLost);
+    withQueryParams('/api/v1/operator-console/controls', { runtimeBindingId, profileId, pluginId }), refreshKey, onAuthLost);
   const actions = useOperatorActionRunner(undefined, runtimeBindingId);
   const location = useLocation();
   const inherited = selected.parentChatId && slot.inherit;
   const params = new URLSearchParams(location.search);
   params.set('chatId', selected.parentChatId ?? ''); params.set('panel', 'settings'); params.set('info', 'permissions');
-  const common = { runtimeBindingId, scopeId, refreshKey, onAuthLost, pluginId };
+  const common = { runtimeBindingId, profileId, refreshKey, onAuthLost, pluginId };
   return <AsyncBoundary state={profile}>{owner => <AsyncBoundary state={controls}>{data => {
     const panels = slot.panelIds.flatMap(id => data.controls.filter(control => control.descriptor.id === id));
     return <Space direction="vertical" className="full-width">
       {slot.controlIds.length ? <>
         <BodyParagraph type="secondary">
           Bot profile · <strong>{owner.name}</strong>. Changes apply to the whole management unit.{' '}
-          <Link to={withQueryParams('/bots/units', { scopeId })}>Manage unit</Link>
+          <Link to={withQueryParams('/bots/units', { profileId })}>Manage unit</Link>
         </BodyParagraph>
-        <Accordion flat sections={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={scopeId} /> }]} />
+        <Accordion flat sections={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={profileId} /> }]} />
         <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} visibleWhen={slot.visibleWhen} memberIdentity={member?.identityId}
           actions={[]} runAction={actions.runAction} controls={data.controls} communityLocale={data.locale ?? 'en'}
           onChanged={() => {}} reloadControls={controls.reload} />
@@ -66,7 +66,7 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
       </BodyParagraph>}
       {slot.panelIds.length > 0 && !panels.length && <Alert tone="warning" title="This extension is unavailable for your account." />}
       {panels.map(panel => <OperatorControlBuilderHost key={panel.descriptor.id}
-        context={{ pluginId, runtimeBindingId, scopeId, target: selected.target, targetId: host.chatId, contextKey: selected.key,
+        context={{ pluginId, runtimeBindingId, profileId, target: selected.target, targetId: host.chatId, contextKey: selected.key,
           consoleExtension: slot.extensionId ?? slot.toolId, memberWid: member?.wid, focusRow, formOnly: slot.placement === 'poll', listOnly: slot.placement === 'polls' }}
         controls={data.controls} builderControls={[panel]} config={{}} refreshKey={refreshKey} onAuthLost={onAuthLost}
         onChanged={() => {}} onConfigSaved={() => { throw new Error('Use the settings editor for configuration.'); }} />)}

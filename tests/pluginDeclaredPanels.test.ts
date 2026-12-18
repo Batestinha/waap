@@ -10,8 +10,8 @@ const panel = {
   id: 'eventsPanel', label: 'Events', description: 'Published events.', order: 68,
   builderId: 'vendor.events.events.v1', stateOperation: 'eventsForScope',
   builderEndpoints: {
-    state: '/api/v1/plugins/vendor.events/:scopeId/operations/eventsForScope',
-    terminate: '/api/v1/plugins/vendor.events/:scopeId/operations/terminate?eventId=:eventId'
+    state: '/api/v1/plugins/vendor.events/:unitId/operations/eventsForScope',
+    terminate: '/api/v1/plugins/vendor.events/:unitId/operations/terminate?eventId=:eventId'
   },
   relatedCommandIds: ['/event list']
 };
@@ -51,10 +51,10 @@ describe('plugin-declared console panels', () => {
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations }, { ...panel, builderId: 'other.plugin.events.v1' }))
       .toEqual([expect.stringContaining('outside vendor.events')]);
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },
-      { ...panel, builderEndpoints: { state: panel.builderEndpoints.state, leak: '/api/v1/plugins/other.plugin/:scopeId/operations/read' } }))
+      { ...panel, builderEndpoints: { state: panel.builderEndpoints.state, leak: '/api/v1/plugins/other.plugin/:unitId/operations/read' } }))
       .toEqual([expect.stringContaining('Panel endpoint leak')]);
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations },
-      { ...panel, builderEndpoints: { state: '/api/v1/plugins/vendor.events/:scopeId/operations/missing' } }))
+      { ...panel, builderEndpoints: { state: '/api/v1/plugins/vendor.events/:unitId/operations/missing' } }))
       .toEqual([expect.stringContaining('Panel endpoint state')]);
     expect(pluginPanelProblems({ pluginId: 'vendor.events', consoleOperations: operations }, { ...panel, stateOperation: 'terminate' }))
       .toEqual([expect.stringContaining('not a declared read operation')]);

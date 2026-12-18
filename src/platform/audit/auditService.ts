@@ -32,7 +32,7 @@ export interface AuditEventRecord {
   action: string;
   actorWid?: string | null | undefined;
   actorDisplayName?: string | null | undefined;
-  scopeId?: string | null | undefined;
+  unitId?: string | null | undefined;
   scopeName?: string | null | undefined;
   groupId?: string | null | undefined;
   groupChatId?: string | null | undefined;
@@ -176,7 +176,7 @@ function toAuditEventRecord(row: AuditRow): AuditEventRecord {
     action: row.action,
     actorWid: row.actor?.wid,
     actorDisplayName: row.actor?.displayName,
-    scopeId: row.scope?.id ?? row.scopeId,
+    unitId: row.scope?.id ?? row.unitId,
     scopeName: row.scope?.name,
     groupId: row.group?.id ?? row.groupId,
     groupChatId: row.group?.chatId,

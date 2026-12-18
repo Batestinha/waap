@@ -66,7 +66,7 @@ const pendingSelectionSchema = z.object({
   choices: z.array(z.object({
     id: z.string().min(1),
     label: z.string().min(1),
-    scopeId: z.string().min(1)
+    unitId: z.string().min(1)
   })).min(2),
   actor: messageActorSchema,
   message: persistedFlowMessageSchema
@@ -87,7 +87,7 @@ export interface PrivateManagedTargetFlowExecutionInput {
   actor: MessageActor;
   command: ParsedCommand;
   privateManagedTargetId: string;
-  scopeId: string;
+  unitId: string;
 }
 
 export class PrivateManagedTargetFlow {
@@ -181,7 +181,7 @@ export class PrivateManagedTargetFlow {
       actor: parsed.data.actor,
       command,
       privateManagedTargetId: selected.id,
-      scopeId: selected.scopeId
+      unitId: selected.unitId
     });
     return true;
   }
@@ -212,7 +212,7 @@ function privateManagedTargetFlowDefinition(t: TranslateFn): FlowDefinition {
     choicesForState: (state) => (pendingSelection(state)?.choices ?? []).map((choice) => ({
       id: choice.id,
       label: choice.label,
-      scopeIds: [choice.scopeId]
+      unitIds: [choice.unitId]
     })),
     terminal: true,
     privateOnly: false

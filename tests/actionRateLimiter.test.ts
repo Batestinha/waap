@@ -19,14 +19,14 @@ describe('ActionRateLimiter', () => {
     await expect(limiter.attempt({
       actorIdentityId: 'identity-owner',
       action: 'group.leave',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       now: new Date('2026-06-10T00:00:00.000Z')
     })).resolves.toEqual({ allowed: true });
 
     await expect(limiter.attempt({
       actorIdentityId: 'identity-owner',
       action: 'group.leave',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       now: new Date('2026-06-10T00:00:30.000Z')
     })).resolves.toMatchObject({
       allowed: false,

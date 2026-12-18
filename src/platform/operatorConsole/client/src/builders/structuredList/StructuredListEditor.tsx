@@ -152,7 +152,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   const configPath = props.singleItem?.dataPath ?? controlConfigPath(props);
   const idPath = layout.item.idPath;
   const noun = layout.item.noun.toLowerCase();
-  const draftKey = `${stringValue(props.context.runtimeBindingId)}:${stringValue(props.context.scopeId)}:${props.control.descriptor.id}${
+  const draftKey = `${stringValue(props.context.runtimeBindingId)}:${stringValue(props.context.profileId)}:${props.control.descriptor.id}${
     props.singleItem ? ':' + stringValue(props.context.targetId) + ':' + String(structuredGet(asRecord(asArray(props.config[configPath])[0]), idPath) ?? '') : ''}`;
   const source = useMemo(() => asArray(asRecord(resolveSourceTextTree(props.config))[configPath]).map(asRecord) as Item[], [props.config, configPath]);
   const stored = useMemo(() => asArray(props.config[configPath]).map(asRecord) as Item[], [props.config, configPath]);

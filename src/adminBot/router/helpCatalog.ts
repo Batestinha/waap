@@ -233,11 +233,11 @@ async function resolvedHelpTopicConfig(
   pluginId: string,
   availability: HelpAvailabilityContext
 ): Promise<Record<string, unknown>> {
-  if (!availability.catalog || !availability.scopeId) {
+  if (!availability.catalog || !availability.unitId) {
     return {};
   }
   try {
-    return await availability.catalog.configFor(pluginId, availability.scopeId, availability.actorIdentityId);
+    return await availability.catalog.configFor(pluginId, availability.unitId, availability.actorIdentityId);
   } catch {
     return {};
   }

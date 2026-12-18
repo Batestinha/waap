@@ -4,7 +4,7 @@ import { machineReadManifest, machineReadPluginStore, machineReadablePlugins } f
 describe('scoped plugin settings for the browser reader', () => {
   it('publishes only declared dependency IDs, ranges and optionality', () => {
     const row={pluginId:'sample.owner',dependencies:[{pluginId:'sample.required',versionRange:'^1.0.0',privateData:'private'},
-      {pluginId:'sample.extra',versionRange:'*',optional:true,scopeIds:['private']},null]};
+      {pluginId:'sample.extra',versionRange:'*',optional:true,unitIds:['private']},null]};
     expect(machineReadPluginStore({plugins:[row]}).plugins[0]?.dependencies).toEqual([
       {pluginId:'sample.required',versionRange:'^1.0.0',optional:false},
       {pluginId:'sample.extra',versionRange:'*',optional:true}
@@ -15,7 +15,7 @@ describe('scoped plugin settings for the browser reader', () => {
     const input = { installations: [{ pluginId, status:'INSTALLED',trustLevel:'VERIFIED',packageManifestJson:{operatorConsole:{controls:[
       { path:'joinApproval.policy',label:'Approval',section:'Join approval',machineRead:true,ui:{options:['require','leave']} },
       { path:'reports.privateRecipients',label:'Recipients',section:'Reports' }
-    ]}} }],instances:[{pluginId,scopeId:'inside',configJson:{joinApproval:{policy:'require'},reports:{privateRecipients:['private']}}}],
+    ]}} }],instances:[{pluginId,unitId:'inside',configJson:{joinApproval:{policy:'require'},reports:{privateRecipients:['private']}}}],
     plugins:[{ pluginId, installed:true }] };
     expect(machineReadPluginStore(input,'inside').settings).toEqual([{section:'Join approval',label:'Approval',value:'require'}]);
     expect(machineReadPluginStore(input,'elsewhere').settings).toEqual([]);
@@ -28,8 +28,8 @@ describe('scoped plugin settings for the browser reader', () => {
       { path:'limit', label:'Limit', section:'General', machineRead:true },
       { path:'policy', label:'Policy', section:'General', machineRead:true, schema:{ enum:[{ value:'leave' }, 'require'] } },
       { path:'secret', label:'Secret', section:'General' }
-    ]}} }], instances:[{ pluginId, scopeId:'s1', configJson:{ mode:'strict', limit:5, secret:'x', policy:'require' } },
-      { pluginId, scopeId:'s2', configJson:{ mode:'free text', limit:5 } }], plugins:[] };
+    ]}} }], instances:[{ pluginId, unitId:'s1', configJson:{ mode:'strict', limit:5, secret:'x', policy:'require' } },
+      { pluginId, unitId:'s2', configJson:{ mode:'free text', limit:5 } }], plugins:[] };
     expect([...machineReadablePlugins(input)]).toEqual([pluginId]);
     expect(machineReadPluginStore(input, 's1', pluginId)).toMatchObject({ settingsPluginName:'Rules', settings:[
       { section:'General', label:'Mode', value:'strict' }, { section:'General', label:'Limit', value:5 },
@@ -40,12 +40,12 @@ describe('scoped plugin settings for the browser reader', () => {
     const pluginId = 'vendor.groups';
     const undeclared = { installations: [{ pluginId: 'official.community-admin', status:'INSTALLED', trustLevel:'VERIFIED',
       packageManifestJson:{operatorConsole:{controls:[{ path:'joinApproval.policy', label:'Approval', section:'Join approval' }]}} }],
-    instances:[{ pluginId: 'official.community-admin', scopeId:'in', configJson:{ joinApproval:{ policy:'require' } } }], plugins:[] };
+    instances:[{ pluginId: 'official.community-admin', unitId:'in', configJson:{ joinApproval:{ policy:'require' } } }], plugins:[] };
     expect([...machineReadablePlugins(undeclared)]).toEqual([]);
     const input = { installations: [{ pluginId, status:'INSTALLED', trustLevel:'VERIFIED', packageManifestJson:{operatorConsole:{controls:[
       { path:'joinApproval.policy', label:'Approval', section:'Join approval' },
       { path:'maxParticipants', label:'Max', section:'Limits', machineRead:true }
-    ]}} }], instances:[{ pluginId, scopeId:'in', configJson:{ joinApproval:{ policy:'require' }, maxParticipants:50 } }], plugins:[] };
+    ]}} }], instances:[{ pluginId, unitId:'in', configJson:{ joinApproval:{ policy:'require' }, maxParticipants:50 } }], plugins:[] };
     expect(machineReadPluginStore(input, 'in').settings).toEqual([{ section:'Limits', label:'Max', value:50 }]);
     const page = (path: string, renderer: string, plugin?: string) => ({ id: path, title: path, path, renderer,
       ...(plugin ? { rendererOptions: { pluginId: plugin } } : {}) });

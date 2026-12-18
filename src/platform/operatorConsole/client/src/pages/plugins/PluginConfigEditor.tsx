@@ -22,7 +22,7 @@ import { api, errorMessage } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import type { ControlValueResponse, OperatorConsoleActionDescriptor } from '../../types';
 
-export function PluginConfigEditor(props: { workspacePanel?: (control: ControlValueResponse) => ReactElement | undefined; desktopChrome?: boolean; profileReplies?: boolean; inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; scopeId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
+export function PluginConfigEditor(props: { workspacePanel?: (control: ControlValueResponse) => ReactElement | undefined; desktopChrome?: boolean; profileReplies?: boolean; inlineIds?: string[]; visibleWhen?: Array<{ path: string; enabledBy: string }> | undefined; memberIdentity?: string | undefined; pluginId: string; pluginName: string; profileId: string; actions: OperatorConsoleActionDescriptor[]; runAction: ReturnType<typeof useOperatorActionRunner>['runAction']; runtimeBindingId: string; refreshKey: number; onAuthLost: () => void; onChanged: () => void; controls: ControlValueResponse[]; reloadControls: () => void; sections?: Array<{ id: string; title: string; controlIds: string[]; page?: string | undefined }>; communityLocale: string; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }): ReactElement {
   const { toast } = useFeedback();
   const searchSlot = useHeaderSlot('search');
   const searchAction = useHeaderSlot('searchAction');
@@ -54,7 +54,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
   const [config, setConfig] = useState<JsonRecord>(() => serverConfig);
   const configRef = useRef(config);
   const lastServerConfigRef = useRef(serverConfig);
-  const builderContext = { memberIdentity: props.memberIdentity, runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, pluginId: props.pluginId, communityLocale: props.communityLocale };
+  const builderContext = { memberIdentity: props.memberIdentity, runtimeBindingId: props.runtimeBindingId, profileId: props.profileId, pluginId: props.pluginId, communityLocale: props.communityLocale };
 
   useEffect(() => {
     configRef.current = config;
@@ -88,7 +88,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     if (options.fieldEdit) {
       const edit = options.fieldEdit;
       const response = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${encodeURIComponent(edit.controlId)}`, {
-        method: 'PATCH', bodyJson: { ...edit, runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId }
+        method: 'PATCH', bodyJson: { ...edit, runtimeBindingId: props.runtimeBindingId, profileId: props.profileId }
       });
       let next = structuredClone(configRef.current);
       const control = pluginControls.find(row => row.descriptor.id === edit.controlId)!;
@@ -134,7 +134,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
           value: valueAtConfigPath(nextConfig, pluginConfigPath(control) ?? ''),
           expectedValue: valueAtConfigPath(currentConfig, pluginConfigPath(control) ?? ''),
           runtimeBindingId: props.runtimeBindingId,
-          scopeId: props.scopeId
+          profileId: props.profileId
         }
       }));
       const normalized = configWithControlPaths(nextConfig, pluginConfigFromControls(savedControls), changedControls);
@@ -166,7 +166,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     return <div key={id} id={`control-${id}`} tabIndex={-1}>
       {control.descriptor.ui.widget === 'localized-text' ? <ConfiguredTextControl control={control} /> : <>
         {!isBuilder ? <SchemaForm preferenceRows controls={[control]} showSectionTitles={false} sectionOrder="control"
-          runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}} onSaved={applySavedControl}
+          runtimeBindingId={props.runtimeBindingId} profileId={props.profileId} onChanged={() => {}} onSaved={applySavedControl}
           onMessage={(type, content) => void toast[type](content)} /> : null}
         {showBuilder && control.descriptor.ui.builderId ? <OperatorControlBuilderHost context={builderContext} config={config} controls={props.controls}
           builderControls={[control]} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
@@ -234,7 +234,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
           links.push(link);
           return [<div key={id} id={`control-${id}`} tabIndex={-1}>
             <SchemaForm preferenceRows controls={[control]} showSectionTitles={false} sectionOrder="control"
-              runtimeBindingId={props.runtimeBindingId} scopeId={props.scopeId} onChanged={() => {}}
+              runtimeBindingId={props.runtimeBindingId} profileId={props.profileId} onChanged={() => {}}
               onMessage={(type, content) => void toast[type](content)} />
           </div>];
         }
@@ -309,7 +309,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
       </div>}
       {!props.profileReplies && (phone ? searchOpen && <div ref={searchField}>{searchControl}</div>
         : props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}
-      <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
+      <PluginRelatedActions actions={relatedActions} profileId={props.profileId} runAction={props.runAction} />
       {tabItems.length > 1 ? <ViewTabs className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
         orientation={phone ? "horizontal" : "vertical"} views={tabItems} value={activeTab} onValueChange={selectTab} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
     </Space>
@@ -318,7 +318,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
 
 function PluginRelatedActions(props: {
   actions: OperatorConsoleActionDescriptor[];
-  scopeId: string;
+  profileId: string;
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
 }): ReactElement | null {
   if (!props.actions.length) {
@@ -333,7 +333,7 @@ function PluginRelatedActions(props: {
           icon={action.dangerous ? <ShieldAlert size={15} /> : <Play size={15} />}
           onClick={() => void props.runAction({
             actionId: action.id,
-            body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId },
+            body: { ...(action.defaultInput ?? {}), profileId: props.profileId },
             confirm: action.dangerous === true || action.confirmation?.required === true,
             confirmTitle: action.title,
             confirmContent: action.confirmation?.phrase ? `Confirm ${action.confirmation.phrase}.` : action.description,

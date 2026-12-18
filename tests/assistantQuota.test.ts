@@ -48,7 +48,7 @@ describe('PrismaAssistantQuotaStore', () => {
 
     await expect(store.reserve({
       actorIdentityId: 'identity-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       quotaKey: 'official.nl-assistant',
       provider: 'openai',
       now: new Date('2026-07-07T00:00:00Z'),

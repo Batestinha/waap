@@ -122,7 +122,7 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
         () => { if (live) setPhotoUrl(null); })
       .finally(() => { if (live) setPhotoLoading(false); });
     return () => { live = false; };
-  }, [photoValue, endpoints.photo, props.context.scopeId, props.context.runtimeBindingId]);
+  }, [photoValue, endpoints.photo, props.context.profileId, props.context.runtimeBindingId]);
 
   const shownIcon = value.kind === 'icon' ? value.name : value.kind === 'default' && catalog?.defaultValue && !catalog.defaultValue.startsWith('photo:')
     ? catalog.defaultValue : null;
@@ -155,7 +155,7 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
     try {
       const image = await squarePhoto(file);
       const result = await api<{ value?: unknown }>(endpointUrl(endpoints.upload, props.context), {
-        method: 'POST', bodyJson: { path, image, scopeId: stringValue(props.context.scopeId), runtimeBindingId: stringValue(props.context.runtimeBindingId) }
+        method: 'POST', bodyJson: { path, image, profileId: stringValue(props.context.profileId), runtimeBindingId: stringValue(props.context.runtimeBindingId) }
       });
       const stored = pictureValue(result.value);
       if (stored.kind !== 'photo') throw new Error('The plugin did not keep the photo.');

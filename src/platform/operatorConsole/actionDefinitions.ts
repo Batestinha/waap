@@ -417,7 +417,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        scopeId: { type: 'string', min: 1, required: true },
+        unitId: { type: 'string', min: 1, required: true },
         toBindingId: { type: 'string' }
       }
     }
@@ -435,7 +435,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        scopeId: { type: 'string', min: 1, required: true },
+        unitId: { type: 'string', min: 1, required: true },
         toBindingId: { type: 'string', min: 1, required: true },
         fingerprint: { type: 'string', min: 1, required: true },
         reason: { type: 'string', min: 1, required: true },
@@ -802,7 +802,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       type: 'object',
       properties: {
         runtimeBindingId: { type: 'string', required: true },
-        sourceScopeId: { type: 'string', required: true },
+        sourceUnitId: { type: 'string', required: true },
         name: { type: 'string', min: 1, required: true },
         copyPlugins: { type: 'boolean', required: true },
         copyLanguage: { type: 'boolean', required: true },
@@ -832,7 +832,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       type: 'object',
       properties: {
         runtimeBindingId: { type: 'string', required: true },
-        scopeId: { type: 'string', required: true },
+        unitId: { type: 'string', required: true },
         timezone: { type: 'string', nullable: true }
       }
     }
@@ -844,7 +844,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     domain: 'scopes', commands: [], mutation: 'durable', dangerous: false,
     permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
     inputSchema: { type: 'object', properties: {
-      runtimeBindingId: { type: 'string', required: true }, scopeId: { type: 'string', required: true }
+      runtimeBindingId: { type: 'string', required: true }, unitId: { type: 'string', required: true }
     } }
   }),
   action({
@@ -854,7 +854,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     domain: 'scopes', commands: [], mutation: 'durable', dangerous: false,
     permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
     inputSchema: { type: 'object', properties: {
-      runtimeBindingId: { type: 'string', required: true }, scopeId: { type: 'string', required: true },
+      runtimeBindingId: { type: 'string', required: true }, unitId: { type: 'string', required: true },
       field: { type: 'string', required: true }, enabled: { type: 'boolean', required: true }
     } }
   }),
@@ -873,7 +873,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       type: 'object',
       properties: {
         runtimeBindingId: { type: 'string', required: true },
-        scopeId: { type: 'string', required: true },
+        unitId: { type: 'string', required: true },
         name: { type: 'string', min: 1, required: true }
       }
     }
@@ -981,7 +981,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       type: 'object',
       properties: {
         runtimeBindingId: { type: 'string', required: true },
-        scopeId: { type: 'string', required: true }
+        unitId: { type: 'string', required: true }
       }
     }
   }),
@@ -1000,7 +1000,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
       type: 'object',
       properties: {
         runtimeBindingId: { type: 'string', required: true },
-        scopeId: { type: 'string', required: true },
+        unitId: { type: 'string', required: true },
         chatId: { type: 'string' },
         mode: {
           type: 'enum',

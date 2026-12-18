@@ -11,7 +11,7 @@ describe('plugin jobs', () => {
     await enqueuePluginJob(queue as never, {
       pluginId: 'test.plugin',
       jobName: 'digest',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: { ok: true },
       runAt,
       dedupeKey: 'test:plugin:digest'
@@ -24,7 +24,7 @@ describe('plugin jobs', () => {
         payload: {
           pluginId: 'test.plugin',
           jobName: 'digest',
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           payload: { ok: true }
         }
       },
@@ -126,7 +126,7 @@ describe('plugin jobs', () => {
         payload: {
           pluginId: 'test.plugin',
           jobName: 'digest',
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           payload: { ok: true }
         }
       }
@@ -144,7 +144,7 @@ describe('plugin jobs', () => {
     expect(pluginEvents.dispatchPluginJob).toHaveBeenCalledWith({
       pluginId: 'test.plugin',
       jobName: 'digest',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: { ok: true },
       runAt: new Date(1_700_000_000_000)
     });

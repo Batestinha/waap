@@ -7,8 +7,8 @@ import type { PluginStoredMedia } from './media-store';
 
 /**
  * Core API 0.3.38: every declared `operator` operation is also reachable on the shared console route
- * `GET|POST /api/v1/plugins/<pluginId>/<scopeId>/operations/<name>` (name = operationId without the plugin id).
- * The payload is the query fields, plus the JSON body on POST, with `scopeId` from the path and the required
+ * `GET|POST /api/v1/plugins/<pluginId>/<unitId>/operations/<name>` (name = operationId without the plugin id).
+ * The payload is the query fields, plus the JSON body on POST, with `unitId` from the path and the required
  * `runtimeBindingId` (query or body) kept. GET reaches `read` operations only. Builder endpoints may point there,
  * with ids as query placeholders, for example `.../operations/terminateEvent?eventId=:eventId`.
  */
@@ -71,11 +71,11 @@ export interface PluginConsoleArchivedGroup {
 /** Available only through authenticated operator routes; never through a resource token. */
 export interface PluginConsoleArchive {
   status(): Promise<{ ok: boolean; connected?: boolean | undefined; migrated?: boolean | undefined; reason?: string | undefined; message?: string | undefined; missingTables?: string[] | undefined }>;
-  groups(scopeId: string, since?: Date): Promise<PluginConsoleArchivedGroup[]>;
-  group(scopeId: string, chatId: string): Promise<{ chatId: string; displayName: string } | undefined>;
+  groups(unitId: string, since?: Date): Promise<PluginConsoleArchivedGroup[]>;
+  group(unitId: string, chatId: string): Promise<{ chatId: string; displayName: string } | undefined>;
   exportChatSet(input: Omit<PluginChatArchiveExportInput, 'actorWid' | 'skipAuthorization'>): Promise<ChatArchiveExportDocumentSet>;
   /** Core API 0.3.72: what a native history share could carry from the archive for a member joining now. */
-  countNativeHistory?(scopeId: string, chatId: string): Promise<ChatArchiveNativeHistoryCount>;
+  countNativeHistory?(unitId: string, chatId: string): Promise<ChatArchiveNativeHistoryCount>;
 }
 
 /** Core API 0.3.21: media the plugin staged in its own media store, readable from console operations. */
@@ -96,26 +96,26 @@ export interface PluginConsoleContext {
   readonly whatsAppAccountId: string;
   readonly publicOrigin: string;
   readonly dataDirectory: string;
-  assertScope(scopeId: string): Promise<void>;
-  localeFor(scopeId: string): Promise<string>;
-  clockFor(scopeId: string): Promise<ScopeClock>;
+  assertScope(unitId: string): Promise<void>;
+  localeFor(unitId: string): Promise<string>;
+  clockFor(unitId: string): Promise<ScopeClock>;
   openDatabases(): PluginDatabaseRegistry;
   scopes: {
-    lineage(scopeId: string): Promise<string[]>;
-    descendants(scopeId: string): Promise<string[]>;
+    lineage(profileId: string): Promise<string[]>;
+    descendants(profileId: string): Promise<string[]>;
   };
   archive?: PluginConsoleArchive | undefined;
   /** Core API 0.3.21: read-only access to the plugin's own staged media (for example sticker previews). */
   mediaStore?: PluginConsoleMediaStore | undefined;
   configuration: {
-    enabled(scopeId: string): Promise<boolean>;
-    resolve(scopeId: string): Promise<Record<string, unknown>>;
-    read(scopeId: string): Promise<PluginConsoleConfigSnapshot | null>;
-    configure(scopeId: string, config: unknown): Promise<void>;
-    compareAndSet(scopeId: string, expected: Pick<PluginConsoleConfigSnapshot, 'id' | 'updatedAt'>, config: unknown): Promise<{ count: number }>;
+    enabled(profileId: string): Promise<boolean>;
+    resolve(profileId: string): Promise<Record<string, unknown>>;
+    read(profileId: string): Promise<PluginConsoleConfigSnapshot | null>;
+    configure(profileId: string, config: unknown): Promise<void>;
+    compareAndSet(profileId: string, expected: Pick<PluginConsoleConfigSnapshot, 'id' | 'updatedAt'>, config: unknown): Promise<{ count: number }>;
   };
   groups: {
-    communityForScope(scopeId: string): Promise<PluginConsoleChoice | null>;
+    communityForScope(unitId: string): Promise<PluginConsoleChoice | null>;
     lookup(chatId: string, fallbackLabel: string): Promise<PluginConsoleChoice | null>;
     announcementForCommunity(community: PluginConsoleChoice | null): Promise<PluginConsoleChoice | null>;
     archivedPolls(group: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]>;
@@ -146,6 +146,8 @@ export interface ConsolePlugin {
   registerConsoleOperations?: ((context: PluginConsoleContext) => PluginConsoleOperationRegistration[]) | undefined;
 }
 
+/** Only the host's authorized binding may select a Bot Profile for settings.
+ * Operation payloads may have independent resource IDs (e.g. an event template). */
 export function requireConsoleProfile(context: Pick<PluginConsoleContext, 'profileId' | 'tool' | 'extension'>): string {
   const id = context.profileId ?? context.extension?.profileId ?? context.tool?.profileId;
   if (!id) throw new Error('This operation requires a bound Bot Profile.');

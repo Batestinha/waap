@@ -1,3 +1,5 @@
+import type { PluginPackageManifest } from "./pluginPackageManifest";
+import { assertPackageBuild } from './pluginSdkFloor';
 import { workspaceDependency, managerId } from './workspacePluginCutover';
 import { validateWorkspaceOwners } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { importPluginModule } from './pluginModule';
@@ -129,6 +131,7 @@ export class PluginRuntimeLoader {
   }
 
   async loadInstallation(installation: InstallationRecord): Promise<LoadedPluginRecord | undefined> {
+    await assertPackageBuild({ ...(installation.packageManifestJson as object), pluginId: installation.pluginId, version: installation.version } as PluginPackageManifest, installation.installedPath);
     // Refuse before the package is imported. Its module registers services at load, and a duplicate registration exits the account runtime.
     if (isRetiredCommunityAdminPlugin(installation.pluginId)) {
       throw new Error(retiredCommunityAdminPluginMessage(installation.pluginId));

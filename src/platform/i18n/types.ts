@@ -25,5 +25,5 @@ export interface LanguagePackDefinition {
 export interface LocaleResolutionContext {
   message: NormalizedMessage;
   actor?: MessageActor | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
 }

@@ -62,8 +62,8 @@ export interface HostPollPublisherDeps {
   };
   audit: AuditLogger;
   legacyDoas?: boolean | undefined;
-  enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
-  configFor(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
+  enabledFor(pluginId: string, unitId: string): Promise<boolean>;
+  configFor(pluginId: string, unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   now?: (() => Date) | undefined;
 }
 
@@ -72,7 +72,7 @@ export async function publishHostPoll(
   input: HostPollPublishInput & {
     actorIdentityId: string;
     actorWid: string;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     signal?: AbortSignal | undefined;
   }
@@ -81,7 +81,7 @@ export async function publishHostPoll(
   try {
     requirePollPublishNotAborted(input.signal, deps);
     notAfter = input.notAfter ? new Date(input.notAfter) : undefined;
-    if (!(await deps.enabledFor(pollOwner(deps), input.scopeId))) {
+    if (!(await deps.enabledFor(pollOwner(deps), input.unitId))) {
       throw new TransportDeliveryError(
         deps.legacyDoas ? 'official.doas is not enabled for this scope.' : 'Host poll capability is unavailable for this scope.',
         'not_sent',
@@ -90,7 +90,7 @@ export async function publishHostPoll(
     }
     const config = parseHostConfig(await deps.configFor(
       pollOwner(deps),
-      input.scopeId,
+      input.unitId,
       input.actorIdentityId
     ));
     if (!config.enabled) {
@@ -158,7 +158,7 @@ export async function publishHostPoll(
 
   await deps.audit.record({
     actorIdentityId: input.actorIdentityId,
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     action: `${pollAuditPrefix(deps)}.poll.published`,
     targetJson: {
@@ -218,8 +218,8 @@ export interface HostPrivatePollPublisherDeps {
   legacyDoas?: boolean | undefined;
   onAuditFailure?: ((error: unknown, action: string) => void) | undefined;
   rateLimiter: Pick<PluginEphemeralStore, 'admitRateLimit'>;
-  enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
-  configFor(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
+  enabledFor(pluginId: string, unitId: string): Promise<boolean>;
+  configFor(pluginId: string, unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   now?: (() => Date) | undefined;
 }
 
@@ -227,7 +227,7 @@ type HostPrivatePollPublication = HostPrivatePollPublishInput & {
   actorIdentityId: string;
   actorWid: string;
   sourcePluginId: string;
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   deliveryChatId: string;
   signal?: AbortSignal | undefined;
@@ -239,17 +239,17 @@ export async function publishHostPrivatePoll(
 ): Promise<OutboundSendResult> {
   let notAfter: Date | undefined;
   const idempotencyDigest = createHash('sha256')
-    .update(`${input.scopeId}\n${input.recipientIdentityId}\n${input.idempotencyKey}`)
+    .update(`${input.unitId}\n${input.recipientIdentityId}\n${input.idempotencyKey}`)
     .digest('hex');
   try {
     requirePollPublishNotAborted(input.signal, deps);
     notAfter = input.notAfter ? new Date(input.notAfter) : undefined;
-    if (!(await deps.enabledFor(pollOwner(deps), input.scopeId))) {
+    if (!(await deps.enabledFor(pollOwner(deps), input.unitId))) {
       throw privatePollRejected(deps.legacyDoas ? 'official.doas is not enabled for this scope.' : 'Host poll capability is unavailable for this scope.');
     }
     const config = parseHostConfig(await deps.configFor(
       pollOwner(deps),
-      input.scopeId,
+      input.unitId,
       input.actorIdentityId
     ));
     if (!config.enabled) {
@@ -300,7 +300,7 @@ export async function publishHostPrivatePoll(
 
   await recordPrivatePollAudit(deps, `${pollAuditPrefix(deps)}.private_poll.published`, {
     actorIdentityId: input.actorIdentityId,
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     action: `${pollAuditPrefix(deps)}.private_poll.published`,
     targetJson: {
@@ -331,7 +331,7 @@ export async function reconcileHostPrivatePoll(
     actorIdentityId: string;
     actorWid: string;
     sourcePluginId: string;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     deliveryChatId: string;
   }
@@ -347,11 +347,11 @@ export async function reconcileHostPrivatePoll(
   });
   if (receipt.status === 'found') {
     const idempotencyDigest = createHash('sha256')
-      .update(`${input.scopeId}\n${input.recipientIdentityId}\n${input.idempotencyKey}`)
+      .update(`${input.unitId}\n${input.recipientIdentityId}\n${input.idempotencyKey}`)
       .digest('hex');
     await recordPrivatePollAudit(deps, `${pollAuditPrefix(deps)}.private_poll.published`, {
       actorIdentityId: input.actorIdentityId,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       action: `${pollAuditPrefix(deps)}.private_poll.published`,
       targetJson: {
@@ -378,7 +378,7 @@ export async function releaseHostPrivatePoll(
     actorIdentityId: string;
     actorWid: string;
     sourcePluginId: string;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     /** The poll's group left the scope or the scope was deleted; the daemon's history-hold owner still binds the release. */
     outsideScope?: 'group-left-scope' | 'scope-deleted' | undefined;
@@ -408,7 +408,7 @@ export async function releaseHostPrivatePoll(
     );
   await recordPrivatePollAudit(deps, `${pollAuditPrefix(deps)}.private_poll.receipt_released`, {
     actorIdentityId: input.actorIdentityId,
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     ...(input.groupId ? { groupId: input.groupId } : {}),
     action: `${pollAuditPrefix(deps)}.private_poll.receipt_released`,
     targetJson: {
@@ -599,7 +599,7 @@ async function requireAuthorizedServiceGroup(
     PluginServiceRegistrationContext['coveredGroupsForScope']
   >>>;
   try {
-    coveredGroups = await context.coveredGroupsForScope(call.scopeId);
+    coveredGroups = await context.coveredGroupsForScope(call.unitId);
   } catch (error) {
     if (options.allowOutsideScope && error instanceof UnknownScopeError) {
       return { outsideScope: 'scope-deleted' };
@@ -646,7 +646,7 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
   privatePolls: HostPrivatePolls;
 } {
   const sender = context.platform.transport;
-  const enabledFor = async (_owner: string, scopeId: string) => context.enabledFor(scopeId);
+  const enabledFor = async (_owner: string, unitId: string) => context.enabledFor(unitId);
   const configFor = async () => ({ enabled: true });
   const warn = (error: unknown, action: string) => context.logger.warn({ error, action }, 'Host poll audit failed after durable receipt handling');
 
@@ -658,13 +658,13 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
   ): Promise<{
     actorIdentityId: string;
     actorWid: string;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     groupWid: string;
     outsideScope?: 'group-left-scope' | 'scope-deleted' | undefined;
     call: PluginServiceCallContext;
   }> {
-    if (!request.actorIdentityId || !request.scopeId || (requireEnabled && !await context.enabledFor(request.scopeId))) {
+    if (!request.actorIdentityId || !request.unitId || (requireEnabled && !await context.enabledFor(request.unitId))) {
       throw privatePollRejected('Poll caller is not enabled in this scope.');
     }
     if (!context.resolveStableIdentityById) throw privatePollRejected('Authoritative poll actor resolution is unavailable.');
@@ -675,7 +675,7 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
       callerOwnedData: context.manifest.ownedData ?? [],
       providerPluginId: context.pluginId,
       serviceId: 'core.poll.v1', method: 'publish',
-      scopeId: request.scopeId,
+      unitId: request.unitId,
       actorIdentityId: actor.identityId,
       actorWid: actor.canonicalWid,
       ...(request.groupId ? { groupId: request.groupId } : {}),
@@ -688,14 +688,14 @@ export function createHostPollCapabilities(context: HostPollCapabilityContext): 
       // Only a release gets here: the group has left the scope, or the scope was deleted, since
       // the poll ran. The daemon still binds each retained receipt to the plugin that holds it,
       // so the caller can only release its own vote history.
-      return { actorIdentityId: actor.identityId, actorWid: actor.canonicalWid, scopeId: request.scopeId,
+      return { actorIdentityId: actor.identityId, actorWid: actor.canonicalWid, unitId: request.unitId,
         groupWid: inputGroupWid.trim().toLowerCase(), outsideScope: target.outsideScope, call };
     }
     if (request.groupId && request.groupId !== target.groupId) {
       throw privatePollRejected('Poll target is not a managed group in this scope.');
     }
     return { actorIdentityId: actor.identityId, actorWid: actor.canonicalWid,
-      scopeId: request.scopeId, groupId: target.groupId, groupWid: target.groupWid, call };
+      unitId: request.unitId, groupId: target.groupId, groupWid: target.groupWid, call };
   }
 
   return {

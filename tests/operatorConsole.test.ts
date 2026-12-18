@@ -1240,7 +1240,7 @@ describe('operator console', () => {
 
     await expect(service.patchControl('plugin.official.community-events.timezone', {
       value: 'Not/A_Timezone',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     })).rejects.toThrow('Unknown operator-console control');
   });
@@ -1267,12 +1267,12 @@ describe('operator console', () => {
       .mockResolvedValueOnce({
         control,
         changed: true,
-        auditContext: { clear: false, runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }
+        auditContext: { clear: false, runtimeBindingId: 'runtime-1', unitId: 'scope-1' }
       })
       .mockResolvedValueOnce({
         control,
         changed: false,
-        auditContext: { clear: false, runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }
+        auditContext: { clear: false, runtimeBindingId: 'runtime-1', unitId: 'scope-1' }
       });
     const server = createOperatorConsoleServer({
       config,
@@ -1286,7 +1286,7 @@ describe('operator console', () => {
     const payload = {
       value: 'must-never-enter-audit-data',
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     };
 
     const changed = await server.inject({
@@ -1312,7 +1312,7 @@ describe('operator console', () => {
       plane: 'db-bot-setting',
       storageKind: 'bot-setting',
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       clear: false,
       sensitive: true
     });
@@ -1355,7 +1355,7 @@ describe('operator console', () => {
         }))
       },
       botProfile: {
-        findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentScopeId: null, timezone: 'Europe/Lisbon' }))
+        findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentProfileId: null, timezone: 'Europe/Lisbon' }))
       },
       pluginInstance: {
         findUnique: vi.fn(async () => structuredClone(pluginInstance)),
@@ -1441,7 +1441,7 @@ describe('operator console', () => {
     const response = await service.patchControl('plugin.official.community-events.eventProfiles', {
       value: eventProfiles,
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     });
 
     const expectedProfile = eventProfiles[0]!;
@@ -1491,18 +1491,18 @@ describe('operator console', () => {
     await service.patchControl('plugin.official.community-events.eventProfiles', {
       value: [{ ...eventProfiles[0], label: 'Night Climb Updated' }],
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     });
     expect(runPluginConfigurationAction).toHaveBeenCalledTimes(1);
 
     finishFirstRecovery?.();
     await vi.waitFor(() => expect(runPluginConfigurationAction).toHaveBeenCalledTimes(2));
-    const fieldEdit = { runtimeBindingId: 'runtime-1', scopeId: 'scope-1', fieldPath: [0, 'label', '$text', 'en'], expectedValue: 'Night Climb Updated', value: 'Saved field edit' };
+    const fieldEdit = { runtimeBindingId: 'runtime-1', unitId: 'scope-1', fieldPath: [0, 'label', '$text', 'en'], expectedValue: 'Night Climb Updated', value: 'Saved field edit' };
     await service.patchControl('plugin.official.community-events.eventProfiles', fieldEdit);
     await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, value: 'Stale edit' })).rejects.toThrow('edited elsewhere');
     await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, fieldPath: ['__proto__', 'polluted'] })).rejects.toThrow();
     const controlId = 'plugin.official.community-events.eventProfiles';
-    const scope = { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' };
+    const scope = { runtimeBindingId: 'runtime-1', unitId: 'scope-1' };
     const label = () => (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
     expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
     expect((await service.textTranslationStatus(controlId, scope)).pending).toBe(0);
@@ -1516,7 +1516,7 @@ describe('operator console', () => {
     expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
     service.stopBackgroundWork();
     pluginInstance = undefined;
-    const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', scopeId: 'scope-1' });
+    const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', unitId: 'scope-1' });
     const initialLabel = (initial.effectiveValue as Array<{ label: { $text: Record<string, string> } }>)[0]!.label.$text.en;
     await service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: initialLabel, value: 'First saved label' });
     expect((pluginInstance as unknown as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text.en).toBe('First saved label');
@@ -2331,7 +2331,7 @@ describe('operator console', () => {
         accessPlane: 'group_member',
         accessPlanes: ['group_member'],
         groups: [{
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           scopeName: 'Grupo de ensaio',
           groupId: 'group-1',
           groupWid: '120363425818396328@g.us',
@@ -2365,7 +2365,7 @@ describe('operator console', () => {
       }
     });
     await expect(operations.executeOperatorConsoleAction('account.setScopedRole', {
-      wid: '351900000001@c.us', scopeId: 'scope-1', roleName: 'scope_admin', runtimeBindingId: 'docker-local', confirm: true
+      wid: '351900000001@c.us', unitId: 'scope-1', roleName: 'scope_admin', runtimeBindingId: 'docker-local', confirm: true
     })).rejects.toThrow();
     expect(accountList).toHaveBeenCalledOnce();
   });
@@ -2491,7 +2491,7 @@ describe('operator console', () => {
       installedPacks: [{
         whatsAppAccountId: 'docker-local',
         scopeKind: 'GLOBAL',
-        scopeId: 'global',
+        unitId: 'global',
         packId: 'community.pt-pt',
         version: '0.1.0',
         locale: 'pt-PT',
@@ -2550,7 +2550,7 @@ describe('operator console', () => {
       });
       try {
         recordCalendarPublicationStatus(eventsDatabase(registry), {
-          scopeId: 'scope-1', calendarId: 'events', generation: 1,
+          unitId: 'scope-1', calendarId: 'events', generation: 1,
           generatedAt: publication.updatedAt, generatedEventCount: 0, publication
         });
       } finally {
@@ -2617,7 +2617,7 @@ describe('operator console', () => {
       }
     );
 
-    await expect(pluginCall(operations, 'official.community-events', 'eventsCalendarSubscriptionInfo', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
+    await expect(pluginCall(operations, 'official.community-events', 'eventsCalendarSubscriptionInfo', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
       calendarId: 'events',
       tokenConfigured: true,
       url: 'https://console.example.test/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
@@ -2630,9 +2630,9 @@ describe('operator console', () => {
         configured: true
       }
     });
-    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
+    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { scopeId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
+    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { unitId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
       .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
     expect(existsSync(path.join(
       repoRoot,
@@ -2644,11 +2644,11 @@ describe('operator console', () => {
       'events.ics'
     ))).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
-    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
+    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
       .rejects.toMatchObject({ statusCode: 403 });
-    await expect(pluginCall(operations, 'official.community-events', 'rotateEventsCalendarSubscriptionToken', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
+    await expect(pluginCall(operations, 'official.community-events', 'rotateEventsCalendarSubscriptionToken', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
-    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', { scopeId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
+    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
       .resolves.toMatchObject({
         publication: {
           enabled: true,
@@ -2664,7 +2664,7 @@ describe('operator console', () => {
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'calendar-bridge-token' }),
-        body: JSON.stringify({ scopeId: 'scope-1', calendarId: 'events' })
+        body: JSON.stringify({ unitId: 'scope-1', calendarId: 'events' })
       })
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -2711,7 +2711,7 @@ describe('operator console', () => {
           whatsAppAccountId: string;
         },
         config: ReturnType<typeof parseEventsConfig>,
-        scopeId: string,
+        unitId: string,
         calendarId: string
       ): Promise<unknown>;
     };
@@ -2735,7 +2735,7 @@ describe('operator console', () => {
     ]);
 
     await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-calendar-assignment',
       runtimeBindingId: 'runtime-1',
       calendarId: 'events',
@@ -2754,7 +2754,7 @@ describe('operator console', () => {
     });
 
     await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-calendar-assignment',
       runtimeBindingId: 'runtime-1',
       calendarId: 'events',
@@ -2765,7 +2765,7 @@ describe('operator console', () => {
     });
 
     await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-calendar-assignment',
       runtimeBindingId: 'runtime-1',
       calendarId: null,
@@ -2783,7 +2783,7 @@ describe('operator console', () => {
     ]);
 
     await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     })).rejects.toThrow(
@@ -2791,7 +2791,7 @@ describe('operator console', () => {
     );
 
     await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-calendar-none',
       runtimeBindingId: 'runtime-1',
       calendarId: null,
@@ -2808,13 +2808,13 @@ describe('operator console', () => {
     });
 
     await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     })).rejects.toThrow('evt-calendar-pending');
 
     await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-calendar-pending',
       runtimeBindingId: 'runtime-1',
       calendarId: 'events',
@@ -2825,7 +2825,7 @@ describe('operator console', () => {
       publications: [expect.objectContaining({ calendarId: 'events' })]
     });
     await expect(pluginCall(operations, 'official.community-events', 'eventsCalendarSubscriptionInfo', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     })).resolves.toMatchObject({
@@ -2945,7 +2945,7 @@ describe('operator console', () => {
     );
 
     await expect(pluginCall(operations, 'official.community-events', 'officialEventsAdoptionOptions', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       runtimeBindingId: 'runtime-1'
     })).resolves.toMatchObject({
@@ -3067,7 +3067,7 @@ describe('operator console', () => {
     }), repoRoot, { identityAddresses: operatorConsoleIdentityAddresses() });
 
     await expect(pluginCall(operations, 'official.community-events', 'officialEventsForScope', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     })).resolves.toMatchObject({
       events: [{
@@ -3139,7 +3139,7 @@ describe('operator console', () => {
 
     simulateCalendarRuntime(operations, repoRoot, eventsConfig);
     await expect(pluginCall(operations, 'official.community-events', 'setOfficialEventCalendarDisposition', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-console-calendar',
       runtimeBindingId: 'runtime-1',
       calendarDisposition: 'hidden',
@@ -3154,7 +3154,7 @@ describe('operator console', () => {
     expect(hiddenFeed).not.toContain('SUMMARY:Late calendar pull');
 
     await expect(pluginCall(operations, 'official.community-events', 'setOfficialEventCalendarDisposition', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-console-calendar',
       runtimeBindingId: 'runtime-1',
       calendarDisposition: 'cancelled'
@@ -3177,21 +3177,21 @@ describe('operator console', () => {
     const registry = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules());
     const handlers = {
       eventsCalendarSubscriptionInfo: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         calendarId: 'events',
         enabled: true,
         tokenConfigured: true,
         url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token'
       })),
       rotateEventsCalendarSubscriptionToken: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         calendarId: 'events',
         enabled: true,
         tokenConfigured: true,
         url: '/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=next-token'
       })),
       publishEventsCalendar: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         calendarId: 'events',
         enabled: true,
         tokenConfigured: true,
@@ -3199,7 +3199,7 @@ describe('operator console', () => {
         publication: {
           enabled: true,
           configured: true,
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           endpointUrl: 'https://receiver.example/calendar/publish',
           feedId: 'events',
           label: 'Events',
@@ -3211,7 +3211,7 @@ describe('operator console', () => {
         }
       })),
       officialEventsProfileOptions: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         runtimeBindingId: 'runtime-1',
         communityGroup: { value: 'community@g.us', label: 'Community', chatId: 'community@g.us' },
         announcementGroup: { value: 'announce@g.us', label: 'Announcements', chatId: 'announce@g.us' },
@@ -3225,7 +3225,7 @@ describe('operator console', () => {
         warnings: []
       })),
       officialEventsAdoptionOptions: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         profileId: 'climbing',
         runtimeBindingId: 'runtime-1',
         announcementGroup: { value: 'announce@g.us', label: 'Announcements', chatId: 'announce@g.us' },
@@ -3234,14 +3234,14 @@ describe('operator console', () => {
         warnings: []
       })),
       terminateOfficialEvent: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         eventId: 'evt-1',
         runtimeBindingId: 'runtime-1',
         status: 'cancelled',
         cancelledAt: '2026-07-12T12:00:00.000Z'
       })),
       retryOfficialEventCancellationCleanup: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         eventId: 'evt-1',
         runtimeBindingId: 'runtime-1',
         status: 'queued',
@@ -3249,7 +3249,7 @@ describe('operator console', () => {
       })),
       replayOfficialEventCalendarHint: vi.fn(async () => ({
         ok: true,
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         eventId: 'evt-1',
         runtimeBindingId: 'runtime-1',
         status: 'already_sent',
@@ -3259,7 +3259,7 @@ describe('operator console', () => {
         announcementGroupWid: 'announce@g.us'
       })),
       setOfficialEventCalendarDisposition: vi.fn(async () => ({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         eventId: 'evt-1',
         runtimeBindingId: 'runtime-1',
         calendarId: 'events',
@@ -3379,48 +3379,48 @@ describe('operator console', () => {
     });
     expect(stateResponse.json()).not.toHaveProperty('publicUrl');
     expect(handlers.eventsCalendarSubscriptionInfo).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
     expect(handlers.rotateEventsCalendarSubscriptionToken).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
     expect(handlers.publishEventsCalendar).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       calendarId: 'events',
       runtimeBindingId: 'runtime-1'
     });
     expect(handlers.officialEventsProfileOptions).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     });
     expect(handlers.officialEventsAdoptionOptions).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       runtimeBindingId: 'runtime-1'
     });
     expect(handlers.terminateOfficialEvent).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1',
       confirm: true,
       reason: 'operator requested termination'
     });
     expect(handlers.retryOfficialEventCancellationCleanup).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1'
     });
     expect(handlers.replayOfficialEventCalendarHint).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1'
     });
     expect(handlers.setOfficialEventCalendarDisposition).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'runtime-1',
       calendarDisposition: 'hidden',
@@ -3690,7 +3690,7 @@ describe('operator console', () => {
     // A section that is one console view shows the view's own title, not a second heading above it.
     expect(app).toContain("&& !(page.id === 'general' && item === items[0]) && !titledPanel(item)");
     expect(app).toContain('This plugin has no settings here.');
-    expect(scopesPage).toContain('href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId })}');
+    expect(scopesPage).toContain('href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, unitId })}');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
@@ -3733,15 +3733,15 @@ describe('operator console', () => {
     expect(eventsControls).not.toContain("builderId: 'official.community-events.calendar-subscription.v1'");
     expect(eventsControls).toContain('Adopt an existing WhatsApp poll or event group');
     expect(eventsControls).not.toContain('poll/group pair');
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options'");
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
-    expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
-    expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
-    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
-    expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
-    expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry'");
-    expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay'");
-    expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
+    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:unitId/options'");
+    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:unitId/options'");
+    expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:unitId/:calendarId'");
+    expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:unitId/:calendarId/publish'");
+    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:unitId/:calendarId/token'");
+    expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:unitId/:eventId/terminate'");
+    expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:unitId/:eventId/cancellation-cleanup/retry'");
+    expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:unitId/:eventId/calendar-hint/replay'");
+    expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:unitId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.reply-mode.v1'");
     expect(builderHost).toContain('Every current member');
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
@@ -3782,8 +3782,8 @@ describe('operator console', () => {
     expect(botRuntimeMain).toContain('input.pluginExternalActions.execute(actionId, body)');
     expect(botRuntimeMain).toContain('sendText: (chatId, text, options) => transport.sendText(chatId, text, options)');
     expect(botRuntimeMain).not.toContain("mode: z.enum(['poll', 'group', 'pair'])");
-    expect(modules).not.toContain('/events/:scopeId/:eventId/calendar-hint/replay');
-    expect(modules).toContain("'/api/v1/plugins/:pluginId/:scopeId/operations/:operation'");
+    expect(modules).not.toContain('/events/:unitId/:eventId/calendar-hint/replay');
+    expect(modules).toContain("'/api/v1/plugins/:pluginId/:unitId/operations/:operation'");
     expect(builderHost).not.toContain('/api/v1/plugins/official.community-events/calendar/');
     expect(builderHost).not.toContain('/api/v1/plugins/official.nl-assistant/model-provider/test');
     expect(schemaForm).toContain("descriptor.ui.widget === 'builder'");
@@ -3929,7 +3929,7 @@ describe('operator console', () => {
     expect(app).toContain('Add to a Bot Profile');
     expect(modules).toContain('Groups & Communities');
     expect(modules).toContain('/api/v1/groups/:chatId/enrollment');
-    expect(modules).toContain('/api/v1/groups/:chatId/scopes/:scopeId');
+    expect(modules).toContain('/api/v1/groups/:chatId/scopes/:unitId');
     expect(app).toContain("/api/v1/scopes");
     expect(app).toContain("/api/v1/scopes/tree");
     expect(app).toContain('WorkbenchLayout');
@@ -3937,7 +3937,7 @@ describe('operator console', () => {
     expect(app).toContain('function ScopeDetail');
     expect(scopesPage).toContain('function ScopeHierarchy');
     expect(scopesPage).toContain('className="full-width scope-hierarchy-panel"');
-    expect(scopesPage).toContain('selectedKeys={props.selectedScopeId ? [props.selectedScopeId] : []}');
+    expect(scopesPage).toContain('selectedKeys={props.selectedUnitId ? [props.selectedUnitId] : []}');
     expect(scopesPage).toContain('onSelect={(keys) =>');
     expect(scopesPage).toContain('aria-label="Rename"');
     expect(scopesPage).toContain('function RenameScopeDrawer');
@@ -3946,11 +3946,11 @@ describe('operator console', () => {
     expect(scopesPage).toContain('disabled={!trimmedName || trimmedName === scopeName}');
     expect(scopesPage).toContain('Delete this Bot Profile');
     expect(scopesPage).toContain('label={`Type ${scopeName} to confirm`}');
-    expect(scopesPage).toContain('body: { scopeId, confirm: true }');
+    expect(scopesPage).toContain('body: { unitId, confirm: true }');
     expect(scopesPage).toContain('disabled={confirmationText.trim() !== scopeName.trim()}');
     expect(scopesPage).not.toContain('<Card title="Scope Tree">');
     expect(scopesPage).not.toContain("preferredColumns={['id', 'kind', 'name'");
-    expect(scopesPage).not.toContain("setFieldValue('scopeId'");
+    expect(scopesPage).not.toContain("setFieldValue('unitId'");
     expect(app).toContain('Community member archive access');
     expect(app).not.toContain('Command history fetch');
     expect(scopesPage).toContain('<ProfileRepliesPanel');
@@ -3966,9 +3966,9 @@ describe('operator console', () => {
     expect(pluginSettingsWorkspace).toContain('<ProfilePluginToggle');
     expect(pluginSettingsWorkspace).not.toContain('PluginDetailPage');
     expect(toggle).toContain("actionId: enabled ? 'plugin.enable' : 'plugin.disable',");
-    expect(toggle).toContain('body: { pluginId, scopeId }, confirm: true,');
+    expect(toggle).toContain('body: { pluginId, unitId }, confirm: true,');
     expect(app).toContain('function PluginRelatedActions');
-    expect(app).toContain('body: { ...(action.defaultInput ?? {}), scopeId: props.scopeId }');
+    expect(app).toContain('body: { ...(action.defaultInput ?? {}), unitId: props.unitId }');
     expect(app).toContain('function relatedControlActions');
     expect(scopesPage).toContain('function DuplicateScopeDrawer');
     expect(scopesPage).toContain("actionId: 'scope.duplicate'");
@@ -4080,7 +4080,7 @@ describe('operator console', () => {
 
     const result = await pluginCall(operations, 'official.send-group-history', 'sendGroupHistoryExportPreflight', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       formats: ['html', 'pdf'],
       historyDays: 7
@@ -4143,7 +4143,7 @@ describe('operator console', () => {
 
     await expect(pluginCall(operations, 'official.send-group-history', 'sendGroupHistoryExportPreflight', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'outside@g.us',
       formats: ['pdf'],
       historyDays: null
@@ -4225,7 +4225,7 @@ describe('operator console', () => {
     const list = await server.inject({ method: 'GET', url: '/api/v1/scopes/list', headers });
     const detail = await server.inject({
       method: 'GET',
-      url: '/api/v1/scopes/detail?runtimeBindingId=runtime-1&scopeId=scope-1',
+      url: '/api/v1/scopes/detail?runtimeBindingId=runtime-1&unitId=scope-1',
       headers
     });
     await server.close();
@@ -4265,7 +4265,7 @@ describe('operator console', () => {
       }
     });
     expect(descriptor?.inputSchema?.properties).toMatchObject({
-      sourceScopeId: { type: 'string', required: true },
+      sourceUnitId: { type: 'string', required: true },
       name: { type: 'string', required: true },
 
 
@@ -4278,11 +4278,11 @@ describe('operator console', () => {
       scope: {
         id: 'scope-copy',
         whatsAppAccountId: 'docker-local',
-        parentScopeId: 'scope-parent',
+        parentProfileId: 'scope-parent',
         kind: BotProfileKind.SINGLE_GROUP,
         name: 'Ops copy'
       },
-      sourceScopeId: 'scope-source',
+      sourceUnitId: 'scope-source',
       options: {
         copyPlugins: true,
         copyLanguage: true,
@@ -4319,18 +4319,18 @@ describe('operator console', () => {
       runtimeConfigForRuntime: () => { chatArchivePolicy: () => Promise<ChatArchivePolicy> };
     }).runtimeConfigForRuntime = () => ({
       chatArchivePolicy: vi.fn(async () => ({
-        scopeIds: ['scope-source'],
+        unitIds: ['scope-source'],
         scopePolicies: { 'scope-source': { includeBotMessages: true } }
       }))
     });
 
     await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
-      sourceScopeId: 'scope-source',
+      sourceUnitId: 'scope-source',
       name: 'Ops copy',
       runtimeBindingId: 'docker-local'
     })).rejects.toMatchObject({ statusCode: 409 });
     await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
-      sourceScopeId: 'scope-source',
+      sourceUnitId: 'scope-source',
       name: 'Ops copy',
       runtimeBindingId: 'docker-local',
       confirm: true,
@@ -4338,7 +4338,7 @@ describe('operator console', () => {
     })).rejects.toThrow();
 
     await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
-      sourceScopeId: 'scope-source',
+      sourceUnitId: 'scope-source',
       name: 'Ops copy',
       runtimeBindingId: 'docker-local',
       confirm: true
@@ -4351,7 +4351,7 @@ describe('operator console', () => {
       }
     });
     expect(duplicate).toHaveBeenCalledWith({
-      sourceScopeId: 'scope-source',
+      sourceUnitId: 'scope-source',
       name: 'Ops copy',
       copyPlugins: true,
       copyLanguage: true,
@@ -4363,7 +4363,7 @@ describe('operator console', () => {
       actorIdentityId: 'operator-console-actor',
       actorWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
       archivePolicy: {
-        scopeIds: ['scope-source'],
+        unitIds: ['scope-source'],
         scopePolicies: { 'scope-source': { includeBotMessages: true } }
       }
     });
@@ -4379,7 +4379,7 @@ describe('operator console', () => {
     });
     expect(descriptor?.inputSchema?.properties).toMatchObject({
       runtimeBindingId: { type: 'string', required: true },
-      scopeId: { type: 'string', required: true },
+      unitId: { type: 'string', required: true },
       name: { type: 'string', required: true }
     });
 
@@ -4403,14 +4403,14 @@ describe('operator console', () => {
     }), process.cwd(), { identityAddresses: operatorConsoleIdentityAddresses() });
 
     await expect(operations.executeOperatorConsoleAction('scope.rename', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       name: 'New scope',
       runtimeBindingId: 'docker-local',
       unexpected: true
     })).rejects.toThrow();
 
     await expect(operations.executeOperatorConsoleAction('scope.rename', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       name: 'New scope',
       runtimeBindingId: 'docker-local'
     })).resolves.toMatchObject({
@@ -4855,12 +4855,12 @@ describe('operator console', () => {
     expect(operations.updateGroupManagementMode).not.toHaveBeenCalled();
     expect(operations.attachGroupScope).toHaveBeenCalledWith({
       chatId: '123@g.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       runtimeBindingId: 'binding-1'
     });
     expect(operations.detachGroupScope).toHaveBeenCalledWith({
       chatId: '123@g.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       runtimeBindingId: 'binding-1'
     });
   });
@@ -5297,7 +5297,7 @@ describe('operator console', () => {
           ? {
               ok: true,
               actionId: 'group.attach',
-              result: { scopeId: 'scope-1', chatId: '120363427548927966@g.us', attached: true, participantCount: 2 }
+              result: { unitId: 'scope-1', chatId: '120363427548927966@g.us', attached: true, participantCount: 2 }
             }
           : urlText.includes('/internal/admin/actions/chatArchive.replayNow')
             ? {
@@ -5374,7 +5374,7 @@ describe('operator console', () => {
       result: [{ chatId: '123@g.us' }]
     });
     await expect(runtimeOperations.executeOperatorConsoleAction('group.attach', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: '120363427548927966@g.us',
       runtimeBindingId: 'docker-local',
       confirm: true
@@ -5383,7 +5383,7 @@ describe('operator console', () => {
       result: { attached: true, participantCount: 2 }
     });
     await expect(runtimeOperations.executeOperatorConsoleAction('official.address-book-sync.backfill', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       runtimeBindingId: 'docker-local',
       confirm: true
     })).resolves.toMatchObject({
@@ -5426,7 +5426,7 @@ describe('operator console', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(4, new URL('http://localhost:3000/internal/admin/actions/group.attach'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         chatId: '120363427548927966@g.us',
         runtimeBindingId: 'docker-local',
         confirm: true
@@ -5440,7 +5440,7 @@ describe('operator console', () => {
       body: JSON.stringify({
         mode: 'unknown-members',
         dryRun: false,
-        scopeId: 'scope-1'
+        unitId: 'scope-1'
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bridge-token'
@@ -5858,7 +5858,7 @@ describe('operator console', () => {
       runtimeBindingId: 'binding-a',
       title: 'Ordinary group',
       participantWids: ['member@c.us', 'member@c.us'],
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       autoSendInviteV4: true
     })).resolves.toBeDefined();
     await expect(operations.createWhatsappGroup({
@@ -5874,7 +5874,7 @@ describe('operator console', () => {
         title: 'Authoritative child',
         creatorParticipantIdentityId: 'identity:creator',
         participantWids: ['attendee@c.us', 'attendee@c.us'],
-        scopeId: 'scope-1'
+        unitId: 'scope-1'
       }
     })).resolves.toBeDefined();
     await expect(operations.createWhatsappCommunityChildGroup({
@@ -5891,7 +5891,7 @@ describe('operator console', () => {
     expect(JSON.parse(String((actionCalls[0]?.[1] as RequestInit | undefined)?.body))).toEqual({
       title: 'Ordinary group',
       participantWids: ['member@c.us'],
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       autoSendInviteV4: true
     });
     expect(String(actionCalls[1]?.[0])).toContain('/internal/admin/actions/community.child.create');
@@ -5900,7 +5900,7 @@ describe('operator console', () => {
       creatorParticipantIdentityId: 'identity:creator',
       participantWids: ['attendee@c.us'],
       parentCommunityChatId: 'community@g.us',
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     });
   });
 
@@ -5956,13 +5956,13 @@ describe('operator console', () => {
     });
 
     await expect(pluginCall(runtimeOperations, 'official.community-events', 'terminateOfficialEvent', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a',
       confirm: true,
       reason: 'operator requested termination'
     })).resolves.toMatchObject({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a',
       status: 'cancelled'
@@ -5970,7 +5970,7 @@ describe('operator console', () => {
     expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/official.community-events.terminate'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         eventId: 'evt-1',
         actorWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
         actorLabel: 'Operator Console',
@@ -5994,7 +5994,7 @@ describe('operator console', () => {
             actionId: 'official.community-events.calendarHintReplay',
             result: {
               status: 'already_sent',
-              scopeId: 'scope-1',
+              unitId: 'scope-1',
               eventId: 'evt-1',
               trigger: 'poll_published',
               deliveryKey: 'initial',
@@ -6041,12 +6041,12 @@ describe('operator console', () => {
     });
 
     await expect(pluginCall(runtimeOperations, 'official.community-events', 'replayOfficialEventCalendarHint', {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a'
     })).resolves.toMatchObject({
       ok: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a',
       status: 'already_sent',
@@ -6057,7 +6057,7 @@ describe('operator console', () => {
       new URL('http://host.docker.internal:3210/internal/admin/actions/official.community-events.calendarHintReplay'),
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ scopeId: 'scope-1', eventId: 'evt-1' }),
+        body: JSON.stringify({ unitId: 'scope-1', eventId: 'evt-1' }),
         headers: expect.objectContaining({
           'x-wa-bot-admin-token': 'bot-a-token'
         })
@@ -6130,7 +6130,7 @@ describe('operator console', () => {
 
     await expect(pluginCall(runtimeOperations, 'official.community-events', 'adoptOfficialEvent', {
       eventId: 'evt-incomplete-adoption',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       mode: 'group',
       profileId: 'climbing',
       subgroupChatId: 'event-group@g.us',
@@ -6144,7 +6144,7 @@ describe('operator console', () => {
     const actionInit = fetchMock.mock.calls[1]?.[1] as RequestInit | undefined;
     expect(JSON.parse(String(actionInit?.body))).toEqual({
       eventId: 'evt-incomplete-adoption',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       mode: 'group',
       profileId: 'climbing',
       answers: {},
@@ -6606,7 +6606,7 @@ function readOperatorCalendarOwnershipEvent(repoRoot: string, eventId: string): 
 function operatorCalendarEventFixture(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'evt-console-calendar',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
@@ -6739,9 +6739,9 @@ function historyConsoleHarness(groups: Array<{ chatId: string; displayName: stri
     botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>
         ['scope-1', 'scope-child'].includes(where.id)
-          ? { id: where.id, parentScopeId: where.id === 'scope-child' ? 'scope-1' : null } : null),
-      findMany: vi.fn(async ({ where }: { where: { parentScopeId: { in: string[] } } }) =>
-        where.parentScopeId.in.includes('scope-1') ? [{ id: 'scope-child' }] : [])
+          ? { id: where.id, parentProfileId: where.id === 'scope-child' ? 'scope-1' : null } : null),
+      findMany: vi.fn(async ({ where }: { where: { parentProfileId: { in: string[] } } }) =>
+        where.parentProfileId.in.includes('scope-1') ? [{ id: 'scope-child' }] : [])
     },
     unitChat: { findMany: vi.fn(async () => groups.map(group => ({ chatId: group.chatId, unitId: 'history-unit' }))) },
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { chatProfiles?: unknown; chatId?: { in: string[] } } }) =>

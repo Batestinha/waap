@@ -83,7 +83,7 @@ export type PluginIdentityConfigMutationResult =
       kind: 'noop';
       reason: 'key-not-set' | 'already-default';
       pluginId: string;
-      scopeId: string;
+      profileId: string;
       identityId: string;
       key?: string | undefined;
       removedKeys: number;
@@ -91,7 +91,7 @@ export type PluginIdentityConfigMutationResult =
   | {
       kind: 'updated';
       pluginId: string;
-      scopeId: string;
+      profileId: string;
       identityId: string;
       updatedKeys: string[];
       removedKeys: number;
@@ -101,9 +101,9 @@ export type PluginIdentityConfigMutationResult =
 export interface PluginRuntimeCatalog {
   commandDiscovery?: import('../../nlAssistant/discoveryCache').AssistantCommandDiscovery | undefined;
   listManifests(): PluginManifest[];
-  enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
-  assistantIntegrationEnabled?(pluginId: string, scopeId: string): Promise<boolean>;
-  configFor(pluginId: string, scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
+  enabledFor(pluginId: string, unitId: string): Promise<boolean>;
+  assistantIntegrationEnabled?(pluginId: string, unitId: string): Promise<boolean>;
+  configFor(pluginId: string, unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
 }
 
 export type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
@@ -119,7 +119,7 @@ export interface PluginRuntimeContext {
   crewCollection?: import('../../../../packages/plugin-sdk/src/data-store').PluginCrewCollection | undefined;
   contacts?: import('../../../../packages/plugin-sdk/src/contacts').PluginContactCapabilities | undefined;
   identityAccess?: import('../../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
-  clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   pluginId: string;
   manifest: PluginManifest;
   config: AppConfig;
@@ -140,9 +140,9 @@ export interface PluginRuntimeContext {
   messageSlotsWithAttachments?: IntegrationRuntimeContext<unknown>['messageSlotsWithAttachments'];
   flowEngine?: FlowEngine | undefined;
 
-  configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
-  enabledFor(scopeId: string): Promise<boolean>;
-  setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  configFor(unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
+  enabledFor(unitId: string): Promise<boolean>;
+  setConfig?(unitId: string, config: Record<string, unknown>): Promise<void>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
@@ -162,8 +162,8 @@ export interface PluginRuntimeContext {
     chatId: string,
     idempotencyKey: string
   ): Promise<boolean>;
-  communityGroupWidForScope?(scopeId: string): Promise<string | undefined>;
-  communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityGroupWidForScope?(unitId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForScope?(unitId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget?(
     input: CommunitySuggestionTargetInput
   ): Promise<CommunitySuggestionTarget>;
@@ -178,17 +178,17 @@ export interface PluginRuntimeContext {
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
-  coveredGroupsForScope?(scopeId: string): Promise<PluginCoveredGroup[]>;
+  coveredGroupsForScope?(unitId: string): Promise<PluginCoveredGroup[]>;
   /** Community or standalone scope that owns member preferences and editions. */
   memberScopeFor?: import('../../../../packages/plugin-sdk/src/hook-plugin').PluginMemberScopeFor | undefined;
   accessRestrictionsForScope?: import('../../../../packages/plugin-sdk/src/access-restrictions').PluginAccessRestrictionsForScope | undefined;
-  privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
+  privateTextReceipt?: ((unitId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor | undefined;
-  currentMemberIdentityIdsForScope?(scopeId: string): Promise<string[]>;
+  currentMemberIdentityIdsForScope?(unitId: string): Promise<string[]>;
   /** One enrolled group. Archived sticker offers use this and do not list every group. */
-  archivedCoveredGroup?(scopeId: string, groupWid: string): Promise<PluginCoveredGroup | undefined>;
+  archivedCoveredGroup?(unitId: string, groupWid: string): Promise<PluginCoveredGroup | undefined>;
   /** Recorded membership for one identity. Archived sticker offers do not ask WhatsApp. */
-  recordedScopeMember?(scopeId: string, identityId: string): Promise<boolean>;
+  recordedScopeMember?(unitId: string, identityId: string): Promise<boolean>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;
@@ -202,25 +202,25 @@ export interface PluginRuntimeContext {
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup?(input: {
-    scopeId: string;
+    unitId: string;
     chatId: string;
     displayName?: string | undefined;
   }): Promise<void>;
   detachManagedGroup?(input: {
-    scopeId: string;
+    unitId: string;
     chatId: string;
   }): Promise<void>;
   removeParticipant?(chatId: string, participantWid: string): Promise<void>;
   leaveGroup?(chatId: string): Promise<void>;
   dismantleManagedGroup?(input: {
-    scopeId: string;
+    unitId: string;
     chatId: string;
     reason?: string | undefined;
   }): Promise<PluginGroupDismantleResult>;
   explainPermission?(input: {
     actorIdentityId: string;
     action: string;
-    scopeId: string;
+    unitId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -235,7 +235,7 @@ export interface PluginRuntimeContext {
   executeAssistantToolPluginActions?(input: {
     tool: AssistantTool;
     actorIdentityId: string;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
@@ -247,7 +247,7 @@ export interface PluginRuntimeContext {
   assistantHelpSnapshotFor?(input: {
     message: NormalizedMessage;
     actor: MessageActor;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     surface: AssistantChatSurface;
@@ -256,7 +256,7 @@ export interface PluginRuntimeContext {
   assistantTools?: AssistantTool[] | undefined;
   assistantRunRegistry?: AssistantRunRegistry | undefined;
   resolveAssistantQuoteThread?(input: {
-    scopeId: string;
+    unitId: string;
     message: NormalizedMessage;
     actor: MessageActor;
     question: string;
@@ -267,7 +267,7 @@ export interface PluginRuntimeContext {
   assistantSelfActivity?: AssistantSelfActivityReader | undefined;
   assistantReplyMedia?: import('../../nlAssistant/replyMedia').AssistantReplyMediaSource | undefined;
   rememberAssistantQuoteThreadMessage?(input: {
-    scopeId: string;
+    unitId: string;
     message: NormalizedMessage;
     role: 'user' | 'assistant';
     actor?: MessageActor | undefined;

@@ -117,7 +117,7 @@ function legacyRecord() {
   return {
     id: 'legacy-record-1',
     pluginId: 'official.piwigo-gallery',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     key: 'upload-batch:batch-1',
     valueJson: legacyBatch()
   };
@@ -127,7 +127,7 @@ function legacyBatch() {
   return {
     id: 'batch-1',
     status: 'expired',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupWid: 'target@g.us',
     chatId: 'target@g.us',
     actorWid: 'actor@c.us',

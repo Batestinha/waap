@@ -12,7 +12,7 @@ export interface PluginCommandExecutionInput {
   body: string;
   message: NormalizedMessage;
   actor?: MessageActor | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   privateTargetId?: string | undefined;
   dispatchResponse?: boolean | undefined;
   approvedBinding?: string | undefined;
@@ -27,7 +27,7 @@ export interface PluginCommandExecutionResult {
   metadata: ResolvedCommandMetadata;
   outcome?: RoutedCommandResult['outcome'];
   selection?: RoutedCommandResult['privateManagedTargetSelection'];
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;

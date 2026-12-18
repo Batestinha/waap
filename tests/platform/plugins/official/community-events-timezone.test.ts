@@ -68,7 +68,7 @@ describe('event timezone declarations', () => {
       await migratePluginDatabases({ ...options, packageDir: path.resolve('.cache/official-plugin-tests/community-events/src') });
       const db = eventsDatabase(registry);
       const event = {
-        id: 'event-tokyo', scopeId: 'scope-1', groupId: 'source-group', groupWid: 'source@g.us', profileId: 'climbing',
+        id: 'event-tokyo', unitId: 'scope-1', groupId: 'source-group', groupWid: 'source@g.us', profileId: 'climbing',
         profileRevision: 'test-revision', profileLabel: 'Climbing', actorIdentityId: 'creator', actorWid: 'creator@lid', actorLabel: 'Creator',
         announcementGroupWid: 'announce@g.us', pollOptions: [], responseClasses: [], answers: {},
         startsAt: '2026-07-18T00:30:00Z', timezone: 'Asia/Tokyo', closeAt: '2026-07-17T00:30:00Z', cleanupAt: '2026-07-19T00:30:00Z',

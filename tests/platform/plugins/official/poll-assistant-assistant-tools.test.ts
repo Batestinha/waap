@@ -58,7 +58,7 @@ describe('official.poll-assistant assistant tools', () => {
         tiePolicy: { kind: 'authorized_choice' },
         electorate: { kind: 'members_at_publication' }
       }),
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       groupId: 'group-1',
       creatorIdentityId: 'identity-creator',
@@ -154,7 +154,7 @@ describe('official.poll-assistant assistant tools', () => {
         payload: expect.objectContaining({
           pluginId: POLL_ASSISTANT_PLUGIN_ID,
           jobName: 'poll.finalize',
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           groupWid: 'group@g.us'
         })
       }),
@@ -181,7 +181,7 @@ describe('official.poll-assistant assistant tools', () => {
         tiePolicy: { kind: 'authorized_choice' },
         electorate: { kind: 'members_at_publication' }
       }),
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       groupId: 'group-1',
       creatorIdentityId: 'identity-creator',
@@ -221,7 +221,7 @@ function assistantToolContext(
   identityId = 'identity-creator'
 ): AssistantToolContext {
   return {
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

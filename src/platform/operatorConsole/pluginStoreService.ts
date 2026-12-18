@@ -82,9 +82,9 @@ export interface OperatorConsoleRegistryStatus extends OperatorConsoleRegistrySo
   registryName?: string | undefined;
 }
 
-/** Store responses keep the stored name `scopeId` for a plugin instance's Bot Profile, as before the rename. */
-function storedInstanceRow<T extends { botProfileId: string }>({ botProfileId, ...row }: T): Omit<T, 'botProfileId'> & { scopeId: string } {
-  return { ...row, scopeId: botProfileId };
+/** Store responses keep the stored name `profileId` for a plugin instance's Bot Profile, as before the rename. */
+function storedInstanceRow<T extends { botProfileId: string }>({ botProfileId, ...row }: T): Omit<T, 'botProfileId'> & { profileId: string } {
+  return { ...row, profileId: botProfileId };
 }
 
 export interface PluginStoreResponse {
@@ -318,7 +318,7 @@ export class PluginStoreService {
     const runtimeManifest = source?.plugin.manifest;
     const enabledScopes = store.instances
       .filter((instance) => instance.pluginId === pluginId && instance.enabled === true)
-      .map((instance) => instance.scopeId);
+      .map((instance) => instance.profileId);
     return {
       generatedAt: new Date().toISOString(),
       coreApiVersion: PLUGIN_CORE_API_VERSION,
@@ -572,26 +572,26 @@ export class PluginStoreService {
     return result;
   }
 
-  async enable(pluginId: string, scopeId: string, context: PluginStoreRuntimeContext) {
+  async enable(pluginId: string, profileId: string, context: PluginStoreRuntimeContext) {
     const manager = await this.createPluginManager(context);
-    await manager.setEnabled(pluginId, scopeId, true);
-    await this.auditOperatorConsole('plugin.enabled', { pluginId, scopeId }, scopeId);
-    return { ok: true, pluginId, scopeId, enabled: true };
+    await manager.setEnabled(pluginId, profileId, true);
+    await this.auditOperatorConsole('plugin.enabled', { pluginId, profileId }, profileId);
+    return { ok: true, pluginId, profileId, enabled: true };
   }
 
-  async disable(pluginId: string, scopeId: string, context: PluginStoreRuntimeContext) {
+  async disable(pluginId: string, profileId: string, context: PluginStoreRuntimeContext) {
     const manager = await this.createPluginManager(context);
-    await manager.setEnabled(pluginId, scopeId, false);
-    await this.auditOperatorConsole('plugin.disabled', { pluginId, scopeId }, scopeId);
-    return { ok: true, pluginId, scopeId, enabled: false };
+    await manager.setEnabled(pluginId, profileId, false);
+    await this.auditOperatorConsole('plugin.disabled', { pluginId, profileId }, profileId);
+    return { ok: true, pluginId, profileId, enabled: false };
   }
 
-  async configure(pluginId: string, scopeId: string, config: unknown, context: PluginStoreRuntimeContext,
+  async configure(pluginId: string, profileId: string, config: unknown, context: PluginStoreRuntimeContext,
     actorIdentityId?: string, source: 'operator-console' | 'operator-console-machine' = 'operator-console') {
     const manager = await this.createPluginManager(context);
-    await manager.configure(pluginId, scopeId, config);
-    await this.auditOperatorConsole('plugin.config.updated', { pluginId, scopeId, updatedKeys: Object.keys(asRecord(config)) }, scopeId, actorIdentityId, source);
-    return { ok: true, pluginId, scopeId };
+    await manager.configure(pluginId, profileId, config);
+    await this.auditOperatorConsole('plugin.config.updated', { pluginId, profileId, updatedKeys: Object.keys(asRecord(config)) }, profileId, actorIdentityId, source);
+    return { ok: true, pluginId, profileId };
   }
 
   async createPluginManager(context?: PluginStoreRuntimeContext | undefined, activationGraceMs?: number): Promise<PluginManager> {
@@ -953,16 +953,15 @@ export class PluginStoreService {
   private async auditOperatorConsole(
     action: string,
     targetJson: Record<string, unknown>,
-    scopeId?: string | undefined,
+    profileId?: string | undefined,
     actorIdentityId?: string | undefined,
     source: 'operator-console' | 'operator-console-machine' = 'operator-console'
   ): Promise<void> {
     await this.audit.record({
       ...(actorIdentityId ? { actorIdentityId } : {}),
-      ...(scopeId ? { scopeId } : {}),
       action,
       targetJson,
-      metadataJson: { source }
+      metadataJson: { source, ...(profileId ? { profileId } : {}) }
     });
   }
 }
@@ -1220,7 +1219,7 @@ function dependencyStatus<T extends PluginDependency | PluginIntegration>(
       installedVersion: installed?.version,
       enabledScopes: instances
         .filter((instance) => instance.pluginId === pluginId && instance.enabled === true)
-        .map((instance) => instance.scopeId)
+        .map((instance) => instance.profileId)
     };
   });
 }

@@ -53,7 +53,7 @@ describe('Workspace connector sessions', () => {
       catalogRevision: 7,
       catalogDigestSha256,
       capabilityId: 'documents.submit.v1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       actor,
       input: { kind: 'choice', choiceId: 'choice-b' }
@@ -159,12 +159,12 @@ describe('Workspace connector sessions', () => {
       actor,
       actorPrivateChatId: '351911111111@c.us',
       actorMentionWid: '351911111111@c.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       origin: { chatId: 'group@g.us', surface: 'group' },
       groupWid: 'group@g.us',
       scopeEvidence: {
         kind: 'group_membership',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupChatId: 'group@g.us',
         actorIsCurrentMember: true,
         checkedAt: '2026-08-25T00:00:00.000Z'
@@ -382,7 +382,7 @@ describe('Workspace connector sessions', () => {
       'wabp-primary',
       {
         pluginId: workspaceConnectorManifest.pluginId,
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupWid: 'group@g.us',
         receivedAt: new Date('2026-08-25T00:00:00.000Z'),
         runAt: new Date(timer.fireAt),
@@ -427,7 +427,7 @@ describe('Workspace connector sessions', () => {
       }),
       actorIdentityId: actor.identityId,
       actorWid: '351911111111@c.us',
-      scopeIds: ['scope-1'],
+      unitIds: ['scope-1'],
       cancelledFlows: []
     })).resolves.toMatchObject({ cancelled: true, text: 'Cancelled.' });
     expect(continueSessionV2).toHaveBeenCalledWith(expect.objectContaining({
@@ -452,7 +452,7 @@ async function remember(
     },
     actorIdentityId: actor.identityId,
     actor,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     chatId: 'group@g.us',
     groupWid: 'group@g.us',
     capabilityId: 'documents.submit.v1',
@@ -494,12 +494,12 @@ async function rememberV2(
     actor,
     actorPrivateChatId: '351911111111@c.us',
     actorMentionWid: '351911111111@c.us',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     origin: { chatId: 'group@g.us', surface: 'group' },
     groupWid: 'group@g.us',
     scopeEvidence: {
       kind: 'group_membership',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupChatId: 'group@g.us',
       actorIsCurrentMember: true,
       checkedAt: '2026-08-25T00:00:00.000Z'
@@ -563,7 +563,7 @@ function messageEvent(
 ): PluginMessageEvent {
   return {
     pluginId: workspaceConnectorManifest.pluginId,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

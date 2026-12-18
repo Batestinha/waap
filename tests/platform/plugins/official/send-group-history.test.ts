@@ -113,7 +113,7 @@ describe('official.send-group-history', () => {
     const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({ action: 'join' })));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
@@ -586,7 +586,7 @@ describe('official.send-group-history', () => {
     await hookActions(hooks.onParticipantChange?.(participantEvent()));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
@@ -895,7 +895,7 @@ describe('official.send-group-history', () => {
     const first = await hookActions(hooks.onParticipantChange?.(event));
     const second = await hookActions(hooks.onParticipantChange?.({
       ...event,
-      scopeId: 'scope-2'
+      unitId: 'scope-2'
     }));
 
     expect(first.some((action) => action.type === 'message.sendTextAndDocument')).toBe(true);
@@ -933,7 +933,7 @@ describe('official.send-group-history', () => {
     })));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorWid: '351999000104@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
@@ -1002,7 +1002,7 @@ async function hookActions(value: Promise<PluginAction[] | void> | PluginAction[
 function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {}): PluginParticipantChangeEvent {
   return {
     pluginId: sendGroupHistoryManifest.pluginId,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

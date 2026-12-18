@@ -49,10 +49,10 @@ describe('console-view.v1', () => {
   });
 
   it('fills an action URL from the console context and its own params, and refuses unfilled placeholders', () => {
-    const template = '/api/v1/plugins/vendor.events/:scopeId/operations/terminate?eventId=:eventId';
-    expect(consoleViewActionUrl(template, { scopeId: 'scope 1' }, { eventId: 'e/1' }))
+    const template = '/api/v1/plugins/vendor.events/:unitId/operations/terminate?eventId=:eventId';
+    expect(consoleViewActionUrl(template, { unitId: 'scope 1' }, { eventId: 'e/1' }))
       .toBe('/api/v1/plugins/vendor.events/scope%201/operations/terminate?eventId=e%2F1');
-    expect(() => consoleViewActionUrl(template, { scopeId: 's' })).toThrow('unfilled placeholder');
+    expect(() => consoleViewActionUrl(template, { unitId: 's' })).toThrow('unfilled placeholder');
   });
 
   it('accepts weekday lists and local times, and refuses malformed ones', () => {

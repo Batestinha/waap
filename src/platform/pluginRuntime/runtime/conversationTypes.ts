@@ -33,7 +33,7 @@ export interface AssistantConversationRuntime {
   explainPermission?: ((input: {
     actorIdentityId: string;
     action: string;
-    scopeId: string;
+    unitId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -45,7 +45,7 @@ export interface AssistantConversationRuntime {
   assistantTools?: AssistantTool[] | undefined;
   runRegistry?: AssistantRunRegistry | undefined;
   resolveQuoteThread?: ((input: {
-    scopeId: string;
+    unitId: string;
     message: NormalizedMessage;
     actor: MessageActor;
     question: string;
@@ -58,7 +58,7 @@ export interface AssistantConversationRuntime {
   /** Favourite stickers and conversation media, for native replies. */
   replyMedia?: AssistantReplyMediaSource | undefined;
   rememberQuoteThreadMessage?: ((input: {
-    scopeId: string;
+    unitId: string;
     message: NormalizedMessage;
     role: 'user' | 'assistant';
     actor?: MessageActor | undefined;
@@ -69,7 +69,7 @@ export interface AssistantConversationRuntime {
     storeText?: boolean | undefined;
   }) => Promise<void>) | undefined;
   resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
-  resolveScopeLocale?: ((scopeId: string) => Promise<ResolvedLocale>) | undefined;
+  resolveScopeLocale?: ((unitId: string) => Promise<ResolvedLocale>) | undefined;
   translateResolvedLocale?: ((locale: ResolvedLocale) => TranslateFn) | undefined;
   sendStatusText?: ((input: {
     chatId: string;
@@ -83,7 +83,7 @@ export interface AssistantConversationRuntime {
 export interface AssistantConversationInput {
   message: NormalizedMessage;
   actor: MessageActor;
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
@@ -154,7 +154,7 @@ export interface AssistantHelpConversationInput extends Omit<AssistantConversati
 export interface ManagedAssistantPermissionInput {
   actorIdentityId: string;
   action: 'assistant.allowed';
-  scopeId: string;
+  unitId: string;
   pluginId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -173,7 +173,7 @@ export type ExplainManagedAssistantPermission = (
 ) => Promise<ManagedAssistantPermissionDecision>;
 
 interface FlowHelpScope {
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   config: AssistantConfig;
@@ -188,7 +188,7 @@ export interface ConversationProvider {
   privateFollowUpTask(runs: WorkflowRunRecord[]): WorkflowRunRecord | undefined;
   explainManagedAssistantAccess(input: {
     actorIdentityId: string;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     config: Pick<AssistantConfig, 'access'>;

@@ -38,12 +38,12 @@ export interface ManagedGroupCapabilities {
   identityAccess?: PluginIdentityAccess | undefined;
   catalog?: {
     listManifests(): PluginManifest[];
-    enabledFor(pluginId: string, scopeId: string): Promise<boolean>;
-    configFor(pluginId: string, scopeId: string, actorIdentityId?: string): Promise<Record<string, unknown>>;
+    enabledFor(pluginId: string, unitId: string): Promise<boolean>;
+    configFor(pluginId: string, unitId: string, actorIdentityId?: string): Promise<Record<string, unknown>>;
   } | undefined;
   getGroupMetadataSnapshot?(groupWid: string): Promise<GroupMetadataSnapshot>;
   getCommunityLinkedGroups?(parentCommunityWid: string): Promise<CommunityLinkedGroup[]>;
-  setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  setConfig?(unitId: string, config: Record<string, unknown>): Promise<void>;
   sendAssistantStatusText?: ((input: { chatId: string; text: string } & SendTextOptions) => Promise<void>) | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
@@ -51,8 +51,8 @@ export interface ManagedGroupCapabilities {
   isKnownContact?(wid: string): Promise<boolean>;
   transportProviderReady?(providerId: string): Promise<boolean>;
   protectedWidsForActions?(): Promise<string[]>;
-  communityGroupWidForScope?: ((scopeId: string) => Promise<string | undefined>) | undefined;
-  communityAnnouncementGroupWidForScope?(scopeId: string): Promise<string | undefined>;
+  communityGroupWidForScope?: ((unitId: string) => Promise<string | undefined>) | undefined;
+  communityAnnouncementGroupWidForScope?(unitId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget?(
     input: CommunitySuggestionTargetInput
   ): Promise<CommunitySuggestionTarget>;
@@ -75,27 +75,21 @@ export interface ManagedGroupCapabilities {
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup?(input: {
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     chatId: string;
     displayName?: string | undefined;
   }): Promise<void>;
   detachManagedGroup?(input: {
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     chatId: string;
   }): Promise<void>;
   removeParticipant?(chatId: string, participantWid: string): Promise<void>;
   leaveGroup?(chatId: string): Promise<void>;
   dismantleManagedGroup?(input: {
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     chatId: string;
     reason?: string | undefined;
   }): Promise<PluginGroupDismantleResult>;
@@ -107,7 +101,7 @@ export interface ManagedGroupCapabilities {
   ): Promise<OutboundSendResult>;
   deleteMessage?(messageId: string): Promise<MessageDeletionResult>;
   setGroupSubject?(chatId: string, subject: string): Promise<void>;
-  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   /** Community or standalone scope that owns member preferences and editions. */
   memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
@@ -115,10 +109,10 @@ export interface ManagedGroupCapabilities {
   /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled scope. */
   /** Core API 0.3.77: what the plugin could suspend in an enabled scope, and whether the operator allows it. */
   /** Durable outbox status for a private text sent with this plugin, scope and idempotency key. */
-  privateTextReceipt?: ((scopeId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
+  privateTextReceipt?: ((unitId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
-  currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
+  currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<string[]>) | undefined;
 }
 export interface ManagedGroupCommandContext<Configuration = unknown> extends DurablePluginCommandContext<Configuration>, ManagedGroupCapabilities {
   unitId?: string | undefined;
@@ -160,7 +154,7 @@ export function pluginWorkflowOperationContext<Configuration>(context: ManagedGr
 export interface ManagedGroupPlugin<Configuration = unknown> extends PluginAuthorization {
   registerConsoleOperations?: import('./console-operations').ConsolePlugin['registerConsoleOperations'];
   manifest: PluginManifest;
-  resolveGroupTimezone?(context: { scopeId: string; groupWid: string; databases?: PluginDatabaseRegistry | undefined }):
+  resolveGroupTimezone?(context: { unitId: string; groupWid: string; databases?: PluginDatabaseRegistry | undefined }):
     { timezone: string; resourceId: string } | undefined | Promise<{ timezone: string; resourceId: string } | undefined>;
   lifecycle?: PluginLifecycleHooks | undefined;
   /**

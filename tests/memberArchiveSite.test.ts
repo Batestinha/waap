@@ -60,7 +60,7 @@ function staticRoot(): string {
 describe('WABP member archive site', () => {
   it('reads the native mode from WABP_ARCHIVE_PUBLIC_URL, Topomare mode taking precedence', () => {
     expect(chatArchiveWebConfigFromAppConfig({ WABP_ARCHIVE_PUBLIC_URL: 'http://archive.club.lan:3101/' } as never))
-      .toEqual({ mode: 'native', issuer: NATIVE_ARCHIVE_ISSUER, clientId: '', allowedScopeIds: [], publicUrl: 'http://archive.club.lan:3101' });
+      .toEqual({ mode: 'native', issuer: NATIVE_ARCHIVE_ISSUER, clientId: '', allowedUnitIds: [], publicUrl: 'http://archive.club.lan:3101' });
     expect(chatArchiveWebConfigFromAppConfig({} as never)).toBeUndefined();
     expect(() => nativeArchiveOrigin('https://x.example/path')).toThrow();
   });
@@ -75,7 +75,7 @@ describe('WABP member archive site', () => {
   it('uses a sign-in link once, before it expires, unless the member was revoked', async () => {
     const db = memoryDb();
     const now = new Date('2026-12-02T12:00:00Z');
-    const url = await mintArchiveSignInLink(db as never, { identityId: 'identity-1', runtimeBindingId: 'bot-1', publicUrl: SITE, scopeId: 'scope-a', chatId: 'chat-9', now });
+    const url = await mintArchiveSignInLink(db as never, { identityId: 'identity-1', runtimeBindingId: 'bot-1', publicUrl: SITE, unitId: 'scope-a', chatId: 'chat-9', now });
     const parsed = new URL(url);
     expect(parsed.origin).toBe(SITE);
     expect(parsed.searchParams.get('workspace')).toBe('scope:scope-a');
@@ -120,7 +120,7 @@ describe('WABP member archive site', () => {
     const envelope = JSON.parse(String(init!.body));
     expect(envelope).toMatchObject({ schemaVersion: 2,
       request: { op: 'catalog', schemaVersion: 1, actor: { issuer: NATIVE_ARCHIVE_ISSUER, subject: 'identity-1', accountId: 'identity-1' } },
-      authorization: { installationId: NATIVE_ARCHIVE_INSTALLATION_ID, identityIds: ['identity-1'], scopeIds: ['scope-a', 'scope-b'] } });
+      authorization: { installationId: NATIVE_ARCHIVE_INSTALLATION_ID, identityIds: ['identity-1'], unitIds: ['scope-a', 'scope-b'] } });
 
     const logout = await site.inject({ method: 'POST', url: '/api/logout', headers: { host: HOST, origin: SITE, cookie } });
     expect(logout.statusCode).toBe(204);

@@ -65,7 +65,7 @@ describe('command target resolution', () => {
       }),
       command: command('/pm who-can plugin.configure'),
       message: privateMessage(),
-      scopeId: 'scope-current'
+      unitId: 'scope-current'
     });
 
     expect(resolution).toMatchObject({

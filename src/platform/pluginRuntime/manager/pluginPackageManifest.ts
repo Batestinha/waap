@@ -508,7 +508,7 @@ export const pluginPackageManifestSchema = z.object({
   const installationPanelIds = new Set((manifest.operatorConsole.extensions ?? [])
     .filter(extension => extension.targets.length === 1 && extension.targets[0] === 'installation')
     .flatMap(extension => extension.panelIds));
-  const operationPrefix = `/api/v1/plugins/${manifest.pluginId}/:${manifest.sdkVersion ? "unitId" : "scopeId"}/operations/`;
+  const operationPrefix = `/api/v1/plugins/${manifest.pluginId}/:unitId/operations/`;
   for (const [index, panel] of manifest.operatorConsole.panels.entries()) {
     if (!installationPanelIds.has(panel.id)) continue;
     const valid = panel.builderId === 'generic.console-view.v1'
@@ -724,10 +724,11 @@ export function assertPluginPackageDeclaresRelationships(packageManifest: Plugin
 }
 
 export function assertRegistryRelationshipsMatchPackage(
-  release: Pick<PluginPackageManifest, 'execution' | 'dependencies' | 'integrations' | 'memberSubscriptions' | 'aiTasks'
+  release: Pick<PluginPackageManifest, 'sdkVersion' | 'execution' | 'dependencies' | 'integrations' | 'memberSubscriptions' | 'aiTasks'
     | 'operationCatalogVersion' | 'operationPermissions'>,
   packageManifest: PluginPackageManifest
 ): void {
+  compareJson('sdkVersion', release.sdkVersion, packageManifest.sdkVersion, 'Registry');
   compareJson('execution', release.execution, packageManifest.execution, 'Registry');
   compareJson('aiTasks', release.aiTasks ?? [], packageManifest.aiTasks ?? [], 'Registry');
   compareJson('memberSubscriptions', release.memberSubscriptions, packageManifest.memberSubscriptions, 'Registry');
@@ -959,7 +960,7 @@ export function pluginPanelProblems(
   if (operations.get(`${manifest.pluginId}.${panel.stateOperation}`) !== 'read') {
     problems.push(`Panel state operation ${panel.stateOperation} is not a declared read operation`);
   }
-  const prefix = `/api/v1/plugins/${manifest.pluginId}/:${panel.builderEndpoints.state?.includes("/:unitId/") ? "unitId" : "scopeId"}/operations/`;
+  const prefix = `/api/v1/plugins/${manifest.pluginId}/:unitId/operations/`;
   for (const [name, endpoint] of Object.entries(panel.builderEndpoints)) {
     if (GENERIC_PANEL_HOST_ENDPOINTS.has(endpoint)) continue;
     const match = endpoint.startsWith(prefix) ? /^([A-Za-z][A-Za-z0-9_-]*)(\?[A-Za-z0-9_]+=:[A-Za-z0-9_]+(&[A-Za-z0-9_]+=:[A-Za-z0-9_]+)*)?$/.exec(endpoint.slice(prefix.length)) : null;

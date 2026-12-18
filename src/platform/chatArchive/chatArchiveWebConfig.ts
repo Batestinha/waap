@@ -14,7 +14,7 @@ export interface ChatArchiveWebConfig {
   issuer: string;
   clientId: string;
   /** Topomare: the explicit allowlist. Native: every non-global scope of the account (refreshed by the runtime). */
-  allowedScopeIds: string[];
+  allowedUnitIds: string[];
   publicUrl: string;
 }
 
@@ -24,19 +24,19 @@ export function chatArchiveWebConfigFromAppConfig(config: Pick<AppConfig,
   if (config.TOPOMARE_CHATARCHIVE_MODE === 'active') {
     const issuer = parseCanonicalHttpsIssuer(config.TOPOMARE_OIDC_ISSUER ?? '');
     const clientId = config.TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID?.trim() ?? '';
-    const allowedScopeIds = [...new Set(config.TOPOMARE_CHATARCHIVE_SCOPE_IDS ?? [])];
-    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/u.test(clientId) || !allowedScopeIds.length) {
+    const allowedUnitIds = [...new Set(config.TOPOMARE_CHATARCHIVE_SCOPE_IDS ?? [])];
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/u.test(clientId) || !allowedUnitIds.length) {
       throw new Error('Active Chat Archive requires its dedicated service client and explicit scope allowlist.');
     }
     const url = new URL(config.TOPOMARE_CHATARCHIVE_PUBLIC_URL ?? '');
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
       throw new Error('Active Chat Archive requires a canonical HTTPS public origin.');
     }
-    return { mode: 'topomare', issuer, clientId, allowedScopeIds, publicUrl: url.origin };
+    return { mode: 'topomare', issuer, clientId, allowedUnitIds, publicUrl: url.origin };
   }
   const nativeUrl = config.WABP_ARCHIVE_PUBLIC_URL?.trim();
   if (!nativeUrl) return undefined;
-  return { mode: 'native', issuer: NATIVE_ARCHIVE_ISSUER, clientId: '', allowedScopeIds: [], publicUrl: nativeArchiveOrigin(nativeUrl) };
+  return { mode: 'native', issuer: NATIVE_ARCHIVE_ISSUER, clientId: '', allowedUnitIds: [], publicUrl: nativeArchiveOrigin(nativeUrl) };
 }
 
 /** WABP's own archive site origin: a bare http(s) origin (http only for loopback, LAN or tailnet installs). */

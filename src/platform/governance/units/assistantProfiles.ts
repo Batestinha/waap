@@ -10,7 +10,7 @@ import type { PrivateContext } from './privateContextResolver';
  */
 export interface AssistantTargetLike {
   id: string;
-  scopeId: string;
+  unitId: string;
   displayName: string;
   matchNames: string[];
 }
@@ -28,7 +28,7 @@ export async function expandAssistantTargetsByProfile<T extends AssistantTargetL
   const contexts = assistantContexts(input.contexts);
   const expanded: Array<T & { botProfileId?: string | undefined }> = [];
   for (const target of input.targets) {
-    const mine = contexts.filter((context) => context.unitId === target.scopeId);
+    const mine = contexts.filter((context) => context.unitId === target.unitId);
     if (!mine.length) {
       expanded.push(target);
       continue;
@@ -57,13 +57,13 @@ export function rememberedAssistantTarget<T extends AssistantTargetLike & { botP
   targets: readonly T[], remembered: PrivateContext | undefined
 ): T | undefined {
   if (!remembered || remembered.source === 'PRIVATE') return undefined;
-  return targets.find((target) => target.scopeId === remembered.unitId && target.botProfileId === remembered.botProfileId);
+  return targets.find((target) => target.unitId === remembered.unitId && target.botProfileId === remembered.botProfileId);
 }
 
 /** The context an answered target stands for, to remember the person's answer. */
 export function contextForAssistantTarget(
-  target: { scopeId: string; botProfileId?: string | undefined }, contexts: readonly PrivateContext[]
+  target: { unitId: string; botProfileId?: string | undefined }, contexts: readonly PrivateContext[]
 ): PrivateContext | undefined {
   if (!target.botProfileId) return undefined;
-  return assistantContexts(contexts).find((context) => context.unitId === target.scopeId && context.botProfileId === target.botProfileId);
+  return assistantContexts(contexts).find((context) => context.unitId === target.unitId && context.botProfileId === target.botProfileId);
 }

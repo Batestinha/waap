@@ -40,14 +40,14 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     const session = await db.whatsAppSession.create({ data: { id: binding, whatsAppAccountId: account, localAuthPath: '' } });
     await db.runtimeBinding.create({ data: { id: binding, whatsAppAccountId: account, whatsAppSessionId: session.id } });
     await db.botProfile.create({ data: { id: parent, kind: 'GROUP_BUNDLE', name: 'Parent', whatsAppAccountId: account } });
-    await db.botProfile.create({ data: { id: scope, kind: 'GROUP_BUNDLE', name: 'Example scope', whatsAppAccountId: account, parentScopeId: parent } });
+    await db.botProfile.create({ data: { id: scope, kind: 'GROUP_BUNDLE', name: 'Example scope', whatsAppAccountId: account, parentProfileId: parent } });
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: parent, enabled: true,
       configJson: { enabled: true, model: { provider: 'openai' } } } });
     await db.bot.create({ data: { id: owner, name: 'Test', whatsAppAccountId: account,
       units: { create: { id: unit, kind: 'ACCOUNT', name: 'Self' } }, routes: { create: { surface: 'self', profileId: scope } } } });
-    const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, scopeId: scope, ...direction }, now);
-    await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', scopeId: scope })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(aiRoutingPreview(db, { scopeId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
+    const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, unitId: scope, ...direction }, now);
+    await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', unitId: scope })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(aiRoutingPreview(db, { unitId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
     const usage = await db.assistantModelUsage.count(), quota = await db.pluginQuotaUsage.count();
     const cloudRow = await db.assistantModelAccount.create({ data: { id: cloud, label: 'Cloud account', provider: 'openai', accessType: 'api',
       model: cloud, position: 0, health: 'ready', encryptedCredential: 'test-secret-marker' } });

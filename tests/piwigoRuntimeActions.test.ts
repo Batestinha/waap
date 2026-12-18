@@ -63,7 +63,7 @@ describe('Piwigo plugin external actions', () => {
     });
     const payload = {
       eventId: 'upload-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -90,7 +90,7 @@ describe('Piwigo plugin external actions', () => {
         payload: expect.objectContaining({
           pluginId: PIWIGO_GALLERY_PLUGIN_ID,
           jobName: 'piwigo-gallery.announce-new-album',
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           groupWid: 'announcements@g.us'
         })
       }),
@@ -130,7 +130,7 @@ describe('Piwigo plugin external actions', () => {
 
     await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       eventId: 'webui:scope-1:album-73:image-901',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 73,
       albumName: 'WebUI Summer Upload',
       siteLabel: 'topomare.de',
@@ -174,7 +174,7 @@ describe('Piwigo plugin external actions', () => {
       }
     });
     const base = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -242,7 +242,7 @@ describe('Piwigo plugin external actions', () => {
       }
     });
     const base = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -312,7 +312,7 @@ describe('Piwigo plugin external actions', () => {
     });
     const base = {
       eventId: 'upload-token-only',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -364,7 +364,7 @@ describe('Piwigo plugin external actions', () => {
       }
     });
     const base = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -395,7 +395,7 @@ describe('Piwigo plugin external actions', () => {
 
     await expect(harness.actions.execute(PIWIGO_GALLERY_EXTERNAL_ACTIONS.albumUploadObserved, {
       eventId: 'webui:scope-1:image-100',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumName: 'Unscoped album identity',
       siteLabel: 'topomare.de',
       userDisplayName: 'Piwigo Administrator',
@@ -413,7 +413,7 @@ describe('Piwigo plugin external actions', () => {
       }
     });
     const base = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -462,7 +462,7 @@ describe('Piwigo plugin external actions', () => {
     const harness = await createHarness({ config });
     const payload = {
       eventId: 'upload-config-retry',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -499,7 +499,7 @@ describe('Piwigo plugin external actions', () => {
       }
     });
     const base = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -576,7 +576,7 @@ describe('Piwigo plugin external actions', () => {
       }
     });
     const base = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -642,7 +642,7 @@ describe('Piwigo plugin external actions', () => {
       }
     });
     const base = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -744,7 +744,7 @@ describe('Piwigo plugin external actions', () => {
     });
     const payload = {
       eventId: 'upload-default',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       albumId: 42,
       albumName: 'Praia',
       siteLabel: 'topomare.de',
@@ -824,16 +824,16 @@ async function createHarness(options: HarnessOptions = {}) {
     }),
     enabledFor: vi.fn(async () => true),
     communityAnnouncementGroupWidForScope: vi.fn(async () => options.defaultAnnouncementGroupWid),
-    coveredGroupsForScope: vi.fn(async (scopeId: string) =>
+    coveredGroupsForScope: vi.fn(async (unitId: string) =>
       (options.coveredGroupWids ?? ['announcements@g.us']).map((groupWid, index) => ({
-        scopeId,
+        unitId,
         groupId: `group-${index}`,
         groupWid,
         managementMode: 'MANAGE' as const
       })))
   }) as unknown as PluginExternalActionRegistrationContext;
   const registrations = createPiwigoGalleryExternalActions(context);
-  const isEnabled = vi.fn(async (_pluginId: string, scopeId: string) => scopeId === 'scope-1');
+  const isEnabled = vi.fn(async (_pluginId: string, unitId: string) => unitId === 'scope-1');
   const actions = new PluginExternalActionRegistry({
     pluginManager: { isEnabled },
     isPluginLoaded: (pluginId) => pluginId === PIWIGO_GALLERY_PLUGIN_ID,

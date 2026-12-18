@@ -4,13 +4,13 @@ import { Prisma } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 
 const migrationPath = path.resolve(
-  'prisma/migrations/20260805040000_authoritative_identity_address_invariants/migration.sql'
+  'prisma/upgrades/20260805040000_authoritative_identity_address_invariants/migration.sql'
 );
 const accountIdentityMigrationPath = path.resolve(
-  'prisma/migrations/20260805050000_authoritative_whatsapp_account_identity/migration.sql'
+  'prisma/upgrades/20260805050000_authoritative_whatsapp_account_identity/migration.sql'
 );
 const clearUnprovenAccountIdentityMigrationPath = path.resolve(
-  'prisma/migrations/20260805070000_clear_unproven_whatsapp_account_identity_bindings/migration.sql'
+  'prisma/upgrades/20260805070000_clear_unproven_whatsapp_account_identity_bindings/migration.sql'
 );
 
 describe('authoritative identity persistence invariants', () => {

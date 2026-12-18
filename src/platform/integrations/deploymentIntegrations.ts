@@ -16,7 +16,7 @@ export interface DeploymentBindingRoles {
   /** The bot sends sign-in codes or provisions registrations for the deployment. */
   registrationSender: boolean;
   /** Scopes the bot's members' archive website (the deployment's) serves. */
-  chatArchiveScopeIds: string[];
+  chatArchiveUnitIds: string[];
 }
 
 export function deploymentBindingRoles(settings: Record<string, unknown>): DeploymentBindingRoles {

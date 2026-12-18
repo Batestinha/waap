@@ -26,7 +26,7 @@ export function createPluginConsoleContext(input: {
   manager: Pick<PluginManager, 'resolveConfig' | 'configure' | 'isEnabled'>;
   archive?: PluginConsoleArchiveDependencies | undefined;
   mediaStore?: PluginConsoleMediaStore | undefined;
-  localeFor(scopeId: string): Promise<string>;
+  localeFor(unitId: string): Promise<string>;
   executeRuntimeAction: PluginConsoleContext['executeRuntimeAction'];
   actorWid(): string;
   actorIdentityId(): Promise<string>;
@@ -34,28 +34,25 @@ export function createPluginConsoleContext(input: {
 }): { context: PluginConsoleContext; close(): void } {
   const home = input.databaseHome ?? { rootDir: input.databaseRoot, owner: input.runtime.whatsAppAccountId };
   const registries: PluginDatabaseRegistry[] = [];
-  const unitId = input.unitId ?? (input.tool && (input.tool.target === 'group' || input.tool.target === 'community' || input.tool.domainId !== input.tool.profileId) ? input.tool.domainId : undefined);
+  const unitId = input.unitId;
   const scopes = new PluginConsoleScopeDirectory(input.db, input.runtime.whatsAppAccountId, unitId);
-  const groups = new PluginConsoleGroupDirectory(input.db, input.runtime, input.tool);
+  const groups = new PluginConsoleGroupDirectory(input.db, input.runtime, input.tool, unitId);
   const clock = new ScopeClockService(input.db, input.runtime.whatsAppAccountId);
   const settingsId = (id: string) => {
     if (input.profileId && (id === input.unitId || id === input.profileId)) return input.profileId;
-    if (input.tool && id === input.tool.domainId) return input.tool.profileId;
+    if (input.profileId) throw forbidden("This operation belongs to a different Bot Profile.", 403);
     if (input.unitId === id) throw forbidden("No Bot Profile is bound to this unit.", 403);
     return id;
   };
-  const assertScope = (scopeId: string) => scopes.assertScope(scopeId);
-  const assertProfile = async (scopeId: string) => {
-    if (!await consoleScopeExists(input.db, input.runtime.whatsAppAccountId, scopeId)) throw forbidden('Bot Profile not found.', 404);
+  const assertScope = (unitId: string) => scopes.assertScope(unitId);
+  const assertProfile = async (unitId: string) => {
+    if (!await consoleScopeExists(input.db, input.runtime.whatsAppAccountId, unitId)) throw forbidden('Bot Profile not found.', 404);
   };
   /** Resolve the clock from the profile selected for this operation. */
-  const clockFor = async (scopeId: string) => {
-
-    if (await input.db.botProfile.findFirst({ where: { id: scopeId, ...usableProfileWhere(input.runtime.whatsAppAccountId) }, select: { id: true } })) {
-      return clock.clockFor(scopeId);
-    }
-    const profile = await new UnitResolver(input.db, input.runtime.runtimeBindingId).profileForUnit(scopeId);
-    return profile ? createScopeClock(scopeId, await clock.resolve(profile)) : clock.defaultsClockFor(scopeId);
+  const clockFor = async (unitId: string) => {
+    const profile = input.unitId === unitId ? input.profileId
+      : await new UnitResolver(input.db, input.runtime.runtimeBindingId).profileForUnit(unitId);
+    return profile ? createScopeClock(unitId, await clock.resolve(profile)) : clock.defaultsClockFor(unitId);
   };
   const assertOperator = () => {
     if (input.declaration.authorization !== 'operator') throw forbidden('This operation has no operator authority.');
@@ -64,10 +61,10 @@ export function createPluginConsoleContext(input: {
     assertOperator();
     if (input.declaration.access !== 'mutation') throw forbidden('This console operation is read-only.');
   };
-  const read = async (scopeId: string) => {
-    scopeId = settingsId(scopeId);
-    await assertProfile(scopeId);
-    return input.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId: input.manifest.pluginId, botProfileId: scopeId } },
+  const read = async (profileId: string) => {
+    profileId = settingsId(profileId);
+    await assertProfile(profileId);
+    return input.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId: input.manifest.pluginId, botProfileId: profileId } },
       select: { id: true, configJson: true, updatedAt: true } });
   };
   const context: PluginConsoleContext = {
@@ -90,8 +87,8 @@ export function createPluginConsoleContext(input: {
       if (!await input.manager.isEnabled(input.manifest.pluginId, profileId)) return [];
       return profileExtensionChats(input.db, input.runtime.runtimeBindingId, profileId);
     },
-    localeFor: async scopeId => { await assertScope(scopeId); return input.localeFor(settingsId(scopeId)); },
-    clockFor: async scopeId => { await assertScope(scopeId); return clockFor(settingsId(scopeId)); },
+    localeFor: async unitId => { await assertScope(unitId); return input.localeFor(settingsId(unitId)); },
+    clockFor: async unitId => { await assertScope(unitId); return clockFor(unitId); },
     openDatabases() {
       const registry = createPluginDatabaseRegistry({ rootDir: home.rootDir,
         whatsAppAccountId: home.owner, pluginId: input.manifest.pluginId,
@@ -100,29 +97,29 @@ export function createPluginConsoleContext(input: {
       return registry;
     },
     configuration: {
-      enabled: async scopeId => { await assertProfile(settingsId(scopeId)); return input.manager.isEnabled(input.manifest.pluginId, settingsId(scopeId)); },
+      enabled: async profileId => { await assertProfile(settingsId(profileId)); return input.manager.isEnabled(input.manifest.pluginId, settingsId(profileId)); },
       read,
-      resolve: async scopeId => {
-        scopeId = settingsId(scopeId);
-        await assertProfile(scopeId);
-        return (await input.manager.resolveConfig(input.manifest.pluginId, scopeId)).config as Record<string, unknown>;
+      resolve: async profileId => {
+        profileId = settingsId(profileId);
+        await assertProfile(profileId);
+        return (await input.manager.resolveConfig(input.manifest.pluginId, profileId)).config as Record<string, unknown>;
       },
-      configure: async (scopeId, config) => {
-        scopeId = settingsId(scopeId);
-        assertMutation(); await assertProfile(scopeId);
-        await input.manager.configure(input.manifest.pluginId, scopeId, config);
+      configure: async (profileId, config) => {
+        profileId = settingsId(profileId);
+        assertMutation(); await assertProfile(profileId);
+        await input.manager.configure(input.manifest.pluginId, profileId, config);
       },
-      compareAndSet: async (scopeId, expected, config) => {
-        scopeId = settingsId(scopeId);
+      compareAndSet: async (profileId, expected, config) => {
+        profileId = settingsId(profileId);
         assertMutation();
         if (!config || typeof config !== 'object' || Array.isArray(config)) throw forbidden('Plugin configuration must be an object.', 400);
-        const current = await read(scopeId);
+        const current = await read(profileId);
         if (!current || current.id !== expected.id || current.updatedAt.getTime() !== expected.updatedAt.getTime()) return { count: 0 };
         const bound = input.manifest.scopeClock?.timezoneConfigPaths.length
-          ? bindScopeClockDefaults(record(config), input.manifest.scopeClock, (await clockFor(scopeId)).timezone) : config;
+          ? bindScopeClockDefaults(record(config), input.manifest.scopeClock, (await clock.clockFor(profileId)).timezone) : config;
         const parsed = input.manifest.configSchema.parse(bound);
         const preserved = preserveStoredScopeClockDefaults(parsed, input.manifest.scopeClock, record(current.configJson));
-        return input.db.pluginInstance.updateMany({ where: { id: current.id, pluginId: input.manifest.pluginId, botProfileId: scopeId,
+        return input.db.pluginInstance.updateMany({ where: { id: current.id, pluginId: input.manifest.pluginId, botProfileId: profileId,
           updatedAt: expected.updatedAt, botProfile: usableProfileWhere(input.runtime.whatsAppAccountId) },
           data: { configJson: preserved as Prisma.InputJsonObject } });
       }

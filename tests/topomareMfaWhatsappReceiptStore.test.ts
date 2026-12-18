@@ -126,7 +126,7 @@ describe('Prisma Topomare MFA WhatsApp receipt lifecycle', () => {
 describe('Topomare MFA WhatsApp append-only migration constraints', () => {
   it('pins privacy, lifecycle, uniqueness, rate, namespace, and evidence-retention invariants', () => {
     const sql = readFileSync(resolve(
-      'prisma/migrations/20260821010000_topomare_mfa_whatsapp_delivery/migration.sql'
+      'prisma/upgrades/20260821010000_topomare_mfa_whatsapp_delivery/migration.sql'
     ), 'utf8');
 
     expect(sql).toContain(`CHECK ("fingerprintKeyNamespace" = '${NAMESPACE}')`);
@@ -143,7 +143,7 @@ describe('Topomare MFA WhatsApp append-only migration constraints', () => {
     expect(sql).toContain('"providerReceiptHmac"');
 
     const recoverySql = readFileSync(resolve(
-      'prisma/migrations/20260827010000_topomare_mfa_password_recovery_purpose/migration.sql'
+      'prisma/upgrades/20260827010000_topomare_mfa_password_recovery_purpose/migration.sql'
     ), 'utf8');
     expect(recoverySql).toContain('DROP CONSTRAINT "TopomareMfaWhatsappReceipt_purpose_check"');
     expect(recoverySql).toContain("'TOPOMARE_LOGIN_OTP'");

@@ -38,12 +38,12 @@ export function semanticHumourCloudAllowed(config: SemanticHumourConfig): boolea
 const storedConfig = z.object({ enabledAt: z.string().datetime(), config: semanticHumourConfig }).strict();
 export type SemanticHumourPolicy = z.infer<typeof storedConfig>;
 
-export function semanticHumourSetting(whatsAppAccountId: string, scopeId: string, botIdentityId: string) {
-  return { whatsAppAccountId, key: 'assistant.personality.semanticHumour.' + botIdentityId + '.' + scopeId };
+export function semanticHumourSetting(whatsAppAccountId: string, unitId: string, botIdentityId: string) {
+  return { whatsAppAccountId, key: 'assistant.personality.semanticHumour.' + botIdentityId + '.' + unitId };
 }
-export async function readSemanticHumourPolicy(db: Prisma.TransactionClient, accountId: string, scopeId: string, botIdentityId: string) {
+export async function readSemanticHumourPolicy(db: Prisma.TransactionClient, accountId: string, unitId: string, botIdentityId: string) {
   const setting = await db.runtimeSetting.findUnique({
-    where: { whatsAppAccountId_key: semanticHumourSetting(accountId, scopeId, botIdentityId) }, select: { valueJson: true }
+    where: { whatsAppAccountId_key: semanticHumourSetting(accountId, unitId, botIdentityId) }, select: { valueJson: true }
   });
   const result = storedConfig.safeParse(setting?.valueJson);
   return result.success ? result.data : undefined;
@@ -53,16 +53,16 @@ export function semanticHumourSince(policy: SemanticHumourPolicy, archiveSince: 
   return new Date(Math.max(+archiveSince, Date.parse(policy.enabledAt) - policy.config.historyDays * 86_400_000));
 }
 
-export function semanticHumourQuotaKey(scopeId: string, cloud = false) {
-  return 'official.nl-assistant.humour.' + scopeId + (cloud ? '.cloud' : '');
+export function semanticHumourQuotaKey(unitId: string, cloud = false) {
+  return 'official.nl-assistant.humour.' + unitId + (cloud ? '.cloud' : '');
 }
 
 /** Read the same UTC daily and monthly counters the classifier reserves before dispatch. */
-export async function semanticHumourQuotaRemaining(db: Prisma.TransactionClient, binding: string, scopeId: string, botIdentityId: string,
+export async function semanticHumourQuotaRemaining(db: Prisma.TransactionClient, binding: string, unitId: string, botIdentityId: string,
   config: SemanticHumourConfig, now: Date) {
   const date = now.toISOString();
-  const general = semanticHumourQuotaKey(scopeId);
-  const cloud = semanticHumourQuotaKey(scopeId, true);
+  const general = semanticHumourQuotaKey(unitId);
+  const cloud = semanticHumourQuotaKey(unitId, true);
   const counts = await db.pluginQuotaUsage.findMany({ where: { runtimeBindingId: binding, identityId: botIdentityId, provider: 'semantic-humour',
     pluginId: { in: [general, cloud] }, periodKey: { in: [date.slice(0, 10), date.slice(0, 7)] } },
     select: { pluginId: true, periodKind: true, requestCount: true } });

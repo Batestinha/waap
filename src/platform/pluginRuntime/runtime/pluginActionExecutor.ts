@@ -57,15 +57,15 @@ type MessageSendAction = Extract<
 
 export interface PluginActionExecutorDeps {
   postSendPluginId?: string | undefined;
-  canApprove?: (scopeId: string, chatId: string) => Promise<boolean>;
-  coversGroup: (scopeId: string, groupId?: string, groupWid?: string) => Promise<boolean>;
+  canApprove?: (unitId: string, chatId: string) => Promise<boolean>;
+  coversGroup: (unitId: string, groupId?: string, groupWid?: string) => Promise<boolean>;
   /** The group's settings as last synced from WhatsApp (groupSettingsInEffect.ts); identical writes are skipped. */
   knownGroupSettings?: {
     read(groupWid: string): Promise<import('./groupSettingsInEffect').KnownGroupSettings | undefined>;
     record(groupWid: string, patch: Partial<Omit<import('./groupSettingsInEffect').KnownGroupSettings, 'observedAt'>>): Promise<void>;
   } | undefined;
   /** Send-time check of an automatic history delivery planned by `pluginId`. */
-  authorizeArrivalArchive?: ((pluginId: string, scopeId: string, sourceChatId: string, recipientWid: string) => Promise<boolean>) | undefined;
+  authorizeArrivalArchive?: ((pluginId: string, unitId: string, sourceChatId: string, recipientWid: string) => Promise<boolean>) | undefined;
   transport: TransportAdapter;
   queue: BotJobQueue;
   /**
@@ -87,19 +87,19 @@ export interface PluginActionExecutorDeps {
     | 'correlateGroupParticipantEvidence'
   >;
   dismantleManagedGroup?: ((input: {
-    scopeId: string;
+    unitId: string;
     chatId: string;
     source: PluginGroupDismantleSource;
   }) => Promise<DismantleManagedGroupResult>) | undefined;
   dismantleCommunity?: ((input: {
-    scopeId: string;
+    unitId: string;
     chatId: string;
     source: PluginGroupDismantleSource;
   }) => Promise<DismantleManagedGroupResult>) | undefined;
   afterGroupDismantle?: ((result: DismantleManagedGroupResult, source: PluginGroupDismantleSource) => Promise<void>) | undefined;
   afterMessageSend?: ((input: {
     pluginId: string;
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     managementMode?: ManagementMode | undefined;
@@ -112,7 +112,7 @@ export interface PluginActionExecutorDeps {
 export interface ExecutePluginActionInput {
   pluginId: string;
   manifest: PluginManifest;
-  scopeId: string;
+  unitId: string;
   actorIdentityId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -297,7 +297,7 @@ export class PluginActionExecutor {
     }
 
     if (input.action.type === 'group.approveMembershipRequest' && (this.deps.canApprove
-        ? !await this.deps.canApprove(input.scopeId, input.action.groupWid)
+        ? !await this.deps.canApprove(input.unitId, input.action.groupWid)
         : input.managementMode && input.managementMode !== 'MANAGE')) {
       const reason = 'Membership approval requires an explicit management assignment.';
       await this.audit(input, 'rejected', reason);
@@ -349,7 +349,7 @@ export class PluginActionExecutor {
         && 'chatId' in resolvedInput.action && !resolvedInput.action.chatId.endsWith('@g.us')) {
         if (conversation.originContext === 'group') {
           await new CommandConversationService().beforePrivateDelivery(conversation, resolvedInput.action.chatId,
-            this.deps.transport, await new I18nService({ db: prisma, profileForScope: runtimeProfileForScope(prisma) }).translatorForIdentity(conversation.actorIdentityId, input.scopeId));
+            this.deps.transport, await new I18nService({ db: prisma, profileForScope: runtimeProfileForScope(prisma) }).translatorForIdentity(conversation.actorIdentityId, input.unitId));
         }
         if ('privateDeliveryFallback' in resolvedInput.action) {
           const { privateDeliveryFallback: _removed, ...action } = resolvedInput.action;
@@ -428,7 +428,7 @@ export class PluginActionExecutor {
     if (target && intent) await this.deps.actionIntents!.store.mark(target, intent);
     await enqueueJob(this.deps.queue, 'plugin.deferredAction', {
       pluginId: input.pluginId,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
@@ -492,8 +492,8 @@ export class PluginActionExecutor {
     return this.deps.accessRestrictions;
   }
 
-  private async sourceGroupCovered(input: Pick<ExecutePluginActionInput, 'scopeId' | 'groupId' | 'groupWid'>): Promise<boolean> {
-    return (!input.groupId && !input.groupWid) || this.deps.coversGroup(input.scopeId, input.groupId, input.groupWid);
+  private async sourceGroupCovered(input: Pick<ExecutePluginActionInput, 'unitId' | 'groupId' | 'groupWid'>): Promise<boolean> {
+    return (!input.groupId && !input.groupWid) || this.deps.coversGroup(input.unitId, input.groupId, input.groupWid);
   }
 
   private async checkMessageSendCapabilities(chatId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
@@ -707,7 +707,7 @@ export class PluginActionExecutor {
           throw new Error('Checked private messages require a private destination without group fallback.');
         }
         const messageSlot = action.messageSlot?.key
-          ? { key: action.messageSlot.key, scopeId: action.messageSlot.scopeId ?? input.scopeId }
+          ? { key: action.messageSlot.key, unitId: action.messageSlot.unitId ?? input.unitId }
           : undefined;
         if (!action.text.trim() && !messageSlot) {
           throw new Error('message.sendText requires non-blank text.');
@@ -719,13 +719,13 @@ export class PluginActionExecutor {
           }
           await outbox.enqueue({
             dedupeKey: action.idempotencyKey
-              ? `plugin:${input.pluginId}:${input.scopeId}:${action.idempotencyKey}`
-              : `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+              ? `plugin:${input.pluginId}:${input.unitId}:${action.idempotencyKey}`
+              : `plugin:${input.pluginId}:${input.unitId}:${randomUUID()}`,
             chatId: action.chatId,
             deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
             payload: {
               kind: 'text',
-              ...(action.deliveryCheck ? { deliveryGuard: { pluginId: input.pluginId, scopeId: input.scopeId, input: action.deliveryCheck } } : {}),
+              ...(action.deliveryCheck ? { deliveryGuard: { pluginId: input.pluginId, unitId: input.unitId, input: action.deliveryCheck } } : {}),
               text: action.text,
               ...(messageSlot ? { messageSlot } : {}),
               ...(action.idempotencyKey ? { idempotencyKey: action.idempotencyKey } : {}),
@@ -759,7 +759,7 @@ export class PluginActionExecutor {
       case 'message.sendPoll':
         if (this.deps.outbox) {
           await this.deps.outbox.enqueue({
-            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            dedupeKey: `plugin:${input.pluginId}:${input.unitId}:${randomUUID()}`,
             chatId: action.chatId,
             deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
             payload: {
@@ -779,7 +779,7 @@ export class PluginActionExecutor {
       case 'message.sendScheduledEvent':
         if (this.deps.outbox) {
           await this.deps.outbox.enqueue({
-            dedupeKey: `plugin:${input.pluginId}:${input.scopeId}:${randomUUID()}`,
+            dedupeKey: `plugin:${input.pluginId}:${input.unitId}:${randomUUID()}`,
             chatId: action.chatId,
             deliveryClass: input.deliveryClass ?? OutboxDeliveryClass.BACKGROUND,
             payload: { kind: 'scheduled-event', event: serializeScheduledEvent(action.event) }
@@ -865,7 +865,7 @@ export class PluginActionExecutor {
         }
         let authorized = false;
         try {
-          if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.pluginId, input.scopeId, action.archiveSourceChatId, action.chatId)) {
+          if (action.archiveSourceChatId && !await this.deps.authorizeArrivalArchive?.(input.pluginId, input.unitId, action.archiveSourceChatId, action.chatId)) {
             throw new Error('Automatic archive delivery is no longer authorized.');
           }
           authorized = true;
@@ -878,7 +878,7 @@ export class PluginActionExecutor {
             && (hold || (!authorized && retry.attempt < 3))) {
             const at = hold?.retryAt ?? Date.now() + 30_000 * (retry.attempt + 1);
             await enqueuePluginJob(this.deps.queue, {
-              pluginId: input.pluginId, jobName: retry.jobName, scopeId: input.scopeId,
+              pluginId: input.pluginId, jobName: retry.jobName, unitId: input.unitId,
               groupId: input.groupId, groupWid: input.groupWid, runAt: new Date(at),
               payload: { ...retry.payload, attempt: retry.attempt + 1 },
               dedupeKey: [action.idempotencyKey, 'resume', retry.attempt + 1].join(':')
@@ -896,7 +896,7 @@ export class PluginActionExecutor {
           }
           if (action.failureAudit) {
             await this.deps.audit.record({
-              scopeId: input.scopeId,
+              unitId: input.unitId,
               ...(input.groupId ? { groupId: input.groupId } : {}),
               action: action.failureAudit.action,
               ...(action.failureAudit.targetJson ? { targetJson: action.failureAudit.targetJson } : {}),
@@ -958,7 +958,7 @@ export class PluginActionExecutor {
         }
         await this.deps.audit.record({
           ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           ...(input.groupId ? { groupId: input.groupId } : {}),
           action: result.skippedReason ? 'group.sendHistoryBundle.skipped' : 'group.sendHistoryBundle.sent',
           targetJson: {
@@ -1072,21 +1072,21 @@ export class PluginActionExecutor {
         } catch (error) {
           if (isTransportCommunitySubgroupCandidateCreationError(error)) {
             await this.deps.groups.attach(
-              input.scopeId,
+              input.unitId,
               error.created.chatId,
               error.created.title
             );
           }
           throw error;
         }
-        await this.deps.groups.attach(input.scopeId, candidate.chatId, candidate.title);
+        await this.deps.groups.attach(input.unitId, candidate.chatId, candidate.title);
         const linked = await reconcileAndLinkRequiredCommunitySubgroupCreator({
           transport: this.deps.transport,
           identityAddresses: this.deps.identityAddresses,
           created: candidate,
           parentCommunityWid: action.parentCommunityWid,
           checkpoint: async (created) => {
-            await this.deps.groups.attach(input.scopeId, created.chatId, created.title);
+            await this.deps.groups.attach(input.unitId, created.chatId, created.title);
           }
         });
         candidate = { ...candidate, ...linked.created };
@@ -1128,13 +1128,13 @@ export class PluginActionExecutor {
           childChatId: candidate.chatId,
           parentCommunityChatId: action.parentCommunityWid,
           displayName: candidate.title,
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           metadataSource: 'plugin.action.community.createChildGroup',
           transport: this.deps.transport
         });
         await this.deps.audit.record({
           ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           ...(input.groupId ? { groupId: input.groupId } : {}),
           action: 'plugin.community.createChildGroup.attendee_reconciliation',
           targetJson: {
@@ -1153,7 +1153,7 @@ export class PluginActionExecutor {
         return {};
       case 'group.dismantle':
         await this.executeGroupDismantle({
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           chatId: action.groupWid,
           source: {
             kind: 'plugin_action',
@@ -1165,7 +1165,7 @@ export class PluginActionExecutor {
         return {};
       case 'community.dismantle':
         await this.executeCommunityDismantle({
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           chatId: action.groupWid,
           source: {
             kind: 'plugin_action',
@@ -1190,7 +1190,7 @@ export class PluginActionExecutor {
         const restrictions = this.requireAccessRestrictions();
         await restrictions.restrict({
           pluginId: input.pluginId,
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           capability: action.capability,
           identityId: action.identityId,
           ref: action.ref,
@@ -1203,7 +1203,7 @@ export class PluginActionExecutor {
       case 'access.release':
         await this.requireAccessRestrictions().release({
           pluginId: input.pluginId,
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           capability: action.capability,
           identityId: action.identityId,
           ref: action.ref
@@ -1220,7 +1220,7 @@ export class PluginActionExecutor {
           pluginId: action.pluginId,
           jobName: action.jobName,
           ...(action.executionClass ? { executionClass: action.executionClass } : {}),
-          scopeId: action.scopeId ?? input.scopeId,
+          unitId: action.unitId ?? input.unitId,
           groupId: input.groupId,
           groupWid: input.groupWid,
           runAt: action.runAt,
@@ -1230,7 +1230,7 @@ export class PluginActionExecutor {
         return {};
       case 'audit.record':
         await this.deps.audit.record({
-          scopeId: input.scopeId,
+          unitId: input.unitId,
           ...(input.groupId ? { groupId: input.groupId } : {}),
           action: action.action,
           ...(action.targetJson !== undefined ? { targetJson: action.targetJson } : {}),
@@ -1308,7 +1308,7 @@ export class PluginActionExecutor {
         for (const item of bucket.items) {
           if (item.action.failureAudit) {
             await this.deps.audit.record({
-              scopeId: item.input.scopeId,
+              unitId: item.input.unitId,
               ...(item.input.groupId ? { groupId: item.input.groupId } : {}),
               action: item.action.failureAudit.action,
               ...(item.action.failureAudit.targetJson ? { targetJson: item.action.failureAudit.targetJson } : {}),
@@ -1387,7 +1387,7 @@ export class PluginActionExecutor {
     }
     await this.deps.audit.record({
       ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       action: action.successAudit.action,
       ...(action.successAudit.targetJson ? { targetJson: action.successAudit.targetJson } : {}),
@@ -1416,7 +1416,7 @@ export class PluginActionExecutor {
   }
 
   private async executeGroupDismantle(input: {
-    scopeId: string;
+    unitId: string;
     chatId: string;
     source: PluginGroupDismantleSource;
   }): Promise<void> {
@@ -1433,7 +1433,7 @@ export class PluginActionExecutor {
   }
 
   private async executeCommunityDismantle(input: {
-    scopeId: string;
+    unitId: string;
     chatId: string;
     source: PluginGroupDismantleSource;
   }): Promise<void> {
@@ -1496,7 +1496,7 @@ export class PluginActionExecutor {
   ): Promise<void> {
     await this.deps.afterMessageSend?.({
       pluginId: input.pluginId,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       ...(input.managementMode ? { managementMode: input.managementMode } : {}),
@@ -1514,7 +1514,7 @@ export class PluginActionExecutor {
   ): Promise<void> {
     await this.deps.audit.record({
       ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       action: `plugin.action.${status}`,
       targetJson: {

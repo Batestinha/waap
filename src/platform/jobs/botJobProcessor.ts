@@ -92,7 +92,7 @@ export async function processBotJob(job: BotQueuedJob, deps: BotJobProcessorDeps
         pluginId: payload.pluginId,
         jobName: payload.jobName,
         payload: payload.payload,
-        ...(payload.scopeId ? { scopeId: payload.scopeId } : {}),
+        ...(payload.unitId ? { unitId: payload.unitId } : {}),
         ...(payload.groupId ? { groupId: payload.groupId } : {}),
         ...(payload.groupWid ? { groupWid: payload.groupWid } : {}),
         ...(payload.groupWid && !payload.commandConversation && job.id && deps.flowEngine.workflowRuntimeBindingId ? {

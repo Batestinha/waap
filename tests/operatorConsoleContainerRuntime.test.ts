@@ -234,9 +234,9 @@ describe('operator console container runtime catalog', () => {
     ] });
     const { service } = fixture({ db });
     const control = 'plugin.official.nl-assistant.enabled';
-    await expect(service.controlValue(control, { ...SELECTED_RUNTIME, scopeId: 'shared' }))
+    await expect(service.controlValue(control, { ...SELECTED_RUNTIME, unitId: 'shared' }))
       .resolves.toMatchObject({ effectiveValue: false });
-    await expect(service.controlValue(control, { ...SELECTED_RUNTIME, scopeId: 'other-defaults' }))
+    await expect(service.controlValue(control, { ...SELECTED_RUNTIME, unitId: 'other-defaults' }))
       .rejects.toMatchObject({ statusCode: 404 });
   });
 
@@ -253,10 +253,10 @@ describe('operator console container runtime catalog', () => {
     });
     const { service } = fixture({ db });
 
-    const current = await service.controlValue('plugin.official.nl-assistant.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const current = await service.controlValue('plugin.official.nl-assistant.enabled', { ...SELECTED_RUNTIME, unitId: 'scope-1' });
     const updated = await service.patchControl('plugin.official.nl-assistant.maxWorkflowTurns', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 25
     });
 
@@ -270,7 +270,7 @@ describe('operator console container runtime catalog', () => {
   });
 
   it('queues scope configuration application when a saved plugin declares that job', async () => {
-    const enqueued: Array<{ pluginId: string; scopeId: string; jobName?: string }> = [];
+    const enqueued: Array<{ pluginId: string; unitId: string; jobName?: string }> = [];
     const originalGet = pluginRegistry.getPluginManifest;
     vi.spyOn(pluginRegistry, 'getPluginManifest').mockImplementation((pluginId: string) => {
       const manifest = originalGet(pluginId);
@@ -280,8 +280,8 @@ describe('operator console container runtime catalog', () => {
     const originalOptions = pluginConfig.pluginManagerOptionsFromConfig;
     vi.spyOn(pluginConfig, 'pluginManagerOptionsFromConfig').mockImplementation((config) => ({
       ...originalOptions(config),
-      async enqueueScopeConfigurationChange(pluginId, scopeId, jobName) {
-        enqueued.push({ pluginId, scopeId, ...(jobName ? { jobName } : {}) });
+      async enqueueScopeConfigurationChange(pluginId, unitId, jobName) {
+        enqueued.push({ pluginId, unitId, ...(jobName ? { jobName } : {}) });
       }
     }));
     const db = fakeDb({
@@ -298,13 +298,13 @@ describe('operator console container runtime catalog', () => {
 
     await service.patchControl('plugin.official.nl-assistant.maxWorkflowTurns', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 25
     });
 
     expect(enqueued).toEqual([{
       pluginId: 'official.nl-assistant',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       jobName: 'scope.configuration.changed'
     }]);
   });
@@ -338,7 +338,7 @@ describe('operator console container runtime catalog', () => {
 
     await service.patchControl('plugin.official.nl-assistant.maxWorkflowTurns', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 25
     });
 
@@ -406,7 +406,7 @@ describe('operator console container runtime catalog', () => {
 
     const updated = await service.patchControl('plugin.official.piwigo-gallery.maxFileBytes', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 1024
     });
 
@@ -457,23 +457,23 @@ describe('operator console container runtime catalog', () => {
     const noticeEnabledControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.enabled';
     const noticeTemplateControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template';
 
-    const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, unitId: 'scope-1' });
     const initialNoticeEnabled = await service.controlValue(noticeEnabledControlId, {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     });
     const initialNoticeTemplate = await service.controlValue(noticeTemplateControlId, {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     });
     await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 'auto_convert'
     })).rejects.toMatchObject({ statusCode: 409 });
     const updated = await service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 'auto_convert',
       confirm: true
     });
@@ -514,12 +514,12 @@ describe('operator console container runtime catalog', () => {
     });
     await service.patchControl(noticeEnabledControlId, {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: false
     });
     await service.patchControl(noticeTemplateControlId, {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 'I will guide you through event setup now.'
     });
     expect(db.state.pluginInstances[0]).toMatchObject({
@@ -555,7 +555,7 @@ describe('operator console container runtime catalog', () => {
     ));
     await expect(service.patchControl(controlId, {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 'legacy_enabled',
       confirm: true
     })).rejects.toThrow(/one of: off, auto_convert/i);
@@ -578,7 +578,7 @@ describe('operator console container runtime catalog', () => {
     });
     const { service } = fixture({ db });
 
-    const value = await service.controlValue('plugin.official.piwigo-gallery.enabled', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const value = await service.controlValue('plugin.official.piwigo-gallery.enabled', { ...SELECTED_RUNTIME, unitId: 'scope-1' });
 
     expect(value).toMatchObject({ effectiveValue: false, source: 'db', dbOverride: false });
   });
@@ -594,14 +594,14 @@ describe('operator console container runtime catalog', () => {
     });
     const { service } = fixture({ db });
     const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template';
-    const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, unitId: 'scope-1' });
     const seeded = initial.effectiveValue as { $text: Record<string, string>; defaultLocale: string };
     expect(initial.source).toBe('default');
     expect(seeded.defaultLocale).toBe('pt-PT');
     expect(seeded.$text['pt-PT']).not.toBe(seeded.$text.en);
 
     await service.patchControl(controlId, {
-      ...SELECTED_RUNTIME, scopeId: 'scope-1', fieldPath: ['$text', 'pt-PT'],
+      ...SELECTED_RUNTIME, unitId: 'scope-1', fieldPath: ['$text', 'pt-PT'],
       expectedValue: seeded.$text['pt-PT'], value: 'Vou guiar-te na criação do evento.', translateFromSource: true
     });
     type Stored = {
@@ -617,7 +617,7 @@ describe('operator console container runtime catalog', () => {
     });
     expect(stored.messages.defaultLocale).toBe('pt-PT');
     expect(stored.eventProfiles.every(profile => profile.label.defaultLocale === 'pt-PT')).toBe(true);
-    const scope = { ...SELECTED_RUNTIME, scopeId: 'scope-1' };
+    const scope = { ...SELECTED_RUNTIME, unitId: 'scope-1' };
     expect((await service.textTranslationStatus(controlId, scope)).pending).toBe(0);
 
     await service.flushTextTranslation(controlId, scope);
@@ -643,7 +643,7 @@ describe('operator console container runtime catalog', () => {
 
     const value = await service.patchControl('plugin.official.piwigo-gallery.enabled', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: true
     });
 
@@ -670,7 +670,7 @@ describe('operator console container runtime catalog', () => {
 
     const updated = await service.patchControl('plugin.official.piwigo-gallery.mediaDumpDocumentsHint', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 'Send those as documents and I will upload them.'
     });
 
@@ -699,7 +699,7 @@ describe('operator console container runtime catalog', () => {
 
     const updated = await service.patchControl('plugin.official.piwigo-gallery.newAlbumAnnouncementTemplate', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       value: 'Novo álbum {album} em {site}, por {user}.'
     });
 
@@ -752,8 +752,8 @@ describe('operator console container runtime catalog', () => {
 
     const controls = await adoptedService.listControls();
     const pathsByPlugin = pluginControlPathsByPlugin(controls);
-    const archiveSendOnJoin = await adoptedService.controlValue('plugin.official.send-group-history.sendOnJoin', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
-    const piwigoAnnouncementGroup = await adoptedService.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, scopeId: 'scope-1' });
+    const archiveSendOnJoin = await adoptedService.controlValue('plugin.official.send-group-history.sendOnJoin', { ...SELECTED_RUNTIME, unitId: 'scope-1' });
+    const piwigoAnnouncementGroup = await adoptedService.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, unitId: 'scope-1' });
 
     expect(pathsByPlugin.get('official.send-group-history')).toEqual(expect.arrayContaining([
       'sendOnJoin',
@@ -780,7 +780,7 @@ describe('operator console container runtime catalog', () => {
           id: 'community',
           chatId: 'community@g.us',
           displayName: 'Topomare Community',
-          scopeIds: ['scope-1'],
+          unitIds: ['scope-1'],
           communityMetadata: { isCommunity: true },
           coverageGrant: { enabled: true }
         },
@@ -788,7 +788,7 @@ describe('operator console container runtime catalog', () => {
           id: 'announcements',
           chatId: 'announcements@g.us',
           displayName: 'Announcements',
-          scopeIds: ['scope-1'],
+          unitIds: ['scope-1'],
           communityMetadata: {
             linkedParentChatId: 'community@g.us',
             isCommunityAnnounce: true
@@ -804,7 +804,7 @@ describe('operator console container runtime catalog', () => {
 
     const value = await service.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', {
       ...SELECTED_RUNTIME,
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     });
 
     expect(value).toMatchObject({
@@ -821,10 +821,10 @@ describe('operator console container runtime catalog', () => {
     });
   });
 
-  it('requires a scopeId when patching plugin scope config controls', async () => {
+  it('requires a unitId when patching plugin scope config controls', async () => {
     const { service } = fixture();
 
-    await expect(service.patchControl('plugin.official.nl-assistant.enabled', { ...SELECTED_RUNTIME, value: true })).rejects.toThrow('requires scopeId');
+    await expect(service.patchControl('plugin.official.nl-assistant.enabled', { ...SELECTED_RUNTIME, value: true })).rejects.toThrow('requires unitId');
   });
 
   it('patches chatArchive.policy fields in RuntimeSetting', async () => {
@@ -837,12 +837,12 @@ describe('operator console container runtime catalog', () => {
     await expect(service.controlValue('runtime.chatArchive.requireScope')).rejects.toThrow('Unknown operator-console control');
     await expect(service.controlValue('runtime.chatArchive.requireManagedGroup')).rejects.toThrow('Unknown operator-console control');
     await service.patchControl('runtime.chatArchive.archivePrivateChats', { ...SELECTED_RUNTIME, value: false });
-    await service.patchControl('runtime.chatArchive.scopeIds', { ...SELECTED_RUNTIME, value: ['scope-1'] });
+    await service.patchControl('runtime.chatArchive.unitIds', { ...SELECTED_RUNTIME, value: ['scope-1'] });
     await service.patchControl('runtime.chatArchive.retentionDays', { ...SELECTED_RUNTIME, value: 45 });
 
     expect(db.state.runtimeSetting?.valueJson).toMatchObject({
       archivePrivateChats: false,
-      scopeIds: ['scope-1'],
+      unitIds: ['scope-1'],
       retentionDays: 45
     });
     expect(db.$executeRaw).toHaveBeenCalledTimes(3);
@@ -889,7 +889,7 @@ describe('operator console container runtime catalog', () => {
         importedFromEnvAt: null
       },
       globalRuntimeSetting: {
-        valueJson: { archivePrivateChats: true, scopeIds: ['global-scope'] },
+        valueJson: { archivePrivateChats: true, unitIds: ['global-scope'] },
         updatedAt: timestamp,
         importedFromEnvAt: null
       }
@@ -900,7 +900,7 @@ describe('operator console container runtime catalog', () => {
       'runtime.chatArchive.archivePrivateChats',
       SELECTED_RUNTIME
     )).resolves.toMatchObject({ effectiveValue: false, source: 'db' });
-    await service.patchControl('runtime.chatArchive.scopeIds', {
+    await service.patchControl('runtime.chatArchive.unitIds', {
       ...SELECTED_RUNTIME,
       value: ['account-scope']
     });
@@ -908,9 +908,9 @@ describe('operator console container runtime catalog', () => {
     expect(db.state.runtimeSetting?.valueJson).toEqual({
       archivePrivateChats: false,
       retentionDays: 45,
-      scopeIds: ['account-scope']
+      unitIds: ['account-scope']
     });
-    expect(db.state.runtimeSetting?.valueJson).not.toMatchObject({ scopeIds: ['global-scope'] });
+    expect(db.state.runtimeSetting?.valueJson).not.toMatchObject({ unitIds: ['global-scope'] });
   });
 
   it('rejects group-control cooldown edits that violate aggregate policy invariants', async () => {
@@ -3065,7 +3065,7 @@ function fakeDb(seed: {
     phoneNumberVerifiedAt?: Date | null | undefined;
     lastReadyAt?: Date | null | undefined;
   }> | undefined;
-  scopes?: Array<{ id: string; whatsAppAccountId: string | null; kind?: 'GROUP_BUNDLE' | 'GLOBAL'; parentScopeId?: string | null | undefined }> | undefined;
+  scopes?: Array<{ id: string; whatsAppAccountId: string | null; kind?: 'GROUP_BUNDLE' | 'GLOBAL'; parentProfileId?: string | null | undefined }> | undefined;
   groups?: Array<{
     id?: string | undefined;
     runtimeBindingId?: string | undefined;
@@ -3073,7 +3073,7 @@ function fakeDb(seed: {
     displayName: string;
     enrollmentStatus?: string | undefined;
     managementMode?: string | undefined;
-    scopeIds?: string[] | undefined;
+    unitIds?: string[] | undefined;
     communityMetadata?: {
       linkedParentChatId?: string | null | undefined;
       isCommunity?: boolean | null | undefined;
@@ -3139,7 +3139,7 @@ function fakeDb(seed: {
       desiredRunning?: boolean | undefined;
     }>;
     deletedRuntimeBindingIds: string[];
-    scopes: Array<{ id: string; whatsAppAccountId: string | null; kind?: 'GROUP_BUNDLE' | 'GLOBAL'; parentScopeId?: string | null | undefined }>;
+    scopes: Array<{ id: string; whatsAppAccountId: string | null; kind?: 'GROUP_BUNDLE' | 'GLOBAL'; parentProfileId?: string | null | undefined }>;
     groups: Array<{
       id: string;
       runtimeBindingId: string;
@@ -3147,7 +3147,7 @@ function fakeDb(seed: {
       displayName: string;
       enrollmentStatus: string;
       managementMode: string;
-      scopeIds: string[];
+      unitIds: string[];
       communityMetadata?: {
         linkedParentChatId?: string | null | undefined;
         isCommunity?: boolean | null | undefined;
@@ -3197,7 +3197,7 @@ function fakeDb(seed: {
       displayName: group.displayName,
       enrollmentStatus: group.enrollmentStatus ?? 'ENROLLED',
       managementMode: group.managementMode ?? 'MANAGE',
-      scopeIds: group.scopeIds ?? [],
+      unitIds: group.unitIds ?? [],
       ...(group.communityMetadata !== undefined ? { communityMetadata: group.communityMetadata } : {}),
       ...(group.coverageGrant !== undefined ? { coverageGrant: group.coverageGrant } : {})
     })),
@@ -3592,9 +3592,9 @@ function fakeDb(seed: {
       }) => {
         const rows = state.groups
           .filter((group) => !input.where.group?.runtimeBindingId || group.runtimeBindingId === input.where.group.runtimeBindingId)
-          .flatMap((group) => group.scopeIds.map((scopeId) => ({
-            id: `${scopeId}:${group.id}`,
-            botProfileId: scopeId,
+          .flatMap((group) => group.unitIds.map((unitId) => ({
+            id: `${unitId}:${group.id}`,
+            botProfileId: unitId,
             groupId: group.id,
             directlyAttached: true,
             inheritedFromCommunityGroupId: null,
@@ -3770,8 +3770,8 @@ function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][n
   } | undefined;
   if (scopes?.some?.botProfileId) {
     const matchesScope = typeof scopes.some.botProfileId === 'string'
-      ? group.scopeIds.includes(scopes.some.botProfileId)
-      : scopes.some.botProfileId.in.some((scopeId) => group.scopeIds.includes(scopeId));
+      ? group.unitIds.includes(scopes.some.botProfileId)
+      : scopes.some.botProfileId.in.some((unitId) => group.unitIds.includes(unitId));
     if (!matchesScope) return false;
   }
   return true;
@@ -3794,9 +3794,9 @@ function groupRecord(
     managementMode: group.managementMode,
     communityMetadata: group.communityMetadata ?? null,
     topologyCoverageGrants: group.coverageGrant ? [{ id: `grant:${group.id}`, ...group.coverageGrant }] : [],
-    chatProfiles: group.scopeIds.map((scopeId) => ({
-      id: `${scopeId}:${group.id}`,
-      botProfileId: scopeId,
+    chatProfiles: group.unitIds.map((unitId) => ({
+      id: `${unitId}:${group.id}`,
+      botProfileId: unitId,
       directlyAttached: true,
       inheritedFromCommunityGroupId: null
     }))

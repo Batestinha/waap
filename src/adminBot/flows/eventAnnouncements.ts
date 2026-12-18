@@ -55,7 +55,7 @@ const key = z.string().trim().min(1).max(128);
 const UNKNOWN_CARD_GRACE_MS = 15 * 60_000;
 const announcementInput = z
   .object({
-    scopeId: key,
+    unitId: key,
     eventKey: key,
     groupWid: z.string().trim().min(6).max(200).regex(/@g\.us$/),
     card,
@@ -100,12 +100,12 @@ export class EventAnnouncements {
         chatId: input.groupWid,
         runtimeBindingId: this.deps.runtimeBindingId,
         enrollmentStatus: 'ENROLLED',
-        chatProfiles: { some: { botProfileId: input.scopeId } }
+        chatProfiles: { some: { botProfileId: input.unitId } }
       },
       select: { id: true, chatId: true }
     });
     if (!group) throw new Error('Choose an enrolled group in the event scope.');
-    const identity = { binding: this.deps.runtimeBindingId, owner, scopeId: input.scopeId, eventKey: input.eventKey };
+    const identity = { binding: this.deps.runtimeBindingId, owner, unitId: input.unitId, eventKey: input.eventKey };
     const desired: Desired = {
       card: input.card,
       extras: input.extras ?? [],
@@ -113,7 +113,7 @@ export class EventAnnouncements {
       cancelled: false
     };
     const row = await this.deps.db.flowNativeEvent.upsert({
-      where: { binding_owner_scopeId_eventKey: identity },
+      where: { binding_owner_unitId_eventKey: identity },
       create: { ...identity, chatId: group.chatId, groupId: group.id, requestId: 'announcement', desiredJson: json(desired), revision: 1 },
       update: {}
     });
@@ -137,9 +137,9 @@ export class EventAnnouncements {
     return status(updated);
   }
 
-  async cancel(owner: string, scopeId: string, eventKey: string): Promise<EventAnnouncementStatus> {
+  async cancel(owner: string, unitId: string, eventKey: string): Promise<EventAnnouncementStatus> {
     const row = await this.deps.db.flowNativeEvent.findUnique({
-      where: { binding_owner_scopeId_eventKey: { binding: this.deps.runtimeBindingId, owner, scopeId, eventKey } }
+      where: { binding_owner_unitId_eventKey: { binding: this.deps.runtimeBindingId, owner, unitId, eventKey } }
     });
     const desired = row && desiredOf(row);
     // Nothing was announced, so there is nothing to show cancelled.
@@ -153,9 +153,9 @@ export class EventAnnouncements {
     return status(updated);
   }
 
-  async status(owner: string, scopeId: string, eventKey: string): Promise<EventAnnouncementStatus | undefined> {
+  async status(owner: string, unitId: string, eventKey: string): Promise<EventAnnouncementStatus | undefined> {
     const row = await this.deps.db.flowNativeEvent.findUnique({
-      where: { binding_owner_scopeId_eventKey: { binding: this.deps.runtimeBindingId, owner, scopeId, eventKey } }
+      where: { binding_owner_unitId_eventKey: { binding: this.deps.runtimeBindingId, owner, unitId, eventKey } }
     });
     return row && desiredOf(row) ? status(row) : undefined;
   }

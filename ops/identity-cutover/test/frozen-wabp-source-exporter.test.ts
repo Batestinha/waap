@@ -28,7 +28,7 @@ const temporaryDirectories: string[] = [];
 const accountId = 'account-alpha';
 const identityId = 'identity-alpha';
 const otherIdentityId = 'identity-beta';
-const scopeId = 'scope-alpha';
+const unitId = 'scope-alpha';
 const rawJid = '351000000001@c.us';
 const legacyRawJid = '351000000001@s.whatsapp.net';
 const rawLidJid = '987654321@lid';
@@ -100,11 +100,11 @@ describe('concrete frozen WABP source exporter', () => {
     );
     expect(evidence.piwigoScopeAliases.map((alias) => alias.piwigoJoinToken)).toEqual([
       createPiwigoJoinToken(reconciliationHmacKey, {
-        scopeId,
+        unitId,
         wabpCanonicalJid: rawJid
       }),
       createPiwigoJoinToken(reconciliationHmacKey, {
-        scopeId,
+        unitId,
         wabpCanonicalJid: rawLidJid
       })
     ].sort());
@@ -164,7 +164,7 @@ describe('concrete frozen WABP source exporter', () => {
     rows.identities.push({ id: otherIdentityId, wid: legacyRawJid, aliases: [] });
     rows.accessRecords.push({
       identityId: otherIdentityId,
-      scopeId,
+      unitId,
       plane: 'GROUP_MEMBER',
       sourceKind: 'MANAGED_GROUP_MEMBER'
     });
@@ -328,9 +328,9 @@ function postgresRows() {
     }],
     accounts: [{ id: accountId, identityId }],
     scopes: [{
-      id: scopeId,
+      id: unitId,
       whatsAppAccountId: accountId,
-      parentScopeId: null,
+      parentProfileId: null,
       kind: 'GLOBAL'
     }],
     subowners: [],
@@ -338,7 +338,7 @@ function postgresRows() {
     permissionOverrides: [],
     accessRecords: [] as Array<{
       identityId: string;
-      scopeId: string | null;
+      unitId: string | null;
       plane: string;
       sourceKind: string;
     }>,
@@ -418,7 +418,7 @@ async function galleryStore(input: {
        VALUES (?, ?, ?, ?, ?)`
     ).run(
       'batch-one',
-      scopeId,
+      unitId,
       identityId,
       input.actorWid ?? rawJid,
       input.linkedWid === undefined ? rawJid : input.linkedWid

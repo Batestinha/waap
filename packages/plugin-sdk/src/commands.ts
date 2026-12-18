@@ -34,10 +34,8 @@ export type CommandResponse =
 export interface PrivateManagedTargetChoice {
   id: string;
   label: string;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
 }
 
 export interface PrivateManagedTargetSelection {
@@ -50,10 +48,8 @@ export interface CommandRouteInput {
   command: ParsedCommand;
   transport: TransportAdapter;
   actor?: MessageActor | undefined;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   privateManagedTargetId?: string | undefined;
   signal?: AbortSignal | undefined;
 }
@@ -87,10 +83,8 @@ export type CommandHandler = (context: CommandContext) => Promise<CommandResult>
 export interface RoutedCommandResult extends CommandResult {
   commandConversation?: CommandConversationContext | undefined;
   metadata: ResolvedCommandMetadata;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
@@ -118,12 +112,6 @@ export interface PluginCommandRouter {
   register(namespace: string, subcommand: string, metadata: CommandMetadata, handler: CommandHandler): void;
   replaceNamespaceAliasesAtomically(owner: string, aliases: readonly AtomicCommandNamespaceAlias[]): void;
   listCommands(): RegisteredCommand[];
-}
-
-export function requireScopeId(context: Pick<CommandContext, 'targets' | 'scopeId'>): string {
-  const scopeId = context.targets?.scope?.id ?? context.scopeId;
-  if (!scopeId) throw new Error('This plugin command requires a managed group scope.');
-  return scopeId;
 }
 
 export function requireUnitId(context: Pick<CommandContext, 'targets' | 'unitId'>): string {

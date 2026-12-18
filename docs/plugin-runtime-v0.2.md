@@ -58,7 +58,7 @@ Lifecycle data migrations use an account-scoped `PluginDataMigration` ledger. On
 
 ## Hooks
 
-`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, i18n, and scoped platform helpers such as `exportChatArchive`. Archive exports require a `scopeId`, and the runtime verifies that the requested chat belongs to that plugin scope before rendering the document. Core API 0.3.16 adds `archivedStickers`: `list` returns one page (up to 200, ordered by media id) of a scope chat's stored, unredacted, unexpired, user-visible archived stickers, excluding sensitive messages, and `stage` copies one of them into the plugin's own media store through `stageBuffer`, with the same size, naming and hashing rules as a live download. Both calls verify that the chat belongs to the requested plugin scope, and each non-empty listing is audited as `plugin.archive.stickers.listed`. No other archived media type is exposed. Core API 0.3.20 adds `accountStickers.setFavorite({ scopeId, files, favorite })`: it adds (or removes) 1–30 WebP stickers to the bot account's favourite stickers, the only sticker collection WhatsApp syncs to all of an account's devices (installed packs stay local to each phone). The whatsmeow daemon uploads each sticker and sends one `favoriteSticker` app state mutation per sticker (regular_low, version 7, indexed by the file's SHA-256). The plugin must be enabled in the scope, and each call is audited as `plugin.account.stickers.favorited` or `.unfavorited`. When the favourites list on the server no longer matches the bot's copy, the daemon asks the primary phone for a repair; core API 0.3.21 reports such pending repairs in the runtime status (`appStateRecovery`), the operator console raises a WhatsApp notice once one has waited 30 minutes, and plugin console operations may read the plugin's own staged media (`context.mediaStore.read`) to show it to operators. Core API 0.3.22 adds `commandsPassThrough` to prompt handler registrations: a menu registered with it (the core help navigation uses it) lets a typed command run instead of answering "unrecognized option", and `/cancel` closes such open menus even when no flow is active. The context does not expose raw WhatsApp transport.
+`registerHooks(context)` returns hook handlers. The context exposes logger, audit, scoped config lookup, persistent plugin data, ephemeral plugin data, queue, i18n, and scoped platform helpers such as `exportChatArchive`. Archive exports require a `unitId`, and the runtime verifies that the requested chat belongs to that plugin scope before rendering the document. Core API 0.3.16 adds `archivedStickers`: `list` returns one page (up to 200, ordered by media id) of a scope chat's stored, unredacted, unexpired, user-visible archived stickers, excluding sensitive messages, and `stage` copies one of them into the plugin's own media store through `stageBuffer`, with the same size, naming and hashing rules as a live download. Both calls verify that the chat belongs to the requested plugin scope, and each non-empty listing is audited as `plugin.archive.stickers.listed`. No other archived media type is exposed. Core API 0.3.20 adds `accountStickers.setFavorite({ unitId, files, favorite })`: it adds (or removes) 1–30 WebP stickers to the bot account's favourite stickers, the only sticker collection WhatsApp syncs to all of an account's devices (installed packs stay local to each phone). The whatsmeow daemon uploads each sticker and sends one `favoriteSticker` app state mutation per sticker (regular_low, version 7, indexed by the file's SHA-256). The plugin must be enabled in the scope, and each call is audited as `plugin.account.stickers.favorited` or `.unfavorited`. When the favourites list on the server no longer matches the bot's copy, the daemon asks the primary phone for a repair; core API 0.3.21 reports such pending repairs in the runtime status (`appStateRecovery`), the operator console raises a WhatsApp notice once one has waited 30 minutes, and plugin console operations may read the plugin's own staged media (`context.mediaStore.read`) to show it to operators. Core API 0.3.22 adds `commandsPassThrough` to prompt handler registrations: a menu registered with it (the core help navigation uses it) lets a typed command run instead of answering "unrecognized option", and `/cancel` closes such open menus even when no flow is active. The context does not expose raw WhatsApp transport.
 
 Hooks receive scoped group events:
 
@@ -82,7 +82,7 @@ When a plugin command returns `pluginActions`, the reply router passes those act
 
 ## Services
 
-`registerServices(context)` exposes versioned methods declared in `manifest.services`. Callers use `context.services.call({ serviceId, method, scopeId, input })`; the registry verifies that the provider and caller plugins are enabled for the scope, validates method input and output with Zod, applies method permissions when declared, times out slow calls, and audits mutation calls. Services are the supported cross-plugin API boundary; plugins should not add provider-specific callbacks directly to command or hook contexts.
+`registerServices(context)` exposes versioned methods declared in `manifest.services`. Callers use `context.services.call({ serviceId, method, unitId, input })`; the registry verifies that the provider and caller plugins are enabled for the scope, validates method input and output with Zod, applies method permissions when declared, times out slow calls, and audits mutation calls. Services are the supported cross-plugin API boundary; plugins should not add provider-specific callbacks directly to command or hook contexts.
 
 Service-only plugins may omit commands, event subscriptions, hooks, jobs, and assistant metadata. `official.geocoder` is distributed through WAAPS as a service-only example: consumers call `official.geocoder.v1.geocode`, `reverseGeocode`, or `mapLinks` and render the structured response themselves. Expected misses are represented as empty results or `null`; provider, validation, timeout, and cancellation failures reject the service call.
 
@@ -107,11 +107,11 @@ limits and for who counts as a newcomer.
   time goes to its `privateDeliveryFallback` group as a mention. Without a
   fallback it is dropped. Either way it fails with a clear reason, audited as
   `outbox.private_message_expired`, so a burst never arrives days late.
-- `privateDeliveryStatus(scopeId, keys)` on the hook context reads where the
+- `privateDeliveryStatus(unitId, keys)` on the hook context reads where the
   plugin's own queued messages stand: queued, held (with `nextAttemptAt`),
   retrying, sent, failed, fell back, expired or unknown. It covers only the
   messages that plugin queued in that scope on this binding.
-- `privateDeliveryEstimate(scopeId, recipients)` on the hook context (Core API
+- `privateDeliveryEstimate(unitId, recipients)` on the hook context (Core API
   0.3.61) says how long private messages to these people would take under the
   bot's limits if queued now, and how many of them never contacted the bot.
   Nothing is sent or reserved; the plugin decides whether it is soon enough.
@@ -150,7 +150,7 @@ The executor audits every action as `plugin.action.executed`, `plugin.action.rej
 
 ## Member Standings (retired)
 
-Core API 0.3.24 added `member.setStanding` and `member.clearStanding`, and `context.memberStandingsForScope(scopeId)`. WAAP no longer keeps moderation state:
+Core API 0.3.24 added `member.setStanding` and `member.clearStanding`, and `context.memberStandingsForScope(unitId)`. WAAP no longer keeps moderation state:
 
 - Both actions now fail, and the host provides no `memberStandingsForScope`. The SDK still declares them, but only so that older plugins still validate.
 - A moderation plugin keeps its own cases and publishes them to other plugins as a read service. Group Administration 1.5.0 and later does this through `official.community-admin.standings.v1`.
@@ -176,7 +176,7 @@ still validates but no longer works.
 | 0.3.35 | A plugin can own community inheritance: `resolveTopologyCoverage`, for roots an operator granted it. |
 | 0.3.36 | Plugin-recorded access restrictions (`access.restrict`), enforced by the host; Chat Archive owns archive access for moderated members. |
 | 0.3.37 | `interactionPolicy` for commands and flows ([command interactions](plugin-command-interactions.md)). |
-| 0.3.38 | The shared console route for plugin operations: `GET/POST /api/v1/plugins/:pluginId/:scopeId/operations/:operation`. |
+| 0.3.38 | The shared console route for plugin operations: `GET/POST /api/v1/plugins/:pluginId/:unitId/operations/:operation`. |
 | 0.3.39 | Plugins grant private command reach; workspace registration leaves the host. |
 | 0.3.40 | `operatorConsole.panels`: plugins declare their own console panels. |
 | 0.3.41 | `generic.console-view.v1`: panels return a console view that the host draws. |
@@ -228,7 +228,7 @@ capabilities by module.
 
 ### Core API 0.3.90 and SDK 0.3.101
 
-A hook can check `canApproveMembership(scopeId, groupWid)` before handling a delegated join request.
+A hook can check `canApproveMembership(unitId, groupWid)` before handling a delegated join request.
 The dispatcher checks authority again before approval. A grant does not change management mode.
 A plugin can opt into crew SQLite storage with `crewSharedData` after a coordinated migration.
 Its delivery receipts follow the active crew. `PluginDataStore.compareAndSet` conditionally replaces one
@@ -269,7 +269,7 @@ A setting, field, action or section that only works with another plugin names it
 (`plugin-requires.ts`). The console shows "Needs <plugin>" beside it and, while that plugin is not
 installed or is turned off in the Bot Profile being edited, greys it out with the reason and a link to
 turn the plugin on. A manifest control may only require its plugin's declared dependencies or
-integrations. `GET /api/v1/operator-console/plugin-requirements?runtimeBindingId&scopeId` lists the
+integrations. `GET /api/v1/operator-console/plugin-requirements?runtimeBindingId&unitId` lists the
 installed plugins with their names and whether each is on in that Bot Profile.
 
 When a managed subgroup is created for a person and WhatsApp does not let the bot add them, the host

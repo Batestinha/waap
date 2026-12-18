@@ -77,7 +77,7 @@ describe('CrewPrivateDelivery', () => {
     const { crew, store, upserts, wakeWorker } = setup();
     // The employer's one new person is taken; the next comes 90 minutes after it.
     await reservePrivateSend({ store, accountId: GIZ.accountId, chatId: 'earlier@lid', isContact: false, now: EARLIER, policy });
-    const route = await crew.route(row('p@lid'), { kind: 'text', text: 'Olá', deliveryGuard: { pluginId: 'p', scopeId: 's', input: {} } });
+    const route = await crew.route(row('p@lid'), { kind: 'text', text: 'Olá', deliveryGuard: { pluginId: 'p', unitId: 's', input: {} } });
     expect(route).toEqual({ kind: 'worker', workerBindingId: TB1.bindingId, outboxId: 'handoff-1' });
     expect(upserts[0]).toMatchObject({ where: { dedupeKey: 'plugin:p:s:p@lid:crew' }, create: { runtimeBindingId: TB1.bindingId, chatId: 'p@lid',
       payloadJson: { kind: 'text', text: 'Olá', crewReservation: { bindingId: TB1.bindingId, employerBindingId: GIZ.bindingId } } } });

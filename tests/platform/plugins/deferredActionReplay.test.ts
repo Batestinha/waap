@@ -4,7 +4,7 @@ import { PluginEventDispatcher } from '../../../src/platform/pluginRuntime/runti
 // 12-09: a plugin action the pace refused waits as a plugin.deferredAction job and runs later (pluginActionExecutor.ts).
 const NOW = Date.parse('2026-12-09T20:00:00Z');
 const action = { type: 'group.removeParticipant', groupWid: 'g@g.us', userWid: 'u@c.us', reason: 'spam' } as const;
-const payload = { pluginId: 'p', scopeId: 's', actorIdentityId: 'actor', groupWid: 'g@g.us', action, intent: 'intent-1', deferredAt: new Date(NOW - 60_000).toISOString() };
+const payload = { pluginId: 'p', unitId: 's', actorIdentityId: 'actor', groupWid: 'g@g.us', action, intent: 'intent-1', deferredAt: new Date(NOW - 60_000).toISOString() };
 
 function dispatcher(input: { installed?: boolean; enabled?: boolean; covered?: boolean } = {}) {
   const executeMany = vi.fn(async () => [{ type: action.type, status: 'executed' as const }]);
@@ -29,7 +29,7 @@ describe('deferred plugin action replay', () => {
     const { replay, executeMany } = dispatcher();
     await expect(replay()).resolves.toEqual({ type: action.type, status: 'executed' });
     expect(executeMany).toHaveBeenCalledWith(expect.objectContaining({
-      pluginId: 'p', scopeId: 's', actorIdentityId: 'actor', groupId: 'group-1', groupWid: 'g@g.us', managementMode: 'MANAGE',
+      pluginId: 'p', unitId: 's', actorIdentityId: 'actor', groupId: 'group-1', groupWid: 'g@g.us', managementMode: 'MANAGE',
       actions: [action], paceRefusal: 'throw', deferredIntent: 'intent-1'
     }));
   });
@@ -44,7 +44,7 @@ describe('deferred plugin action replay', () => {
       const { replay, executeMany, record } = dispatcher(setup);
       await expect(replay(body)).resolves.toMatchObject({ status: 'failed', reason: expect.stringContaining(reason) });
       expect(executeMany).not.toHaveBeenCalled();
-      expect(record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed', scopeId: 's' }));
+      expect(record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.action.failed', unitId: 's' }));
     }
   });
 });

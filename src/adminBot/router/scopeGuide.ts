@@ -29,7 +29,7 @@ export interface NewcomerGuideExposureFilter {
 export interface ScopeNewcomerGuideInput {
   result?: 'topicIds' | undefined;
   commands: RegisteredCommand[];
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   actorIdentityId: string;
@@ -39,7 +39,7 @@ export interface ScopeNewcomerGuideInput {
   explainPermission?: ((input: {
     actorIdentityId: string;
     action: string;
-    scopeId: string;
+    unitId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -49,7 +49,7 @@ export interface ScopeNewcomerGuideInput {
   }) => Promise<PluginPermissionExplanation>) | undefined;
   hasCurrentManagedGroupMembership?: ((input: {
     actorIdentityId: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     mode?: CurrentManagedGroupMembershipMode | undefined;
@@ -74,7 +74,7 @@ export async function buildScopeNewcomerGuideMessages(input: ScopeNewcomerGuideI
       accessPlanes: ['group_member'],
       principals: [],
       actorIdentityId: input.actorIdentityId,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       ...(input.catalog ? { catalog: input.catalog } : {}),

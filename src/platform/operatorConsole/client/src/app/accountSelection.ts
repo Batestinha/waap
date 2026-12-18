@@ -17,7 +17,7 @@ export function resolveAccountSelection(accounts: WhatsAppAccountGroup[], params
 export function accountNavigationParams(current: URLSearchParams, account: WhatsAppAccountGroup, changedAccount: boolean): URLSearchParams {
   const next = new URLSearchParams(current);
   if (changedAccount) {
-    for (const key of ['chatId', 'scopeId', 'groupId', 'communityId', 'cursor', 'messageSnapshot', 'mediaCursor', 'mediaSnapshot', 'focusMessage', 'messageId', 'panel', 'person', 'forAccount', 'toolProfile', 'target', 'targetId', 'targetSearch', 'unitId', 'unit', 'inbox', 'filter', 'query', 'info', 'as']) next.delete(key);
+    for (const key of ['chatId', 'profileId', 'groupId', 'communityId', 'cursor', 'messageSnapshot', 'mediaCursor', 'mediaSnapshot', 'focusMessage', 'messageId', 'panel', 'person', 'forAccount', 'toolProfile', 'target', 'targetId', 'targetSearch', 'unitId', 'unit', 'inbox', 'filter', 'query', 'info', 'as']) next.delete(key);
   }
   if (account.whatsAppAccountId) {
     next.delete('session');

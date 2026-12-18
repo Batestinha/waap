@@ -10,7 +10,7 @@ import type { MessageCatalog } from './types';
 export const SAVED_MESSAGE_CATALOG_PREFIX = 'i18n.savedMessages:';
 export const SOURCE_MESSAGE_CATALOG_PREFIX = 'i18n.sourceMessages:';
 export const savedMessageCatalogSchema = z.object({
-  scopeId: z.string().min(1).nullable(),
+  unitId: z.string().min(1).nullable(),
   messages: configuredMessagesSchema
 }).strict();
 export type SavedMessageCatalog = z.infer<typeof savedMessageCatalogSchema>;
@@ -21,14 +21,14 @@ export function mergeMessageCatalogSeeds(base: MessageCatalogSeeds, overrides: M
     .map(locale => [locale, { ...base[locale], ...overrides[locale] }]));
 }
 
-export function messageCatalogSettingPrefix(scopeId?: string | null): string {
-  return `${SAVED_MESSAGE_CATALOG_PREFIX}${encodeURIComponent(scopeId ?? '')}:`;
+export function messageCatalogSettingPrefix(unitId?: string | null): string {
+  return `${SAVED_MESSAGE_CATALOG_PREFIX}${encodeURIComponent(unitId ?? '')}:`;
 }
-export function messageCatalogSettingKey(namespace: string, scopeId?: string | null): string {
-  return `${messageCatalogSettingPrefix(scopeId)}${encodeURIComponent(namespace)}`;
+export function messageCatalogSettingKey(namespace: string, unitId?: string | null): string {
+  return `${messageCatalogSettingPrefix(unitId)}${encodeURIComponent(namespace)}`;
 }
-export function sourceMessageCatalogSettingKey(namespace: string, scopeId?: string | null): string {
-  return `${SOURCE_MESSAGE_CATALOG_PREFIX}${encodeURIComponent(scopeId ?? '')}:${encodeURIComponent(namespace)}`;
+export function sourceMessageCatalogSettingKey(namespace: string, unitId?: string | null): string {
+  return `${SOURCE_MESSAGE_CATALOG_PREFIX}${encodeURIComponent(unitId ?? '')}:${encodeURIComponent(namespace)}`;
 }
 
 export function namespacedCatalog(namespace: string, catalog: MessageCatalog): MessageCatalog {
@@ -57,20 +57,20 @@ export function seedMessageCatalog(namespace: string, seeds: Record<string, Mess
  * applied before the current scope. Configuration layers already contain any
  * saved community/identity wording, which always takes precedence.
  */
-export async function seedConfiguredPackMessages(db: PrismaClient, accountId: string, scopeId: string,
+export async function seedConfiguredPackMessages(db: PrismaClient, accountId: string, unitId: string,
   manifest: { configuration?: { configuredMessages?: boolean | undefined } | undefined; messageNamespace: string; defaultMessages: MessageCatalog },
   config: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!manifest.configuration?.configuredMessages) return config;
   const namespace = manifest.messageNamespace;
   const rows = await db.$queryRaw<Array<{ locale: string; catalog: unknown }>>`
     WITH RECURSIVE lineage AS (
-      SELECT id, "parentScopeId", 0 AS depth FROM "Scope" WHERE id = ${scopeId} AND "whatsAppAccountId" = ${accountId}
-      UNION ALL SELECT parent.id, parent."parentScopeId", child.depth + 1
-        FROM "Scope" parent JOIN lineage child ON child."parentScopeId" = parent.id
+      SELECT id, "parentProfileId", 0 AS depth FROM "Scope" WHERE id = ${unitId} AND "whatsAppAccountId" = ${accountId}
+      UNION ALL SELECT parent.id, parent."parentProfileId", child.depth + 1
+        FROM "Scope" parent JOIN lineage child ON child."parentProfileId" = parent.id
         WHERE parent."whatsAppAccountId" = ${accountId} AND child.depth < 16
     )
     SELECT pack.locale, pack."catalogsJson" -> ${namespace}::text AS catalog
-      FROM "LanguagePackInstallation" pack LEFT JOIN lineage ON pack."scopeId" = lineage.id
+      FROM "LanguagePackInstallation" pack LEFT JOIN lineage ON pack."unitId" = lineage.id
       WHERE pack."whatsAppAccountId" = ${accountId} AND pack.enabled AND pack."catalogsJson" ? ${namespace}
         AND (pack."scopeKind" = 'GLOBAL' OR (pack."scopeKind" = 'SCOPE' AND lineage.id IS NOT NULL))
       ORDER BY (pack."scopeKind" = 'GLOBAL') DESC, lineage.depth DESC, pack."installedAt", pack.id`;
@@ -140,29 +140,29 @@ export function validateCatalogText(text: string, source: string): void {
 export class MessageCatalogService {
   constructor(private readonly db: PrismaClient, private readonly whatsAppAccountId: string) {}
 
-  async read(namespace: string, seeds: MessageCatalogSeeds, scopeId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<{ row: RuntimeSetting | null; messages: ConfiguredMessages }> {
-    const key = messageCatalogSettingKey(namespace, scopeId);
+  async read(namespace: string, seeds: MessageCatalogSeeds, unitId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<{ row: RuntimeSetting | null; messages: ConfiguredMessages }> {
+    const key = messageCatalogSettingKey(namespace, unitId);
     const row = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key } } });
     const stored = row ? savedMessageCatalogSchema.parse(row.valueJson) : undefined;
-    if (stored && stored.scopeId !== (scopeId ?? null)) throw new Error('Saved message scope does not match its owner.');
+    if (stored && stored.unitId !== (unitId ?? null)) throw new Error('Saved message scope does not match its owner.');
     const inherited = mergeMessageCatalogSeeds(seeds, scopeSeeds);
     return { row, messages: seedMessageCatalog(namespace, inherited, stored?.messages) };
   }
 
   /** Materialize current wording without translating or replacing operator edits. */
-  async initialize(namespace: string, seeds: MessageCatalogSeeds, scopeId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<void> {
-    if (!scopeId) return;
+  async initialize(namespace: string, seeds: MessageCatalogSeeds, unitId?: string, scopeSeeds: MessageCatalogSeeds = {}): Promise<void> {
+    if (!unitId) return;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const effectiveSeeds = mergeMessageCatalogSeeds(seeds, scopeSeeds);
-      const sourceKey = sourceMessageCatalogSettingKey(namespace, scopeId);
+      const sourceKey = sourceMessageCatalogSettingKey(namespace, unitId);
       const sourceRow = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: sourceKey } } });
       const previousSeeds = sourceRow ? z.record(z.record(z.string())).parse(sourceRow.valueJson) : undefined;
-      const row = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, scopeId) } } });
+      const row = await this.db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, unitId) } } });
       const saved = row ? savedMessageCatalogSchema.parse(row.valueJson).messages : undefined;
       const previousSource = previousSeeds ?? (saved ? preBaselineSeeds(namespace, effectiveSeeds) : undefined);
       const refreshed = saved && previousSource ? refreshUntouchedMessageCatalog(namespace, previousSource, effectiveSeeds, saved) : saved;
       const messages = seedMessageCatalog(namespace, effectiveSeeds, refreshed);
-      const valueJson = savedMessageCatalogSchema.parse({ scopeId: scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject;
+      const valueJson = savedMessageCatalogSchema.parse({ unitId: unitId ?? null, messages }) as unknown as Prisma.InputJsonObject;
       const messagesCurrent = row && isDeepStrictEqual(row.valueJson, valueJson);
       if (row) {
         if (!messagesCurrent) {
@@ -171,7 +171,7 @@ export class MessageCatalogService {
         }
       } else {
         try {
-          await this.db.runtimeSetting.create({ data: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, scopeId),
+          await this.db.runtimeSetting.create({ data: { whatsAppAccountId: this.whatsAppAccountId, key: messageCatalogSettingKey(namespace, unitId),
             valueJson, description: `Saved ${namespace} bot wording.`, restartRequirement: 'NO_RESTART' } });
         } catch (error) {
           if (!(error && typeof error === 'object' && 'code' in error && error.code === 'P2002')) throw error;
@@ -197,11 +197,11 @@ export class MessageCatalogService {
 
   /** Plugin wording applies in every language. Only core messages return keys for the queue. */
   async save(input: {
-    namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
+    namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; unitId?: string | undefined;
     fieldPath: Array<string | number>; expectedValue: unknown; value: unknown; scopeLocale: string;
   }): Promise<{ messages: ConfiguredMessages; pending: string[] }> {
-    if (!input.scopeId) throw new Error('Choose a Bot Profile for replies.');
-    const { row, messages } = await this.read(input.namespace, input.seeds, input.scopeId, input.scopeSeeds);
+    if (!input.unitId) throw new Error('Choose a Bot Profile for replies.');
+    const { row, messages } = await this.read(input.namespace, input.seeds, input.unitId, input.scopeSeeds);
     const [catalogs, locale, key] = input.fieldPath;
     if (input.fieldPath.length !== 3 || catalogs !== 'catalogs' || locale !== messages.defaultLocale || typeof key !== 'string'
       || !Object.hasOwn(namespacedCatalog(input.namespace, input.seeds.en ?? {}), key) || typeof input.value !== 'string') {
@@ -216,13 +216,13 @@ export class MessageCatalogService {
     const pending = deferConfiguredFieldTranslation({ config: { messages }, fieldPath: ['messages', ...input.fieldPath], namespace: input.namespace,
       scopeLocale: input.scopeLocale });
     for (const catalog of Object.values(messages.catalogs)) if (catalog[key] !== undefined) validateCatalogText(catalog[key]!, source);
-    const data = { valueJson: savedMessageCatalogSchema.parse({ scopeId: input.scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject };
+    const data = { valueJson: savedMessageCatalogSchema.parse({ unitId: input.unitId ?? null, messages }) as unknown as Prisma.InputJsonObject };
     if (row) {
       const result = await this.db.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data });
       if (result.count !== 1) throw Object.assign(new Error('Messages changed while saving. Your draft has been kept; retry the edit.'), { statusCode: 409 });
     } else {
       await this.db.runtimeSetting.create({ data: { ...data, whatsAppAccountId: this.whatsAppAccountId,
-        key: messageCatalogSettingKey(input.namespace, input.scopeId), description: `Saved ${input.namespace} bot wording.`, restartRequirement: 'NO_RESTART' }
+        key: messageCatalogSettingKey(input.namespace, input.unitId), description: `Saved ${input.namespace} bot wording.`, restartRequirement: 'NO_RESTART' }
       }).catch((error: unknown) => {
         if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') {
           throw Object.assign(new Error('Messages were saved elsewhere. Your draft has been kept; reopen the editor.'), { statusCode: 409 });
@@ -236,11 +236,11 @@ export class MessageCatalogService {
   /** Store translations made from a copy read earlier, for the keys whose source is still the one translated.
    * Returns the keys that are done. Throws with status 409 if the catalog changed meanwhile. */
   async applyTranslations(input: {
-    namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; scopeId?: string | undefined;
+    namespace: string; seeds: MessageCatalogSeeds; scopeSeeds?: MessageCatalogSeeds | undefined; unitId?: string | undefined;
     translated: ConfiguredMessages; fieldIds: readonly string[];
   }): Promise<string[]> {
-    if (!input.scopeId) throw new Error('Choose a Bot Profile for replies.');
-    const { row, messages } = await this.read(input.namespace, input.seeds, input.scopeId, input.scopeSeeds);
+    if (!input.unitId) throw new Error('Choose a Bot Profile for replies.');
+    const { row, messages } = await this.read(input.namespace, input.seeds, input.unitId, input.scopeSeeds);
     if (!row) return [...input.fieldIds];
     const done = applyTranslatedConfiguredText({ config: { messages }, translated: { messages: input.translated }, namespace: input.namespace, fieldIds: input.fieldIds });
     const sources = namespacedCatalog(input.namespace, input.seeds.en ?? {});
@@ -248,7 +248,7 @@ export class MessageCatalogService {
       if (!Object.hasOwn(sources, key)) continue;
       for (const catalog of Object.values(messages.catalogs)) if (catalog[key] !== undefined) validateCatalogText(catalog[key]!, sources[key]!);
     }
-    const valueJson = savedMessageCatalogSchema.parse({ scopeId: input.scopeId ?? null, messages }) as unknown as Prisma.InputJsonObject;
+    const valueJson = savedMessageCatalogSchema.parse({ unitId: input.unitId ?? null, messages }) as unknown as Prisma.InputJsonObject;
     if (!isDeepStrictEqual(row.valueJson, valueJson)) {
       const result = await this.db.runtimeSetting.updateMany({ where: { id: row.id, whatsAppAccountId: this.whatsAppAccountId, updatedAt: row.updatedAt }, data: { valueJson } });
       if (result.count !== 1) throw Object.assign(new Error('Messages changed while translating.'), { statusCode: 409 });

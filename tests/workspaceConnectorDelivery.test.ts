@@ -37,7 +37,7 @@ describe('Workspace connector outbound delivery', () => {
       }),
       sendText
     };
-    const input = delivery({ kind: 'scope', scopeId: 'workspace-scope-1' });
+    const input = delivery({ kind: 'scope', unitId: 'workspace-scope-1' });
 
     await expect(deliverWorkspaceDelivery(context, input)).resolves.toMatchObject({
       disposition: 'delivered',
@@ -66,7 +66,7 @@ describe('Workspace connector outbound delivery', () => {
     };
     await expect(deliverWorkspaceDelivery(
       context,
-      delivery({ kind: 'scope', scopeId: 'unbound-scope' })
+      delivery({ kind: 'scope', unitId: 'unbound-scope' })
     )).resolves.toMatchObject({
       disposition: 'terminal_failure',
       safeFailureCode: 'scope.unavailable'
@@ -89,7 +89,7 @@ describe('Workspace connector outbound delivery', () => {
     const context = {
       configFor: vi.fn().mockResolvedValue({ enabled: true, allowedCapabilities: [] }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-1',
         groupWid: 'gallery@g.us',
         managementMode: 'MANAGE'
@@ -119,7 +119,7 @@ describe('Workspace connector outbound delivery', () => {
     const context = {
       configFor: vi.fn().mockResolvedValue({ enabled: true, allowedCapabilities: [] }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1', groupId: 'group-1', groupWid: 'gallery@g.us', managementMode: 'MANAGE'
+        unitId: 'scope-1', groupId: 'group-1', groupWid: 'gallery@g.us', managementMode: 'MANAGE'
       }]),
       sendMedia
     };
@@ -149,7 +149,7 @@ function mediaDelivery(bytes: Buffer): WorkspaceConnectorDeliveryV2 & {
   return {
     protocolVersion: 2,
     deliveryId: 'delivery-v2-1',
-    target: { kind: 'scope_chat', scopeId: 'scope-1', chatId: 'gallery@g.us' },
+    target: { kind: 'scope_chat', unitId: 'scope-1', chatId: 'gallery@g.us' },
     action: {
       kind: 'media',
       caption: 'A neutral Workspace preview.',

@@ -28,7 +28,7 @@ registerOperatorControlBuilder('generic.message-catalog.v1', props => <MessageCa
 registerOperatorControlBuilder('official.sticker-thief.gallery.v1', (props) => (
   <StickerGalleryPanel
     config={props.config}
-    scopeId={builderContextValue(props.context, 'scopeId')}
+    profileId={builderContextValue(props.context, 'profileId')}
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')}
     refreshKey={props.refreshKey}
     onConfigSaved={props.onConfigSaved}
@@ -75,10 +75,10 @@ export function OperatorControlBuilderHost(props: {
       );
     })
     .filter((element): element is ReactElement => Boolean(element));
-  return rendered.length ? <RequirementScopeProvider scopeId={builderContextValue(props.context, 'scopeId')}
+  return rendered.length ? <RequirementScopeProvider profileId={builderContextValue(props.context, 'profileId')}
     runtimeBindingId={builderContextValue(props.context, 'runtimeBindingId')} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}>
     <TemplateMentionScopeContext.Provider value={{
-    runtimeBindingId: builderContextValue(props.context, 'runtimeBindingId'), scopeId: builderContextValue(props.context, 'scopeId'),
+    runtimeBindingId: builderContextValue(props.context, 'runtimeBindingId'), profileId: builderContextValue(props.context, 'profileId'),
     pluginId: builderContextValue(props.context, 'pluginId')
   }}>{rendered}</TemplateMentionScopeContext.Provider></RequirementScopeProvider> : null;
 }
@@ -117,7 +117,7 @@ function operatorControlBuilderKey(builderId: string, context: JsonRecord): stri
   return [
     builderId,
     builderContextValue(context, 'runtimeBindingId'),
-    builderContextValue(context, 'scopeId'),
+    builderContextValue(context, 'profileId'),
     builderContextValue(context, 'pluginId')
   ].join(':');
 }

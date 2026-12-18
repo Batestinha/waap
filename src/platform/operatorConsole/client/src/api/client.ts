@@ -280,14 +280,14 @@ function mutationFailureMessage(payload: Record<string, unknown>, fallback: stri
 }
 
 function scopeDeleteFailureMessage(payload: Record<string, unknown>): string | null {
-  if (!Object.hasOwn(payload, 'scopeId') && !Object.hasOwn(payload, 'blockers')) {
+  if (!Object.hasOwn(payload, 'profileId') && !Object.hasOwn(payload, 'blockers')) {
     return null;
   }
-  const scopeId = stringField(payload, 'scopeId') ?? 'the selected Bot Profile';
+  const profileId = stringField(payload, 'profileId') ?? 'the selected Bot Profile';
   const blockers = blockerSummary(payload.blockers);
   return blockers
-    ? `Could not delete Bot Profile (${scopeId}). Related data remains: ${blockers}.`
-    : `Could not delete Bot Profile (${scopeId}).`;
+    ? `Could not delete Bot Profile (${profileId}). Related data remains: ${blockers}.`
+    : `Could not delete Bot Profile (${profileId}).`;
 }
 
 function blockerSummary(value: unknown): string {

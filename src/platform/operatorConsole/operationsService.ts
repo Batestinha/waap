@@ -227,8 +227,8 @@ const languageScopeSchema = z.object({
 const languagePlaceholderModeSchema = z.enum(['empty', 'source', 'todo']);
 const languageObsoleteKeyStrategySchema = z.enum(['keep', 'prune', 'file']);
 
-const optionalScopeIdSchema = z.object({
-  scopeId: z.string().min(1).optional()
+const optionalProfileIdSchema = z.object({
+  profileId: z.string().min(1).optional()
 });
 
 const optionalArchiveQueryParam = z.preprocess(
@@ -373,7 +373,7 @@ type ChatArchiveMediaParams = z.infer<typeof chatArchiveMediaParamsSchema>;
 const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
   groupNewScope: z.object({ kind: z.nativeEnum(BotProfileKind), name: z.string().trim().min(1), memberCollection: z.boolean().optional() }),
-  groupScopeLink: z.object({ scopeId: z.string().min(1), chatId: groupChatIdSchema }),
+  groupScopeLink: z.object({ profileId: z.string().min(1), chatId: groupChatIdSchema }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
   crewCreate: z.object({ employerBindingId: z.string().trim().min(1), name: crewNameSchema.optional() }),
   crewRename: z.object({ crewId: z.string().trim().min(1), name: crewNameSchema }),
@@ -416,19 +416,19 @@ const actionSchemas = {
       z.object({ kind: z.literal('stand-aside') }),
       z.object({ kind: z.literal('resume') })
     ]) }),
-  scopeTransferOverview: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
-  scopeTransferApply: z.object({ scopeId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
+  scopeTransferOverview: z.object({ unitId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
+  scopeTransferApply: z.object({ unitId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
   scopeTransferRollback: z.object({ transferId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   accountTarget: z.object({
     wid: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1).optional(),
+    unitId: z.string().trim().min(1).optional(),
     groupId: z.string().trim().min(1).optional()
   }),
   accountList: z.object({
     mode: z.enum(['known-type', 'access-plane']).optional(),
     value: z.string().trim().min(1).optional(),
-    scopeId: z.string().trim().min(1).optional()
+    unitId: z.string().trim().min(1).optional()
   }),
   auditRecent: z.object({
     action: z.string().trim().min(1).optional(),
@@ -506,16 +506,16 @@ const actionSchemas = {
   }),
   pluginScope: z.object({
     pluginId: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1)
+    profileId: z.string().trim().min(1)
   }),
   pluginConfig: z.object({
     pluginId: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1),
+    profileId: z.string().trim().min(1),
     config: z.unknown().default({})
   }),
   pluginConfigUnset: z.object({
     pluginId: z.string().trim().min(1),
-    scopeId: z.string().trim().min(1),
+    profileId: z.string().trim().min(1),
     key: z.string().trim().min(1)
   }),
   pluginTrust: z.object({
@@ -524,21 +524,21 @@ const actionSchemas = {
   }),
   pluginReload: z.object({ pluginId: z.string().trim().min(1).optional() }),
   scopeDelete: z.object({
-    scopeId: z.string().trim().min(1),
+    profileId: z.string().trim().min(1),
     confirm: z.boolean().optional()
   }),
   scopeTimezone: z.object({
-    scopeId: z.string().trim().min(1),
+    profileId: z.string().trim().min(1),
     timezone: scopeTimezoneSchema.nullable(),
     runtimeBindingId: z.string().trim().min(1).optional()
   }).strict(),
   scopeRename: z.object({
-    scopeId: z.string().trim().min(1),
+    profileId: z.string().trim().min(1),
     name: z.string().trim().min(1),
     runtimeBindingId: z.string().trim().min(1).optional()
   }).strict(),
   scopeDuplicate: z.object({
-    sourceScopeId: z.string().trim().min(1),
+    sourceProfileId: z.string().trim().min(1),
     name: z.string().trim().min(1),
     copyPlugins: z.boolean(),
     copyLanguage: z.boolean(),
@@ -571,14 +571,14 @@ const groupEnrollmentMutationSchema = groupManagementTargetSchema.extend({
 }).strict();
 
 const groupScopeMutationSchema = groupManagementTargetSchema.extend({
-  scopeId: z.string().trim().min(1),
+  profileId: z.string().trim().min(1),
   displayName: z.string().trim().min(1).optional()
 }).strict();
 
 const groupCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
-  scopeId: z.string().trim().min(1).optional(),
+  profileId: z.string().trim().min(1).optional(),
   autoSendInviteV4: z.boolean().optional(),
   /** 12-10, the waap fixture flag: the new group is a test group. */
   fixture: z.boolean().optional()
@@ -607,7 +607,7 @@ const communityChildCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
   creatorParticipantIdentityId: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
-  scopeId: z.string().trim().min(1).optional()
+  profileId: z.string().trim().min(1).optional()
 }).strict();
 
 const communityDismantleInputSchema = groupRuntimeInputSchema.strict();
@@ -1125,18 +1125,18 @@ export class OperatorConsoleOperationsService {
     const body = z.object({
       runtimeBindingId: z.string().min(1),
       slotKey: z.string().min(1).max(400),
-      scopeId: z.string().min(1).max(160).optional()
+      unitId: z.string().min(1).max(160).optional()
     }).parse(input);
     const context = await this.runtimeContextFromBody(body);
     const store = new MessageAttachmentStore(this.db, context.whatsAppAccountId);
-    return { attachments: await store.slot(body.slotKey, body.scopeId ?? null) };
+    return { attachments: await store.slot(body.slotKey, body.unitId ?? null) };
   }
 
   async saveMessageAttachments(input: unknown) {
     const body = z.object({
       runtimeBindingId: z.string().min(1),
       slotKey: z.string().min(1).max(400),
-      scopeId: z.string().min(1).max(160).nullable().optional(),
+      unitId: z.string().min(1).max(160).nullable().optional(),
       attachments: z.array(messageSlotAttachmentSchema).max(30)
     }).parse(input);
     const context = await this.runtimeContextFromBody(body);
@@ -1149,7 +1149,7 @@ export class OperatorConsoleOperationsService {
     }
     const store = new MessageAttachmentStore(this.db, context.whatsAppAccountId);
     try {
-      const attachments = await store.saveSlot(body.scopeId ?? null, body.slotKey, body.attachments, context.runtimeBindingId);
+      const attachments = await store.saveSlot(body.unitId ?? null, body.slotKey, body.attachments, context.runtimeBindingId);
       return { saved: true, attachments };
     } catch (error) {
       if (error instanceof ZodError) throw httpError(400, error.issues[0]?.message ?? 'This attachment cannot be saved.');
@@ -1350,7 +1350,7 @@ export class OperatorConsoleOperationsService {
 
   async templateMentions(input: unknown) {
     const query = selectedRuntimeSchema.extend({
-      scopeId: z.string().trim().min(1), query: z.string().max(200).default(''),
+      unitId: z.string().trim().min(1), query: z.string().max(200).default(''),
       offset: z.coerce.number().int().min(0).max(100_000).default(0),
       people: z.enum(['true', 'false']).default('true').transform(value => value === 'true'),
       groups: z.enum(['true', 'false']).default('true').transform(value => value === 'true')
@@ -1397,7 +1397,7 @@ export class OperatorConsoleOperationsService {
     const result = await this.executeRuntimeBridgeActionForBinding('group.create', {
       title: parsed.title,
       participantWids: uniqueStrings(parsed.participantWids),
-      ...(parsed.scopeId ? { scopeId: parsed.scopeId } : {}),
+      ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
       ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
     }, parsed.runtimeBindingId);
     return this.markCreatedFixture(result, parsed.fixture);
@@ -1493,7 +1493,7 @@ export class OperatorConsoleOperationsService {
       participantWids: uniqueStrings(parsed.body.participantWids),
       parentCommunityChatId: parsed.chatId,
       visibility: parsed.body.visibility,
-      ...(parsed.body.scopeId ? { scopeId: parsed.body.scopeId } : {})
+      ...(parsed.body.profileId ? { profileId: parsed.body.profileId } : {})
     }, parsed.body.runtimeBindingId);
   }
 
@@ -1748,21 +1748,21 @@ export class OperatorConsoleOperationsService {
 
   async attachGroupScope(input: unknown = {}) {
     const parsed = groupScopeMutationSchema.parse(input ?? {});
-    if (await this.db.unitProfile.count({ where: { profileId: parsed.scopeId } }) ||
+    if (await this.db.unitProfile.count({ where: { profileId: parsed.profileId } }) ||
         await this.db.unitAuthority.count({ where: { unit: { chats: { some: { chatId: parsed.chatId } } } } }))
       throw new Error('Configure profiles in the management unit.');
     const groups = await this.groupManagerForManagementTarget(parsed);
-    await groups.attach(parsed.scopeId, parsed.chatId, parsed.displayName);
+    await groups.attach(parsed.profileId, parsed.chatId, parsed.displayName);
     return groups.getGroupStatus(parsed.chatId);
   }
 
   async detachGroupScope(input: unknown = {}) {
     const parsed = groupScopeMutationSchema.parse(input ?? {});
-    if (await this.db.unitProfile.count({ where: { profileId: parsed.scopeId } }) ||
+    if (await this.db.unitProfile.count({ where: { profileId: parsed.profileId } }) ||
         await this.db.unitAuthority.count({ where: { unit: { chats: { some: { chatId: parsed.chatId } } } } }))
       throw new Error('Configure profiles in the management unit.');
     const groups = await this.groupManagerForManagementTarget(parsed);
-    const count = await groups.detach(parsed.scopeId, parsed.chatId);
+    const count = await groups.detach(parsed.profileId, parsed.chatId);
     return {
       count,
       group: await groups.getGroupStatus(parsed.chatId)
@@ -1784,19 +1784,19 @@ export class OperatorConsoleOperationsService {
   }
 
   async scopesDump(input: unknown = {}) {
-    const parsed = selectedRuntimeSchema.merge(optionalScopeIdSchema).parse(input ?? {});
+    const parsed = selectedRuntimeSchema.merge(optionalProfileIdSchema).parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return [];
     }
     await this.migrateOfficialPluginIdsForRuntime(context);
-    return this.scopeManagerForRuntime(context).dumpScopes(parsed.scopeId) ?? [];
+    return this.scopeManagerForRuntime(context).dumpScopes(parsed.profileId) ?? [];
   }
 
   async scopeConsoleDetail(input: unknown = {}) {
     const parsed = selectedRuntimeSchema.extend({
-      scopeId: z.string().trim().min(1)
+      profileId: z.string().trim().min(1)
     }).parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
@@ -1804,22 +1804,22 @@ export class OperatorConsoleOperationsService {
       return null;
     }
     await this.migrateOfficialPluginIdsForRuntime(context);
-    const scope = await this.scopeManagerForRuntime(context).getConsoleScope(parsed.scopeId);
+    const scope = await this.scopeManagerForRuntime(context).getConsoleScope(parsed.profileId);
     if (!scope) return null;
-    const enabled = await enabledByProfile(this.db, context, [parsed.scopeId]);
-    return { ...scope, enabledToolPlugins: [...(enabled.get(parsed.scopeId) ?? [])] };
+    const enabled = await enabledByProfile(this.db, context, [parsed.profileId]);
+    return { ...scope, enabledToolPlugins: [...(enabled.get(parsed.profileId) ?? [])] };
   }
 
   async scopeTree(input: unknown = {}) {
     const parsed = selectedRuntimeSchema.extend({
-      rootScopeId: z.string().trim().min(1).optional()
+      rootProfileId: z.string().trim().min(1).optional()
     }).parse(input ?? {});
     const context = await this.resolveRuntimeContext(parsed);
     const database = await this.databaseStatus();
     if (!database.ok) {
       return { roots: [], database };
     }
-    return this.scopeManagerForRuntime(context).buildTree(parsed.rootScopeId);
+    return this.scopeManagerForRuntime(context).buildTree(parsed.rootProfileId);
   }
 
   async installedPluginsOverview(input: unknown = {}) {
@@ -1873,10 +1873,10 @@ export class OperatorConsoleOperationsService {
   }
 
   async workflowActionMetadata(input: unknown = {}) {
-    const query = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema, scopeId: z.string().min(1).optional() }).parse(input);
+    const query = z.object({ runtimeBindingId: optionalRuntimeBindingIdSchema, profileId: z.string().min(1).optional() }).parse(input);
     if (query.runtimeBindingId) await this.resolveRuntimeContext(query);
     const installations = await this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, orderBy: { installedAt: 'desc' } });
-    const instances = query.scopeId ? await this.db.pluginInstance.findMany({ where: { botProfileId: query.scopeId, enabled: true } }) : undefined;
+    const instances = query.profileId ? await this.db.pluginInstance.findMany({ where: { botProfileId: query.profileId, enabled: true } }) : undefined;
     const seen = new Set<string>();
     return { actions: installations.flatMap((installation) => {
       if (seen.has(installation.pluginId) || (instances && !instances.some((instance) => instance.pluginId === installation.pluginId))) return [];
@@ -1983,7 +1983,7 @@ export class OperatorConsoleOperationsService {
   async machineConfigureAssistantAcknowledgement(input: Extract<MachineCommand, { kind: 'assistant-acknowledgement' }>) {
     const context = await this.resolveRuntimeContext(input);
     const instance = await this.db.pluginInstance.findUnique({
-      where: { pluginId_botProfileId: { pluginId: 'official.nl-assistant', botProfileId: input.scopeId } },
+      where: { pluginId_botProfileId: { pluginId: 'official.nl-assistant', botProfileId: input.profileId } },
       select: { configJson: true, botProfile: { select: { whatsAppAccountId: true } } }
     });
     if (!instance || instance.botProfile.whatsAppAccountId !== context.whatsAppAccountId) {
@@ -1992,10 +1992,10 @@ export class OperatorConsoleOperationsService {
     const updated = withAssistantAcknowledgement(instance.configJson, input.text, input.delaySeconds);
     const actorIdentityId = await this.ensureOperatorConsoleMachineActorIdentityId();
     await this.auditOperatorConsoleMachineRequest(actorIdentityId, input.kind, {
-      pluginId: 'official.nl-assistant', scopeId: input.scopeId,
+      pluginId: 'official.nl-assistant', profileId: input.profileId,
       runtimeBindingId: input.runtimeBindingId, delaySeconds: input.delaySeconds
     });
-    const result = await this.pluginStore.configure('official.nl-assistant', input.scopeId, updated, context,
+    const result = await this.pluginStore.configure('official.nl-assistant', input.profileId, updated, context,
       actorIdentityId, 'operator-console-machine');
     const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, 'official.nl-assistant');
     return configurationEffect === undefined ? result : { ...result, configurationEffect };
@@ -2047,26 +2047,26 @@ export class OperatorConsoleOperationsService {
     return this.pluginStore.sideload(input, actorIdentityId);
   }
 
-  async enablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
+  async enablePluginScope(input: { pluginId: string; profileId: string; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
-    const result = await this.pluginStore.enable(input.pluginId, input.scopeId, context);
+    const result = await this.pluginStore.enable(input.pluginId, input.profileId, context);
     const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, input.pluginId);
     const loaded = await this.pluginStore.consolePlugin(input.pluginId, context);
     const operationId = loaded?.source.plugin.manifest.configuration?.scopeEnabledOperationId;
     const scopeEnabledResult = loaded && operationId ? await this.invokeLoadedPluginConsoleOperation(loaded, context,
-      operationId, { scopeId: input.scopeId, runtimeBindingId: context.runtimeBindingId }, 'operator') : undefined;
+      operationId, { profileId: input.profileId, runtimeBindingId: context.runtimeBindingId }, 'operator') : undefined;
     return { ...result, ...(configurationEffect !== undefined ? { configurationEffect } : {}),
       ...(scopeEnabledResult !== undefined ? { scopeEnabledResult } : {}) };
   }
 
-  async disablePluginScope(input: { pluginId: string; scopeId: string; runtimeBindingId?: string | undefined }) {
+  async disablePluginScope(input: { pluginId: string; profileId: string; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
-    return this.pluginStore.disable(input.pluginId, input.scopeId, context);
+    return this.pluginStore.disable(input.pluginId, input.profileId, context);
   }
 
-  async configurePluginScope(input: { pluginId: string; scopeId: string; config?: unknown; runtimeBindingId?: string | undefined }) {
+  async configurePluginScope(input: { pluginId: string; profileId: string; config?: unknown; runtimeBindingId?: string | undefined }) {
     const context = await this.resolveRuntimeContext(input);
-    const result = await this.pluginStore.configure(input.pluginId, input.scopeId, input.config ?? {}, context);
+    const result = await this.pluginStore.configure(input.pluginId, input.profileId, input.config ?? {}, context);
     const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, input.pluginId);
     return configurationEffect === undefined ? result : { ...result, configurationEffect };
   }
@@ -2154,7 +2154,7 @@ export class OperatorConsoleOperationsService {
   }
 
   /** A binding's host roles from its env file with its RuntimeBindingConfig row on top (the row wins at startup). */
-  private async bindingHostRoles(bindingId: string): Promise<{ chatArchiveScopeIds: string[]; registrationSender: boolean } | undefined> {
+  private async bindingHostRoles(bindingId: string): Promise<{ chatArchiveUnitIds: string[]; registrationSender: boolean } | undefined> {
     const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { envFile: true } });
     if (!binding?.envFile) return undefined;
     const root = path.resolve(process.env.WABP_RUNTIME_CONFIG_ROOT || this.repoRoot);
@@ -2167,8 +2167,8 @@ export class OperatorConsoleOperationsService {
     for (const [key, value] of Object.entries((row?.configJson ?? {}) as Record<string, unknown>)) {
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') merged[key] = String(value);
     }
-    const { chatArchiveScopeIds, registrationSender } = deploymentBindingRoles(merged);
-    return { chatArchiveScopeIds, registrationSender };
+    const { chatArchiveUnitIds, registrationSender } = deploymentBindingRoles(merged);
+    return { chatArchiveUnitIds, registrationSender };
   }
 
   private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {
@@ -2206,7 +2206,7 @@ export class OperatorConsoleOperationsService {
         if (!profileId) throw httpError(400, 'Choose a source profile.');
         const context = await this.runtimeContextFromBody({ runtimeBindingId: target.bindingId });
         return new ScopeDuplicationService(this.db, context.whatsAppAccountId, target.bindingId).duplicate({
-          sourceScopeId: profileId, name: copyName, assignTo: target, copyPlugins: true, copyLanguage: true,
+          sourceProfileId: profileId, name: copyName, assignTo: target, copyPlugins: true, copyLanguage: true,
           copyGroups: false, copyAccess: false, copyIdentityPluginConfig: false
         }, { actorIdentityId: await this.ensureOperatorConsoleActorIdentityId(), actorWid: this.operatorConsoleActorWid });
       }
@@ -2266,21 +2266,21 @@ export class OperatorConsoleOperationsService {
       case 'group.newScope': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupNewScope.parse(body);
-        const scopeId = await this.groupManagerForRuntime(context).newScope(this.operatorConsoleActorWid, input.kind, input.name,
+        const profileId = await this.groupManagerForRuntime(context).newScope(this.operatorConsoleActorWid, input.kind, input.name,
           { memberCollection: input.memberCollection });
-        return { scopeId };
+        return { profileId };
       }
       case 'group.attach': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupScopeLink.parse(body);
-        await this.groupManagerForRuntime(context).attach(input.scopeId, input.chatId);
-        return { scopeId: input.scopeId, chatId: input.chatId, attached: true };
+        await this.groupManagerForRuntime(context).attach(input.profileId, input.chatId);
+        return { profileId: input.profileId, chatId: input.chatId, attached: true };
       }
       case 'group.detach': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.groupScopeLink.parse(body);
-        const count = await this.groupManagerForRuntime(context).detach(input.scopeId, input.chatId);
-        return { scopeId: input.scopeId, chatId: input.chatId, count };
+        const count = await this.groupManagerForRuntime(context).detach(input.profileId, input.chatId);
+        return { profileId: input.profileId, chatId: input.chatId, count };
       }
       case 'group.leave': {
         const context = await this.runtimeContextFromBody(body);
@@ -2310,7 +2310,7 @@ export class OperatorConsoleOperationsService {
         return this.accountManagerForRuntime(context).profile({
           wid: input.wid,
           transport: this.cachedContactTransport(context.whatsAppAccountId),
-          ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+          ...(input.unitId ? { unitId: input.unitId } : {}),
           ...(input.groupId ? { groupId: input.groupId } : {})
         });
       }
@@ -2326,7 +2326,7 @@ export class OperatorConsoleOperationsService {
           text: await this.accountManagerForRuntime(context).explain({
             wid: input.wid,
             transport: this.cachedContactTransport(context.whatsAppAccountId),
-            ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+            ...(input.unitId ? { unitId: input.unitId } : {}),
             ...(input.groupId ? { groupId: input.groupId } : {})
           })
         };
@@ -2350,15 +2350,15 @@ export class OperatorConsoleOperationsService {
         if (!accessPlane) {
           throw httpError(400, 'Expected value to be group_admin or group_member.');
         }
-        return accountManager.listAccessPlane(accessPlane, input.scopeId);
+        return accountManager.listAccessPlane(accessPlane, input.unitId);
       }
       case 'scope.list':
         return this.scopesList(body);
       case 'scope.dump':
         return this.scopesDump(body);
       case 'scope.tree': {
-        const input = optionalScopeIdSchema.parse(body);
-        return this.scopeTree({ ...selectedRuntimeSchema.parse(body), ...(input.scopeId ? { rootScopeId: input.scopeId } : {}) });
+        const input = optionalProfileIdSchema.parse(body);
+        return this.scopeTree({ ...selectedRuntimeSchema.parse(body), ...(input.profileId ? { rootProfileId: input.profileId } : {}) });
       }
       case 'scope.duplicate': {
         const input = actionSchemas.scopeDuplicate.parse(body);
@@ -2371,7 +2371,7 @@ export class OperatorConsoleOperationsService {
             context.whatsAppAccountId,
             context.runtimeBindingId
           ).duplicate({
-            sourceScopeId: input.sourceScopeId,
+            sourceProfileId: input.sourceProfileId,
             name: input.name,
             copyPlugins: input.copyPlugins,
             copyLanguage: input.copyLanguage,
@@ -2398,22 +2398,22 @@ export class OperatorConsoleOperationsService {
       case 'scope.timezone': {
         const input = actionSchemas.scopeTimezone.parse(body);
         const context = await this.runtimeContextFromBody(input);
-        const result = await this.scopeManagerForRuntime(context).setTimezone(input.scopeId, input.timezone);
-        if (!result) throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
+        const result = await this.scopeManagerForRuntime(context).setTimezone(input.profileId, input.timezone);
+        if (!result) throw httpError(404, `Bot Profile not found: ${input.profileId}`);
         return result;
       }
       case 'scope.reviewSettings': {
-        const input = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema, scopeId: z.string().min(1) }).strict().parse(body);
+        const input = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema, profileId: z.string().min(1) }).strict().parse(body);
         const context = await this.runtimeContextFromBody(input);
-        const result = await this.scopeManagerForRuntime(context).markSettingsReviewed(input.scopeId);
+        const result = await this.scopeManagerForRuntime(context).markSettingsReviewed(input.profileId);
         if (!result.count) throw httpError(404, 'Bot Profile unavailable.');
         return { changed: true };
       }
       case 'scope.receipts': {
-        const input = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema, scopeId: z.string().min(1),
+        const input = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema, profileId: z.string().min(1),
           field: z.enum(['groupReadReceipts', 'privateReadReceipts']), enabled: z.boolean() }).strict().parse(body);
         const context = await this.runtimeContextFromBody(input);
-        const result = await this.scopeManagerForRuntime(context).setReceipts(input.scopeId, input.field, input.enabled);
+        const result = await this.scopeManagerForRuntime(context).setReceipts(input.profileId, input.field, input.enabled);
         if (!result.count) throw httpError(404, 'Bot Profile unavailable.');
         return { changed: true };
       }
@@ -2421,9 +2421,9 @@ export class OperatorConsoleOperationsService {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.scopeRename.parse(body);
         try {
-          const result = await this.scopeManagerForRuntime(context).renameScope(input.scopeId, input.name);
+          const result = await this.scopeManagerForRuntime(context).renameScope(input.profileId, input.name);
           if (!result) {
-            throw httpError(404, `Bot Profile not found: ${input.scopeId}`);
+            throw httpError(404, `Bot Profile not found: ${input.profileId}`);
           }
           return result;
         } catch (error) {
@@ -2436,7 +2436,7 @@ export class OperatorConsoleOperationsService {
       case 'scope.delete': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.scopeDelete.parse(body);
-        return this.scopeManagerForRuntime(context).deleteScope(input.scopeId, input);
+        return this.scopeManagerForRuntime(context).deleteScope(input.profileId, input);
       }
 
       case 'audit.recent':
@@ -2564,7 +2564,7 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.pluginConfigUnset.parse(body);
         return (await this.pluginStore.createPluginManager(context)).unsetConfig(
           input.pluginId,
-          input.scopeId,
+          input.profileId,
           input.key,
           this.operatorConsoleActorWid
         );
@@ -2574,14 +2574,14 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.pluginScope.parse(body);
         return (await this.pluginStore.createPluginManager(context)).resetConfig(
           input.pluginId,
-          input.scopeId,
+          input.profileId,
           this.operatorConsoleActorWid
         );
       }
       case 'plugin.status': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.pluginScope.parse(body);
-        return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.scopeId) };
+        return { text: await (await this.pluginStore.createPluginManager(context)).status(input.pluginId, input.profileId) };
       }
       case 'plugin.verify':
         return this.verifyPlugin(actionSchemas.pluginId.parse(body));
@@ -2623,7 +2623,7 @@ export class OperatorConsoleOperationsService {
     const scope = languageScope(input.scope);
     return {
       provider: new RoutedTranslationProvider(this.db, this.configForRuntime(context), { feature: PACK_TRANSLATION_TASK,
-        accountId: context.whatsAppAccountId, scopeId: scope.kind === 'SCOPE' ? scope.subjectId : undefined,
+        accountId: context.whatsAppAccountId, unitId: scope.kind === 'SCOPE' ? scope.subjectId : undefined,
         localOnly: scope.kind === 'GROUP' || scope.kind === 'IDENTITY', provider: input.provider, model: input.translationModel }),
       sourceLocale: input.sourceLocale, translateExisting: input.translateExisting,
       translateStale: input.translateStale, batchSize: input.translationBatchSize
@@ -2738,13 +2738,13 @@ export class OperatorConsoleOperationsService {
     return new ChatArchiveAccessService(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
-  private async assertScopeForRuntime(context: SelectedRuntimeContext, scopeId: string): Promise<void> {
+  private async assertScopeForRuntime(context: SelectedRuntimeContext, unitId: string): Promise<void> {
     const scope = await this.db.botProfile.findFirst({
-      where: { id: scopeId, whatsAppAccountId: context.whatsAppAccountId },
+      where: { id: unitId, whatsAppAccountId: context.whatsAppAccountId },
       select: { id: true }
     });
     if (!scope) {
-      throw httpError(404, `Bot Profile not found: ${scopeId}`);
+      throw httpError(404, `Bot Profile not found: ${unitId}`);
     }
   }
 
@@ -3106,7 +3106,7 @@ export class OperatorConsoleOperationsService {
     }
     const packs = await this.db.languagePackInstallation.findMany({
       where: { whatsAppAccountId: context.whatsAppAccountId },
-      orderBy: [{ scopeKind: 'asc' }, { scopeId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }],
+      orderBy: [{ scopeKind: 'asc' }, { subjectId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }],
       include: { revisions: { orderBy: { createdAt: 'desc' }, take: 8,
         select: { id: true, previousId: true, state: true, changedKeysJson: true, errorCode: true, createdAt: true } } }
     });
@@ -3174,7 +3174,7 @@ export class OperatorConsoleOperationsService {
           )
           .map((pack) => ({
             kind: pack.scopeKind,
-            subjectId: pack.scopeId,
+            subjectId: pack.subjectId,
             enabled: pack.enabled
           }));
         return {
@@ -3609,7 +3609,7 @@ export class OperatorConsoleOperationsService {
     const panels: NonNullable<ChatSurfaces['panels']> = [];
     const composerTools: ChatSurfaces['composerTools'] = [];
     const url = (path: string, context: SurfaceContext, extra?: Record<string, string>) =>
-      path + '?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId, scopeId: context.profileId, ...extra });
+      path + '?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId, profileId: context.profileId, ...extra });
     for (const { manifest, contexts: available, preferred } of plugins) {
       const { pluginId, name: pluginName, operatorConsole: metadata } = manifest;
       const toolLinks = (toolId: string, context: SurfaceContext) => url(pluginExtensionPath(pluginId, toolId), context, {
@@ -3770,24 +3770,24 @@ export class OperatorConsoleOperationsService {
     const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
     if (!loaded || !await loaded.manager.isEnabled(pluginId, context.profileId)) throw httpError(404, 'This plugin is unavailable in the selected Bot Profile.');
     return this.invokeLoadedPluginConsoleOperation(loaded, runtime, `${pluginId}.${operation}`,
-      { scopeId: context.domainId, runtimeBindingId: runtime.runtimeBindingId, input }, 'operator', 'read', context);
+      { unitId: context.domainId, runtimeBindingId: runtime.runtimeBindingId, input }, 'operator', 'read', context);
   }
 
   async availablePluginExtensionTargets(pluginId: string, toolId: string, input: unknown) {
-    const query = selectedRuntimeSchema.extend({ scopeId: z.string().min(1).max(160), target: consoleExtensionTargetSchema,
+    const query = selectedRuntimeSchema.extend({ profileId: z.string().min(1).max(160), target: consoleExtensionTargetSchema,
       search: z.string().trim().max(160).default(''), person: operatorChatIdSchema.max(200).optional() }).parse(input);
     const runtime = await this.resolveRuntimeContext(query);
     const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
     if (!loaded) throw httpError(404, 'Plugin unavailable.');
     if (query.target === 'person' && query.person) {
       // The exact person comes from the same directory lookup as the search, then is narrowed to their serving contexts.
-      const people = await pluginExtensionTargets(this.db, runtime, pluginId, toolId, query.scopeId, 'person', query.person,
+      const people = await pluginExtensionTargets(this.db, runtime, pluginId, toolId, query.profileId, 'person', query.person,
         profileId => loaded.manager.isEnabled(pluginId, profileId));
       if (!people.some(person => person.id === query.person)) return [];
       const contexts = await chatToolContexts(this.db, runtime, query.person);
-      return contexts.filter(ctx => ctx.profileId === query.scopeId).map(ctx => ({ id: ctx.key, label: ctx.label }));
+      return contexts.filter(ctx => ctx.profileId === query.profileId).map(ctx => ({ id: ctx.key, label: ctx.label }));
     }
-    return pluginExtensionTargets(this.db, runtime, pluginId, toolId, query.scopeId, query.target, query.search,
+    return pluginExtensionTargets(this.db, runtime, pluginId, toolId, query.profileId, query.target, query.search,
       profileId => loaded.manager.isEnabled(pluginId, profileId));
   }
 
@@ -3808,17 +3808,16 @@ export class OperatorConsoleOperationsService {
     const tool = toolContext ?? invocation?.toolContext;
     const unitId = tool
       ? tool.unitId ?? (['group', 'community', 'person'].includes(tool.target) ? tool.domainId : undefined)
-      : (typeof fields?.unitId === 'string' ? fields.unitId : typeof fields?.scopeId === 'string' ? fields.scopeId : undefined);
+      : typeof fields?.unitId === 'string' ? fields.unitId : undefined;
     const profileId = tool?.profileId ?? (unitId
       ? await new UnitResolver(this.db, runtime.runtimeBindingId).profileForUnit(unitId) ?? undefined : undefined);
     const bound = { unitId, profileId };
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
-      operationId, authorization, access, payload: fields && unitId
-        ? { ...(invocation?.payload ?? fields), unitId, scopeId: unitId } : invocation?.payload ?? payload,
+      operationId, authorization, access, payload: invocation?.payload ?? payload,
       createContext: async declaration => createPluginConsoleContext({
         tool, ...bound,
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
-        databaseHome: loaded.manager.dataHomeFor(loaded.source.plugin, undefined, (toolContext ?? invocation?.toolContext)?.domainId),
+        databaseHome: loaded.manager.dataHomeFor(loaded.source.plugin, undefined, unitId),
         databaseRoot: config.PLUGIN_DATABASE_DIR, publicOrigin: this.operatorConsolePublicOrigin(), manager: loaded.manager,
         archive: {
           status: () => this.databaseStatus(),
@@ -3832,10 +3831,10 @@ export class OperatorConsoleOperationsService {
         },
         mediaStore: { read: mediaId => readPluginStoredMedia({
           rootDir: config.MEDIA_STORAGE_DIR, pluginId: loaded.source.plugin.manifest.pluginId, mediaId }) },
-        localeFor: async scopeId => {
+        localeFor: async unitId => {
           const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
           await i18n.loadInstalledLanguagePacks();
-          return (await i18n.resolveScopeLocale(scopeId)).locale;
+          return (await i18n.resolveScopeLocale(unitId)).locale;
         },
         // Answers before the public gateway gives up on the request (about 100 s), so a long change is
         // reported as still running rather than as a gateway error.
@@ -4030,21 +4029,21 @@ export class OperatorConsoleOperationsService {
     plane: string;
     storageKind: string;
     runtimeBindingId?: string | undefined;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     clear: boolean;
     sensitive: boolean;
   }): Promise<void> {
     const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
     await new PrismaAuditLogger(this.db).record({
       actorIdentityId,
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.unitId ? { unitId: input.unitId } : {}),
       action: input.auditAction,
       targetJson: {
         controlId: input.controlId,
         plane: input.plane,
         storageKind: input.storageKind,
         runtimeBindingId: input.runtimeBindingId ?? null,
-        scopeId: input.scopeId ?? null
+        unitId: input.unitId ?? null
       },
       metadataJson: {
         source: 'operator-console',

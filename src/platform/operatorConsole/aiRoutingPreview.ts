@@ -11,7 +11,7 @@ import { hasAvailableTaskAccount, PrismaAssistantAccountRouteStore, type Assista
 import { PrismaAssistantBudgetStore, usageTotals, type AssistantBudgetSnapshot } from '../nlAssistant/aiBudget';
 import {
   ASSISTANT_CONVERSATION_TASK, ASSISTANT_TURN_OUTPUT_TOKENS, assistantAccountIsCooling, assistantAccountLocality,
-  monthlyLimitReached, planAssistantRoute, assertAssistantScopeUsable, type AssistantTaskLocality
+  monthlyLimitReached, planAssistantRoute, assertAssistantProfileUsable, type AssistantTaskLocality
 } from '../nlAssistant/aiRouting';
 import { assistantConfigSchema } from '../nlAssistant/config';
 import { readSemanticHumourPolicy, semanticHumourCloudAllowed, semanticHumourQuotaRemaining } from '../nlAssistant/palhacoteCoreSemanticConfig';
@@ -25,29 +25,29 @@ import { usableProfileWhere } from '../governance/units/sharedProfiles';
 const id = z.string().trim().min(1).max(240);
 const locale = z.string().trim().max(63).refine(isValidLocale, 'Enter a language tag such as en or pt-PT.').transform(normalizeLocale);
 const querySchema = z.object({
-  runtimeBindingId: id.optional(), scopeId: id.optional(),
+  runtimeBindingId: id.optional(), profileId: id.optional(),
   sourceLocale: locale.default('en'), targetLocale: locale.default('pt-PT')
-}).strict().refine(q => Boolean(q.runtimeBindingId) === Boolean(q.scopeId), 'Choose a bot and a Bot Profile.');
+}).strict().refine(q => Boolean(q.runtimeBindingId) === Boolean(q.profileId), 'Choose a bot and a Bot Profile.');
 
 const replyConfig = assistantConfigSchema.pick({ enabled: true, model: true });
 const assistantId = ASSISTANT_CONVERSATION_TASK.pluginId;
 
-async function readScope(db: PrismaClient, runtimeBindingId: string, scopeId: string) {
+async function readScope(db: PrismaClient, runtimeBindingId: string, profileId: string) {
   // Bot Profiles v2: the selected bot may use any profile of the shared library; the bot is still the selected one.
   const bot = await db.runtimeBinding.findUnique({ where: { id: runtimeBindingId },
     select: { whatsAppAccountId: true, account: { select: { identityId: true } } } });
   const profile = await db.botProfile.findFirst({
-    where: { id: scopeId, ...(bot ? usableProfileWhere(bot.whatsAppAccountId) : { account: { runtimeBinding: { id: runtimeBindingId } } }) },
+    where: { id: profileId, ...(bot ? usableProfileWhere(bot.whatsAppAccountId) : { account: { runtimeBinding: { id: runtimeBindingId } } }) },
     select: { name: true, whatsAppAccountId: true, account: { select: { identityId: true } } } });
   const scope = profile && bot ? { ...profile, whatsAppAccountId: bot.whatsAppAccountId, account: bot.account } : profile;
   if (!scope?.account || !scope.whatsAppAccountId) throw Object.assign(new Error('This Bot Profile is unavailable for the selected bot.'), { statusCode: 404 });
   const accountId = scope.whatsAppAccountId;
   const manager = new PluginManager(db, [], undefined, { whatsAppAccountId: accountId, runtimeBindingId });
   const [instance] = await Promise.all([
-    manager.resolveScopeInstanceConfig(assistantId, scopeId), assertAssistantScopeUsable(db, scopeId, accountId)
+    manager.resolveScopeInstanceConfig(assistantId, profileId), assertAssistantProfileUsable(db, profileId, accountId)
   ]);
-  const params = new URLSearchParams({ runtimeBindingId, scopeId });
-  return { name: scope.name, scopeId, runtimeBindingId, accountId, identityId: scope.account.identityId,
+  const params = new URLSearchParams({ runtimeBindingId, profileId });
+  return { name: scope.name, profileId, runtimeBindingId, accountId, identityId: scope.account.identityId,
     enabled: instance.enabled, reply: replyConfig.safeParse(instance.config),
     assistantHref: pluginSettingsPath(assistantId) + '?' + params };
 }
@@ -123,20 +123,20 @@ async function humour(db: PrismaClient, accounts: AssistantAccountRecord[], scop
       available.map(account => publicAccount(account, now)));
   }
   const { identityId, accountId, runtimeBindingId } = scope;
-  const units = await availableUnits(db, runtimeBindingId, scope.scopeId);
+  const units = await availableUnits(db, runtimeBindingId, scope.profileId);
   if (units.length !== 1) return outcome(task, 'Per unit', units.length
     ? 'This profile serves multiple units. Review each voice in Personality.'
     : 'Assign this profile to a unit to configure learning.');
-  const scopeId = units[0]!.id;
-  const policy = identityId && await readSemanticHumourPolicy(db, accountId, scopeId, identityId);
+  const unitId = units[0]!.id;
+  const policy = identityId && await readSemanticHumourPolicy(db, accountId, unitId, identityId);
   if (!identityId || !policy || policy.config.mode === 'deterministic') {
     return outcome(task, 'Deterministic only', 'This unit uses built-in rules to recognise humour.');
   }
   const config = policy.config;
   const [profile, learning, remaining] = await Promise.all([
-    selectedVoice(db, { botIdentityId: identityId, scopeId }),
-    db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: conversationSetting(accountId, scopeId, identityId) }, select: { valueJson: true } }),
-    semanticHumourQuotaRemaining(db, runtimeBindingId, scopeId, identityId, config, now)
+    selectedVoice(db, { botIdentityId: identityId, unitId }),
+    db.runtimeSetting.findUnique({ where: { whatsAppAccountId_key: conversationSetting(accountId, unitId, identityId) }, select: { valueJson: true } }),
+    semanticHumourQuotaRemaining(db, runtimeBindingId, unitId, identityId, config, now)
   ]);
   function finish(status: string, reason: string, attempts: PreviewAccount[] = []): TaskRoutePreview {
     const details = [
@@ -177,7 +177,7 @@ export async function aiRoutingPreview(db: PrismaClient, input: unknown, now = n
   const [accounts, budget, qualified, scope] = await Promise.all([
     new PrismaAssistantAccountRouteStore(db, 'translation').listActive(), new PrismaAssistantBudgetStore(db).snapshot(now),
     qualifiedTranslationFingerprints(db, sourceLocale, targetLocale),
-    query.runtimeBindingId && query.scopeId ? readScope(db, query.runtimeBindingId, query.scopeId) : null
+    query.runtimeBindingId && query.profileId ? readScope(db, query.runtimeBindingId, query.profileId) : null
   ]);
   const replies = conversations(accounts, scope, budget, now);
   const classifiers = await humour(db, accounts, scope, budget, now);
@@ -209,7 +209,7 @@ export async function aiRoutingPreview(db: PrismaClient, input: unknown, now = n
       THEN i."manifestJson"->'aiTasks' ELSE '[]'::jsonb END) AS entry(task)
     WHERE i.status = 'INSTALLED' ORDER BY i."pluginId", entry.task->>'id'`;
   const enabled = scope && installed.length ? new Set(await new PluginManager(db, [], undefined,
-    { whatsAppAccountId: scope.accountId, runtimeBindingId: scope.runtimeBindingId }).listEnabledPluginIds(scope.scopeId)) : null;
+    { whatsAppAccountId: scope.accountId, runtimeBindingId: scope.runtimeBindingId }).listEnabledPluginIds(scope.profileId)) : null;
   for (const row of installed) {
     const parsed = pluginAiTaskSchema.safeParse(row.declaration);
     if (!parsed.success || row.pluginId === assistantId) continue;

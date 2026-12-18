@@ -189,7 +189,7 @@ export interface ScopeSummary {
   id: string;
   kind: BotProfileKind;
   name: string;
-  parentScopeId?: string | undefined;
+  parentProfileId?: string | undefined;
   parentName?: string | undefined;
   groupCount: number;
   pluginCount: number;
@@ -394,9 +394,9 @@ export interface ScopeDeleteBlockers {
 
 export interface ScopeDeleteResult {
   deleted: boolean;
-  scopeId: string;
+  profileId: string;
   blockers: ScopeDeleteBlockers;
-  deletedScopeIds: string[];
+  deletedProfileIds: string[];
 }
 
 export interface ScopeRenameResult {
@@ -407,8 +407,8 @@ export interface ScopeRenameResult {
 }
 
 export class ScopeRenameGlobalScopeError extends Error {
-  constructor(scopeId: string) {
-    super(`Cannot rename bot-wide settings: ${scopeId}`);
+  constructor(profileId: string) {
+    super(`Cannot rename bot-wide settings: ${profileId}`);
     this.name = 'ScopeRenameGlobalScopeError';
   }
 }
@@ -427,8 +427,8 @@ export class ScopeManager {
 
   private clock() { return new ScopeClockService(this.db, this.whatsAppAccountId); }
 
-  private async timezoneMetadata(scopeId: string): Promise<ScopeTimezoneResolution | { timezoneError: string }> {
-    try { return await this.clock().resolve(scopeId); }
+  private async timezoneMetadata(profileId: string): Promise<ScopeTimezoneResolution | { timezoneError: string }> {
+    try { return await this.clock().resolve(profileId); }
     catch (error) {
       // Keep damaged hierarchies inspectable while clock-dependent actions fail closed.
       if (error instanceof ScopeClockResolutionError) return { timezoneError: error.message };
@@ -437,14 +437,14 @@ export class ScopeManager {
   }
 
 
-  async setTimezone(scopeId: string, value: string | null): Promise<ScopeTimezoneResolution | null> {
+  async setTimezone(profileId: string, value: string | null): Promise<ScopeTimezoneResolution | null> {
     const timezone = value === null ? null : scopeTimezoneSchema.parse(value);
     const updated = await this.db.botProfile.updateMany({
-      where: { id: scopeId, ...usableProfileWhere(this.whatsAppAccountId) },
+      where: { id: profileId, ...usableProfileWhere(this.whatsAppAccountId) },
       data: { timezone }
     });
     if (updated.count !== 1) return null;
-    return this.clock().resolve(scopeId);
+    return this.clock().resolve(profileId);
   }
 
   async markSettingsReviewed(id: string) {
@@ -461,9 +461,9 @@ export class ScopeManager {
     });
   }
 
-  async getScope(scopeId: string): Promise<ScopeDetail | null> {
+  async getScope(profileId: string): Promise<ScopeDetail | null> {
     const scope = await this.db.botProfile.findUnique({
-      where: { id: scopeId },
+      where: { id: profileId },
       include: scopeInclude
     });
     // Bot Profiles v2: any profile the list shows (the shared library); never another bot's own defaults.
@@ -493,8 +493,8 @@ export class ScopeManager {
     };
   }
 
-  async getConsoleScope(scopeId: string) {
-    const scope = await this.getScope(scopeId);
+  async getConsoleScope(profileId: string) {
+    const scope = await this.getScope(profileId);
     if (!scope) {
       return null;
     }
@@ -506,17 +506,17 @@ export class ScopeManager {
       localePreferences
     ] = await Promise.all([
       this.db.pluginInstance.findMany({
-        where: { botProfileId: scopeId },
+        where: { botProfileId: profileId },
         select: { pluginId: true, enabled: true },
         orderBy: [{ pluginId: 'asc' }]
       }),
       this.db.pluginIdentityConfig.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, botProfileId: scopeId },
+        where: { whatsAppAccountId: this.whatsAppAccountId, botProfileId: profileId },
         select: { pluginId: true },
         orderBy: [{ pluginId: 'asc' }]
       }),
       this.db.pluginQuotaUsage.findMany({
-        where: { scopeId },
+        where: { unitId: { in: await this.unitIdsForProfile(profileId) } },
         select: {
           pluginId: true,
           identity: { select: { wid: true, displayName: true } },
@@ -535,8 +535,8 @@ export class ScopeManager {
           { periodKey: 'asc' }
         ]
       }),
-      this.optionalLanguagePacks([scopeId]),
-      this.optionalLocalePreferences([scopeId])
+      this.optionalLanguagePacks([profileId]),
+      this.optionalLocalePreferences([profileId])
     ]);
 
     return {
@@ -566,11 +566,11 @@ export class ScopeManager {
     };
   }
 
-  async dumpScopes(scopeId?: string | undefined): Promise<ScopeDump[] | null> {
+  async dumpScopes(profileId?: string | undefined): Promise<ScopeDump[] | null> {
     const scopes = await this.db.botProfile.findMany({
       where: {
         ...usableProfileWhere(this.whatsAppAccountId),
-        ...(scopeId ? { id: scopeId } : {})
+        ...(profileId ? { id: profileId } : {})
       },
       include: scopeDumpInclude,
       orderBy: [
@@ -579,24 +579,25 @@ export class ScopeManager {
         { id: 'asc' }
       ]
     });
-    if (scopeId && scopes.length === 0) {
+    if (profileId && scopes.length === 0) {
       return null;
     }
     if (scopes.length === 0) {
       return [];
     }
 
-    const scopeIds = scopes.map((scope) => scope.id);
-    const [languagePacks, localePreferences] = await Promise.all([this.optionalLanguagePacks(scopeIds), this.optionalLocalePreferences(scopeIds)]);
-    const languagePacksByScope = groupBy(languagePacks, row => row.scopeId);
+    const profileIds = scopes.map((scope) => scope.id);
+    const [languagePacks, localePreferences] = await Promise.all([this.optionalLanguagePacks(profileIds), this.optionalLocalePreferences(profileIds)]);
+    const languagePacksByScope = groupBy(languagePacks, row => row.subjectId);
     const localePreferencesByScope = groupBy(localePreferences, row => row.subjectId);
     const byId = new Map(scopes.map(scope => [scope.id, scope]));
     return Promise.all(sortScopes(scopes.map(toSummary)).map(async summary => {
       const profile = byId.get(summary.id)!;
+      const profileUnits = await this.unitIdsForProfile(summary.id);
       const [pluginQuotaUsages, auditLogs, flowSessions] = await Promise.all([
-        this.db.pluginQuotaUsage.findMany({ where: { scopeId: profile.id }, ...profileQuotaUsageQuery }),
-        this.db.auditLog.findMany({ where: { scopeId: profile.id }, ...profileAuditLogQuery }),
-        this.db.flowSession.findMany({ where: { scopeId: profile.id }, ...profileFlowSessionQuery })
+        this.db.pluginQuotaUsage.findMany({ where: { unitId: { in: profileUnits } }, ...profileQuotaUsageQuery }),
+        this.db.auditLog.findMany({ where: { unitId: { in: profileUnits } }, ...profileAuditLogQuery }),
+        this.db.flowSession.findMany({ where: { unitId: { in: profileUnits } }, ...profileFlowSessionQuery })
       ]);
       const scope: ScopeDumpRecord = { ...profile, pluginQuotaUsages, auditLogs, flowSessions };
       return { ...toDump(
@@ -605,34 +606,34 @@ export class ScopeManager {
     }));
   }
 
-  async buildTree(rootScopeId?: string | undefined): Promise<ScopeTree | null> {
+  async buildTree(rootProfileId?: string | undefined): Promise<ScopeTree | null> {
     const scopes = await this.listScopes();
     const byId = new Map(scopes.map((scope) => [scope.id, scope]));
-    if (rootScopeId && !byId.has(rootScopeId)) {
+    if (rootProfileId && !byId.has(rootProfileId)) {
       return null;
     }
 
     const childrenByParent = new Map<string, ScopeSummary[]>();
     for (const scope of scopes) {
-      if (!scope.parentScopeId) {
+      if (!scope.parentProfileId) {
         continue;
       }
-      const siblings = childrenByParent.get(scope.parentScopeId) ?? [];
+      const siblings = childrenByParent.get(scope.parentProfileId) ?? [];
       siblings.push(scope);
-      childrenByParent.set(scope.parentScopeId, siblings);
+      childrenByParent.set(scope.parentProfileId, siblings);
     }
     for (const siblings of childrenByParent.values()) {
       siblings.sort(compareScopeLike);
     }
 
     const expanded = new Set<string>();
-    const roots = rootScopeId
-      ? [buildNode(byId.get(rootScopeId)!, childrenByParent, new Set(), expanded)]
+    const roots = rootProfileId
+      ? [buildNode(byId.get(rootProfileId)!, childrenByParent, new Set(), expanded)]
       : scopes
-        .filter((scope) => !scope.parentScopeId || !byId.has(scope.parentScopeId))
+        .filter((scope) => !scope.parentProfileId || !byId.has(scope.parentProfileId))
         .map((scope) => buildNode(scope, childrenByParent, new Set(), expanded));
 
-    if (!rootScopeId) {
+    if (!rootProfileId) {
       for (const scope of scopes) {
         if (!expanded.has(scope.id)) {
           roots.push(buildNode(scope, childrenByParent, new Set(), expanded));
@@ -643,21 +644,21 @@ export class ScopeManager {
     return { roots };
   }
 
-  async renameScope(scopeId: string, name: string): Promise<ScopeRenameResult | null> {
+  async renameScope(profileId: string, name: string): Promise<ScopeRenameResult | null> {
     const nextName = name.trim();
     if (!nextName) {
       throw new Error('Enter a name for the Bot Profile.');
     }
 
     const scope = await this.db.botProfile.findFirst({
-      where: { id: scopeId, ...usableProfileWhere(this.whatsAppAccountId) },
+      where: { id: profileId, ...usableProfileWhere(this.whatsAppAccountId) },
       select: { id: true, kind: true, name: true }
     });
     if (!scope) {
       return null;
     }
     if (scope.kind === BotProfileKind.GLOBAL) {
-      throw new ScopeRenameGlobalScopeError(scopeId);
+      throw new ScopeRenameGlobalScopeError(profileId);
     }
 
     const updated = await this.db.botProfile.update({
@@ -673,9 +674,9 @@ export class ScopeManager {
     };
   }
 
-  async deleteScope(scopeId: string, options: ScopeDeleteOptions = {}): Promise<ScopeDeleteResult | null> {
+  async deleteScope(profileId: string, options: ScopeDeleteOptions = {}): Promise<ScopeDeleteResult | null> {
     const scope = await this.db.botProfile.findFirst({
-      where: { id: scopeId, ...usableProfileWhere(this.whatsAppAccountId) },
+      where: { id: profileId, ...usableProfileWhere(this.whatsAppAccountId) },
       select: { id: true, kind: true }
     });
     if (!scope) {
@@ -683,35 +684,35 @@ export class ScopeManager {
     }
 
     if (scope.kind === BotProfileKind.GLOBAL) throw new Error("Account defaults cannot be deleted.");
-    const scopeIds = await this.descendantScopeIds(scopeId);
-    const blockers = await this.deleteBlockers(scopeIds);
+    const profileIds = await this.descendantProfileIds(profileId);
+    const blockers = await this.deleteBlockers(profileIds);
     if (!options.confirm) {
       return {
         deleted: false,
-        scopeId,
+        profileId,
         blockers,
-        deletedScopeIds: []
+        deletedProfileIds: []
       };
     }
 
     await this.db.$transaction(async (tx) => {
-      await tx.chatProfile.deleteMany({ where: { botProfileId: { in: scopeIds } } });
-      await tx.pluginInstance.deleteMany({ where: { botProfileId: { in: scopeIds } } });
-      await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: { in: scopeIds } } });
+      await tx.chatProfile.deleteMany({ where: { botProfileId: { in: profileIds } } });
+      await tx.pluginInstance.deleteMany({ where: { botProfileId: { in: profileIds } } });
+      await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: { in: profileIds } } });
       await tx.languagePackInstallation.deleteMany({
-        where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+        where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
       });
       await tx.localePreference.deleteMany({
-        where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+        where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
       });
-      await tx.botProfile.deleteMany({ where: { id: { in: scopeIds }, kind: { not: BotProfileKind.GLOBAL } } });
+      await tx.botProfile.deleteMany({ where: { id: { in: profileIds }, kind: { not: BotProfileKind.GLOBAL } } });
     });
 
     return {
       deleted: true,
-      scopeId,
+      profileId,
       blockers,
-      deletedScopeIds: scopeIds
+      deletedProfileIds: profileIds
     };
   }
 
@@ -727,22 +728,22 @@ export class ScopeManager {
     });
   }
 
-  private async descendantScopeIds(rootScopeId: string): Promise<string[]> {
+  private async descendantProfileIds(rootProfileId: string): Promise<string[]> {
     const all = await this.db.botProfile.findMany({
       where: { kind: { not: BotProfileKind.GLOBAL } },
-      select: { id: true, parentScopeId: true }
+      select: { id: true, parentProfileId: true }
     });
     const childrenByParent = new Map<string, string[]>();
     for (const scope of all) {
-      if (!scope.parentScopeId) {
+      if (!scope.parentProfileId) {
         continue;
       }
-      const children = childrenByParent.get(scope.parentScopeId) ?? [];
+      const children = childrenByParent.get(scope.parentProfileId) ?? [];
       children.push(scope.id);
-      childrenByParent.set(scope.parentScopeId, children);
+      childrenByParent.set(scope.parentProfileId, children);
     }
     const result: string[] = [];
-    const pending = [rootScopeId];
+    const pending = [rootProfileId];
     const seen = new Set<string>();
     while (pending.length > 0) {
       const next = pending.pop()!;
@@ -756,7 +757,7 @@ export class ScopeManager {
     return result;
   }
 
-  private async deleteBlockers(scopeIds: string[]): Promise<ScopeDeleteBlockers> {
+  private async deleteBlockers(profileIds: string[]): Promise<ScopeDeleteBlockers> {
     const [
       children,
       groups,
@@ -765,15 +766,15 @@ export class ScopeManager {
       languagePackInstallations,
       localePreferences,
     ] = await Promise.all([
-      this.db.botProfile.count({ where: { parentScopeId: { in: scopeIds } } }),
-      this.db.chatProfile.count({ where: { botProfileId: { in: scopeIds } } }),
-      this.db.pluginInstance.count({ where: { botProfileId: { in: scopeIds } } }),
-      this.db.pluginIdentityConfig.count({ where: { botProfileId: { in: scopeIds } } }),
+      this.db.botProfile.count({ where: { parentProfileId: { in: profileIds } } }),
+      this.db.chatProfile.count({ where: { botProfileId: { in: profileIds } } }),
+      this.db.pluginInstance.count({ where: { botProfileId: { in: profileIds } } }),
+      this.db.pluginIdentityConfig.count({ where: { botProfileId: { in: profileIds } } }),
       this.db.languagePackInstallation.count({
-        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
       }),
       this.db.localePreference.count({
-        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
       }),
     ]);
     return {
@@ -789,13 +790,13 @@ export class ScopeManager {
     };
   }
 
-  private async optionalLanguagePacks(scopeIds: string[]): Promise<LanguagePackInstallationRow[]> {
+  private async optionalLanguagePacks(profileIds: string[]): Promise<LanguagePackInstallationRow[]> {
     const db = this.optionalModels();
     return db.languagePackInstallation?.findMany
       ? db.languagePackInstallation.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } },
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } },
         orderBy: [
-          { scopeId: 'asc' },
+          { subjectId: 'asc' },
           { locale: 'asc' },
           { packId: 'asc' },
           { version: 'asc' }
@@ -804,11 +805,11 @@ export class ScopeManager {
       : [];
   }
 
-  private async optionalLocalePreferences(scopeIds: string[]): Promise<LocalePreferenceRow[]> {
+  private async optionalLocalePreferences(profileIds: string[]): Promise<LocalePreferenceRow[]> {
     const db = this.optionalModels();
     return db.localePreference?.findMany
       ? db.localePreference.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } },
+        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } },
         orderBy: [
           { subjectId: 'asc' },
           { locale: 'asc' }
@@ -817,11 +818,22 @@ export class ScopeManager {
       : [];
   }
 
-  private async optionalActionRateLimits(scopeIds: string[]): Promise<ActionRateLimitRow[]> {
+  private async unitIdsForProfile(profileId: string): Promise<string[]> {
+    const groups = await this.db.groupRegistry.findMany({
+      where: { runtimeBinding: { whatsAppAccountId: this.whatsAppAccountId }, chatProfiles: { some: { botProfileId: profileId } } },
+      select: { chatId: true }
+    });
+    const units = await this.db.unitChat.findMany({
+      where: { chatId: { in: groups.map(group => group.chatId) } }, select: { unitId: true }, distinct: ['unitId']
+    });
+    return units.map(unit => unit.unitId);
+  }
+
+  private async optionalActionRateLimits(profileIds: string[]): Promise<ActionRateLimitRow[]> {
     const db = this.optionalModels();
     return db.actionRateLimit?.findMany
       ? db.actionRateLimit.findMany({
-        where: { scopeId: { in: scopeIds } },
+        where: { unitId: { in: (await Promise.all(profileIds.map(id => this.unitIdsForProfile(id)))).flat() } },
         orderBy: [
           { action: 'asc' },
           { actorIdentityId: 'asc' }
@@ -878,7 +890,7 @@ function toSummary(scope: ScopeRecord | ProfileDumpRow): ScopeSummary {
     groupReadReceipts: scope.groupReadReceipts,
     privateReadReceipts: scope.privateReadReceipts,
     settingsReview: scope.settingsReview,
-    parentScopeId: scope.parentScopeId ?? undefined,
+    parentProfileId: scope.parentProfileId ?? undefined,
     parentName: scope.parent?.name,
     groupCount: scope._count.chats,
     pluginCount: scope._count.pluginInstances,

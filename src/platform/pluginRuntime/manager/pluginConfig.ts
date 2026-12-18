@@ -1,3 +1,5 @@
+import { prisma } from '../../db/prisma';
+import { UnitResolver } from '../../governance/units/unitResolver';
 import { createJobQueue, enqueuePluginJob } from '../../jobs/queue';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { PluginManagerOptions } from './pluginManager';
@@ -5,10 +7,16 @@ import { type PluginLoadPolicy } from './pluginTrust';
 
 export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManagerOptions {
   return {
-    async enqueueScopeConfigurationChange(pluginId, scopeId, jobName = 'scope.configuration.changed') {
+    async enqueueScopeConfigurationChange(pluginId, profileId, jobName = 'scope.configuration.changed') {
       const queue = createJobQueue(config);
       try {
-        await enqueuePluginJob(queue, { pluginId, scopeId, jobName, payload: {} });
+        const chats = await new UnitResolver(prisma, config.RUNTIME_BINDING_ID).actingChats();
+        const scheduled = new Set<string>();
+        for (const chat of chats) {
+          if (!chat.unitId || chat.botProfileId !== profileId || scheduled.has(chat.unitId)) continue;
+          await enqueuePluginJob(queue, { pluginId, unitId: chat.unitId, groupWid: chat.chatId, jobName, payload: { profileId } });
+          scheduled.add(chat.unitId);
+        }
       } finally { await queue.close(); }
     },
     installDir: config.PLUGIN_INSTALL_DIR,

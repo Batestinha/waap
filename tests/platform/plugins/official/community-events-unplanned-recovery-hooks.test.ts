@@ -137,7 +137,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         payload: expect.objectContaining({
           pluginId: EVENTS_PLUGIN_ID,
           jobName: EVENTS_JOBS.provisioningRecovery,
-          scopeId: SCOPE_ID,
+          unitId: SCOPE_ID,
           payload: {
             eventId: EVENT_ID,
             subgroupChatId: EXACT_SUBGROUP_CHAT_ID,
@@ -151,7 +151,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       const hooks = createEventsHooks(context, { recoverJobs: false });
       const recoveryActions = await hooks.onPluginJob?.({
         pluginId: EVENTS_PLUGIN_ID,
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         groupId: 'group-1',
         groupWid: 'announcement@g.us',
         receivedAt: new Date('2026-08-06T22:45:01.000Z'),
@@ -183,7 +183,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
         serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
         method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         actorIdentityId: CREATOR_IDENTITY_ID,
         groupWid: PARENT_COMMUNITY_CHAT_ID,
         input: expect.objectContaining({
@@ -202,7 +202,7 @@ describe('official.community-events unplanned recovery hooks', () => {
 
       const retryTwo = getUnplannedEventFinalization(db, EVENT_ID);
       expect(retryTwo).toMatchObject({
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         status: 'pending',
         attempt: 2,
         lastError: expect.stringContaining('getGroupInviteCode')
@@ -215,7 +215,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         payload: expect.objectContaining({
           pluginId: EVENTS_PLUGIN_ID,
           jobName: EVENTS_JOBS.unplannedFinalization,
-          scopeId: SCOPE_ID,
+          unitId: SCOPE_ID,
           payload: {
             eventId: EVENT_ID,
             generation: retryTwo?.generation,
@@ -236,7 +236,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         workspaceConnectorOidcClientSecret: 'test-client-secret'
       });
       markEventCalendarPublicationDirty(db, {
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         calendarId: 'events',
         updatedAt: '2026-08-06T22:45:59.000Z'
       });
@@ -251,7 +251,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       });
       const retryActions = await hooks.onPluginJob?.({
         pluginId: EVENTS_PLUGIN_ID,
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         groupId: 'group-1',
         groupWid: 'announcement@g.us',
         receivedAt: new Date('2026-08-06T22:46:00.000Z'),
@@ -272,7 +272,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
         serviceId: WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID,
         method: WORKSPACE_CONNECTOR_PROJECTION_REPLACE_METHOD,
-        scopeId: SCOPE_ID
+        unitId: SCOPE_ID
       }));
       expect(retryThree).toMatchObject({
         generation: retryTwo?.generation,
@@ -296,7 +296,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       queueAdd.mockClear();
       const staleActions = await hooks.onPluginJob?.({
         pluginId: EVENTS_PLUGIN_ID,
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         receivedAt: new Date('2026-08-06T22:46:01.000Z'),
         jobName: EVENTS_JOBS.unplannedFinalization,
         payload: {
@@ -385,7 +385,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         subgroupChatId: EXACT_SUBGROUP_CHAT_ID
       });
       expect(getUnplannedEventFinalization(db, EVENT_ID)).toMatchObject({
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         status: 'pending',
         attempt: 1
       });
@@ -446,7 +446,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         subgroupChatId: EXACT_SUBGROUP_CHAT_ID
       });
       expect(getUnplannedEventFinalization(db, EVENT_ID)).toMatchObject({
-        scopeId: SCOPE_ID,
+        unitId: SCOPE_ID,
         status: 'pending',
         attempt: 1
       });
@@ -574,7 +574,7 @@ function completedSubgroup() {
 function provisioningRecoveryJob(generation: string) {
   return {
     pluginId: EVENTS_PLUGIN_ID,
-    scopeId: SCOPE_ID,
+    unitId: SCOPE_ID,
     groupId: 'group-1',
     groupWid: 'announcement@g.us',
     receivedAt: new Date('2026-08-06T22:45:01.000Z'),
@@ -592,7 +592,7 @@ function provisioningRecoveryJob(generation: string) {
 function failedUnplannedEvent(): NewStoredEventRecord {
   return {
     id: EVENT_ID,
-    scopeId: SCOPE_ID,
+    unitId: SCOPE_ID,
     groupId: 'group-1',
     groupWid: 'announcement@g.us',
     profileId: 'climbing',

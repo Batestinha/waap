@@ -11,9 +11,9 @@ export interface CommunitySetupSources {
   /** Which archive website the installation has: waap's own ('wabp'), a separate service ('separate'), or none. */
   archiveSite: 'wabp' | 'separate' | undefined;
   /** Whether the archive website serves this scope (members get browser links). */
-  archiveWebsiteServes(scopeId: string): Promise<boolean>;
+  archiveWebsiteServes(unitId: string): Promise<boolean>;
   /** The AI assistant in this scope: off, only for people given access (admins, moderators), or for every member. */
-  assistantAudience(scopeId: string): Promise<'off' | 'staff' | 'members'>;
+  assistantAudience(unitId: string): Promise<'off' | 'staff' | 'members'>;
 }
 
 const ARCHIVE = {
@@ -28,11 +28,11 @@ const ASSISTANT = {
 };
 
 /** The facts for one scope. A fact that cannot be read is left out, never guessed. */
-export async function communitySetupFacts(scopeId: string, sources: CommunitySetupSources): Promise<string[]> {
+export async function communitySetupFacts(unitId: string, sources: CommunitySetupSources): Promise<string[]> {
   const facts: string[] = [];
-  const serves = sources.archiveSite ? await sources.archiveWebsiteServes(scopeId).catch(() => undefined) : false;
+  const serves = sources.archiveSite ? await sources.archiveWebsiteServes(unitId).catch(() => undefined) : false;
   if (serves !== undefined) facts.push(!serves ? ARCHIVE.none : sources.archiveSite === 'wabp' ? ARCHIVE.native : ARCHIVE.separate);
-  const audience = await sources.assistantAudience(scopeId).catch(() => undefined);
+  const audience = await sources.assistantAudience(unitId).catch(() => undefined);
   if (audience) facts.push(ASSISTANT[audience]);
   return facts;
 }

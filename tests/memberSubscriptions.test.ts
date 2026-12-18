@@ -20,7 +20,7 @@ function fixture(targets: import('../src/adminBot/router/privateManagedTargetRes
   const enabled = vi.fn(async () => true);
   const members = vi.fn(async (_scope: string) => ['alice']);
   let value = 'off';
-  const call = vi.fn(async (input: { actorIdentityId: string; scopeId: string; serviceId: string; method: string; input: unknown }) => {
+  const call = vi.fn(async (input: { actorIdentityId: string; unitId: string; serviceId: string; method: string; input: unknown }) => {
     if (input.serviceId === external.serviceId) return { choice: null, manageUrl: 'https://garden.example/account' };
     if (input.method === 'set') value = (input.input as { choice: string }).choice;
     return { choice: value };
@@ -43,7 +43,7 @@ describe('member subscriptions', () => {
     const list = vi.spyOn(manager, 'list').mockResolvedValue([{ key: pluginId + '.news', declaration: internal, state: { choice: 'off' } }]);
     const set = vi.spyOn(manager, 'set').mockResolvedValue({ choice: 'weekly' });
     const present = vi.fn().mockResolvedValue(undefined);
-    const router = new CommandRouter({ authorize: async () => ({ allowed: true, scopeId: 'beds' }) } as never);
+    const router = new CommandRouter({ authorize: async () => ({ allowed: true, unitId: 'beds' }) } as never);
     registerSubscriptions(router, manager, present);
     const route = (body: string) => router.route({ actor, command: parseCommand(body)!, transport: new MockTransportAdapter(),
       message: { id: 'm', chatId: 'group@g.us', context: 'group', body, fromMe: false } as NormalizedMessage });
@@ -74,7 +74,7 @@ describe('member subscriptions', () => {
     const { manager, call } = fixture();
     const rows = await manager.list('alice', 'beds');
     expect(rows.map(row => [row.key, row.state?.choice])).toEqual([[pluginId + '.news', 'off'], [pluginId + '.feed', null]]);
-    expect(call.mock.calls.map(([input]) => [input.actorIdentityId, input.scopeId])).toEqual([['alice', 'beds'], ['alice', 'community']]);
+    expect(call.mock.calls.map(([input]) => [input.actorIdentityId, input.unitId])).toEqual([['alice', 'beds'], ['alice', 'community']]);
     expect(await manager.set('alice', 'beds', pluginId + '.news', 'weekly')).toEqual({ choice: 'weekly' });
     expect(await manager.set('alice', 'beds', pluginId + '.news', 'weekly')).toEqual({ choice: 'weekly' });
     expect(call.mock.calls.filter(([input]) => input.method === 'set')).toHaveLength(1);
@@ -95,15 +95,15 @@ describe('member subscriptions', () => {
 
   it('keeps preferences separate for physical groups covered by one community', async () => {
     const groups = ['north','south'].map(id => ({groupId:id,groupWid:id+'@g.us',displayName:id}));
-    const target = {id:'beds',scopeId:'beds',groupId:'beds',groupWid:'beds@g.us',displayName:'Beds',
+    const target = {id:'beds',unitId:'beds',groupId:'beds',groupWid:'beds@g.us',displayName:'Beds',
       managementMode:'MANAGE' as const,internalMatchIds:[],matchNames:[],memberGroups:groups};
     const {manager,call} = fixture([target]);
     const choices = await manager.scopes('alice');
     expect(new Set(choices.map(c=>c.id)).size).toBe(2);
     const [south] = await manager.scopes('alice','south@g.us');
     expect(await manager.scopes('alice',undefined,south!.id)).toEqual([south]);
-    await manager.set('alice',south!.scopeId!,pluginId+'.news','weekly',south!.groupWid);
-    expect(call.mock.calls.at(-1)?.[0]).toMatchObject({scopeId:'beds',groupWid:'south@g.us',method:'set'});
+    await manager.set('alice',south!.unitId!,pluginId+'.news','weekly',south!.groupWid);
+    expect(call.mock.calls.at(-1)?.[0]).toMatchObject({unitId:'beds',groupWid:'south@g.us',method:'set'});
   });
 
   it('isolates a failed provider without reporting that the member opted out', async () => {

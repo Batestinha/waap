@@ -1,3 +1,4 @@
+import { UnitResolver } from '../governance/units/unitResolver';
 import { AI_MODEL_TIERS, type AiModelTier, type PluginAiReasoning } from '../../../packages/plugin-sdk/src/ai';
 import { conversationTask, modelCandidates, type TierModels, type AppliedProfile, type ModelSelection } from './modelTiers';
 import type { WireEffort } from './modelCatalog';
@@ -173,21 +174,19 @@ export function planAssistantRoute<T extends AssistantRoutingAccount>(input: {
 
 /** Refuses AI for a Bot Profile or unit this bot may not use. Read errors propagate, so nothing is sent unchecked. */
 export async function assertAssistantScopeUsable(db: PrismaClient | Prisma.TransactionClient,
-  scopeId: string | null | undefined, accountId?: string): Promise<void> {
-  if (!scopeId) return;
-  // Bot Profiles v2: a bot may use any profile of the shared library (not another bot's own defaults).
-  const usable = accountId ? usableProfileWhere(accountId) : {};
-  if (await db.botProfile.findFirst({ where: { id: scopeId, ...usable }, select: { id: true } })) return;
-  // 12-14: a plugin's scope id is its unit's. A unit made from a release-A profile shares that profile's id (found
-  // above); any other unit has no profile row, so it counts through the profiles linked to its chats.
-  const chats = await db.unitChat.findMany({ where: { unitId: scopeId }, select: { chatId: true } });
-  const groups = chats.length === 0 ? [] : await db.groupRegistry.findMany({
-    where: { chatId: { in: chats.map((chat) => chat.chatId) } },
-    select: { chatProfiles: { select: { botProfileId: true } } }
-  });
-  const profileIds = [...new Set(groups.flatMap((group) => group.chatProfiles.map((link) => link.botProfileId)))];
-  if (profileIds.length && await db.botProfile.findFirst({ where: { id: { in: profileIds }, ...usable }, select: { id: true } })) return;
-  throw new Error('AI scope is unavailable.');
+  unitId: string | null | undefined, accountId?: string): Promise<void> {
+  if (!unitId) return;
+  if (!accountId) throw new Error('An account is required to resolve the unit.');
+  const binding = await db.runtimeBinding.findUniqueOrThrow({ where: { whatsAppAccountId: accountId }, select: { id: true } });
+  const profile = await new UnitResolver(db, binding.id).profileInContext(unitId);
+  if (!profile) throw new Error('No Bot Profile serves this unit.');
+  return assertAssistantProfileUsable(db, profile, accountId);
+}
+
+export async function assertAssistantProfileUsable(db: PrismaClient | Prisma.TransactionClient,
+  profileId: string, accountId: string): Promise<void> {
+  const profile = await db.botProfile.findFirst({ where: { id: profileId, ...usableProfileWhere(accountId) }, select: { id: true } });
+  if (!profile) throw new Error('AI profile is unavailable.');
 }
 
 /** One provider call, for the interaction audit and the monthly counters. */

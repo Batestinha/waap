@@ -21,7 +21,7 @@ export class AssistantCommandDiscovery {
     const privateChat = message.context === 'private';
     const revision = await this.readRevision(options.actorIdentityId, privateChat).catch(() => undefined);
     const key = JSON.stringify([
-      options.actorIdentityId, options.plane, options.scopeId, options.groupId, options.groupWid,
+      options.actorIdentityId, options.plane, options.unitId, options.groupId, options.groupWid,
       message.chatId, message.context, message.fromMe, message.hasMedia, message.type,
       message.replyTo?.snapshot?.authorWid, message.replyTo?.snapshot?.hasMedia, options.botCapabilities
     ]);

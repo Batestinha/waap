@@ -304,7 +304,7 @@ describe('operator-console central authorization boundary', () => {
     const url = '/api/v1/plugins/official.nl-assistant/scope-1/personality?runtimeBindingId=runtime-1';
     const headers = authenticatedHeaders(canonicalOrigin);
     const { 'x-topomare-csrf': _, ...withoutCsrf } = headers;
-    const payload = { expected: null, scopeId: 'scope-1', botIdentityId: 'bot', mode: 'REVIEW' };
+    const payload = { expected: null, unitId: 'scope-1', botIdentityId: 'bot', mode: 'REVIEW' };
     try {
       expect((await server.inject({ url, headers: { host: headers.host! } })).statusCode).toBe(401);
       expect((await server.inject({ url, headers })).statusCode).toBe(200);
@@ -313,15 +313,15 @@ describe('operator-console central authorization boundary', () => {
       const page = await server.inject({ url: evidenceUrl, headers });
       expect(page.statusCode).toBe(200);
       expect(page.headers['cache-control']).toContain('no-store');
-      expect(evidence).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' },
+      expect(evidence).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', unitId: 'scope-1' },
         expect.objectContaining({ practice: 'worked_example', profileId: 'current' }));
       expect((await server.inject({ method: 'PATCH', url, headers: withoutCsrf, payload })).statusCode).toBe(403);
       expect((await server.inject({ method: 'PATCH', url, headers, payload })).statusCode).toBe(200);
       expect((await server.inject({ method: 'POST', url, headers: withoutCsrf, payload })).statusCode).toBe(403);
       expect((await server.inject({ method: 'POST', url, headers, payload })).statusCode).toBe(200);
-      expect(preview).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }, payload);
+      expect(preview).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', unitId: 'scope-1' }, payload);
       expect(update).toHaveBeenCalledOnce();
-      expect(update).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' }, payload, ownerUserId);
+      expect(update).toHaveBeenCalledWith({ runtimeBindingId: 'runtime-1', unitId: 'scope-1' }, payload, ownerUserId);
     } finally { await server.close(); }
   });
 
@@ -442,7 +442,7 @@ describe('operator-console central authorization boundary', () => {
     );
     const request = {
       method: 'GET' as const,
-      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&scopeId=scope-1',
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&unitId=scope-1',
       headers: authenticatedHeaders(canonicalOrigin)
     };
 
@@ -452,7 +452,7 @@ describe('operator-console central authorization boundary', () => {
 
     expect([...responses, cached].map((response) => response.statusCode)).toEqual([200, 200, 200]);
     expect(controlCatalog.listControls).toHaveBeenCalledTimes(1);
-    expect(controlCatalog.createReadSession).toHaveBeenCalledExactlyOnceWith({ runtimeBindingId: 'runtime-1', scopeId: 'scope-1' });
+    expect(controlCatalog.createReadSession).toHaveBeenCalledExactlyOnceWith({ runtimeBindingId: 'runtime-1', unitId: 'scope-1' });
     expect(listedControlValue).toHaveBeenCalledTimes(descriptors.length);
     expect(maximumActiveReads).toBe(4);
   });
@@ -463,19 +463,19 @@ describe('operator-console central authorization boundary', () => {
     let maximum = 0;
     const controlCatalog = {
       listControls: vi.fn(async () => [{ id: 'control', ui: { widget: 'text' } }]),
-      createReadSession: vi.fn((query: { scopeId: string }) => async (descriptor: unknown) => {
+      createReadSession: vi.fn((query: { unitId: string }) => async (descriptor: unknown) => {
         active += 1;
         maximum = Math.max(maximum, active);
-        await new Promise<void>((resolve) => releases.set(query.scopeId, resolve));
+        await new Promise<void>((resolve) => releases.set(query.unitId, resolve));
         active -= 1;
-        return { descriptor, value: query.scopeId };
+        return { descriptor, value: query.unitId };
       }),
       catalog: vi.fn(async () => ({})), search: vi.fn(async () => ({})), getActionDescriptor: vi.fn()
     };
     const server = testServer(testConfig(), vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
       Date.now, controlCatalog as never);
-    const get = (scopeId: string) => server.inject({ method: 'GET',
-      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&scopeId=' + scopeId,
+    const get = (unitId: string) => server.inject({ method: 'GET',
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&unitId=' + unitId,
       headers: authenticatedHeaders(canonicalOrigin) }).then((response) => response);
     const slow = get('slow');
     await vi.waitFor(() => expect(releases.has('slow')).toBe(true));
@@ -513,7 +513,7 @@ describe('operator-console central authorization boundary', () => {
     const server = testServer(testConfig(), vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
       Date.now, controlCatalog as never);
     const get = (pluginId: string) => server.inject({ method: 'GET',
-      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&scopeId=scope-1&pluginId=' + pluginId,
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&unitId=scope-1&pluginId=' + pluginId,
       headers: authenticatedHeaders(canonicalOrigin) });
     try {
       const alpha = await get('vendor.alpha');

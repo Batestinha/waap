@@ -286,7 +286,7 @@ function migrationState() {
         whatsAppAccountId: 'profile-1',
         pluginId: 'official.events',
         identityId: 'identity-1',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         configJson: { enabled: true }
       }
     ],
@@ -294,7 +294,7 @@ function migrationState() {
       {
         id: 'data-old',
         pluginId: 'official.events',
-        scopeId: null,
+        unitId: null,
         key: 'state',
         valueJson: { ok: true }
       }

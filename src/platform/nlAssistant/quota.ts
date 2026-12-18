@@ -14,7 +14,7 @@ export type AssistantQuotaDimensionKind = 'account-day' | 'account-month' | 'sco
 
 export interface AssistantQuotaDimension {
   kind: AssistantQuotaDimensionKind;
-  scopeId: string | null;
+  unitId: string | null;
   periodKind: AssistantQuotaPeriodKind;
   periodKey: string;
   limit: number;
@@ -32,7 +32,7 @@ export interface AssistantQuotaObservation extends AssistantQuotaUsageRecord {
 export interface AssistantQuotaReservationInput {
   quotaKey: string;
   actorIdentityId: string;
-  scopeId: string;
+  unitId: string;
   provider: string;
   quota: AssistantQuotaConfig;
   /** Additional limits reserved atomically for this dispatch. */
@@ -93,7 +93,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
     // binding and session to that account (and a unit id names no profile at all).
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     const actorIdentityId = requiredIdentityId(input.actorIdentityId);
-    const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
+    const dimensions = assistantQuotaDimensions(input.unitId, input.quota, input.now);
 
     if (input.quota.mode === 'audit') {
       const records = await this.db.$transaction(async (tx) =>
@@ -119,7 +119,7 @@ export class PrismaAssistantQuotaStore implements AssistantQuotaStore {
       const records = await this.db.$transaction(async (tx) => {
         const reserved: AssistantQuotaUsageRecord[] = [];
         const limits = [{ key: input.quotaKey, config: input.quota }, ...(input.additionalQuotas ?? [])];
-        for (const { key, config } of limits) for (const dimension of assistantQuotaDimensions(input.scopeId, config, input.now)) {
+        for (const { key, config } of limits) for (const dimension of assistantQuotaDimensions(input.unitId, config, input.now)) {
           reserved.push(await incrementUsage(tx, {
             pluginId: key,
             runtimeBindingId: this.runtimeBindingId,
@@ -154,7 +154,7 @@ export async function checkAssistantQuota(input: {
   quotaKey: string;
   config: AssistantConfig;
   actorIdentityId: string;
-  scopeId: string;
+  unitId: string;
   invocation: AssistantInvocationKind;
   chatSurface: AssistantChatSurface;
   threadRole: AssistantThreadRole;
@@ -174,7 +174,7 @@ export async function checkAssistantQuota(input: {
   const store = input.store ?? new PrismaAssistantQuotaStore();
   const reservation = await store.reserve({
     actorIdentityId: input.actorIdentityId,
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     quotaKey: input.quotaKey,
     provider,
     quota: input.config.quota,
@@ -228,7 +228,7 @@ export async function checkAssistantQuota(input: {
 }
 
 export function assistantQuotaDimensions(
-  scopeId: string,
+  unitId: string,
   quota: AssistantQuotaConfig,
   now: Date
 ): AssistantQuotaDimension[] {
@@ -237,7 +237,7 @@ export function assistantQuotaDimensions(
   const dimensions: AssistantQuotaDimension[] = [
     {
       kind: 'account-day',
-      scopeId: null,
+      unitId: null,
       periodKind: 'day',
       periodKey: dayKey,
       limit: quota.accountDailyLimit,
@@ -245,7 +245,7 @@ export function assistantQuotaDimensions(
     },
     {
       kind: 'account-month',
-      scopeId: null,
+      unitId: null,
       periodKind: 'month',
       periodKey: monthKey,
       limit: quota.accountMonthlyLimit,
@@ -256,7 +256,7 @@ export function assistantQuotaDimensions(
   if (quota.scopeDailyLimit !== null) {
     dimensions.push({
       kind: 'scope-day',
-      scopeId,
+      unitId,
       periodKind: 'day',
       periodKey: dayKey,
       limit: quota.scopeDailyLimit,
@@ -365,7 +365,7 @@ function quotaAuditRecord(
 function usageAuditRecord(record: AssistantQuotaUsageRecord): Record<string, unknown> {
   return {
     kind: record.kind,
-    scopeId: record.scopeId,
+    unitId: record.unitId,
     periodKind: record.periodKind,
     periodKey: record.periodKey,
     limit: record.limit,
@@ -399,7 +399,7 @@ async function incrementUsage(
           "runtimeBindingId",
           "pluginId",
           "identityId",
-          "scopeId",
+          "unitId",
           "scopeKey",
           "provider",
           "periodKind",
@@ -413,8 +413,8 @@ async function incrementUsage(
           ${input.runtimeBindingId},
           ${input.pluginId},
           ${input.identityId},
-          ${input.dimension.scopeId},
-          ${scopeKey(input.dimension.scopeId)},
+          ${input.dimension.unitId},
+          ${scopeKey(input.dimension.unitId)},
           ${input.provider},
           ${input.dimension.periodKind},
           ${input.dimension.periodKey},
@@ -435,7 +435,7 @@ async function incrementUsage(
           "runtimeBindingId",
           "pluginId",
           "identityId",
-          "scopeId",
+          "unitId",
           "scopeKey",
           "provider",
           "periodKind",
@@ -449,8 +449,8 @@ async function incrementUsage(
           ${input.runtimeBindingId},
           ${input.pluginId},
           ${input.identityId},
-          ${input.dimension.scopeId},
-          ${scopeKey(input.dimension.scopeId)},
+          ${input.dimension.unitId},
+          ${scopeKey(input.dimension.unitId)},
           ${input.provider},
           ${input.dimension.periodKind},
           ${input.dimension.periodKey},
@@ -495,7 +495,7 @@ async function currentUsageCount(
       "pluginId" = ${input.pluginId} AND
       "runtimeBindingId" = ${input.runtimeBindingId} AND
       "identityId" = ${input.identityId} AND
-      "scopeKey" = ${scopeKey(input.dimension.scopeId)} AND
+      "scopeKey" = ${scopeKey(input.dimension.unitId)} AND
       "provider" = ${input.provider} AND
       "periodKind" = ${input.dimension.periodKind} AND
       "periodKey" = ${input.dimension.periodKey}
@@ -522,8 +522,8 @@ function quotaDimensionLabel(kind: AssistantQuotaDimensionKind): string {
   }
 }
 
-function scopeKey(scopeId: string | null): string {
-  return scopeId ?? globalScopeKey;
+function scopeKey(unitId: string | null): string {
+  return unitId ?? globalScopeKey;
 }
 
 function requiredIdentityId(value: string): string {

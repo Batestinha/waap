@@ -135,7 +135,7 @@ export class UnitResolver {
  */
 export function runtimeProfileForScope(db: ResolverDb, runtimeBindingId: string = resolveRuntimeBindingId()) {
   const units = new UnitResolver(db, runtimeBindingId);
-  return (scopeId: string, chatId?: string | undefined) => chatId ? units.profileForUnit(scopeId, chatId) : units.profileInContext(scopeId);
+  return (unitId: string, chatId?: string | undefined) => chatId ? units.profileForUnit(unitId, chatId) : units.profileInContext(unitId);
 }
 
 /** A single direct choice overrides inherited links. Ambiguous choices grant no access. */

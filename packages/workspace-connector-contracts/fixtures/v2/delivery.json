@@ -3,7 +3,7 @@
   "deliveryId": "delivery-1",
   "target": {
     "kind": "scope_chat",
-    "scopeId": "scope-a",
+    "unitId": "scope-a",
     "chatId": "120363000000000000@g.us"
   },
   "action": {

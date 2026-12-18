@@ -32,7 +32,7 @@ export function titleCase(value: string): string {
 
 export function rowKey(row: unknown, index: number): string {
   const record = asRecord(row);
-  const id = record.id ?? record.envFile ?? record.pluginId ?? record.scopeId ?? record.chatId ?? record.wid ?? record.lid ??
+  const id = record.id ?? record.envFile ?? record.pluginId ?? record.profileId ?? record.chatId ?? record.wid ?? record.lid ??
     record.whatsAppAccountId ?? record.runtimeBindingId ?? record.whatsAppAccountId ?? record.whatsAppSessionId;
   return id ? String(id) : String(index);
 }
@@ -55,7 +55,7 @@ export function referenceIdsForRecord(row: unknown): string[] {
   return uniqueStrings([
     record.id,
     record.pluginId,
-    record.scopeId,
+    record.profileId,
     record.chatId,
     record.wid,
     record.lid,
@@ -100,7 +100,7 @@ function displayNameCandidatesForRecord(record: JsonRecord): unknown[] {
     record.phoneNumber,
     record.whatsAppAccountPhoneNumber,
     record.pluginId,
-    record.scopeId,
+    record.profileId,
     record.id,
     record.chatId,
     record.wid,

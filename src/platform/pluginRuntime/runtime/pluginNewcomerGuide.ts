@@ -2,10 +2,10 @@ import type { PluginNewcomerGuideFor } from '../../../../packages/plugin-sdk/src
 import { buildScopeNewcomerGuideMessages, type ScopeNewcomerGuideInput } from '../../../adminBot/router/scopeGuide';
 
 export interface NewcomerGuideDeps {
-  enabledFor?(pluginId: string, scopeId: string): Promise<boolean>;
-  listEnabledScopes(pluginId: string): Promise<Array<{ scopeId: string }>>;
+  enabledFor?(pluginId: string, unitId: string): Promise<boolean>;
+  listEnabledScopes(pluginId: string): Promise<Array<{ unitId: string }>>;
   commands(): ScopeNewcomerGuideInput['commands'];
-  translatorForIdentity(identityId: string, scopeId: string): Promise<ScopeNewcomerGuideInput['t']>;
+  translatorForIdentity(identityId: string, unitId: string): Promise<ScopeNewcomerGuideInput['t']>;
   catalog?: ScopeNewcomerGuideInput['catalog'] | undefined;
   explainPermission?: ScopeNewcomerGuideInput['explainPermission'] | undefined;
   build?: ((input: ScopeNewcomerGuideInput) => Promise<string[]>) | undefined;
@@ -18,7 +18,7 @@ export interface NewcomerGuideDeps {
 export function createNewcomerGuideFor(deps: NewcomerGuideDeps): (pluginId: string) => PluginNewcomerGuideFor {
   const build = deps.build ?? buildScopeNewcomerGuideMessages;
   return (pluginId) => async (input) => {
-    const enabled = deps.enabledFor ? await deps.enabledFor(pluginId, input.scopeId) : (await deps.listEnabledScopes(pluginId)).some(scope => scope.scopeId === input.scopeId);
+    const enabled = deps.enabledFor ? await deps.enabledFor(pluginId, input.unitId) : (await deps.listEnabledScopes(pluginId)).some(scope => scope.unitId === input.unitId);
     if (!enabled) {
       throw new Error('The newcomer guide is only available in scopes where the plugin is enabled.');
     }
@@ -27,11 +27,11 @@ export function createNewcomerGuideFor(deps: NewcomerGuideDeps): (pluginId: stri
     return build({
       commands: deps.commands(),
       result: input.result,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       actorIdentityId: input.identityId,
-      t: await deps.translatorForIdentity(input.identityId, input.scopeId),
+      t: await deps.translatorForIdentity(input.identityId, input.unitId),
       ...(deps.catalog ? { catalog: deps.catalog } : {}),
       ...(deps.explainPermission ? { explainPermission: deps.explainPermission } : {}),
       ...(input.maxEntries !== undefined ? { maxEntries: input.maxEntries } : {}),

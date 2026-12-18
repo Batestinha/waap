@@ -157,7 +157,7 @@ describe('official Piwigo Gallery upload-only boundary', () => {
         wabpIdentityId: 'identity-1'
       },
       piwigoUserId: 17,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       onde: 'Sintra',
       quando: '21-08-2026',
       withUserIds: [4],

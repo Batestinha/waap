@@ -59,7 +59,7 @@ interface HelpVisibility {
   surface: 'private' | 'group';
   actorIdentityId: string;
   query: ParsedHelpQuery;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   botCapabilities?: GroupCapabilities | undefined;
@@ -101,7 +101,7 @@ export interface ScopedAssistantHelpInput {
   context: CommandContext;
   target: {
     surface: 'private' | 'group';
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
   };
@@ -121,7 +121,7 @@ export interface HelpCommandOptions {
   explainPermission?: ((input: {
     actorIdentityId: string;
     action: string;
-    scopeId: string;
+    unitId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -131,7 +131,7 @@ export interface HelpCommandOptions {
   }) => Promise<PluginPermissionExplanation>) | undefined;
   hasCurrentManagedGroupMembership?: ((input: {
     actorIdentityId: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     mode?: CurrentManagedGroupMembershipMode | undefined;
@@ -141,7 +141,7 @@ export interface HelpCommandOptions {
   presentNavigation?: ((input: HelpNavigationPromptStartInput) => Promise<void>) | undefined;
   resolveScopedTranslation?: ((input: {
     context: CommandContext;
-    scopeId: string;
+    unitId: string;
   }) => Promise<{ locale: string; t: TranslateFn }>) | undefined;
 }
 
@@ -303,7 +303,7 @@ export class HelpCommand {
       };
     }
 
-    const localizedContext = await this.localizedContext(context, visibility.scopeId);
+    const localizedContext = await this.localizedContext(context, visibility.unitId);
     const catalog = await buildHelpCatalog({
       commands: this.router.listCommands(),
       manifests: this.options.catalog?.listManifests() ?? [],
@@ -314,7 +314,7 @@ export class HelpCommand {
         accessPlanes: visibility.accessPlanes,
         principals: visibility.principals,
         actorIdentityId: visibility.actorIdentityId,
-        ...(visibility.scopeId ? { scopeId: visibility.scopeId } : {}),
+        ...(visibility.unitId ? { unitId: visibility.unitId } : {}),
         ...(visibility.groupId ? { groupId: visibility.groupId } : {}),
         ...(visibility.groupWid ? { groupWid: visibility.groupWid } : {}),
         ...(visibility.botCapabilities ? { botCapabilities: visibility.botCapabilities } : {}),
@@ -323,7 +323,7 @@ export class HelpCommand {
         hasCurrentManagedGroupMembership: this.options.hasCurrentManagedGroupMembership ??
           ((input) => this.access.hasCurrentManagedGroupMembershipForIdentity({
             identityId: input.actorIdentityId,
-            ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+            ...(input.unitId ? { unitId: input.unitId } : {}),
             ...(input.groupId ? { groupId: input.groupId } : {}),
             ...(input.groupWid ? { groupWid: input.groupWid } : {}),
             ...(input.mode ? { mode: input.mode } : {})
@@ -402,7 +402,7 @@ export class HelpCommand {
         context,
         target: {
           surface: visibility.surface,
-          ...(visibility.scopeId ? { scopeId: visibility.scopeId } : {}),
+          ...(visibility.unitId ? { unitId: visibility.unitId } : {}),
           ...(visibility.groupId ? { groupId: visibility.groupId } : {}),
           ...(visibility.groupWid ? { groupWid: visibility.groupWid } : {})
         }
@@ -458,7 +458,7 @@ export class HelpCommand {
           surface: 'private',
           ...actorVisibility,
           query,
-          ...(context.scopeId ? { scopeId: context.scopeId } : {})
+          ...(context.unitId ? { unitId: context.unitId } : {})
         };
       }
 
@@ -559,13 +559,13 @@ export class HelpCommand {
 
     await this.rememberGroupCaller(context);
 
-    const scopeId = context.scopeId
+    const unitId = context.unitId
       ?? (group.chatProfiles.length === 1 ? group.chatProfiles[0]?.botProfileId : undefined);
     const groupId = context.groupId ?? group.id;
     const groupWid = context.groupWid ?? group.chatId;
     const classification = await this.classifyActor(context, actor, {
       groupId,
-      ...(scopeId ? { scopeId } : {})
+      ...(unitId ? { unitId } : {})
     });
 
     const botCapabilities = await context.transport.getGroupCapabilities(context.message.chatId).catch(() => undefined);
@@ -576,7 +576,7 @@ export class HelpCommand {
       surface: 'group',
       ...actorVisibility,
       query,
-      ...(scopeId ? { scopeId } : {}),
+      ...(unitId ? { unitId } : {}),
       groupId,
       groupWid,
       ...(botCapabilities ? { botCapabilities } : {})
@@ -590,7 +590,7 @@ export class HelpCommand {
     query: ParsedHelpQuery
   ): Promise<HelpVisibility> {
     const classification = await this.classifyActor(context, actor, {
-      scopeId: target.scopeId,
+      unitId: target.unitId,
       groupId: target.groupId
     });
     const botCapabilities = await context.transport.getGroupCapabilities(target.groupWid).catch(() => undefined);
@@ -601,7 +601,7 @@ export class HelpCommand {
       surface: 'private',
       ...helpVisibilityActor(actor),
       query,
-      scopeId: target.scopeId,
+      unitId: target.unitId,
       groupId: target.groupId,
       groupWid: target.groupWid,
       privateManagedTargetId: target.id,
@@ -611,13 +611,13 @@ export class HelpCommand {
 
   private async localizedContext(
     context: CommandContext,
-    scopeId: string | undefined
+    unitId: string | undefined
   ): Promise<CommandContext> {
-    if (!scopeId || !this.options.resolveScopedTranslation) {
+    if (!unitId || !this.options.resolveScopedTranslation) {
       return context;
     }
     try {
-      const translation = await this.options.resolveScopedTranslation({ context, scopeId });
+      const translation = await this.options.resolveScopedTranslation({ context, unitId });
       return {
         ...context,
         locale: translation.locale,
@@ -631,7 +631,7 @@ export class HelpCommand {
   private async classifyActor(
     context: CommandContext,
     actor: HelpActorPrincipal,
-    scope: { scopeId?: string | undefined; groupId?: string | undefined } = {}
+    scope: { unitId?: string | undefined; groupId?: string | undefined } = {}
   ): Promise<KnownAccountClassification> {
     return this.knownAccounts.classifyIdentity({
       identityId: actor.identityId,

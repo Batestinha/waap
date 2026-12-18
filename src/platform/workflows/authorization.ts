@@ -8,7 +8,7 @@ export function workflowAuthorizer(input: {
   return async (principal, pluginId, permissions, capabilities) => {
     for (const action of permissions) {
       const permission = await input.explainPermission({ actorIdentityId: principal.actorIdentityId, action,
-        scopeId: principal.scopeId, pluginId, groupId: principal.groupId, groupWid: principal.groupWid });
+        unitId: principal.unitId, pluginId, groupId: principal.groupId, groupWid: principal.groupWid });
       if (!permission.allowed) throw new Error(`Workflow permission is unavailable: ${action}`);
     }
     if (capabilities.length) {

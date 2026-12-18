@@ -6,7 +6,7 @@
  *   node dist/src/tools/scopeAccountTransfer.js rollback --transfer <id> --actor <who> --reason <why>
  *
  * Account replacement (the source bot is retired as a whole), after apply:
- *   … data-plan  --from-account <id> --to-account <id> [--watch <scopeId,…>]   plugin databases of both accounts
+ *   … data-plan  --from-account <id> --to-account <id> [--watch <unitId,…>]   plugin databases of both accounts
  *   … data-adopt --from-account <id> --to-account <id> --label <name>        target adopts the source's plugin data (backup kept)
  *   … jobs-plan  --from-binding <id> --scope <id>
  *   … jobs-move  --transfer <id> [--drop <pluginId:jobName,…>]              the scope's queued plugin jobs to the target queue
@@ -64,10 +64,10 @@ async function main(): Promise<void> {
   try {
     let result: unknown;
     if (command === 'plan') {
-      result = await planScopeAccountTransfer(db, { scopeId: required('scope'), toBindingId: required('to-binding') });
+      result = await planScopeAccountTransfer(db, { unitId: required('scope'), toBindingId: required('to-binding') });
     } else if (command === 'apply') {
       result = await applyScopeAccountTransfer(db, {
-        scopeId: required('scope'), toBindingId: required('to-binding'), fingerprint: required('fingerprint'),
+        unitId: required('scope'), toBindingId: required('to-binding'), fingerprint: required('fingerprint'),
         actor: required('actor'), reason: required('reason')
       });
     } else if (command === 'rollback') {
@@ -76,7 +76,7 @@ async function main(): Promise<void> {
       const rootDir = process.env.PLUGIN_DATABASE_DIR || '/app/data/plugin-databases';
       result = command === 'data-plan'
         ? await planPluginDataAdoption(db, { rootDir, fromAccountId: required('from-account'), toAccountId: required('to-account'),
-          watchScopeIds: (values.watch ?? '').split(',').map((id) => id.trim()).filter(Boolean) })
+          watchUnitIds: (values.watch ?? '').split(',').map((id) => id.trim()).filter(Boolean) })
         : await adoptPluginDatabases(db, { rootDir, fromAccountId: required('from-account'), toAccountId: required('to-account'), label: required('label') });
     } else if (command === 'jobs-plan' || command === 'jobs-move') {
       const queue = (bindingId: string) => botJobQueueFor(bindingId);
@@ -89,14 +89,14 @@ async function main(): Promise<void> {
         const receipt = transfer.receiptJson as { groupMap?: Record<string, string> } | null;
         const [source, target] = [queue(transfer.fromBindingId), queue(transfer.toBindingId)];
         try {
-          result = await moveScopeJobs({ source, target, scopeIds: [transfer.scopeId], groupMap: new Map(Object.entries(receipt?.groupMap ?? {})),
+          result = await moveScopeJobs({ source, target, unitIds: [transfer.unitId], groupMap: new Map(Object.entries(receipt?.groupMap ?? {})),
             drop: new Set((values.drop ?? '').split(',').map((type) => type.trim()).filter(Boolean)) });
         } finally { await Promise.all([source.close(), target.close()]); }
       }
     } else if (command === 'copy-activity') {
       result = await scopeCopyActivity(db, required('scope'), new Date(required('since')));
     } else if (command === 'copy-remove') {
-      await removeScopeCopy(db, { copyScopeId: required('copy'), intoScopeId: required('into'), actor: required('actor'), reason: required('reason') });
+      await removeScopeCopy(db, { copyUnitId: required('copy'), intoUnitId: required('into'), actor: required('actor'), reason: required('reason') });
       result = { removed: values.copy };
     } else {
       throw new Error('Usage: scopeAccountTransfer <plan|apply|rollback|data-plan|data-adopt|jobs-plan|jobs-move|copy-activity|copy-remove> …');

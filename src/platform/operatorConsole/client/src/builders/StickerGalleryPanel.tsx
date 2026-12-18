@@ -32,7 +32,7 @@ export interface GallerySticker {
 }
 
 export interface GalleryResponse {
-  scopeId: string;
+  profileId: string;
   favoritesEnabled: boolean;
   counts: { collected: number; favorited: number; pending: number };
   favoriteState: {
@@ -56,10 +56,10 @@ export function stickerImageUrl(sticker: Pick<GallerySticker, 'mediaId'>, runtim
   return `${BASE}/staged-media/${encodeURIComponent(sticker.mediaId)}?${query.toString()}`;
 }
 
-function galleryUrl(scopeId: string, runtimeBindingId: string, filter: GalleryFilter, offset: number): string {
+function galleryUrl(profileId: string, runtimeBindingId: string, filter: GalleryFilter, offset: number): string {
   const query = new URLSearchParams({ runtimeBindingId, filter, offset: String(offset), limit: String(PAGE_SIZE) });
   // The host's shared plugin operation route (core API 0.3.38).
-  return `${BASE}/${encodeURIComponent(scopeId)}/operations/stickerGallery?${query.toString()}`;
+  return `${BASE}/${encodeURIComponent(profileId)}/operations/stickerGallery?${query.toString()}`;
 }
 
 function formatWhen(value: string | null | undefined): string {
@@ -74,7 +74,7 @@ function formatBytes(value: number): string {
 
 export function StickerGalleryPanel(props: {
   config: JsonRecord;
-  scopeId: string;
+  profileId: string;
   runtimeBindingId: string;
   refreshKey: number;
   onConfigSaved: (nextConfig: JsonRecord, successMessage?: string) => void | Promise<void>;
@@ -87,14 +87,14 @@ export function StickerGalleryPanel(props: {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<GallerySticker | null>(null);
   const [savingToggle, setSavingToggle] = useState(false);
-  const ready = Boolean(props.scopeId && props.runtimeBindingId);
+  const ready = Boolean(props.profileId && props.runtimeBindingId);
   const favoritesOn = props.config.favoriteOnBotAccount === true;
 
   const load = useCallback(async (offset: number) => {
     if (!ready) return;
     setLoading(true);
     try {
-      const next = await api<GalleryResponse>(galleryUrl(props.scopeId, props.runtimeBindingId, filter, offset));
+      const next = await api<GalleryResponse>(galleryUrl(props.profileId, props.runtimeBindingId, filter, offset));
       setPage(next);
       setStickers((previous) => offset === 0 ? next.stickers : [...previous, ...next.stickers]);
       setError(null);
@@ -103,7 +103,7 @@ export function StickerGalleryPanel(props: {
     } finally {
       setLoading(false);
     }
-  }, [filter, props.runtimeBindingId, props.scopeId, ready]);
+  }, [filter, props.runtimeBindingId, props.profileId, ready]);
 
   useEffect(() => { void load(0); }, [load, props.refreshKey]);
 

@@ -25,12 +25,12 @@ const enabledExtension = (profile: ExtensionProfile | null, pluginId: string) =>
   ?? profile?.pluginInstances?.some(instance => instance.enabled && instance.pluginId === pluginId);
 
 export function ContextualExtensions(props: Pick<RoutedPageProps, 'manifest' | 'refreshKey' | 'onAuthLost'> & {
-  label?: string; target: ConsoleExtensionTarget; targetId: string; runtimeBindingId: string; scopeId: string;
+  label?: string; target: ConsoleExtensionTarget; targetId: string; runtimeBindingId: string; profileId: string;
 }): ReactElement | null {
   const location = useLocation();
   const candidates = contextualExtensionPages(props).filter(page => asArray(page.rendererOptions?.targets).includes(props.target));
   const scope = useOptionalPageData<ExtensionProfile>(
-    candidates.length && props.scopeId && props.runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId }) : null,
+    candidates.length && props.profileId && props.runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { profileId: props.profileId, runtimeBindingId: props.runtimeBindingId }) : null,
     props.refreshKey, props.onAuthLost);
   const links = candidates.filter(page => enabledExtension(scope.data, stringValue(page.rendererOptions?.pluginId)));
   if (!links.length) return null;
@@ -38,7 +38,7 @@ export function ContextualExtensions(props: Pick<RoutedPageProps, 'manifest' | '
     <Space wrap>{links.map(page => {
       const owner = pluginPageOwner(props.manifest, page);
       return <Link key={page.id} className="plugin-frame console-extension-link" to={withQueryParams(page.path, {
-        target: props.target, targetId: props.targetId, scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId,
+        target: props.target, targetId: props.targetId, profileId: props.profileId, runtimeBindingId: props.runtimeBindingId,
         returnTo: location.pathname + location.search
       })}>{page.title}{owner && <PluginAttribution name={owner} />}</Link>;
     })}</Space>
@@ -51,7 +51,7 @@ const targetLabels: Record<ConsoleExtensionTarget, string> = {
 
 export function ConsoleExtensionPicker(props: RoutedPageProps & {
   inlinePanel?: { panel: ControlValueResponse; controls: ControlValueResponse[] };
-  pages: OperatorConsolePageDescriptor[]; pluginId: string; scopeId: string; runtimeBindingId: string; profileName: string;
+  pages: OperatorConsolePageDescriptor[]; pluginId: string; profileId: string; runtimeBindingId: string; profileName: string;
 }) {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -74,8 +74,8 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
   const extensionId = stringValue(page.rendererOptions?.extensionId ?? page.rendererOptions?.toolId);
   const choices = useOptionalPageData<Array<{ id: string; label: string }>>(withQueryParams(
     `/api/v1/operator-console/plugins/${encodeURIComponent(props.pluginId)}/extensions/${encodeURIComponent(extensionId)}/targets`,
-    { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, target, search: query }), props.refreshKey, props.onAuthLost);
-  const targetContext = JSON.stringify([props.pluginId, props.runtimeBindingId, props.scopeId, extensionId, target]);
+    { runtimeBindingId: props.runtimeBindingId, profileId: props.profileId, target, search: query }), props.refreshKey, props.onAuthLost);
+  const targetContext = JSON.stringify([props.pluginId, props.runtimeBindingId, props.profileId, extensionId, target]);
   const [pickedTarget, setPickedTarget] = useState<{ context: string; option: { id: string; label: string } }>();
   const [pickedContext, setPickedContext] = useState<{ person: string; id: string }>();
   const single = ['account','installation','profile'].includes(target);
@@ -87,7 +87,7 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
   const person = target === 'person' ? option?.id : undefined;
   const personContexts = useOptionalPageData<Array<{ id: string; label: string }>>(person ? withQueryParams(
     `/api/v1/operator-console/plugins/${encodeURIComponent(props.pluginId)}/extensions/${encodeURIComponent(extensionId)}/targets`,
-    { runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId, target, person }) : null, props.refreshKey, props.onAuthLost);
+    { runtimeBindingId: props.runtimeBindingId, profileId: props.profileId, target, person }) : null, props.refreshKey, props.onAuthLost);
   const selectedContext = personContexts.data?.find(row => pickedContext?.person === person && row.id === pickedContext?.id)
     ?? (personContexts.data?.length === 1 ? personContexts.data[0] : undefined);
   const bot = props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === props.runtimeBindingId);
@@ -132,9 +132,9 @@ export function ConsoleExtensionPicker(props: RoutedPageProps & {
     {ready && option && (props.inlinePanel
       ? <WorkspacePanel key={JSON.stringify([extensionId, target, option.id, selectedContext?.id])}
           {...props.inlinePanel} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
-          context={{ pluginId: props.pluginId, runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId,
+          context={{ pluginId: props.pluginId, runtimeBindingId: props.runtimeBindingId, profileId: props.profileId,
             consoleExtension: extensionId, target, targetId: option.id, contextKey: selectedContext?.id }} />
-      : <Link to={withQueryParams(page.path, { scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId,
+      : <Link to={withQueryParams(page.path, { profileId: props.profileId, runtimeBindingId: props.runtimeBindingId,
       target, targetId: option.id, contextKey: selectedContext?.id, targetLabel: targetName(option.label), returnTo: location.pathname + location.search })}>Open {page.title}</Link>)}
   </Space>;
 }
@@ -163,7 +163,7 @@ export function InstallationExtensionPage(props: RoutedPageProps & { onlyIds?: r
   return <div className="m-page">
     <AsyncBoundary state={controls}>{data => data.controls.filter(panel => !props.onlyIds || props.onlyIds.includes(panel.descriptor.id)).map(panel => <OperatorControlBuilderHost
       key={panel.descriptor.id}
-      context={{ pluginId, scopeId: 'installation', target: 'installation', targetId: 'installation', consoleExtension: extensionId }}
+      context={{ pluginId, profileId: 'installation', target: 'installation', targetId: 'installation', consoleExtension: extensionId }}
       config={{}} controls={data.controls} builderControls={[panel]} refreshKey={props.refreshKey}
       onAuthLost={props.onAuthLost} onChanged={controls.reload} onConfigSaved={() => { throw new Error('Use plugin settings to edit configuration.'); }}
     />)}</AsyncBoundary>
@@ -172,19 +172,19 @@ export function InstallationExtensionPage(props: RoutedPageProps & { onlyIds?: r
 
 function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
-  const scopeId = params.get('scopeId') ?? '';
+  const profileId = params.get('profileId') ?? '';
   const runtimeBindingId = params.get('runtimeBindingId') ?? '';
   const target = params.get('target') ?? '';
   const targetId = params.get('targetId') ?? '';
   const contextKey = params.get('contextKey') ?? '';
   const options = props.page.rendererOptions;
   const pluginId = stringValue(options?.pluginId);
-  const valid = Boolean(scopeId && runtimeBindingId && targetId && asArray(options?.targets).includes(target));
+  const valid = Boolean(profileId && runtimeBindingId && targetId && asArray(options?.targets).includes(target));
   const enabled = useOptionalPageData<ExtensionProfile>(valid
-    ? withQueryParams('/api/v1/scopes/detail', { scopeId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+    ? withQueryParams('/api/v1/scopes/detail', { profileId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const active = enabledExtension(enabled.data, pluginId);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(active
-    ? withQueryParams('/api/v1/operator-console/controls', { scopeId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
+    ? withQueryParams('/api/v1/operator-console/controls', { profileId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
   // Preserve profile/installation tools and explicitly selected specialist panels.
   const chats = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'conversations');
   const locations = asArray(options?.chatLocations).map(asRecord);
@@ -208,7 +208,7 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
         if (!panels.length) return <Empty description="This plugin has no available panels." />;
         const tab = params.get('panel');
         const items = panels.map(panel => ({ key: panel.descriptor.id, label: panel.descriptor.label,
-          children: <OperatorControlBuilderHost context={{ pluginId, scopeId, runtimeBindingId, target, targetId, contextKey, consoleExtension: options?.extensionId ?? options?.toolId }}
+          children: <OperatorControlBuilderHost context={{ pluginId, profileId, runtimeBindingId, target, targetId, contextKey, consoleExtension: options?.extensionId ?? options?.toolId }}
             config={{}} controls={data.controls} builderControls={[panel]} refreshKey={props.refreshKey}
             onAuthLost={props.onAuthLost} onChanged={controls.reload} onConfigSaved={() => { throw new Error('Use plugin settings to edit configuration.'); }} />
         }));
@@ -226,26 +226,26 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
   const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null,
     props.refreshKey, props.onAuthLost);
   const choices = asArray(scopes.data).map(asRecord).filter(row => row.kind !== 'GLOBAL');
-  const requestedScope = params.get('scopeId');
-  const scopeId = requestedScope && choices.some(row => row.id === requestedScope) ? requestedScope : stringValue(choices[0]?.id);
+  const requestedScope = params.get('profileId');
+  const profileId = requestedScope && choices.some(row => row.id === requestedScope) ? requestedScope : stringValue(choices[0]?.id);
   const profile = useOptionalPageData<ExtensionProfile>(
-    scopeId && runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { scopeId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+    profileId && runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { profileId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
   const queues = contextualExtensionPages(props).filter(page => enabledExtension(profile.data, stringValue(page.rendererOptions?.pluginId)))
     .flatMap(page => asArray(page.rendererOptions?.queues).map(asRecord).map(queue => ({ page, queue })));
   if (!runtimeBindingId) return <Empty description="Choose an account with a linked runtime to view its queues." />;
   if (scopes.error) return <Alert tone="error" withIcon title="Unable to load Bot Profiles" detail={scopes.error} />;
   if (scopes.data && !choices.length) return <Empty description="This account has no Bot Profiles." />;
   return <div className="m-page m-page-narrow work-queues">
-    {requestedScope && scopeId && requestedScope !== scopeId && <Alert withIcon tone="warning"
+    {requestedScope && profileId && requestedScope !== profileId && <Alert withIcon tone="warning"
       title={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
     <PageChrome actions={<Button variant="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
-      <span className="queue-profile-name">{stringValue(choices.find(row => row.id === scopeId)?.name, 'Bot Profile')}</span></Button>} />
+      <span className="queue-profile-name">{stringValue(choices.find(row => row.id === profileId)?.name, 'Bot Profile')}</span></Button>} />
     {profilePickerOpen && <DialogPanel title="Choose a Bot Profile" open onDismiss={() => setProfilePickerOpen(false)}>
-      <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(scopeId ? { value: scopeId } : {})} placeholder="Choose a Bot Profile"
+      <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(profileId ? { value: profileId } : {})} placeholder="Choose a Bot Profile"
         options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
         onChange={(id: string) => {
           const next = new URLSearchParams(params);
-          next.set('scopeId', id);
+          next.set('profileId', id);
           setParams(next);
           setProfilePickerOpen(false);
         }} />
@@ -253,16 +253,16 @@ export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
 
     {profile.error ? <Alert tone="error" withIcon title="Unable to load this profile’s queues" detail={profile.error} /> : null}
     {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} extension={page}
-      scopeId={scopeId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}
+      profileId={profileId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}
     {profile.data && !queues.length ? <Empty description="No enabled plugin declares a work queue in this profile." /> : null}
   </div>;
 }
 
-function WorkQueue(props: RoutedPageProps & { extension: OperatorConsolePageDescriptor; scopeId: string; runtimeBindingId: string; label: string; operation: string }) {
+function WorkQueue(props: RoutedPageProps & { extension: OperatorConsolePageDescriptor; profileId: string; runtimeBindingId: string; label: string; operation: string }) {
   const location = useLocation();
   const pluginId = stringValue(props.extension.rendererOptions?.pluginId);
   const state = useOptionalPageData<{ items: Array<{ id: string; label: string; target: string; targetId: string }> }>(
-    withQueryParams(`/api/v1/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(props.scopeId)}/operations/${encodeURIComponent(props.operation)}`, { runtimeBindingId: props.runtimeBindingId }),
+    withQueryParams(`/api/v1/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(props.profileId)}/operations/${encodeURIComponent(props.operation)}`, { runtimeBindingId: props.runtimeBindingId }),
     props.refreshKey, props.onAuthLost);
   const owner = pluginPageOwner(props.manifest, props.extension);
   return <AsyncBoundary state={state}>{data => {
@@ -274,7 +274,7 @@ function WorkQueue(props: RoutedPageProps & { extension: OperatorConsolePageDesc
     </details>;
     const itemRow = (item: ReturnType<typeof asRecord>) => <EntityRow key={stringValue(item.id)} title={stringValue(item.label)}
       to={withQueryParams(props.extension.path, {
-        scopeId: props.scopeId, runtimeBindingId: props.runtimeBindingId, target: stringValue(item.target), targetId: stringValue(item.targetId),
+        profileId: props.profileId, runtimeBindingId: props.runtimeBindingId, target: stringValue(item.target), targetId: stringValue(item.targetId),
         returnTo: location.pathname + location.search
       })} />;
     return <Section title={props.label} description={`${items.length} waiting${owner ? ` · From ${owner}` : ''}`} flush>

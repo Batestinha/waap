@@ -43,7 +43,7 @@ export interface OperationalRoute {
   observedAt: number;
   starts?: Promise<Map<string, number>>;
   admission?: boolean;
-  scopeId: string; botProfileId: string; groupId: string; groupWid: string;
+  unitId: string; botProfileId: string; groupId: string; groupWid: string;
   managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
   candidates: Array<{ bindingId: string; accountId: string; profileId?: string; preferred: boolean; verified: boolean; approver?: boolean }>;
 }
@@ -117,7 +117,7 @@ export class OperationalAssignments {
           approver: Boolean((preferred || pool) && verified && cap?.botIsAdmin && cap.canApproveMembers &&
             (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, group.runtimeBindingId, this.receipt(unit?.unitId)))) }];
       });
-      return [{ assignment, managed: !!pool, observedAt, candidates, scopeId: unit?.unitId ?? assignment.profileId, botProfileId: own?.profileId ?? assignment.profileId,
+      return [{ assignment, managed: !!pool, observedAt, candidates, unitId: unit?.unitId ?? assignment.profileId, botProfileId: own?.profileId ?? assignment.profileId,
         groupId: self.id, groupWid: chatId, managementMode: self.managementMode }];
     });
   }
@@ -139,7 +139,7 @@ export class OperationalAssignments {
       tx.unitChat.findUnique({ where: { chatId: route.groupWid }, select: { unitId: true } }),
       tx.dismantledChat.findUnique({ where: { chatId: route.groupWid }, select: { chatId: true } })
     ]);
-    if (!group || dismantled || group.managementMode !== route.managementMode || (unit?.unitId ?? assignment.profileId) !== route.scopeId) return false;
+    if (!group || dismantled || group.managementMode !== route.managementMode || (unit?.unitId ?? assignment.profileId) !== route.unitId) return false;
     if (route.managed && group.chatProfiles[0]?.botProfileId !== route.botProfileId) return false;
     const caps = group.capabilitySnapshots[0];
     if (!ready) return caps?.botIsMember !== false;
@@ -158,7 +158,7 @@ export class OperationalAssignments {
     await this.db.$transaction(async tx => {
       if (!await this.current(tx, route, false)) return;
       await tx.operationalWork.createMany({ data: [{ assignmentId: route.assignment.id, workKey,
-        observedBindingId: this.actorId, observedRevision: route.assignment.revision, observedScopeId: route.scopeId,
+        observedBindingId: this.actorId, observedRevision: route.assignment.revision, observedUnitId: route.unitId,
         recoveryJson: parsed.data as Prisma.InputJsonObject, expiresAt: new Date(route.observedAt + RECOVERY_MS),
         localReplayOnly: input.kind === 'job' }], skipDuplicates: true });
     });
@@ -207,7 +207,7 @@ export class OperationalAssignments {
       const revision = route.assignment.revision;
       const at = new Date();
       if (!recovering) await tx.operationalWork.createMany({ data: [{ assignmentId, workKey }], skipDuplicates: true });
-      const observed = { observedRevision: revision, observedScopeId: route.scopeId, expiresAt: { gt: at } };
+      const observed = { observedRevision: revision, observedUnitId: route.unitId, expiresAt: { gt: at } };
       const result = await tx.operationalWork.updateMany({ where: { assignmentId, workKey, AND: [
         { OR: [observed, ...(!recovering ? [{ observedRevision: null }] : [])] },
         { OR: [{ localReplayOnly: false }, { observedBindingId: this.actorId }] },
@@ -219,9 +219,9 @@ export class OperationalAssignments {
     });
   }
 
-  async canApprove(scopeId: string, chatId: string): Promise<boolean> {
+  async canApprove(unitId: string, chatId: string): Promise<boolean> {
     const routes = await this.routes(chatId);
-    const route = routes?.find(r => r.scopeId === scopeId && r.candidates.some(c => c.bindingId === this.actorId && c.approver));
+    const route = routes?.find(r => r.unitId === unitId && r.candidates.some(c => c.bindingId === this.actorId && c.approver));
     return !!route && this.stillAuthorized({ ...route, admission: true });
   }
 
@@ -242,7 +242,7 @@ export class OperationalAssignments {
   }
 
   /** A command is one request even when two profiles declare its plugin. Keep the chosen duty stable on every reader. */
-  async command(chatId: string, pluginId: string | undefined, workKey: string, run: (scopeId: string) => Promise<void>, input?: OperationalRecovery): Promise<boolean> {
+  async command(chatId: string, pluginId: string | undefined, workKey: string, run: (unitId: string) => Promise<void>, input?: OperationalRecovery): Promise<boolean> {
     const routes = await this.routes(chatId);
     if (routes === null) return false;
     const managed = routes.find(r => r.managed);
@@ -252,7 +252,7 @@ export class OperationalAssignments {
           botProfileId: { in: managed.candidates.flatMap(c => c.profileId ?? []) } }, select: { botProfileId: true } });
         managed.candidates = managed.candidates.filter(c => enabled.some(p => p.botProfileId === c.profileId));
       }
-      await this.execute(managed, workKey, () => run(managed.scopeId), input);
+      await this.execute(managed, workKey, () => run(managed.unitId), input);
       return true;
     }
     const all = await this.db.operationalAssignment.findMany({ where: { targetKind: { in: ['group', 'community'] }, targetId: chatId, active: true },
@@ -264,7 +264,7 @@ export class OperationalAssignments {
     if (!selected) return false;
     const route = routes.find(row => row.assignment.id === selected.id);
     if (!route) return true;
-    await this.execute(route, workKey, () => run(route.scopeId), input);
+    await this.execute(route, workKey, () => run(route.unitId), input);
     return true;
   }
 
@@ -272,7 +272,7 @@ export class OperationalAssignments {
     const lease = await this.lease(route, workKey, input, recovering);
     if (!lease || !await this.begin(route, lease, recovering)) return;
     try {
-      await withScopeClockContext({ scopeId: route.scopeId, botProfileId: route.botProfileId, groupWid: route.groupWid }, run);
+      await withScopeClockContext({ unitId: route.unitId, botProfileId: route.botProfileId, groupWid: route.groupWid }, run);
     } catch (error) {
       await this.finish(lease, 'UNCERTAIN');
       throw error;
@@ -316,7 +316,7 @@ export class OperationalAssignments {
           if (work.assignment.revision !== work.observedRevision || !work.observedBindingId) continue;
           if (!routes.has(work.assignment.targetId)) routes.set(work.assignment.targetId, await this.routes(work.assignment.targetId));
           const route = routes.get(work.assignment.targetId)?.find(route => route.assignment.id === work.assignmentId
-            && route.assignment.revision === work.observedRevision && route.scopeId === work.observedScopeId);
+            && route.assignment.revision === work.observedRevision && route.unitId === work.observedUnitId);
           if (!route?.candidates.some(candidate => candidate.bindingId === this.actorId && candidate.verified)) continue;
           const parsed = operationalRecoverySchema.safeParse(work.recoveryJson);
           if (!parsed.success || (parsed.data.kind === 'job' && work.observedBindingId !== this.actorId)) continue;

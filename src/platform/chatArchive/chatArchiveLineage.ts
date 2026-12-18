@@ -105,12 +105,12 @@ const covers = (segments: readonly ArchiveLineageSegment[], bindingId: string, f
 /** Who owned each of the anchor's communities when, from the applied transfers; periods the lineage misses. */
 async function scopeSegments(db: Db, anchor: string, segments: readonly ArchiveLineageSegment[]): Promise<ArchiveScopeSegment[]> {
   const transfers = await db.scopeAccountTransfer.findMany({ where: { status: 'applied', appliedAt: { not: null } },
-    select: { scopeId: true, fromBindingId: true, toBindingId: true, appliedAt: true, planJson: true }, orderBy: [{ appliedAt: 'asc' }, { id: 'asc' }] });
+    select: { unitId: true, fromBindingId: true, toBindingId: true, appliedAt: true, planJson: true }, orderBy: [{ appliedAt: 'asc' }, { id: 'asc' }] });
   const units = new Map<string, typeof transfers>();
   for (const move of transfers) {
-    const history = units.get(move.scopeId) ?? [];
+    const history = units.get(move.unitId) ?? [];
     history.push(move);
-    units.set(move.scopeId, history);
+    units.set(move.unitId, history);
   }
   const result: ArchiveScopeSegment[] = [];
   for (const moves of units.values()) {

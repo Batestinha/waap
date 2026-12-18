@@ -24,7 +24,7 @@ describe('Workspace calendar publication', () => {
     const outcome = await publishWorkspaceCalendarProjection({
       appConfig: configuredApp,
       services: { call },
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       timezone: 'Europe/Lisbon',
       calendar: defaultEventsCalendarResource,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
@@ -46,7 +46,7 @@ describe('Workspace calendar publication', () => {
     expect(call).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID,
       method: 'replace',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: expect.objectContaining({
         capabilityId: 'calendar.feed.replace.v1',
         resourceKey: 'events',
@@ -98,7 +98,7 @@ describe('Workspace calendar publication', () => {
     await expect(publishWorkspaceCalendarProjection({
       appConfig: {} as unknown as AppConfig,
       services: { call },
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       timezone: 'Europe/Lisbon',
       calendar: defaultEventsCalendarResource,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
@@ -115,7 +115,7 @@ describe('Workspace calendar publication', () => {
     await expect(publishWorkspaceCalendarProjection({
       appConfig: configuredApp,
       services: { call },
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       timezone: 'Europe/Lisbon',
       calendar: defaultEventsCalendarResource,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
@@ -135,7 +135,7 @@ function calendarEvent(
 ): StoredEventRecord {
   return {
     id,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     profileId: 'climbing',
     profileRevision: `revision-${id}`,
     profileLabel: 'Climbing',

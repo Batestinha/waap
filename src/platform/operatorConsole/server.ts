@@ -43,12 +43,12 @@ const operatorConsoleControlParamsSchema = z.object({
 
 const operatorConsoleControlQuerySchema = z.object({
   runtimeBindingId: z.string().min(1).optional(),
-  scopeId: z.string().min(1).optional(),
+  profileId: z.string().min(1).optional(),
   pluginId: z.string().trim().min(1).max(160).optional()
 });
 const operatorConsoleTextTranslationFlushSchema = z.object({
   runtimeBindingId: z.string().min(1).optional(),
-  scopeId: z.string().min(1).optional(),
+  profileId: z.string().min(1).optional(),
   retryNow: z.boolean().optional()
 }).strict();
 
@@ -175,8 +175,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         }
         if (pathname === '/api/v1/scopes/list') return reply.send([]);
         if (pathname === '/api/v1/plugin-store') {
-          const query = z.object({ scopeId: z.string().min(1).max(160).optional(), pluginId: z.string().min(1).max(160).optional() }).parse(request.query);
-          return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId }), query.scopeId, query.pluginId));
+          const query = z.object({ profileId: z.string().min(1).max(160).optional(), pluginId: z.string().min(1).max(160).optional() }).parse(request.query);
+          return reply.send(machineReadPluginStore(await deps.operations.pluginStoreOverview({ runtimeBindingId }), query.profileId, query.pluginId));
         }
       }
     } catch (error) {
@@ -241,14 +241,14 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     if (body?.action === 'repair') return deps.operations.botDirectory.repair(body, deps.operations);
     return deps.operations.botDirectory.change(request.body, principal.operatorId);
   });
-  const personalityEndpoint = '/api/v1/plugins/official.nl-assistant/:scopeId/personality';
+  const personalityEndpoint = '/api/v1/plugins/official.nl-assistant/:unitId/personality';
   const personalityContext = (request: FastifyRequest) => ({
-    ...z.object({ scopeId: z.string().trim().min(1) }).parse(request.params),
+    ...z.object({ unitId: z.string().trim().min(1) }).parse(request.params),
     ...z.object({ runtimeBindingId: z.string().trim().min(1) }).parse(request.query)
   });
   server.get(personalityEndpoint + '/units', request => {
-    const { runtimeBindingId, scopeId } = personalityContext(request);
-    return deps.operations.assistantPersonality.units(runtimeBindingId, scopeId);
+    const { runtimeBindingId, unitId } = personalityContext(request);
+    return deps.operations.assistantPersonality.units(runtimeBindingId, unitId);
   });
   server.get(personalityEndpoint, request => {
     const context = personalityContext(request);
@@ -443,7 +443,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         ...(mutation.auditContext.runtimeBindingId
           ? { runtimeBindingId: mutation.auditContext.runtimeBindingId }
           : {}),
-        ...(mutation.auditContext.scopeId ? { scopeId: mutation.auditContext.scopeId } : {})
+        ...(mutation.auditContext.unitId ? { unitId: mutation.auditContext.unitId } : {})
       });
     }
     return mutation.control;
@@ -562,7 +562,7 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
   let generation = 0;
 
   const read = (query: OperatorConsoleControlQuery): Promise<{ controls: OperatorConsoleControlValue[]; integrations?: PluginIntegrationSection[]; textVariableSets?: PluginTextVariableSetOffer[] }> => {
-    const key = JSON.stringify([query.runtimeBindingId ?? null, query.scopeId ?? null, query.pluginId ?? null]);
+    const key = JSON.stringify([query.runtimeBindingId ?? null, query.profileId ?? null, query.pluginId ?? null]);
     const now = Date.now();
     for (const [cachedKey, cached] of successful) {
       if (cached.expiresAt <= now) successful.delete(cachedKey);

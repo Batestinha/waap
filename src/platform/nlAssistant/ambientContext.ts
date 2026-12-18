@@ -35,7 +35,7 @@ export interface AssistantAmbientMessageRecord {
 }
 
 export interface ResolveAssistantAmbientConversationInput {
-  scopeId: string;
+  unitId: string;
   message: NormalizedMessage;
   maxMessages: number;
   maxMessageCharacters: number;

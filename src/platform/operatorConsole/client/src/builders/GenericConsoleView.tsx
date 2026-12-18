@@ -43,7 +43,7 @@ const ReadPanel = createContext<(params: Record<string, string>) => void>(() => 
 
 function extensionQuery(context: Record<string, string>) {
   const { target, targetId, consoleExtension, contextKey, memberWid } = context;
-  return target && targetId ? { target, targetId, consoleExtension, contextKey, memberWid, profileId: context.scopeId } : {};
+  return target && targetId ? { target, targetId, consoleExtension, contextKey, memberWid, profileId: context.profileId } : {};
 }
 
 export function GenericConsoleView(props: OperatorControlBuilderProps): ReactElement {
@@ -55,16 +55,16 @@ export function GenericConsoleView(props: OperatorControlBuilderProps): ReactEle
     consoleExtension: stringValue(props.context.consoleExtension ?? props.context.consoleTool),
     contextKey: stringValue(props.context.contextKey),
     memberWid: stringValue(props.context.memberWid),
-    scopeId: stringValue(props.context.scopeId),
+    profileId: stringValue(props.context.profileId),
     runtimeBindingId: stringValue(props.context.runtimeBindingId)
-  }), [props.context.unitId, props.context.memberWid, props.context.scopeId, props.context.runtimeBindingId, props.context.target,
+  }), [props.context.unitId, props.context.memberWid, props.context.profileId, props.context.runtimeBindingId, props.context.target,
     props.context.targetId, props.context.consoleExtension, props.context.consoleTool, props.context.contextKey]);
   const [query, setQuery] = useState<Record<string, string>>({});
-  const statePath = endpoints.state && context.scopeId
+  const statePath = endpoints.state && context.profileId
     ? withQueryParams(consoleViewActionUrl(endpoints.state, context), { ...query, ...extensionQuery(context), runtimeBindingId: context.runtimeBindingId })
     : null;
   const state = useOptionalPageData<unknown>(statePath, props.refreshKey, props.onAuthLost);
-  return <RequirementScopeProvider scopeId={context.scopeId} runtimeBindingId={context.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}>
+  return <RequirementScopeProvider profileId={context.profileId} runtimeBindingId={context.runtimeBindingId} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}>
   <ReadPanel.Provider value={setQuery}><section className="m-section view-panel" aria-label={props.control.descriptor.label}>
     <div className="m-section-header"><div className="m-section-heading"><h3 className="m-section-title"><>{props.control.descriptor.label}</></h3></div>
       <div className="m-section-actions"><Button size="small" variant="text" aria-label="Refresh" title="Refresh" icon={<ActionIcon name="refresh" />} onClick={state.reload} /></div></div>
@@ -331,7 +331,7 @@ function ViewLookupSelect({ field, endpoints, context, value, onChange }: { fiel
 function WorkflowFieldInput(props: { catalog: string | undefined; routing?: ConsoleWorkflowRouting | undefined; context: Record<string, string>;
   value?: WorkflowProgram | null; onChange?: (value: WorkflowProgram | null) => void }): ReactElement {
   const path = props.catalog ? withQueryParams(consoleViewActionUrl(props.catalog, props.context),
-    { runtimeBindingId: props.context.runtimeBindingId, scopeId: props.context.scopeId }) : null;
+    { runtimeBindingId: props.context.runtimeBindingId, profileId: props.context.profileId }) : null;
   const catalog = useOptionalPageData<{ actions: WorkflowBuilderAction[] }>(path, 0, () => undefined);
   return <Space direction="vertical" className="full-width">
     {catalog.error ? <Alert tone="warning" title={catalog.error} /> : null}
@@ -402,7 +402,7 @@ function postViewAction(props: Pick<ViewOperations, 'endpoints' | 'context'>, ac
 function panelParams(values: Record<string, unknown>) {
   const params: Record<string, string> = {};
   for (const [key, value] of Object.entries(values)) {
-    if (key !== 'unitId' && key !== 'scopeId' && key !== 'runtimeBindingId' && (typeof value === 'string' || typeof value === 'number')) params[key] = String(value);
+    if (key !== 'unitId' && key !== 'profileId' && key !== 'runtimeBindingId' && (typeof value === 'string' || typeof value === 'number')) params[key] = String(value);
   }
   return params;
 }

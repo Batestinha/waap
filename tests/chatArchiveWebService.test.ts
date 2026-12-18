@@ -7,14 +7,14 @@ import type { AccessConfinement } from '../src/platform/governance/access/access
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
 function harness(
-  currentMemberIdentityIdsForScope?: (scopeId: string) => Promise<readonly string[]>,
+  currentMemberIdentityIdsForScope?: (unitId: string) => Promise<readonly string[]>,
   access: {
     readable?: string[];
     windows?: Array<Record<string, unknown>>;
     groups?: Array<Record<string, unknown>>;
     now?: Date;
     confinements?: AccessConfinement[];
-    retiredSubgroups?: (scopeId: string, groups: Array<{ chatId: string; parentId: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>;
+    retiredSubgroups?: (unitId: string, groups: Array<{ chatId: string; parentId: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>;
   } = {}
 ) {
   const db = {
@@ -48,7 +48,7 @@ function harness(
   const service = new ChatArchiveWebService({
     externalAccess: async () => true,
     memberReader: async () => new Set(access.readable ?? (access.windows ?? [{chatId:'retired@g.us'}]).map(row => String(row.chatId))),
-    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedScopeIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
+    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedUnitIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
@@ -57,11 +57,11 @@ describe('archive web service authorization', () => {
     const groups = [{ id: 'retained', chatId: 'retained@g.us' }, { id: 'other', chatId: 'other@g.us' }]
       .map(group => ({ ...group, communityMetadata: null, accessRecords: [{ id: 'stale' }], participantsSyncedAt: now, participantSyncStatus: 'fetched' }));
     // A suspension recorded by a moderation plugin keeps the groups held when it started.
-    const confinements = [{ scopeId: 'scope', scopeIds: ['scope'], identityId: 'identity', allowedGroupIds: ['retained'], pluginId: 'test.moderation', ref: 'case' }];
+    const confinements = [{ unitId: 'scope', unitIds: ['scope'], identityId: 'identity', allowedGroupIds: ['retained'], pluginId: 'test.moderation', ref: 'case' }];
     const { service, db } = harness(async () => ['identity'], { now, groups, confinements,
       windows: groups.map(group => ({ chatId: group.chatId, validFrom: null, validUntil: null })) });
     db.waChat.findMany.mockResolvedValue([{ chatId: 'retained@g.us', id: 'chat-1' }]);
-    const choices = [{ scopeId: 'scope', chatIds: groups.map(group => group.chatId) }];
+    const choices = [{ unitId: 'scope', chatIds: groups.map(group => group.chatId) }];
     expect(await service.navigationChats('identity', choices)).toEqual({ scope: { 'retained@g.us': 'chat-1' } });
     expect(db.waChat.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { runtimeBindingId: { in: ['runtime'] }, context: 'GROUP', chatId: { in: ['retained@g.us'] } } }));
     db.waChat.findFirst.mockResolvedValue({ id: 'chat-1', chatId: 'retained@g.us', context: 'GROUP', displayName: 'Held', group: null });
@@ -69,7 +69,7 @@ describe('archive web service authorization', () => {
       fromMe: false, bodyText: '', message: { waMsgId: 'one', payloadJson: null, media: [] } } as never);
     const plugin = vi.fn();
     service.setArchivedStickerHost({ coveredGroup: vi.fn(), currentMembers: vi.fn(), deliveryChatId: vi.fn(), plugin });
-    const selected = { selection: { scopeId: 'scope' }, chatId: 'chat-1', messageId: 'held-sticker' };
+    const selected = { selection: { unitId: 'scope' }, chatId: 'chat-1', messageId: 'held-sticker' };
     const read = await service.read(request({ ...selected, op: 'message' }));
     expect(read).toMatchObject({ kind: 'json', body: { message: { type: 'sticker' } } });
     expect(read.kind === 'json' && 'actions' in read.body).toBe(false);
@@ -89,7 +89,7 @@ describe('archive web service authorization', () => {
       _min: { timestamp: new Date('2026-08-01') }, _max: { timestamp: new Date('2026-08-02') } }] as never);
     db.waMessageSearchDocument.findFirst.mockResolvedValue({ id: 'visible-last' } as never);
     archive.messagePreviewsById.mockResolvedValue([{ searchDocumentId: 'visible-last', chatId: 'retired@g.us', sentAt: '2026-08-02T18:42:00.000Z', authorName: 'Ana', text: 'A safe preview', type: 'chat' }]);
-    const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
+    const result = await service.read(request({ op: 'chats', selection: { unitId: 'scope' } }));
     expect(result).toMatchObject({ body: { items: [{ lastMessage: { authorName: 'Ana', text: 'A safe preview', sentAt: '2026-08-02T18:42:00.000Z' } }] } });
     expect(archive.messagePreviewsById).toHaveBeenCalledWith(expect.objectContaining({ searchDocumentIds: ['visible-last'] }));
     expect(db.waMessageSearchDocument.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { AND: expect.arrayContaining([expect.objectContaining({ redactedAt: null }), { chatId: 'retired@g.us' }]) }, orderBy: [{ timestamp: 'desc' }, { id: 'desc' }] });
@@ -102,7 +102,7 @@ describe('archive web service authorization', () => {
   });
 
   it('nests a retired chat under the community it left only where the retired-subgroups provider says so (USER 12-14)', async () => {
-    const setup = (retiredSubgroups?: (scopeId: string, groups: Array<{ chatId: string; parentId: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>) => {
+    const setup = (retiredSubgroups?: (unitId: string, groups: Array<{ chatId: string; parentId: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>) => {
       const built = harness(undefined, { windows: [
         { chatId: 'event@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: new Date('2026-10-01T00:00:00Z') },
         { chatId: 'other@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') },
@@ -122,7 +122,7 @@ describe('archive web service authorization', () => {
     };
     type Listed = { body: { items: Array<{ id: string; retired: boolean; community?: { title: string } }> } };
     const items = async (built: ReturnType<typeof setup>) => {
-      const result = await built.service.read(request({ op: 'chats', selection: { scopeId: 'scope' } })) as unknown as Listed;
+      const result = await built.service.read(request({ op: 'chats', selection: { unitId: 'scope' } })) as unknown as Listed;
       return new Map(result.body.items.map(item => [item.id, item]));
     };
     // No provider (an ungoverned community, or Governor not installed): retired chats stay as they are, unnested.
@@ -132,7 +132,7 @@ describe('archive web service authorization', () => {
     expect(plain.get('other')?.community).toBeUndefined();
     // The provider confirms one; the archive ignores a confirmation for a parent it did not ask about.
     const asked: Array<Array<{ chatId: string; parentId: string }>> = [];
-    const governed = setup(async (scopeId, groups) => { expect(scopeId).toBe('scope'); asked.push(groups);
+    const governed = setup(async (unitId, groups) => { expect(unitId).toBe('scope'); asked.push(groups);
       return [{ chatId: 'event@g.us', formerParentId: 'community@g.us' }, { chatId: 'other@g.us', formerParentId: 'elsewhere@g.us' }]; });
     const nested = await items(governed);
     expect(asked[0]?.map(group => [group.chatId, group.parentId])).toEqual([['event@g.us', 'community@g.us'], ['other@g.us', 'community@g.us']]);
@@ -156,8 +156,8 @@ describe('archive web service authorization', () => {
     ]);
     db.$queryRaw.mockResolvedValueOnce([{ chatId: 'group@g.us', count: 3,
       first: new Date('2026-08-01'), last: new Date('2026-11-30T17:00:00Z') }]);
-    const result = await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
-    expect(db.waChatArchiveScopeLink.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { scopeId: 'scope' } });
+    const result = await service.read(request({ op: 'chats', selection: { unitId: 'scope' } }));
+    expect(db.waChatArchiveScopeLink.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { unitId: 'scope' } });
     expect(db.waChat.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: { in: ['old-bot', 'runtime'] } } });
     // One chat row, the serving bot's.
     expect((result as { body: { items: Array<{ id: string }> } }).body.items.map(item => item.id)).toEqual(['new-chat']);
@@ -181,7 +181,7 @@ describe('archive web service authorization', () => {
     db.$queryRaw.mockResolvedValueOnce(['group', 'sibling'].map((id, index) => ({
       chatId: `${id}@g.us`, count: 1, first: moved, last: new Date(moved.getTime() - index)
     })));
-    await service.read(request({ op: 'chats', selection: { scopeId: 'scope' } }));
+    await service.read(request({ op: 'chats', selection: { unitId: 'scope' } }));
     const sharedPreview = db.$queryRaw.mock.calls[1]?.[1] as { values: string[] };
     expect(JSON.parse(sharedPreview.values[0]!)).toEqual([
       { chat: 'group@g.us', binding: 'old-bot', starts: null, ends: moved.toISOString() },
@@ -209,7 +209,7 @@ describe('archive web service authorization', () => {
       chatId: 'retired@g.us', authorIdentity: { identityId: 'alex', displayName: 'Alex', wids: [] },
       fromMe: false, timestamp, messageType: 'chat', bodyText: 'From the old bot', hasMedia: false, media: [], mentions: [], reactions: [] });
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html/>') });
-    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    await service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired' }));
     expect(db.waChat.findFirst.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: { in: ['old-bot', 'runtime'] } } });
     expect(forReadBindings).toHaveBeenCalledWith(['old-bot', 'runtime']);
     expect(archive.getMessageDetail).toHaveBeenCalled();
@@ -225,14 +225,14 @@ describe('archive web service authorization', () => {
     const avatars = new Map([['alex', 'data:image/png;base64,aGVsbG8=']]);
     archive.avatarDataUrlsForMessages.mockResolvedValue(avatars);
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html/>') });
-    await service.read(request({ op, selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    await service.read(request({ op, selection: { unitId: 'scope' }, chatId: 'retired' }));
     expect(archive.avatarDataUrlsForMessages).toHaveBeenCalledWith(
       [expect.objectContaining({ searchDocumentId: 'visible' })],
       { maxDataUrlCharacters: 2 * 1024 * 1024, prioritizeMessageOrder: true });
     expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ avatarDataUrls: avatars }));
     db.waChatArchiveScopeLink.findMany.mockResolvedValue([]);
     archive.avatarDataUrlsForMessages.mockClear();
-    await expect(service.read(request({ op, selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.read(request({ op, selection: { unitId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
     expect(archive.avatarDataUrlsForMessages).not.toHaveBeenCalled();
   });
 
@@ -250,7 +250,7 @@ describe('archive web service authorization', () => {
     }));
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>history</html>') });
 
-    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', presentation: 'embedded' }));
+    await service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired', presentation: 'embedded' }));
 
     const rendered = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
     expect(rendered.viewerIdentityIds).toEqual(['identity']);
@@ -263,7 +263,7 @@ describe('archive web service authorization', () => {
 
   it('revalidates revisions, ignores observation refresh, and rejects real revocation before an unchanged response', async () => {
     const { db, exporter, service } = harness();
-    const body = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', deferredMedia: true, presentation: 'embedded', snapshot: '2026-10-01T00:00:00.000Z' });
+    const body = request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired', deferredMedia: true, presentation: 'embedded', snapshot: '2026-10-01T00:00:00.000Z' });
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>page</html>') });
     const first = await service.read(body);
     if (first.kind !== 'json' || !('revision' in first.body)) throw new Error('missing revision');
@@ -288,15 +288,15 @@ describe('archive web service authorization', () => {
     db.waMessageSearchDocument.findFirst.mockResolvedValue({ id: 'target', paginationTimestamp: new Date('2026-08-03T00:00:00Z') } as never);
     db.waMessageSearchDocument.count.mockResolvedValue(51);
     db.waMessageSearchDocument.findMany.mockResolvedValue([{ id: 'boundary', paginationTimestamp: new Date('2026-08-04T00:00:00Z') }] as never);
-    const located = await service.read(request({ op: 'locate-message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'target', pageSize: 50 }));
+    const located = await service.read(request({ op: 'locate-message', selection: { unitId: 'scope' }, chatId: 'retired', messageId: 'target', pageSize: 50 }));
     if (located.kind !== 'json' || !('cursor' in located.body)) throw new Error('missing location');
     expect(located.body).toMatchObject({ page: 2, messageId: 'target' });
     expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 49, take: 1 }));
     db.waMessageSearchDocument.findMany.mockResolvedValue([]);
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html/>') });
-    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 50, cursor: located.body.cursor, deferredMedia: true }))).resolves.toMatchObject({ kind: 'json' });
+    await expect(service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired', pageSize: 50, cursor: located.body.cursor, deferredMedia: true }))).resolves.toMatchObject({ kind: 'json' });
     db.waMessageSearchDocument.findFirst.mockResolvedValue(null);
-    await expect(service.read(request({ op: 'locate-message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'missing' }))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.read(request({ op: 'locate-message', selection: { unitId: 'scope' }, chatId: 'retired', messageId: 'missing' }))).rejects.toMatchObject({ statusCode: 404 });
   });
   it('locates an arbitrary message or media page without walking intervening cursors', async () => {
     const { db, service } = harness();
@@ -304,13 +304,13 @@ describe('archive web service authorization', () => {
     db.waMessageSearchDocument.findMany.mockResolvedValue([
       { id: 'boundary', paginationTimestamp: new Date('2026-08-04T00:00:00Z') }
     ] as never);
-    const located = await service.read(request({ op: 'locate-page', selection: { scopeId: 'scope' },
+    const located = await service.read(request({ op: 'locate-page', selection: { unitId: 'scope' },
       chatId: 'retired', section: 'messages', page: 3, pageSize: 50, order: 'desc' }));
     expect(located).toMatchObject({ kind: 'json', body: { page: 3, pageCount: 3, cursor: expect.any(String) } });
     expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 99, take: 1 }));
 
     db.waMessageSearchDocument.count.mockResolvedValue(25);
-    await expect(service.read(request({ op: 'locate-page', selection: { scopeId: 'scope' }, chatId: 'retired',
+    await expect(service.read(request({ op: 'locate-page', selection: { unitId: 'scope' }, chatId: 'retired',
       section: 'media', page: 99, pageSize: 24, query: 'report' }))).resolves.toMatchObject({
         body: { page: 2, pageCount: 2 }
       });
@@ -323,7 +323,7 @@ describe('archive web service authorization', () => {
   it('preserves descending bookmarks from before the shared reader and rejects changing their direction', async () => {
     const { service, exporter } = harness();
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>old bookmark</html>') });
-    const input = chatArchiveWebRequestSchema.parse(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    const input = chatArchiveWebRequestSchema.parse(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired' }));
     const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     const cursor = Buffer.from(JSON.stringify({ v: 1, hash, id: 'retained-row', t: '2026-08-01T00:00:00.000Z' })).toString('base64url');
     await expect(service.read({ ...input, cursor, order: 'desc', locale: 'pt-PT', presentation: 'embedded' })).resolves.toMatchObject({ body: { html: '<html>old bookmark</html>' } });
@@ -333,7 +333,7 @@ describe('archive web service authorization', () => {
     const membership = vi.fn(async () => { throw new Error('must not contact WhatsApp'); });
     const { db, service } = harness(membership);
     const envelope = { schemaVersion: 2, request: request({ op: 'catalog' }), authorization: {
-      installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z'
+      installationId: 'installation', identityIds: ['identity'], unitIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z'
     } };
     expect(await service.read(envelope)).toMatchObject({ body: { scopes: [{ id: 'scope' }] } });
     expect(membership).not.toHaveBeenCalled();
@@ -354,7 +354,7 @@ describe('archive web service authorization', () => {
       authorization: {
         installationId: 'installation',
         identityIds: [],
-        scopeIds: ['scope'],
+        unitIds: ['scope'],
         expiresAt: '2099-01-01T00:00:00Z'
       }
     });
@@ -376,12 +376,12 @@ describe('archive web service authorization', () => {
       accessRecords: [] as Array<{ id: string }>
     };
     const denied = harness(undefined, { windows: [window], groups: [group], readable: [], now });
-    await expect(denied.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+    await expect(denied.service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired' })))
       .rejects.toMatchObject({ statusCode: 404 });
     expect(denied.db.waMessageSearchDocument.count).not.toHaveBeenCalled();
 
     const allowed = harness(undefined, { windows: [window], groups: [{ ...group, accessRecords: [{ id: 'membership' }] }], now });
-    await expect(allowed.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+    await expect(allowed.service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired' })))
       .resolves.toMatchObject({ body: { total: 0, items: [] } });
   });
 
@@ -392,15 +392,15 @@ describe('archive web service authorization', () => {
       visibilityObservedAt: now, validFrom: null, validUntil: null
     };
     const current = harness(undefined, { windows: [visible], groups: [], now });
-    await expect(current.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+    await expect(current.service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired' })))
       .resolves.toMatchObject({ body: { total: 0 } });
 
     const stale = harness(undefined, { windows: [{ ...visible, visibilityObservedAt: new Date('2026-10-01T11:29:59.999Z') }], groups: [], now });
-    await expect(stale.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+    await expect(stale.service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired' })))
       .resolves.toMatchObject({ body: { total: 0 } });
 
     const unclassified = harness(undefined, { windows: [{ ...visible, isHidden: null, visibilityObservedAt: null }], groups: [], readable: [], now });
-    await expect(unclassified.service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' })))
+    await expect(unclassified.service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired' })))
       .rejects.toMatchObject({ statusCode: 404 });
   });
   it('rechecks local links after rendering centrally authorized history', async () => {
@@ -410,8 +410,8 @@ describe('archive web service authorization', () => {
       db.federatedSubjectLink.findMany.mockResolvedValue([]);
       return { buffer: Buffer.from('secret') };
     });
-    await expect(service.read({ schemaVersion: 2, request: request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }),
-      authorization: { installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' }
+    await expect(service.read({ schemaVersion: 2, request: request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired' }),
+      authorization: { installationId: 'installation', identityIds: ['identity'], unitIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' }
     })).rejects.toMatchObject({ statusCode: 404 });
     expect(membership).not.toHaveBeenCalled();
   });
@@ -427,7 +427,7 @@ describe('archive web service authorization', () => {
       fromMe: false, hasMedia: false, media: [], mentions: [], reactions: [], payloadJson: { secret: true },
     }));
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>rich page</html>') });
-    const input = request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2 });
+    const input = request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired', pageSize: 2 });
     const result = await service.read(input);
     expect(result).toMatchObject({ kind: 'json', body: { html: '<html>rich page</html>', total: 9000, pageInfo: { hasNextPage: true } } });
     expect((result as { body: Record<string, unknown> }).body).not.toHaveProperty('mediaTotal');
@@ -509,7 +509,7 @@ describe('archive web service authorization', () => {
     });
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>safe</html>') });
 
-    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    await service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired' }));
 
     const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
     expect(exported.messages[0]).toMatchObject({
@@ -547,7 +547,7 @@ describe('archive web service authorization', () => {
         });
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>quote</html>') });
 
-    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    await service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired' }));
 
     const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
     expect(exported.messages[0].replyTo).toMatchObject({
@@ -561,7 +561,7 @@ describe('archive web service authorization', () => {
     const { db, exporter, service } = harness();
     db.waMessageSearchDocument.count.mockResolvedValueOnce(10).mockResolvedValueOnce(3);
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html></html>') });
-    const result = await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', includeMediaTotal: true }));
+    const result = await service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired', includeMediaTotal: true }));
     expect(result).toMatchObject({ body: { total: 10, mediaTotal: 3 } });
     expect(db.waMessageSearchDocument.count.mock.calls[1]?.[0]).toMatchObject({
       where: { AND: expect.arrayContaining([expect.objectContaining({ message: { is: { hasMedia: true } } })]) }
@@ -595,7 +595,7 @@ describe('archive web service authorization', () => {
     ] as never);
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>media page</html>') });
 
-    const result = await service.read(request({ op: 'media-view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 4,
+    const result = await service.read(request({ op: 'media-view', selection: { unitId: 'scope' }, chatId: 'retired', pageSize: 4,
       presentation: 'embedded', order: 'desc' }));
     expect(result).toMatchObject({ body: { total: 4, html: '<html>media page</html>' } });
     expect(db.waMessageSearchDocument.findMany).toHaveBeenCalledWith(expect.objectContaining({
@@ -626,10 +626,10 @@ describe('archive web service authorization', () => {
       fromMe: false, hasMedia: true, media: [], mentions: [], reactions: []
     }));
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html></html>') });
-    const first = await service.read(request({ op: 'media-view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2 }));
+    const first = await service.read(request({ op: 'media-view', selection: { unitId: 'scope' }, chatId: 'retired', pageSize: 2 }));
     if (first.kind !== 'json' || !('pageInfo' in first.body)) throw new Error('missing page');
     expect(first.body.pageInfo.hasNextPage).toBe(true);
-    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired', pageSize: 2,
+    await expect(service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired', pageSize: 2,
       cursor: first.body.pageInfo.nextCursor }))).rejects.toMatchObject({ publicCode: 'invalid_cursor' });
   });
   it('rechecks access after rendering a rich page and discards it on revocation', async () => {
@@ -638,7 +638,7 @@ describe('archive web service authorization', () => {
       db.federatedSubjectLink.findMany.mockResolvedValue([]);
       return { buffer: Buffer.from('<html>must not escape</html>') };
     });
-    await expect(service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
   });
   it('uses exact verified central subject and exact enabled deployment scopes, with no bot administrator override', async () => {
     const { db, service } = harness();
@@ -654,24 +654,24 @@ describe('archive web service authorization', () => {
   });
   it('rejects stale persisted membership when the current participant snapshot removes the actor', async () => {
     const { service } = harness(async () => ['different-identity']);
-    await expect(service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
   });
   it('rechecks revoked central links on the next request', async () => {
     const { db, service } = harness();
     await service.read(request({ op: 'catalog' }));
     db.federatedSubjectLink.findMany.mockResolvedValueOnce([]);
-    await expect(service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
     expect(db.waMessageSearchDocument.findMany).not.toHaveBeenCalled();
   });
   it('denies a private chat substituted into an authorized group selection before any archive read', async () => {
     const { db, service, archive } = harness();
     db.waChat.findFirst.mockResolvedValueOnce({ id: 'private', chatId: 'victim@c.us', context: 'PRIVATE', displayName: 'Victim', group: null });
-    await expect(service.read(request({ op: 'message', selection: { scopeId: 'scope' }, chatId: 'private', messageId: 'secret' }))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.read(request({ op: 'message', selection: { unitId: 'scope' }, chatId: 'private', messageId: 'secret' }))).rejects.toMatchObject({ statusCode: 404 });
     expect(archive.getMessageDetail).not.toHaveBeenCalled();
   });
   it('uses a cutoff in the database predicate before search, counts and paging for retired history', async () => {
     const { db, service } = harness();
-    await service.read(request({ op: 'messages', selection: { scopeId: 'scope' }, chatId: 'retired', query: 'needle' }));
+    await service.read(request({ op: 'messages', selection: { unitId: 'scope' }, chatId: 'retired', query: 'needle' }));
     const where = db.waMessageSearchDocument.count.mock.calls[0]?.[0];
     expect(JSON.stringify(where)).toContain('2026-09-01T00:00:00.000Z');
     expect(JSON.stringify(where)).toContain('retired@g.us');
@@ -680,7 +680,7 @@ describe('archive web service authorization', () => {
   });
   it('denies media without reading its binary when its parent row is unavailable', async () => {
     const { service, archive } = harness();
-    await expect(service.read(request({ op: 'media', selection: { scopeId: 'scope' }, chatId: 'retired', mediaId: 'foreign-media' }))).rejects.toMatchObject({ statusCode: 404 });
+    await expect(service.read(request({ op: 'media', selection: { unitId: 'scope' }, chatId: 'retired', mediaId: 'foreign-media' }))).rejects.toMatchObject({ statusCode: 404 });
     expect(archive.getMediaDownload).not.toHaveBeenCalled();
   });
 
@@ -700,7 +700,7 @@ describe('archive web service authorization', () => {
       async deliveryChatId(identityId) { return `${identityId}@lid`; },
       async plugin(input) { calls.push(input); return { result: 'offered' }; }
     });
-    const response = await service.read(request({ op: 'message', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'sticker-doc', locale: 'pt-PT' }));
+    const response = await service.read(request({ op: 'message', selection: { unitId: 'scope' }, chatId: 'retired', messageId: 'sticker-doc', locale: 'pt-PT' }));
     expect(response).toMatchObject({ kind: 'json', body: { schemaVersion: 1, actions: [{ id: 'send-sticker', label: 'Envia-me este autocolante' }] } });
     expect(archive.getMessageDetail).not.toHaveBeenCalled();
     expect(archive.getMessageDetails).not.toHaveBeenCalled();
@@ -735,15 +735,15 @@ describe('archive web service authorization', () => {
       async plugin() { throw new Error('a pack must not use the single-sticker action'); },
       async pluginPack(input) { calls.push(input); return { result: 'sent' }; }
     });
-    await expect(service.read(request({ op: 'send-sticker', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'pack-doc' })))
+    await expect(service.read(request({ op: 'send-sticker', selection: { unitId: 'scope' }, chatId: 'retired', messageId: 'pack-doc' })))
       .resolves.toMatchObject({ body: { result: 'refused' } });
     expect(calls).toHaveLength(0);
-    const response = await service.read(request({ op: 'send-sticker-pack', selection: { scopeId: 'scope' }, chatId: 'retired', messageId: 'pack-doc' }));
+    const response = await service.read(request({ op: 'send-sticker-pack', selection: { unitId: 'scope' }, chatId: 'retired', messageId: 'pack-doc' }));
     expect(response).toEqual({ kind: 'json', body: { schemaVersion: 1, result: 'sent' } });
     expect(archive.getMessageDetails).not.toHaveBeenCalled();
     expect(calls.map((call) => call.intent)).toEqual(['send']);
     expect(calls[0]).toMatchObject({ name: 'Linha', stickers: [{ mediaId: 'pack-1', sha256: sha }] });
-    expect(authorizedMedia).toHaveBeenCalledWith({ archiveBindingId: 'employer', scopeId: 'scope',
+    expect(authorizedMedia).toHaveBeenCalledWith({ archiveBindingId: 'employer', unitId: 'scope',
       archiveChatId: 'retired@g.us', mediaIds: new Set(['pack-1']) });
   });
 });

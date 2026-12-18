@@ -38,8 +38,8 @@ describe('Chat Archive prompt regression', () => {
       context: { message: message('/chatarchive'), actor: testMessageActor('owner@c.us'), t: (key: string) => key } as never,
       candidates,
       scopeChoices: [
-        { scopeId: 'scope-a', label: 'A', chatIds: candidates.slice(0, 22).map(c => c.chatId) },
-        { scopeId: 'scope-b', label: 'B', chatIds: candidates.slice(22).map(c => c.chatId) }
+        { unitId: 'scope-a', label: 'A', chatIds: candidates.slice(0, 22).map(c => c.chatId) },
+        { unitId: 'scope-b', label: 'B', chatIds: candidates.slice(22).map(c => c.chatId) }
       ]
     })).resolves.toMatchObject({ handled: true });
     expect(db.flowPrompt.create).toHaveBeenCalled();
@@ -76,8 +76,8 @@ describe('PrivateManagedTargetFlow', () => {
       command,
       selection: {
         choices: [
-          { id: 'scope-community:community@g.us', label: 'Testing community', scopeId: 'scope-community' },
-          { id: 'scope-topo:topo@g.us', label: 'Topo & Maré', scopeId: 'scope-topo' }
+          { id: 'scope-community:community@g.us', label: 'Testing community', unitId: 'scope-community' },
+          { id: 'scope-topo:topo@g.us', label: 'Topo & Maré', unitId: 'scope-topo' }
         ]
       },
       t: translate
@@ -116,8 +116,8 @@ describe('PrivateManagedTargetFlow', () => {
       command,
       selection: {
         choices: [
-          { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-          { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+          { id: 'community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+          { id: 'community-b@g.us', label: 'Community B', unitId: 'scope-b' }
         ]
       },
       t: translate
@@ -140,8 +140,8 @@ describe('PrivateManagedTargetFlow', () => {
           commandBody: '/event',
           question: 'Which target for /event?',
           choices: [
-            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+            { id: 'community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', unitId: 'scope-b' }
           ]
         }
       }
@@ -198,7 +198,7 @@ describe('PrivateManagedTargetFlow', () => {
         rawBody: '/event'
       }),
       privateManagedTargetId: 'community-b@g.us',
-      scopeId: 'scope-b'
+      unitId: 'scope-b'
     });
     expect(firstExecute).not.toHaveBeenCalled();
   });
@@ -369,8 +369,8 @@ function completedSnapshot(): NonNullable<Awaited<ReturnType<FlowEngine['getSess
           question: 'Which target for /event?',
           commandFailedText: 'Command failed.',
           choices: [
-            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+            { id: 'community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', unitId: 'scope-b' }
           ],
           actor: {
             wid: 'owner@c.us',

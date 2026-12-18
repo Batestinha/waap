@@ -6,7 +6,7 @@ export const PRIVATE_COMMANDS = 'private-commands' as const;
 
 /** One scope a plugin's private commands may target for an identity, membership or not. */
 export interface PrivateCommandReach {
-  scopeId: string;
+  unitId: string;
   /** Groups to act through, best first. Empty: any enrolled group of the scope. */
   allowedGroupIds: string[];
 }
@@ -34,7 +34,7 @@ export function createPrivateCommandReach(deps: {
       if (recorded && recorded !== pluginId) return [];
       return (await restrictions.confinementsForIdentities(PRIVATE_COMMANDS, [identityId], pluginId))
         .filter((row) => row.allowedGroupIds.length > 0)
-        .map((row) => ({ scopeId: row.scopeId, allowedGroupIds: row.allowedGroupIds }));
+        .map((row) => ({ unitId: row.unitId, allowedGroupIds: row.allowedGroupIds }));
     }
   };
 }

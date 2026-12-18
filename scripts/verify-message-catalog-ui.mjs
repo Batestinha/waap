@@ -82,7 +82,7 @@ try {
   const editor = '.configured-messages-editor textarea';
   const replace = async text => { await page.focus(editor); await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control'); await page.type(editor, text); };
   await page.setViewport({ width: 1440, height: 1000 });
-  await page.goto(`${base}${pluginModule.pages[0].path}?scopeId=fixture-scope&runtimeBindingId=fixture-bot`, { waitUntil: 'networkidle0' });
+  await page.goto(`${base}${pluginModule.pages[0].path}?unitId=fixture-scope&runtimeBindingId=fixture-bot`, { waitUntil: 'networkidle0' });
   await page.waitForSelector(editor);
   assert.equal(await page.$eval(editor, element => element.value), defaults[key]);
   assert.equal(writes, 0);

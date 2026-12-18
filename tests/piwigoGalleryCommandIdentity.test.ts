@@ -93,7 +93,7 @@ function commandHarness() {
   const router = new CommandRouter({
     authorize: vi.fn(async () => ({
       allowed: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE'

@@ -74,7 +74,7 @@ describe('rejected legacy event child replacement', () => {
     expect(probeRejectedChildLink).toHaveBeenCalledTimes(2);
     expect(dismantleManagedGroup).toHaveBeenCalledOnce();
     expect(dismantleManagedGroup).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: originalChild,
       reason: `replace rejected event subgroup (${operationId})`
     });
@@ -115,7 +115,7 @@ describe('rejected legacy event child replacement', () => {
     );
     expect(resumeHaltedKnownChildEventProvisioning(harness.db, {
       eventId: repaired.id,
-      scopeId: repaired.scopeId,
+      unitId: repaired.unitId,
       subgroupChatId: originalChild,
       generation,
       attempt: 4,
@@ -457,7 +457,7 @@ function replacementInput(
 ) {
   return {
     context,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     eventId,
     rejectedSubgroupChatId: originalChild,
     expectedUpdatedAt: haltedAt,
@@ -614,7 +614,7 @@ function successfulDismantle() {
 function failedRejectedEvent(id: string): NewStoredEventRecord {
   return {
     id,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',

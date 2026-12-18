@@ -56,7 +56,7 @@ describe('WorkspaceConnectorClient', () => {
       catalogRevision: catalog.revision,
       catalogDigestSha256: catalog.digestSha256,
       capabilityId: catalog.aliases[0]!.capabilityId,
-      scopeId: 'direct:wabp-primary',
+      unitId: 'direct:wabp-primary',
       chatId: 'private-chat',
       surface: 'private',
       locale: 'en',

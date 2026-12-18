@@ -30,11 +30,11 @@ export interface TopologyCoverageRoot {
 }
 
 /**
- * A normalized decision. `scopeIds` is the complete desired set of derived
+ * A normalized decision. `unitIds` is the complete desired set of derived
  * links from this root; an empty set withdraws them.
  */
 export interface TopologyCoverageDecision {
-  scopeIds: string[];
+  unitIds: string[];
   enroll: boolean;
   managementMode: 'inherit-root' | 'keep';
 }
@@ -94,22 +94,22 @@ export function validateTopologyCoverageDecision(
   input: { child: Pick<TopologyCoverageChild, 'enrollmentStatus'>; root: TopologyCoverageRoot }
 ): { ok: true; decision: TopologyCoverageDecision } | { ok: false; reason: string } {
   if (raw === undefined || raw === null) {
-    return { ok: true, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } };
+    return { ok: true, decision: { unitIds: [], enroll: false, managementMode: 'keep' } };
   }
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, reason: 'decision must be an object' };
   }
   const record = raw as Record<string, unknown>;
-  const scopeIds = record.attachScopeIds;
-  if (!Array.isArray(scopeIds) || scopeIds.some((value) => typeof value !== 'string' || !value.trim())) {
-    return { ok: false, reason: 'attachScopeIds must be a list of scope IDs' };
+  const unitIds = record.attachUnitIds;
+  if (!Array.isArray(unitIds) || unitIds.some((value) => typeof value !== 'string' || !value.trim())) {
+    return { ok: false, reason: 'attachUnitIds must be a list of scope IDs' };
   }
-  const unique = [...new Set(scopeIds.map((value) => (value as string).trim()))];
+  const unique = [...new Set(unitIds.map((value) => (value as string).trim()))];
   if (unique.length > TOPOLOGY_COVERAGE_MAX_SCOPES) {
     return { ok: false, reason: `at most ${TOPOLOGY_COVERAGE_MAX_SCOPES} scopes may be derived` };
   }
   const allowed = new Set(input.root.attachedScopes.map((scope) => scope.id));
-  const foreign = unique.filter((scopeId) => !allowed.has(scopeId));
+  const foreign = unique.filter((unitId) => !allowed.has(unitId));
   if (foreign.length > 0) {
     return { ok: false, reason: `scopes are not explicit scopes of the root: ${foreign.join(', ')}` };
   }
@@ -121,12 +121,12 @@ export function validateTopologyCoverageDecision(
     return { ok: false, reason: 'managementMode must be inherit-root or keep' };
   }
   if (isCoverageBlocked(input.child.enrollmentStatus) || unique.length === 0) {
-    return { ok: true, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } };
+    return { ok: true, decision: { unitIds: [], enroll: false, managementMode: 'keep' } };
   }
   return {
     ok: true,
     decision: {
-      scopeIds: unique.sort(),
+      unitIds: unique.sort(),
       enroll: record.enroll === true,
       managementMode: mode
     }
@@ -139,7 +139,7 @@ export function providerOutcomeAsDecision(outcome: TopologyCoverageProviderOutco
       return undefined;
     case 'withdrawn':
     case 'denied':
-      return { scopeIds: [], enroll: false, managementMode: 'keep' };
+      return { unitIds: [], enroll: false, managementMode: 'keep' };
     case 'decided':
       return outcome.decision;
   }

@@ -124,7 +124,7 @@ export interface FlowSessionTranslatorInput {
     flowType: string;
     chatId: string;
     identityId: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
   };
   message?: NormalizedMessage | undefined;
   actor?: MessageActor | undefined;
@@ -865,19 +865,19 @@ export class FlowEngine {
     return this.eventAnnouncementsService;
   }
 
-  private async eventOwner(scopeId: string): Promise<string> {
+  private async eventOwner(unitId: string): Promise<string> {
     const owner = pluginFlowOwner.getStore();
-    if (!owner || !this.workflowActions || !await this.workflowActions.isOwnerEnabled(owner, scopeId))
+    if (!owner || !this.workflowActions || !await this.workflowActions.isOwnerEnabled(owner, unitId))
       throw new Error('Enabled flow owner required to announce events.');
     return owner;
   }
 
   async announceEvent(input: EventAnnouncementInput): Promise<EventAnnouncementStatus> {
-    return this.eventAnnouncements.declare(await this.eventOwner(input.scopeId), input);
+    return this.eventAnnouncements.declare(await this.eventOwner(input.unitId), input);
   }
 
-  async cancelEventAnnouncement(scopeId: string, eventKey: string): Promise<EventAnnouncementStatus> {
-    return this.eventAnnouncements.cancel(await this.eventOwner(scopeId), scopeId, eventKey);
+  async cancelEventAnnouncement(unitId: string, eventKey: string): Promise<EventAnnouncementStatus> {
+    return this.eventAnnouncements.cancel(await this.eventOwner(unitId), unitId, eventKey);
   }
 
   syncEventAnnouncement(eventId: string, transport: TransportAdapter): Promise<void> {
@@ -889,11 +889,11 @@ export class FlowEngine {
     return this.eventAnnouncements.sweep();
   }
 
-  async getNativeEventAttendance(scopeId: string, eventKey: string) {
+  async getNativeEventAttendance(unitId: string, eventKey: string) {
     const owner = pluginFlowOwner.getStore();
-    if (!owner || !this.workflowActions || !await this.workflowActions.isOwnerEnabled(owner, scopeId))
+    if (!owner || !this.workflowActions || !await this.workflowActions.isOwnerEnabled(owner, unitId))
       throw new Error('Enabled flow owner required to read native attendance.');
-    const rows = await this.db.flowNativeRsvp.findMany({ where: { event: { binding: this.runtimeBindingId, owner, scopeId, eventKey },
+    const rows = await this.db.flowNativeRsvp.findMany({ where: { event: { binding: this.runtimeBindingId, owner, unitId, eventKey },
       response: { not: 'none' } }, orderBy: { participantId: 'asc' } });
     return rows.map(row => ({ identityId: row.participantId, response: row.response, ...(row.guests !== null ? { guests: row.guests } : {}), updatedAt: row.occurredAt.toISOString() }));
   }
@@ -983,7 +983,7 @@ export class FlowEngine {
     const principal = state?.principal as Record<string, unknown> | undefined;
     if (!run || !['ready', 'running', 'pending'].includes(run.status)
       || !state?.approvedDigest || state.approvedDigest !== state.proposalDigest
-      || principal?.actorIdentityId !== owner.actorIdentityId || principal.scopeId !== owner.scopeId) {
+      || principal?.actorIdentityId !== owner.actorIdentityId || principal.unitId !== owner.unitId) {
       throw new Error('Workflow is not currently approved for this requester and scope');
     }
   }
@@ -1087,7 +1087,7 @@ export class FlowEngine {
     quotedMessageId: string;
     chatId: string;
     actorIdentityId: string;
-    scopeId: string;
+    unitId: string;
     purpose: string;
   }): Promise<WorkflowRunRecord | undefined> {
     const message = await this.db.flowPromptMessage.findUnique({
@@ -1104,7 +1104,7 @@ export class FlowEngine {
     const run = await this.workflowRuns.get(prompt.subjectId);
     if (!run || run.status !== 'awaiting_approval' || run.state.kind !== 'assistant'
       || run.state.principal.runtimeBindingId !== this.runtimeBindingId
-      || run.state.principal.scopeId !== input.scopeId
+      || run.state.principal.unitId !== input.unitId
       || run.state.principal.actorIdentityId !== input.actorIdentityId
       || run.state.principal.chatId !== input.chatId
       || !run.state.proposalDigest
@@ -1602,7 +1602,7 @@ export class FlowEngine {
       conversationChatId,
       conversationContext: input.conversationContext ?? input.message.context,
       identityId: actorAddress.identityId,
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.unitId ? { unitId: input.unitId } : {}),
       ...(input.preselectedScopeChoiceIds
         ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
         : {}),
@@ -1718,7 +1718,7 @@ export class FlowEngine {
         conversationContext: 'private',
         identityId: input.actorIdentityId,
         externalIdempotencyKey: input.externalIdempotencyKey,
-        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        ...(input.unitId ? { unitId: input.unitId } : {}),
         ...(input.preselectedScopeChoiceIds
           ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
           : {}),
@@ -1792,7 +1792,7 @@ export class FlowEngine {
         conversationChatId: recipientWid,
         conversationContext: 'private',
         identityId: recipientAddress.identityId,
-        ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+        ...(input.unitId ? { unitId: input.unitId } : {}),
         ...(input.preselectedScopeChoiceIds
           ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
           : {}),
@@ -1906,7 +1906,7 @@ export class FlowEngine {
     const owner = assistantFlowExecution.getStore();
     if (owner) {
       await this.assertAssistantWorkflow(owner);
-      if (input.identityId !== owner.actorIdentityId || (input.scopeId && input.scopeId !== owner.scopeId)) throw new Error('Assistant flow would change requester or scope');
+      if (input.identityId !== owner.actorIdentityId || (input.unitId && input.unitId !== owner.unitId)) throw new Error('Assistant flow would change requester or scope');
     }
     const conversations = new CommandConversationService(this.db);
     let conversation = commandConversationExecution.getStore();
@@ -1982,16 +1982,16 @@ export class FlowEngine {
       input.initialPromptPrefaceMentions
     ));
     const step = flowStepForState(rawStep, state);
-    const resolvedScopeId = initialScope?.scopeId ?? input.scopeId ?? owner?.scopeId;
+    const resolvedUnitId = initialScope?.unitId ?? input.unitId ?? owner?.unitId;
     const workflowOwner = assistantFlowOwner(state.data);
-    if (workflowOwner && resolvedScopeId !== workflowOwner.scopeId) throw new Error('Flow scope differs from the confirmed task');
+    if (workflowOwner && resolvedUnitId !== workflowOwner.unitId) throw new Error('Flow scope differs from the confirmed task');
 
     const ownerPluginId = pluginFlowOwner.getStore();
     if (!ownerPluginId && (input.definition.completionAction || input.definition.completionOutput || Object.values(input.definition.steps).some(s => s.introduction)))
       throw new Error('Flow effects must be declared by an installed plugin.');
     const data: Prisma.FlowSessionUncheckedCreateInput = {
       ...(ownerPluginId ? { ownerPluginId } : {}),
-      ...(ownerPluginId && resolvedScopeId && input.definition.crewContinuation && input.conversationContext === 'private'
+      ...(ownerPluginId && resolvedUnitId && input.definition.crewContinuation && input.conversationContext === 'private'
         && !workflowOwner && !input.definition.completionAction
         ? { continuationMinutes: Math.min(1440, Math.max(1, Math.floor(input.definition.crewContinuation.usefulResponseMinutes ?? 15))) } : {}),
       runtimeBindingId: this.runtimeBindingId,
@@ -2005,8 +2005,8 @@ export class FlowEngine {
       identityId: input.identityId,
       stateJson: state as unknown as Prisma.InputJsonValue,
       expiresAt: new Date(Date.now() + input.definition.timeoutMinutes * 60_000),
-      ...(resolvedScopeId
-        ? { scopeId: resolvedScopeId }
+      ...(resolvedUnitId
+        ? { unitId: resolvedUnitId }
         : {}),
       ...(input.externalIdempotencyKey
         ? { externalIdempotencyKey: input.externalIdempotencyKey }
@@ -2044,7 +2044,7 @@ export class FlowEngine {
         ...(session.originChatId ? { originChatId: session.originChatId } : {}),
         ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
         identityId: session.identityId,
-        ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+        ...(session.unitId ? { unitId: session.unitId } : {}),
         state: parseFlowState(session.stateJson),
         expiresAt: session.expiresAt
       });
@@ -2100,7 +2100,7 @@ export class FlowEngine {
           ...(session.originChatId ? { originChatId: session.originChatId } : {}),
           ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
           identityId: session.identityId,
-          ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+          ...(session.unitId ? { unitId: session.unitId } : {}),
           state: parseFlowState(session.stateJson),
           expiresAt: session.expiresAt
         }, error);
@@ -2226,7 +2226,7 @@ export class FlowEngine {
       ...(session.originChatId ? { originChatId: session.originChatId } : {}),
       ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
       identityId: session.identityId,
-      ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+      ...(session.unitId ? { unitId: session.unitId } : {}),
       state: parseFlowState(session.stateJson),
       expiresAt: session.expiresAt
     };
@@ -2257,7 +2257,7 @@ export class FlowEngine {
       ...(session.originChatId ? { originChatId: session.originChatId } : {}),
       ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
       identityId: session.identityId,
-      ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+      ...(session.unitId ? { unitId: session.unitId } : {}),
       state: parseFlowState(session.stateJson),
       expiresAt: session.expiresAt
     };
@@ -2875,7 +2875,7 @@ export class FlowEngine {
     }
     const workflowOwner = assistantFlowOwner(expectedState.data);
     const workflowScope = flowScopeBinding(definition, resolution.state);
-    if (workflowOwner && workflowScope.resolved && workflowScope.scopeId !== workflowOwner.scopeId) throw new Error('Flow scope differs from the confirmed task');
+    if (workflowOwner && workflowScope.resolved && workflowScope.unitId !== workflowOwner.unitId) throw new Error('Flow scope differs from the confirmed task');
     if (resolution.status === 'back') {
       await this.applyBackNavigation(session, definition, expectedState, { kind: 'slash' });
       return;
@@ -2917,7 +2917,7 @@ export class FlowEngine {
         const updated = await this.updateActiveSessionIfCurrent(session.id, expectedState, {
           stateJson: promptState as unknown as Prisma.InputJsonValue,
           expiresAt,
-          ...(scopeBinding.resolved ? { scopeId: scopeBinding.scopeId } : {})
+          ...(scopeBinding.resolved ? { unitId: scopeBinding.unitId } : {})
         });
         if (!updated) {
           return;
@@ -2948,7 +2948,7 @@ export class FlowEngine {
         ? FlowSessionStatus.COMPLETED
         : FlowSessionStatus.ACTIVE,
       stateJson: resolution.state as unknown as Prisma.InputJsonValue,
-      ...(scopeBinding.resolved ? { scopeId: scopeBinding.scopeId } : {}),
+      ...(scopeBinding.resolved ? { unitId: scopeBinding.unitId } : {}),
       ...(expiresAt ? { expiresAt } : {})
     };
     const action = resolution.status === 'complete' && definition.completionAction?.(resolution.state);
@@ -3090,7 +3090,7 @@ export class FlowEngine {
             data: {
               stateJson: pendingState as unknown as Prisma.InputJsonValue,
               expiresAt,
-              ...(scopeBinding.resolved ? { scopeId: scopeBinding.scopeId } : {})
+              ...(scopeBinding.resolved ? { unitId: scopeBinding.unitId } : {})
             }
           });
           if (updated.count !== 1) {
@@ -3449,7 +3449,7 @@ export class FlowEngine {
   }
 
   async portablePrivatePrompt(session: FlowSession): Promise<boolean> {
-    if (!session.ownerPluginId || !session.scopeId) return false;
+    if (!session.ownerPluginId || !session.unitId) return false;
     const state = parseFlowState(session.stateJson);
     if (assistantFlowOwner(state.data)) return false;
     const definition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
@@ -3511,7 +3511,7 @@ export class FlowEngine {
       flowType: string;
       chatId: string;
       identityId: string;
-      scopeId?: string | null | undefined;
+      unitId?: string | null | undefined;
     },
     definition: FlowDefinition,
     input: {
@@ -3533,7 +3533,7 @@ export class FlowEngine {
       flowType: string;
       chatId: string;
       identityId: string;
-      scopeId?: string | null | undefined;
+      unitId?: string | null | undefined;
     },
     input: {
       message?: NormalizedMessage | undefined;
@@ -3548,7 +3548,7 @@ export class FlowEngine {
         flowType: session.flowType,
         chatId: session.chatId,
         identityId: session.identityId,
-        ...(session.scopeId ? { scopeId: session.scopeId } : {})
+        ...(session.unitId ? { unitId: session.unitId } : {})
       },
       ...(input.message ? { message: input.message } : {}),
       ...(input.actor ? { actor: input.actor } : {}),
@@ -3564,7 +3564,7 @@ export class FlowEngine {
     if (!run || run.state.kind !== 'assistant') return undefined;
     const principal = run.state.principal;
     return this.resolveSessionTranslator?.({ session: { id: run.id, flowType: 'assistant', chatId: principal.chatId,
-      identityId: principal.actorIdentityId, scopeId: principal.scopeId } });
+      identityId: principal.actorIdentityId, unitId: principal.unitId } });
   }
 
   private async translatorForPromptSession(flowSessionId: string): Promise<TranslateFn | undefined> {
@@ -3575,7 +3575,7 @@ export class FlowEngine {
         flowType: true,
         chatId: true,
         identityId: true,
-        scopeId: true
+        unitId: true
       }
     });
     if (!session) {
@@ -4969,7 +4969,7 @@ function flowSessionSnapshot(session: {
   originChatId: string | null;
   conversationChatId: string | null;
   identityId: string;
-  scopeId: string | null;
+  unitId: string | null;
   stateJson: unknown;
   expiresAt: Date;
 }): FlowSessionSnapshot {
@@ -4982,7 +4982,7 @@ function flowSessionSnapshot(session: {
     ...(session.originChatId ? { originChatId: session.originChatId } : {}),
     ...(session.conversationChatId ? { conversationChatId: session.conversationChatId } : {}),
     identityId: session.identityId,
-    ...(session.scopeId ? { scopeId: session.scopeId } : {}),
+    ...(session.unitId ? { unitId: session.unitId } : {}),
     state: parseFlowState(session.stateJson),
     expiresAt: session.expiresAt
   };

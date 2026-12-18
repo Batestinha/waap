@@ -258,7 +258,7 @@ describe('assistant help tools', () => {
     const result = await askAssistant({
       message: normal.message,
       actor: normal.actor,
-      scopeId: normal.scopeId,
+      unitId: normal.unitId,
       groupId: normal.groupId,
       groupWid: normal.groupWid,
       managementMode: normal.managementMode,
@@ -306,7 +306,7 @@ describe('assistant help tools', () => {
           identityId: 'identity-1',
           blocked: {
             kind: 'account-day',
-            scopeId: null,
+            unitId: null,
             periodKind: 'day',
             periodKey: '2026-08-01',
             limit: 20,
@@ -332,7 +332,7 @@ describe('assistant help tools', () => {
     const result = await askAssistant({
       message: input.message,
       actor: input.actor,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       groupId: input.groupId,
       groupWid: input.groupWid,
       managementMode: input.managementMode,
@@ -364,7 +364,7 @@ describe('assistant help tools', () => {
     const result = await askAssistant({
       message: input.message,
       actor: input.actor,
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       groupId: input.groupId,
       groupWid: input.groupWid,
       managementMode: input.managementMode,
@@ -405,7 +405,7 @@ function helpInput(overrides: {
     snapshot: visibleSnapshot(),
     message,
     actor: testMessageActor('admin@c.us'),
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE' as const,

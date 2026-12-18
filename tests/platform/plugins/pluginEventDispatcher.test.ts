@@ -32,7 +32,7 @@ describe('PluginEventDispatcher', () => {
     await expect(transport.promoteParticipant('group@g.us', 'human@c.us')).rejects.toThrow('refused by the group policy');
     expect(native.promoteParticipant).not.toHaveBeenCalled();
     await transport.promoteParticipant('group@g.us', 'bot@c.us');
-    expect(policy).toHaveBeenLastCalledWith({ scopeId: 'scope-1', groupWid: 'group@g.us', participantWid: 'bot@c.us' });
+    expect(policy).toHaveBeenLastCalledWith({ unitId: 'scope-1', groupWid: 'group@g.us', participantWid: 'bot@c.us' });
     expect(native.promoteParticipant).toHaveBeenCalledOnce();
     await transport.promoteParticipant('ungoverned@g.us', 'human@c.us');
     expect(native.promoteParticipant).toHaveBeenLastCalledWith('ungoverned@g.us', 'human@c.us');
@@ -45,11 +45,11 @@ describe('PluginEventDispatcher', () => {
     const context = dispatcher.runtimeContextForPlugin(owner);
     const input = { text: 'Original wording', sourceLocale: 'en', targetLocale: 'en' };
     await expect(context.i18n.translateText(input)).resolves.toEqual({ kind: 'unavailable', reason: 'scope' });
-    await expect(withScopeClockContext({ scopeId: 'scope-1' }, () => context.i18n.translateText(input)))
+    await expect(withScopeClockContext({ unitId: 'scope-1' }, () => context.i18n.translateText(input)))
       .resolves.toEqual({ kind: 'translated', text: input.text });
     expect(manager.isEnabled).toHaveBeenLastCalledWith(owner, 'scope-1');
     manager.isEnabled.mockResolvedValueOnce(false);
-    await expect(withScopeClockContext({ scopeId: 'other-scope' }, () => context.i18n.translateText(input)))
+    await expect(withScopeClockContext({ unitId: 'other-scope' }, () => context.i18n.translateText(input)))
       .resolves.toEqual({ kind: 'unavailable', reason: 'scope' });
   });
 
@@ -98,7 +98,7 @@ describe('PluginEventDispatcher', () => {
         privatePolls: { publish: vi.fn(), reconcile: vi.fn(), release: vi.fn() }
       }) });
     const context = dispatcher.runtimeContextForPlugin('fixture.polls');
-    await context.polls?.publish({ scopeId: 'scope-1', actorIdentityId: 'identity-1', groupWid: 'group@g.us',
+    await context.polls?.publish({ unitId: 'scope-1', actorIdentityId: 'identity-1', groupWid: 'group@g.us',
       input: { groupWid: 'group@g.us', question: 'Ready?', options: ['Yes', 'No'] } });
     expect(publish).toHaveBeenCalledOnce();
     expect(context.privatePolls).toBeDefined();
@@ -152,10 +152,10 @@ describe('PluginEventDispatcher', () => {
     const context = dispatcher.runtimeContextForPlugin('owner.plugin');
     await expect(enqueuePluginJob(context, { pluginId: 'other.plugin', jobName: 'fixture', payload: {} })).rejects.toThrow('matching host-bound');
     expect(context.queue.add).not.toHaveBeenCalled();
-    await enqueuePluginJob(context, { pluginId: 'owner.plugin', jobName: 'fixture', scopeId: 'scope-1',
+    await enqueuePluginJob(context, { pluginId: 'owner.plugin', jobName: 'fixture', unitId: 'scope-1',
       payload: { acceptedReceipt: 'receipt-1' }, delayMs: 7, dedupeKey: 'fixture:receipt-1' });
     expect(context.queue.add).toHaveBeenCalledWith('plugin.job', { type: 'plugin.job', payload: {
-      pluginId: 'owner.plugin', jobName: 'fixture', scopeId: 'scope-1', payload: { acceptedReceipt: 'receipt-1' }
+      pluginId: 'owner.plugin', jobName: 'fixture', unitId: 'scope-1', payload: { acceptedReceipt: 'receipt-1' }
     } }, expect.objectContaining({ delay: 7, jobId: 'fixture:receipt-1' }));
     await context.enqueuePluginJob?.({ pluginId: 'forged.plugin', jobName: 'fixture', payload: {} } as never);
     expect(context.queue.add).toHaveBeenLastCalledWith('plugin.job', expect.objectContaining({ payload: expect.objectContaining({ pluginId: 'owner.plugin' }) }), expect.anything());
@@ -170,26 +170,26 @@ describe('PluginEventDispatcher', () => {
     const fixture = plugin(owner, [], {});
     const dispatcher = dispatcherFor({ plugins: [fixture], manager, actionExecutor });
     const context = dispatcher.runtimeContextForPlugin(owner) as unknown as {
-      executeGroupActions(input: { scopeId: string; groupWid: string; actions: unknown[] }): Promise<unknown[]>; operator?: unknown };
+      executeGroupActions(input: { unitId: string; groupWid: string; actions: unknown[] }): Promise<unknown[]>; operator?: unknown };
     // Hooks never get the operator: archive exports, contacts and document sends stay at the administration boundary.
     expect(context.operator).toBeUndefined();
     const action = { type: 'group.setDescription', groupWid: 'group@g.us', description: 'Hello', reason: 'test' };
-    await expect(context.executeGroupActions({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [action] })).resolves.toEqual(outcomes);
+    await expect(context.executeGroupActions({ unitId: 'scope-1', groupWid: 'group@g.us', actions: [action] })).resolves.toEqual(outcomes);
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
-      pluginId: owner, manifest: fixture.manifest, scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE', actions: [action]
+      pluginId: owner, manifest: fixture.manifest, unitId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE', actions: [action]
     }));
     expect(actionExecutor.executeMany.mock.calls[0]![0]).not.toHaveProperty('actorIdentityId');
-    const refused = async (input: { scopeId: string; groupWid: string; actions: unknown[] }) =>
+    const refused = async (input: { unitId: string; groupWid: string; actions: unknown[] }) =>
       ((await context.executeGroupActions(input)) as Array<{ status: string; reason: string }>).map(outcome => `${outcome.status}: ${outcome.reason}`);
     // Not covered by the scope, aimed elsewhere, or a scope where the plugin is off: refused, the executor never asked.
-    await expect(refused({ scopeId: 'scope-1', groupWid: 'other@g.us', actions: [{ ...action, groupWid: 'other@g.us' }] }))
+    await expect(refused({ unitId: 'scope-1', groupWid: 'other@g.us', actions: [{ ...action, groupWid: 'other@g.us' }] }))
       .resolves.toEqual(['rejected: The group is not covered by this scope.']);
-    await expect(refused({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [{ ...action, groupWid: 'other@g.us' }] }))
+    await expect(refused({ unitId: 'scope-1', groupWid: 'group@g.us', actions: [{ ...action, groupWid: 'other@g.us' }] }))
       .resolves.toEqual(['rejected: Every action must be aimed at the given group.']);
-    await expect(refused({ scopeId: 'scope-2', groupWid: 'group@g.us', actions: [action] }))
+    await expect(refused({ unitId: 'scope-2', groupWid: 'group@g.us', actions: [action] }))
       .resolves.toEqual(['rejected: The group is not covered by this scope.']);
     manager.isEnabled.mockResolvedValueOnce(false);
-    await expect(refused({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [action] }))
+    await expect(refused({ unitId: 'scope-1', groupWid: 'group@g.us', actions: [action] }))
       .resolves.toEqual(['rejected: The plugin is not enabled in this scope.']);
     expect(actionExecutor.executeMany).toHaveBeenCalledTimes(1);
   });
@@ -198,10 +198,10 @@ describe('PluginEventDispatcher', () => {
     const owner = 'identity.plugin';
     const actionExecutor = actionExecutorMock();
     const dispatcher = dispatcherFor({ plugins: [plugin(owner, [], {})], manager: managerMock({ enabled: { [owner]: true } }), actionExecutor,
-      scopeResolver: { ...scopeResolverMock(), resolveGroupScopes: vi.fn(async () => [{ scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'OBSERVE' }]) } });
+      scopeResolver: { ...scopeResolverMock(), resolveGroupScopes: vi.fn(async () => [{ unitId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'OBSERVE' }]) } });
     const context = dispatcher.runtimeContextForPlugin(owner) as unknown as {
-      executeGroupActions(input: { scopeId: string; groupWid: string; actions: unknown[] }): Promise<Array<{ status: string; reason: string }>> };
-    await expect(context.executeGroupActions({ scopeId: 'scope-1', groupWid: 'group@g.us', actions: [{ type: 'group.setSubject', groupWid: 'group@g.us', subject: 'x', reason: 'test' }] }))
+      executeGroupActions(input: { unitId: string; groupWid: string; actions: unknown[] }): Promise<Array<{ status: string; reason: string }>> };
+    await expect(context.executeGroupActions({ unitId: 'scope-1', groupWid: 'group@g.us', actions: [{ type: 'group.setSubject', groupWid: 'group@g.us', subject: 'x', reason: 'test' }] }))
       .resolves.toEqual([{ type: 'group.setSubject', status: 'rejected', reason: 'The bot doesn’t fully manage this group.' }]);
     expect(actionExecutor.executeMany).not.toHaveBeenCalled();
   });
@@ -223,7 +223,7 @@ describe('PluginEventDispatcher', () => {
   it('reveals a private message only to the single opted-in plugin that owns its persisted route', async () => {
     const receivedAt = new Date('2026-08-03T12:00:00.000Z');
     const resolveOwnerRoute = vi.fn().mockResolvedValue({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us'
     });
@@ -280,7 +280,7 @@ describe('PluginEventDispatcher', () => {
     expect(groupOnlyRoute).not.toHaveBeenCalled();
     expect(ownerMessage).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'owner.plugin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-user',
@@ -297,7 +297,7 @@ describe('PluginEventDispatcher', () => {
     expect(actionExecutor.executeMany).toHaveBeenCalledTimes(1);
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'owner.plugin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-user',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -307,8 +307,8 @@ describe('PluginEventDispatcher', () => {
     expect(actionExecutor.executeMany.mock.calls[0]?.[0]).not.toHaveProperty('deliveryClass');
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['owner.plugin'],
-      scopeIds: ['scope-1'],
-      clockContexts: new Map([['scope-1', { scopeId: 'scope-1', groupWid: 'group@g.us' }]])
+      unitIds: ['scope-1'],
+      clockContexts: new Map([['scope-1', { unitId: 'scope-1', groupWid: 'group@g.us' }]])
     });
   });
 
@@ -319,7 +319,7 @@ describe('PluginEventDispatcher', () => {
     const dispatcher = dispatcherFor({
       plugins: [plugin('direct.plugin', ['private.message'], {
         resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
-          scopeId: 'direct:installation-1',
+          unitId: 'direct:installation-1',
           privateChatId: 'user@c.us'
         }),
         onMessage
@@ -337,19 +337,19 @@ describe('PluginEventDispatcher', () => {
 
     expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'direct.plugin',
-      scopeId: 'direct:installation-1',
+      unitId: 'direct:installation-1',
       actorIdentityId: 'identity-user'
     }));
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'direct.plugin',
-      scopeId: 'direct:installation-1',
+      unitId: 'direct:installation-1',
       actorIdentityId: 'identity-user',
       actions: [{ type: 'audit.record', action: 'direct.seen' }]
     }));
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['direct.plugin'],
-      scopeIds: ['direct:installation-1'],
-      clockContexts: new Map([['direct:installation-1', { scopeId: 'direct:installation-1', groupWid: undefined }]])
+      unitIds: ['direct:installation-1'],
+      clockContexts: new Map([['direct:installation-1', { unitId: 'direct:installation-1', groupWid: undefined }]])
     });
   });
 
@@ -358,7 +358,7 @@ describe('PluginEventDispatcher', () => {
     const dispatcher = dispatcherFor({
       plugins: [plugin('direct.plugin', ['private.message'], {
         resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
-          scopeId: 'direct:installation-1',
+          unitId: 'direct:installation-1',
           privateChatId: 'different-user@c.us'
         }),
         onMessage
@@ -402,7 +402,7 @@ describe('PluginEventDispatcher', () => {
     const wrongRouteDispatcher = dispatcherFor({
       plugins: [plugin('wrong.plugin', ['private.message'], {
         resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
-          scopeId: 'wrong-scope',
+          unitId: 'wrong-scope',
           groupId: 'group-1',
           groupWid: 'group@g.us'
         }),
@@ -421,7 +421,7 @@ describe('PluginEventDispatcher', () => {
     const disabledDispatcher = dispatcherFor({
       plugins: [plugin('disabled.plugin', ['private.message'], {
         resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'group@g.us'
         }),
@@ -441,7 +441,7 @@ describe('PluginEventDispatcher', () => {
       plugins: [
         plugin('first.plugin', ['private.message'], {
           resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
-            scopeId: 'scope-1',
+            unitId: 'scope-1',
             groupId: 'group-1',
             groupWid: 'group@g.us'
           }),
@@ -449,7 +449,7 @@ describe('PluginEventDispatcher', () => {
         }),
         plugin('second.plugin', ['private.message'], {
           resolvePrivateMessageRoute: vi.fn().mockResolvedValue({
-            scopeId: 'scope-1',
+            unitId: 'scope-1',
             groupId: 'group-1',
             groupWid: 'group@g.us'
           }),
@@ -476,7 +476,7 @@ describe('PluginEventDispatcher', () => {
   it('reveals a private poll vote only to the plugin owning its durable message route', async () => {
     const receivedAt = new Date('2026-08-03T12:05:00.000Z');
     const resolveOwnerRoute = vi.fn().mockResolvedValue({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us'
     });
@@ -525,7 +525,7 @@ describe('PluginEventDispatcher', () => {
     expect(resolveUnownedRoute).toHaveBeenCalledTimes(1);
     expect(ownerVote).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'owner.plugin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       vote: expect.objectContaining({
@@ -537,7 +537,7 @@ describe('PluginEventDispatcher', () => {
     expect(unownedVote).not.toHaveBeenCalled();
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'owner.plugin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-user',
       actions: [{ type: 'audit.record', action: 'private-poll.seen' }]
     }));
@@ -581,8 +581,8 @@ describe('PluginEventDispatcher', () => {
     }));
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['enabled.plugin', 'disabled.plugin'],
-      scopeIds: ['scope-1'],
-      clockContexts: new Map([['scope-1', { scopeId: 'scope-1', groupWid: 'group@g.us' }]])
+      unitIds: ['scope-1'],
+      clockContexts: new Map([['scope-1', { unitId: 'scope-1', groupWid: 'group@g.us' }]])
     });
     expect(manager.isEnabled).not.toHaveBeenCalled();
     expect(manager.resolveConfig).not.toHaveBeenCalled();
@@ -630,7 +630,7 @@ describe('PluginEventDispatcher', () => {
     await dispatcher.dispatchPluginJob({
       pluginId: 'target.plugin',
       jobName: 'digest',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: { ok: true }
     });
 
@@ -644,7 +644,7 @@ describe('PluginEventDispatcher', () => {
     await dispatcher.dispatchPluginJob({
       pluginId: 'target.plugin',
       jobName: 'undeclared.job',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: {}
     });
     expect(onPluginJob).toHaveBeenCalledTimes(1);
@@ -653,7 +653,7 @@ describe('PluginEventDispatcher', () => {
   it('records an explicit group job by its original queue identity when no member can begin', async () => {
     const lease = vi.fn(async () => ({ lease: null, reason: 'no_eligible_responder', candidates: 0 }));
     const onPluginJob = vi.fn();
-    const route = { assignment: { id: 'duty' }, scopeId: 'unit', botProfileId: 'profile', groupId: 'group-1',
+    const route = { assignment: { id: 'duty' }, unitId: 'unit', botProfileId: 'profile', groupId: 'group-1',
       groupWid: 'group@g.us', managementMode: 'MANAGE', candidates: [] };
     const dispatcher = dispatcherFor({
       plugins: [plugin('target.plugin', ['plugin.job'], { onPluginJob })],
@@ -662,7 +662,7 @@ describe('PluginEventDispatcher', () => {
       assignments: { routes: vi.fn(async () => [route]), claim: lease } as never
     });
     await dispatcher.dispatchPluginJob({
-      pluginId: 'target.plugin', jobName: 'digest', scopeId: 'unit', groupWid: 'group@g.us', payload: { retainedInQueue: true },
+      pluginId: 'target.plugin', jobName: 'digest', unitId: 'unit', groupWid: 'group@g.us', payload: { retainedInQueue: true },
       queuedJob: { id: 'job-1', bindingId: 'bot-1', timestamp: 1000 }
     });
     expect(lease).toHaveBeenCalledExactlyOnceWith(route, 'job:bot-1:job-1:1000:target.plugin',
@@ -677,7 +677,7 @@ describe('PluginEventDispatcher', () => {
       const scopeResolver = {
         ...scopeResolverMock(),
         resolveScope: vi.fn(async () => input.acting
-          ? { scopeId: 'unit-1', botProfileId: 'profile-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' }
+          ? { unitId: 'unit-1', botProfileId: 'profile-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' }
           : undefined),
         scopesAreUnits: vi.fn(async () => input.v2),
         isUnit: vi.fn(async () => input.isUnit ?? true)
@@ -690,13 +690,13 @@ describe('PluginEventDispatcher', () => {
       });
       onPluginJob.mockClear();
       await expect(dispatcher.dispatchPluginJob({ pluginId: 'target.plugin', jobName: 'digest', payload: {},
-        ...(input.withScope === false ? { groupWid: 'group@g.us' } : { scopeId: 'unit-1' }) })).resolves.toBeUndefined();
-      return onPluginJob.mock.calls.map(([event]) => event.scopeId);
+        ...(input.withScope === false ? { groupWid: 'group@g.us' } : { unitId: 'unit-1' }) })).resolves.toBeUndefined();
+      return onPluginJob.mock.calls.map(([event]) => event.unitId);
     };
     try {
       // v2, a unit where this bot acts in no chat: the hook is not called and the job completes.
       expect(await run({ v2: true, acting: false })).toEqual([]);
-      expect(info).toHaveBeenCalledWith({ pluginId: 'target.plugin', jobName: 'digest', scopeId: 'unit-1' },
+      expect(info).toHaveBeenCalledWith({ pluginId: 'target.plugin', jobName: 'digest', unitId: 'unit-1' },
         'Plugin job skipped: this bot acts in no chat of the unit');
       // v2, acting: the hook runs, with the profile this bot uses there.
       expect(await run({ v2: true, acting: true })).toEqual(['unit-1']);
@@ -744,7 +744,7 @@ describe('PluginEventDispatcher', () => {
       await dispatcher.dispatchPluginJob({
         pluginId: 'lifecycle.plugin',
         jobName,
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         payload: { jobName }
       });
     }
@@ -768,7 +768,7 @@ describe('PluginEventDispatcher', () => {
     await dispatcher.dispatchPluginJob({
       pluginId: 'lifecycle.plugin',
       jobName: 'undeclared.job',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: {}
     });
     expect(onPluginJob).toHaveBeenCalledTimes(4);
@@ -813,7 +813,7 @@ describe('PluginEventDispatcher', () => {
           await context.services!.call({
             serviceId: 'provider.lifecycle.v1',
             method: 'publish',
-            scopeId: 'scope-1',
+            unitId: 'scope-1',
             input: { pollId: 'poll-1' }
           });
         }
@@ -829,7 +829,7 @@ describe('PluginEventDispatcher', () => {
     await expect(dispatcher.dispatchPluginJob({
       pluginId: 'lifecycle.plugin',
       jobName: 'poll.publish',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: { pollId: 'poll-1' }
     })).resolves.toBeUndefined();
     expect(serviceHandler).toHaveBeenCalledTimes(1);
@@ -863,7 +863,7 @@ describe('PluginEventDispatcher', () => {
     await dispatcher.dispatchPluginJob({
       pluginId: 'target.plugin',
       jobName: 'digest',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: { ok: true }
     });
 
@@ -913,7 +913,7 @@ describe('PluginEventDispatcher', () => {
     await expect(dispatcher.dispatchPluginJob({
       pluginId: 'target.plugin',
       jobName: 'digest',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       payload: { ok: true }
     })).rejects.toThrow('job hook failed');
 
@@ -958,7 +958,7 @@ describe('PluginEventDispatcher', () => {
 
     expect(onGroupDismantled).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'events.plugin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       source: { kind: 'native_control', controlId: 'group.dismantle' }
     }));
@@ -983,18 +983,18 @@ describe('PluginEventDispatcher', () => {
     });
 
     await dispatcher.dispatchScopeTransfer({
-      scopeId: 'scope-1', transferId: 'transfer-1', fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag',
+      unitId: 'scope-1', transferId: 'transfer-1', fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag',
       fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag',
       transferredAt: new Date('2026-12-01T12:00:00.000Z'), receivedAt: new Date('2026-12-01T12:00:05.000Z')
     });
 
     expect(onScopeTransfer).toHaveBeenCalledWith(expect.objectContaining({
-      pluginId: 'onboarding.plugin', scopeId: 'scope-1', transferId: 'transfer-1',
+      pluginId: 'onboarding.plugin', unitId: 'scope-1', transferId: 'transfer-1',
       fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag', fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag'
     }));
     expect(skipped).not.toHaveBeenCalled();
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
-      pluginId: 'onboarding.plugin', scopeId: 'scope-1', actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'hi' }]
+      pluginId: 'onboarding.plugin', unitId: 'scope-1', actions: [{ type: 'message.sendText', chatId: 'group@g.us', text: 'hi' }]
     }));
   });
 
@@ -1014,7 +1014,7 @@ describe('PluginEventDispatcher', () => {
         registerHooks: (context) => ({
           async onParticipantChange(event) {
             const document = await context.exportChatArchive?.({
-              scopeId: event.scopeId,
+              unitId: event.unitId,
               actorWid: event.affectedIdentities[0]!.canonicalWid,
               chatId: event.chatId,
               format: 'html',
@@ -1045,7 +1045,7 @@ describe('PluginEventDispatcher', () => {
     });
 
     expect(exportChatArchive).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'html',
@@ -1139,7 +1139,7 @@ describe('PluginEventDispatcher', () => {
         registerHooks: (context) => ({
           async onParticipantChange(event) {
             const documentSet = await context.exportChatArchiveSet?.({
-              scopeId: event.scopeId,
+              unitId: event.unitId,
               actorWid: event.affectedIdentities[0]!.canonicalWid,
               chatId: event.chatId,
               format: 'html',
@@ -1170,7 +1170,7 @@ describe('PluginEventDispatcher', () => {
     });
 
     expect(exportChatArchiveSet).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       format: 'html',
       skipAuthorization: false
@@ -1198,12 +1198,12 @@ describe('PluginEventDispatcher', () => {
         registerHooks: (context) => ({
           async onParticipantChange() {
             const archive = context.archivedStickers!;
-            await expect(archive.list({ scopeId: 'outside-scope', chatId: 'group@g.us' })).rejects.toThrow('is not in plugin scope outside-scope');
-            await expect(archive.stage({ scopeId: 'scope-1', chatId: 'other@g.us', mediaId: 'm1' })).rejects.toThrow('is not in plugin scope scope-1');
-            await expect(archive.list({ scopeId: 'scope-1', chatId: 'group@g.us', afterMediaId: 'm0', limit: 5000 })).resolves.toEqual([sticker]);
-            await expect(archive.stage({ scopeId: 'scope-1', chatId: 'group@g.us', mediaId: 'm1', maxBytes: 99 })).resolves.toEqual({ ok: true, media: { id: 'staged' } });
+            await expect(archive.list({ unitId: 'outside-scope', chatId: 'group@g.us' })).rejects.toThrow('is not in plugin scope outside-scope');
+            await expect(archive.stage({ unitId: 'scope-1', chatId: 'other@g.us', mediaId: 'm1' })).rejects.toThrow('is not in plugin scope scope-1');
+            await expect(archive.list({ unitId: 'scope-1', chatId: 'group@g.us', afterMediaId: 'm0', limit: 5000 })).resolves.toEqual([sticker]);
+            await expect(archive.stage({ unitId: 'scope-1', chatId: 'group@g.us', mediaId: 'm1', maxBytes: 99 })).resolves.toEqual({ ok: true, media: { id: 'staged' } });
             archivedStickers.download.mockResolvedValueOnce(null as never);
-            await expect(archive.stage({ scopeId: 'scope-1', chatId: 'group@g.us', mediaId: 'gone' })).resolves.toMatchObject({ ok: false, reason: 'not-found' });
+            await expect(archive.stage({ unitId: 'scope-1', chatId: 'group@g.us', mediaId: 'gone' })).resolves.toMatchObject({ ok: false, reason: 'not-found' });
             checks();
           }
         })
@@ -1228,7 +1228,7 @@ describe('PluginEventDispatcher', () => {
       { fallbackFilename: 'sticker.webp', maxBytes: 99 }
     );
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-1', action: 'plugin.archive.stickers.listed', targetJson: { pluginId: 'sticker.plugin', chatId: 'group@g.us' }, metadataJson: { count: 1 }
+      unitId: 'scope-1', action: 'plugin.archive.stickers.listed', targetJson: { pluginId: 'sticker.plugin', chatId: 'group@g.us' }, metadataJson: { count: 1 }
     }));
   });
 
@@ -1267,8 +1267,8 @@ describe('PluginEventDispatcher', () => {
         manifest: manifest('sticker.plugin', ['participant.change']),
         registerHooks: (context) => ({
           async onParticipantChange() {
-            await expect(context.accountStickers!.setFavorite({ scopeId: 'scope-1', files: [file, file], favorite: true })).resolves.toEqual({ count: 2 });
-            await expect(context.accountStickers!.setFavorite({ scopeId: 'scope-1', files: [file], favorite: false })).resolves.toEqual({ count: 1 });
+            await expect(context.accountStickers!.setFavorite({ unitId: 'scope-1', files: [file, file], favorite: true })).resolves.toEqual({ count: 2 });
+            await expect(context.accountStickers!.setFavorite({ unitId: 'scope-1', files: [file], favorite: false })).resolves.toEqual({ count: 1 });
             checks();
           }
         })
@@ -1285,7 +1285,7 @@ describe('PluginEventDispatcher', () => {
     expect(checks).toHaveBeenCalledTimes(1);
     expect(setFavoriteStickers).toHaveBeenNthCalledWith(1, [file, file], true);
     expect(setFavoriteStickers).toHaveBeenNthCalledWith(2, [file], false);
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'scope-1', action: 'plugin.account.stickers.favorited', targetJson: { pluginId: 'sticker.plugin' }, metadataJson: { count: 2 } }));
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ unitId: 'scope-1', action: 'plugin.account.stickers.favorited', targetJson: { pluginId: 'sticker.plugin' }, metadataJson: { count: 2 } }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.account.stickers.unfavorited', metadataJson: { count: 1 } }));
   });
 
@@ -1300,9 +1300,9 @@ describe('PluginEventDispatcher', () => {
         manifest: manifest('sticker.plugin', ['participant.change']),
         registerHooks: (context) => ({
           async onParticipantChange() {
-            await expect(context.accountStickers!.listFavorites!({ scopeId: 'scope-1' })).resolves.toEqual({ ids: ['a'.repeat(64), 'b'.repeat(64)] });
+            await expect(context.accountStickers!.listFavorites!({ unitId: 'scope-1' })).resolves.toEqual({ ids: ['a'.repeat(64), 'b'.repeat(64)] });
             manager.isEnabled.mockResolvedValueOnce(false);
-            await expect(context.accountStickers!.listFavorites!({ scopeId: 'scope-2' })).rejects.toThrow('not enabled in scope scope-2');
+            await expect(context.accountStickers!.listFavorites!({ unitId: 'scope-2' })).rejects.toThrow('not enabled in scope scope-2');
             checks();
           }
         })
@@ -1356,7 +1356,7 @@ describe('PluginEventDispatcher', () => {
         registerHooks: (context) => ({
           async onParticipantChange(event) {
             await expect(context.exportChatArchiveSet?.({
-              scopeId: 'outside-scope',
+              unitId: 'outside-scope',
               actorWid: event.affectedIdentities[0]!.canonicalWid,
               chatId: event.chatId,
               format: 'html',
@@ -1396,9 +1396,9 @@ describe('PluginEventDispatcher', () => {
         manifest: manifest('archive.plugin', ['participant.change']),
         registerHooks: (context) => ({
           async onParticipantChange(event) {
-            await expect(context.countNativeHistory?.({ scopeId: 'outside-scope', chatId: event.chatId }))
+            await expect(context.countNativeHistory?.({ unitId: 'outside-scope', chatId: event.chatId }))
               .rejects.toThrow('is not in plugin scope outside-scope');
-            results.push(await context.countNativeHistory?.({ scopeId: event.scopeId, chatId: event.chatId, until: event.occurredAt }));
+            results.push(await context.countNativeHistory?.({ unitId: event.unitId, chatId: event.chatId, until: event.occurredAt }));
           }
         })
       }],
@@ -1477,7 +1477,7 @@ describe('PluginEventDispatcher', () => {
     });
 
     await dispatcher.dispatchGroupScopeCovered({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       groupDisplayName: 'Group',
@@ -1493,7 +1493,7 @@ describe('PluginEventDispatcher', () => {
 
     expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'coverage.plugin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
@@ -1504,7 +1504,7 @@ describe('PluginEventDispatcher', () => {
     expect(skipped).not.toHaveBeenCalled();
     expect(actionExecutor.executeMany).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'coverage.plugin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
@@ -1534,10 +1534,10 @@ describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () 
   }
 
   it('delivers a message in the one context whose profile enables the plugin', async () => {
-    const seen: Array<{ scopeId: string; privateContext: unknown; clock: unknown }> = [];
+    const seen: Array<{ unitId: string; privateContext: unknown; clock: unknown }> = [];
     const { currentScopeClockContext } = await import('../../../src/platform/governance/scopes/scopeClockContext');
-    const onMessage = vi.fn(async (event: { scopeId: string; privateContext?: unknown }) => {
-      seen.push({ scopeId: event.scopeId, privateContext: event.privateContext, clock: currentScopeClockContext(event.scopeId) });
+    const onMessage = vi.fn(async (event: { unitId: string; privateContext?: unknown }) => {
+      seen.push({ unitId: event.unitId, privateContext: event.privateContext, clock: currentScopeClockContext(event.unitId) });
       return [];
     });
     const manager = profileManager({ 'events.plugin': ['p-g5'] });
@@ -1550,11 +1550,11 @@ describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () 
     await dispatcher.dispatchMessage({ message: privateMessage(), actorWid: 'user@c.us', isCommandLike: false, mentionsBot: false });
     expect(ask).not.toHaveBeenCalled();
     expect(seen).toEqual([{
-      scopeId: 'unit-walk',
+      unitId: 'unit-walk',
       privateContext: { source: 'COMMUNITY', unitId: 'unit-walk', botProfileId: 'p-g5', label: 'Walking club · Group 5' },
-      clock: expect.objectContaining({ scopeId: 'unit-walk', botProfileId: 'p-g5' })
+      clock: expect.objectContaining({ unitId: 'unit-walk', botProfileId: 'p-g5' })
     }]);
-    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith(expect.objectContaining({ scopeIds: ['p-g5'] }));
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith(expect.objectContaining({ unitIds: ['p-g5'] }));
   });
 
   it('asks once for every waiting plugin when several contexts could answer, and delivers the answer', async () => {
@@ -1583,7 +1583,7 @@ describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () 
     await dispatcher.dispatchPrivateContextAnswer({ message: privateMessage(), actor: { wid: 'user@c.us', identityAddress: { identityId: 'identity-user' } } as never,
       pluginIds: ['events.plugin', 'notes.plugin'], context: walking });
     expect(eventsMessage).toHaveBeenCalledOnce();
-    expect(eventsMessage).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'unit-walk', privateContext: expect.objectContaining({ botProfileId: 'p-walk' }) }));
+    expect(eventsMessage).toHaveBeenCalledWith(expect.objectContaining({ unitId: 'unit-walk', privateContext: expect.objectContaining({ botProfileId: 'p-walk' }) }));
     expect(notesMessage).not.toHaveBeenCalled();
   });
 
@@ -1608,7 +1608,7 @@ describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () 
       plugins: [
         plugin('flow.plugin', ['private.message'], {
           onMessage: claimed,
-          resolvePrivateMessageRoute: async () => ({ scopeId: 'direct:flow-1', privateChatId: 'user@c.us' })
+          resolvePrivateMessageRoute: async () => ({ unitId: 'direct:flow-1', privateChatId: 'user@c.us' })
         }),
         plugin('events.plugin', ['private.profile.message'], { onMessage: profileMessage })
       ],
@@ -1730,17 +1730,17 @@ function managerMock(input: { enabled: Record<string, boolean> }) {
   return {
     isEnabled: vi.fn((pluginId: string) => Promise.resolve(input.enabled[pluginId] ?? false)),
     resolveConfig: vi.fn(() => Promise.resolve({ config: {}, sources: [] })),
-    resolveDispatchConfigs: vi.fn(async ({ pluginIds, scopeIds }: { pluginIds: string[]; scopeIds: string[] }) => {
+    resolveDispatchConfigs: vi.fn(async ({ pluginIds, unitIds }: { pluginIds: string[]; unitIds: string[] }) => {
       const result = new Map<string, Map<string, unknown>>();
-      for (const scopeId of scopeIds) {
+      for (const unitId of unitIds) {
         const scopeResult = new Map<string, unknown>();
         for (const pluginId of pluginIds) {
           if (input.enabled[pluginId]) {
-            scopeResult.set(pluginId, { kind: 'enabled', pluginId, scopeId, config: {}, sources: [] });
+            scopeResult.set(pluginId, { kind: 'enabled', pluginId, unitId, config: {}, sources: [] });
           }
         }
         if (scopeResult.size > 0) {
-          result.set(scopeId, scopeResult);
+          result.set(unitId, scopeResult);
         }
       }
       return result;
@@ -1757,10 +1757,10 @@ function actionExecutorMock() {
 function scopeResolverMock() {
   return {
     isUnit: vi.fn().mockResolvedValue(false),
-    resolveEffectiveScopeIds: vi.fn(async (scopeId: string) => [scopeId]),
+    resolveEffectiveUnitIds: vi.fn(async (unitId: string) => [unitId]),
     resolveGroupScopes: vi.fn(async (groupWid: string) => groupWid === 'group@g.us'
       ? [{
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'group@g.us',
           managementMode: 'MANAGE'
@@ -1768,14 +1768,14 @@ function scopeResolverMock() {
       : []),
     resolveGroupLifecycleScopes: vi.fn().mockResolvedValue([
       {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-1',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
       }
     ]),
     resolveScope: vi.fn().mockResolvedValue({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE'

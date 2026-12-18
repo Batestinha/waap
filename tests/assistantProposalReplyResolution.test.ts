@@ -18,10 +18,10 @@ describe('assistant proposal reply resolution', () => {
       { flowPromptMessage: { findUnique } } as never, undefined, undefined, 'runtime');
     const run = { id: 'task-1', status: 'awaiting_approval', state: {
       kind: 'assistant', proposalDigest: digest, approvalExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-      principal: { runtimeBindingId: 'runtime', scopeId: 'scope', actorIdentityId: 'requester', chatId: 'group@g.us' }
+      principal: { runtimeBindingId: 'runtime', unitId: 'scope', actorIdentityId: 'requester', chatId: 'group@g.us' }
     } };
     vi.spyOn(engine, 'workflowRuns', 'get').mockReturnValue({ get: vi.fn(async () => run) } as never);
-    const input = { chatId: 'group@g.us', actorIdentityId: 'requester', scopeId: 'scope', purpose: prompt.purpose };
+    const input = { chatId: 'group@g.us', actorIdentityId: 'requester', unitId: 'scope', purpose: prompt.purpose };
 
     expect((await engine.resolveAssistantProposalReply({ ...input, quotedMessageId: 'proposal-body' }))?.id).toBe('task-1');
     expect((await engine.resolveAssistantProposalReply({ ...input, quotedMessageId: 'confirmation-choice' }))?.id).toBe('task-1');

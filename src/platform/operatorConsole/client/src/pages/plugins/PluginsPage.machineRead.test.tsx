@@ -128,10 +128,10 @@ describe('machine reader plugin catalog', () => {
     ],integrationStatus:[{...catalog[0]!.integrations![0],installed:false}],
       updateDependencyStatus:[{pluginId:'example.absent',versionRange:'^2.0.0',installed:false}]},
     loading:false,error:'',reload:vi.fn()});
-    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos&scopeId=scope-a']}>
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos&profileId=scope-a']}>
       <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
     for (const label of ['Works with','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
-      'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;scopeId=scope-a']) expect(html).toContain(label);
+      'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;profileId=scope-a']) expect(html).toContain(label);
   });
 
   it('shows update controls and saved exemptions even with no available updates', () => {
@@ -177,7 +177,7 @@ describe('machine reader plugin catalog', () => {
         id:'plugin:example.photos', title:'Photos', description:'', navOrder:100, permissions:[],
         pages:[{...props.page, renderer:'pluginSettings', path:'/bot/plugins/example.photos/settings'}]
       }]}} page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
-    expect(html).toContain('/bot/plugins/example.photos/settings?runtimeBindingId=runtime-2&amp;scopeId=profile-b');
+    expect(html).toContain('/bot/plugins/example.photos/settings?runtimeBindingId=runtime-2&amp;profileId=profile-b');
     expect(html).toContain('Bookings · Second bot');
     expect(html).toContain('aria-label="Manage plugin"');
     expect(html).not.toContain('<summary>Manage plugin</summary>');

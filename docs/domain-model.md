@@ -95,7 +95,7 @@ unrelated personal note in the same PM stays outside the registration.
 
 ## Compatibility
 
-Legacy `Scope` storage represents a Bot Profile. Existing plugin `scopeId`
+Legacy `Scope` storage represents a Bot Profile. Existing plugin `unitId`
 normally names a unit. Historical equal IDs are an accident of migration.
 Never infer one from the other. Keep installed contracts working until their
 successors pass upgrade, access, recovery and replay checks.

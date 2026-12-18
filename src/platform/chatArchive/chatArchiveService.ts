@@ -99,7 +99,7 @@ export type ChatArchiveWriteResult =
 export type ChatArchiveEligibleWriteResult =
   | (Extract<ChatArchiveWriteResult, { archived: true }> & {
       groupId?: string | undefined;
-      scopeIds: string[];
+      unitIds: string[];
     })
   | Extract<ChatArchiveWriteResult, { archived: false }>;
 
@@ -148,8 +148,8 @@ export interface ArchiveObjectStateEventInput {
 export interface ChatArchiveSearchInput {
   query: string;
   mode?: ChatArchiveSearchMode | undefined;
-  scopeId?: string | undefined;
-  scopeIds?: string[] | undefined;
+  unitId?: string | undefined;
+  unitIds?: string[] | undefined;
   chatIds?: string[] | undefined;
   authorWid?: string | undefined;
   mentionedWid?: string | undefined;
@@ -306,7 +306,7 @@ export interface ChatArchiveGroupContext {
   groupId: string;
   displayName?: string | null | undefined;
   enrollmentStatus?: string | null | undefined;
-  scopeIds: string[];
+  unitIds: string[];
 }
 
 /** An archived message a native group-history share may carry, with its view-once record (null: not recorded). */
@@ -541,7 +541,7 @@ export class ChatArchiveService {
     }) : null;
     const groupContext = group ? {
       groupId: group.id, displayName: archiveChatDisplayName(group.displayName, group.chatId),
-      scopeIds: uniqueStrings(group.chatProfiles.map(link => link.botProfileId))
+      unitIds: uniqueStrings(group.chatProfiles.map(link => link.botProfileId))
     } : undefined;
     const result = await this.archiveMessage(message, {
       ...options,
@@ -552,7 +552,7 @@ export class ChatArchiveService {
       ? {
           ...result,
           ...(groupContext?.groupId ? { groupId: groupContext.groupId } : {}),
-          scopeIds: groupContext?.scopeIds ?? []
+          unitIds: groupContext?.unitIds ?? []
         }
       : result;
   }
@@ -3212,33 +3212,33 @@ export class ChatArchiveService {
     }];
   }
 
-  private async resolveEffectiveScopeIds(scopeIds: string[]): Promise<string[]> {
-    const effectiveScopeIds: string[] = [];
-    for (const scopeId of scopeIds) {
-      effectiveScopeIds.push(...(await this.resolveScopeLineage(scopeId)));
+  private async resolveEffectiveUnitIds(unitIds: string[]): Promise<string[]> {
+    const effectiveUnitIds: string[] = [];
+    for (const unitId of unitIds) {
+      effectiveUnitIds.push(...(await this.resolveScopeLineage(unitId)));
     }
-    return uniqueStrings(effectiveScopeIds);
+    return uniqueStrings(effectiveUnitIds);
   }
 
-  private async resolveScopeLineage(scopeId: string): Promise<string[]> {
+  private async resolveScopeLineage(unitId: string): Promise<string[]> {
     const lineage: string[] = [];
     const visited = new Set<string>();
-    let currentScopeId: string | null = scopeId;
+    let currentUnitId: string | null = unitId;
 
-    while (currentScopeId) {
-      if (visited.has(currentScopeId)) {
-        throw new Error(`Scope tree cycle detected at ${currentScopeId}`);
+    while (currentUnitId) {
+      if (visited.has(currentUnitId)) {
+        throw new Error(`Scope tree cycle detected at ${currentUnitId}`);
       }
-      visited.add(currentScopeId);
-      const scope: Pick<BotProfile, 'id' | 'parentScopeId'> | null = await this.db.botProfile.findFirst({
-        where: { id: currentScopeId, whatsAppAccountId: this.whatsAppAccountId },
-        select: { id: true, parentScopeId: true }
+      visited.add(currentUnitId);
+      const scope: Pick<BotProfile, 'id' | 'parentProfileId'> | null = await this.db.botProfile.findFirst({
+        where: { id: currentUnitId, whatsAppAccountId: this.whatsAppAccountId },
+        select: { id: true, parentProfileId: true }
       });
       if (!scope) {
         break;
       }
       lineage.unshift(scope.id);
-      currentScopeId = scope.parentScopeId;
+      currentUnitId = scope.parentProfileId;
     }
 
     return lineage;
@@ -3254,11 +3254,11 @@ export class ChatArchiveService {
 
   private async resolveSearchChatIds(input: ChatArchiveSearchInput): Promise<SearchChatIdFilter> {
     let requestedChatIds = uniqueStrings(input.chatIds ?? []);
-    const scopeIds = uniqueStrings([
-      ...(input.scopeId ? [input.scopeId] : []),
-      ...(input.scopeIds ?? [])
+    const unitIds = uniqueStrings([
+      ...(input.unitId ? [input.unitId] : []),
+      ...(input.unitIds ?? [])
     ]);
-    if (scopeIds.length === 0) {
+    if (unitIds.length === 0) {
       if (requestedChatIds.length === 0) {
         return input.chatIds === undefined ? { kind: 'all' } : { kind: 'none' };
       }
@@ -3274,7 +3274,7 @@ export class ChatArchiveService {
       return chatIds.length > 0 ? { kind: 'some', chatIds } : { kind: 'none' };
     }
 
-    const members = await this.db.unitChat.findMany({ where: { unitId: { in: scopeIds } }, select: { chatId: true } });
+    const members = await this.db.unitChat.findMany({ where: { unitId: { in: unitIds } }, select: { chatId: true } });
     const observed = await this.db.groupRegistry.findMany({ where: { runtimeBindingId: this.readBindingFilter(),
       chatId: { in: members.map(chat => chat.chatId) } }, select: { chatId: true } });
     const scopedChatIds = uniqueStrings(observed.map(group => group.chatId));
@@ -3684,15 +3684,15 @@ export class ChatArchiveService {
   }
 
   private async groupContextFromRecord(group: GroupContextRecord): Promise<ChatArchiveGroupContext> {
-    const groupScopeIds = uniqueStrings(group.chatProfiles.map((link) => link.botProfileId));
-    const scopeIds = groupScopeIds.length > 0 ? await this.resolveEffectiveScopeIds(groupScopeIds) : [];
+    const groupUnitIds = uniqueStrings(group.chatProfiles.map((link) => link.botProfileId));
+    const unitIds = groupUnitIds.length > 0 ? await this.resolveEffectiveUnitIds(groupUnitIds) : [];
     const displayName = archiveChatDisplayName(group.displayName, group.chatId);
     return {
       chatId: group.chatId,
       groupId: group.id,
       ...(displayName ? { displayName } : {}),
       enrollmentStatus: group.enrollmentStatus,
-      scopeIds
+      unitIds
     };
   }
 }

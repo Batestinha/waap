@@ -9,7 +9,7 @@ const actor = z.object({ issuer: z.string().url().max(512), subject: z.string().
   accountId: z.string().min(1).max(255).optional(), topomareUserId: z.string().uuid().optional() }).strict()
   .refine(value => Boolean(value.accountId ?? value.topomareUserId), { message: 'actor needs accountId (or topomareUserId)' });
 export const chatArchiveWebSelectionSchema = z.union([
-  z.object({ scopeId: chatArchiveWebIdSchema }).strict(),
+  z.object({ unitId: chatArchiveWebIdSchema }).strict(),
   z.object({ personal: z.literal(true) }).strict()
 ]);
 const base = { schemaVersion: z.literal(1), actor };
@@ -45,7 +45,7 @@ export type ChatArchiveWebSelection = z.infer<typeof chatArchiveWebSelectionSche
 export const chatArchiveBackendAuthorizationSchema = z.object({
   installationId: z.string().min(1).max(255).regex(/^[A-Za-z0-9._-]+$/u),
   identityIds: z.array(z.string().min(1).max(512)).max(128),
-  scopeIds: z.array(chatArchiveWebIdSchema).max(1024),
+  unitIds: z.array(chatArchiveWebIdSchema).max(1024),
   expiresAt: date,
 }).strict();
 export const chatArchiveBackendRequestSchema = z.object({

@@ -97,7 +97,7 @@ const departureHistorySchema = z.object({
 
 export function pluginWhatsAppAdministration(deps: GroupAdministrationDependencies & {
   authorize(input: Parameters<PluginWhatsAppAdministration>[0], targetGroupWid: string): Promise<boolean>;
-  canAttachChild(scopeId: string, actorIdentityId: string, childGroupWid: string): Promise<boolean>;
+  canAttachChild(unitId: string, actorIdentityId: string, childGroupWid: string): Promise<boolean>;
 }): PluginWhatsAppAdministration {
   return async (input) => {
     const groupWid = groupWidSchema.parse(input.groupWid);
@@ -127,7 +127,7 @@ export function pluginWhatsAppAdministration(deps: GroupAdministrationDependenci
           const parsed = groupWidSchema.safeParse(operation.childGroupWid);
           if (!parsed.success) throw operationError(400, 'Enter a WhatsApp group ID.');
           const child = parsed.data;
-          if (!await deps.canAttachChild(input.scopeId, input.actorIdentityId, child)) {
+          if (!await deps.canAttachChild(input.unitId, input.actorIdentityId, child)) {
             throw operationError(403, 'The existing group is outside this Bot Profile.');
           }
           const attached = await attachExistingCommunityGroup(deps, communityWid, child, operation.visibility === 'hidden', signal);

@@ -7,7 +7,7 @@ export interface PluginCancellationRequest {
   actor: MessageActor;
   actorIdentityId: string;
   actorWid: string;
-  scopeIds: string[];
+  unitIds: string[];
   cancelledFlows: FlowSessionSnapshot[];
 }
 

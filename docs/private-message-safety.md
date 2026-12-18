@@ -243,14 +243,14 @@ the account's pace allows. A burst of 60 welcomes simply takes as long as the pa
   after this time, it isn't worth sending late. WAAP then posts it in `privateDeliveryFallback`'s
   group with the person mentioned, or drops it if there is no fallback. Either way the row fails
   with a clear reason and is audited as `outbox.private_message_expired`.
-- **`privateDeliveryEstimate(scopeId, recipients)`** (hook context, Core API 0.3.61) answers how long
+- **`privateDeliveryEstimate(unitId, recipients)`** (hook context, Core API 0.3.61) answers how long
   private messages to these people would take if queued now. WAAP replays these very rules on a copy of
   the account's state (its crew included), after the private messages already waiting, and reserves
   nothing. Each recipient comes back with `contactedBot` (whether they ever wrote to the bot, the
   contact notion above) and `deliveredBy`, null when not within 7 days; `neverContactedBot`,
   `allDeliveredBy`, `queuedAhead` and a running `pausedUntil` sum it up. The plugin decides whether
   that is soon enough, for example a group post instead.
-- **`privateDeliveryStatus(scopeId, keys)`** (hook context, Core API 0.3.42) reads where the
+- **`privateDeliveryStatus(unitId, keys)`** (hook context, Core API 0.3.42) reads where the
   plugin's own messages stand: `queued`, `held` (with `nextAttemptAt`), `retrying`, `sent`, `failed`,
   `fell-back`, `expired` or `unknown`. A panel can show progress without the plugin keeping its own
   copy. It reads only rows that plugin queued in that scope.

@@ -41,7 +41,7 @@ it('blocks standalone migration while a callback is pending and retains the comp
     expect(() => verifyStandaloneGalleryDrain(file)).not.toThrow();
     expect(gallery.prepare('SELECT id FROM gallery_album_announcements').get()?.id).toBe('existing-key');
     const target = { installationId: 'known', maximumFileBytes: 2048, inactivitySeconds: 1800, announcementDelaySeconds: 7200,
-      announcementsEnabled: true, announcementTarget: { scopeId: 'destination', chatId: 'group@g.us' },
+      announcementsEnabled: true, announcementTarget: { unitId: 'destination', chatId: 'group@g.us' },
       announcementTemplate: 'Album ready', albumHintsEnabled: true, albumHintText: 'Send a file' };
     const settings = { enabled: true, access: { allowScopeMemberUploads: true }, maxFileBytes: 1024,
       announcementGroupWid: 'group@g.us', newAlbumAnnouncementTemplate: 'Album ready', newAlbumAnnouncementsEnabled: true, mediaDumpDocumentsHint: 'Send a file' };

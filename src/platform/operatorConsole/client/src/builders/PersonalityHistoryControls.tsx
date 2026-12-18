@@ -39,7 +39,7 @@ export function PersonalityHistoryControls({ state, endpoint, disabled, change }
     setPending(true);
     try {
       setPreview(await api<PersonalitySeedPreview>(endpoint, { method: 'POST', bodyJson: {
-        scopeId: state.scope.id, botIdentityId: state.bot.identityId, expected: state.expected, filter: { ...filter, cursor: page }
+        profileId: state.scope.id, botIdentityId: state.bot.identityId, expected: state.expected, filter: { ...filter, cursor: page }
       } }));
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setPending(false); }

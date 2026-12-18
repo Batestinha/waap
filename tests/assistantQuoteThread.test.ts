@@ -8,7 +8,7 @@ describe('PrismaAssistantThreadStore', () => {
       runtimeBindingId: 'runtime-1',
       threadId: 'thread-1',
       parentId: null,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       role: 'assistant',
       providerMessageId: 'true_group@g.us_3EB0BOT_100000000000021:42@lid',
       quotedProviderMessageId: 'false_group@g.us_3EB0USER_admin@c.us',

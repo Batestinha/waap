@@ -11,8 +11,8 @@ import {
 export interface WorkflowActionCatalogDeps {
   native?: import('./nativeActions').NativeWorkflowActions | undefined;
   manifests(): PluginManifest[];
-  enabled(pluginId: string, scopeId: string): Promise<boolean>;
-  assistantIntegrationEnabled?(pluginId: string, scopeId: string): Promise<boolean>;
+  enabled(pluginId: string, unitId: string): Promise<boolean>;
+  assistantIntegrationEnabled?(pluginId: string, unitId: string): Promise<boolean>;
   services: PluginServiceRegistryProvider;
   authorize(principal: WorkflowPrincipal, pluginId: string, permissions: string[], capabilities: string[]): Promise<void>;
 }
@@ -23,15 +23,15 @@ export class WorkflowActionUnavailableError extends Error {}
 export class WorkflowActionCatalog {
   constructor(private readonly deps: WorkflowActionCatalogDeps) {}
 
-  isOwnerEnabled(owner: string, scopeId: string) { return this.deps.enabled(owner, scopeId); }
+  isOwnerEnabled(owner: string, unitId: string) { return this.deps.enabled(owner, unitId); }
 
   async list(principal: WorkflowPrincipal): Promise<AvailableWorkflowAction[]> {
     const available: AvailableWorkflowAction[] = [];
     for (const manifest of this.deps.manifests()) {
       if (principal.source === 'flow_completion' && principal.ownerPluginId !== manifest.pluginId) continue;
-      if (!await this.deps.enabled(manifest.pluginId, principal.scopeId)) continue;
+      if (!await this.deps.enabled(manifest.pluginId, principal.unitId)) continue;
       if (principal.source === 'assistant' && this.deps.assistantIntegrationEnabled
-          && !await this.deps.assistantIntegrationEnabled(manifest.pluginId, principal.scopeId)) continue;
+          && !await this.deps.assistantIntegrationEnabled(manifest.pluginId, principal.unitId)) continue;
       for (const declaration of manifest.workflowActions ?? []) {
         const action = workflowActionDeclarationSchema.parse(declaration);
         if (!action.sources.includes(principal.source)) continue;
@@ -87,7 +87,7 @@ export class WorkflowActionCatalog {
         if (!service?.methods.some(m => m.name === source.method && m.access === 'read')) throw new WorkflowActionUnavailableError('Missing event source.');
         const args = input as { input: Record<string, unknown> };
         const current = await this.deps.services.forPlugin(action.pluginId).call<Record<string, unknown>>({
-          ...source, scopeId: principal.scopeId, actorIdentityId: principal.actorIdentityId,
+          ...source, unitId: principal.unitId, actorIdentityId: principal.actorIdentityId,
           groupId:principal.groupId, groupWid:principal.groupWid, input:{eventKey:args.input.eventKey}
         });
         if (typeof current.eventKey !== 'string' || current.eventKey !== args.input.eventKey) throw new WorkflowActionUnavailableError('Associated event changed.');
@@ -109,7 +109,7 @@ export class WorkflowActionCatalog {
     const result = await this.deps.services.forPlugin(caller).call({
       serviceId: action.serviceId,
       method: action.methods[method],
-      scopeId: principal.scopeId,
+      unitId: principal.unitId,
       actorIdentityId: principal.actorIdentityId,
       ...(principal.groupId ? { groupId: principal.groupId } : {}),
       ...(principal.groupWid ? { groupWid: principal.groupWid } : {}),

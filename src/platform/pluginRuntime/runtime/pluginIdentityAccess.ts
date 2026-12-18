@@ -38,10 +38,10 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
         // Bot Profiles v2: the scope is the chat's unit and its settings are the profile this bot uses there.
         const profileId = resolved.botProfileId;
         const scope = profileId
-          ? await this.db.unit.findUnique({ where: { id: resolved.scopeId }, select: { name: true } })
-          : await this.db.botProfile.findFirst({ where: { id: resolved.scopeId, whatsAppAccountId: this.whatsAppAccountId }, select: { name: true } });
+          ? await this.db.unit.findUnique({ where: { id: resolved.unitId }, select: { name: true } })
+          : await this.db.botProfile.findFirst({ where: { id: resolved.unitId, whatsAppAccountId: this.whatsAppAccountId }, select: { name: true } });
         if (!scope) continue;
-        const lineage = profileId ? [profileId] : await this.scopes.resolveEffectiveScopeIds(resolved.scopeId);
+        const lineage = profileId ? [profileId] : await this.scopes.resolveEffectiveUnitIds(resolved.unitId);
         const instances = await this.db.pluginInstance.findMany({
           where: { pluginId: this.pluginId, enabled: true, botProfileId: { in: lineage },
             ...(profileId ? {} : { botProfile: { whatsAppAccountId: this.whatsAppAccountId } }) },
@@ -49,18 +49,18 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
         });
         if (!instances.length) continue;
         const byScope = new Map(instances.map(instance => [instance.botProfileId, instance.configJson]));
-        const enabledConfigLayers = lineage.flatMap(scopeId => {
-          const config = byScope.get(scopeId);
+        const enabledConfigLayers = lineage.flatMap(unitId => {
+          const config = byScope.get(unitId);
           return config && typeof config === 'object' && !Array.isArray(config) ? [config as Record<string, unknown>] : [];
         });
-        found.set(`${resolved.scopeId}:${resolved.groupId}`, {
-          scopeId: resolved.scopeId, groupId: resolved.groupId, groupWid: resolved.groupWid,
+        found.set(`${resolved.unitId}:${resolved.groupId}`, {
+          unitId: resolved.unitId, groupId: resolved.groupId, groupWid: resolved.groupWid,
           managementMode: resolved.managementMode, scopeLabel: scope.name.trim() || group.displayName || resolved.groupWid,
           label: group.displayName || resolved.groupWid, enabledConfigLayers
         });
       }
     }
-    return [...found.values()].sort((left, right) => left.label.localeCompare(right.label) || left.scopeId.localeCompare(right.scopeId));
+    return [...found.values()].sort((left, right) => left.label.localeCompare(right.label) || left.unitId.localeCompare(right.unitId));
   }
 
   async hasLinkedAccount(identityId: string): Promise<boolean> {

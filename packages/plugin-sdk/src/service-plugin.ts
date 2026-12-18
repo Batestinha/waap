@@ -8,13 +8,13 @@ export interface ServicePluginContext {
   unitId?: string | undefined;
   profileId?: string | undefined;
   ai?: import('./ai').PluginAi | undefined;
-  clockFor?(scopeId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
   pluginId: string;
   manifest: PluginManifest;
   services?: PluginServiceCaller | undefined;
   ephemeralStore: PluginEphemeralStore;
-  configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
-  enabledFor(scopeId: string): Promise<boolean>;
+  configFor(unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
+  enabledFor(unitId: string): Promise<boolean>;
 }
 export interface ServicePlugin extends PluginAuthorization {
   manifest: PluginManifest;

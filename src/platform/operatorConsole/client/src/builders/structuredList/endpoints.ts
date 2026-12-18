@@ -5,7 +5,7 @@ import type { OperatorControlBuilderProps } from '../operatorControlBuilderRegis
 /** A builder endpoint with its :params filled in from the page context (and `extra`); null while one is missing. */
 export const endpointUrl = (template: string | undefined, context: JsonRecord, extra: Record<string, string> = {}): string | null => {
   if (!template) return null;
-  const values: Record<string, string> = { scopeId: stringValue(context.scopeId), ...extra };
+  const values: Record<string, string> = { profileId: stringValue(context.profileId), ...extra };
   const url = template.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, (match, name: string) => Object.hasOwn(values, name) ? encodeURIComponent(values[name]!) : match);
   const extension = stringValue(context.consoleExtension ?? context.consoleTool);
   return /:[A-Za-z]/.test(url.replace(/^[a-z]+:\/\//i, '')) ? null : withQueryParams(url, {

@@ -48,8 +48,8 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const buffers = new Map<string, Buffer>();
     const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async key => buffers.get(key) ?? null, write: async () => 'unused', delete: async () => {} } });
     const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, id, id));
-    const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
-    const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
+    const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedUnitIds: [scope.id], now: () => now });
+    const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { unitId: scope.id }, chatId: chat.id, ...extra });
     async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string; fromMe?: boolean }) {
       const waMsgId = input.waMsgId ?? randomUUID();
       const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
@@ -67,13 +67,13 @@ database('archive scope and read isolation with PostgreSQL', () => {
     } });
     // The serving window comes from the scope's existing archive-link trigger.
     await db.waChatArchiveScopeLink.create({ data: {
-      whatsAppAccountId: observer.id, runtimeBindingId: observer.id, chatId, scopeId: serving.scope.id,
+      whatsAppAccountId: observer.id, runtimeBindingId: observer.id, chatId, unitId: serving.scope.id,
       provenance: 'fixture', evidenceKey: `overlap:${observer.id}`
     } });
     const service = new ChatArchiveWebService({
       allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive',
       db, archive: serving.archive, exporter: new ChatArchiveExportService(serving.archive, new ChatArchiveAccessService(db, serving.id, serving.id)),
-      whatsAppAccountId: serving.id, runtimeBindingId: serving.id, issuer, allowedScopeIds: [serving.scope.id],
+      whatsAppAccountId: serving.id, runtimeBindingId: serving.id, issuer, allowedUnitIds: [serving.scope.id],
       externalAccess: async id => id === serving.scope.id,
       memberReader: async (identities, unit) => new Set(unit === serving.scope.id && identities.includes(serving.identity.id) ? [chatId] : []),
       now: () => now
@@ -158,7 +158,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
       runtimeBindingId: laterObserver.id, chatId, context: 'GROUP', displayName: 'Later copy'
     } });
     await db.waChatArchiveScopeLink.create({ data: {
-      whatsAppAccountId: laterObserver.id, runtimeBindingId: laterObserver.id, chatId, scopeId: serving.scope.id,
+      whatsAppAccountId: laterObserver.id, runtimeBindingId: laterObserver.id, chatId, unitId: serving.scope.id,
       provenance: 'fixture', evidenceKey: `overlap:${laterObserver.id}`
     } });
     const laterCopy = await laterObserver.message({ chatId, waMsgId: shared, timestamp: at, text: 'Recorded by later observer' });
@@ -225,11 +225,11 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await f.message({ text: 'central grant history' });
     await other.message({ text: 'FOREIGN PRIVATE DATA' });
     await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
-    const authorization = { installationId: 'installation', identityIds: [f.identity.id], scopeIds: [f.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
+    const authorization = { installationId: 'installation', identityIds: [f.identity.id], unitIds: [f.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
     const read = (extra: object, grants = authorization) => f.service.read({ schemaVersion: 2, request: f.request(extra), authorization: grants });
     expect(await read({ op: 'messages' })).toMatchObject({ body: { total: 1, items: [{ text: 'central grant history' }] } });
     await expect(read({ op: 'messages', chatId: other.chat.id })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(read({ op: 'messages' }, { ...authorization, scopeIds: [other.scope.id] })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(read({ op: 'messages' }, { ...authorization, unitIds: [other.scope.id] })).rejects.toMatchObject({ statusCode: 404 });
     await expect(read({ op: 'messages' }, { ...authorization, identityIds: [other.identity.id] })).rejects.toMatchObject({ statusCode: 404 });
     await db.federatedSubjectLink.updateMany({ where: { identityId: f.identity.id }, data: { revokedAt: past } });
     await expect(read({ op: 'messages' })).rejects.toMatchObject({ statusCode: 404 });
@@ -244,9 +244,9 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, employer.id, employer.id));
     const service = new ChatArchiveWebService({ db, archive, exporter, installationId: 'installation',
       scopePluginId: 'official.chat-archive', whatsAppAccountId: employer.id, runtimeBindingId: employer.id,
-      issuer, allowedScopeIds: [employer.scope.id], now: () => now });
+      issuer, allowedUnitIds: [employer.scope.id], now: () => now });
     const authorization = { installationId: 'installation', identityIds: [employer.identity.id],
-      scopeIds: [employer.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
+      unitIds: [employer.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
     const envelope = { schemaVersion: 2, authorization, request: employer.request({ op: 'messages' }) };
     await expect(service.read(envelope)).resolves.toEqual(await employer.service.read(envelope));
     await expect(service.read({ ...envelope, request: employer.request({ op: 'messages', chatId: standby.chat.id }) }))
@@ -294,7 +294,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     });
 
     const durableLink = await db.waChatArchiveScopeLink.findFirstOrThrow({
-      where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId }
+      where: { runtimeBindingId: f.id, unitId: f.scope.id, chatId: f.chat.chatId }
     });
     expect(durableLink).toMatchObject({
       linkedParentChatId: `${f.id}-member@g.us`,
@@ -345,7 +345,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const f = await fixture();
     await f.message({ text: 'old retained needle' });
     await db.unitChat.delete({ where: { chatId: f.chat.chatId } });
-    const link = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId } });
+    const link = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, unitId: f.scope.id, chatId: f.chat.chatId } });
     expect(link.validUntil).not.toBeNull();
     await f.message({ text: 'new forbidden needle', timestamp: new Date(link.validUntil!.getTime() + 60_000) });
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { displayName: 'FORBIDDEN LATER NAME' } });
@@ -447,7 +447,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'ENROLLED' } });
     const links = await db.waChatArchiveScopeLink.findMany({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId }, orderBy: { createdAt: 'asc' } });
     expect(links).toHaveLength(2); expect(links[1]!.validFrom!.getTime()).toBeGreaterThanOrEqual(closed.validUntil!.getTime());
-    await db.auditLog.create({ data: { groupId: f.group.id, action: 'group.unenrolled', targetJson: { chatId: f.chat.chatId, detachedScopeIds: [f.scope.id] } } });
+    await db.auditLog.create({ data: { groupId: f.group.id, action: 'group.unenrolled', targetJson: { chatId: f.chat.chatId, detachedUnitIds: [f.scope.id] } } });
     await backfillChatArchiveScopeHistory({ db, whatsAppAccountId: f.id, runtimeBindingId: f.id });
     expect(await db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } })).toBe(2);
   });
@@ -525,7 +525,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const otherMedia = await db.waMessageMedia.create({ data: { runtimeBindingId: other.id, waMessageId: otherMessage.waMessageId, storageKey: 'foreign', sizeBytes: 7 } });
     const otherScope = await db.botProfile.create({ data: { whatsAppAccountId: f.id, kind: 'GROUP_BUNDLE', name: 'Other scope', pluginInstances: { create: { pluginId: 'official.chat-archive', enabled: true } } } });
     for (const extra of [
-      { op: 'chats', selection: { scopeId: otherScope.id } },
+      { op: 'chats', selection: { unitId: otherScope.id } },
       { op: 'messages', chatId: other.chat.id },
       { op: 'view', chatId: other.chat.id },
       { op: 'message', messageId: otherMessage.id },

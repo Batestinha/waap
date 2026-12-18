@@ -28,7 +28,7 @@ describe('send-group-history manual delivery', () => {
     });
 
     const result = await deliverConfiguredGroupHistoryManually({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({
@@ -55,7 +55,7 @@ describe('send-group-history manual delivery', () => {
       })
     );
     expect(result).toMatchObject({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       formats: ['html', 'pdf'],
       results: [
@@ -93,7 +93,7 @@ describe('send-group-history manual delivery', () => {
     const audit: AuditLogger = { record: auditRecord };
 
     const result = await deliverConfiguredGroupHistoryManually({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({ enabled: true, formats: ['pdf'], introText: '' }),
@@ -146,7 +146,7 @@ describe('send-group-history manual delivery', () => {
     }));
 
     const result = await deliverConfiguredGroupHistoryManually({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({ enabled: true, formats: ['html'], introText: 'Catch up.' }),
@@ -215,7 +215,7 @@ describe('send-group-history manual delivery', () => {
     });
 
     const result = await deliverConfiguredGroupHistoryManually({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({
@@ -260,7 +260,7 @@ describe('send-group-history manual delivery', () => {
       const transport = new MockTransportAdapter();
       const sendDocument = vi.spyOn(transport, 'sendDocument');
       await deliverConfiguredGroupHistoryManually({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         chatId: 'group@g.us',
         recipientWids: ['new@c.us'],
         config,
@@ -285,7 +285,7 @@ describe('send-group-history manual delivery', () => {
     const auditRecord = vi.fn<AuditLogger['record']>(async () => undefined);
 
     await deliverConfiguredGroupHistoryManually({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({ enabled: true, formats: ['pdf'] }),

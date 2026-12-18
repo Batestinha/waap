@@ -259,8 +259,8 @@ describe('routeReplyOrCommand flow prompt replies', () => {
         metadata: { conversation: 'same_chat' },
         privateManagedTargetSelection: {
           choices: [
-            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+            { id: 'community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', unitId: 'scope-b' }
           ]
         }
       })
@@ -286,8 +286,8 @@ describe('routeReplyOrCommand flow prompt replies', () => {
       command: expect.objectContaining({ namespace: 'event' }),
       selection: {
         choices: [
-          { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-          { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+          { id: 'community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+          { id: 'community-b@g.us', label: 'Community B', unitId: 'scope-b' }
         ]
       }
     }));
@@ -301,7 +301,7 @@ describe('routeReplyOrCommand flow prompt replies', () => {
         handled: true,
         response: { kind: 'none' },
         metadata: { conversation: 'same_chat', pluginId: 'test.plugin' },
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         pluginActions: [{ type: 'message.sendText', chatId: 'owner@c.us', text: 'done' }]
       })
     } as unknown as CommandRouter;

@@ -69,10 +69,8 @@ export interface DurableStartOptions {
   executionClass?: 'interactive' | 'maintenance' | undefined;
   /** The run's chat, for the pace gate and the console. */
   groupWid?: string | undefined;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
 }
 
 export type DurableRunState = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';

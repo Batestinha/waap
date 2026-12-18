@@ -26,7 +26,7 @@ export interface AssistantToolContext {
   signal?: AbortSignal | undefined;
   message: NormalizedMessage;
   actor: MessageActor;
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
@@ -45,7 +45,7 @@ export interface AssistantToolContext {
   explainPermission?: ((input: {
     actorIdentityId: string;
     action: string;
-    scopeId: string;
+    unitId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -55,7 +55,7 @@ export interface AssistantToolContext {
 }
 
 export type AssistantToolPrincipal = Pick<AssistantToolContext,
-  'actor' | 'scopeId' | 'groupId' | 'groupWid' | 'catalog' | 'explainPermission'>;
+  'actor' | 'unitId' | 'groupId' | 'groupWid' | 'catalog' | 'explainPermission'>;
 
 export async function permissionForTool(
   context: AssistantToolPrincipal,
@@ -63,11 +63,11 @@ export async function permissionForTool(
 ): Promise<PluginPermissionExplanation> {
   const { pluginId, permission, permissionDefault } = tool.descriptor;
   try {
-    if (pluginId && context.catalog && !await context.catalog.enabledFor(pluginId, context.scopeId)) {
+    if (pluginId && context.catalog && !await context.catalog.enabledFor(pluginId, context.unitId)) {
       return { allowed: false, reasons: ['The plugin is disabled for this scope.'] };
     }
     if (pluginId && context.catalog?.assistantIntegrationEnabled
-        && !await context.catalog.assistantIntegrationEnabled(pluginId, context.scopeId)) {
+        && !await context.catalog.assistantIntegrationEnabled(pluginId, context.unitId)) {
       return { allowed: false, reasons: ['The plugin’s Assistant integration is disabled for this scope.'] };
     }
     if (tool.authorize) {
@@ -77,7 +77,7 @@ export async function permissionForTool(
     if (!permission) return { allowed: true, reasons: [] };
     if (context.explainPermission) return await context.explainPermission({
       actorIdentityId: requireStableIdentityAddress(context.actor).identityId, action: permission,
-      pluginId, scopeId: context.scopeId, groupId: context.groupId, groupWid: context.groupWid,
+      pluginId, unitId: context.unitId, groupId: context.groupId, groupWid: context.groupWid,
       ...(permissionDefault === 'allow' ? { permissionAllowedByDefault: true } : {})
     });
   } catch {

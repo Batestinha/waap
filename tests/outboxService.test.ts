@@ -44,12 +44,12 @@ describe('OutboxService delivery selection', () => {
 
   it.each(['', 'Stolen.'])('keeps the triggering sticker quote on a taunt with text %j', async (text) => {
     const key = 'official.sticker-thief.announce.line.1';
-    const scopeId = 'scope-1';
+    const unitId = 'scope-1';
     const quotedMessageId = 'false_group@g.us_trigger_member@lid';
     const quotePolicy = { mode: 'required', messageId: quotedMessageId, sourceChatId: 'group@g.us' };
     const quote = { quotedMessageId, quotePolicy };
     const row = outboxRow({ chatId: 'group@g.us', payloadJson: {
-      kind: 'text', text, messageSlot: { key, scopeId }, idempotencyKey: 'announcement', ...quote
+      kind: 'text', text, messageSlot: { key, unitId }, idempotencyKey: 'announcement', ...quote
     } });
     const path = resolve('tests/outboxService.test.ts');
     const buffer = await readFile(path);
@@ -96,7 +96,7 @@ describe('OutboxService delivery selection', () => {
   });
 
   it('rechecks a guarded private text on retry and stops when the member opted out', async () => {
-    const guard = { pluginId: 'official.onboarding', scopeId: 'community-a', input: { identityId: 'member', edition: 2, attempt: 1 } };
+    const guard = { pluginId: 'official.onboarding', unitId: 'community-a', input: { identityId: 'member', edition: 2, attempt: 1 } };
     const row = outboxRow({ status: OutboxStatus.RETRYING, attempts: 1, payloadJson: { kind: 'text', text: 'An update', deliveryGuard: guard } });
     const allowed = vi.fn(async () => false);
     const transport = transportMock();

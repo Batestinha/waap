@@ -10,8 +10,8 @@ const customSchema = z.object({ term: label, meaning: label }).strict();
 export type LocalTerm = z.infer<typeof customSchema>;
 export const learningModes = ['REVIEW', 'ACTIVE', 'PAUSED'] as const;
 export type LearningMode = typeof learningModes[number];
-export interface PersonalityKey { botIdentityId: string; scopeId: string }
-/** scopeId identifies the unit. profileId authorises the behaviour used in the originating chat. */
+export interface PersonalityKey { botIdentityId: string; unitId: string }
+/** unitId identifies the unit. profileId authorises the behaviour used in the originating chat. */
 export interface PersonalityAddress extends PersonalityKey { groupWid: string; profileId?: string | undefined }
 export interface PersonalityTicket { id: string; generation: number }
 export interface PracticeSummary { practice: string; people: number; days: number; score: number; span: number }

@@ -52,7 +52,7 @@ export class IdentityAccessService {
     return planes.includes('group_admin');
   }
 
-  async hasPlane(input: { wid: string; plane: AccessPlane; scopeId?: string | undefined; groupId?: string | undefined }): Promise<boolean> {
+  async hasPlane(input: { wid: string; plane: AccessPlane; unitId?: string | undefined; groupId?: string | undefined }): Promise<boolean> {
     const planes = await this.getAccessPlanes(input);
     return planes.includes(input.plane);
   }
@@ -60,7 +60,7 @@ export class IdentityAccessService {
   async hasPlaneForIdentity(input: {
     identityId: string;
     plane: AccessPlane;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<boolean> {
     const planes = await this.getAccessPlanesForIdentity(input);
@@ -69,7 +69,7 @@ export class IdentityAccessService {
 
   async getAccessPlanesForIdentity(input: {
     identityId: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<AccessPlane[]> {
     const identityId = input.identityId.trim();
@@ -79,8 +79,8 @@ export class IdentityAccessService {
     const planes = new Set<AccessPlane>();
     // Command checks with a group must use that group's WhatsApp roster.
     // Scope-only checks can prove membership but cannot confer Admin across groups.
-    const scopeGroups = input.scopeId && !input.groupId
-      ? await this.scopeResolver.resolveGroupsForEffectiveScope(input.scopeId)
+    const scopeGroups = input.unitId && !input.groupId
+      ? await this.scopeResolver.resolveGroupsForEffectiveScope(input.unitId)
       : undefined;
     const records = await this.db.identityAccessRecord.findMany({
       where: {
@@ -92,7 +92,7 @@ export class IdentityAccessService {
       select: { sourceKind: true }
     });
     if (records.length) planes.add('group_member');
-    if ((!input.scopeId || input.groupId) && records.some(record => record.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_ADMIN)) {
+    if ((!input.unitId || input.groupId) && records.some(record => record.sourceKind === KnownAccessSourceKind.MANAGED_GROUP_ADMIN)) {
       planes.add('group_admin');
     }
     return [...planes];
@@ -100,7 +100,7 @@ export class IdentityAccessService {
 
   async getAccessPlanes(input: {
     wid: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<AccessPlane[]> {
     const identityBase = await this.identityAddresses.findByWid(input.wid);
@@ -109,7 +109,7 @@ export class IdentityAccessService {
     }
     return this.getAccessPlanesForIdentity({
       identityId: identityBase.id,
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.unitId ? { unitId: input.unitId } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {})
     });
   }
@@ -165,10 +165,10 @@ export class IdentityAccessService {
     );
   }
 
-  async currentManagedGroupMemberIdentityIdsForScope(scopeId: string): Promise<string[]> {
-    const normalizedScopeId = scopeId.trim();
-    if (!normalizedScopeId) return [];
-    const effectiveGroups = await this.scopeResolver.resolveGroupsForEffectiveScope(normalizedScopeId);
+  async currentManagedGroupMemberIdentityIdsForScope(unitId: string): Promise<string[]> {
+    const normalizedUnitId = unitId.trim();
+    if (!normalizedUnitId) return [];
+    const effectiveGroups = await this.scopeResolver.resolveGroupsForEffectiveScope(normalizedUnitId);
     const groupIds = [...new Set(effectiveGroups.map((group) => group.groupId))];
     if (groupIds.length === 0) return [];
     const records = await this.db.identityAccessRecord.findMany({
@@ -192,7 +192,7 @@ export class IdentityAccessService {
 
   async hasCurrentManagedGroupMembership(input: {
     wid: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     mode?: CurrentManagedGroupMembershipMode | undefined;
@@ -204,7 +204,7 @@ export class IdentityAccessService {
 
     return this.hasCurrentManagedGroupMembershipForIdentity({
       identityId: identity.id,
-      ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+      ...(input.unitId ? { unitId: input.unitId } : {}),
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       ...(input.mode ? { mode: input.mode } : {})
@@ -213,7 +213,7 @@ export class IdentityAccessService {
 
   async hasCurrentManagedGroupMembershipForIdentity(input: {
     identityId: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     mode?: CurrentManagedGroupMembershipMode | undefined;
@@ -227,7 +227,7 @@ export class IdentityAccessService {
       return false;
     }
 
-    const effectiveScopeMembership = input.mode === 'effective_scope' && Boolean(input.scopeId);
+    const effectiveScopeMembership = input.mode === 'effective_scope' && Boolean(input.unitId);
     const records = await this.db.identityAccessRecord.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,
@@ -253,12 +253,12 @@ export class IdentityAccessService {
       }
     });
 
-    if (!input.scopeId) {
+    if (!input.unitId) {
       return records.some((record) => Boolean(record.group));
     }
 
     if (effectiveScopeMembership) {
-      const effectiveGroups = await this.scopeResolver.resolveGroupsForEffectiveScope(input.scopeId);
+      const effectiveGroups = await this.scopeResolver.resolveGroupsForEffectiveScope(input.unitId);
       const effectiveGroupIds = new Set(effectiveGroups.map((group) => group.groupId));
       const effectiveGroupWids = new Set(effectiveGroups.map((group) => group.groupWid));
       return records.some((record) => Boolean(
@@ -271,11 +271,11 @@ export class IdentityAccessService {
       if (!record.group) {
         continue;
       }
-      if (record.scopeId === input.scopeId && (!input.groupId || record.groupId === input.groupId)) {
+      if (record.unitId === input.unitId && (!input.groupId || record.groupId === input.groupId)) {
         return true;
       }
       const scopes = await this.scopeResolver.resolveGroupScopes(record.group.chatId);
-      if (scopes.some((scope) => scope.scopeId === input.scopeId && (!input.groupId || scope.groupId === input.groupId))) {
+      if (scopes.some((scope) => scope.unitId === input.unitId && (!input.groupId || scope.groupId === input.groupId))) {
         return true;
       }
     }
@@ -334,8 +334,8 @@ export class IdentityAccessService {
     const sourceKind =
       input.isAdmin || input.isSuperAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER;
     const plane = input.isAdmin || input.isSuperAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER;
-    const scopeIds = await this.accessRecordScopeIds(group);
-    for (const scopeId of scopeIds) {
+    const unitIds = await this.accessRecordUnitIds(group);
+    for (const unitId of unitIds) {
       const existing = await this.db.identityAccessRecord.findFirst({
         where: {
           identityId: identity.id,
@@ -343,7 +343,7 @@ export class IdentityAccessService {
           sourceKind,
           runtimeBindingId: this.runtimeBindingId,
           groupId: group.id,
-          scopeId: scopeId ?? null
+          unitId: unitId ?? null
         }
       });
 
@@ -365,7 +365,7 @@ export class IdentityAccessService {
           plane,
           sourceKind,
           groupId: group.id,
-          scopeId: scopeId ?? null,
+          unitId: unitId ?? null,
           active: true,
           lastSeenAt: new Date()
         }
@@ -383,7 +383,7 @@ export class IdentityAccessService {
     }
 
     const now = new Date();
-    const scopeIds = await this.accessRecordScopeIds(group);
+    const unitIds = await this.accessRecordUnitIds(group);
     const identityAddresses = source ? new IdentityAddressService(this.db) : this.identityAddresses;
     if (source) identityAddresses.bindSource(source);
     // Resolve the complete roster before changing membership, so a failed identity lookup
@@ -396,13 +396,13 @@ export class IdentityAccessService {
     for (const { participant, identity } of resolved) {
       currentIdentityIds.push(identity.id);
       const isAdmin = participant.isAdmin || participant.isSuperAdmin;
-      for (const scopeId of scopeIds) {
+      for (const unitId of unitIds) {
         await this.rememberAccessRecord({
           identityId: identity.id,
           plane: isAdmin ? KnownAccessPlane.GROUP_ADMIN : KnownAccessPlane.GROUP_MEMBER,
           sourceKind: isAdmin ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
           groupId: group.id,
-          scopeId: scopeId ?? undefined
+          unitId: unitId ?? undefined
         });
       }
       await this.db.identityAccessRecord.updateMany({
@@ -445,7 +445,7 @@ export class IdentityAccessService {
     plane: KnownAccessPlane;
     sourceKind: KnownAccessSourceKind;
     sourceId?: string | undefined;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
   }): Promise<void> {
     await this.ensureAccessRuntimeBinding();
@@ -456,7 +456,7 @@ export class IdentityAccessService {
         plane: input.plane,
         sourceKind: input.sourceKind,
         sourceId: input.sourceId ?? null,
-        scopeId: input.scopeId ?? null,
+        unitId: input.unitId ?? null,
         groupId: input.groupId ?? null
       }
     });
@@ -474,7 +474,7 @@ export class IdentityAccessService {
         plane: input.plane,
         sourceKind: input.sourceKind,
         sourceId: input.sourceId ?? null,
-        scopeId: input.scopeId ?? null,
+        unitId: input.unitId ?? null,
         groupId: input.groupId ?? null,
         active: true,
         lastSeenAt: new Date()
@@ -483,12 +483,12 @@ export class IdentityAccessService {
   }
 
   /**
-   * The unit a managed group's access records belong to: IdentityAccessRecord.scopeId references Unit. That is the
+   * The unit a managed group's access records belong to: IdentityAccessRecord.unitId references Unit. That is the
    * chat's own unit; without one, those of its Bot Profiles that are units too (profiles of release A kept their
    * unit's id). A Bot Profile id is never written as such (12-14: a profile with its own id made the create fail its
    * foreign key, and the bot's process with it).
    */
-  private async accessRecordScopeIds(group: { chatId: string; chatProfiles: readonly { botProfileId: string }[] }): Promise<(string | undefined)[]> {
+  private async accessRecordUnitIds(group: { chatId: string; chatProfiles: readonly { botProfileId: string }[] }): Promise<(string | undefined)[]> {
     if (group.chatProfiles.length === 0) {
       return [undefined];
     }

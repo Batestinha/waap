@@ -62,7 +62,7 @@ const server = http.createServer(async (request, response) => {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks));
       const descriptor = descriptors.find(row => row.id === decodeURIComponent(url.pathname.split('/').at(-1)));
-      assert.equal(body.scopeId, 'fixture-scope'); assert.equal(body.runtimeBindingId, 'fixture-bot');
+      assert.equal(body.unitId, 'fixture-scope'); assert.equal(body.runtimeBindingId, 'fixture-bot');
       if (translationFailure) return json({ error: 'Automatic translation failed. Nothing was saved. Your draft is kept.' }, 503);
       const segments = [...descriptor.storage.path.split('.'), ...(body.fieldPath ?? [])];
       assert.deepEqual(at(config, segments) ?? null, body.expectedValue);
@@ -74,7 +74,7 @@ const server = http.createServer(async (request, response) => {
       config = plugin.manifest.configSchema.parse(normalized); writes += 1;
       return json(controlValue(descriptor));
     }
-    if (url.pathname.endsWith('/options')) return json({ scopeId: 'fixture-scope', runtimeBindingId: 'fixture-bot', locale: 'pt-PT', childGroupOptions: [], calendarOptions: [], warnings: [] });
+    if (url.pathname.endsWith('/options')) return json({ unitId: 'fixture-scope', runtimeBindingId: 'fixture-bot', locale: 'pt-PT', childGroupOptions: [], calendarOptions: [], warnings: [] });
     if (url.pathname.includes('/calendar/')) return json({ enabled: true, exportStatus: {}, publication: { enabled: false } });
     if (url.pathname.startsWith('/api/')) return json({ events: [], permissions: [], roles: [], summary: {}, items: [] });
     const asset = url.pathname.startsWith('/assets/') ? url.pathname.slice(1) : 'index.html';
@@ -94,7 +94,7 @@ try {
   page.setDefaultTimeout(20000);
   const base = `http://127.0.0.1:${server.address().port}`;
   await page.setViewport({ width: 1440, height: 1000 });
-  await page.goto(`${base}/plugins/community-events/settings?scopeId=fixture-scope&runtimeBindingId=fixture-bot`, { waitUntil: 'networkidle0' });
+  await page.goto(`${base}/plugins/community-events/settings?unitId=fixture-scope&runtimeBindingId=fixture-bot`, { waitUntil: 'networkidle0' });
   await page.waitForSelector('[role="tab"]');
   assert.match(page.url(), /bot\/plugins\/official.event-manager\/settings/);
   assert.deepEqual(await page.$$eval('[role="tab"]', tabs => tabs.map(tab => tab.textContent)), ['General', 'Event profiles', 'Calendars', 'Events & recovery']);
@@ -103,7 +103,7 @@ try {
   // defaults use startTime only in an if, rather than as an interpolated value.
   for (const kind of ['poll', 'group']) {
     const titleKey = `official.event-manager.profile.climbing.${kind}.titleTemplate`;
-    await page.goto(`${base}/bot/plugins/official.event-manager/settings?scopeId=fixture-scope&runtimeBindingId=fixture-bot&section=event-profiles&text=${titleKey}`, { waitUntil: 'networkidle0' });
+    await page.goto(`${base}/bot/plugins/official.event-manager/settings?unitId=fixture-scope&runtimeBindingId=fixture-bot&section=event-profiles&text=${titleKey}`, { waitUntil: 'networkidle0' });
     const root = `[id="text-${titleKey}"]`;
     await page.waitForSelector(`${root} textarea`, { visible: true });
     assert.equal(await page.$eval(`${root} textarea`, element => element.value), original.messages.catalogs.en[titleKey]);
@@ -167,7 +167,7 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('[data-ui=menu-item]')].find(item => item.textContent === 'Simple Plugin').click());
   await page.waitForFunction(() => location.pathname.includes('example.simple'));
   await page.waitForFunction(() => document.body.textContent.includes('Display label'));
-  assert.equal(new URL(page.url()).searchParams.get('scopeId'), 'fixture-scope');
+  assert.equal(new URL(page.url()).searchParams.get('unitId'), 'fixture-scope');
   assert.equal(await page.$('[data-ui=drawer]'), null);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, sections: 4, checks: ['generated sidebar pages', 'legacy URL redirect', 'condition-only title variables and previews', 'inline profile text', 'automatic translation', 'search to profile field', 'search to feature reply', 'no read mutations', 'no autosave reload', 'cursor and editor identity retained', 'translation failure and retry', 'conflict draft retained across tabs', 'mobile layout', 'scope preserved between plugins'], writes }));

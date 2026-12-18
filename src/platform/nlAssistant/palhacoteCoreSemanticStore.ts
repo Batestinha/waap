@@ -6,7 +6,7 @@ import { practiceSummary, refreshPersonalitySummary } from './personalityStore';
 import type { HumourEvent } from './palhacoteCoreArchive';
 
 type Tx = Prisma.TransactionClient;
-type Candidate = Pick<AssistantHumourCandidate, 'id' | 'profileId' | 'chatId' | 'targetId' | 'sourceBotIdentityId' | 'sourceScopeId'>;
+type Candidate = Pick<AssistantHumourCandidate, 'id' | 'profileId' | 'chatId' | 'targetId' | 'sourceBotIdentityId' | 'sourceUnitId'>;
 
 export async function enqueueHumourCandidates(tx: Tx, profileId: string, chatId: string, events: HumourEvent[],
   changed: string[], since: Date, now: Date, limit: number, key: PersonalityKey) {
@@ -43,7 +43,7 @@ export async function setSemanticHumourEvidence(tx: Tx, candidate: Candidate, ob
   if (existing.length) await tx.assistantScopeEvidence.deleteMany({ where });
   if (observation && memberKey && desired.size) await tx.assistantScopeEvidence.createMany({
     data: [...desired].map(practice => ({
-      ...where, sourceBotIdentityId: candidate.sourceBotIdentityId, sourceScopeId: candidate.sourceScopeId,
+      ...where, sourceBotIdentityId: candidate.sourceBotIdentityId, sourceUnitId: candidate.sourceUnitId,
       sourceKey: hash(['semantic-humour', candidate.chatId, candidate.targetId, practice]),
       memberKey, practice, weight: 2, occurredAt: observation.at, sourceChatId: candidate.chatId, sourceMessageId: candidate.targetId
     })), skipDuplicates: true

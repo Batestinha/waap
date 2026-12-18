@@ -81,8 +81,8 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
       : ctx.message.context === 'group' ? groups.filter(chat => chat.chatId === ctx.message.chatId) : groups;
     const ids = new Set(allowed.map(chat => chat.chatId));
     const visible = await Promise.all(inventory.scopeChoices.map(async scope =>
-      scope.scopeId === CHAT_ARCHIVE_OTHER_SCOPE_ID || !ctx.actor || !services.options?.canGet
-        || await services.options.canGet(ctx.actor.identityAddress.identityId, scope.scopeId)));
+      scope.unitId === CHAT_ARCHIVE_OTHER_SCOPE_ID || !ctx.actor || !services.options?.canGet
+        || await services.options.canGet(ctx.actor.identityAddress.identityId, scope.unitId)));
     const choices = inventory.scopeChoices.filter((_scope, index) => visible[index]).map(scope => ({ ...scope,
       chatIds: scope.chatIds.filter(chat => ids.has(chat))
     })).filter(scope => scope.chatIds.length > 0);
@@ -96,9 +96,9 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
     });
   }
   if (search && ctx.message.context === 'group') {
-    const scopes = inventory.scopeChoices.filter(scope => ctx.scopeId
-      ? scope.scopeId === ctx.scopeId
-      : scope.scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID && scope.chatIds.includes(ctx.message.chatId));
+    const scopes = inventory.scopeChoices.filter(scope => ctx.unitId
+      ? scope.unitId === ctx.unitId
+      : scope.unitId !== CHAT_ARCHIVE_OTHER_SCOPE_ID && scope.chatIds.includes(ctx.message.chatId));
     if (scopes.length) {
       const ids = new Set(scopes.flatMap(scope => scope.chatIds));
       inventory = { chats: inventory.chats.filter(chat => ids.has(chat.chatId)), scopeChoices: scopes };
@@ -159,16 +159,16 @@ function buildScopeChoices(
   const availableChatIds = new Set(chats.map((chat) => chat.chatId));
   const readableScopes = scopes
     .map((scope) => ({
-      scopeId: scope.scopeId,
+      unitId: scope.unitId,
       name: scope.scopeName,
       chatIds: scope.chatIds.filter((chatId) => availableChatIds.has(chatId))
     }))
     .filter((scope) => scope.chatIds.length > 0);
   const duplicateScopeNames = duplicateLabels(readableScopes.map((scope) => scope.name));
   const scoped = readableScopes.map((scope) => ({
-    scopeId: scope.scopeId,
+    unitId: scope.unitId,
     label: duplicateScopeNames.has(normalizeTitle(scope.name))
-      ? ctx.t('core.archive.flow.scopeOptionQualified', { label: scope.name, scopeId: scope.scopeId })
+      ? ctx.t('core.archive.flow.scopeOptionQualified', { label: scope.name, unitId: scope.unitId })
       : scope.name,
     chatIds: scope.chatIds
   }));
@@ -177,13 +177,13 @@ function buildScopeChoices(
   const choices = [
     ...scoped,
     ...(otherChatIds.length > 0 ? [{
-      scopeId: CHAT_ARCHIVE_OTHER_SCOPE_ID,
+      unitId: CHAT_ARCHIVE_OTHER_SCOPE_ID,
       label: ctx.t('core.archive.flow.otherScope'),
       chatIds: otherChatIds
     }] : [])
   ];
   return choices.length > 0 ? choices : [{
-    scopeId: CHAT_ARCHIVE_OTHER_SCOPE_ID,
+    unitId: CHAT_ARCHIVE_OTHER_SCOPE_ID,
     label: ctx.t('core.archive.flow.availableScope'),
     chatIds: chats.map((chat) => chat.chatId)
   }];

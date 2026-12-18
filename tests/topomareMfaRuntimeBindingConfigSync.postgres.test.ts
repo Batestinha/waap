@@ -21,7 +21,7 @@ import {
 const databaseUrl = process.env.WABP_MFA_POSTGRES_TEST_DATABASE_URL?.trim() ?? '';
 const describePostgres = databaseUrl ? describe : describe.skip;
 const BASELINE_MIGRATION = resolve(
-  'prisma/migrations/20260721000000_account_runtime_baseline/migration.sql'
+  'tests/fixtures/unit-schema/20260721000000_account_runtime_baseline/migration.sql'
 );
 const PLAN_TIME = new Date('2026-08-22T10:00:00.000Z');
 const PRIOR_IMPORT_TIME = new Date('2026-08-20T09:00:00.000Z');

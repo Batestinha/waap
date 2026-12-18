@@ -8,7 +8,7 @@ import type {
 } from '../pluginExternalActions';
 
 type PluginManagerForExternalActions = {
-  isEnabled(pluginId: string, scopeId: string): Promise<boolean>;
+  isEnabled(pluginId: string, unitId: string): Promise<boolean>;
 };
 
 interface RegisteredPluginExternalAction {
@@ -55,11 +55,11 @@ export class PluginExternalActionRegistry {
       if (registeredActionIds.has(registration.actionId)) {
         throw new Error(`Plugin ${pluginId} registered duplicate external action ${registration.actionId}.`);
       }
-      if (declaration.scope === 'scope' && !registration.resolveScopeId) {
-        throw new Error(`Scoped external action ${registration.actionId} must register resolveScopeId.`);
+      if (declaration.scope === 'scope' && !registration.resolveUnitId) {
+        throw new Error(`Scoped external action ${registration.actionId} must register resolveUnitId.`);
       }
-      if (declaration.scope === 'account' && registration.resolveScopeId) {
-        throw new Error(`Account external action ${registration.actionId} cannot register resolveScopeId.`);
+      if (declaration.scope === 'account' && registration.resolveUnitId) {
+        throw new Error(`Account external action ${registration.actionId} cannot register resolveUnitId.`);
       }
       const existing = this.actions.get(registration.actionId);
       if (existing) {
@@ -94,25 +94,25 @@ export class PluginExternalActionRegistry {
       throw externalActionError(404, `Unknown plugin external action: ${actionId}`);
     }
 
-    let scopeId: string | undefined;
+    let unitId: string | undefined;
     try {
       const parsedInput = parseInput(record, body);
-      scopeId = await this.resolveScopeId(record, parsedInput);
-      if (scopeId && !(await this.deps.pluginManager.isEnabled(record.pluginId, scopeId))) {
+      unitId = await this.resolveUnitId(record, parsedInput);
+      if (unitId && !(await this.deps.pluginManager.isEnabled(record.pluginId, unitId))) {
         throw externalActionError(
           403,
-          `Plugin ${record.pluginId} is not enabled for scope ${scopeId}.`
+          `Plugin ${record.pluginId} is not enabled for scope ${unitId}.`
         );
       }
 
       const controller = new AbortController();
       const output = await this.withTimeout(
-        () => withScopeClockContext({ scopeId }, () => Promise.resolve(record.registration.handler(parsedInput, {
+        () => withScopeClockContext({ unitId }, () => Promise.resolve(record.registration.handler(parsedInput, {
           pluginId: record.pluginId,
           actionId,
           access: record.declaration.access,
           scope: record.declaration.scope,
-          ...(scopeId ? { scopeId } : {}),
+          ...(unitId ? { unitId } : {}),
           signal: controller.signal
         }))),
         record.declaration.timeoutMs ?? this.deps.defaultTimeoutMs ?? 10_000,
@@ -120,31 +120,31 @@ export class PluginExternalActionRegistry {
         controller
       );
       const parsedOutput = parseOutput(record, output);
-      await this.audit(record, scopeId, 'called');
+      await this.audit(record, unitId, 'called');
       return parsedOutput;
     } catch (error) {
-      await this.audit(record, scopeId, 'failed', error);
+      await this.audit(record, unitId, 'failed', error);
       throw error;
     }
   }
 
-  private async resolveScopeId(
+  private async resolveUnitId(
     record: RegisteredPluginExternalAction,
     input: unknown
   ): Promise<string | undefined> {
     if (record.declaration.scope === 'account') {
       return undefined;
     }
-    const value = await record.registration.resolveScopeId?.(input);
+    const value = await record.registration.resolveUnitId?.(input);
     if (typeof value !== 'string' || !value.trim()) {
-      throw externalActionError(400, `External action ${record.declaration.actionId} requires a scopeId.`);
+      throw externalActionError(400, `External action ${record.declaration.actionId} requires a unitId.`);
     }
     return value.trim();
   }
 
   private async audit(
     record: RegisteredPluginExternalAction,
-    scopeId: string | undefined,
+    unitId: string | undefined,
     status: 'called' | 'failed',
     error?: unknown
   ): Promise<void> {
@@ -153,7 +153,7 @@ export class PluginExternalActionRegistry {
     }
     try {
       await this.deps.audit.record({
-        ...(scopeId ? { scopeId } : {}),
+        ...(unitId ? { unitId } : {}),
         action: status === 'called' ? 'plugin.externalAction.called' : 'plugin.externalAction.failed',
         targetJson: {
           pluginId: record.pluginId,

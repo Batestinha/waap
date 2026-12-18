@@ -7,10 +7,8 @@ export interface PluginAuthorization {
   authorizeAction?(request: {
     actorIdentityId: string;
     action: string;
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     targetWid?: string | undefined;

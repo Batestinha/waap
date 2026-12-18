@@ -284,7 +284,7 @@ describe('official.address-book-sync', () => {
         isKnownContact: vi.fn(async () => false)
       },
       target: {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         chatId: 'group@g.us',
         participantAction: 'backfill'
       },
@@ -329,7 +329,7 @@ describe('official.address-book-sync', () => {
         isKnownContact: vi.fn(async (wid: string) => wid === '351900000030@c.us')
       },
       target: {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         chatId: 'group@g.us',
         participantAction: 'backfill'
       },
@@ -369,7 +369,7 @@ async function hookActions(value: Promise<PluginAction[] | void> | PluginAction[
 function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {}): PluginParticipantChangeEvent {
   return {
     pluginId: addressBookSyncManifest.pluginId,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

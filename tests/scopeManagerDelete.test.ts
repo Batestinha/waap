@@ -5,7 +5,7 @@ import { ScopeManager, ScopeRenameGlobalScopeError } from '../src/platform/gover
 
 describe('ScopeManager.deleteScope', () => {
   it('cleans dependent scope data by default when deletion is confirmed', async () => {
-    const scopeIds = ['scope-root', 'scope-child'];
+    const unitIds = ['scope-root', 'scope-child'];
     const tx = {
       chatProfile: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       pluginInstance: { deleteMany: vi.fn(async () => ({ count: 1 })) },
@@ -22,7 +22,7 @@ describe('ScopeManager.deleteScope', () => {
             id: 'archive-policy',
             valueJson: {
               archiveAllManagedGroups: false,
-              scopeIds: ['scope-root', 'unrelated', 'scope-child'],
+              unitIds: ['scope-root', 'unrelated', 'scope-child'],
               scopePolicies: {
                 'scope-root': { includeBotMessages: true },
                 unrelated: { includeCommands: true },
@@ -39,8 +39,8 @@ describe('ScopeManager.deleteScope', () => {
       botProfile: {
         findFirst: vi.fn(async () => ({ id: 'scope-root' })),
         findMany: vi.fn(async () => [
-          { id: 'scope-root', parentScopeId: null },
-          { id: 'scope-child', parentScopeId: 'scope-root' }
+          { id: 'scope-root', parentProfileId: null },
+          { id: 'scope-child', parentProfileId: 'scope-root' }
         ]),
         count: vi.fn(async () => 1)
       },
@@ -57,7 +57,7 @@ describe('ScopeManager.deleteScope', () => {
         findMany: vi.fn(async () => [
           {
             valueJson: {
-              scopeIds: ['scope-root', 'unrelated'],
+              unitIds: ['scope-root', 'unrelated'],
               scopePolicies: {
                 unrelated: { includeCommands: true }
               }
@@ -73,24 +73,24 @@ describe('ScopeManager.deleteScope', () => {
 
     expect(result).toMatchObject({
       deleted: true,
-      scopeId: 'scope-root',
-      deletedScopeIds: scopeIds
+      unitId: 'scope-root',
+      deletedUnitIds: unitIds
     });
-    expect(tx.chatProfile.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
-    expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
-    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: scopeIds } } });
+    expect(tx.chatProfile.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });
+    expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });
+    expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });
     expect(tx.pluginDataRecord.deleteMany).not.toHaveBeenCalled();
     expect(tx.roleAssignment.deleteMany).not.toHaveBeenCalled();
     expect(tx.permissionOverride.deleteMany).not.toHaveBeenCalled();
     expect(tx.actionRateLimit.deleteMany).not.toHaveBeenCalled();
     expect(tx.languagePackInstallation.deleteMany).toHaveBeenCalledWith({
-      where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, scopeId: { in: scopeIds } }
+      where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: unitIds } }
     });
     expect(tx.localePreference.deleteMany).toHaveBeenCalledWith({
-      where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: scopeIds } }
+      where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: unitIds } }
     });
     expect(tx.runtimeSetting.update).not.toHaveBeenCalled();
-    expect(tx.botProfile.deleteMany).toHaveBeenCalledWith({ where: { id: { in: scopeIds }, kind: { not: BotProfileKind.GLOBAL } } });
+    expect(tx.botProfile.deleteMany).toHaveBeenCalledWith({ where: { id: { in: unitIds }, kind: { not: BotProfileKind.GLOBAL } } });
   });
 });
 

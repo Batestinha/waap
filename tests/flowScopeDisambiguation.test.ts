@@ -24,9 +24,9 @@ const baseDefinition: FlowDefinition = {
 };
 
 const choices = [
-  { id: 'alpha', label: 'Alpha', scopeIds: ['scope-alpha'] },
-  { id: 'beta', label: 'Beta', scopeIds: ['scope-beta'] },
-  { id: 'other', label: 'Other conversations', scopeIds: [], includesUnscoped: true }
+  { id: 'alpha', label: 'Alpha', unitIds: ['scope-alpha'] },
+  { id: 'beta', label: 'Beta', unitIds: ['scope-beta'] },
+  { id: 'other', label: 'Other conversations', unitIds: [], includesUnscoped: true }
 ];
 
 describe('FlowEngine scope disambiguation contract', () => {
@@ -60,13 +60,13 @@ describe('FlowEngine scope disambiguation contract', () => {
     if (subset.status !== 'continue') return;
     expect(flowScopeSelection(definition, subset.state)).toEqual({
       choiceIds: ['alpha', 'beta'],
-      scopeIds: ['scope-alpha', 'scope-beta'],
+      unitIds: ['scope-alpha', 'scope-beta'],
       includesUnscoped: false,
       selectedAll: false
     });
     expect(flowScopeBinding(definition, subset.state)).toEqual({
       resolved: true,
-      scopeId: null
+      unitId: null
     });
   });
 
@@ -80,7 +80,7 @@ describe('FlowEngine scope disambiguation contract', () => {
     if (all.status !== 'continue') return;
     expect(flowScopeSelection(definition, all.state)).toEqual({
       choiceIds: ['alpha', 'beta', 'other'],
-      scopeIds: ['scope-alpha', 'scope-beta'],
+      unitIds: ['scope-alpha', 'scope-beta'],
       includesUnscoped: true,
       selectedAll: true
     });
@@ -98,7 +98,7 @@ describe('FlowEngine scope disambiguation contract', () => {
     });
     expect(initial).toMatchObject({
       startStepId: 'business',
-      scopeId: 'scope-alpha',
+      unitId: 'scope-alpha',
       state: {
         currentStepId: 'business',
         history: ['scope'],

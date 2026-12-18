@@ -85,7 +85,7 @@ async function run(browser,width,lang){
       settingsSections: [{ pluginId: 'sample0', pluginName: 'Event Manager', id: 'events', title: 'Events', placement: 'own', order: 10,
         rows: [], detail: { pluginId: 'sample0', sectionId: 'events', contextKey: 'club' },
         contextChoices: [{ key: 'club', label: 'Club profile',
-          links: [{ label: 'Open Events', href: '/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us' }] }] }],
+          links: [{ label: 'Open Events', href: '/sample-tool?unitId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us' }] }] }],
       composerTools: [
         ['event', 'Event from this profile', 'event', 'calendar', 'Event Manager'],
         ['rsvp', 'Who is coming?', 'poll', 'list-checks', 'Event Manager'],
@@ -120,10 +120,10 @@ async function run(browser,width,lang){
     }
     const panelMetadata = { sensitivity:{sensitive:false}, storage:{kind:'internal'}, schema:{type:'object',properties:{}} };
     fixtures.controls = {controls:[...settings,{descriptor:{...panelMetadata,id:'plugin.sample0.poll',label:'Managed poll',section:'Polls',order:2,
-      ui:{widget:'builder',builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/pollView',
-        create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}},
+      ui:{widget:'builder',builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:unitId/operations/pollView',
+        create:'/api/v1/plugins/sample0/:unitId/operations/create'}}}},
       {descriptor:{...panelMetadata,id:panel.panelIds[0],label:'Group calendar',section:'Events',order:3,ui:{widget:'builder',
-      builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda'}}}}]};
+      builderId:'generic.console-view.v1',builderEndpoints:{state:'/api/v1/plugins/sample0/:unitId/operations/agenda'}}}}]};
     fixtures.pollView = {kind:'console-view.v1',blocks:[{type:'form',id:'create',fields:[{key:'question',kind:'text',label:'Question'}],
       submit:{label:'Publish poll',endpoint:'create',confirm:{title:'Publish to this group?'}}},{type:'text',text:'Previous polls'}]};
     fixtures.agenda = {kind:'console-view.v1',blocks:[{type:'text',text:'Riverside walk · 20 Dec'}]};
@@ -146,8 +146,8 @@ async function run(browser,width,lang){
     fixtures.controls = { controls: [{ descriptor: { id, section: 'Delivery', order: 10, label: 'Delivery policy',
       storage: { kind: 'internal' }, sensitivity: { sensitive: false }, schema: { type: 'object', properties: {} },
       ui: { widget: 'builder', builderId: 'generic.console-view.v1', builderEndpoints: {
-        state: '/api/v1/plugins/sample0/:scopeId/operations/deliveryState',
-        save: '/api/v1/plugins/sample0/:scopeId/operations/saveDelivery'
+        state: '/api/v1/plugins/sample0/:unitId/operations/deliveryState',
+        save: '/api/v1/plugins/sample0/:unitId/operations/saveDelivery'
       } } } }] };
     fixtures.controls.controls.push({ descriptor: { ...fixtures.controls.controls[0].descriptor,
       id: 'plugin.sample0.send', label: 'Send now' } });
@@ -219,7 +219,7 @@ async function run(browser,width,lang){
     if (process.env.WORKSPACE_SETTINGS && f.endsWith('/extensions/access/controls')) {
       const descriptor = fixtures.controls.controls[0].descriptor;
       payload = { controls: [{ descriptor: { ...descriptor, id: 'plugin.sample0.access', label: 'Installation access',
-        ui: { ...descriptor.ui, builderEndpoints: { state: '/api/v1/plugins/sample0/:scopeId/operations/accessState' } } } },
+        ui: { ...descriptor.ui, builderEndpoints: { state: '/api/v1/plugins/sample0/:unitId/operations/accessState' } } } },
         { descriptor: { ...descriptor, id: 'plugin.sample0.audit', label: 'Run audit' } }] };
     }
     if (process.env.WORKSPACE_SETTINGS && key === 'accessState') {
@@ -525,7 +525,7 @@ async function run(browser,width,lang){
     await go('/sample-settings');
     await page.waitForFunction(() => document.body.innerText.includes('Installation grants'), { timeout: 5000 });
     assert.equal(await page.$$eval('.view-panel', rows => rows.length), 1);
-    await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
+    await go('/sample-settings?unitId=club&runtimeBindingId=b0');
     await page.waitForSelector('.plugin-config-editor [data-ui=select] button[aria-hidden=true]', { timeout: 5000 });
     assert.equal(workspaceCalls.length, 0);
     await page.click('.plugin-config-editor [data-ui=select] button[aria-hidden=true]');
@@ -593,7 +593,7 @@ async function run(browser,width,lang){
         ui:{widget:'number'},storage:{kind:'internal'},sensitivity:{sensitive:false}},effectiveValue:2000,validationWarnings:[]},
       {descriptor:{id:panelId,section:'Events',order:1,label:'Event profiles',schema:{type:'object',properties:{}},
         storage:{kind:'internal'},sensitivity:{sensitive:false},ui:{widget:'builder',builderId:'generic.console-view.v1',
-          builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda',create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}}
+          builderEndpoints:{state:'/api/v1/plugins/sample0/:unitId/operations/agenda',create:'/api/v1/plugins/sample0/:unitId/operations/create'}}}}
     ]};
     fixtures.overview.runtimes = [{...bots[0],running:false,whatsappReady:false,bridgeActionsAvailable:true,
       lifecycleActionsAvailable:true,lastError:'Connection unavailable. Check this account before continuing.'}];
@@ -630,7 +630,7 @@ async function run(browser,width,lang){
       const heading=group.closest('.m-section').querySelector('.m-section-title').getBoundingClientRect();
       return Math.abs(input.top-unit.top)<1 && unit.right<=card.right && Math.abs(heading.left-card.left)<4;
     }));
-    const tool='/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us';
+    const tool='/sample-tool?unitId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us';
     const table={type:'table',columns:[{key:'name',label:'Name'},{key:'provider',label:'Provider'}],rows:[],emptyText:'No entries'};
     fixtures.agenda={kind:'console-view.v1',title:'Event profiles',blocks:[
       {type:'actions',items:[{label:'Create event profile',endpoint:'create'}]},table]};
@@ -644,7 +644,7 @@ async function run(browser,width,lang){
     await visible('.view-item-copy');
     await shot('tool-pairs');
     assert(await page.$eval('.view-item-copy',el=>el.clientWidth>=el.closest('.view-panel').clientWidth-8));
-    await go('/bots/profile-replies?scopeId=club&runtimeBindingId=b0');
+    await go('/bots/profile-replies?unitId=club&runtimeBindingId=b0');
     await shot('replies');
     await visible('.profile-reply-preview strong');
     // The old page opens the Replies tab of the profile, inside its unit.
@@ -655,7 +655,7 @@ async function run(browser,width,lang){
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }));
-    await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
+    await go('/sample-settings?unitId=club&runtimeBindingId=b0');
     await shot('plugin-search');
     await visible('.message-search-row');
     if (phone) {
@@ -894,7 +894,7 @@ async function run(browser,width,lang){
     const option = '[data-ui=select-option]';
     const trigger = name => '[data-ui=select] button[aria-label="' + name + '"]';
     fixtures.appearance = { phone:{theme:'dark'}, desktop:{theme:'dark',density:'compact'} };
-    await page.goto('http://test.invalid/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us');
+    await page.goto('http://test.invalid/sample-tool?unitId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us');
     await page.waitForSelector(trigger('Location'), {visible:true});
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     // A synthesized click skips the mouseup that used to dismiss wide fields.
@@ -1020,7 +1020,7 @@ async function run(browser,width,lang){
       await wait(240);
     };
     fixtures.appearance = { phone:{theme:'light'}, desktop:{theme:'light',density:'compact'} };
-    await page.goto('http://test.invalid/settings/bot-profiles?scopeId=club&runtimeBindingId=b0');
+    await page.goto('http://test.invalid/settings/bot-profiles?unitId=club&runtimeBindingId=b0');
     await page.waitForSelector('.scope-plugin-list [role="switch"]',{visible:true,timeout:5500});
     const audit = async name => {
       await shot('adwaita-'+name);
@@ -1374,9 +1374,9 @@ async function run(browser,width,lang){
       && document.activeElement.closest('[id="control-plugin.sample0.notices"]')
         .querySelector('[role="status"]').textContent.includes('Send archive notices. Saved'), { timeout: 5000 }, archiveNotice);
     assert.deepEqual(writes.filter(row=>row.key==='plugin.sample0.notices').map(row=>JSON.parse(row.data)),
-      [{runtimeBindingId:'b1',scopeId:'club',expectedValue:false,value:true}]);
+      [{runtimeBindingId:'b1',unitId:'club',expectedValue:false,value:true}]);
     assert.equal(writes.filter(request=>['messages','create'].includes(request.key)).length,0);
-    await go('/sample-settings?runtimeBindingId=b1&scopeId=club');
+    await go('/sample-settings?runtimeBindingId=b1&unitId=club');
     await page.waitForSelector('.plugin-config-editor', { visible: true, timeout: 5000 });
     assert.equal(await page.$('.plugin-contribution'),null,'Plugin settings must keep the standard workspace layout');
     assert.deepEqual(errors,[]);
@@ -1515,7 +1515,7 @@ async function run(browser,width,lang){
       ['transfer','/crews?tab=move&unitId=club'],['profiles','/settings/bot-profiles'],
       ['accounts','/whatsapp-accounts-providers'],['connect','/whatsapp-accounts-providers?connect=external'],
       ['native','/native-ui'],['pool','/primary-device'],['installed','/plugin-catalog'],['store','/plugin-catalog?view=store'],
-      ['sources','/plugin-catalog?view=sources'],['setup','/sample-settings?scopeId=club&runtimeBindingId=b0'],['tools','/sample-settings?scopeId=club&runtimeBindingId=b0&tab=tools&targetId=club%40g.us'],['queues','/operations/work?scopeId=stale'],['activity','/operator-history'],
+      ['sources','/plugin-catalog?view=sources'],['setup','/sample-settings?unitId=club&runtimeBindingId=b0'],['tools','/sample-settings?unitId=club&runtimeBindingId=b0&tab=tools&targetId=club%40g.us'],['queues','/operations/work?unitId=stale'],['activity','/operator-history'],
       ['health','/operator-notifications?focus=health'],['statistics','/operator-history?view=statistics'],['routing','/ai-routing?previewBot=b0'],
       ['languages','/installation/language-packs']
     ]){

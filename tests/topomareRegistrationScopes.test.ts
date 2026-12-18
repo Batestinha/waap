@@ -8,9 +8,9 @@ test('registration publishes the serving community ID, even after its Bot Profil
     installationId: 'connector',
     pluginLoaded: true,
     listProfiles: async () => [
-      { scopeId: 'new-profile', kind: 'GROUP_BUNDLE', name: 'New profile' },
-      { scopeId: 'other-profile', kind: 'GROUP_BUNDLE', name: 'Other profile' },
-      { scopeId: 'unused-profile', kind: 'GROUP_BUNDLE', name: 'Unused profile' }
+      { unitId: 'new-profile', kind: 'GROUP_BUNDLE', name: 'New profile' },
+      { unitId: 'other-profile', kind: 'GROUP_BUNDLE', name: 'Other profile' },
+      { unitId: 'unused-profile', kind: 'GROUP_BUNDLE', name: 'Unused profile' }
     ],
     actingChats: async () => [
       { chatId: 'one', botProfileId: 'new-profile', unitId: 'community', unitName: 'Community', isUnitRoot: true },
@@ -22,6 +22,6 @@ test('registration publishes the serving community ID, even after its Bot Profil
       return { enabled: true, websiteAccountAccess: profileId === 'new-profile' };
     }
   });
-  assert.deepEqual(scopes, [{ installationId: 'connector', scopeId: 'community', label: 'Community' }]);
+  assert.deepEqual(scopes, [{ installationId: 'connector', unitId: 'community', label: 'Community' }]);
   assert.deepEqual(calls, ['new-profile', 'other-profile']);
 });

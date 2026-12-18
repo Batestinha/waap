@@ -46,7 +46,7 @@ describe('chat archive commands', () => {
 
   it('confines group search to the invoking group scope and keeps results private', async () => {
     const harness = createHarness({ chats: [archiveChat('launch@g.us', 'Launch', 100), archiveChat('ops@g.us', 'Ops', 40)],
-      scopes: [{ scopeId: 'launch', scopeName: 'Launch', chatIds: ['launch@g.us'] }, { scopeId: 'ops', scopeName: 'Ops', chatIds: ['ops@g.us'] }],
+      scopes: [{ unitId: 'launch', scopeName: 'Launch', chatIds: ['launch@g.us'] }, { unitId: 'ops', scopeName: 'Ops', chatIds: ['ops@g.us'] }],
       hitCounts: [{ chatId: 'launch@g.us', count: 2 }, { chatId: 'ops@g.us', count: 9 }] });
     await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search meeting', { context: 'group', chatId: 'launch@g.us' });
     const start = flowStart(harness.flow.startPrivateContinuation.mock.calls[0]?.[0]);
@@ -166,7 +166,7 @@ describe('chat archive commands', () => {
 
   it('asks for scope when a group belongs to several and filters the saved search to that choice', async () => {
     const harness = createHarness({ chats: [archiveChat('launch@g.us', 'Launch', 100), archiveChat('ops@g.us', 'Ops', 40)],
-      scopes: [{ scopeId: 'one', scopeName: 'One', chatIds: ['launch@g.us'] }, { scopeId: 'two', scopeName: 'Two', chatIds: ['launch@g.us', 'ops@g.us'] }],
+      scopes: [{ unitId: 'one', scopeName: 'One', chatIds: ['launch@g.us'] }, { unitId: 'two', scopeName: 'Two', chatIds: ['launch@g.us', 'ops@g.us'] }],
       hitCounts: [{ chatId: 'launch@g.us', count: 3 }, { chatId: 'ops@g.us', count: 1 }] });
     await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search meeting', { context: 'group', chatId: 'launch@g.us' });
     const start = flowStart(harness.flow.startPrivateContinuation.mock.calls[0]?.[0]);
@@ -234,8 +234,8 @@ describe('chat archive commands', () => {
     const harness = createHarness({
       chats,
       scopes: [
-        { scopeId: 'scope-main', scopeName: 'Main', chatIds: ['launch@g.us'] },
-        { scopeId: 'scope-ops', scopeName: 'Operations', chatIds: ['ops@g.us'] }
+        { unitId: 'scope-main', scopeName: 'Main', chatIds: ['launch@g.us'] },
+        { unitId: 'scope-ops', scopeName: 'Operations', chatIds: ['ops@g.us'] }
       ]
     });
     const router = registeredRouter(harness.services);
@@ -276,7 +276,7 @@ describe('chat archive commands', () => {
     ];
     const harness = createHarness({
       chats,
-      scopes: [{ scopeId: 'scope-main', scopeName: 'Main', chatIds: ['managed@g.us'] }]
+      scopes: [{ unitId: 'scope-main', scopeName: 'Main', chatIds: ['managed@g.us'] }]
     });
     const router = registeredRouter(harness.services);
     await route(router, new MockTransportAdapter(), '/chatarchive');
@@ -557,7 +557,7 @@ describe('chat archive commands', () => {
       payload: { text: 'Sent 2 BOTH archive file(s).' }
     });
     expect(harness.audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-main',
+      unitId: 'scope-main',
       targetJson: { chatIds: ['launch@g.us'], format: 'both' }
     }));
   });
@@ -590,7 +590,7 @@ function registeredRouter(services: ReturnType<typeof createHarness>['services']
 function createHarness(input: {
   readable?: { kind: 'some'; chatIds: string[] } | { kind: 'all'; reason: 'bot-admin' };
   chats?: ChatArchiveChatSummary[];
-  scopes?: Array<{ scopeId: string; scopeName: string; chatIds: string[] }>;
+  scopes?: Array<{ unitId: string; scopeName: string; chatIds: string[] }>;
   hitCounts?: Array<{ chatId: string; count: number }>;
 } = {}) {
   const chats = input.chats ?? [archiveChat('launch@g.us', 'Launch Group', 12)];
@@ -601,7 +601,7 @@ function createHarness(input: {
       chatIds: chats.map((chat) => chat.chatId)
     })),
     readableScopesForActor: vi.fn(async () => input.scopes ?? [{
-      scopeId: 'scope-main',
+      unitId: 'scope-main',
       scopeName: 'Main',
       chatIds: chats.map((chat) => chat.chatId)
     }])
@@ -693,7 +693,7 @@ function completedSnapshot(format: 'pdf' | 'html' | 'both'): FlowSessionSnapshot
     chatId: ACTOR_WID,
     conversationChatId: ACTOR_WID,
     identityId: 'identity-member',
-    scopeId: 'scope-main',
+    unitId: 'scope-main',
     expiresAt: new Date('2026-08-14T12:00:00.000Z'),
     state: flowState('format', {
       pending: pendingData(),
@@ -710,7 +710,7 @@ function pendingData() {
     version: 2,
     actorWid: ACTOR_WID,
     candidates: [{ chatId: 'launch@g.us', title: 'Launch Group', label: 'Launch Group — 12 archived messages' }],
-    scopeChoices: [{ scopeId: 'scope-main', label: 'Main', chatIds: ['launch@g.us'] }],
+    scopeChoices: [{ unitId: 'scope-main', label: 'Main', chatIds: ['launch@g.us'] }],
     copy: {
       scopePrompt: 'Choose scope.',
       chatsPrompt: 'Choose chats.',

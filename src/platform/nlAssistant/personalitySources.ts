@@ -16,12 +16,12 @@ export async function personalityHumanAuthors(tx: Prisma.TransactionClient, wids
   return new Map(matches.filter(match => !bots.has(match.resolution.identityId)).map(match => [match.wid, match.resolution.identityId]));
 }
 
-export function historySetting({ scopeId, botIdentityId }: PersonalityKey, accountId: string) {
-  return { whatsAppAccountId: accountId, key: `assistant.personality.historyGroups.${scopeId}.${botIdentityId}` };
+export function historySetting({ unitId, botIdentityId }: PersonalityKey, accountId: string) {
+  return { whatsAppAccountId: accountId, key: `assistant.personality.historyGroups.${unitId}.${botIdentityId}` };
 }
 
-export async function personalitySources(db: Prisma.TransactionClient, scopeId: string, binding: string) {
-  const chats = await db.unitChat.findMany({ where: { unitId: scopeId }, select: { chatId: true } });
+export async function personalitySources(db: Prisma.TransactionClient, unitId: string, binding: string) {
+  const chats = await db.unitChat.findMany({ where: { unitId: unitId }, select: { chatId: true } });
   const links = await db.chatProfile.findMany({
     distinct: ['groupId'],
     where: { group: { chatId: { in: chats.map(c => c.chatId) }, runtimeBindingId: binding, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } } },

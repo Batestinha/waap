@@ -284,7 +284,7 @@ describe('usage summaries', () => {
 });
 
 describe('task pass usage audit', () => {
-  const pending = { actorIdentityId: 'requester', scopeId: 'scope-1', chatSurface: 'private', invocation: 'direct', message: { id: 'msg-1' } };
+  const pending = { actorIdentityId: 'requester', unitId: 'scope-1', chatSurface: 'private', invocation: 'direct', message: { id: 'msg-1' } };
   it('records the accounts, models and tokens one worker pass used, and nothing when it called no model', async () => {
     const { recordAssistantTaskPassUsage } = await import('../.cache/official-plugin-tests/legacy-assistant/commands');
     const records: unknown[] = [];
@@ -297,9 +297,9 @@ describe('task pass usage audit', () => {
       summarizeAssistantModelCalls([], [{ accountId: 'c', code: 'locality' }]));
     await recordAssistantTaskPassUsage({ audit, model: undefined, error: exhausted, outcome: 'failed', workflowId: 'wf-2', pending });
     expect(records).toEqual([
-      { action: 'assistant.task.model', actorIdentityId: 'requester', scopeId: 'scope-1', targetJson: { workflowId: 'wf-1', inputMessageId: 'msg-1' },
+      { action: 'assistant.task.model', actorIdentityId: 'requester', unitId: 'scope-1', targetJson: { workflowId: 'wf-1', inputMessageId: 'msg-1' },
         metadataJson: { outcome: 'final', chatSurface: 'private', invocation: 'direct', model: usage } },
-      { action: 'assistant.task.model', actorIdentityId: 'requester', scopeId: 'scope-1', targetJson: { workflowId: 'wf-2', inputMessageId: 'msg-1' },
+      { action: 'assistant.task.model', actorIdentityId: 'requester', unitId: 'scope-1', targetJson: { workflowId: 'wf-2', inputMessageId: 'msg-1' },
         metadataJson: { outcome: 'failed', chatSurface: 'private', invocation: 'direct', model: expect.objectContaining({ calls: 0, skipped: [{ accountId: 'c', code: 'locality' }] }) } }
     ]);
   });

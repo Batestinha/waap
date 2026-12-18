@@ -22,7 +22,7 @@ export interface ActivityEvent {
   action: string;
   actorWid?: string | null;
   actorDisplayName?: string | null;
-  scopeId?: string | null;
+  unitId?: string | null;
   scopeName?: string | null;
   groupId?: string | null;
   groupChatId?: string | null;
@@ -319,7 +319,7 @@ function ActivityEventCard({ event: row }: { event: ActivityEvent }) {
         { label: 'Time', value: new Date(row.createdAt).toLocaleString() },
         { label: 'Event ID', value: row.id, copy: row.id },
         ...(row.actorWid ? [{ label: 'Actor ID', value: row.actorWid, copy: row.actorWid }] : []),
-        ...(row.scopeId ? [{ label: 'Bot Profile ID', value: row.scopeId, copy: row.scopeId }] : []),
+        ...(row.unitId ? [{ label: 'Unit ID', value: row.unitId, copy: row.unitId }] : []),
         ...(row.groupChatId || row.groupId ? [{ label: 'Group ID', value: row.groupChatId ?? row.groupId }] : []),
         ...(row.targetJson != null ? [{ label: 'Target', value: <pre>{JSON.stringify(redactAuditValue(row.targetJson), null, 2)}</pre> }] : []),
         ...(row.metadataJson != null ? [{ label: 'Metadata', value: <pre>{JSON.stringify(redactAuditValue(row.metadataJson), null, 2)}</pre> }] : [])

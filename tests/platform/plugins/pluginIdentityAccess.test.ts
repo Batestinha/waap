@@ -22,10 +22,10 @@ function fixture() {
       rows.filter(row => row.pluginId === where.pluginId && row.enabled === where.enabled && where.botProfileId.in.includes(row.botProfileId))) }
   };
   vi.spyOn(PluginScopeResolver.prototype, 'resolveGroupScopes').mockResolvedValue([
-    { scopeId: ownScope.id, groupId: group.id, groupWid: group.chatId, managementMode: 'MANAGE' },
-    { scopeId: foreignScope.id, groupId: group.id, groupWid: group.chatId, managementMode: 'MANAGE' }
+    { unitId: ownScope.id, groupId: group.id, groupWid: group.chatId, managementMode: 'MANAGE' },
+    { unitId: foreignScope.id, groupId: group.id, groupWid: group.chatId, managementMode: 'MANAGE' }
   ]);
-  const lineage = vi.spyOn(PluginScopeResolver.prototype, 'resolveEffectiveScopeIds').mockResolvedValue(['ancestor', ownScope.id]);
+  const lineage = vi.spyOn(PluginScopeResolver.prototype, 'resolveEffectiveUnitIds').mockResolvedValue(['ancestor', ownScope.id]);
   const link = { issuer, subject: 'subject', topomareUserId: '22222222-2222-4222-8222-222222222222', identityId: 'identity-1', verifiedAt: new Date(), revokedAt: null };
   const links = { resolveSubjectForIdentity: vi.fn(async () => link) };
   return { db, links, lineage, access: new AccountPluginIdentityAccess(db as unknown as PrismaClient, 'account-1', 'runtime-1', 'fixture.unrelated', issuer, links) };
@@ -35,7 +35,7 @@ describe('host-bound plugin identity access', () => {
   it('binds current membership to the runtime and returns only the owning account and plugin layers', async () => {
     const { access, db, lineage } = fixture();
     const result = await access.listEnabledScopeMemberships('identity-1');
-    expect(result).toEqual([{ scopeId: 'scope-1', groupId: 'group-1', groupWid: 'fixture@g.us', label: 'Fixture group', scopeLabel: 'Fixture scope',
+    expect(result).toEqual([{ unitId: 'scope-1', groupId: 'group-1', groupWid: 'fixture@g.us', label: 'Fixture group', scopeLabel: 'Fixture scope',
       managementMode: 'MANAGE', enabledConfigLayers: [{ enabled: true, value: 'parent' }, { value: 'child' }] }]);
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ runtimeBindingId: 'runtime-1', identityId: 'identity-1', active: true,
       sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] }, group: { is: { runtimeBindingId: 'runtime-1', enrollmentStatus: 'ENROLLED' } } }) }));

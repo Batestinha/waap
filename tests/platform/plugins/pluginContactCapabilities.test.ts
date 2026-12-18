@@ -23,12 +23,12 @@ function fixture() {
   });
   const input = { db: { unit: scope, auditLog } as never, accountId: 'account',
     manifest: { pluginId: 'official.address-book-sync', dangerousActions: ['contact.saveToAddressBook'] } as PluginManifest,
-    scopes: { resolveGroupScopes: async () => state.covered ? [{ scopeId: 'child', groupId: 'group', groupWid: 'group@g.us', managementMode: state.managementMode }] : [],
-      resolveEffectiveScopeIds: async () => ['scope', 'child'] },
+    scopes: { resolveGroupScopes: async () => state.covered ? [{ unitId: 'child', groupId: 'group', groupWid: 'group@g.us', managementMode: state.managementMode }] : [],
+      resolveEffectiveUnitIds: async () => ['scope', 'child'] },
     enabledFor: async () => state.enabled, resolve: (value: string) => identities.resolveStableIdentity(value),
     contactLookupAddresses: (identity: Parameters<typeof identities.contactLookupAddresses>[0]) => identities.contactLookupAddresses(identity), transport, actions: { execute } as never };
   const contacts = createPluginContactCapabilities(input);
-  const request = { scopeId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Fixture Person (Escalada)', expectedName: null, reason: 'fixture' };
+  const request = { unitId: 'scope', groupWid: 'group@g.us', wid, contactName: 'Fixture Person (Escalada)', expectedName: null, reason: 'fixture' };
   return { state, contacts, input, request, execute, scope, unit: scope, auditLog, lid };
 }
 
@@ -51,7 +51,7 @@ describe('plugin contact capability', () => {
     const results = await Promise.all([f.contacts.save(f.request), createPluginContactCapabilities(f.input).save({ ...f.request, wid: f.lid })]);
     expect(results.map(result => result.status)).toEqual(['saved', 'unchanged']);
     expect(f.execute).toHaveBeenCalledTimes(1);
-    expect(f.execute).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'scope', groupId: 'group',
+    expect(f.execute).toHaveBeenCalledWith(expect.objectContaining({ unitId: 'scope', groupId: 'group',
       action: expect.objectContaining({ abortBatchOnFailure: true, contactName: 'Fixture Person (Escalada)' }) }));
   });
 
@@ -76,7 +76,7 @@ describe('plugin contact capability', () => {
   // MANAGE/OBSERVE management mode is no longer checked here.
   it('enforces account, plugin declaration, enabled scope, group coverage, membership and self exclusions', async () => {
     const f = fixture();
-    await expect(f.contacts.save({ ...f.request, scopeId: 'foreign' })).rejects.toThrow('unavailable');
+    await expect(f.contacts.save({ ...f.request, unitId: 'foreign' })).rejects.toThrow('unavailable');
     f.state.enabled = false; await expect(f.contacts.save(f.request)).rejects.toThrow('disabled'); f.state.enabled = true;
     f.state.covered = false; await expect(f.contacts.save(f.request)).rejects.toThrow('Contact writes require a covered group.'); f.state.covered = true;
     f.state.member = false; await expect(f.contacts.save(f.request)).rejects.toThrow('no longer a member'); f.state.member = true;
@@ -89,7 +89,7 @@ describe('plugin contact capability', () => {
     const f = fixture(); await f.contacts.readSaveReceipts('scope');
     expect(f.unit.findFirst).toHaveBeenCalledWith({ where: { id: 'scope', ...usableUnitWhere('account') }, select: { id: true } });
     expect(f.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
-      scopeId: 'scope', action: 'plugin.action.executed', AND: [
+      unitId: 'scope', action: 'plugin.action.executed', AND: [
         { targetJson: { path: ['pluginId'], equals: 'official.address-book-sync' } },
         { targetJson: { path: ['actionType'], equals: 'contact.saveToAddressBook' } }
       ] } }));
@@ -101,7 +101,7 @@ describe('native crew contact delivery', () => {
     const f = fixture();
     const requiredConfig = { enabled: true, audience };
     const sourceEnabled = vi.fn(async () => true);
-    const item = { id: 'item', crewId: 'unit/original-unit', sourceScopeId: 'original-unit', sourceBindingId: 'publisher', value: {
+    const item = { id: 'item', crewId: 'unit/original-unit', sourceUnitId: 'original-unit', sourceBindingId: 'publisher', value: {
       kind: 'saved-contact', wid: f.request.wid, name: 'Crew name', audience, requiredConfig } };
     const db = { botSetting: { findUnique: async () => ({ valueJson: {
       crews: [{ id: 'crew', employerBindingId: 'publisher', workers: [{ bindingId: 'receiver' }] }] } }) },

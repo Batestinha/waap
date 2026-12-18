@@ -184,7 +184,7 @@ export interface HumourEvent {
 }
 
 // Reopening an operator card checks both ends of the exchange with these same archive rules.
-export async function humourEvents(tx: Tx, location: Location, scopeId: string, ids: string[], since: Date, now: Date, semantic = false) {
+export async function humourEvents(tx: Tx, location: Location, unitId: string, ids: string[], since: Date, now: Date, semantic = false) {
   if (!ids.length || !location.chatId.endsWith('@g.us')) return [];
   const group = await tx.waChat.findUnique({ where: { runtimeBindingId_chatId: location }, select: { context: true } });
   if (group?.context !== 'GROUP') return [];
@@ -205,7 +205,7 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
   const setups = await visibleTexts(tx, location, [...new Set(setupIds)], since, now);
   const setupFor = byAlias(setups, location.chatId);
   const bots = targets.filter(d => d.fromMe).flatMap(d => aliases(d.id, location.chatId));
-  const receipts = bots.length ? await tx.assistantThreadMessage.findMany({ where: { ...location, scopeId, fromMe: true, role: 'assistant',
+  const receipts = bots.length ? await tx.assistantThreadMessage.findMany({ where: { ...location, unitId, fromMe: true, role: 'assistant',
     expiresAt: { gt: now }, source: { in: ['assistant.workflow', 'plugin_action_send'] }, providerMessageId: { in: bots } },
     select: { providerMessageId: true } }) : [];
   const verified = new Set(receipts.flatMap(d => aliases(d.providerMessageId, location.chatId)));
@@ -290,7 +290,7 @@ export async function humourEvents(tx: Tx, location: Location, scopeId: string, 
   return events;
 }
 
-export async function humourArchivePage(tx: Tx, location: Location, scopeId: string, since: Date, cursor: Cursor | undefined, now: Date, semantic = false) {
+export async function humourArchivePage(tx: Tx, location: Location, unitId: string, since: Date, cursor: Cursor | undefined, now: Date, semantic = false) {
   const position = cursor && new Date(cursor.time);
   const rows = await tx.waMessage.findMany({
     where: { ...location, AND: [{ OR: [{ fromMe: false }, { messageType: 'reaction' }] }], messageType: { in: [...personalityArchiveTextTypes,'reaction'] },
@@ -300,7 +300,7 @@ export async function humourArchivePage(tx: Tx, location: Location, scopeId: str
   });
   const last = rows.at(-1);
   if (last) return { cursor: { time: last.timestamp.toISOString(), id: last.id },
-    events: await humourEvents(tx, location, scopeId, rows.map(r => r.waMsgId), since, now, semantic) };
+    events: await humourEvents(tx, location, unitId, rows.map(r => r.waMsgId), since, now, semantic) };
 }
 
 export async function recordHumourEvents(tx: Tx, profileId: string, group: string, events: HumourEvent[], changedIds: string[], key: PersonalityKey) {
@@ -330,7 +330,7 @@ export async function recordHumourEvents(tx: Tx, profileId: string, group: strin
   const changed = [...new Set([...data, ...obsolete].map(v => v.practice))];
   if (data.length) await tx.$executeRaw`WITH ranked AS (
     SELECT "sourceKey", dense_rank() OVER (PARTITION BY practice, "memberKey" ORDER BY "occurredAt"::date DESC) AS day
-    FROM "AssistantScopeEvidence" WHERE "profileId"=${profileId} AND "sourceBotIdentityId"=${source.sourceBotIdentityId} AND "sourceScopeId"=${source.sourceScopeId}
+    FROM "AssistantScopeEvidence" WHERE "profileId"=${profileId} AND "sourceBotIdentityId"=${source.sourceBotIdentityId} AND "sourceUnitId"=${source.sourceUnitId}
     AND practice IN (${Prisma.join(changed)}) AND "memberKey" IN (${Prisma.join([...new Set(data.map(v => v.memberKey))])})
   ) DELETE FROM "AssistantScopeEvidence" e USING ranked r WHERE e."profileId"=${profileId} AND e."sourceKey"=r."sourceKey" AND r.day>4`;
   return changed;
@@ -340,7 +340,7 @@ export async function recordHumourEvents(tx: Tx, profileId: string, group: strin
  * Archive writes also advance processedAt, which has a binding-wide index. */
 type UpdateCursor = Cursor & { pending?: { group: string; targets: string[]; reply: string | null; reaction: string | null } | undefined };
 
-export async function changedHumourPage(tx: Tx, binding: string, groups: string[], scopeId: string, since: Date, cursor: UpdateCursor, now: Date, semantic = false) {
+export async function changedHumourPage(tx: Tx, binding: string, groups: string[], unitId: string, since: Date, cursor: UpdateCursor, now: Date, semantic = false) {
   if (!groups.length) return;
   const pending = cursor.pending && groups.includes(cursor.pending.group) ? cursor.pending : undefined;
   let group: string, targets: string[], ids: string[] = [], position: Cursor = { time: cursor.time, id: cursor.id };
@@ -376,5 +376,5 @@ export async function changedHumourPage(tx: Tx, binding: string, groups: string[
   const reply = replies.length > 120 ? replies[119]!.id : null;
   const reaction = reactions.length > 120 ? reactions[119]!.id : null;
   const next: UpdateCursor = { ...position, ...(reply || reaction ? { pending: { group, targets, reply, reaction } } : {}) };
-  return { group, ids, targets, cursor: next, events: await humourEvents(tx, location, scopeId, ids, since, now, semantic) };
+  return { group, ids, targets, cursor: next, events: await humourEvents(tx, location, unitId, ids, since, now, semantic) };
 }

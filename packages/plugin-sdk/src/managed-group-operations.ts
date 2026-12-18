@@ -3,10 +3,8 @@ import type { CreatedGroup } from './transport';
 import type { ChatArchiveReplayResult } from './archive-policy';
 import type { DismantleManagedGroupStep } from './group-lifecycle';
 export interface CommunitySuggestionTargetInput {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   communityJid?: string | undefined;
 }
 
@@ -16,8 +14,8 @@ export interface CommunitySuggestionTarget {
 }
 
 export interface PluginCommunityOperations extends PluginCommunitySubgroupOperations {
-  communityGroupWidForScope(scopeId: string): Promise<string | undefined>;
-  communityAnnouncementGroupWidForScope(scopeId: string): Promise<string | undefined>;
+  communityGroupWidForScope(unitId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForScope(unitId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget(input: CommunitySuggestionTargetInput): Promise<CommunitySuggestionTarget>;
   communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup(groupWid: string): Promise<boolean>;
@@ -27,27 +25,21 @@ export interface PluginCommunityOperations extends PluginCommunitySubgroupOperat
     autoSendInviteV4?: boolean | undefined;
   }): Promise<CreatedGroup>;
   registerManagedGroup(input: {
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     chatId: string;
     displayName?: string | undefined;
   }): Promise<void>;
   detachManagedGroup(input: {
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     chatId: string;
   }): Promise<void>;
   removeParticipant(chatId: string, participantWid: string): Promise<void>;
   leaveGroup(chatId: string): Promise<void>;
   dismantleManagedGroup(input: {
-    unitId?: string | undefined;
     profileId?: string | undefined;
-    /** @deprecated Use unitId for data and profileId for settings. */
-    scopeId: string;
+    unitId: string;
     chatId: string;
     reason?: string | undefined;
   }): Promise<{

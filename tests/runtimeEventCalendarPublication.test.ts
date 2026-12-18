@@ -35,7 +35,7 @@ async function fixture() {
   resources.push({ rootDir, registry });
   const db = eventsDatabase(registry);
   insertEvent(db, {
-    id: 'evt-multiday', scopeId: 'scope-1', profileId: 'climbing', profileRevision: 'revision-1',
+    id: 'evt-multiday', unitId: 'scope-1', profileId: 'climbing', profileRevision: 'revision-1',
     profileLabel: 'Climbing', origin: 'created', eventStatus: 'active', groupLifecycleStatus: 'poll_closed',
     calendarStatus: 'included', calendarId: 'events', calendarOwnershipStatus: 'assigned',
     actorIdentityId: 'creator', actorWid: 'creator@c.us', actorLabel: 'Creator',
@@ -60,7 +60,7 @@ async function fixture() {
       workspaceConnectorOidcClientSecret: 'isolated-workspace-fixture'
     } as AppConfig,
     databases: registry, services,
-    enabledFor: vi.fn(async (scopeId: string) => scopeId === 'scope-1'),
+    enabledFor: vi.fn(async (unitId: string) => unitId === 'scope-1'),
     configFor: vi.fn(async () => config)
   } as unknown as PluginRuntimeContext;
   return { context, db, services, config };
@@ -71,10 +71,10 @@ it('publishes through the runtime Workspace service and preserves the complete m
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   await expect(publishEventCalendarFromOperator({
-    context, request: { scopeId: 'scope-1', calendarId: 'events' }
+    context, request: { unitId: 'scope-1', calendarId: 'events' }
   })).resolves.toMatchObject({ ok: true, attempted: true, endpointUrl: 'workspace-connector' });
   expect(services.call).toHaveBeenCalledWith(expect.objectContaining({
-    serviceId: 'official.workspace-connector.projection.v1', method: 'replace', scopeId: 'scope-1',
+    serviceId: 'official.workspace-connector.projection.v1', method: 'replace', unitId: 'scope-1',
     input: expect.objectContaining({
       capabilityId: 'calendar.feed.replace.v1', resourceKey: 'events',
       payload: expect.objectContaining({
@@ -90,14 +90,14 @@ it('publishes through the runtime Workspace service and preserves the complete m
 it('rejects disabled scopes and invalid requests before entering the publisher', async () => {
   const { context, services, config } = await fixture();
   await expect(publishEventCalendarFromOperator({
-    context, request: { scopeId: 'other-scope', calendarId: 'events' }
+    context, request: { unitId: 'other-scope', calendarId: 'events' }
   })).rejects.toThrow('not enabled');
   await expect(publishEventCalendarFromOperator({
-    context, request: { scopeId: 'scope-1', calendarId: 'events', endpointUrl: 'https://untrusted.example' }
+    context, request: { unitId: 'scope-1', calendarId: 'events', endpointUrl: 'https://untrusted.example' }
   })).rejects.toThrow();
   config.enabled = false;
   await expect(publishEventCalendarFromOperator({
-    context, request: { scopeId: 'scope-1', calendarId: 'events' }
+    context, request: { unitId: 'scope-1', calendarId: 'events' }
   })).rejects.toThrow('not enabled');
   expect(services.call).not.toHaveBeenCalled();
 });
@@ -108,7 +108,7 @@ it('records Workspace failure for recovery without falling back to legacy publis
   const fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   await expect(publishEventCalendarFromOperator({
-    context, request: { scopeId: 'scope-1', calendarId: 'events' }
+    context, request: { unitId: 'scope-1', calendarId: 'events' }
   })).resolves.toMatchObject({ ok: false, error: 'Workspace unavailable' });
   expect(getCalendarPublicationStatus(db, 'scope-1', 'events')).toMatchObject({
     ok: false, lastError: 'Workspace unavailable'

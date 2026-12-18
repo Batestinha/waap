@@ -29,7 +29,7 @@ export interface ScopeTransferGroupPlan {
 
 export interface ScopeTransferPlan {
   schemaVersion: 1;
-  scopeId: string;
+  unitId: string;
   scopeName: string;
   from: ScopeTransferEndpoint;
   to: ScopeTransferEndpoint;
@@ -68,7 +68,7 @@ export interface ScopeTransferReceipt {
   rekeyedIds: Record<string, string[]>;
   remappedGroupIdFields: Array<{ table: 'AccessRestriction'; id: string; previous: unknown }>;
   personality?: { id: string; botIdentityId: string } | undefined;
-  voiceAssignment?: { botIdentityId: string; scopeId: string; voiceId: string; assignedAt: string } | undefined;
+  voiceAssignment?: { botIdentityId: string; unitId: string; voiceId: string; assignedAt: string } | undefined;
   droppedAccessRecords: number;
   /** Plugins enabled for the scope at apply: from now on they act through the target bot. */
   enabledPlugins: string[];
@@ -102,17 +102,17 @@ async function endpointFor(db: Prisma.TransactionClient, bindingId: string): Pro
  */
 export interface ScopeTransferHostRoles {
   /** Scopes the bot's members' archive website serves (active mode only). */
-  chatArchiveScopeIds: string[];
+  chatArchiveUnitIds: string[];
   /** The bot is the login-code (MFA) and workspace-registration sender. */
   registrationSender: boolean;
 }
 
 export async function planScopeAccountTransfer(db: Prisma.TransactionClient, input: {
-  scopeId: string; toBindingId: string;
+  unitId: string; toBindingId: string;
   /** The console's view of each binding's host roles; absent in tools without access to the env files. */
   hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
 }): Promise<ScopeTransferPlan> {
-  const scope = await db.unit.findFirst({ where: { id: input.scopeId, kind: { not: 'ACCOUNT' } },
+  const scope = await db.unit.findFirst({ where: { id: input.unitId, kind: { not: 'ACCOUNT' } },
     select: { id: true, name: true, whatsAppAccountId: true, chats: { select: { chatId: true } } } });
   if (!scope?.whatsAppAccountId) throw new Error('This community or group has no responsible account.');
   const sourceBinding = await db.runtimeBinding.findUnique({ where: { whatsAppAccountId: scope.whatsAppAccountId }, select: { id: true } });
@@ -150,7 +150,7 @@ export async function planScopeAccountTransfer(db: Prisma.TransactionClient, inp
     if (!roles) {
       notes.push(`The source's host roles could not be read; check its archive website and login-code sender settings before applying.`);
     } else {
-      if (roles.chatArchiveScopeIds.includes(scope.id)) {
+      if (roles.chatArchiveUnitIds.includes(scope.id)) {
         blockers.push(`The source bot’s member archive site serves this unit. Move the website role to the target first so the source bot can start after the move.`);
       }
       if (roles.registrationSender && await isRegistrationScope(db, profileIds)) {
@@ -191,18 +191,18 @@ export async function planScopeAccountTransfer(db: Prisma.TransactionClient, inp
   notes.push("WhatsApp sees the target bot as a new sender. Its private-message guard starts empty: someone who runs a command becomes a requester for a few hours and only waits behind the hourly new-chat budget, but unsolicited private messages (newcomer welcomes, private reminders, nudges) to people who never wrote to the target bot are capped as first contacts per day. Contacts are not copied: that would bypass the guard.");
   notes.push("Plugin jobs and plugin databases move in their own steps (jobs: stop the source first; databases: each plugin's onScopeTransfer).");
 
-  const sourceScoped = { runtimeBindingId: from.bindingId, scopeId: scope.id };
+  const sourceScoped = { runtimeBindingId: from.bindingId, unitId: scope.id };
   const [restrictions, rateLimits, accessRecords, flows, workflows, archiveLinks] = await Promise.all([
     db.accessRestriction.count({ where: sourceScoped }),
     db.actionRateLimit.count({ where: sourceScoped }),
     db.identityAccessRecord.count({ where: sourceScoped }),
     db.flowSession.count({ where: { ...sourceScoped, status: 'ACTIVE' } }),
     db.workflowRun.count({ where: { ...sourceScoped, status: { notIn: ['completed', 'failed', 'cancelled'] } } }),
-    db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: from.bindingId, scopeId: scope.id, validUntil: null } })
+    db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: from.bindingId, unitId: scope.id, validUntil: null } })
   ]);
   const body = {
     schemaVersion: 1 as const,
-    scopeId: scope.id,
+    unitId: scope.id,
     scopeName: scope.name,
     from: { accountId: from.accountId, bindingId: from.bindingId },
     to: { accountId: to.accountId, bindingId: to.bindingId },
@@ -224,7 +224,7 @@ const remapIds = (value: unknown, map: Map<string, string>): unknown =>
   Array.isArray(value) ? value.map((id) => (typeof id === 'string' ? map.get(id) ?? id : id)) : value;
 
 export async function applyScopeAccountTransfer(db: Db, input: {
-  scopeId: string;
+  unitId: string;
   toBindingId: string;
   /** The fingerprint of the plan the operator reviewed. */
   fingerprint: string;
@@ -241,7 +241,7 @@ export async function applyScopeAccountTransfer(db: Db, input: {
     if (plan.blockers.length) throw new Error(plan.blockers.join(' '));
     const record = await tx.scopeAccountTransfer.create({
       data: {
-        scopeId: plan.scopeId, fromAccountId: plan.from.accountId, toAccountId: plan.to.accountId,
+        unitId: plan.unitId, fromAccountId: plan.from.accountId, toAccountId: plan.to.accountId,
         fromBindingId: plan.from.bindingId, toBindingId: plan.to.bindingId, status: 'applying',
         actor: input.actor, reason: input.reason, planJson: plan as unknown as Prisma.InputJsonValue
       }
@@ -313,10 +313,10 @@ export async function applyScopeAccountTransfer(db: Db, input: {
       }
     }
     // 4. Ownership and the rows keyed by account or binding.
-    await tx.unit.update({ where: { id: plan.scopeId, whatsAppAccountId: plan.from.accountId }, data: { whatsAppAccountId: plan.to.accountId } });
+    await tx.unit.update({ where: { id: plan.unitId, whatsAppAccountId: plan.from.accountId }, data: { whatsAppAccountId: plan.to.accountId } });
     receipt.succeededSource = (await tx.unit.count({ where: { whatsAppAccountId: plan.from.accountId, kind: { not: 'ACCOUNT' }, chats: { some: {} } } })) === 0;
     const ids = async (name: string, rows: Promise<Array<{ id: string }>>) => { receipt.rekeyedIds[name] = (await rows).map(row => row.id); return receipt.rekeyedIds[name]!; };
-    const bindingScoped = { runtimeBindingId: plan.from.bindingId, scopeId: plan.scopeId };
+    const bindingScoped = { runtimeBindingId: plan.from.bindingId, unitId: plan.unitId };
     for (const row of await tx.accessRestriction.findMany({ where: bindingScoped, select: { id: true, allowedGroupIds: true } })) {
       receipt.remappedGroupIdFields.push({ table: 'AccessRestriction', id: row.id, previous: row.allowedGroupIds });
       await tx.accessRestriction.update({ where: { id: row.id }, data: { runtimeBindingId: plan.to.bindingId,
@@ -331,7 +331,7 @@ export async function applyScopeAccountTransfer(db: Db, input: {
       status: 'applied', appliedAt: now, receiptJson: receipt as unknown as Prisma.InputJsonValue
     } });
     await tx.auditLog.create({ data: { action: 'scope.account_transfer.applied',
-      targetJson: { unitId: plan.scopeId, transferId: record.id, from: plan.from, to: plan.to } as unknown as Prisma.InputJsonValue,
+      targetJson: { unitId: plan.unitId, transferId: record.id, from: plan.from, to: plan.to } as unknown as Prisma.InputJsonValue,
       metadataJson: { actor: input.actor, reason: input.reason, fingerprint: plan.fingerprint } } });
     return receipt;
   }, { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -350,12 +350,12 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     if (record.status !== 'applied' || !record.receiptJson) throw new Error(`Transfer ${record.id} is ${record.status}; only an applied transfer can be rolled back.`);
     const receipt = record.receiptJson as unknown as ScopeTransferReceipt;
     const fromBinding = await tx.runtimeBinding.findUniqueOrThrow({ where: { id: record.fromBindingId }, select: { account: { select: { identityId: true } } } });
-    const later = await tx.scopeAccountTransfer.findFirst({ where: { scopeId: record.scopeId, status: 'applied', appliedAt: { gt: record.appliedAt! } }, select: { id: true } });
+    const later = await tx.scopeAccountTransfer.findFirst({ where: { unitId: record.unitId, status: 'applied', appliedAt: { gt: record.appliedAt! } }, select: { id: true } });
     if (later) throw new Error('A later transfer must be rolled back first.');
-    await tx.unit.update({ where: { id: record.scopeId, whatsAppAccountId: record.toAccountId }, data: { whatsAppAccountId: record.fromAccountId } });
+    await tx.unit.update({ where: { id: record.unitId, whatsAppAccountId: record.toAccountId }, data: { whatsAppAccountId: record.fromAccountId } });
     if (!receipt.unitTransfer) {
       // Old receipts actually moved a profile. Restore exactly that recorded change.
-      await tx.botProfile.update({ where: { id: record.scopeId, whatsAppAccountId: record.toAccountId }, data: { whatsAppAccountId: record.fromAccountId } });
+      await tx.botProfile.update({ where: { id: record.unitId, whatsAppAccountId: record.toAccountId }, data: { whatsAppAccountId: record.fromAccountId } });
     }
     for (const move of receipt.scopeGroupMoves) {
       await tx.chatProfile.update({ where: { id: move.id }, data: { groupId: move.groupId, inheritedFromCommunityGroupId: move.inheritedFromCommunityGroupId } });
@@ -402,7 +402,7 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
     }
     await tx.scopeAccountTransfer.update({ where: { id: record.id }, data: { status: 'rolled-back', rolledBackAt: now } });
     await tx.auditLog.create({ data: { action: 'scope.account_transfer.rolled_back',
-      targetJson: { unitId: record.scopeId, transferId: record.id } as Prisma.InputJsonValue, metadataJson: { actor: input.actor, reason: input.reason } } });
+      targetJson: { unitId: record.unitId, transferId: record.id } as Prisma.InputJsonValue, metadataJson: { actor: input.actor, reason: input.reason } } });
     return { transferId: record.id, rolledBackAt: now.toISOString() };
   }, { timeout: 60_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }

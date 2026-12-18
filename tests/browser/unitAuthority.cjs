@@ -59,7 +59,7 @@ const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccoun
     for (const width of [360,1280]) for (const theme of ['light','dark']) {
       await page.setViewport({ width, height: 820 });
       for (const [path,needle] of [['/bots','By crew'],['/units','Hiking Club'],['/units?unitId=u','Serving bots'],
-        ['/units?scopeId=legacy','Bot profiles'],['/chat','Garden, Schedule +2']]) {
+        ['/units?unitId=legacy','Bot profiles'],['/chat','Garden, Schedule +2']]) {
         await open(path, needle);
         await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
         await page.keyboard.press('Tab');

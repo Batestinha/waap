@@ -27,18 +27,18 @@ const root: TopologyCoverageRoot = {
 describe('topology coverage decisions', () => {
   it('enforces the root scopes and blocked groups on plugin decisions', () => {
     const child = { enrollmentStatus: EnrollmentStatus.DISCOVERED };
-    expect(validateTopologyCoverageDecision({ attachScopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }, { child, root }))
-      .toEqual({ ok: true, decision: { scopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' } });
-    expect(validateTopologyCoverageDecision({ attachScopeIds: ['scope-elsewhere'] }, { child, root }))
+    expect(validateTopologyCoverageDecision({ attachUnitIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }, { child, root }))
+      .toEqual({ ok: true, decision: { unitIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' } });
+    expect(validateTopologyCoverageDecision({ attachUnitIds: ['scope-elsewhere'] }, { child, root }))
       .toMatchObject({ ok: false, reason: expect.stringContaining('scope-elsewhere') });
-    expect(validateTopologyCoverageDecision({ attachScopeIds: 'scope-community' }, { child, root })).toMatchObject({ ok: false });
-    expect(validateTopologyCoverageDecision({ attachScopeIds: [], managementMode: 'take-over' }, { child, root })).toMatchObject({ ok: false });
+    expect(validateTopologyCoverageDecision({ attachUnitIds: 'scope-community' }, { child, root })).toMatchObject({ ok: false });
+    expect(validateTopologyCoverageDecision({ attachUnitIds: [], managementMode: 'take-over' }, { child, root })).toMatchObject({ ok: false });
     expect(validateTopologyCoverageDecision(undefined, { child, root }))
-      .toEqual({ ok: true, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
+      .toEqual({ ok: true, decision: { unitIds: [], enroll: false, managementMode: 'keep' } });
     expect(validateTopologyCoverageDecision(
-      { attachScopeIds: ['scope-community'], enroll: true },
+      { attachUnitIds: ['scope-community'], enroll: true },
       { child: { enrollmentStatus: EnrollmentStatus.LEFT }, root }
-    )).toEqual({ ok: true, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
+    )).toEqual({ ok: true, decision: { unitIds: [], enroll: false, managementMode: 'keep' } });
   });
 });
 
@@ -152,7 +152,7 @@ describe('GroupManager coverage writer', () => {
     const provider = providerReturning({
       kind: 'decided',
       pluginId: PLUGIN,
-      decision: { scopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
+      decision: { unitIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
     });
     const { manager, onGroupScopeCovered } = managerFor(db, provider);
 
@@ -169,7 +169,7 @@ describe('GroupManager coverage writer', () => {
       update: { inheritedFromCommunityGroupId: 'root-group', derivedByPluginId: PLUGIN }
     }));
     expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-community', derivedByPluginId: PLUGIN, managementMode: ManagementMode.MANAGE
+      unitId: 'scope-community', derivedByPluginId: PLUGIN, managementMode: ManagementMode.MANAGE
     }));
   });
 
@@ -189,7 +189,7 @@ describe('GroupManager coverage writer', () => {
 
   it('leaves the links of a group the bot has left untouched', async () => {
     const { db, writes } = childDb({ childStatus: EnrollmentStatus.LEFT });
-    const provider = providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
+    const provider = providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { unitIds: [], enroll: false, managementMode: 'keep' } });
     const { manager } = managerFor(db, provider);
 
     await registerChild(manager);
@@ -258,7 +258,7 @@ function withCommunityUnit(db: Record<string, unknown>, writes: Array<{ op: stri
 }
 
 describe('community units follow only a bot that manages the community (B.2)', () => {
-  const withdraw = () => providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { scopeIds: [], enroll: false, managementMode: 'keep' } });
+  const withdraw = () => providerReturning({ kind: 'decided', pluginId: PLUGIN, decision: { unitIds: [], enroll: false, managementMode: 'keep' } });
 
   it('keeps the child in the shared community when an observing bot without a profile at the root decides', async () => {
     const { db, writes } = childDb({ childStatus: EnrollmentStatus.ENROLLED, rootMode: ManagementMode.OBSERVE, rootProfiles: false });
@@ -349,12 +349,12 @@ describe('plugin topology coverage provider', () => {
   it('sends a bounded envelope and validates the answer', async () => {
     const { provider, dispatcher } = providerWith([{ pluginId: PLUGIN, enabled: true }], {
       kind: 'answered',
-      value: { attachScopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
+      value: { attachUnitIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
     });
     await expect(provider.decide(request)).resolves.toEqual({
       kind: 'decided',
       pluginId: PLUGIN,
-      decision: { scopeIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
+      decision: { unitIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
     });
     const [pluginId, envelope] = dispatcher.resolveTopologyCoverage.mock.calls[0] as unknown as [string, Record<string, unknown>];
     expect(pluginId).toBe(PLUGIN);
@@ -365,8 +365,8 @@ describe('plugin topology coverage provider', () => {
       root: {
         groupId: 'root-group',
         attachedScopes: [
-          { scopeId: 'scope-community', name: 'Ops', collectionKind: BotProfileKind.GROUP_BUNDLE },
-          { scopeId: 'scope-standalone', name: 'Solo', collectionKind: BotProfileKind.STANDALONE_GROUP }
+          { unitId: 'scope-community', name: 'Ops', collectionKind: BotProfileKind.GROUP_BUNDLE },
+          { unitId: 'scope-standalone', name: 'Solo', collectionKind: BotProfileKind.STANDALONE_GROUP }
         ]
       }
     });
@@ -378,7 +378,7 @@ describe('plugin topology coverage provider', () => {
       .resolves.toEqual({ kind: 'denied', pluginId: PLUGIN, reason: 'timed out after 3000 ms' });
     await expect(providerWith([{ pluginId: PLUGIN, enabled: true }], { kind: 'unavailable', reason: 'not loaded' }).provider.decide(request))
       .resolves.toMatchObject({ kind: 'denied' });
-    await expect(providerWith([{ pluginId: PLUGIN, enabled: true }], { kind: 'answered', value: { attachScopeIds: ['other'] } }).provider.decide(request))
+    await expect(providerWith([{ pluginId: PLUGIN, enabled: true }], { kind: 'answered', value: { attachUnitIds: ['other'] } }).provider.decide(request))
       .resolves.toMatchObject({ kind: 'denied', reason: expect.stringContaining('other') });
   });
 });

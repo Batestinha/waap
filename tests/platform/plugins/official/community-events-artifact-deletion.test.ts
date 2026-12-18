@@ -9,7 +9,7 @@ describe('community events artifact deletion', () => {
       all: vi.fn().mockReturnValue([
         artifactRow({ id: 'old-poll', messageId: 'poll-message' }),
         artifactRow({ id: 'old-hint', messageId: 'hint-message', kind: 'calendar_hint' }),
-        artifactRow({ id: 'other-scope', messageId: 'other-message', scopeId: 'scope-2' })
+        artifactRow({ id: 'other-scope', messageId: 'other-message', unitId: 'scope-2' })
       ]),
       run
     } as unknown as PluginDatabase;
@@ -17,7 +17,7 @@ describe('community events artifact deletion', () => {
 
     const result = await deleteEventArtifacts({
       db,
-      event: { id: 'event-1', scopeId: 'scope-1' },
+      event: { id: 'event-1', unitId: 'scope-1' },
       deleteMessage,
       artifactIds: ['old-hint', 'other-scope']
     });
@@ -44,7 +44,7 @@ describe('community events artifact deletion', () => {
 
     await expect(deleteEventArtifacts({
       db,
-      event: { id: 'event-1', scopeId: 'scope-1' },
+      event: { id: 'event-1', unitId: 'scope-1' },
       deleteMessage,
       artifactIds: []
     })).resolves.toMatchObject({ attempted: 0, deleted: [], failed: [] });
@@ -56,12 +56,12 @@ function artifactRow(input: {
   id: string;
   messageId: string;
   kind?: 'poll' | 'calendar_hint';
-  scopeId?: string;
+  unitId?: string;
 }) {
   return {
     id: input.id,
     event_id: 'event-1',
-    scope_id: input.scopeId ?? 'scope-1',
+    scope_id: input.unitId ?? 'scope-1',
     kind: input.kind ?? 'poll',
     delivery_key: 'initial',
     chat_id: 'announcements@g.us',

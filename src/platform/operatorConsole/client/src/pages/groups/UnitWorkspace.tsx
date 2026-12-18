@@ -65,12 +65,12 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const [failure, fail] = useState('');
   if (!data) return error ? <Alert tone="error" title={error} /> : <LoadingIndicator />;
   const { managed, unassigned } = data.units;
-  const legacy = params.get('scopeId');
+  const legacy = params.get('profileId');
   const exact = managed.find(u => u.profiles.some(p => p.id === legacy));
   const matches = exact ? [exact] : legacy ? managed.filter(u => u.profiles.some(p => p.importedFrom === legacy)) : [];
   const selected = chatId ? managed.find(u => u.chats.some(c => c.chatId === chatId) || identityId && u.id === 'direct:person:' + identityId)
     : managed.find(u => u.id === params.get('unitId')) ?? (matches.length === 1 ? matches[0] : undefined);
-  const open = (unitId: string) => setParams({ unitId, ...(legacy && { scopeId: legacy }) });
+  const open = (unitId: string) => setParams({ unitId, ...(legacy && { profileId: legacy }) });
   if (selected) return <Space direction="vertical" className="full-width">
     {!chatId && <Button onClick={() => setParams({})}>All units</Button>}
     <UnitEditor key={[selected.id, params.get('tab'), legacy, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
@@ -188,7 +188,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     showLanguage(editLanguage);
     if (id) pick(id);
     go(next);
-    if (!embedded) setParams({ unitId: u.id, tab: next, ...(editLanguage && { scopeTab: 'language' }), ...(next === 'profiles' && { scopeId: id ?? selected }) }, { preventScrollReset: true });
+    if (!embedded) setParams({ unitId: u.id, tab: next, ...(editLanguage && { scopeTab: 'language' }), ...(next === 'profiles' && { profileId: id ?? selected }) }, { preventScrollReset: true });
   };
   const overview = <>
     <Section title="Responsibility" description={u.responsible}>
@@ -232,7 +232,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       <Button disabled={busy || !name.trim()} onClick={() => change('newProfile', { name, ...(source && { source }) })}>
         {source ? u.profiles.some(p => p.id === source) ? 'Duplicate' : 'Import independent copy' : 'Create'}</Button>
     </details>
-    {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} scopeId={profile.id} runtimeBindingId={bindingId} language={language} />}
+    {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} profileId={profile.id} runtimeBindingId={bindingId} language={language} />}
   </Section>;
   const coverage = <Section title="Chat coverage">
     <ComboBox aria-label="Filter coverage" value={unchecked} onChange={filter} options={['all','gaps','unchecked'].map(value => ({ value, label: value }))} />

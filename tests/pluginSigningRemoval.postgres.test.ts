@@ -47,7 +47,7 @@ const databaseUrl = process.env.WABP_PLUGIN_ADOPTION_POSTGRES_TEST_DATABASE_URL?
       const before = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
         'SELECT id, version, "installedPath", "checksumSha256", "dataVersion" FROM "PluginInstallation" ORDER BY id');
       const instances = await db.$queryRawUnsafe('SELECT * FROM "PluginInstance"');
-      sql(readFileSync('prisma/migrations/20260914220000_remove_plugin_signing/migration.sql', 'utf8'));
+      sql(readFileSync('prisma/upgrades/20260914220000_remove_plugin_signing/migration.sql', 'utf8'));
       expect(await db.$queryRawUnsafe('SELECT id, version, "installedPath", "checksumSha256", "dataVersion" FROM "PluginInstallation" ORDER BY id'))
         .toEqual(before);
       expect(await db.$queryRawUnsafe('SELECT * FROM "PluginInstance"')).toEqual(instances);

@@ -11,7 +11,7 @@ export type ChatArchiveReadableChatSet =
   | { kind: 'some'; chatIds: string[] };
 
 export interface ChatArchiveReadableScope {
-  scopeId: string;
+  unitId: string;
   scopeName: string;
   chatIds: string[];
 }
@@ -49,10 +49,10 @@ export class ChatArchiveAccessService {
   private async applyConfinements(identityId: string, readable: Set<string>): Promise<void> {
     const confinements = await this.confinements.confinementsFor([identityId]);
     if (confinements.length === 0) return;
-    const scopeIds = [...new Set(confinements.flatMap((confinement) => confinement.scopeIds))];
+    const unitIds = [...new Set(confinements.flatMap((confinement) => confinement.unitIds))];
     const allowedGroupIds = [...new Set(confinements.flatMap((confinement) => confinement.allowedGroupIds))];
     const [links, allowed] = await Promise.all([
-      this.db.unitChat.findMany({ where: { unitId: { in: scopeIds } }, select: { unitId: true, chatId: true } }),
+      this.db.unitChat.findMany({ where: { unitId: { in: unitIds } }, select: { unitId: true, chatId: true } }),
       allowedGroupIds.length
         ? this.db.groupRegistry.findMany({
           where: { runtimeBindingId: this.runtimeBindingId, id: { in: allowedGroupIds } },
@@ -84,13 +84,13 @@ export class ChatArchiveAccessService {
       select: { chatId: true, unit: { select: { id: true, name: true } } } });
     const scopes = new Map<string, ChatArchiveReadableScope>();
     for (const { chatId, unit } of memberships) {
-      const row = scopes.get(unit.id) ?? { scopeId: unit.id, scopeName: unit.name, chatIds: [] };
+      const row = scopes.get(unit.id) ?? { unitId: unit.id, scopeName: unit.name, chatIds: [] };
       row.chatIds.push(chatId);
       scopes.set(unit.id, row);
     }
     return [...scopes.values()]
       .map((scope) => ({ ...scope, chatIds: uniqueStrings(scope.chatIds).sort() }))
-      .sort((left, right) => left.scopeName.localeCompare(right.scopeName) || left.scopeId.localeCompare(right.scopeId));
+      .sort((left, right) => left.scopeName.localeCompare(right.scopeName) || left.unitId.localeCompare(right.unitId));
   }
 }
 

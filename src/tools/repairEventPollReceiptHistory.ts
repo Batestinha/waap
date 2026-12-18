@@ -134,7 +134,7 @@ export interface EventPollReceiptRepairPlan {
   operation: 'repair-event-poll-receipt-history';
   repairId: string;
   eventId: string;
-  scopeId: string;
+  unitId: string;
   groupId: string | null;
   eventStatus: string;
   groupLifecycleStatus: string;
@@ -175,7 +175,7 @@ interface PollCoverage {
 interface CentralReceiptRecord {
   id: string;
   action: string;
-  scopeId: string | null;
+  unitId: string | null;
   groupId: string | null;
   targetJson: unknown;
   metadataJson: unknown;
@@ -552,7 +552,7 @@ async function buildRepairPlan(
     operation: 'repair-event-poll-receipt-history',
     repairId: repairIdFor(event, cutoff),
     eventId,
-    scopeId: event.scope_id,
+    unitId: event.scope_id,
     groupId: event.group_id,
     eventStatus: event.event_status,
     groupLifecycleStatus: event.group_lifecycle_status,
@@ -710,7 +710,7 @@ function requireEvent(db: DatabaseSync, eventId: string): EventRow {
 function requireRepairableEvent(db: DatabaseSync, plan: EventPollReceiptRepairPlan): EventRow {
   const event = requireEvent(db, plan.eventId);
   if (
-    event.scope_id !== plan.scopeId
+    event.scope_id !== plan.unitId
     || event.group_id !== plan.groupId
     || event.event_status !== plan.eventStatus
     || event.group_lifecycle_status !== plan.groupLifecycleStatus
@@ -876,7 +876,7 @@ function prismaCentralReceiptStore(prisma: PrismaClient): CentralReceiptStore {
     async find(id) {
       return prisma.auditLog.findUnique({
         where: { id },
-        select: { id: true, action: true, scopeId: true, groupId: true, targetJson: true, metadataJson: true }
+        select: { id: true, action: true, unitId: true, groupId: true, targetJson: true, metadataJson: true }
       });
     },
     async create(record) {
@@ -884,7 +884,7 @@ function prismaCentralReceiptStore(prisma: PrismaClient): CentralReceiptStore {
         data: {
           id: record.id,
           action: record.action,
-          ...(record.scopeId ? { scopeId: record.scopeId } : {}),
+          ...(record.unitId ? { unitId: record.unitId } : {}),
           ...(record.groupId ? { groupId: record.groupId } : {}),
           targetJson: record.targetJson as Prisma.InputJsonValue,
           metadataJson: record.metadataJson as Prisma.InputJsonValue
@@ -898,7 +898,7 @@ function centralReceiptRecord(receipt: EventPollReceiptRepairReceipt): CentralRe
   return {
     id: centralReceiptId(receipt.repairId),
     action: REPAIR_ACTION,
-    scopeId: receipt.plan.scopeId,
+    unitId: receipt.plan.unitId,
     groupId: receipt.plan.groupId,
     targetJson: {
       eventId: receipt.plan.eventId,

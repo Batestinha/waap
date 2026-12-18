@@ -221,7 +221,7 @@ describe('official.doas', () => {
       knownType: 'bot_group',
       accessPlanes: ['group_admin'],
       actorIdentityId: 'identity-admin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       catalog: {
@@ -577,7 +577,7 @@ describe('official.doas', () => {
     if (!preview || !execute) throw new Error('missing doas assistant tools');
 
     const toolContext = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       actor: {
@@ -672,7 +672,7 @@ describe('official.doas', () => {
     const input = {
       actorWid: 'admin@c.us',
       actorIdentityId: 'identity-admin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       question: 'Climbing?',
@@ -704,7 +704,7 @@ describe('official.doas', () => {
     expect(audit.record).toHaveBeenCalledTimes(2);
     expect(audit.record).toHaveBeenLastCalledWith(expect.objectContaining({
       action: 'doas.poll.published',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       metadataJson: expect.objectContaining({
         idempotencyKeyProvided: true,
@@ -740,7 +740,7 @@ describe('official.doas', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'event@g.us',
         managementMode: 'MANAGE'
@@ -769,7 +769,7 @@ describe('official.doas', () => {
       providerPluginId: 'official.doas',
       serviceId: DOAS_PRIVATE_POLL_SERVICE_ID,
       method: DOAS_PRIVATE_POLL_PUBLISH_METHOD,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'event@g.us',
       actorIdentityId: 'identity-organizer',
       actorWid: 'organizer@c.us'
@@ -813,7 +813,7 @@ describe('official.doas', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'event@g.us',
         managementMode: 'MANAGE'
@@ -841,7 +841,7 @@ describe('official.doas', () => {
       providerPluginId: 'official.doas',
       serviceId: DOAS_PRIVATE_POLL_SERVICE_ID,
       method: DOAS_PRIVATE_POLL_PUBLISH_METHOD,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'event@g.us',
       actorIdentityId: 'identity-organizer',
       actorWid: 'organizer@c.us'
@@ -892,7 +892,7 @@ describe('official.doas', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'event@g.us',
         managementMode: 'MANAGE'
@@ -915,7 +915,7 @@ describe('official.doas', () => {
       callerOwnedData: [{ resource: 'transport.poll-history' }],
       providerPluginId: 'official.doas',
       serviceId: DOAS_PRIVATE_POLL_SERVICE_ID,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'event@g.us',
       actorIdentityId: 'identity-organizer',
       actorWid: 'organizer@c.us'
@@ -963,7 +963,7 @@ describe('official.doas', () => {
       actorIdentityId: 'identity-organizer',
       actorWid: 'organizer@c.us',
       sourcePluginId: 'official.poll-assistant',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-id',
       recipientDeliveryChatId: 'recipient@lid',
       deliveryChatId: 'recipient@lid'
@@ -1015,7 +1015,7 @@ describe('official.doas', () => {
       actorIdentityId: 'identity-organizer',
       actorWid: 'organizer@c.us',
       sourcePluginId: 'official.poll-assistant',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-id'
     });
 
@@ -1036,7 +1036,7 @@ describe('official.doas', () => {
     }, {
       actorWid: 'admin@c.us',
       actorIdentityId: 'identity-admin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       question: 'Climbing?',
       options: ['Yes', 'No'],
@@ -1063,7 +1063,7 @@ describe('official.doas', () => {
     }, {
       actorWid: 'admin@c.us',
       actorIdentityId: 'identity-admin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       question: 'Climbing?',
       options: ['Yes', 'No'],
@@ -1084,7 +1084,7 @@ describe('official.doas', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
@@ -1109,7 +1109,7 @@ describe('official.doas', () => {
       providerPluginId: 'official.doas',
       serviceId: 'official.doas.poll.v1',
       method: 'publish',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-admin',
       actorWid: 'admin@c.us'
@@ -1128,7 +1128,7 @@ describe('official.doas', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
@@ -1149,7 +1149,7 @@ describe('official.doas', () => {
       providerPluginId: 'official.doas',
       serviceId: 'official.doas.poll.v1',
       method: 'publish',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-admin',
       actorWid: 'admin@c.us'
@@ -1171,7 +1171,7 @@ describe('official.doas', () => {
       getPollSendReceipt: receiptRead
     });
     const coveredGroupsForScope = vi.fn().mockResolvedValue([{
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'authorized-group-id',
       groupWid: 'authorized@g.us',
       managementMode: 'MANAGE'
@@ -1190,7 +1190,7 @@ describe('official.doas', () => {
       callerOwnedData: [{ resource: 'transport.poll-history' }],
       providerPluginId: 'official.doas',
       serviceId: 'official.doas.poll.v1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'authorized@g.us',
       actorIdentityId: 'identity-admin',
       actorWid: 'admin@c.us'
@@ -1232,7 +1232,7 @@ describe('official.doas', () => {
     expect(transport.sentMessages).toEqual([]);
 
     coveredGroupsForScope.mockResolvedValueOnce([{
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'authorized-group-id',
       groupWid: 'authorized@g.us',
       managementMode: 'OBSERVE'
@@ -1292,7 +1292,7 @@ describe('official.doas', () => {
     }, {
       actorWid: 'admin@c.us',
       actorIdentityId: 'identity-admin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       question: 'Climbing?',
       options: ['Yes', 'No'],
@@ -1326,7 +1326,7 @@ describe('official.doas', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
@@ -1353,7 +1353,7 @@ describe('official.doas', () => {
     const call = registry.forPlugin('official.poll-assistant').call({
       serviceId: 'official.doas.poll.v1',
       method: DOAS_POLL_PUBLISH_METHOD,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-admin',
       groupId: 'group-id',
       groupWid: 'group@g.us',
@@ -1390,7 +1390,7 @@ describe('official.doas', () => {
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
       coveredGroupsForScope: vi.fn().mockResolvedValue([{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
@@ -1417,7 +1417,7 @@ describe('official.doas', () => {
     const call = registry.forPlugin('official.poll-assistant').call({
       serviceId: 'official.doas.poll.v1',
       method: DOAS_POLL_RECONCILE_METHOD,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-admin',
       groupId: 'group-id',
       groupWid: 'group@g.us',
@@ -1453,7 +1453,7 @@ describe('official.doas', () => {
       coveredGroupsForScope: vi.fn(async () => {
         await groupLookup;
         return [{
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           groupId: 'group-id',
           groupWid: 'group@g.us',
           managementMode: 'MANAGE'
@@ -1489,7 +1489,7 @@ describe('official.doas', () => {
     const call = registry.forPlugin('official.poll-assistant').call({
       serviceId: 'official.doas.poll.v1',
       method: 'publish',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-admin',
       groupId: 'group-id',
       groupWid: 'group@g.us',

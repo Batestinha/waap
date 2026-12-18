@@ -25,8 +25,8 @@ export interface WabpSnapshotIdentityRow {
  * ownership provenance even when an account has no scopes.
  */
 export interface WabpSnapshotScopeRow {
-  scopeId: string;
-  parentScopeId: string | null;
+  unitId: string;
+  parentProfileId: string | null;
   kind: WabpScopeKind;
   accountId: string;
 }
@@ -44,7 +44,7 @@ export interface WabpSnapshotSubownerRow {
 
 export interface WabpSnapshotRoleAssignmentRow {
   identityId: string;
-  scopeId: string;
+  unitId: string;
   roleKey: string;
   expiresAt: Date | string | null;
   revokedAt: Date | string | null;
@@ -52,7 +52,7 @@ export interface WabpSnapshotRoleAssignmentRow {
 
 export interface WabpSnapshotPermissionOverrideRow {
   identityId: string;
-  scopeId: string;
+  unitId: string;
   permissionKey: string;
   effect: 'ALLOW' | 'DENY';
   expiresAt: Date | string | null;
@@ -66,7 +66,7 @@ export interface WabpSnapshotPermissionOverrideRow {
  */
 export interface WabpSnapshotPiwigoScopeBindingRow {
   identityId: string;
-  scopeId: string;
+  unitId: string;
   jidAliases: readonly string[];
   provenance: readonly WabpPiwigoScopeBindingProvenance[];
 }
@@ -105,7 +105,7 @@ export interface WabpIdentitySourceSnapshotReadAdapter {
 export type WabpCanonicalJid = (jid: string) => string;
 
 export interface PiwigoJoinTokenInput {
-  scopeId: string;
+  unitId: string;
   wabpCanonicalJid: string;
 }
 
@@ -140,8 +140,8 @@ export interface WabpIdentitySourceSnapshotV1 {
   identities: Array<{ identityId: string }>;
   scopes: Array<{
     accountId: string;
-    scopeId: string;
-    parentScopeId: string | null;
+    unitId: string;
+    parentProfileId: string | null;
     kind: WabpScopeKind;
   }>;
   ownership: Array<
@@ -149,13 +149,13 @@ export interface WabpIdentitySourceSnapshotV1 {
         kind: 'ACCOUNT_OWNER';
         accountId: string;
         identityId: string;
-        scopeIds: string[];
+        unitIds: string[];
       }
     | {
         kind: 'SUBOWNER';
         accountId: string;
         identityId: string;
-        scopeIds: string[];
+        unitIds: string[];
         status: 'ACTIVE' | 'REVOKED';
       }
   >;
@@ -163,7 +163,7 @@ export interface WabpIdentitySourceSnapshotV1 {
     | {
         kind: 'ROLE_ASSIGNMENT';
         identityId: string;
-        scopeId: string;
+        unitId: string;
         roleKey: string;
         expiresAt: string | null;
         revokedAt: string | null;
@@ -171,7 +171,7 @@ export interface WabpIdentitySourceSnapshotV1 {
     | {
         kind: 'PERMISSION_OVERRIDE';
         identityId: string;
-        scopeId: string;
+        unitId: string;
         permissionKey: string;
         effect: 'ALLOW' | 'DENY';
         expiresAt: string | null;
@@ -179,7 +179,7 @@ export interface WabpIdentitySourceSnapshotV1 {
   >;
   piwigoScopeAliases: Array<{
     identityId: string;
-    scopeId: string;
+    unitId: string;
     piwigoJoinToken: string;
     provenance: WabpPiwigoScopeBindingProvenance[];
   }>;
@@ -257,25 +257,25 @@ export function buildWabpIdentitySourceSnapshot(
   const identityIdSet = new Set(identityIds);
 
   const scopeRows = rows.scopes.map((row) => ({
-    scopeId: opaqueId(row.scopeId, 'scopeId'),
-    parentScopeId: row.parentScopeId === null
+    unitId: opaqueId(row.unitId, 'unitId'),
+    parentProfileId: row.parentProfileId === null
       ? null
-      : opaqueId(row.parentScopeId, 'parentScopeId'),
+      : opaqueId(row.parentProfileId, 'parentProfileId'),
     kind: scopeKind(row.kind),
     accountId: opaqueId(row.accountId, 'accountId')
   }));
   checkedUnique(
-    scopeRows.map((row) => row.scopeId),
+    scopeRows.map((row) => row.unitId),
     'SCOPE_COLLISION',
     'WABP scope anchors must be unique.'
   );
-  const scopeById = new Map(scopeRows.map((row) => [row.scopeId, row]));
+  const scopeById = new Map(scopeRows.map((row) => [row.unitId, row]));
   validateScopeTree(scopeRows, scopeById);
 
   const scopesByAccount = new Map<string, string[]>();
   for (const scope of scopeRows) {
     const accountScopes = scopesByAccount.get(scope.accountId) ?? [];
-    accountScopes.push(scope.scopeId);
+    accountScopes.push(scope.unitId);
     scopesByAccount.set(scope.accountId, accountScopes);
   }
   for (const accountScopes of scopesByAccount.values()) {
@@ -328,10 +328,10 @@ export function createPiwigoJoinToken(
       'The reconciliation HMAC key must contain at least 32 bytes.'
     );
   }
-  const scopeId = opaqueId(input.scopeId, 'scopeId');
+  const unitId = opaqueId(input.unitId, 'unitId');
   const wabpCanonicalJid = validCanonicalJid(input.wabpCanonicalJid);
   const preimage = `${PIWIGO_JOIN_TOKEN_DOMAIN}\n${canonicalJson({
-    scopeId,
+    unitId,
     wabpCanonicalJid
   })}`;
   return createHmac('sha256', reconciliationHmacKey).update(preimage, 'utf8').digest('hex');
@@ -377,7 +377,7 @@ function buildOwnership(
       kind: 'ACCOUNT_OWNER',
       accountId,
       identityId,
-      scopeIds: accountScopeIds(accountId, scopesByAccount)
+      unitIds: accountUnitIds(accountId, scopesByAccount)
     });
   }
 
@@ -385,13 +385,13 @@ function buildOwnership(
   for (const row of subownerRows) {
     const identityId = referencedIdentity(row.identityId, identityIds);
     const accountId = opaqueId(row.accountId, 'accountId');
-    const scopeIds = accountScopeIds(accountId, scopesByAccount);
+    const unitIds = accountUnitIds(accountId, scopesByAccount);
     const key = `${accountId}\u0000${identityId}`;
     if (subownerKeys.has(key)) {
       throw new WabpIdentitySourceSnapshotError(
         'OWNERSHIP_COLLISION',
         'A stable identity has duplicate subowner claims for one account.',
-        [identityId, ...scopeIds]
+        [identityId, ...unitIds]
       );
     }
     subownerKeys.add(key);
@@ -399,7 +399,7 @@ function buildOwnership(
       kind: 'SUBOWNER',
       accountId,
       identityId,
-      scopeIds,
+      unitIds,
       status: subownerStatus(row.status)
     });
   }
@@ -411,7 +411,7 @@ function buildOwnership(
       throw new WabpIdentitySourceSnapshotError(
         'OWNERSHIP_COLLISION',
         'Distinct source ownership rows collapse to the same public claim.',
-        [claim.identityId, ...claim.scopeIds]
+        [claim.identityId, ...claim.unitIds]
       );
     }
     serialized.add(key);
@@ -430,7 +430,7 @@ function buildAuthorizations(
     result.push({
       kind: 'ROLE_ASSIGNMENT',
       identityId: referencedIdentity(row.identityId, identityIds),
-      scopeId: referencedScope(row.scopeId, scopes),
+      unitId: referencedScope(row.unitId, scopes),
       roleKey: controlledKey(row.roleKey, 'roleKey'),
       expiresAt: canonicalInstant(row.expiresAt, 'expiresAt'),
       revokedAt: canonicalInstant(row.revokedAt, 'revokedAt')
@@ -440,7 +440,7 @@ function buildAuthorizations(
     result.push({
       kind: 'PERMISSION_OVERRIDE',
       identityId: referencedIdentity(row.identityId, identityIds),
-      scopeId: referencedScope(row.scopeId, scopes),
+      unitId: referencedScope(row.unitId, scopes),
       permissionKey: controlledKey(row.permissionKey, 'permissionKey'),
       effect: permissionEffect(row.effect),
       expiresAt: canonicalInstant(row.expiresAt, 'expiresAt')
@@ -454,7 +454,7 @@ function buildAuthorizations(
       throw new WabpIdentitySourceSnapshotError(
         'AUTHORIZATION_COLLISION',
         'Duplicate authorization provenance would be ambiguous after projection.',
-        [authorization.identityId, authorization.scopeId]
+        [authorization.identityId, authorization.unitId]
       );
     }
     seen.add(key);
@@ -478,13 +478,13 @@ function buildPiwigoScopeAliases(
 
   for (const binding of bindingRows) {
     const identityId = referencedIdentity(binding.identityId, identityIds);
-    const scopeId = referencedScope(binding.scopeId, scopes);
-    const bindingKey = `${identityId}\u0000${scopeId}`;
+    const unitId = referencedScope(binding.unitId, scopes);
+    const bindingKey = `${identityId}\u0000${unitId}`;
     if (bindingKeys.has(bindingKey)) {
       throw new WabpIdentitySourceSnapshotError(
         'PIWIGO_BINDING_COLLISION',
         'A stable identity and scope pair has more than one Piwigo binding row.',
-        [identityId, scopeId]
+        [identityId, unitId]
       );
     }
     bindingKeys.add(bindingKey);
@@ -492,34 +492,34 @@ function buildPiwigoScopeAliases(
       throw new WabpIdentitySourceSnapshotError(
         'MISSING_CANONICAL_ALIAS',
         'A Piwigo-relevant identity and scope pair has no canonicalizable alias.',
-        [identityId, scopeId]
+        [identityId, unitId]
       );
     }
     const provenance = canonicalPiwigoBindingProvenance(
       binding.provenance,
       identityId,
-      scopeId
+      unitId
     );
 
     const bindingAliases = new Set<string>();
     for (const rawJid of binding.jidAliases) {
-      const canonicalJid = canonicalizeJid(rawJid, options.canonicalizeJid, identityId, scopeId);
+      const canonicalJid = canonicalizeJid(rawJid, options.canonicalizeJid, identityId, unitId);
       if (bindingAliases.has(canonicalJid)) {
         throw new WabpIdentitySourceSnapshotError(
           'PIWIGO_BINDING_COLLISION',
           'Two aliases collapse to the same canonical alias for one identity and scope.',
-          [identityId, scopeId]
+          [identityId, unitId]
         );
       }
       bindingAliases.add(canonicalJid);
 
-      const scopedAliasKey = `${scopeId}\u0000${canonicalJid}`;
+      const scopedAliasKey = `${unitId}\u0000${canonicalJid}`;
       const existingIdentityId = aliasOwners.get(scopedAliasKey);
       if (existingIdentityId !== undefined && existingIdentityId !== identityId) {
         throw new WabpIdentitySourceSnapshotError(
           'ALIAS_AMBIGUITY',
           'One canonical scoped alias resolves to multiple stable identities.',
-          [existingIdentityId, identityId, scopeId].sort(compareStrings)
+          [existingIdentityId, identityId, unitId].sort(compareStrings)
         );
       }
       aliasOwners.set(scopedAliasKey, identityId);
@@ -527,35 +527,35 @@ function buildPiwigoScopeAliases(
       let piwigoJoinToken: string;
       try {
         piwigoJoinToken = options.piwigoJoinTokenFactory({
-          scopeId,
+          unitId,
           wabpCanonicalJid: canonicalJid
         });
       } catch {
         throw new WabpIdentitySourceSnapshotError(
           'INVALID_JOIN_TOKEN',
           'The injected Piwigo join-token function failed.',
-          [identityId, scopeId]
+          [identityId, unitId]
         );
       }
       if (!SHA256_HEX.test(piwigoJoinToken)) {
         throw new WabpIdentitySourceSnapshotError(
           'INVALID_JOIN_TOKEN',
           'Piwigo join tokens must be lowercase SHA-256 hexadecimal values.',
-          [identityId, scopeId]
+          [identityId, unitId]
         );
       }
 
-      const tokenOwner = `${identityId}\u0000${scopeId}\u0000${canonicalJid}`;
+      const tokenOwner = `${identityId}\u0000${unitId}\u0000${canonicalJid}`;
       const existingTokenOwner = tokenOwners.get(piwigoJoinToken);
       if (existingTokenOwner !== undefined && existingTokenOwner !== tokenOwner) {
         throw new WabpIdentitySourceSnapshotError(
           'JOIN_TOKEN_COLLISION',
           'A Piwigo join token collides across distinct source aliases.',
-          [identityId, scopeId]
+          [identityId, unitId]
         );
       }
       tokenOwners.set(piwigoJoinToken, tokenOwner);
-      result.push({ identityId, scopeId, piwigoJoinToken, provenance });
+      result.push({ identityId, unitId, piwigoJoinToken, provenance });
     }
   }
 
@@ -567,13 +567,13 @@ function validateScopeTree(
   byId: ReadonlyMap<string, WabpSnapshotScopeRow>
 ): void {
   for (const scope of scopes) {
-    if (scope.parentScopeId === null) continue;
-    const parent = byId.get(scope.parentScopeId);
+    if (scope.parentProfileId === null) continue;
+    const parent = byId.get(scope.parentProfileId);
     if (!parent || parent.accountId !== scope.accountId) {
       throw new WabpIdentitySourceSnapshotError(
         'REFERENTIAL_INTEGRITY',
         'A scope parent is missing or belongs to a different account.',
-        [scope.scopeId, scope.parentScopeId].sort(compareStrings)
+        [scope.unitId, scope.parentProfileId].sort(compareStrings)
       );
     }
   }
@@ -582,15 +582,15 @@ function validateScopeTree(
     const visited = new Set<string>();
     let current: WabpSnapshotScopeRow | undefined = scope;
     while (current) {
-      if (visited.has(current.scopeId)) {
+      if (visited.has(current.unitId)) {
         throw new WabpIdentitySourceSnapshotError(
           'SCOPE_CYCLE',
           'The WABP scope hierarchy contains a cycle.',
           [...visited].sort(compareStrings)
         );
       }
-      visited.add(current.scopeId);
-      current = current.parentScopeId === null ? undefined : byId.get(current.parentScopeId);
+      visited.add(current.unitId);
+      current = current.parentProfileId === null ? undefined : byId.get(current.parentProfileId);
     }
   }
 }
@@ -599,7 +599,7 @@ function canonicalizeJid(
   rawJid: string,
   canonicalizer: WabpCanonicalJid,
   identityId: string,
-  scopeId: string
+  unitId: string
 ): string {
   let canonical: unknown;
   try {
@@ -608,17 +608,17 @@ function canonicalizeJid(
     throw new WabpIdentitySourceSnapshotError(
       'INVALID_CANONICAL_ALIAS',
       'The injected WABP JID canonicalizer rejected an alias.',
-      [identityId, scopeId]
+      [identityId, unitId]
     );
   }
   if (typeof canonical !== 'string') {
     throw new WabpIdentitySourceSnapshotError(
       'INVALID_CANONICAL_ALIAS',
       'The injected WABP JID canonicalizer returned a non-string value.',
-      [identityId, scopeId]
+      [identityId, unitId]
     );
   }
-  const validated = validCanonicalJid(canonical, [identityId, scopeId]);
+  const validated = validCanonicalJid(canonical, [identityId, unitId]);
 
   let repeated: unknown;
   try {
@@ -627,14 +627,14 @@ function canonicalizeJid(
     throw new WabpIdentitySourceSnapshotError(
       'NON_IDEMPOTENT_CANONICALIZER',
       'The injected WABP JID canonicalizer does not accept its own output.',
-      [identityId, scopeId]
+      [identityId, unitId]
     );
   }
   if (repeated !== validated) {
     throw new WabpIdentitySourceSnapshotError(
       'NON_IDEMPOTENT_CANONICALIZER',
       'The injected WABP JID canonicalizer is not idempotent.',
-      [identityId, scopeId]
+      [identityId, unitId]
     );
   }
   return validated;
@@ -657,7 +657,7 @@ function validCanonicalJid(value: string, stableAnchors: readonly string[] = [])
   return value;
 }
 
-function accountScopeIds(
+function accountUnitIds(
   accountId: string,
   scopesByAccount: ReadonlyMap<string, readonly string[]>
 ): string[] {
@@ -680,15 +680,15 @@ function referencedScope(
   value: string,
   scopes: ReadonlyMap<string, WabpSnapshotScopeRow>
 ): string {
-  const scopeId = opaqueId(value, 'scopeId');
-  if (!scopes.has(scopeId)) {
+  const unitId = opaqueId(value, 'unitId');
+  if (!scopes.has(unitId)) {
     throw new WabpIdentitySourceSnapshotError(
       'REFERENTIAL_INTEGRITY',
       'A source row references an unknown stable WABP scope.',
-      [scopeId]
+      [unitId]
     );
   }
-  return scopeId;
+  return unitId;
 }
 
 function checkedUnique(
@@ -801,7 +801,7 @@ function compareScopes(
   left: WabpIdentitySourceSnapshotV1['scopes'][number],
   right: WabpIdentitySourceSnapshotV1['scopes'][number]
 ): number {
-  return compareStrings(left.scopeId, right.scopeId);
+  return compareStrings(left.unitId, right.unitId);
 }
 
 function compareOwnership(
@@ -811,19 +811,19 @@ function compareOwnership(
   return compareStrings(left.identityId, right.identityId)
     || compareStrings(left.kind, right.kind)
     || compareStrings(left.accountId, right.accountId)
-    || compareStrings(left.scopeIds.join('\u0000'), right.scopeIds.join('\u0000'));
+    || compareStrings(left.unitIds.join('\u0000'), right.unitIds.join('\u0000'));
 }
 
 function canonicalPiwigoBindingProvenance(
   values: readonly WabpPiwigoScopeBindingProvenance[],
   identityId: string,
-  scopeId: string
+  unitId: string
 ): WabpPiwigoScopeBindingProvenance[] {
   if (values.length === 0) {
     throw new WabpIdentitySourceSnapshotError(
       'REFERENTIAL_INTEGRITY',
       'A Piwigo-scoped alias must name explicit source provenance.',
-      [identityId, scopeId]
+      [identityId, unitId]
     );
   }
   const result = values.map((value): WabpPiwigoScopeBindingProvenance => {
@@ -842,7 +842,7 @@ function canonicalPiwigoBindingProvenance(
         throw new WabpIdentitySourceSnapshotError(
           'INVALID_SOURCE_VALUE',
           'A Piwigo binding names invalid active-access provenance.',
-          [identityId, scopeId]
+          [identityId, unitId]
         );
       }
       return { kind: value.kind, plane: value.plane, sourceKind: value.sourceKind };
@@ -854,7 +854,7 @@ function canonicalPiwigoBindingProvenance(
       throw new WabpIdentitySourceSnapshotError(
         'INVALID_SOURCE_VALUE',
         'A Piwigo binding names unknown source provenance.',
-        [identityId, scopeId]
+        [identityId, unitId]
       );
     }
     return { kind: value.kind };
@@ -867,7 +867,7 @@ function canonicalPiwigoBindingProvenance(
       throw new WabpIdentitySourceSnapshotError(
         'PIWIGO_BINDING_COLLISION',
         'A Piwigo binding contains duplicate provenance.',
-        [identityId, scopeId]
+        [identityId, unitId]
       );
     }
     seen.add(key);
@@ -880,7 +880,7 @@ function compareAuthorizations(
   right: WabpIdentitySourceSnapshotV1['authorizations'][number]
 ): number {
   return compareStrings(left.identityId, right.identityId)
-    || compareStrings(left.scopeId, right.scopeId)
+    || compareStrings(left.unitId, right.unitId)
     || compareStrings(canonicalJson(left), canonicalJson(right));
 }
 
@@ -889,7 +889,7 @@ function comparePiwigoAliases(
   right: WabpIdentitySourceSnapshotV1['piwigoScopeAliases'][number]
 ): number {
   return compareStrings(left.identityId, right.identityId)
-    || compareStrings(left.scopeId, right.scopeId)
+    || compareStrings(left.unitId, right.unitId)
     || compareStrings(left.piwigoJoinToken, right.piwigoJoinToken);
 }
 

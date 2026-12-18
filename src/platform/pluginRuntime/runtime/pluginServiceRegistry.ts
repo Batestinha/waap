@@ -21,7 +21,7 @@ import type { IdentityAddressService } from '../../identity/identityAddressServi
 
 type PluginManagerForServices = {
   profileFor?(unitId: string, chatId?: string | undefined): Promise<string | null>;
-  isEnabled(pluginId: string, scopeId: string): Promise<boolean>;
+  isEnabled(pluginId: string, unitId: string): Promise<boolean>;
 };
 
 interface RegisteredPluginServiceMethod {
@@ -46,7 +46,7 @@ interface PluginServiceCallCancellation {
 export interface PluginServiceRegistryDeps {
   conversationPluginId?: string | undefined;
   pluginManager: PluginManagerForServices;
-  setMemberBoolean?: ((pluginId: string, scopeId: string, identityId: string, setting: string, value: boolean) => Promise<void>) | undefined;
+  setMemberBoolean?: ((pluginId: string, unitId: string, identityId: string, setting: string, value: boolean) => Promise<void>) | undefined;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentityById'>;
   audit: AuditLogger;
   logger: Logger;
@@ -54,7 +54,7 @@ export interface PluginServiceRegistryDeps {
   explainPermission?: ((input: {
     actorIdentityId: string;
     action: string;
-    scopeId: string;
+    unitId: string;
     pluginId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
@@ -168,7 +168,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
               ? record.method.requiredPermissions : [name];
             for (const action of actions) {
               const permission = await this.deps.explainPermission!({
-                actorIdentityId, action, pluginId: record.providerPluginId, scopeId: input.scopeId,
+                actorIdentityId, action, pluginId: record.providerPluginId, unitId: input.unitId,
                 groupId: input.groupId, groupWid: input.groupWid,
                 requiresCurrentManagedGroupMembership: true,
                 currentManagedGroupMembershipMode: membership,
@@ -189,7 +189,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
             authorize: async (context) => {
               try {
                 await access({
-                  serviceId: record.serviceId, method: record.method.name, scopeId: context.scopeId,
+                  serviceId: record.serviceId, method: record.method.name, unitId: context.unitId,
                   actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
                   groupId: context.groupId, groupWid: context.groupWid
                 });
@@ -199,9 +199,9 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
               }
             },
             run: async (context, input) => ({
-              content: await withInvocationAudience(context.message?.chatId ? {scopeId: context.scopeId, actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
+              content: await withInvocationAudience(context.message?.chatId ? {unitId: context.unitId, actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
                 surface: context.message.context, chatId: context.message.chatId} : undefined, () => this.invoke(this.conversationCaller(), {
-                serviceId: record.serviceId, method: record.method.name, scopeId: context.scopeId,
+                serviceId: record.serviceId, method: record.method.name, unitId: context.unitId,
                 actorIdentityId: requireStableIdentityAddress(context.actor).identityId,
                 groupId: context.groupId, groupWid: context.groupWid, managementMode: context.managementMode,
                 input, signal: context.signal
@@ -265,10 +265,6 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     input: PluginServiceCallInput,
     member: boolean
   ): Promise<Output> {
-    if (input.unitId) {
-      if (input.scopeId && input.scopeId !== input.unitId) throw new PluginServiceNotInvokedError('Conflicting unit identifiers.');
-      input = { ...input, scopeId: input.unitId };
-    }
     const record = this.resolveCallRecord(input);
     if (member !== Boolean(record.memberOffer)) throw new PluginServiceNotInvokedError('Subscription methods require a member invocation.');
     const label = `${input.serviceId}.${input.method}`;
@@ -304,8 +300,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
         () => {
           handlerEntered = true;
           return withScopeClockContext({
-            ...(context.groupWid ? { groupWid: context.groupWid } : currentScopeClockContext(context.scopeId)),
-            scopeId: context.scopeId
+            ...(context.groupWid ? { groupWid: context.groupWid } : currentScopeClockContext(context.unitId)),
+            unitId: context.unitId
           }, () => record.method.handler(parsedInput, {
             ...context,
             signal: cancellation.signal
@@ -359,18 +355,18 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     try {
       if (
         record.availability !== 'installed'
-        && !(await this.deps.pluginManager.isEnabled(record.providerPluginId, input.scopeId))
+        && !(await this.deps.pluginManager.isEnabled(record.providerPluginId, input.unitId))
       ) {
-        throw new Error(`Plugin service provider ${record.providerPluginId} is not enabled for scope ${input.scopeId}.`);
+        throw new Error(`Plugin service provider ${record.providerPluginId} is not enabled for scope ${input.unitId}.`);
       }
       const installedJobInvocation = this.installedJobInvocation.getStore();
       const installedJobCaller = installedJobInvocation?.active === true
         && installedJobInvocation.pluginId === callerPluginId;
       if (
         !member && !installedJobCaller
-        && !(await this.deps.pluginManager.isEnabled(callerPluginId, input.scopeId))
+        && !(await this.deps.pluginManager.isEnabled(callerPluginId, input.unitId))
       ) {
-        throw new Error(`Plugin service caller ${callerPluginId} is not enabled for scope ${input.scopeId}.`);
+        throw new Error(`Plugin service caller ${callerPluginId} is not enabled for scope ${input.unitId}.`);
       }
 
       const actorAddress = input.actorIdentityId
@@ -382,18 +378,17 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const actorId = input.actorIdentityId;
       if (member && (!actorId || !actorAddress)) throw new Error('A verified member is required.');
       const context: PluginServiceCallContext = {
-        unitId: input.scopeId,
-        profileId: await this.deps.pluginManager.profileFor?.(input.scopeId, input.groupWid) ?? currentScopeClockContext(input.scopeId).botProfileId,
-        invocationAudience: invocationAudience(input.scopeId, input.actorIdentityId),
+        profileId: await this.deps.pluginManager.profileFor?.(input.unitId, input.groupWid) ?? currentScopeClockContext(input.unitId).botProfileId,
+        invocationAudience: invocationAudience(input.unitId, input.actorIdentityId),
         callerPluginId,
         ...(member && setting && actorId && this.deps.setMemberBoolean ? {
-          setMemberBoolean: (value: boolean) => this.deps.setMemberBoolean!(record.providerPluginId, input.scopeId, actorId, setting, value)
+          setMemberBoolean: (value: boolean) => this.deps.setMemberBoolean!(record.providerPluginId, input.unitId, actorId, setting, value)
         } : {}),
         callerOwnedData: this.pluginOwnedData.get(callerPluginId) ?? [],
         providerPluginId: record.providerPluginId,
         serviceId: record.serviceId,
         method: record.method.name,
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
         ...(actorAddress ? { actorWid: actorAddress.canonicalWid } : {}),
         ...(input.groupId ? { groupId: input.groupId } : {}),
@@ -430,7 +425,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const explanation = await this.deps.explainPermission({
         actorIdentityId: input.actorIdentityId,
         action,
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         pluginId: record.providerPluginId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
         ...(input.groupWid ? { groupWid: input.groupWid } : {})
@@ -458,7 +453,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
     try {
       await this.deps.audit.record({
         ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         ...(input.groupId ? { groupId: input.groupId } : {}),
         action,
         targetJson: {

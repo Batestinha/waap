@@ -122,8 +122,8 @@ describe('plugin scope settings', () => {
     configure: vi.fn(async () => {}),
     clockFor: vi.fn(async () => ({}) as never),
     listEnabledScopes: vi.fn(async () => [
-      { scopeId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
-      { scopeId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
+      { unitId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
+      { unitId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
     ])
   });
 
@@ -144,8 +144,8 @@ describe('plugin scope settings', () => {
     });
     const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), settings());
     expect(await scoped.listEnabledScopes('p')).toEqual([
-      { scopeId: 'unit-walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
-      { scopeId: 'unit-solo', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
+      { unitId: 'unit-walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
+      { unitId: 'unit-solo', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
     ]);
   });
 
@@ -161,9 +161,9 @@ describe('plugin scope settings', () => {
     const profiles = settings();
     const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), profiles);
     expect(await scoped.resolveConfig('p', 'unit-walking')).toEqual({ config: { profile: 'walking' } });
-    expect(await withScopeClockContext({ scopeId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.resolveConfig('p', 'unit-walking')))
+    expect(await withScopeClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.resolveConfig('p', 'unit-walking')))
       .toEqual({ config: { profile: 'group5' } });
-    await withScopeClockContext({ scopeId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.setConfig('p', 'unit-walking', { b: 2 }));
+    await withScopeClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.setConfig('p', 'unit-walking', { b: 2 }));
     expect(profiles.configure).toHaveBeenCalledWith('p', 'group5', { profile: 'group5', b: 2 });
   });
 
@@ -201,10 +201,10 @@ describe('PluginScopeSettings keeps the event context for the profile', () => {
     const units = { profileForUnit: vi.fn(async () => 'profile-1'), profileInContext: vi.fn(async () => 'profile-1') } as unknown as UnitResolver;
     const scoped = new PluginScopeSettings(units, settings);
     await withConfiguredTextLocale('unit-1', 'pt-PT', ['en'], () =>
-      withScopeClockContext({ scopeId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.isEnabled('p', 'unit-1')));
-    expect(seen).toEqual([{ scopeId: 'profile-1', groupWid: 'g@g.us', botProfileId: 'profile-1' }, { scopeId: 'profile-1', locale: 'pt-PT', fallbackLocales: ['en'] }]);
-    await withScopeClockContext({ scopeId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.clockFor('unit-1'));
-    expect(settings.clockFor).toHaveBeenCalledWith('profile-1', { scopeId: 'profile-1', groupWid: 'g@g.us' });
+      withScopeClockContext({ unitId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.isEnabled('p', 'unit-1')));
+    expect(seen).toEqual([{ unitId: 'profile-1', groupWid: 'g@g.us', botProfileId: 'profile-1' }, { unitId: 'profile-1', locale: 'pt-PT', fallbackLocales: ['en'] }]);
+    await withScopeClockContext({ unitId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.clockFor('unit-1'));
+    expect(settings.clockFor).toHaveBeenCalledWith('profile-1', { unitId: 'profile-1', groupWid: 'g@g.us' });
   });
 });
 
@@ -225,16 +225,16 @@ describe('plugin scope resolver with Bot Profiles v2', () => {
     const db = walking();
     const mag = new PluginScopeResolver(db as never, 'acct-mag', 'mag');
     const giz = new PluginScopeResolver(db as never, 'acct-giz', 'giz');
-    expect(await mag.resolveGroupScopes('g5@g.us')).toEqual([expect.objectContaining({ scopeId: 'unit-walking', botProfileId: 'group5', groupWid: 'g5@g.us', managementMode: 'MANAGE' })]);
-    expect(await giz.resolveGroupScopes('g5@g.us')).toEqual([expect.objectContaining({ scopeId: 'unit-walking', botProfileId: 'giz-profile' })]);
+    expect(await mag.resolveGroupScopes('g5@g.us')).toEqual([expect.objectContaining({ unitId: 'unit-walking', botProfileId: 'group5', groupWid: 'g5@g.us', managementMode: 'MANAGE' })]);
+    expect(await giz.resolveGroupScopes('g5@g.us')).toEqual([expect.objectContaining({ unitId: 'unit-walking', botProfileId: 'giz-profile' })]);
     expect(await giz.resolveGroupScopes('root@g.us')).toEqual([]);
     expect(await mag.resolveGroupScopes('old@g.us')).toEqual([]);
-    expect(await mag.resolveGroupLifecycleScopes('old@g.us')).toEqual([expect.objectContaining({ scopeId: 'unit-walking', botProfileId: 'walking', managementMode: 'OBSERVE' })]);
+    expect(await mag.resolveGroupLifecycleScopes('old@g.us')).toEqual([expect.objectContaining({ unitId: 'unit-walking', botProfileId: 'walking', managementMode: 'OBSERVE' })]);
   });
 
   it('layers no inherited scopes and treats the unit as its own member collection', async () => {
     const mag = new PluginScopeResolver(walking() as never, 'acct-mag', 'mag');
-    expect(await mag.resolveEffectiveScopeIds('unit-walking')).toEqual(['unit-walking']);
+    expect(await mag.resolveEffectiveUnitIds('unit-walking')).toEqual(['unit-walking']);
     expect(await mag.resolveCommunityInheritanceScopesForScope('unit-walking')).toEqual([]);
     expect(await mag.memberScopeFor('unit-walking', async () => true)).toEqual({ id: 'unit-walking', name: 'Unit unit-walking' });
   });

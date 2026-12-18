@@ -17,7 +17,7 @@ export class PrismaWorkflowRunStore implements WorkflowRunStore {
     // concurrent handoff must use PostgreSQL's atomic insert-if-absent instead.
     await this.db.workflowRun.createMany({
       skipDuplicates: true, data: {
-        id, runtimeBindingId: this.runtimeBindingId, scopeId: state.principal.scopeId,
+        id, runtimeBindingId: this.runtimeBindingId, unitId: state.principal.unitId,
         actorIdentityId: state.principal.actorIdentityId, chatId: state.principal.chatId,
         source: state.principal.source, sourceKey: state.sourceKey, status, stateJson: json(state)
       }

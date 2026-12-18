@@ -6,7 +6,7 @@ export const assistantFlowOwnerSchema = z.object({
   runId: z.string().min(1),
   operationId: z.string().min(1),
   runtimeBindingId: z.string().min(1),
-  scopeId: z.string().min(1),
+  unitId: z.string().min(1),
   actorIdentityId: z.string().min(1)
 }).strict();
 export type AssistantFlowOwner = z.infer<typeof assistantFlowOwnerSchema>;

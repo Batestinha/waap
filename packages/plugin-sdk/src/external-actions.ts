@@ -21,10 +21,8 @@ export interface PluginExternalActionCallContext {
   actionId: string;
   access: PluginExternalActionAccess;
   scope: PluginExternalActionScope;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   signal: AbortSignal;
 }
 
@@ -32,6 +30,6 @@ export interface PluginExternalActionRegistration<Input = unknown, Output = unkn
   actionId: string;
   inputSchema: z.ZodType<Input>;
   outputSchema: z.ZodType<Output>;
-  resolveScopeId?: ((input: Input) => string | undefined | Promise<string | undefined>) | undefined;
+  resolveUnitId?: ((input: Input) => string | undefined | Promise<string | undefined>) | undefined;
   handler(input: Input, context: PluginExternalActionCallContext): Promise<Output> | Output;
 }

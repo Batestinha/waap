@@ -6,11 +6,11 @@ export function withScopeClockContext<T>(context: ScopeClockContext, operation: 
   return operationClockContext.run(context, operation);
 }
 
-export function currentScopeClockContext(scopeId: string): ScopeClockContext {
+export function currentScopeClockContext(unitId: string): ScopeClockContext {
   const context = operationClockContext.getStore();
-  return context && (!context.scopeId || context.scopeId === scopeId) ? context : {};
+  return context && (!context.unitId || context.unitId === unitId) ? context : {};
 }
 
-export function currentInvocationScopeId(): string | undefined {
-  return operationClockContext.getStore()?.scopeId;
+export function currentInvocationUnitId(): string | undefined {
+  return operationClockContext.getStore()?.unitId;
 }

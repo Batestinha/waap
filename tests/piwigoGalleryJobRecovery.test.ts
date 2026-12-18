@@ -89,7 +89,7 @@ describe('Piwigo gallery worker recovery', () => {
   it('repairs a lost current deadline enqueue when a stale generation job runs', async () => {
     createBatch(db, uploadBatch());
     const appended = appendBatchFile(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-1',
       file: stagedFile(),
       acceptedAt: '2026-08-03T11:40:00.000Z',
@@ -139,7 +139,7 @@ describe('Piwigo gallery worker recovery', () => {
   it('repairs an active batch claim with a claim-bound job at lease expiry', async () => {
     createBatch(db, uploadBatch());
     expect(claimBatchFinalization(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 1,
       claimId: 'worker-a',
@@ -161,7 +161,7 @@ describe('Piwigo gallery worker recovery', () => {
         payload: {
           pluginId: PIWIGO_GALLERY_PLUGIN_ID,
           jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-          scopeId: 'scope-1',
+          unitId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'target@g.us',
           payload: {
@@ -183,7 +183,7 @@ describe('Piwigo gallery worker recovery', () => {
     expect(recoveryJobId).not.toBe(activeJobDedupe);
 
     expect(renewBatchFinalizationClaim(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-1',
       claimId: 'worker-a',
       renewedAt: NOW.toISOString(),
@@ -470,7 +470,7 @@ describe('Piwigo gallery worker recovery', () => {
       announcementGroupWid: 'announcements@g.us'
     }, {
       coveredGroupsForScope: vi.fn(async () => [{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'remaining-group',
         groupWid: 'remaining@g.us',
         managementMode: 'MANAGE'
@@ -575,7 +575,7 @@ describe('Piwigo gallery worker recovery', () => {
   it('repairs active announcement leases and never reschedules terminal records', async () => {
     saveAlbumAnnouncement(db, albumAnnouncement());
     expect(claimAlbumAnnouncement(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       announcementId: 'announcement-1',
       claimId: 'announcement-worker-a',
       claimedAt: '2026-08-03T11:55:00.000Z',
@@ -601,7 +601,7 @@ describe('Piwigo gallery worker recovery', () => {
     expect(pluginJobDedupe(recovery[0])).toContain('claim-recovery:announcement-worker-a');
     const firstRecoveryDedupe = pluginJobDedupe(recovery[0]);
     expect(renewAlbumAnnouncementClaim(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       announcementId: 'announcement-1',
       claimId: 'announcement-worker-a',
       claimExpiresAt: '2026-08-03T12:20:00.000Z'
@@ -613,7 +613,7 @@ describe('Piwigo gallery worker recovery', () => {
     expect(pluginJobDedupe(renewedRecovery[0])).not.toBe(firstRecoveryDedupe);
 
     completeAlbumAnnouncement(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       announcementId: 'announcement-1',
       claimId: 'announcement-worker-a',
       status: 'announced',
@@ -626,7 +626,7 @@ describe('Piwigo gallery worker recovery', () => {
 
     createBatch(db, { ...uploadBatch(), id: 'batch-terminal' });
     const claimed = claimBatchFinalization(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-terminal',
       deadlineGeneration: 1,
       claimId: 'terminal-worker',
@@ -636,7 +636,7 @@ describe('Piwigo gallery worker recovery', () => {
     });
     expect(claimed).toMatchObject({ kind: 'claimed' });
     completeBatchFinalization(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-terminal',
       claimId: 'terminal-worker',
       status: 'expired',
@@ -654,7 +654,7 @@ describe('Piwigo gallery worker recovery', () => {
   it('fails safely without replay when Piwigo does not advertise upload idempotency', async () => {
     createBatch(db, { ...uploadBatch(), files: [stagedFile()] });
     expect(claimBatchFinalization(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 1,
       claimId: 'crashed-worker',
@@ -663,7 +663,7 @@ describe('Piwigo gallery worker recovery', () => {
       forced: true
     })).toMatchObject({ kind: 'claimed' });
     expect(beginBatchFileUpload(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-1',
       messageId: 'message-1',
       claimId: 'crashed-worker',
@@ -909,7 +909,7 @@ describe('Piwigo gallery worker recovery', () => {
   it('retries durable terminal media cleanup until the staged object is removed', async () => {
     createBatch(db, { ...uploadBatch(), files: [stagedFile()] });
     expect(claimBatchFinalization(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 1,
       claimId: 'worker-a',
@@ -918,7 +918,7 @@ describe('Piwigo gallery worker recovery', () => {
       forced: true
     })).toMatchObject({ kind: 'claimed' });
     expect(completeBatchFinalization(db, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       batchId: 'batch-1',
       claimId: 'worker-a',
       status: 'failed',
@@ -1101,7 +1101,7 @@ function uploadBatch(): NewGalleryUploadBatch {
   return {
     id: 'batch-1',
     status: 'collecting',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'target@g.us',
     chatId: 'target@g.us',
@@ -1140,7 +1140,7 @@ function albumAnnouncement() {
   return {
     id: 'announcement-1',
     dedupeKey: 'event-1:album-1',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     announcementGroupWid: 'announcements@g.us',
     albumId: 'album-1',
     albumName: 'Sintra',
@@ -1160,7 +1160,7 @@ function job(
 ): PluginJobEvent {
   return {
     pluginId: PIWIGO_GALLERY_PLUGIN_ID,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'target@g.us',
     jobName,

@@ -18,7 +18,7 @@ export interface ScopeDuplicationOptions {
 }
 
 export interface ScopeDuplicationInput extends ScopeDuplicationOptions {
-  sourceScopeId: string;
+  sourceProfileId: string;
   name: string;
   assignTo?: ChatSelection;
 }
@@ -35,11 +35,11 @@ export interface ScopeDuplicationResult {
   scope: {
     id: string;
     whatsAppAccountId: string | null;
-    parentScopeId: string | null;
+    parentProfileId: string | null;
     kind: BotProfileKind;
     name: string;
   };
-  sourceScopeId: string;
+  sourceProfileId: string;
   options: ScopeDuplicationOptions;
   counts: ScopeDuplicationCounts;
 }
@@ -55,14 +55,14 @@ interface ScopeDuplicationServiceDeps {
 }
 
 export class ScopeDuplicationSourceNotFoundError extends Error {
-  constructor(readonly sourceScopeId: string) {
-    super(`Bot Profile not found: ${sourceScopeId}`);
+  constructor(readonly sourceProfileId: string) {
+    super(`Bot Profile not found: ${sourceProfileId}`);
     this.name = 'ScopeDuplicationSourceNotFoundError';
   }
 }
 
 export class ScopeDuplicationGlobalSourceError extends Error {
-  constructor(readonly sourceScopeId: string) {
+  constructor(readonly sourceProfileId: string) {
     super('Bot-wide settings cannot be duplicated.');
     this.name = 'ScopeDuplicationGlobalSourceError';
   }
@@ -92,7 +92,7 @@ export class ScopeDuplicationService {
     const ownerFilter = usableProfileWhere(this.whatsAppAccountId);
     const source = await this.db.botProfile.findFirst({
       where: {
-        id: input.sourceScopeId,
+        id: input.sourceProfileId,
         ...ownerFilter
       },
       select: {
@@ -101,10 +101,10 @@ export class ScopeDuplicationService {
       }
     });
     if (!source) {
-      throw new ScopeDuplicationSourceNotFoundError(input.sourceScopeId);
+      throw new ScopeDuplicationSourceNotFoundError(input.sourceProfileId);
     }
     if (source.kind === BotProfileKind.GLOBAL) {
-      throw new ScopeDuplicationGlobalSourceError(input.sourceScopeId);
+      throw new ScopeDuplicationGlobalSourceError(input.sourceProfileId);
     }
 
     const actorIdentityId = context.actorIdentityId.trim();
@@ -122,7 +122,7 @@ export class ScopeDuplicationService {
     const rateLimit = await this.rateLimiter.attempt({
       actorIdentityId,
       action: 'scope.duplicate',
-      scopeId: source.id
+      profileId: source.id
     });
     if (!rateLimit.allowed) {
       throw new ScopeDuplicationRateLimitError(rateLimit.retryAfterMs ?? 60_000);
@@ -136,7 +136,7 @@ export class ScopeDuplicationService {
         },
         select: {
           id: true,
-          parentScopeId: true,
+          parentProfileId: true,
           whatsAppAccountId: true,
           timezone: true,
           groupReadReceipts: true,
@@ -161,7 +161,7 @@ export class ScopeDuplicationService {
       const destination = await tx.botProfile.create({
         data: {
           whatsAppAccountId: this.whatsAppAccountId,
-          parentScopeId: transactionSource.parentScopeId,
+          parentProfileId: transactionSource.parentProfileId,
           timezone: input.copyLanguage ? transactionSource.timezone : null,
           kind: transactionSource.kind,
           groupReadReceipts: transactionSource.groupReadReceipts,
@@ -172,7 +172,7 @@ export class ScopeDuplicationService {
         select: {
           id: true,
           whatsAppAccountId: true,
-          parentScopeId: true,
+          parentProfileId: true,
           timezone: true,
           kind: true,
           name: true
@@ -233,7 +233,7 @@ export class ScopeDuplicationService {
           where: {
             whatsAppAccountId: transactionSource.whatsAppAccountId,
             scopeKind: LocalePreferenceSubjectKind.SCOPE,
-            scopeId: transactionSource.id
+            subjectId: transactionSource.id
           },
           select: {
             packId: true,
@@ -254,7 +254,7 @@ export class ScopeDuplicationService {
             data: installations.map((installation) => ({
               whatsAppAccountId: this.whatsAppAccountId,
               scopeKind: LocalePreferenceSubjectKind.SCOPE,
-              scopeId: destination.id,
+              subjectId: destination.id,
               packId: installation.packId,
               version: installation.version,
               locale: installation.locale,
@@ -301,11 +301,10 @@ export class ScopeDuplicationService {
       await tx.auditLog.create({
         data: {
           actorIdentityId: transactionActor.id,
-          scopeId: destination.id,
           action: 'scope.duplicated',
           targetJson: {
-            sourceScopeId: transactionSource.id,
-            destinationScopeId: destination.id
+            sourceProfileId: transactionSource.id,
+            destinationProfileId: destination.id
           } as Prisma.InputJsonValue,
           metadataJson: {
             actorWid: context.actorWid,
@@ -317,7 +316,7 @@ export class ScopeDuplicationService {
 
       return {
         scope: destination,
-        sourceScopeId: transactionSource.id,
+        sourceProfileId: transactionSource.id,
         options,
         counts
       };

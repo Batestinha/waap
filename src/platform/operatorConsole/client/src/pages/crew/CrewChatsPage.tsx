@@ -211,7 +211,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
       const target = selectedPerson ? 'person' : selectedChat?.unit?.rootChatId === selectedId && selectedChat.unit.kind === 'COMMUNITY' ? 'community' : 'group';
       const contexts = current.filter(row => row.profile);
       return contexts.map(row => <ContextualExtensions key={row.bot.bindingId + row.profile} {...props} target={target}
-        label={`Tools · ${row.bot.name} · ${row.name}`} targetId={selectedId} runtimeBindingId={row.bot.bindingId} scopeId={row.profile!} />);
+        label={`Tools · ${row.bot.name} · ${row.name}`} targetId={selectedId} runtimeBindingId={row.bot.bindingId} profileId={row.profile!} />);
 
     })()}
     {selectedChat?.unit?.id && selectedChat.unit.kind === 'COMMUNITY' ? <Button variant="link" onClick={() => navigate(communityLink(selectedChat.unit!.id!))}>

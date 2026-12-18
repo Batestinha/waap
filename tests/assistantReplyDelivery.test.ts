@@ -181,7 +181,7 @@ describe('the assistant reply’s native message', () => {
       kind: 'final', text: 'Vote here.', question: null, options: null, reason: null, calls: null,
       deliveryJson: JSON.stringify({ kind: 'poll', question: 'Saturday?', options: ['Sintra', 'Cascais'] })
     }) })));
-    const context = await buildAssistantContext({ scopeId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config, permission: { allowed: true, reasons: [] } });
+    const context = await buildAssistantContext({ unitId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config, permission: { allowed: true, reasons: [] } });
     const result = await runAssistant({ config, model: new OpenAiAssistantModel({ apiKey: 'test', fetchFn }), context, question: 'Where on Saturday?',
       tools: [], executeTool: async () => { throw new Error('Unexpected tool call'); } });
     expect(result).toMatchObject({ kind: 'final', text: 'Vote here.', delivery: { kind: 'poll', options: ['Sintra', 'Cascais'] } });

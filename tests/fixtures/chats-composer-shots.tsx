@@ -136,7 +136,7 @@ function surfaces(chatId: string) {
     settingsSections: group ? [
       { ...em, id: 'events', title: 'Group events', placement: 'own', order: 1, description: 'Events this group gets from the Walking club profile.',
         rows: [{ label: 'Next event', value: 'Saturday walk · 13 Dec, 09:00', hint: 'Sintra station' }, { label: 'Reminders', value: 'Day before, 18:00' }, { label: 'Calendar', value: '4 events this month' }],
-        links: [{ label: 'Open in Bot Profiles', href: '/settings/bot-profiles?scopeId=p-walk&runtimeBindingId=mara' }] },
+        links: [{ label: 'Open in Bot Profiles', href: '/settings/bot-profiles?unitId=p-walk&runtimeBindingId=mara' }] },
       { ...weather, id: 'description', title: 'Forecast in the description', placement: 'profile', order: 2,
         rows: [{ label: 'Place', value: 'Sintra' }, { label: 'Updates', value: 'Every morning at 07:00', hint: 'Added to the end of the group description' }] },
       { ...governor, id: 'checks', title: 'Member checks', placement: 'members', order: 3,

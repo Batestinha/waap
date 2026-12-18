@@ -38,7 +38,7 @@ const archiveCandidateSchema = z.object({
   label: z.string().trim().min(1)
 }).strict();
 const scopeChoiceSchema = z.object({
-  scopeId: z.string().trim().min(1),
+  unitId: z.string().trim().min(1),
   label: z.string().trim().min(1),
   chatIds: z.array(z.string().trim().min(1)).min(1)
 }).strict();
@@ -121,7 +121,7 @@ export interface ChatArchiveFlowCandidate {
   label: string;
 }
 export interface ChatArchiveFlowScopeChoice {
-  scopeId: string;
+  unitId: string;
   label: string;
   chatIds: string[];
 }
@@ -198,9 +198,9 @@ export async function startChatArchiveFlow(
     ...(services.options ? {
       actorId: actor.identityAddress.identityId, invocationId: input.context.message.id,
       displayName: actor.identityAddress.displayName ?? undefined,
-      operatorSendScopes: (await Promise.all(input.scopeChoices.map(async ({ scopeId }) =>
-        scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID && await services.options!.canSend(actor.identityAddress.identityId, scopeId).catch(() => false)
-          ? scopeId : undefined))).filter((scopeId): scopeId is string => Boolean(scopeId)),
+      operatorSendScopes: (await Promise.all(input.scopeChoices.map(async ({ unitId }) =>
+        unitId !== CHAT_ARCHIVE_OTHER_SCOPE_ID && await services.options!.canSend(actor.identityAddress.identityId, unitId).catch(() => false)
+          ? unitId : undefined))).filter((unitId): unitId is string => Boolean(unitId)),
       webChats: await services.options.webChats(actor.identityAddress.identityId, input.scopeChoices).catch(() => ({}))
     } : {}),
     candidates: input.candidates,
@@ -217,7 +217,7 @@ export async function startChatArchiveFlow(
   const initialData: Record<string, unknown> = { pending };
   let startStepId: string | undefined;
   if (input.selfService && input.scopeChoices.length === 1) {
-    initialData.scope = [input.scopeChoices[0]!.scopeId];
+    initialData.scope = [input.scopeChoices[0]!.unitId];
     if (input.candidates.length === 1) {
       initialData.chats = [input.candidates[0]!.chatId];
       startStepId = FORMAT_STEP_ID;
@@ -249,8 +249,8 @@ export async function startChatArchiveFlow(
     initialData,
     ...(startStepId ? { startStepId } : {}),
     ...(startStepId && startStepId !== SCOPE_STEP_ID && input.scopeChoices.length === 1
-      && input.scopeChoices[0]!.scopeId !== CHAT_ARCHIVE_OTHER_SCOPE_ID
-      ? { scopeId: input.scopeChoices[0]!.scopeId } : {})
+      && input.scopeChoices[0]!.unitId !== CHAT_ARCHIVE_OTHER_SCOPE_ID
+      ? { unitId: input.scopeChoices[0]!.unitId } : {})
   };
   if (input.context.message.context === 'group') {
     await services.flowEngine.startPrivateContinuation({
@@ -481,10 +481,10 @@ export function chatArchiveFlowDefinition(
     prompt: fallback.scopePrompt,
     promptForState: (state) => copyForState(state, fallback).scopePrompt,
     choicesForState: (state) => (pendingArchiveFlow(state)?.scopeChoices ?? []).map((scope) => ({
-      id: scope.scopeId,
+      id: scope.unitId,
       label: scope.label,
-      scopeIds: scope.scopeId === CHAT_ARCHIVE_OTHER_SCOPE_ID ? [] : [scope.scopeId],
-      ...(scope.scopeId === CHAT_ARCHIVE_OTHER_SCOPE_ID ? { includesUnscoped: true } : {})
+      unitIds: scope.unitId === CHAT_ARCHIVE_OTHER_SCOPE_ID ? [] : [scope.unitId],
+      ...(scope.unitId === CHAT_ARCHIVE_OTHER_SCOPE_ID ? { includesUnscoped: true } : {})
     })),
     selection: 'multiple',
     allOption: { id: ALL_SCOPES_ID, label: fallback.allLabel },
@@ -518,7 +518,7 @@ async function selectedArchiveNotice(services: ChatArchiveFlowServices, snapshot
   if (!services.options || !services.notice?.sendForSelection || !scope || !pending?.actorId || chats.length !== 1) return;
   try {
     const url = await services.options.webLink(scope, chats[0]!, pending.actorWid, pending.actorId, 'notice');
-    if (url) await services.notice.sendForSelection({ scopeId: scope, actorId: pending.actorId, recipient: snapshot.conversationChatId ?? snapshot.chatId,
+    if (url) await services.notice.sendForSelection({ unitId: scope, actorId: pending.actorId, recipient: snapshot.conversationChatId ?? snapshot.chatId,
       url, displayName: pending.displayName, invocationId: pending.invocationId ?? snapshot.id });
   } catch (error) {
     logger.warn({ err: error, flowSessionId: snapshot.id }, 'Archive website notice unavailable');
@@ -634,7 +634,7 @@ async function completeChatArchiveFlow(
           const common = {
             actorWid: pending.actorWid,
             chatId: candidate.chatId,
-            scopeId: choice,
+            unitId: choice,
             format,
             ...(pending.locale ? { locale: pending.locale } : {}),
             ...(search?.snapshotAt ? { snapshotAt: new Date(search.snapshotAt) } : {})
@@ -691,15 +691,15 @@ async function completeChatArchiveFlow(
   const scopeSelection = flowScopeSelection(definition, snapshot.state);
   await services.audit?.record({
     actorIdentityId: snapshot.identityId,
-    ...(scopeSelection && !scopeSelection.includesUnscoped && scopeSelection.scopeIds.length === 1
-      ? { scopeId: scopeSelection.scopeIds[0] }
+    ...(scopeSelection && !scopeSelection.includesUnscoped && scopeSelection.unitIds.length === 1
+      ? { unitId: scopeSelection.unitIds[0] }
       : {}),
     action: 'chat.archive.download.complete',
     targetJson: { chatIds: selectedCandidates.map((candidate) => candidate.chatId), format: selected },
     metadataJson: {
       action: selectedAction(snapshot.state),
       content: contentValue(snapshot.state)?.content ?? 'full',
-      scopeIds: scopeSelection?.scopeIds ?? [],
+      unitIds: scopeSelection?.unitIds ?? [],
       includesUnscoped: scopeSelection?.includesUnscoped ?? false,
       sent,
       failed: failures.length,
@@ -740,10 +740,10 @@ function archiveCandidatesForState(state: FlowState): PendingArchiveFlow['candid
     return [];
   }
   const selectedScopes = new Set(selected.includes(ALL_SCOPES_ID)
-    ? pending.scopeChoices.map((scope) => scope.scopeId)
+    ? pending.scopeChoices.map((scope) => scope.unitId)
     : selected);
   const chatIds = new Set(pending.scopeChoices
-    .filter((scope) => selectedScopes.has(scope.scopeId))
+    .filter((scope) => selectedScopes.has(scope.unitId))
     .flatMap((scope) => scope.chatIds));
   return pending.candidates.filter((candidate) => chatIds.has(candidate.chatId));
 }
@@ -770,7 +770,7 @@ function selectedOutputChatIds(state: FlowState): string[] {
 }
 function singleScope(state: FlowState): string | undefined {
   let scopes = selectedStrings(state.data.scope);
-  if (scopes.includes(ALL_SCOPES_ID)) scopes = pendingArchiveFlow(state)?.scopeChoices.map(scope => scope.scopeId) ?? [];
+  if (scopes.includes(ALL_SCOPES_ID)) scopes = pendingArchiveFlow(state)?.scopeChoices.map(scope => scope.unitId) ?? [];
   return scopes.length === 1 && scopes[0] !== CHAT_ARCHIVE_OTHER_SCOPE_ID ? scopes[0] : undefined;
 }
 

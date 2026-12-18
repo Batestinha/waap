@@ -116,7 +116,7 @@ describe('private scoped help target selection', () => {
 
     expect(result.response).toEqual({ kind: 'none' });
     expect(resolveScopedTranslation).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-work'
+      unitId: 'scope-work'
     }));
     expect(presentNavigation).toHaveBeenCalledWith(expect.objectContaining({
       privateManagedTargetId: 'scope-work:work@g.us',
@@ -262,7 +262,7 @@ interface GroupFixture {
   id: string;
   chatId: string;
   displayName: string;
-  scopeId: string;
+  unitId: string;
   linkedParentChatId?: string | undefined;
 }
 
@@ -284,7 +284,7 @@ function helpFixture(
           chatId: candidate.chatId,
           displayName: candidate.displayName,
           enrollmentStatus: 'ENROLLED',
-          chatProfiles: [{ botProfileId: candidate.scopeId }],
+          chatProfiles: [{ botProfileId: candidate.unitId }],
           communityMetadata: candidate.linkedParentChatId
             ? { linkedParentChatId: candidate.linkedParentChatId }
             : null
@@ -308,7 +308,7 @@ function helpFixture(
     resolveGroupScopes: vi.fn(async (groupWid: string) => {
       const candidate = byChatId.get(groupWid);
       return candidate ? [{
-        scopeId: candidate.scopeId,
+        unitId: candidate.unitId,
         groupId: candidate.id,
         groupWid: candidate.chatId,
         groupDisplayName: candidate.displayName,
@@ -445,8 +445,8 @@ function group(
   id: string,
   chatId: string,
   displayName: string,
-  scopeId: string,
+  unitId: string,
   linkedParentChatId?: string
 ): GroupFixture {
-  return { id, chatId, displayName, scopeId, ...(linkedParentChatId ? { linkedParentChatId } : {}) };
+  return { id, chatId, displayName, unitId, ...(linkedParentChatId ? { linkedParentChatId } : {}) };
 }

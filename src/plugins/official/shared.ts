@@ -1,5 +1,5 @@
-import { requireScopeId } from '../../../packages/plugin-sdk/src/commands';
-export { requireScopeId } from '../../../packages/plugin-sdk/src/commands';
+import { requireUnitId } from '../../../packages/plugin-sdk/src/commands';
+export { requireUnitId } from '../../../packages/plugin-sdk/src/commands';
 import { randomUUID } from 'node:crypto';
 import type { CommandMetadata, CommandTargetSpec } from '../../adminBot/router/commandMetadata';
 import type { CommandContext } from '../../adminBot/router/commandRouter';
@@ -19,8 +19,8 @@ export interface OfficialPluginCommandRuntime {
   databases?: PluginDatabaseRegistry | undefined;
   mediaStore?: PluginMediaStore | undefined;
   services?: PluginCommandContext['services'] | undefined;
-  configFor(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
-  setConfig(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  configFor(unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
+  setConfig(unitId: string, config: Record<string, unknown>): Promise<void>;
   configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
   unsetIdentityConfig?: NonNullable<PluginCommandContext['unsetIdentityConfig']> | undefined;
   communityGroupWidForScope?: NonNullable<PluginCommandContext['communityGroupWidForScope']> | undefined;

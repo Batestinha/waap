@@ -16,8 +16,8 @@ COPY docs/event-poll-receipt-historical-repair.md /app/docs/event-poll-receipt-h
 COPY packages/workspace-connector-contracts/README.md /app/packages/workspace-connector-contracts/README.md
 COPY packages/workspace-connector-contracts/package.json /app/packages/workspace-connector-contracts/package.json
 COPY packages/workspace-connector-contracts/src/index.ts /app/packages/workspace-connector-contracts/src/index.ts
-COPY prisma/migrations/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
-  /app/prisma/migrations/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql
+COPY prisma/upgrades/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
+  /app/prisma/upgrades/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql
 COPY src/platform/transport/whatsmeow/internal/daemon/poll_store.go \
   /app/src/platform/transport/whatsmeow/internal/daemon/poll_store.go
 COPY src/platform/transport/whatsmeow/internal/daemon/poll_store_test.go \
@@ -46,7 +46,7 @@ RUN npm run prisma:generate \
   && npm --prefix packages/workspace-connector-contracts run build \
   && grep -F 'events:repair-poll-receipts' /app/package.json >/dev/null \
   && test -x /usr/local/bin/wabp-whatsmeow-daemon \
-  && test -s /app/prisma/migrations/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
+  && test -s /app/prisma/upgrades/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
   && test "$(id -u node)" = 1000 \
   && test "$(id -g node)" = 1000
 

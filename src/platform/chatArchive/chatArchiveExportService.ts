@@ -95,7 +95,7 @@ export function isSafeInlineArchiveMediaMimeType(value: string | null | undefine
 }
 
 export interface ChatArchiveExportInput {
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   snapshotAt?: Date | undefined;
   query?: string | undefined;
   order?: 'asc' | 'desc' | undefined;
@@ -263,7 +263,7 @@ export class ChatArchiveExportService {
     private readonly archive: ChatArchiveService,
     private readonly access: ChatArchiveAccessService,
     private readonly pdfRenderer: ChatArchivePdfRenderer = renderPdfWithPuppeteer,
-    private readonly groupArchiveUrl?: ((chatId: string, scopeId?: string) => Promise<string | undefined>) | undefined
+    private readonly groupArchiveUrl?: ((chatId: string, unitId?: string) => Promise<string | undefined>) | undefined
   ) {}
 
   /** Render an already authorized, sanitized selection. This path performs no archive
@@ -371,7 +371,7 @@ export class ChatArchiveExportService {
       filename: prepared.filename,
       maxBytes: input.maxBytes
     });
-    const archiveUrl = await this.groupArchiveUrl?.(input.chatId, input.scopeId);
+    const archiveUrl = await this.groupArchiveUrl?.(input.chatId, input.unitId);
     return archiveUrl ? { ...document, archiveUrl } : document;
   }
 
@@ -479,7 +479,7 @@ export class ChatArchiveExportService {
     }
     const prepared = await this.prepareChatExport(input, { enforceWholeDocumentRenderLimit: false });
     const { includedMessages: rows, renderInput: view } = prepared;
-    const archiveUrl = await this.groupArchiveUrl?.(input.chatId, input.scopeId);
+    const archiveUrl = await this.groupArchiveUrl?.(input.chatId, input.unitId);
     // Keep every projected timeline entry. Never rebuild a part without its edit/removal context.
     const size = 800;
     const count = Math.max(1, Math.ceil(view.messages.length / size));

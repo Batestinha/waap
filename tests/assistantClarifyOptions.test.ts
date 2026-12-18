@@ -16,7 +16,7 @@ async function clarify(options: unknown, extra: Record<string, unknown> = {}) {
   const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
     output_text: JSON.stringify({ kind: 'clarify', text: null, question: 'Which crag?', options, reason: null, calls: null, ...extra })
   })));
-  const context = await buildAssistantContext({ scopeId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config,
+  const context = await buildAssistantContext({ unitId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config,
     permission: { allowed: true, reasons: [] } });
   const result = await runAssistant({ config, model: new OpenAiAssistantModel({ apiKey: 'test', fetchFn }), context,
     question: 'Organise Saturday', tools: [], executeTool: async () => { throw new Error('Unexpected tool call'); } });
@@ -80,7 +80,7 @@ describe('a clarifying question with likely answers', () => {
   });
 
   it('tells the model to keep open questions open', async () => {
-    const context = await buildAssistantContext({ scopeId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config,
+    const context = await buildAssistantContext({ unitId: 'scope-1', actorWid: 'person@c.us', assistantConfig: config,
       permission: { allowed: true, reasons: [] } });
     expect(assistantDeveloperPrompt({ context, question: 'Hi', history: [], tools: [] }))
       .toContain('Leave options null for open questions');

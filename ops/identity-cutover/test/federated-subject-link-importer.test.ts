@@ -48,7 +48,7 @@ function ledger(): IdentityMigrationLedgerV2 {
       wabpScopeLinks: [{
         wabpProviderNamespace: 'wabp-production',
         wabpProviderSubject: identityOne,
-        scopeId: scopeOne,
+        unitId: scopeOne,
         piwigoProviderNamespace: 'piwigo-production',
         piwigoProviderSubject: 2
       }],
@@ -79,7 +79,7 @@ function snapshot(
 ): FederatedSubjectLinkLocalSnapshot {
   return {
     identityIds: [identityTwo, identityOne],
-    scopeIds: [scopeOne],
+    unitIds: [scopeOne],
     existingLinks: [],
     ...overrides
   };
@@ -129,7 +129,7 @@ describe('v2 federated subject-link import planning', () => {
     expect(plan.create.map((link) => link.identityId)).toEqual([identityOne, identityTwo]);
     expect(new Set(plan.create.map((link) => link.topomareUserId)))
       .toEqual(new Set([topomareUserId]));
-    expect(plan.requiredScopeIds).toEqual([scopeOne]);
+    expect(plan.requiredUnitIds).toEqual([scopeOne]);
     expect(buildFederatedSubjectLinkImportPlan(ledger(), snapshot({
       identityIds: [identityOne, identityTwo]
     }))).toEqual(plan);
@@ -141,7 +141,7 @@ describe('v2 federated subject-link import planning', () => {
       'UNKNOWN_IDENTITY'
     );
     expectCode(
-      () => buildFederatedSubjectLinkImportPlan(ledger(), snapshot({ scopeIds: [] })),
+      () => buildFederatedSubjectLinkImportPlan(ledger(), snapshot({ unitIds: [] })),
       'UNKNOWN_SCOPE'
     );
     const base = {
@@ -387,7 +387,7 @@ interface MemoryAuditRecord {
   id: string;
   action: string;
   actorIdentityId: string | null;
-  scopeId: string | null;
+  unitId: string | null;
   groupId: string | null;
   targetJson: unknown;
   metadataJson: unknown;
@@ -438,7 +438,7 @@ function memoryDatabase(): PrismaClient {
         const record: MemoryAuditRecord = {
           ...data,
           actorIdentityId: null,
-          scopeId: null,
+          unitId: null,
           groupId: null
         };
         records.audits.push(record);

@@ -69,7 +69,7 @@ function input(dangerousActions: string[]) {
       dangerousActions,
       backgroundJobs: []
     } as unknown as PluginManifest,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us'
   };

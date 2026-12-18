@@ -16,7 +16,7 @@ const NOW = new Date('2026-07-27T12:00:00.000Z');
 
 describe('ScopeDuplicationService', () => {
   it('copies configured timezone with language and leaves it inherited when language copying is disabled', async () => {
-    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentScopeId: null, kind: BotProfileKind.SINGLE_GROUP, name: 'Source', timezone: 'Europe/Lisbon' };
+    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentProfileId: null, kind: BotProfileKind.SINGLE_GROUP, name: 'Source', timezone: 'Europe/Lisbon' };
     for (const copyLanguage of [true, false]) {
       const harness = createHarness({ source });
       await harness.service.duplicate({ ...defaultInput(), copyLanguage }, defaultContext());
@@ -49,7 +49,7 @@ describe('ScopeDuplicationService', () => {
     });
 
     harness.tx.runtimeSetting.findUnique.mockResolvedValue({ valueJson: {
-      scopeIds: [SOURCE_ID],
+      unitIds: [SOURCE_ID],
       scopePolicies: {
         [SOURCE_ID]: { includeBotMessages: true }
       }
@@ -60,11 +60,11 @@ describe('ScopeDuplicationService', () => {
       scope: {
         id: DESTINATION_ID,
         whatsAppAccountId: ACCOUNT_ID,
-        parentScopeId: 'scope-parent',
+        parentProfileId: 'scope-parent',
         kind: BotProfileKind.SINGLE_GROUP,
         name: 'Source copy'
       },
-      sourceScopeId: SOURCE_ID,
+      sourceUnitId: SOURCE_ID,
       counts: {
         pluginInstances: 2,
         pluginIdentityConfigs: 0,
@@ -115,7 +115,7 @@ describe('ScopeDuplicationService', () => {
       source: {
         id: SOURCE_ID,
         whatsAppAccountId: 'account-2',
-        parentScopeId: null,
+        parentProfileId: null,
         kind: BotProfileKind.SINGLE_GROUP,
         name: 'Other account'
       }
@@ -128,7 +128,7 @@ describe('ScopeDuplicationService', () => {
       source: {
         id: SOURCE_ID,
         whatsAppAccountId: ACCOUNT_ID,
-        parentScopeId: null,
+        parentProfileId: null,
         kind: BotProfileKind.GLOBAL,
         name: 'Global'
       }
@@ -168,7 +168,7 @@ describe('ScopeDuplicationService', () => {
   });
 
   it('duplicates receipt choices without writing any account archive settings', async () => {
-    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentScopeId: null, kind: BotProfileKind.SINGLE_GROUP,
+    const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentProfileId: null, kind: BotProfileKind.SINGLE_GROUP,
       name: 'Source', timezone: null, groupReadReceipts: true, privateReadReceipts: false };
     const harness = createHarness({ source });
     await harness.service.duplicate(defaultInput(), defaultContext());
@@ -196,11 +196,11 @@ describe('ScopeDuplicationService', () => {
     expect(harness.tx.auditLog.create).toHaveBeenCalledWith({
       data: {
         actorIdentityId: 'operator-identity',
-        scopeId: DESTINATION_ID,
+        unitId: DESTINATION_ID,
         action: 'scope.duplicated',
         targetJson: {
-          sourceScopeId: SOURCE_ID,
-          destinationScopeId: DESTINATION_ID
+          sourceUnitId: SOURCE_ID,
+          destinationUnitId: DESTINATION_ID
         },
         metadataJson: {
           actorWid: 'operator-console@system',
@@ -223,7 +223,7 @@ describe('ScopeDuplicationService', () => {
     expect(harness.rateLimiter.attempt).toHaveBeenCalledWith({
       actorIdentityId: 'operator-identity',
       action: 'scope.duplicate',
-      scopeId: SOURCE_ID
+      unitId: SOURCE_ID
     });
     expect(harness.db.$transaction).not.toHaveBeenCalled();
   });
@@ -244,7 +244,7 @@ interface ScopeFixture {
   timezone?: string | null;
   id: string;
   whatsAppAccountId: string;
-  parentScopeId: string | null;
+  parentProfileId: string | null;
   kind: BotProfileKind;
   name: string;
 }
@@ -254,7 +254,7 @@ function createHarness(options: HarnessOptions = {}) {
     ? {
         id: SOURCE_ID,
         whatsAppAccountId: ACCOUNT_ID,
-        parentScopeId: 'scope-parent',
+        parentProfileId: 'scope-parent',
         kind: BotProfileKind.SINGLE_GROUP,
         name: 'Source'
       }
@@ -280,7 +280,7 @@ function createHarness(options: HarnessOptions = {}) {
         transactionDestination = {
           id: DESTINATION_ID,
           whatsAppAccountId: data.whatsAppAccountId,
-          parentScopeId: data.parentScopeId,
+          parentProfileId: data.parentProfileId,
           kind: data.kind,
           name: data.name
         };
@@ -367,7 +367,7 @@ function createForbiddenModel(_name: string) {
 
 function defaultInput(): ScopeDuplicationInput {
   return {
-    sourceScopeId: SOURCE_ID,
+    sourceUnitId: SOURCE_ID,
     name: 'Source copy',
     copyPlugins: true,
     copyLanguage: true,

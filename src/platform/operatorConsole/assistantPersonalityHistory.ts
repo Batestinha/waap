@@ -119,7 +119,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
     } else if (!doc.fromMe && !doc.message.fromMe) texts.set(id, text);
   }
   const receipts = await tx.assistantThreadMessage.findMany({
-    where: { ...location, scopeId: scope.scope.id, role: 'assistant', fromMe: true, expiresAt: { gt: now },
+    where: { ...location, unitId: scope.scope.id, role: 'assistant', fromMe: true, expiresAt: { gt: now },
       source: { in: ['assistant.workflow', 'plugin_action_send'] }, providerMessageId: { in: [...outgoing.keys()] } },
     select: { providerMessageId: true }
   });

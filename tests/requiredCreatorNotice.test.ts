@@ -50,7 +50,7 @@ describe('host notice to a required creator the bot could not add (Core API 0.3.
 
   it('sends the join link privately, once per group, person and outcome', async () => {
     const { deps: d, sendText } = deps('AbCdEf123');
-    await expect(notifyRequiredCreator(d, { scopeId: 'unit-1', created: created('privacy_action_required'), reason: 'creator_action_required' }))
+    await expect(notifyRequiredCreator(d, { unitId: 'unit-1', created: created('privacy_action_required'), reason: 'creator_action_required' }))
       .resolves.toEqual({ status: 'sent', kind: 'privacy_action_required' });
     expect(d.translatorForIdentity).toHaveBeenCalledWith('identity-1', 'unit-1');
     expect(sendText).toHaveBeenCalledWith('351900000001@s.whatsapp.net',

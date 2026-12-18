@@ -67,26 +67,24 @@ export interface ResourceTimezone {
 }
 
 export interface ScopeClockContext {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupWid?: string | undefined;
   /** Core API 0.3.78: the Bot Profile the operation runs under (set by the host, e.g. for a private context). */
   botProfileId?: string | undefined;
   resource?: ResourceTimezone | undefined;
 }
 
-export type GroupTimezoneResolver = (scopeId: string, groupWid: string) => Promise<ResourceTimezone | undefined>;
+export type GroupTimezoneResolver = (unitId: string, groupWid: string) => Promise<ResourceTimezone | undefined>;
 
 export interface ScopeTimezoneResolution {
   configuredTimezone: string | null;
   effectiveTimezone: string;
-  timezoneSource: { kind: 'scope' | 'ancestor' | 'default' | 'resource'; scopeId: string | null; pluginId?: string; resourceId?: string };
+  timezoneSource: { kind: 'scope' | 'ancestor' | 'default' | 'resource'; unitId: string | null; pluginId?: string; resourceId?: string };
 }
 
 export interface ScopeClock extends ScopeTimezoneResolution {
-  readonly scopeId: string;
+  readonly unitId: string;
   readonly timezone: string;
   format(instant: Date | number, locale?: string, options?: Intl.DateTimeFormatOptions): string;
   parseLocalDateTime(value: string, locale?: string, now?: Date): LocalizedDateTimeParseResult;

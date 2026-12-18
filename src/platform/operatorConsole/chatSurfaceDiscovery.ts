@@ -67,11 +67,11 @@ export async function enabledByProfile(db: PrismaClient, runtime: Runtime, profi
     let id: string | null = profileId;
     while (id && !ids.includes(id)) {
       if (!parents.has(id)) {
-        const profile: { parentScopeId: string | null } | null = await db.botProfile.findFirst({
-          where: { id, ...usableProfileWhere(runtime.whatsAppAccountId) }, select: { parentScopeId: true }
+        const profile: { parentProfileId: string | null } | null = await db.botProfile.findFirst({
+          where: { id, ...usableProfileWhere(runtime.whatsAppAccountId) }, select: { parentProfileId: true }
         });
         if (!profile) break;
-        parents.set(id, profile.parentScopeId);
+        parents.set(id, profile.parentProfileId);
       }
       ids.push(id);
       id = parents.get(id) ?? null;

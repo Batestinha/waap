@@ -83,7 +83,7 @@ export function createPluginTopologyCoverageProvider(deps: PluginTopologyCoverag
           ...(input.root.displayName ? { displayName: input.root.displayName } : {}),
           managementMode: input.root.managementMode,
           attachedScopes: input.root.attachedScopes.map((scope) => ({
-            scopeId: scope.id,
+            unitId: scope.id,
             name: scope.name,
             collectionKind: scope.kind,
             memberCollection: scope.memberCollection

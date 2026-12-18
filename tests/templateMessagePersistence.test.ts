@@ -48,14 +48,14 @@ describe('plugin configuration migrations', () => {
     const source = { messages: { mentionEligible: false, publication: 'Custom prose' } };
     const tx = {
       pluginDataRecord: { findFirst: vi.fn(async () => backup ? { id: 'backup' } : null), create: vi.fn(async (input: any) => { backup = input.data; }) },
-      botProfile: { findMany: vi.fn(async () => [{ id: 'scope-a', parentScopeId: null }]) },
+      botProfile: { findMany: vi.fn(async () => [{ id: 'scope-a', parentProfileId: null }]) },
       pluginInstance: { findMany: vi.fn(async () => [{ id: 'instance-a', botProfileId: 'scope-a', configJson: source }]), update: vi.fn() },
       pluginIdentityConfig: { findMany: vi.fn(async () => []) },
       languagePackInstallation: { findMany: vi.fn(async () => []) }
     };
     const db = { $transaction: vi.fn(async (operation: any) => operation(tx)) };
     const migrate = pluginConfigurationMigrator(db as never, 'official.poll-assistant', 'account-a');
-    const transform = vi.fn((input: any) => { input.layers[0].config.messages.publication = '{{default}}'; return [{ scopeId: 'scope-a', config: input.layers[0].config }]; });
+    const transform = vi.fn((input: any) => { input.layers[0].config.messages.publication = '{{default}}'; return [{ unitId: 'scope-a', config: input.layers[0].config }]; });
     expect(await migrate('messages-v2', transform)).toMatchObject({ changed: 1 });
     expect(backup.valueJson.layers[0].config.messages.publication).toBe('Custom prose');
     expect(source.messages.publication).toBe('Custom prose');
@@ -66,8 +66,8 @@ describe('plugin configuration migrations', () => {
   });
   it('rejects another account, an unknown identity, or conflicting layer updates', () => {
     const scopes = new Set(['scope-a']); const identities = new Set(['person-a']);
-    expect(() => validateConfigurationPatches([{ scopeId: 'scope-b', config: {} }], scopes, identities, scopes)).toThrow('account scope');
-    expect(() => validateConfigurationPatches([{ scopeId: null, identityId: 'person-b', config: {} }], scopes, identities, scopes)).toThrow('unknown owner');
-    expect(() => validateConfigurationPatches([{ scopeId: 'scope-a', config: {} }, { scopeId: 'scope-a', config: {} }], scopes, identities, scopes)).toThrow('duplicate');
+    expect(() => validateConfigurationPatches([{ unitId: 'scope-b', config: {} }], scopes, identities, scopes)).toThrow('account scope');
+    expect(() => validateConfigurationPatches([{ unitId: null, identityId: 'person-b', config: {} }], scopes, identities, scopes)).toThrow('unknown owner');
+    expect(() => validateConfigurationPatches([{ unitId: 'scope-a', config: {} }, { unitId: 'scope-a', config: {} }], scopes, identities, scopes)).toThrow('duplicate');
   });
 });
