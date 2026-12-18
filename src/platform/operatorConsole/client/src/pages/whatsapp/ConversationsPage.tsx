@@ -391,8 +391,9 @@ export function ConversationsPage(props: RoutedPageProps) {
     ? opening.members.slice(0, 3).map(name => name.length > 24 ? name.slice(0, 23) + '…' : name).join(', ')
       + (opening.members.length > 3 || (selected?.members ?? 0) > 3 ? '…' : '')
     : undefined;
-  const titleContext = selected && <Space className="conversation-title-context" size={4} wrap>
-    {(presence.subtitle || memberNames) && <BodyText type="secondary" role="status">{presence.subtitle ?? memberNames}</BodyText>}
+  const titleContext = selected && <Space className={`conversation-title-context${presence.subtitle ? ' has-presence' : ''}`} size={4} wrap>
+    {presence.subtitle ? <BodyText className="conversation-presence" type="secondary" role="status">{presence.subtitle}</BodyText>
+      : memberNames && <BodyText type="secondary" role="status">{memberNames}</BodyText>}
     {communityParent
       ? <Button variant="link" size="small" onClick={() => select(communityParent)}>
         {communityName} <ChevronRight size={12} /></Button>

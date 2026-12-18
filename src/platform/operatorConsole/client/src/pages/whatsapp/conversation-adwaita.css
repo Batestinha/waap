@@ -20,6 +20,20 @@
   font-size: 11px;
 }
 [data-theme] .conversation-adwaita-count { padding: 8px; color: var(--adw-dim); font-size: 12px; }
+@media (max-width: 760px) {
+  .conversation-title-context:not(.has-presence),
+  .conversation-title-context > :not(.conversation-presence) { display: none; }
+  .conversation-title-context.has-presence { display: block; min-width: 0; max-width: 100%; }
+  .conversation-presence {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font: inherit;
+    font-weight: normal;
+    line-height: 1.2;
+  }
+}
 @media (width < 840px) {
   [data-workspace-shell="adwaita"] .conversation-adwaita-header .conversation-back { display: none; }
 }

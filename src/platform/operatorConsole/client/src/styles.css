@@ -3000,7 +3000,6 @@ dt {
  .conversation-header { min-height:0; flex-wrap:nowrap; gap:4px; padding:4px 6px; }
  .conversation-header .conversation-back { width:32px; min-width:32px; padding-inline:0; }
  .conversation-title { flex:1 1 auto; min-width:0; }
- .conversation-title-context { display:none !important; }
  .conversation-header-actions { width:auto; flex-wrap:nowrap; flex-shrink:0; gap:2px; }
  .conversation-panel-label { display:none; }
  .conversation-history .topomare-archive { padding:0; border-radius:0; }
