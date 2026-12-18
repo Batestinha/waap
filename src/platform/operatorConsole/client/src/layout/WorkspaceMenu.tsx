@@ -1,4 +1,3 @@
-import { useFeedback } from "#ui";
 import { useState } from 'react';
 import { Button } from '#ui';
 import { GripVertical, ListOrdered } from "lucide-react";
@@ -27,25 +26,19 @@ export function orderedWorkspaces(groups: OperatorConsoleNavGroup[], saved: unkn
   return [...result, ...remaining.values()];
 }
 
-export function readWorkspaceOrder(key: string): unknown {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
-  catch { return null; }
-}
-
 export function WorkspaceMenu(props: {
   groups: OperatorConsoleNavGroup[];
-  storageKey: string;
+  /** The operator's own order, or anything else for the default one. */
+  saved: unknown;
   collapsed: boolean;
   selected: string;
   hrefFor: (id: string) => string;
   onNavigate: () => void;
-  onOrderChange?: ((order: readonly string[]) => void) | undefined;
+  onReorder: (order: string[]) => void;
 }) {
-  const { toast } = useFeedback();
-  const [saved, setSaved] = useState(() => readWorkspaceOrder(props.storageKey));
   // USER 12-14 review: reordering is an occasional task, so the drag handles show only in an explicit edit mode.
   const [editing, setEditing] = useState(false);
-  const groups = orderedWorkspaces(props.groups, saved);
+  const groups = orderedWorkspaces(props.groups, props.saved);
   const ids = groups.map(group => group.id);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
@@ -57,11 +50,7 @@ export function WorkspaceMenu(props: {
         const from = ids.indexOf(String(active.id));
         const to = ids.indexOf(String(over.id));
         if (from < 0 || to < 0) return;
-        const next = arrayMove(ids, from, to);
-        setSaved(next);
-        props.onOrderChange?.(next);
-        try { localStorage.setItem(props.storageKey, JSON.stringify(next)); }
-        catch { void toast.warning('Browser storage is unavailable. This order is temporary.'); }
+        props.onReorder(arrayMove(ids, from, to));
       }}>
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         <ul className={['workspace-navigation', props.collapsed ? 'is-collapsed' : '', editing ? 'is-editing' : ''].filter(Boolean).join(' ')}>

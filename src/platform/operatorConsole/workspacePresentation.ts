@@ -3,13 +3,14 @@ import { NATIVE_CONTROL_IDS, TRAFFIC_CONTROL_GROUPS } from './trafficControlLayo
 import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorConsolePageDescriptor } from './types';
 
 const workspaces = {
-  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'messages', order: 10 },
-  bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 20 },
-  plugins: { id: 'plugins', label: storeName, icon: 'extension', order: 30 },
-  accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 40 },
-  nativeUi: { id: 'native-ui', label: 'WhatsApp Remote', icon: 'whatsapp', order: 50 },
-  platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 60 },
-  operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 70 }
+  // USER 12-18: the default order. Operators rearrange it for themselves; their order is kept per account (workspaceOrder.ts).
+  operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 10 },
+  whatsapp: { id: 'whatsapp', label: 'Chats', icon: 'messages', order: 20 },
+  bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 30 },
+  nativeUi: { id: 'native-ui', label: 'WhatsApp Remote', icon: 'whatsapp', order: 40 },
+  plugins: { id: 'plugins', label: storeName, icon: 'extension', order: 50 },
+  accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 60 },
+  platform: { id: 'installation', label: 'Platform', icon: 'settings', order: 70 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
@@ -17,7 +18,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'nativeUi', label: 'WhatsApp Remote', order: 3, home: false },
   'crew-chats': { workspace: 'whatsapp', label: 'Chat details', order: 9 },
-  'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10, home: true },
+  'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10 },
   units: { workspace: 'whatsapp', label: 'Communities & groups', order: 12 },
   'access-permissions': { workspace: 'whatsapp', label: 'People', order: 11 },
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
@@ -29,9 +30,8 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
   scopes: { workspace: 'bots', label: 'Units', order: 24 },
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
-  'operator-statistics': { workspace: 'operations', label: 'Statistics', order: 43 },
-  'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40 },
-  'operator-overview': { workspace: 'operations', label: 'Diagnostics', order: 41 },
+  'operator-history': { workspace: 'operations', label: 'History', order: 41 },
+  'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40, home: true },
   'primary-device': { workspace: 'accounts', label: 'Device pool', order: 41.5 },
   dovecote: { workspace: 'accounts', label: 'Number inventory', order: 41.6 }
 };
@@ -50,8 +50,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     const { navGroup: _group, navSection: _section, navParentId: _parent, ...rest } = page;
     return { ...rest, workspace: workspaces[presentation.workspace], navLabel: presentation.label,
       order: presentation.order, defaultPage: presentation.home ?? false,
-      ...(page.id === 'operator-notifications' ? { title: 'Attention', description: 'Unresolved problems and the next action for each affected account, chat or plugin.' } : {}),
-      ...(page.id === 'operator-overview' ? { title: 'Diagnostics', description: 'Health of the bots, their WhatsApp connections, the database and plugins.' } : {}),
+      ...(page.id === 'operator-notifications' ? { title: 'Attention', description: 'Unresolved problems and the next action for each, with the health of the bots, their connections, the database and plugins.' } : {}),
       ...(page.id === 'group-control-traffic' ? { title: 'Pacing', path: '/platform/pacing', navHidden: false,
         runtimeContext: 'hidden' as const, routeAliases: [...(page.routeAliases ?? []), { path: page.path }],
         controlFilter: { ids: TRAFFIC_CONTROL_GROUPS.flatMap(group => group.ids) },
@@ -92,10 +91,9 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
   if (pacing) presented.push({ ...pacing, id: 'message-formats', title: 'Message formats', navLabel: 'Message formats',
     order: 33, path: '/platform/message-formats', routeAliases: [], controlFilter: { ids: NATIVE_CONTROL_IDS },
     rendererOptions: { preferenceRows: true, mobileNavLabel: 'Formats' }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
-  const overview=presented.find(page => page.id === 'operator-overview');
-  if(overview)presented.push({...overview,id:'operator-activity',title:'Activity',description:'What changed in this console, and what the bot and its plugins did.',navLabel:'Activity',path:'/operations/activity',routeAliases:[],renderer:'activity',order:40.5,rendererOptions:{}});
-  if (overview) presented.push({ ...overview, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
-    path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: { mobileNavLabel: 'Queues' }, order: 40.25 });
+  const attention = presented.find(page => page.id === 'operator-notifications');
+  if (attention) presented.push({ ...attention, id: 'work-queues', title: 'Work queues', navLabel: 'Work queues', description: 'Pending work reported by enabled plugins.',
+    path: '/operations/work', routeAliases: [], renderer: 'workQueues', contextPicker: 'account', rendererOptions: { mobileNavLabel: 'Queues' }, defaultPage: false, order: 40.25 });
   const language=presented.find(page => page.id === 'platform-language');
   if (language) presented.push({ ...language, id: 'language-packs', title: 'Language packs', navLabel: 'Language packs',
     description: 'Generate and validate packs. Select the account for installation or rollout.', path: '/installation/language-packs',
