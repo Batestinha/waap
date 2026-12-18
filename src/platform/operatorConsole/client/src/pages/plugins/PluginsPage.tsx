@@ -581,6 +581,7 @@ function PluginPackagePanel(props: { canManage: boolean; management: boolean; na
   });
   const safety = asRecord(props.detail.safetyReview);
   const skipped = asArray(props.detail.skippedRuntimePlugins);
+  const databases = asArray(props.detail.databases);
   const commands = asArray(props.plugin.commands).map(String);
   const dangerous = stringList(safety.dangerousActions ?? props.plugin.dangerousActions);
   const permissions = stringList(safety.requiredPermissions ?? props.plugin.requiredPermissions);
@@ -667,7 +668,8 @@ function PluginPackagePanel(props: { canManage: boolean; management: boolean; na
             <div><dt>Core API</dt><dd>{stringValue(props.detail.coreApiVersion)}</dd></div>
           </> : null}
         </dl>
-        {props.plugin.installed ? <><ResourceList rows={skipped} /><ResourceList rows={asArray(props.detail.databases)} /></> : null}
+        {props.plugin.installed && skipped.length > 0 && <div><ResourceList rows={skipped} /></div>}
+        {props.plugin.installed && databases.length > 0 && <div><ResourceList rows={databases} /></div>}
       </details>
       {props.management && props.plugin.removalPending === true ? (
         <Section boxed title={`Removal is waiting · ${pendingConsumers.length} pending`}>
