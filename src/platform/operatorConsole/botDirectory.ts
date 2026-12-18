@@ -32,6 +32,17 @@ const mutation = z.discriminatedUnion('action', [
 export class BotDirectory {
   constructor(private readonly db: PrismaClient, private readonly config: AppConfig) {}
 
+  // Read only the metadata needed for migration review, never the learned content.
+  async pendingVoices(after?: string) {
+    const rows = await this.db.assistantScopePersonality.findMany({
+      where: { ownerBotId: null, ...(after ? { id: { gt: after } } : {}) },
+      orderBy: { id: 'asc' }, take: 26,
+      select: { id: true, name: true, scope: { select: { name: true } }, unit: { select: { name: true } },
+        _count: { select: { assignments: true } } }
+    });
+    return { voices: rows.slice(0, 25), next: rows.length > 25 ? rows[24]!.id : null };
+  }
+
   async read() {
     const [bots, accounts, profiles, installed, pendingVoices] = await Promise.all([
       this.db.bot.findMany({ orderBy: { name: 'asc' }, include: { routes: true, assignmentOverrides: { where: { targetId: '' }, select: { surface: true } } } }),

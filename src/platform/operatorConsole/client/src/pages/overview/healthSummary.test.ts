@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import type { OperatorConsoleOverviewState } from '../../types';
+import { attentionHealth } from './healthSummary';
+
+const bot = { label: 'Test Bot', running: true, bridgeActionsAvailable: true, whatsappReady: true };
+function overview(...runtimes: Array<Partial<typeof bot> & { lastError?: string }>) {
+  return { overallStatus: 'ok', runtimes: runtimes.map(row => ({ ...bot, ...row })) } as OperatorConsoleOverviewState;
+}
+
+describe('Attention health summary', () => {
+  it('only clears after a successful health check', () => {
+    expect(attentionHealth(undefined, false)).toBe('Checking health');
+    expect(attentionHealth(overview({}), true)).toBe('Health unavailable');
+    expect(attentionHealth(overview({}), false)).toBe('');
+    expect(attentionHealth({ ...overview({}), overallStatus: 'critical' }, false)).toBe('Something is down');
+  });
+
+  it('reports a stopped bot once even when the overview says ok', () => {
+    const data = overview({ running: false, bridgeActionsAvailable: false, lastError: 'https://internal.invalid' });
+    expect(attentionHealth(data, false)).toBe('Test Bot · Stopped · Bot service unreachable');
+  });
+
+  it('reports unreachable services and other problems without exposing diagnostics', () => {
+    expect(attentionHealth(overview({ bridgeActionsAvailable: false }), false)).toContain('Bot service unreachable');
+    expect(attentionHealth(overview({ lastError: 'Private details' }, { whatsappReady: false }), false)).toBe('2 bots need attention');
+  });
+});

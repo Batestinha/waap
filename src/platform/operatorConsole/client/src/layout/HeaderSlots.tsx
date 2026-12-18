@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 /** Shell destinations for page controls. Actions follow the header action layout. */
 export interface HeaderSlotElements {
+  switcher: HTMLElement | null;
   actions: HTMLElement | null;
   menuActions: HTMLElement | null;
   tools: HTMLElement | null;
@@ -14,7 +15,7 @@ export interface HeaderSlotElements {
   banner: HTMLElement | null;
 }
 export const HeaderSlotContext = createContext<HeaderSlotElements & { openOptions?: (() => void) | undefined; dismissMenu?: (() => void) | undefined }>({
-  actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, filters: null,
+  switcher: null, actions: null, menuActions: null, tools: null, chrome: null, searchAction: null, filters: null,
   search: null, banner: null,
 });
 

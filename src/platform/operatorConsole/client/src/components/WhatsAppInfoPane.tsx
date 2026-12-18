@@ -169,7 +169,7 @@ export function WhatsAppInfoPane(props: {
                 <span className="whatsapp-info-row-copy">
                   <strong>{title}</strong>
                   {detail ? <span className="whatsapp-info-value">{detail}</span> : null}
-                  {sources.length ? <span className="whatsapp-info-value plugin-attribution" title={sources.join(', ')}><Puzzle size={12} aria-hidden /> {sources.slice(0, 2).join(', ')}{sources.length > 2 ? ' +' + (sources.length - 2) : ''}</span> : null}
+                  {sources.length ? <span className="whatsapp-info-value" title={sources.join(', ')}>{sources.slice(0, 2).join(', ')}{sources.length > 2 ? ' +' + (sources.length - 2) : ''}</span> : null}
                 </span>
                 <ChevronRight className="whatsapp-info-chevron" size={17} aria-hidden />
               </>;
