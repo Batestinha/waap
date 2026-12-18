@@ -4,10 +4,11 @@ import { onScreen, type Ui, type UiNode } from './ui';
 
 type WhatsAppPackage = 'com.whatsapp' | 'com.whatsapp.w4b';
 type Display = { width: number; height: number };
-type CheckControl = () => Promise<void>;
+type CheckControl = () => Promise<string>;
 
 const CHAT_TITLE = ['conversation_contact_name'];
 const CHAT_INFO = ['contact_info_root', 'contact_info_container', 'group_chat_info_layout_root', 'group_chat_info_layout'];
+const CHAT_INFO_ACTIVITIES = new Set(['com.whatsapp.chatinfo.ContactInfoActivity', 'com.whatsapp.chatinfo.group.GroupChatInfoActivity']);
 const SEARCH_PANEL = ['conversation_search_fragment_holder', 'improved_conversation_search_view', 'search_src_text'];
 const OVERFLOW = ['More options', 'Mais opções', 'Más opciones', 'المزيد من الخيارات'];
 const SEARCH = ['Search', 'Pesquisar', 'Buscar', 'بحث'];
@@ -35,6 +36,11 @@ function findNode(nodes: UiNode[], pkg: WhatsAppPackage, ids: readonly string[],
 
 function normalizedTitle(title: string): string {
   return title.normalize('NFC').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/gu, ' ').trim();
+}
+
+function isChatInfoActivity(component: string, app: WhatsAppPackage): boolean {
+  const activity = component.slice(app.length + 1);
+  return CHAT_INFO_ACTIVITIES.has(activity.startsWith('.') ? app + activity : activity);
 }
 
 export class AndroidViewerNavigation {
@@ -85,20 +91,21 @@ export class AndroidViewerNavigation {
     }
 
     await this.click(app, header, check);
-    const info = await this.ui.waitFor(nodes => {
+    const info = await this.ui.waitFor(async nodes => {
       const visibleNodes = snapshot(nodes);
-      return findNode(visibleNodes, app, CHAT_INFO) ? visibleNodes : undefined;
+      const foreground = await check();
+      return isChatInfoActivity(foreground, app) || findNode(visibleNodes, app, CHAT_INFO) ? visibleNodes : undefined;
     }, 4_000, 'the Android chat information panel');
     if (target.panel === 'info') return 'info';
 
     const control = INFO_CONTROLS[target.panel];
     let nodes = info;
     for (let attempt = 0; attempt < 4; attempt++) {
-      await check();
+      const foreground = await check();
       if (findNode(nodes, app, control.ids, control.labels)) return target.panel;
       const pane = findNode(nodes, app, CHAT_INFO);
-      if (!pane || attempt === 3) break;
-      const [left, top, right, bottom] = pane.bounds;
+      if ((!pane && !isChatInfoActivity(foreground, app)) || attempt === 3) break;
+      const [left, top, right, bottom] = pane?.bounds ?? [0, 0, display.width, display.height];
       if (bottom - top < 200) break;
       await this.ui.swipe(Math.floor((left + right) / 2), Math.round(top + (bottom - top) * 0.8), Math.round(top + (bottom - top) * 0.25));
       nodes = snapshot(await this.ui.snapshot());

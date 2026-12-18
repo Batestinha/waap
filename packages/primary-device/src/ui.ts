@@ -165,16 +165,20 @@ export class Ui {
    * Re-reads the screen until `probe` returns a value or the deadline passes. Probes see the
    * whole snapshot; a snapshot that fails (screen changing) counts as "not yet".
    */
-  async waitFor<T>(probe: (nodes: UiNode[]) => T | null | undefined, timeoutMs: number, what: string): Promise<T> {
+  async waitFor<T>(probe: (nodes: UiNode[]) => T | null | undefined | Promise<T | null | undefined>, timeoutMs: number, what: string): Promise<T> {
     const deadline = Date.now() + timeoutMs;
     let lastError: unknown = null;
     for (;;) {
+      let nodes: UiNode[] | undefined;
       try {
-        const value = probe(await this.snapshot());
-        if (value !== null && value !== undefined) return value;
+        nodes = await this.snapshot();
       } catch (error) {
         if (error instanceof AdbError) throw error;
         lastError = error;
+      }
+      if (nodes) {
+        const value = await probe(nodes);
+        if (value !== null && value !== undefined) return value;
       }
       if (Date.now() >= deadline) {
         throw new UiError(`Timed out waiting for ${what}${lastError ? ` (${(lastError as Error).message})` : ''}.`, 'timeout');

@@ -7,6 +7,7 @@ import { AndroidViewerNavigation } from '../../../packages/primary-device/src/vi
 const pkg = 'com.whatsapp.w4b';
 const display = { width: 720, height: 1600 };
 const chatId = '120363123456789012@g.us';
+const conversation = async () => pkg + '/com.whatsapp.Conversation';
 
 function node(id: string, text = ''): UiNode {
   return {
@@ -33,8 +34,8 @@ function fixture(screens: UiNode[][]) {
   } as unknown as Adb;
   const ui = {
     snapshot: async () => next(),
-    waitFor: async <T>(probe: (nodes: UiNode[]) => T | undefined) => {
-      const match = probe(next());
+    waitFor: async <T>(probe: (nodes: UiNode[]) => T | undefined | Promise<T | undefined>) => {
+      const match = await probe(next());
       if (match === undefined) throw new Error('Unverified Android screen');
       return match;
     },
@@ -52,7 +53,7 @@ test('a group shortcut opens the exact JID and only reveals the requested native
     [info],
     [info, node('report_group_btn')]
   ]);
-  const reached = await navigation.openPanel(10, pkg, { chatId, panel: 'report', title: 'Fixture group' }, display, async () => {});
+  const reached = await navigation.openPanel(10, pkg, { chatId, panel: 'report', title: 'Fixture group' }, display, conversation);
   assert.equal(reached, 'report');
   assert.match(starts[0]!, /--user 10 -a com\.whatsapp\.Conversation -n com\.whatsapp\.w4b\/com\.whatsapp\.Conversation/);
   assert.ok(starts[0]?.includes(chatId));
@@ -63,7 +64,7 @@ test('a group shortcut opens the exact JID and only reveals the requested native
 test('a group shortcut refuses an unrelated conversation before opening its info', async () => {
   const { navigation, taps } = fixture([[node('conversation_contact_name', 'Another group')]]);
   await assert.rejects(navigation.openPanel(10, pkg, { chatId, panel: 'info', title: 'Fixture group' }, display,
-    async () => {}), /Unverified Android screen/);
+    conversation), /Unverified Android screen/);
   assert.deepEqual(taps, []);
 });
 
@@ -74,7 +75,7 @@ test('a phone contact opens its native search without handing off to Web', async
     [node('search_src_text')]
   ]);
   const reached = await navigation.openPanel(10, pkg, { chatId: '491519999999@s.whatsapp.net', panel: 'search' },
-    display, async () => {});
+    display, conversation);
   assert.equal(reached, 'search');
   assert.ok(starts[0]?.includes('whatsapp://send?phone=491519999999'));
   assert.deepEqual(taps, [pkg + ':id/menuitem_search']);
@@ -83,8 +84,25 @@ test('a phone contact opens its native search without handing off to Web', async
 test('navigation stops before acting when the operator loses control', async () => {
   const { navigation, taps } = fixture([[node('conversation_contact_name', 'Fixture group')]]);
   let checks = 0;
-  const check = async () => { if (++checks > 1) throw new Error('Control was released'); };
+  const check = async () => {
+    if (++checks > 1) throw new Error('Control was released');
+    return conversation();
+  };
   await assert.rejects(navigation.openPanel(10, pkg, { chatId, panel: 'info', title: 'Fixture group' }, display, check),
     /Control was released/);
   assert.deepEqual(taps, []);
+});
+
+test('a pinned group information activity can open without exposing its layout root', async () => {
+  const { navigation, taps, swipes } = fixture([
+    [node('conversation_contact_name', 'Fixture group')],
+    [node('media_card_title')]
+  ]);
+  const check = async () => taps.length
+    ? pkg + '/com.whatsapp.chatinfo.group.GroupChatInfoActivity'
+    : conversation();
+  const reached = await navigation.openPanel(10, pkg, { chatId, panel: 'media', title: 'Fixture group' }, display, check);
+  assert.equal(reached, 'media');
+  assert.deepEqual(taps, [pkg + ':id/conversation_contact_name']);
+  assert.deepEqual(swipes, []);
 });
