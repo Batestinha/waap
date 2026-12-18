@@ -6,7 +6,7 @@ import type { TemplateConditionVariable, TemplateMentionCapabilities } from '../
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Input, ComboBox, Space, Tooltip, BodyText, Heading, TextArea } from '#ui';
-import { HelpCircle } from "lucide-react";
+import { HelpCircle } from "./ActionSymbols";
 import { Pencil, Plus, Trash2 } from "#ui/icons";
 import {
   conditionalTemplateIsActive,

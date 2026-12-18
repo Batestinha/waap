@@ -1,7 +1,7 @@
 import { PluginAttribution } from '../../components/PluginContribution';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Alert, Button, DialogPanel, ComboBox, BodyText } from '#ui';
-import { Bell, Calendar, CloudSun, FileText, ListChecks, MapPin, Newspaper, Puzzle, Sparkles } from 'lucide-react';
+import { Bell, Calendar, CloudSun, FileText, ListChecks, MapPin, Newspaper, Puzzle, Sparkles } from '../../components/ActionSymbols';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import type { ChatComposerOptions } from '../../../../../../../packages/plugin-sdk/src/operator-console-tools';

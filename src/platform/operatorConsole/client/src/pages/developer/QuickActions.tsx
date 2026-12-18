@@ -2,7 +2,7 @@ import { useFeedback } from "#ui";
 import type { ReactElement } from 'react';
 import { Button, ConfirmAction } from '#ui';
 import { PageActions } from '../../components/PageActions';
-import { Play } from 'lucide-react';
+import { Play } from '../../components/ActionSymbols';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 import { errorMessage, runOperatorAction } from '../../api/client';
 

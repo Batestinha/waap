@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { DirectoryItem, DialogPanel, type ActionMenuItem } from '#ui';
-import { Info } from 'lucide-react';
+import { Info } from './ActionSymbols';
 
 export function ItemDetails({ title, children, details, label = 'Details', actions = [] }: {
   title: string; children: ReactNode; details: ReactNode; label?: string; actions?: ActionMenuItem[];

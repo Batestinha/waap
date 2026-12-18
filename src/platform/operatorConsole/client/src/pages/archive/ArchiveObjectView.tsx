@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Alert, Button, Card, RecordList, Progress, Space, Tag, Timeline, BodyText, ListRowContent, ListRow } from '#ui';
-import { ExternalLink, MapPin } from "lucide-react";
+import { ExternalLink, MapPin } from "../../components/ActionSymbols";
 import { Download } from "#ui/icons";
 import { asArray, asRecord, stringValue } from '../../components/value';
 

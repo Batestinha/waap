@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';
-import { Paperclip } from 'lucide-react';
+import { Paperclip } from '../../components/ActionSymbols';
 import type { ChatSurfaceComposerTool } from '../../../../chatSurfacesContract';
 import { ComposerToolIconView } from './PluginComposerTool';
 import { authoredInlineForm, newInlineForm, InlineFormEditor } from './InlineFormEditor';

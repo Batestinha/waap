@@ -1,5 +1,5 @@
 import { Button, Input, Space, Tag, Tooltip, BodyText } from '#ui';
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen } from "../components/ActionSymbols";
 import { Plus, Search } from "#ui/icons";
 import { useState } from 'react';
 import { useLocation } from 'react-router-dom';

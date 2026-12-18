@@ -8,7 +8,7 @@ import {
   BodyText, Heading, useBreakpoint,
 } from '#ui';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { SlidersHorizontal } from "lucide-react";
+import { SlidersHorizontal } from "../../components/ActionSymbols";
 import { X } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';

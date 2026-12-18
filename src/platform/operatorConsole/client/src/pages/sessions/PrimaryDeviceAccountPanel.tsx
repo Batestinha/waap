@@ -2,7 +2,7 @@ import { useFeedback, Alert, Button, ConfirmAction, ComboBox, Space, BodyText, B
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 
-import { ArrowRightLeft, Link2, List } from 'lucide-react';
+import { ArrowRightLeft, Link2, List } from '../../components/ActionSymbols';
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
 import { OnboardingJobPanel } from './PrimaryDeviceConnect';

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BookOpen, MessageCircle, MessagesSquare, Smile, Sprout, Sticker } from "lucide-react";
+import { BookOpen, MessageCircle, MessagesSquare, Smile, Sprout, Sticker } from "../components/ActionSymbols";
 import { ChevronDown } from "#ui/icons";
 import { Button } from '#ui';
 import { assistantReplyStyleFields, configuredReplyStyle } from '../../../../nlAssistant/replyStyle';
