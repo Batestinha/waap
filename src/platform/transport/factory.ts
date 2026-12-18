@@ -27,7 +27,7 @@ import {
 import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { createPacedTransport, PaceGate } from './paceGate';
-import { createRedisGroupSnapshotCache } from './groupSnapshotCache';
+import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from './groupSnapshotCache';
 import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
 
 export interface CreateRuntimeTransportOptions {
@@ -37,6 +37,8 @@ export interface CreateRuntimeTransportOptions {
   createNewWhatsmeowDevice?: boolean | undefined;
   chatStateObserver?: ChatStateObserver | undefined;
   isIngressOpen?: (() => boolean) | undefined;
+  /** Allows cache-only reads by the account runtime. The transport closes this cache on shutdown. */
+  groupSnapshots?: GroupSnapshotCache;
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   /** Account-wide message limits. Without them the transport refuses every message (pace gate: nothing goes unpaced). */
   privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
@@ -126,7 +128,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     identityAddresses: options.identityAddresses,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
-  const snapshots = createRedisGroupSnapshotCache(config.REDIS_URL);
+  const snapshots = options.groupSnapshots ?? createRedisGroupSnapshotCache(config.REDIS_URL);
   const gate = new PaceGate({
     accountId: config.WHATSAPP_ACCOUNT_ID,
     governor: groupControlGovernor,

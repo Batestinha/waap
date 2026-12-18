@@ -1,3 +1,5 @@
+import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from '../../platform/transport/groupSnapshotCache';
+import { sendComposerPresence } from './composerPresence';
 import { missingChatOrganization } from '../../platform/chatState/chatOrganizationStore';
 import { createChatOrganizationSeed } from './chatOrganizationSeed';
 import { ChatStateStore } from '../../platform/chatState/chatStateStore';
@@ -380,8 +382,10 @@ async function main(): Promise<void> {
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
   const chatEvents = createRedisChatEventPublisher(config.REDIS_URL, config.RUNTIME_BINDING_ID);
   const chatState = new ChatStateStore(prisma, config.RUNTIME_BINDING_ID, chatEvents);
+  const groupSnapshots = createRedisGroupSnapshotCache(config.REDIS_URL);
   const runtimeTransport = createRuntimeTransport(config, {
     restrictionDb: prisma,
+    groupSnapshots,
     chatStateObserver: chatState,
     companion: await reserveCompanion(prisma, config.WHATSAPP_ACCOUNT_ID, config.WHATSAPP_SESSION_ID),
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
@@ -1911,6 +1915,7 @@ async function main(): Promise<void> {
       }
     }),
     runtimeActions: createRuntimeAdminActions({
+      groupSnapshots,
       chatEvents,
       chatState,
       groups: groupManager,
@@ -4208,6 +4213,7 @@ const runtimeActionSchemas = {
 };
 
 function createRuntimeAdminActions(input: {
+  groupSnapshots: GroupSnapshotCache;
   chatState: ChatStateStore;
   chatEvents: ChatEventPublisher;
   groups: GroupManager;
@@ -4241,13 +4247,6 @@ function createRuntimeAdminActions(input: {
   }): Promise<DismantleManagedGroupResult>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
-  async function canSendTo(chatId: string, signal?: AbortSignal): Promise<boolean> {
-    if (!chatId.endsWith('@g.us')) return true;
-    const capabilities = await input.transport.getGroupCapabilities(chatId,
-      signal ? { requiredProviderId: 'whatsmeow', signal } : undefined);
-    return capabilities.canSend;
-  }
-
   return {
     async execute(actionId, body, onProgress) {
       switch (actionId) {
@@ -4303,23 +4302,14 @@ function createRuntimeAdminActions(input: {
         }
         case 'operator.composerPresence': {
           const { chatId, kind } = z.object({ chatId: operatorChatIdSchema, kind: composerPresenceKind }).parse(body);
-          try {
-            let target = chatId;
-            if (chatId.endsWith('@g.us')) {
-              if (!await canSendTo(chatId, AbortSignal.timeout(1200))) return {};
-            } else {
-              const [identity] = await input.identityAddresses.resolvePersistedStableIdentities([chatId]);
-              target = identity?.resolution.deliveryChatId ?? chatId;
-            }
-            await input.transport.operateChat?.(target, { kind });
-          } catch {
-            // Composer activity is ephemeral and the message has its own admission path.
-          }
+          await sendComposerPresence(input, chatId, kind);
           return {};
         }
         case 'operator.canSend': {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
-          if (!await canSendTo(chatId)) throw new Error('This WhatsApp account cannot send messages to this group.');
+          if (chatId.endsWith('@g.us') && !(await input.transport.getGroupCapabilities(chatId)).canSend) {
+            throw new Error('This WhatsApp account cannot send messages to this group.');
+          }
           return {allowed:true};
         }
         case 'operator.contact': {

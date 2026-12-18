@@ -1,3 +1,4 @@
+import { findTransportRateLimitError } from '../transport/transportErrors';
 import type { ChatPresence } from '../transport/chatStateEvents';
 import { normalizeOrganizationAddress as normalizeAddress } from './chatOrganizationStore';
 
@@ -53,7 +54,17 @@ export class ChatPresenceStore {
     }
     if (keys.some(key => this.subscribed.has(key)) || this.subscribed.size + keys.length > MAX_ENTRIES) return;
     // Reserve before awaiting the transport so simultaneous opens share the same attempt.
-    keys.forEach(key => this.subscribed.set(key, now + SUBSCRIPTION_TTL_MS));
-    await attempt().catch(() => undefined);
+    const expiresAt = now + SUBSCRIPTION_TTL_MS;
+    keys.forEach(key => this.subscribed.set(key, expiresAt));
+    try {
+      await attempt();
+    } catch (error) {
+      const refusal = findTransportRateLimitError(error);
+      if (refusal?.providerId === 'transport-governor' && refusal.outcome === 'not_attempted') {
+        for (const key of keys) {
+          if (this.subscribed.get(key) === expiresAt) this.subscribed.delete(key);
+        }
+      }
+    }
   }
 }

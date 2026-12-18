@@ -1,3 +1,6 @@
+import { MemoryGroupSnapshotCache } from '../src/platform/transport/groupSnapshotCache';
+import { TransportRateLimitError } from '../src/platform/transport/transportErrors';
+import { sendComposerPresence } from '../src/runtime/accountRuntime/composerPresence';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatPresenceStore } from '../src/platform/chatState/chatPresenceStore';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
@@ -21,6 +24,47 @@ it('deduplicates subscription attempts across opens, including overlapping calls
   vi.advanceTimersByTime(1);
   await store.subscribe(['789@lid'], attempt);
   expect(attempt).toHaveBeenCalledTimes(2);
+});
+
+it('releases a reservation after a local pre-call refusal, then waits for another open', async () => {
+  const store = new ChatPresenceStore(vi.fn());
+  const attempt = vi.fn(async () => {}).mockRejectedValueOnce(new TransportRateLimitError({
+    providerId: 'transport-governor', method: 'subscribeChatPresence', source: 'local_cooldown', outcome: 'not_attempted'
+  }));
+  await Promise.all([
+    store.subscribe(['123@c.us', '789@lid'], attempt),
+    store.subscribe(['789@lid'], attempt)
+  ]);
+  expect(attempt).toHaveBeenCalledTimes(1);
+  await store.subscribe(['123@s.whatsapp.net', '789@lid'], attempt);
+  await store.subscribe(['789@lid'], attempt);
+  expect(attempt).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the subscription reservation after a provider rate limit', async () => {
+  const store = new ChatPresenceStore(vi.fn());
+  const attempt = vi.fn(async () => { throw new TransportRateLimitError({
+    providerId: 'whatsmeow', method: 'subscribeChatPresence', source: 'provider', outcome: 'not_attempted'
+  }); });
+  await store.subscribe(['789@lid'], attempt);
+  await store.subscribe(['789@lid'], attempt);
+  expect(attempt).toHaveBeenCalledTimes(1);
+});
+
+it('makes zero transport calls for group typing without cached send permission', async () => {
+  const groupSnapshots = new MemoryGroupSnapshotCache();
+  const transport = { getGroupCapabilities: vi.fn(), operateChat: vi.fn() };
+  const input = {
+    config: { WHATSAPP_ACCOUNT_ID: 'account' }, groupSnapshots, transport,
+    identityAddresses: { resolvePersistedStableIdentities: vi.fn() }
+  };
+  await sendComposerPresence(input, '123@g.us', 'typing');
+  expect(transport.getGroupCapabilities).not.toHaveBeenCalled();
+  expect(transport.operateChat).not.toHaveBeenCalled();
+  await groupSnapshots.set('account', 'getGroupCapabilities', '123@g.us', { canSend: true }, Date.now());
+  await sendComposerPresence(input, '123@g.us', 'typing');
+  expect(transport.getGroupCapabilities).not.toHaveBeenCalled();
+  expect(transport.operateChat).toHaveBeenCalledExactlyOnceWith('123@g.us', { kind: 'typing' });
 });
 
 it('expires incoming activity after 25 seconds and immediately handles paused', () => {

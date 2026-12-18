@@ -60,7 +60,8 @@ export function useChatRowActions(props: {
     }
 
     const [archive, pin, read, unread] = organizeChatActions(chat);
-    const readAction = chat.markedUnread || (chat.unreadCount ?? 0) > 0 ? read : unread;
+    const readActions = chat.markedUnread || (chat.unreadCount ?? 0) > 0 ? [read]
+      : chat.unreadCount == null ? [read, unread] : [unread];
     const chatReason = disabledReason ?? (caps?.chatActions === false ? 'The default sender does not support WhatsApp conversation operations.' : undefined);
     const muteReason = caps?.nativeMethods?.includes('operateNativeChatSettings') ? disabledReason : chatReason;
     const direct = (kind: string, label: string, reason: string | undefined): ChatListRowAction => ({
@@ -76,7 +77,7 @@ export function useChatRowActions(props: {
       ? 'Contact operations are unavailable for this account.' : undefined);
     const leaveReason = disabledReason ?? (caps?.group?.botIsMember === false ? 'The WhatsApp account is no longer in this group.' : undefined);
     return [
-      direct(readAction.kind, readAction.label, chatReason),
+      ...readActions.map(({ kind, label }) => direct(kind, label, chatReason)),
       direct(pin.kind, pin.label, chatReason),
       muted ? direct('unmute', 'Unmute', muteReason) : {
         key: 'mute', label: 'Mute notifications', disabledReason: muteReason,

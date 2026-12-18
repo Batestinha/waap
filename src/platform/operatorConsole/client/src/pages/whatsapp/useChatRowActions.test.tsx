@@ -44,10 +44,10 @@ describe('Chats row actions', () => {
 
   it('shows applicable actions for people, member groups, community roots and former chats', () => {
     expect(actions(direct).map(action => action.key)).toEqual([
-      'unread', 'pin', 'mute', 'archive', 'favourite', 'block', 'clear', 'delete'
+      'read', 'unread', 'pin', 'mute', 'archive', 'favourite', 'block', 'clear', 'delete'
     ]);
     expect(actions(group).map(action => action.key)).toEqual([
-      'unread', 'pin', 'mute', 'archive', 'favourite', 'leave', 'clear', 'delete'
+      'read', 'unread', 'pin', 'mute', 'archive', 'favourite', 'leave', 'clear', 'delete'
     ]);
     expect(actions({ ...group, kind: 'community' }).map(action => action.key)).not.toContain('leave');
     expect(actions({ ...group, bots: [{ bindingId: 'other', present: true, acts: true }] }).map(action => action.key)).not.toContain('leave');
@@ -55,6 +55,18 @@ describe('Chats row actions', () => {
     expect(actions({ ...direct, blocked: true }).find(action => action.key === 'block')?.label).toBe('Unblock contact');
     expect(actions(direct).find(action => action.key === 'mute')?.children?.map(action => action.label))
       .toEqual(['8 hours', '1 week', 'Always']);
+  });
+
+  it.each([
+    { unreadCount: null, keys: ['read', 'unread'] },
+    { unreadCount: null, markedUnread: false, keys: ['read', 'unread'] },
+    { unreadCount: null, markedUnread: true, keys: ['read'] },
+    { unreadCount: 0, keys: ['unread'] },
+    { unreadCount: 2, keys: ['read'] }
+  ])('offers the read actions for count $unreadCount and mark $markedUnread', ({ keys, ...state }) => {
+    expect(actions({ ...direct, ...state }).filter(action => action.key === 'read' || action.key === 'unread')
+      .map(action => action.key)).toEqual(keys);
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('disables operations with a reason when read-only, without a sender, disconnected, or missing favourite state', () => {
