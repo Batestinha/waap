@@ -19,7 +19,7 @@ import { Storefront, pluginTitle, pluginSource } from './Storefront';
 import { PluginUpdateControls } from './PluginUpdateControls';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import type { ReactElement } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PluginRelationshipList, PluginRelationshipSummary } from './PluginRelationships';
 import { PluginSideloadForm } from '../developer/PluginSideloadForm';
@@ -41,11 +41,27 @@ const PLUGIN_NAME_ORDER = new Intl.Collator(undefined, { sensitivity: 'base', nu
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   const hasSearch = Boolean(useHeaderSlot('searchAction'));
-  const [search, setSearch] = useSearchParams();
-  const sortDescending = search.get('sort') === 'desc';
-  const selectedPluginId = search.get('plugin') ?? '';
+  const [params, setSearch] = useSearchParams();
+  const sortDescending = params.get('sort') === 'desc';
+  const selectedPluginId = params.get('plugin') ?? '';
   const machineRead = props.page.rendererOptions?.machineRead === true;
-  const query = search.get('q') ?? '';
+  // Router transitions can lag behind consecutive input events. Keep control of
+  // the field locally until the URL has caught up, then follow history again.
+  const routeQuery = params.get('q') ?? '';
+  const [draftQuery, setDraftQuery] = useState<string | null>(null);
+  const query = draftQuery ?? routeQuery;
+  const search = useMemo(() => {
+    const next = new URLSearchParams(params);
+    if (query) next.set('q', query);
+    else next.delete('q');
+    return next;
+  }, [params, query]);
+  useEffect(() => {
+    if (draftQuery === null) return;
+    if (draftQuery === routeQuery) { setDraftQuery(null); return; }
+    const timer = window.setTimeout(() => setSearch(search, { replace: true }), 180);
+    return () => window.clearTimeout(timer);
+  }, [draftQuery, routeQuery, search, setSearch]);
   const category = search.get('category');
   const requestedView = search.get('view');
   const platform = !machineRead && props.mode === 'installed';
@@ -62,13 +78,14 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
   const sideload = asRecord(props.page.rendererOptions?.sideload);
   const updates = asRecord((platform ? props.page : installedPage)?.rendererOptions?.updates);
   const sideloadQuery = stringValue(sideload.queryKey);
-  const updateQuery = (values: Record<string, string | null>, replace = false) => {
+  const updateQuery = (values: Record<string, string | null>) => {
+    if ('q' in values) setDraftQuery(null);
     const next = new URLSearchParams(search);
     for (const [key,value] of Object.entries(values)) value === null ? next.delete(key) : next.set(key,value);
-    setSearch(next, { replace });
+    setSearch(next);
   };
   const setCategory = (value?: string) => updateQuery({ category: value ?? null });
-  const setQuery = (value: string) => updateQuery({ q: value || null }, true);
+  const setQuery = (value: string) => setDraftQuery(value);
   return <AsyncBoundary state={store}>{data => {
     const plugins = asArray(data.plugins).map(asRecord).sort((left, right) => {
       const byName = PLUGIN_NAME_ORDER.compare(pluginTitle(left), pluginTitle(right));

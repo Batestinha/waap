@@ -390,7 +390,9 @@ async function run(browser,width,lang){
     await click('[data-ui=directory-search-trigger]');
     await see('input[aria-label="Search plugins"]');
     await page.type('input[aria-label="Search plugins"]', 'unavailable');
-    await page.waitForFunction(() => document.body.innerText.includes('No plugins match'));
+    await page.waitForFunction(() => document.body.innerText.includes('No plugins match') &&
+      new URL(location.href).searchParams.get('q') === 'unavailable');
+    assert.equal(await page.$eval('input[aria-label="Search plugins"]', input=>input.value), 'unavailable');
     await snap('no-results');
     await escape();
     await see('.waaps-tile');
