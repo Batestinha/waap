@@ -39,6 +39,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   unpair: BYPASS,
   sendNativePrompt: BYPASS,
   sendNativeAlbumPart: BYPASS,
+  subscribeChatPresence: BYPASS,
   sendText: BYPASS,
   sendPoll: BYPASS,
   getPollSendReceipt: BYPASS,

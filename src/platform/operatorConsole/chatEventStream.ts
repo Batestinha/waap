@@ -6,16 +6,21 @@ import type { ChatEventSubscriber } from '../chatEvents/chatEvents';
 export const CHAT_EVENT_STREAM_PATH = '/api/v1/whatsapp/chat-events';
 const STREAMS_PER_OPERATOR = 6;
 const HEARTBEAT_MS = 20_000;
-const querySchema = z.object({ crewId: z.string().trim().min(1) }).strict();
+const querySchema = z.union([
+  z.object({ crewId: z.string().trim().min(1) }).strict(),
+  z.object({ notifications: z.literal('true') }).strict()
+]);
 
 export function createChatEventStream(subscriber: ChatEventSubscriber) {
   const streams = new Map<string, Set<() => void>>();
   let stopping = false;
 
   return {
-    async open(request: FastifyRequest, reply: FastifyReply, operatorId: string, access: (crewId: string) => Promise<string[] | null>) {
-      const { crewId } = querySchema.parse(request.query);
-      const owned = streams.get(operatorId) ?? new Set();
+    async open(request: FastifyRequest, reply: FastifyReply, operatorId: string, access: (crewId: string | undefined) => Promise<string[] | null>) {
+      const query = querySchema.parse(request.query);
+      const crewId = 'crewId' in query ? query.crewId : undefined;
+      const streamOwner = JSON.stringify([operatorId, crewId === undefined ? 'notifications' : 'inbox']);
+      const owned = streams.get(streamOwner) ?? new Set();
       if (owned.size >= STREAMS_PER_OPERATOR) return reply.code(429).send({ error: 'Too many chat event streams.' });
       if (stopping) return reply.code(503).send({ error: 'Chat event stream is unavailable.' });
 
@@ -39,7 +44,7 @@ export function createChatEventStream(subscriber: ChatEventSubscriber) {
         raw.off('drain', drain);
         unsubscribe?.();
         owned.delete(stop);
-        if (!owned.size) streams.delete(operatorId);
+        if (!owned.size) streams.delete(streamOwner);
       }
       function end() {
         cleanup();
@@ -67,7 +72,7 @@ export function createChatEventStream(subscriber: ChatEventSubscriber) {
       }
 
       owned.add(stop);
-      streams.set(operatorId, owned);
+      streams.set(streamOwner, owned);
       raw.once('close', cleanup);
       raw.once('error', stop);
       try {
@@ -93,7 +98,7 @@ export function createChatEventStream(subscriber: ChatEventSubscriber) {
         initialSync = setTimeout(() => send(chatResync), 1000);
         initialSync.unref();
         unsubscribe = subscriber.subscribe(bindings, event => {
-          if (!bindingSet.has(event.bindingId)) return;
+          if (!bindingSet.has(event.bindingId) || (crewId === undefined && event.kind !== 'message')) return;
           if (!checking) send(event);
           else missedWhileChecking = true;
         }, () => {

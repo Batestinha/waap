@@ -8,10 +8,10 @@ const chat: InboxChat = {
 };
 
 it('leaves browser unread available until the account reports a count or manual mark', () => {
-  expect(chatListEntry({ ...chat, unreadCount: null })).toMatchObject({ unreadCount: null, markedUnread: undefined });
-  expect(chatListEntry({ ...chat, unreadCount: null, markedUnread: false })).toMatchObject({ unreadCount: null, markedUnread: undefined });
+  expect(chatListEntry({ ...chat, unreadCount: null })).toMatchObject({ unreadCount: undefined, markedUnread: undefined });
+  expect(chatListEntry({ ...chat, unreadCount: null, markedUnread: false })).toMatchObject({ unreadCount: undefined, markedUnread: undefined });
   expect(chatListEntry({ ...chat, unreadCount: 0, markedUnread: false })).toMatchObject({ unreadCount: 0, markedUnread: false });
-  expect(chatListEntry({ ...chat, unreadCount: null, markedUnread: true })).toMatchObject({ unreadCount: null, markedUnread: true });
+  expect(chatListEntry({ ...chat, unreadCount: null, markedUnread: true })).toMatchObject({ unreadCount: undefined, markedUnread: true });
   expect(chatListEntry({ ...chat, former: true, unreadCount: 7, markedUnread: true, mentioned: true }))
     .toMatchObject({ unreadCount: 0, markedUnread: false, mentioned: false });
 });

@@ -56,6 +56,7 @@ describe('chat event stream', () => {
       const url = CHAT_EVENT_STREAM_PATH + '?crewId=crew-a';
       expect((await server.inject({ url })).statusCode).toBe(401);
       expect((await server.inject({ url })).statusCode).toBe(403);
+      expect((await server.inject({ url: CHAT_EVENT_STREAM_PATH + '?notifications=true' })).statusCode).toBe(403);
       expect((await server.inject({ method: 'POST', url: '/api/v1/operator-console/actions/crew.inbox',
         headers: { origin: 'http://localhost:3100' }, payload: { crewId: 'crew-a' } })).statusCode).toBe(403);
       expect(crewInboxEventBindings).not.toHaveBeenCalled();
@@ -87,6 +88,23 @@ describe('chat event stream', () => {
     client.raw.emit('close');
     expect(harness.unsubscribe).toHaveBeenCalledOnce();
     expect(client.raw.listenerCount('drain')).toBe(0);
+    harness.stream.close();
+  });
+
+  it('only carries message hints on the operator notification stream', async () => {
+    const harness = createHarness();
+    const client = browser();
+    Object.assign(client.request, { query: { notifications: 'true' } });
+    const access = vi.fn(async () => ['employer', 'worker']);
+    await harness.stream.open(client.request, client.fastifyReply, 'operator', access);
+
+    expect(access).toHaveBeenCalledExactlyOnceWith(undefined);
+    const subscription = [...harness.subscriptions][0]!;
+    const event = { v: 1, bindingId: 'worker', chatId: 'room@g.us', kind: 'message' } as const;
+    for (const kind of ['presence', 'receipt', 'state'] as const) subscription.notify({ ...event, kind });
+    subscription.notify({ ...event, bindingId: 'unknown' });
+    subscription.notify(event);
+    expect(client.raw.write.mock.calls).toEqual([[resync], ['data: ' + JSON.stringify(event) + '\n\n']]);
     harness.stream.close();
   });
 

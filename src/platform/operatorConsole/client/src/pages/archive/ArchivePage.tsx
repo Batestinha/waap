@@ -1,3 +1,4 @@
+import { decorateOpeningUnread, type OpeningUnread } from '../whatsapp/openingUnread';
 import { Field } from "#ui";
 import { MessageComposer } from '../whatsapp/MessageComposer';
 import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
@@ -36,13 +37,16 @@ const archiveUpdatePageSchema = z.object({
   activity: z.object({ at: z.string().datetime(), key: z.string().min(1).max(200) }).optional()
 });
 
-export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
+export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; openingUnread?: OpeningUnread | null | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme } = useAppearance();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
   const conversationId = props.conversation?.id ?? new URLSearchParams(location.search).get('chatId') ?? '';
   const frameHost = useRef<HTMLDivElement>(null);
+  const navigatedArchive = useRef(false);
+  const openingSearch = useRef(location.search);
+  const unreadPage = props.openingUnread?.archiveBindingId === runtimeBindingId ? props.openingUnread?.page : undefined;
   const conversation = useRef(props.conversation);
   conversation.current = props.conversation;
   // The WhatsApp page shares its composer's signal; this page's own composer uses its own.
@@ -104,6 +108,12 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
             return {...current,...Object.fromEntries(chats.map(chat=>[`${runtimeBindingId}:${chat.id}`,chat.title]))};
           });
         }
+        if (op === 'view' && 'html' in parsed) {
+          const onOpeningPage = !navigatedArchive.current && (unreadPage?.cursor ?? undefined) === (criteria.cursor || undefined)
+            && !criteria.since && !criteria.until && !criteria.query;
+          const html = decorateOpeningUnread(parsed.html, props.openingUnread, onOpeningPage, unreadPage?.messageId);
+          return Response.json({ ...parsed, html });
+        }
         return Response.json(parsed);
       } catch (cause) {
         if (cause instanceof ApiError) { if (cause.status === 401) props.onAuthLost(); return Response.json({ error: cause.message }, { status: cause.status }); }
@@ -112,8 +122,9 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     }
   // Arrival metadata updates the directory, not the reader's request identity.
   // Recreating the adapter here would reload its iframe and reset reading position.
-  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.viewerBindingId, props.page.refreshIntervalMs, arrivals]);
+  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.viewerBindingId, props.openingUnread, unreadPage, props.page.refreshIntervalMs, arrivals]);
   const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
+    navigatedArchive.current = true;
     if (props.conversation) params.set('chatId', props.conversation.id);
     const target = { pathname: location.pathname, search: `?${params}`, hash: location.hash };
     const navigationState = { ...locationStateRecord(location.state), ...state };
@@ -127,9 +138,16 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     }
     navigate(target, { state: navigationState });
   }, [navigate, location.pathname, location.hash, location.state, props.conversation?.id]);
+  const initialSearch = new URLSearchParams(location.search);
+  if (unreadPage?.cursor && !navigatedArchive.current && openingSearch.current === location.search
+    && !['cursor', 'section', 'focusMessage', 'query', 'since', 'until', 'order'].some(key => initialSearch.has(key))) {
+    initialSearch.set('cursor', unreadPage.cursor);
+    initialSearch.set('page', String(unreadPage.page));
+    initialSearch.set('messageSnapshot', unreadPage.snapshot);
+  }
   if (!runtimeBindingId) return <Alert tone="info" withIcon title="Select a bot in the header to browse the archive." />;
   return <>
-    <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={location.search} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+    <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={initialSearch.toString()} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
     /></div>
     {!props.conversation && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
       <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} onQueued={arrivals.notify} />

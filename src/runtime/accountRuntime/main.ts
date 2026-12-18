@@ -30,7 +30,7 @@ import { createHash as favoriteStickerHash } from 'node:crypto';
 import { createHostPollCapabilities } from '../../platform/polls/hostPolls';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
-import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities, operateOperatorChat } from '../../platform/operatorConsole/whatsappOperations';
+import { composerPresenceKind, operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities, operateOperatorChat } from '../../platform/operatorConsole/whatsappOperations';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { pluginCancellationSummary } from './pluginCancellationResults';
 import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
@@ -1912,6 +1912,7 @@ async function main(): Promise<void> {
     }),
     runtimeActions: createRuntimeAdminActions({
       chatEvents,
+      chatState,
       groups: groupManager,
       accounts: accountManager,
       accountSession,
@@ -4207,6 +4208,7 @@ const runtimeActionSchemas = {
 };
 
 function createRuntimeAdminActions(input: {
+  chatState: ChatStateStore;
   chatEvents: ChatEventPublisher;
   groups: GroupManager;
   accounts: AccountManager;
@@ -4239,6 +4241,13 @@ function createRuntimeAdminActions(input: {
   }): Promise<DismantleManagedGroupResult>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
+  async function canSendTo(chatId: string, signal?: AbortSignal): Promise<boolean> {
+    if (!chatId.endsWith('@g.us')) return true;
+    const capabilities = await input.transport.getGroupCapabilities(chatId,
+      signal ? { requiredProviderId: 'whatsmeow', signal } : undefined);
+    return capabilities.canSend;
+  }
+
   return {
     async execute(actionId, body, onProgress) {
       switch (actionId) {
@@ -4274,12 +4283,43 @@ function createRuntimeAdminActions(input: {
           if (!input.transport.operateNativeAccount) throw httpError(501, 'Native account operations are unavailable.');
           return input.transport.operateNativeAccount(operation);
         }
+        case 'operator.presenceRead':
+        case 'operator.presenceSubscribe': {
+          const { chatId } = z.object({ chatId: operatorChatIdSchema }).parse(body);
+          const isGroup = chatId.endsWith('@g.us');
+          const identity = isGroup ? undefined : (await input.identityAddresses.resolvePersistedStableIdentities([chatId]))[0]?.resolution;
+          const addresses = [chatId, ...(identity?.aliases ?? [])];
+          if (actionId === 'operator.presenceSubscribe') {
+            if (isGroup || !input.transport.subscribeChatPresence) return {};
+            await input.chatState.presence.subscribe(addresses, () => input.transport.subscribeChatPresence!(identity?.deliveryChatId ?? chatId));
+            return {};
+          }
+          const presence = input.chatState.presence.read(addresses);
+          if (!isGroup || !presence.length) return presence;
+          const names = new Map((await input.identityAddresses.resolvePersistedStableIdentities(
+            presence.map(value => value.participant), 'whatsmeow', { skipConflicts: true }
+          )).map(match => [match.wid, match.resolution.displayName]));
+          return presence.map(value => ({ ...value, name: names.get(value.participant) }));
+        }
+        case 'operator.composerPresence': {
+          const { chatId, kind } = z.object({ chatId: operatorChatIdSchema, kind: composerPresenceKind }).parse(body);
+          try {
+            let target = chatId;
+            if (chatId.endsWith('@g.us')) {
+              if (!await canSendTo(chatId, AbortSignal.timeout(1200))) return {};
+            } else {
+              const [identity] = await input.identityAddresses.resolvePersistedStableIdentities([chatId]);
+              target = identity?.resolution.deliveryChatId ?? chatId;
+            }
+            await input.transport.operateChat?.(target, { kind });
+          } catch {
+            // Composer activity is ephemeral and the message has its own admission path.
+          }
+          return {};
+        }
         case 'operator.canSend': {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
-          if(chatId.endsWith('@g.us')) {
-            const capability = await input.transport.getGroupCapabilities(chatId);
-            if(!capability.canSend) throw new Error('This WhatsApp account cannot send messages to this group.');
-          }
+          if (!await canSendTo(chatId)) throw new Error('This WhatsApp account cannot send messages to this group.');
           return {allowed:true};
         }
         case 'operator.contact': {
@@ -4319,6 +4359,9 @@ function createRuntimeAdminActions(input: {
         }
         case 'operator.chat': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:chatOperationSchema}).parse(body);
+          if (operation.kind === 'typing' || operation.kind === 'recording' || operation.kind === 'clear-presence') {
+            throw httpError(400, 'Use the composer presence action.');
+          }
           if (operation.kind === 'past-members') {
             return operateGroupAdministration({
               transport: input.transport,

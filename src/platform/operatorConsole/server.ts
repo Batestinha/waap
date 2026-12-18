@@ -315,6 +315,20 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post('/api/v1/whatsapp/contact-actions', request => deps.operations.operatorContactAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.post('/api/v1/whatsapp/chat-actions', request => deps.operations.operatorChatAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.post('/api/v1/whatsapp/messages', request => deps.operations.operatorSend(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
+  const chatNotificationPreferencesPath = '/api/v1/operator-console/chat-notification-preferences';
+  const chatNotificationOwner = (request: FastifyRequest) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    return JSON.stringify([principal.provider, principal.operatorId]);
+  };
+  server.get(chatNotificationPreferencesPath, request =>
+    deps.operations.operatorChatNotificationPreferences(chatNotificationOwner(request)));
+  server.patch(chatNotificationPreferencesPath, { bodyLimit: 512 }, request =>
+    deps.operations.operatorChatNotificationPreferences(chatNotificationOwner(request), request.body ?? {}));
+  server.post('/api/v1/whatsapp/composer-presence', request => deps.operations.operatorComposerPresence(request.body));
+  server.get('/api/v1/whatsapp/presence', request => deps.operations.operatorChatPresence(request.query));
+  server.post('/api/v1/whatsapp/presence', request => deps.operations.operatorChatPresence(request.body, true));
+  server.get('/api/v1/whatsapp/opening-unread', request => deps.operations.operatorOpeningUnread(request.query));
+  server.get('/api/v1/whatsapp/incoming-notice', request => deps.operations.operatorIncomingNotice(request.query));
   server.get('/api/v1/whatsapp/delivery', request => deps.operations.operatorDelivery(request.query));
   server.addContentTypeParser('application/octet-stream', (_request,payload,done) => done(null,payload));
   server.post('/api/v1/whatsapp/attachments',{bodyLimit:OPERATOR_UPLOAD_LIMIT},request => deps.operations.operatorUpload(request.query,request.body as Readable));
@@ -499,6 +513,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       const current = opening ? principal : await deps.auth.authenticateRequest(req);
       opening = false;
       if (current.operatorId !== principal.operatorId || !principalAllowsApi(current, req.method, CHAT_EVENT_STREAM_PATH)) return null;
+      if (crewId === undefined) {
+        if (!current.permissions.full) return null;
+        const preferences = await deps.operations.operatorChatNotificationPreferences(JSON.stringify([current.provider, current.operatorId]));
+        return preferences.enabled ? deps.operations.operatorChatNotificationBindings() : null;
+      }
       return deps.operations.crewInboxEventBindings(crewId);
     });
   });

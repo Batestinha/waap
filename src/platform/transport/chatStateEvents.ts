@@ -53,7 +53,17 @@ export type ChatOrganizationCollection = typeof chatOrganizationCollections[numb
 export type GroupMessageSent = z.infer<typeof groupMessageSentSchema>;
 export type ChatReceipt = z.infer<typeof chatReceiptSchema>;
 export type ChatStateObservation = z.infer<typeof chatStateObservationSchema>;
+export const chatPresenceSchema = z.object({
+  chatId: address,
+  participant: address,
+  kind: z.enum(['typing', 'recording', 'paused', 'online', 'offline']),
+  lastSeen: time.optional()
+});
+
+export type ChatPresence = z.infer<typeof chatPresenceSchema>;
+
 export interface ChatStateObserver {
+  onPresence?(presence: ChatPresence): void;
   onReceipts(receipts: ChatReceipt[]): Promise<void>;
   onGroupMessageSent(sent: GroupMessageSent): Promise<void>;
   onState(observations: ChatStateObservation[]): Promise<void>;

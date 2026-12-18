@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useFeedback } from '#ui';
 import { ShieldAlert, Trash2 } from 'lucide-react';
-import type { ChatListRowAction } from '@topomare/archive-ui';
+import type { ChatListRowAction } from './conversationDirectory';
 import type { InboxChat } from '../../../../crewInboxContract';
 import type { RuntimeContextBot } from '../../types';
 import { errorMessage } from '../../api/client';

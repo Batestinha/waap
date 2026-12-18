@@ -1,5 +1,9 @@
+import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
+import { chatEventId } from '../chatEvents/chatEvents';
+import { chatEventSchema, publicChatEventId } from '../chatEvents/chatEventContract';
+import { syncedRoster } from '../pluginRuntime/runtime/syncedRosterFallback';
 import { InboxContactBlocks, readInboxOrganization } from './inboxOrganization';
-import { readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
+import { readOpeningUnread, chatAddresses, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
 import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -30,7 +34,7 @@ import { checkedFormAnswers } from '../whatsappControls/nativeContent';
 import { composerMethod, requireNativeOperation } from '../whatsappControls/nativeCapabilityCatalog';
 import { nativeAccountOperation, nativeAccountReadOperations } from '../whatsappControls/accountOperations';
 import { executeNativeOnce } from './nativeOperationReceipt';
-import { operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
+import { chatPresenceTarget, composerPresenceKind, operatorSendSchema, operatorChatIdSchema, operatorTargetSchema, chatOperationSchema, contactOperationSchema } from './whatsappOperations';
 import { openOperatorAttachment, operatorAttachmentResponse, storeOperatorAttachment } from './operatorAttachmentStore';
 import type { Readable } from 'node:stream';
 import { archivedStickerActionLabel, archivedStickerPackActionLabel } from '../chatArchive/archivedStickerSend';
@@ -1111,8 +1115,126 @@ export class OperatorConsoleOperationsService {
     }
   }
 
+  async operatorChatNotificationPreferences(owner: string, patch?: unknown) {
+    const schema = z.object({ enabled: z.boolean(), sound: z.boolean(), hidePreview: z.boolean() }).strict();
+    const defaults = { enabled: false, sound: false, hidePreview: false };
+    const key = 'operator-console.chat-notifications.v1.' + createHash('sha256').update(owner).digest('hex');
+    if (patch === undefined) {
+      const row = await this.db.botSetting.findUnique({ where: { key }, select: { valueJson: true } });
+      return schema.catch(defaults).parse(row?.valueJson);
+    }
+    const fields = schema.partial().parse(patch);
+    const [row] = await this.db.$queryRaw<{ valueJson: unknown }[]>`
+      INSERT INTO "BotSetting" AS current (key, "valueJson", "description", "updatedAt")
+      VALUES (${key}, ${JSON.stringify({ ...defaults, ...fields })}::jsonb, 'Operator chat notifications', CURRENT_TIMESTAMP)
+      ON CONFLICT (key) DO UPDATE SET
+        "valueJson" = current."valueJson" || ${JSON.stringify(fields)}::jsonb, "updatedAt" = CURRENT_TIMESTAMP
+      RETURNING "valueJson"`;
+    return schema.parse(row?.valueJson);
+  }
+
+  private async authorizeChatPresence(input: unknown) {
+    const target = chatPresenceTarget.strict().parse(input);
+    const bindings = await this.crewInboxEventBindings(target.crewId);
+    if (!bindings.includes(target.runtimeBindingId)) throw httpError(403, 'The sender is outside this crew.');
+    return target;
+  }
+
+  async operatorComposerPresence(input: unknown) {
+    const body = operatorTargetSchema.extend({ kind: composerPresenceKind }).strict().parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    if (!body.chatId.endsWith('@g.us')) {
+      const identity = (await new IdentityAddressService(this.db).resolvePersistedStableIdentities([body.chatId]))[0]?.resolution;
+      if (this.inboxContactBlocks.blocked(context.runtimeBindingId, [body.chatId, ...(identity?.aliases ?? [])])) return {};
+    }
+    await this.executeRuntimeBridgeActionForBinding('operator.composerPresence', { chatId: body.chatId, kind: body.kind },
+      context.runtimeBindingId, { requireWhatsappReady: true, timeoutMs: 3000 }).catch(() => undefined);
+    return {};
+  }
+
+  async operatorChatPresence(input: unknown, subscribe = false) {
+    const { chatId, runtimeBindingId } = await this.authorizeChatPresence(input);
+    if (subscribe && chatId.endsWith('@g.us')) throw httpError(400, 'Choose a private chat.');
+    return await this.executeRuntimeBridgeActionForBinding(subscribe ? 'operator.presenceSubscribe' : 'operator.presenceRead',
+      { chatId }, runtimeBindingId, { requireWhatsappReady: subscribe, timeoutMs: 3000 }).catch(() => undefined) ?? [];
+  }
+
+  async operatorOpeningUnread(input: unknown) {
+    const { chatId, runtimeBindingId, crewId } = await this.authorizeChatPresence(input);
+    const identity = chatId.endsWith('@g.us') ? undefined
+      : (await new IdentityAddressService(this.db).resolvePersistedStableIdentities([chatId]))[0]?.resolution;
+    const target = { chatId, bindingId: runtimeBindingId, aliases: identity?.aliases ?? [] };
+    const [unread, roster] = await Promise.all([
+      readOpeningUnread(this.db, target),
+      chatId.endsWith('@g.us') ? syncedRoster(this.db, runtimeBindingId, chatId) : undefined
+    ]);
+    const identities = roster?.length ? await new IdentityAddressService(this.db).resolvePersistedStableIdentities(
+      roster.slice(0, 20).map(member => member.wid), 'whatsmeow', { skipConflicts: true }
+    ) : [];
+    const members = [...new Set(identities.flatMap(match => match.resolution.displayName ? [match.resolution.displayName] : []))].slice(0, 4);
+    if (!unread) return { members, unread: null };
+    const first = await this.db.waMessageSearchDocument.findFirst({
+      where: { runtimeBindingId, chatId: { in: chatAddresses(target) }, timestamp: { gt: new Date(unread.marker) },
+        fromMe: false, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        message: { archiveDisposition: 'user_content' } },
+      orderBy: { timestamp: 'asc' }, select: { message: { select: { waMsgId: true } } }
+    });
+    if (!first) return { members, unread };
+    const isGroup = chatId.endsWith('@g.us');
+    const context = isGroup ? (await this.resolveCrewInbox(crewId)).context : await this.runtimeContextFromBody(target);
+    const archive = this.chatArchiveForRuntime(context, isGroup ? undefined : 'account');
+    const page = await archive.locateMessagePage({ chatId, messageId: first.message.waMsgId, order: 'desc', pageSize: 50 });
+    return { members, unread: { ...unread, archiveBindingId: context.runtimeBindingId, page } };
+  }
+
+  async operatorIncomingNotice(input: unknown) {
+    const query = chatEventSchema.pick({ chatId: true, bindingId: true }).extend({
+      crewId: z.string().min(1), after: z.string().datetime()
+    }).strict().parse(input);
+    const { bindingId: runtimeBindingId, crewId } = query;
+    const bindings = await this.crewInboxEventBindings(crewId);
+    if (!bindings.includes(runtimeBindingId)) throw httpError(403, 'The sender is outside this crew.');
+    const after = new Date(Math.max(Date.parse(query.after), Date.now() - 30_000));
+    const directId = publicChatEventId.test(query.chatId) ? query.chatId : undefined;
+    // The binding/disposition/timestamp index also bounds resolution of opaque hint IDs.
+    const recent = await this.db.waMessage.findMany({
+      where: { runtimeBindingId, archiveDisposition: 'user_content', timestamp: { gte: new Date(Math.floor(after.getTime() / 1000) * 1000) },
+        ...(directId ? { chatId: directId } : {}), fromMe: false, searchDocument: { firstArchivedAt: { gte: after }, redactedAt: null } },
+      orderBy: { timestamp: 'desc' }, take: directId ? 10 : 100,
+      select: { chatId: true, waMsgId: true, authorWid: true, searchDocument: { select: { id: true, chat: { select: { displayName: true, group: { select: { displayName: true } } } } } } }
+    });
+    const heads = recent.filter(row => chatAddresses({ chatId: row.chatId, bindingId: runtimeBindingId, aliases: [] })
+      .some(id => chatEventId(id) === query.chatId));
+    const chatId = heads[0]?.chatId;
+    if (!chatId) return [];
+    const identity = chatId.endsWith('@g.us') ? undefined
+      : (await new IdentityAddressService(this.db).resolvePersistedStableIdentities([chatId]))[0]?.resolution;
+    const facts = await readInboxListState(this.db, [{ chatId, bindingId: runtimeBindingId, aliases: identity?.aliases ?? [] }], false);
+    if (facts.get(chatId)?.mutedUntil) return [];
+    const { context } = await this.resolveCrewInbox(crewId);
+    const archive = this.chatArchiveForRuntime(context);
+    const own = await this.db.runtimeBinding.findMany({ where: { id: { in: bindings } },
+      select: { account: { select: { wid: true, identity: { select: { wid: true, aliases: { select: { wid: true } } } } } } } });
+    const normalize = (address: string) => address.replace(/:[0-9]+@/u, '@').replace(/@s\.whatsapp\.net$/u, '@c.us');
+    const ownAddresses = new Set(own.flatMap(({ account }) => [account.wid, account.identity?.wid,
+      ...(account.identity?.aliases.map(alias => alias.wid) ?? [])]).flatMap(wid => wid ? [normalize(wid)] : []));
+    const incoming = heads.filter(row => !row.authorWid || !ownAddresses.has(normalize(row.authorWid)));
+    const previews = await archive.inboxMessagePreviews(incoming.flatMap(row => row.searchDocument ? [row.searchDocument.id] : []));
+    return previews.flatMap(({ searchDocumentId, ...preview }) => {
+      const row = incoming.find(candidate => candidate.searchDocument?.id === searchDocumentId);
+      if (!row?.searchDocument) return [];
+      const chat = row.searchDocument.chat;
+      const messageId = parseSerializedWhatsAppMessageId(row.waMsgId)?.stanzaId ?? row.waMsgId;
+      return [{ chatId, aliases: identity?.aliases ?? [], messageId, runtimeBindingId,
+        title: identity?.displayName || chat.displayName || chat.group?.displayName || chatId, preview }];
+    });
+  }
+
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
     const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
+    if (['typing', 'recording', 'clear-presence'].includes(body.operation.kind)) {
+      return this.operatorComposerPresence({ runtimeBindingId: body.runtimeBindingId, chatId: body.chatId, kind: body.operation.kind });
+    }
     const context = await this.runtimeContextFromBody(body);
     if (body.operation.kind === 'approve-request') {
       if (!body.confirm) throw httpError(409, 'Confirm approval of this member.');
@@ -3405,6 +3527,13 @@ export class OperatorConsoleOperationsService {
       crew?.id, crew?.employerBindingId, crew?.workers.map(worker => worker.bindingId), transfers]);
     const service = await this.crewArchiveReaders.get(key, async () => this.chatArchiveForRuntime(context));
     return { key, service };
+  }
+
+  async operatorChatNotificationBindings(): Promise<string[]> {
+    const bindings = await this.db.runtimeBinding.findMany({
+      where: { account: { retiredAt: null } }, select: { id: true }
+    });
+    return bindings.map(binding => binding.id);
   }
 
   async crewInboxEventBindings(crewId: string): Promise<string[]> {

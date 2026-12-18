@@ -4,8 +4,8 @@ import { chatResync, CHAT_EVENT_MAX_BYTES, parseChatEvent, publicChatEventId, ty
 const MIN_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 30_000;
 
-export function connectChatEvents(crewId: string, handler: (hint: ChatEventHint) => void): () => void {
-  if (!crewId || typeof EventSource === 'undefined') return () => undefined;
+export function connectChatEvents(crewId: string | undefined, handler: (hint: ChatEventHint) => void, receiveInBackground = false): () => void {
+  if ((!crewId && !receiveInBackground) || typeof EventSource === 'undefined') return () => undefined;
   let source: EventSource | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let delay = MIN_RECONNECT_MS;
@@ -18,11 +18,11 @@ export function connectChatEvents(crewId: string, handler: (hint: ChatEventHint)
   }
 
   function start() {
-    if (source || document.hidden) return;
-    const connection = new EventSource('/api/v1/whatsapp/chat-events?' + new URLSearchParams({ crewId }));
+    if (source || (document.hidden && !receiveInBackground)) return;
+    const connection = new EventSource('/api/v1/whatsapp/chat-events?' + new URLSearchParams(crewId ? { crewId } : { notifications: 'true' }));
     source = connection;
     connection.onmessage = event => {
-      if (source !== connection || document.hidden || typeof event.data !== 'string' || event.data.length > CHAT_EVENT_MAX_BYTES) return;
+      if (source !== connection || (document.hidden && !receiveInBackground) || typeof event.data !== 'string' || event.data.length > CHAT_EVENT_MAX_BYTES) return;
       const hint = event.data === JSON.stringify(chatResync) ? chatResync : parseChatEvent(event.data);
       if (!hint) return;
       delay = MIN_RECONNECT_MS;
@@ -31,13 +31,14 @@ export function connectChatEvents(crewId: string, handler: (hint: ChatEventHint)
     connection.onerror = () => {
       if (source !== connection) return;
       stop();
-      if (document.hidden) return;
+      if (document.hidden && !receiveInBackground) return;
       retry = setTimeout(start, delay);
       delay = Math.min(delay * 2, MAX_RECONNECT_MS);
     };
   }
 
   function visibilityChanged() {
+    if (receiveInBackground) return;
     if (document.hidden) stop();
     else {
       delay = MIN_RECONNECT_MS;

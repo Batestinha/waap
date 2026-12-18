@@ -114,6 +114,7 @@ export const TRANSPORT_PACE_RULES = {
     ...(isRecord(operation) && (operation.kind === 'chat-favorites' || operation.kind === 'chat-lists') ? { paceClass: 'lookup' } : {})
   }) },
   operateNativeGroupSettings: GOVERNED,
+  subscribeChatPresence: FLOW('presence'),
   operateChat: { lane: 'by-arguments', resolve: chatOperationRule },
   setAccountDisplayName: GOVERNED,
   operateCommunitySuggestions: GOVERNED,
@@ -538,7 +539,7 @@ export class PaceGate {
       // A message the message pace can't place (no chat): paced as a group message without a chat.
       await safety.admitGroupMessage(undefined, { tier });
     }
-    if (tier !== 'critical') await this.showTyping(method, args, target);
+    if (tier !== 'critical' && currentBotSendOrigin()?.kind !== 'operator') await this.showTyping(method, args, target);
     try {
       return await operation();
     } catch (error) {
@@ -551,8 +552,8 @@ export class PaceGate {
 
   private async runFlow(method: string, paceClass: GroupControlPaceClass, tier: PaceTier, operation: () => Promise<unknown>): Promise<unknown> {
     const policy = await this.options.policy();
-    // Connecting waits as long as it takes (it is the process's first call); everything else up to the governor's wait.
-    const maxWaitMs = method === 'start' ? Number.POSITIVE_INFINITY : policy.maxEligibilityWaitMs;
+    // Presence is disposable. Connecting can wait indefinitely and other flow calls use the governor's inline wait.
+    const maxWaitMs = paceClass === 'presence' ? 0 : method === 'start' ? Number.POSITIVE_INFINITY : policy.maxEligibilityWaitMs;
     const refuse = (retryAt: Date, why: string) => new TransportRateLimitError({
       providerId: 'transport-governor',
       method,
@@ -565,17 +566,17 @@ export class PaceGate {
     // Connecting asks nothing of anyone (it receives); holding it through a pause would leave the account deaf and fail
     // the runtime's start. It still keeps its own pace.
     if (method !== 'start') {
-      await this.awaitWhatsAppStop(method, maxWaitMs, (retryAt) => refuse(retryAt, 'is paused after a WhatsApp rate limit'));
+      await this.awaitWhatsAppStop(method, maxWaitMs, (retryAt) => refuse(retryAt, 'is paused after a WhatsApp rate limit'), paceClass !== 'presence');
     }
     const bucket = groupControlBucketPolicy(policy, paceClass);
     const deadline = this.now() + maxWaitMs;
     for (;;) {
       const taken = await this.options.budgetStore.take(this.options.accountId, paceClass, this.now(), bucket, {
         reserve: paceReserve(tier, bucket.burst),
-        force: tier === 'critical'
+        force: tier === 'critical' && paceClass !== 'presence'
       });
       if (taken.ok) break;
-      if (taken.retryAtMs > deadline) throw refuse(new Date(taken.retryAtMs), `is at its pace for ${PACE_CLASS_NAMES[paceClass]}`);
+      if (maxWaitMs === 0 || taken.retryAtMs > deadline) throw refuse(new Date(taken.retryAtMs), `is at its pace for ${PACE_CLASS_NAMES[paceClass]}`);
       await this.sleep(Math.max(1, taken.retryAtMs - this.now()));
     }
     try {
@@ -587,12 +588,12 @@ export class PaceGate {
   }
 
   /** Waits out WhatsApp's stop on the account, or throws when it lasts past `maxWaitMs` (pace gate: no exceptions). */
-  private async awaitWhatsAppStop(method: string, maxWaitMs: number, refuse: (retryAt: Date) => Error): Promise<void> {
+  private async awaitWhatsAppStop(method: string, maxWaitMs: number, refuse: (retryAt: Date) => Error, reportHold = true): Promise<void> {
     for (;;) {
       const until = await this.options.governor.stoppedUntil?.();
       if (until === undefined || until <= this.now()) return;
       if (until - this.now() > maxWaitMs) {
-        this.options.logger?.info({ method, retryAt: new Date(until).toISOString() }, 'WhatsApp call held: the account is paused after a rate limit');
+        if (reportHold) this.options.logger?.info({ method, retryAt: new Date(until).toISOString() }, 'WhatsApp call held: the account is paused after a rate limit');
         throw refuse(new Date(until));
       }
       await this.sleep(until - this.now());

@@ -1,4 +1,4 @@
-import { chatOrganizationActionSchema, chatOrganizationSnapshotSchema, chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, type ChatStateObserver } from './chatStateEvents';
+import { chatPresenceSchema, chatOrganizationActionSchema, chatOrganizationSnapshotSchema, chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, type ChatStateObserver } from './chatStateEvents';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { companionRoutingRequired, type CompanionBinding } from '../whatsapp/companion';
@@ -361,6 +361,7 @@ interface RpcEvent {
   receipts?: unknown;
   groupMessageSent?: unknown;
   chatStates?: unknown;
+  chatPresence?: unknown;
   chatOrganization?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
   reachoutTimelock?: { active?: unknown; endsAt?: unknown; enforcementType?: unknown } | undefined;
@@ -1502,8 +1503,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return this.operateNativeContact(wid, operation.kind);
   }
 
+  async subscribeChatPresence(chatId: string): Promise<void> {
+    await this.request('POST', '/v1/chats/presence-subscription', { chatId }, 3000, false, 'subscribeChatPresence');
+  }
+
   operateChat(chatId: string, operation: ChatOperation): Promise<unknown> {
     switch (operation.kind) {
+      case 'typing':
+      case 'recording':
+      case 'clear-presence':
+        return this.request('POST', '/v1/chats/operate', { chatId, ...operation }, 3000, false, 'operateChat');
       case 'delete':
         return this.deleteChat(chatId).then((completed) => ({ completed }));
       case 'mute':
@@ -2935,6 +2944,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         }
       }
       return { status: observation.processingReceiptStatus ?? 'completed', reason: observation.processingReceiptReason };
+    }
+    if (event.type === 'chat_presence') {
+      const presence = chatPresenceSchema.safeParse(event.chatPresence);
+      if (presence.success) this.chatStateObserver?.onPresence?.(presence.data);
+      return;
     }
     if (event.type === 'group_message_sent' && this.chatStateObserver) {
       await this.chatStateObserver.onGroupMessageSent(groupMessageSentSchema.parse(event.groupMessageSent));

@@ -1,3 +1,5 @@
+import { useChatOpening } from './openingUnread';
+import { useChatPresence } from './useChatPresence';
 import {
   useFeedback, AdwaitaHeaderBar, AdwaitaStatusPage, Alert, Button, ActionMenu, Input, RecordList, ComboBox, Space,
   BodyText, Heading, ListRow,
@@ -182,6 +184,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const setSendAs = (bindingId: string) => { sessionDrafts.set(senderMemoryKey, bindingId); update({ as: bindingId }, true); };
   const historyReader = chatId.endsWith('@g.us') ? employer : reader;
   const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
+  const opening = useChatOpening(crewId, found?.chat.id ?? chatId, found ? viewerBindingId : '');
+  const presence = useChatPresence(crewId, found?.chat ?? null, viewerBindingId, panel === 'chat');
   const senderName = bots.find(bot => bot.bindingId === sendAs)?.name ?? '';
 
   const [reply, setReply] = useState<ReplySelection | null>(null);
@@ -201,8 +205,12 @@ export function ConversationsPage(props: RoutedPageProps) {
   const rowActions = useChatRowActions({ canChangeChats: props.canAggregate === true, runtimes: props.runtimeContext.state?.bots ?? [],
     onSnapshotChanged: eventRefresh.request });
   useChatEvents(crewId, hint => {
+    if (hint.kind === 'presence') {
+      void presence.handle(hint, loaded.map(row => row.chat)).catch(() => undefined);
+      return;
+    }
     eventRefresh.request();
-    if (!chatId || hint.kind === 'state' || hint.kind === 'presence') return;
+    if (!chatId || hint.kind === 'state') return;
     if (hint.kind === 'resync') {
       arrivals.notify();
       arrivals.notifyDelivery();
@@ -379,11 +387,16 @@ export function ConversationsPage(props: RoutedPageProps) {
 
   const communityParent = selected?.parentId || (found?.community?.root.id !== selected?.id ? found?.community?.root.id : undefined);
   const communityName = selected?.parentName ?? found?.community?.root.title ?? 'Community';
+  const memberNames = opening?.members.length
+    ? opening.members.slice(0, 3).map(name => name.length > 24 ? name.slice(0, 23) + '…' : name).join(', ')
+      + (opening.members.length > 3 || (selected?.members ?? 0) > 3 ? '…' : '')
+    : undefined;
   const titleContext = selected && <Space className="conversation-title-context" size={4} wrap>
+    {(presence.subtitle || memberNames) && <BodyText type="secondary" role="status">{presence.subtitle ?? memberNames}</BodyText>}
     {communityParent
       ? <Button variant="link" size="small" onClick={() => select(communityParent)}>
         {communityName} <ChevronRight size={12} /></Button>
-      : <BodyText type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</BodyText>}
+      : !presence.subtitle && !memberNames && <BodyText type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</BodyText>}
   </Space>;
   const chatToolItems = chatMenu.map((slot, i) => ({
     key: 'chat-tool-' + i, label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
@@ -431,7 +444,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
-      rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
+      typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
       onMore={page.more} moreBusy={page.moreBusy}
       />
     <main className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
@@ -455,13 +468,13 @@ export function ConversationsPage(props: RoutedPageProps) {
             </div> : null) : <>
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
-                  onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
-                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} viewerBindingId={viewerBindingId} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
+                  onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader && (opening || (!found && (page.error || focus.error || focus.data))) ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
+                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} viewerBindingId={viewerBindingId} openingUnread={opening?.unread} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
                 ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
-                : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact reply={reply} onReplyConsumed={() => setReply(null)}
+                : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact presenceActive={panel === 'chat'} reply={reply} onReplyConsumed={() => setReply(null)}
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}

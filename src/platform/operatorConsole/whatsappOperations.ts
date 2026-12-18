@@ -161,3 +161,6 @@ export function operatorChatControlsForStatus(status: TransportStatusSnapshot | 
       }
     } : control);
 }
+
+export const composerPresenceKind = z.enum(['typing', 'recording', 'clear-presence']);
+export const chatPresenceTarget = operatorTargetSchema.extend({ crewId: z.string().min(1) });

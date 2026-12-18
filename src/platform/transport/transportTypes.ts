@@ -51,6 +51,7 @@ type RetiredProviderControl =
   | 'requestProviderUnpair';
 
 export interface TransportAdapter extends Omit<PluginTransportAdapter, RetiredProviderControl> {
+  subscribeChatPresence?(chatId: string): Promise<void>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions & { requiredProviderId?: TransportProviderRuntimeId }): Promise<NormalizedMessage[]>;
   /** Returns false only if this device lacks the original poll, before sending a vote. */
   voteInPoll?(chatId: string, messageId: string, options: string[], maximumSelections: number): Promise<boolean>;

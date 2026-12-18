@@ -1,3 +1,4 @@
+import { useComposerPresence } from './composerPresence';
 import {
   Field, useFeedback, Alert, Button, Card, DialogPanel, ConfirmationDialog, Checkbox, Accordion, Form, Input, InputNumber, Popover,
   Segmented, ComboBox, Space, Tag, BodyText, TextArea,
@@ -39,7 +40,7 @@ import { NativeActionsPanel } from './NativeActionsPanel';
 import { PluginComposerTool } from './PluginComposerTool';
 import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSurfacesContract';
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string;onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
   const {toast} = useFeedback();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
@@ -72,6 +73,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [retrySend, setRetrySend] = useState(false);
   const [failure,setFailure] = useState('');
   const [capability,setCapability] = useState<Capability|null>(null);
+  const presence = useComposerPresence(props.runtimeBindingId, props.chatId, props.presenceActive !== false && Boolean(capability?.canSend));
   const [capabilityError,setCapabilityError] = useState('');
   const retryCapabilities = useRef<() => void>(() => {});
   const [delivery,setDelivery] = useState<Delivery[]>([]);
@@ -122,6 +124,11 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setReplyTo(props.reply.messageId);setReplyContext(props.reply);setKind('text');props.onReplyConsumed?.();
   },[props.reply?.messageId,key]);
   const updateText = (value:string) => {setRetrySend(false);setText(value);sessionDrafts.set(key,value);};
+  const editText = (value: string) => {
+    updateText(value);
+    if (kind === 'text' || kind === 'media' || kind === 'document') presence.edit(value);
+    else presence.stop();
+  };
   const availableTools = capability?.canSend ? (props.pluginTools ?? []).filter(tool =>
     capability.messageKinds.includes(tool.draftKind ?? 'text')) : [];
   const pollTool = props.panelHost?.panels.find(slot => slot.placement === 'poll');
@@ -208,7 +215,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   };
   useEffect(() => () => { activeKey.current='';if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track => track.stop()); },[]);
   const record = async () => {
-    if(recording){recorder.current?.stop();return;}
+    if(recording){presence.stop();recorder.current?.stop();return;}
     try {
       const startedKey=key;
       const stream=await navigator.mediaDevices.getUserMedia({audio:true});
@@ -216,8 +223,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       const capture=new MediaRecorder(stream);recorder.current=capture;
       const chunks:BlobPart[]=[];
       capture.ondataavailable=event => {if(event.data.size)chunks.push(event.data);};
-      capture.onstop=() => {stream.getTracks().forEach(track => track.stop());setRecording(false);if(activeKey.current === startedKey)void upload(new File(chunks,'voice-recording',{type:capture.mimeType}),true);};
-      capture.start();setRecording(true);setKind('media');
+      capture.onstop=() => {presence.stop();stream.getTracks().forEach(track => track.stop());setRecording(false);if(activeKey.current === startedKey)void upload(new File(chunks,'voice-recording',{type:capture.mimeType}),true);};
+      capture.start();presence.record();setRecording(true);setKind('media');
     } catch(error) {setFailure(errorMessage(error));}
   };
   const submit = async () => {
@@ -229,6 +236,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
     const fingerprint=JSON.stringify({key,content});
     if(request.current?.body !== fingerprint)request.current={body:fingerprint,id:crypto.randomUUID()};
+    presence.stop();
     setBusy(true);setFailure('');
     try {
       await api('/api/v1/whatsapp/messages',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,requestId:request.current.id,content}});
@@ -289,7 +297,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       placeholder={recording ? 'Recording…' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
         : kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'event' ? 'Event title' : 'Type a message'}
       autoSize={{ minRows: 1, maxRows: 6 }} disabled={busy || recording || kind === 'sticker' || kind === 'contacts'}
-      value={text} onChange={event => updateText(event.target.value)} onKeyDown={composerKeyDown}/>;
+      value={text} onChange={event => { if (event.nativeEvent.isTrusted) editText(event.target.value); else updateText(event.target.value); }} onKeyDown={composerKeyDown}/>;
     const optionsMenu = <Popover trigger="click" placement="topRight" content={
       <Space direction="vertical" style={{ maxWidth: 320 }}>
         {formattable && !recording && formatBar}
@@ -306,7 +314,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       </Space>
     }><Button variant="text" aria-label="Message options" icon={<ActionIcon name="overflow" />}/></Popover>;
     const voiceControl = (recording || (kind === 'text' && !text.trim() && typeof MediaRecorder !== 'undefined'))
-      && <Button variant="text" destructive={recording} aria-label={recording ? 'Stop recording' : 'Record voice message'}
+      && <Button variant="text" destructive={recording} aria-label={navigator.language.startsWith('pt') ? (recording ? 'Parar gravação' : 'Gravar mensagem de voz') : (recording ? 'Stop recording' : 'Record voice message')}
         icon={recording ? <Square size={18}/> : <Mic size={18}/>} disabled={busy} onClick={() => void record()}/>;
     const send = <Button className="composer-send" variant="primary"
       circular aria-label="Send" aria-keyshortcuts="Control+Enter"
@@ -367,7 +375,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {failureAlert}
       {capability && !capability.canSend ? <Alert withIcon tone="warning" title="This account cannot send to this conversation." /> : null}
       {formattable ? formatBar : null}
-      {kind !== 'sticker' && kind !== 'contacts' ? <TextArea ref={textArea} onKeyDown={composerKeyDown} aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'} placeholder={kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'poll' ? 'Ask a question' : kind === 'location' ? 'Location name' : 'Write a message or caption'} autoSize={{minRows:2,maxRows:8}} value={text} onChange={event => updateText(event.target.value)} /> : null}
+      {kind !== 'sticker' && kind !== 'contacts' ? <TextArea ref={textArea} onKeyDown={composerKeyDown} aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'} placeholder={kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'poll' ? 'Ask a question' : kind === 'location' ? 'Location name' : 'Write a message or caption'} autoSize={{minRows:2,maxRows:8}} value={text} onChange={event => { if (event.nativeEvent.isTrusted) editText(event.target.value); else updateText(event.target.value); }} /> : null}
       {fileKind ? <Space wrap><input hidden ref={fileInput} type="file" multiple={kind === 'sticker-pack'} accept={['sticker','sticker-pack'].includes(kind) ? 'image/*' : undefined} onChange={event => {const files=Array.from(event.target.files ?? []);void (async()=>{for(const file of files.slice(0,kind === 'sticker-pack' ? Math.max(0,60-packAttachments.length) : 1))await upload(file);})();event.target.value='';}} />{packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}<Button icon={<Upload size={16} />} busy={busy} onClick={() => fileInput.current?.click()}>Attach file</Button>{attachment ? <Tag closable onClose={() => setAttachment(null)}>{attachment.filename} · {Math.ceil(attachment.sizeBytes/1024)} KiB</Tag> : null}</Space> : null}
       {kind === 'media' && attachment ? <Space wrap>{attachment.mimeType.startsWith('video/') ? <Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox> : null}{attachment.mimeType === 'audio/ogg' ? <Checkbox checked={voice} onChange={event => setVoice(event.target.checked)}>Voice note (OGG/Opus)</Checkbox> : null}{/^(image|video)\//.test(attachment.mimeType) ? <Checkbox checked={viewOnce} onChange={event => setViewOnce(event.target.checked)}>View once</Checkbox> : null}</Space> : null}
       {kind === 'poll' ? <><StringListInput value={options} onChange={setOptions} placeholder="Poll option"/><Checkbox checked={multipleAnswers} onChange={event=>setMultipleAnswers(event.target.checked)}>Allow multiple answers</Checkbox></> : null}

@@ -1,3 +1,5 @@
+import { ChatNotifications } from '../pages/notifications/ChatNotifications';
+import { ChatNotificationOwner } from '../pages/notifications/chatNotifications';
 import { ActionIcon } from '../components/ActionIcon';
 import { clearPageReads } from './pageReadCache';
 import { AccountContextProvider } from './AccountContext';
@@ -257,6 +259,8 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
         >
           {updateAvailable && <AdwaitaBanner action={<Button icon={<ActionIcon name="refresh" />}
             onClick={() => window.location.reload()}>Refresh</Button>}>Console update available</AdwaitaBanner>}
+          <ChatNotificationOwner.Provider value={session.permissions.full ? `${session.provider}:${session.operatorId}` : ''}>
+          <ChatNotifications path={pages.find(page => page.renderer === 'conversations')?.path ?? ''} runtimeContext={accountRuntimeSelection} />
           <WhatsAppWebOverlayProvider runtimeContext={accountRuntimeSelection} pages={pages}>
             <Routes>
               <Route path="/" element={<Navigate to={defaultPage ? routeForPage(defaultPage) : '/'} replace />} />
@@ -264,6 +268,7 @@ function OperatorConsoleApp({ onAppearanceOwner }: { onAppearanceOwner: (owner: 
               <Route path="*" element={<PageRouter reloadManifest={reloadBootstrap} canAggregate={session?.permissions.full === true} manifest={manifest} pages={pages} refreshKey={refreshKey} runtimeContext={accountRuntimeSelection} onAuthLost={onAuthLost} />} />
             </Routes>
           </WhatsAppWebOverlayProvider>
+          </ChatNotificationOwner.Provider>
         </OperatorLayout>}
       </AccountContextProvider>
   );

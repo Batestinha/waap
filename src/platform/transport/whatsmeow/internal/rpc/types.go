@@ -40,6 +40,13 @@ type ChatReceipt struct {
 	At               string   `json:"at"`
 }
 
+type ChatPresence struct {
+	ChatID      string `json:"chatId"`
+	Participant string `json:"participant"`
+	Kind        string `json:"kind"`
+	LastSeen    string `json:"lastSeen,omitempty"`
+}
+
 type GroupMessageSent struct {
 	ChatID         string `json:"chatId"`
 	MessageID      string `json:"messageId"`
@@ -74,6 +81,7 @@ type Event struct {
 	ChatOrganization []ChatOrganizationAction `json:"chatOrganization,omitempty"`
 	GroupMessageSent *GroupMessageSent        `json:"groupMessageSent,omitempty"`
 	Receipts         []ChatReceipt            `json:"receipts,omitempty"`
+	ChatPresence     *ChatPresence            `json:"chatPresence,omitempty"`
 	ChatStates       []ChatState              `json:"chatStates,omitempty"`
 
 	Type               string                            `json:"type"`

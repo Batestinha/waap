@@ -325,6 +325,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
 	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
 	mux.HandleFunc("POST /v1/chats/operate", s.handleChatOperation)
+	mux.HandleFunc("POST /v1/chats/presence-subscription", s.handlePresenceSubscription)
 	mux.HandleFunc("POST /v1/send/event", s.handleSendEvent)
 	mux.HandleFunc("POST /v1/events/respond", s.handleEventResponse)
 	mux.HandleFunc("POST /v1/events/edit", s.handleEventEdit)
@@ -3339,6 +3340,33 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
 		s.observeWhatsAppMessage(event)
+	case *events.ChatPresence:
+		if event.IsFromMe || event.Chat.IsEmpty() || event.Sender.IsEmpty() {
+			return
+		}
+		kind := "paused"
+		if event.State == types.ChatPresenceComposing {
+			kind = "typing"
+			if event.Media == types.ChatPresenceMediaAudio {
+				kind = "recording"
+			}
+		}
+		s.publish(rpc.Event{Type: "chat_presence", ChatPresence: &rpc.ChatPresence{
+			ChatID: event.Chat.ToNonAD().String(), Participant: event.Sender.ToNonAD().String(), Kind: kind,
+		}})
+	case *events.Presence:
+		if event.From.IsEmpty() {
+			return
+		}
+		from := event.From.ToNonAD().String()
+		observation := &rpc.ChatPresence{ChatID: from, Participant: from, Kind: "online"}
+		if event.Unavailable {
+			observation.Kind = "offline"
+			if !event.LastSeen.IsZero() {
+				observation.LastSeen = stateTime(event.LastSeen)
+			}
+		}
+		s.publish(rpc.Event{Type: "chat_presence", ChatPresence: observation})
 	case *events.GroupMessageSent:
 		if event.Chat.Server == types.GroupServer && !event.Chat.IsEmpty() && event.ID != "" && event.RecipientCount >= 0 {
 			s.publish(rpc.Event{Type: "group_message_sent", GroupMessageSent: &rpc.GroupMessageSent{

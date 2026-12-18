@@ -426,7 +426,9 @@ class TransportRouterCore {
     }
     const providerId = this.provider.id as TransportProviderRuntimeId;
     let resolvedArgs = [...args];
-    if (PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName)) {
+    const chatOperation = methodName === 'operateChat' ? args[1] as { kind?: string } | undefined : undefined;
+    const chatPresence = chatOperation?.kind === 'typing' || chatOperation?.kind === 'recording' || chatOperation?.kind === 'clear-presence';
+    if (PRIVATE_ADDRESS_FIRST_ARGUMENT_METHODS.has(methodName) && !chatPresence) {
       const wid = String(args[0] ?? '');
       resolvedArgs[0] = await this.identityAddresses.resolveDeliveryAddress(wid, providerId);
     }

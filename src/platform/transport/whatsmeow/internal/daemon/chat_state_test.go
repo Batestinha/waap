@@ -135,3 +135,43 @@ func TestGroupMessageSentPublishesCountIncludingZero(t *testing.T) {
 		}
 	}
 }
+
+func TestChatPresenceIsEphemeral(t *testing.T) {
+	s := NewServer(Config{})
+	jid := types.NewJID("987", types.HiddenUserServer)
+	s.handleWhatsmeowEvent(&events.Presence{From: jid})
+	if len(s.broker.backlog) != 0 {
+		t.Fatal("presence must not be queued for a later subscriber")
+	}
+	_, out := s.broker.Subscribe()
+	source := types.MessageSource{Chat: types.NewJID("123", types.GroupServer), Sender: jid, IsGroup: true}
+	for _, test := range []struct {
+		event any
+		kind  string
+	}{
+		{&events.ChatPresence{MessageSource: source, State: types.ChatPresenceComposing}, "typing"},
+		{&events.ChatPresence{MessageSource: source, State: types.ChatPresenceComposing, Media: types.ChatPresenceMediaAudio}, "recording"},
+		{&events.ChatPresence{MessageSource: source, State: types.ChatPresencePaused}, "paused"},
+		{&events.Presence{From: jid}, "online"},
+		{&events.Presence{From: jid, Unavailable: true, LastSeen: time.Unix(1_750_000_000, 0)}, "offline"},
+	} {
+		s.handleWhatsmeowEvent(test.event)
+		select {
+		case received := <-out:
+			presence := received.ChatPresence
+			if received.Type != "chat_presence" || presence == nil || presence.Kind != test.kind || presence.Participant != "987@lid" {
+				t.Fatalf("presence = %#v", received)
+			}
+			if test.kind == "offline" && presence.LastSeen == "" {
+				t.Fatal("last seen omitted")
+			}
+		default:
+			t.Fatalf("missing %s event", test.kind)
+		}
+	}
+	source.IsFromMe = true
+	s.handleWhatsmeowEvent(&events.ChatPresence{MessageSource: source, State: types.ChatPresenceComposing})
+	if len(out) != 0 {
+		t.Fatal("account's own typing leaked")
+	}
+}

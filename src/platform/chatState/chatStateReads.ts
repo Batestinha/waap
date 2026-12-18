@@ -21,7 +21,7 @@ export async function transcriptDelivery(
   return new Map(messages.map(message => [message.searchDocumentId, deliveryTick(deliveries.get(receiptStanzaId(message.waMsgId)))]));
 }
 
-function chatAddresses(read: InboxAccountRead): string[] {
+export function chatAddresses(read: InboxAccountRead): string[] {
   return [...new Set([read.chatId, ...read.aliases].flatMap(id => [
     id, id.replace(/@c\.us$/u, '@s.whatsapp.net'), id.replace(/@s\.whatsapp\.net$/u, '@c.us')
   ]))];
@@ -78,6 +78,19 @@ const unreadJoin = Prisma.sql`
         LIMIT ${UNREAD_COUNT_LIMIT}
       ) AS bounded
     ) unread ON true`;
+
+/** Capture the account marker and its count in the same read-only statement. */
+export async function readOpeningUnread(db: PrismaClient, chat: InboxAccountRead) {
+  const input = JSON.stringify([{ id: chat.chatId, binding: chat.bindingId, addresses: chatAddresses(chat) }]);
+  const [row] = await db.$queryRaw<{ marker: Date | null; count: number | null }[]>`
+    ${requested(input)}${chatState}
+    SELECT facts.marker, ${unreadCount} AS count
+    FROM requested r
+    LEFT JOIN facts ON facts.id = r.id
+    ${unreadJoin}`;
+  if (row?.marker && row.count && row.count > 0) return { marker: row.marker.toISOString(), count: row.count };
+  return undefined;
+}
 
 type InboxListRow = Pick<InboxFactRow, 'id' | 'markedUnread' | 'pinned' | 'muted' | 'mutedUntil' | 'archived' | 'unreadCount'>;
 

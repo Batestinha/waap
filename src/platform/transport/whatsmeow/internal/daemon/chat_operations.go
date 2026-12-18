@@ -155,6 +155,32 @@ func (l *messageReceiptLedger) info(id types.MessageID) map[string]any {
 	}
 }
 
+func (s *Server) handlePresenceSubscription(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ChatID string `json:"chatId"`
+	}
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "A private chat is required.")
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if legacy := pnLookupJID(chat); !legacy.IsEmpty() {
+		chat = legacy
+	}
+	if chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer {
+		writeError(w, http.StatusBadRequest, "A private chat is required.")
+		return
+	}
+	if err := client.SubscribePresence(r.Context(), chat.ToNonAD()); err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
+}
+
 func (s *Server) handleChatOperation(w http.ResponseWriter, r *http.Request) {
 	var request chatOperationRequest
 	if err := decodeRequiredJSON(r, &request); err != nil {

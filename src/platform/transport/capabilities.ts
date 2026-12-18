@@ -9,7 +9,7 @@ export type TransportMethodName = {
 /** Native operations of the whatsmeow daemon (it once shared some with the retired WhatsApp Web provider). */
 const WHATSMEOW_NATIVE_METHODS = [
   'sendNativeAlbumPart', 'sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings',
-  'operateNativeGroupSettings', 'canRenderNativeCarousel', 'sendNativeWebMessage', 'operateContact', 'operateChat'
+  'operateNativeGroupSettings', 'canRenderNativeCarousel', 'sendNativeWebMessage', 'operateContact', 'operateChat', 'subscribeChatPresence'
 ] as const;
 
 export const TRANSPORT_METHOD_NAMES = [

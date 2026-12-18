@@ -1,6 +1,9 @@
-import { ConversationAvatar, ChatList as SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag, type LastMessagePreview } from "@topomare/archive-ui";
+import {
+  ConversationAvatar, ChatList as SharedChatList, archiveCopy, whatsAppPlainText,
+  type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag, type LastMessagePreview
+} from "@topomare/archive-ui";
 /** The shared conversation list (the members' archive draws the same rows), for the Chats composer's adapter. */
-export { ConversationAvatar, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag };
+export { ConversationAvatar, SharedChatList, archiveCopy, whatsAppPlainText, type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag };
 export interface ConversationEntry {
   id: string;
   title: string;

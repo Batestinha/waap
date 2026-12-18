@@ -7,6 +7,10 @@ const MAX_PENDING = 1024;
 const MAX_PUBLISH_BATCH = 32;
 const channelFor = (bindingId: string) => 'wabp:chat-events:' + bindingId;
 
+export function chatEventId(chatId: string): string {
+  return publicChatEventId.test(chatId) ? chatId : 'sha256:' + createHash('sha256').update(chatId).digest('hex');
+}
+
 export interface ChatEventPublisher {
   publish(chatId: string, kind: ChatEvent['kind']): void;
   close(): void;
@@ -86,7 +90,7 @@ export function createChatEventPublisher(redis: RedisPublisher, bindingId: strin
         return;
       }
       if (pending.size >= MAX_PENDING) return;
-      const wireId = publicChatEventId.test(chatId) ? chatId : 'sha256:' + createHash('sha256').update(chatId).digest('hex');
+      const wireId = chatEventId(chatId);
       pending.set(key, { event: { v: 1, bindingId, chatId: wireId, kind }, dirty: true, next: Date.now() });
       // A new key can be ready earlier than a scheduled trailing publish.
       clearTimeout(timer);

@@ -1,5 +1,4 @@
 import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
-import type { ChatListRowAction } from '@topomare/archive-ui';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
@@ -8,7 +7,7 @@ import type { AsyncState } from '../../components/AsyncState';
 import { Button, DrawerPanel, DialogPanel, Segmented, ComboBox, Space, Tooltip, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from 'lucide-react';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
-import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListTag } from './conversationDirectory';
+import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag } from './conversationDirectory';
 
 const STATE_LABEL: Record<string, string> = { left: 'Left', removed: 'Removed', unknown: 'Former', dismantled: 'Dismantled' };
 
@@ -17,7 +16,7 @@ export interface ChatListFilters {
   listKey: string; savedBy: string; inboundTo: string; profileSource: string; profileId: string;
 }
 
-export function chatListEntry(chat: InboxChat): ChatListEntry {
+export function chatListEntry(chat: InboxChat, typing?: string): ChatListEntry {
   const state = chat.ignored ? 'Ignored' : chat.dismantled ? 'Dismantled' : chat.departure ? STATE_LABEL[chat.departure] : undefined;
   const tags: ChatListTag[] = [
     ...(chat.fixture ? [{ label: 'Test', tone: 'test' as const }] : []),
@@ -31,19 +30,19 @@ export function chatListEntry(chat: InboxChat): ChatListEntry {
   return {
     id: chat.id, kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',
     title: readableChatTitle(chat.title, chat.id), avatarDataUrl: chat.avatarDataUrl, lastMessage: chat.lastMessage, lastMessageAt: chat.lastMessageAt,
-    unreadCount: chat.former ? 0 : chat.unreadCount,
-    markedUnread: chat.former ? false : markedUnread, mentioned: !chat.former && chat.mentioned === true,
-    pinned: chat.pinned, muted: Boolean(chat.mutedUntil && Date.parse(chat.mutedUntil) > Date.now()), archived: chat.archived,
-    draft, openable: chat.openable,
+    unreadCount: chat.former ? 0 : chat.unreadCount ?? undefined,
+    markedUnread: chat.former ? false : markedUnread, mentioned: chat.former ? false : chat.mentioned,
+    pinned: chat.pinned, muted: chat.mutedUntil === undefined ? undefined : Boolean(chat.mutedUntil && Date.parse(chat.mutedUntil) > Date.now()), archived: chat.archived,
+    draft, typing, openable: chat.openable,
     messageCount: chat.messageCount, members: chat.members, phone: chat.phone, role: chat.role, former: chat.former, tags
   };
 }
 
-function block(community: InboxCommunity): ChatListBlock {
+function block(community: InboxCommunity, entry: (chat: InboxChat) => ChatListEntry): ChatListBlock {
   return {
-    type: 'community', root: chatListEntry(community.root), children: community.children.map(chatListEntry),
+    type: 'community', root: entry(community.root), children: community.children.map(entry),
     folds: community.former.map(group => ({ key: `${group.pluginId ?? ''}:${group.label}`, label: group.label, badge: group.pluginId,
-      plugin: Boolean(group.pluginId), chats: group.chats.map(chatListEntry) }))
+      plugin: Boolean(group.pluginId), chats: group.chats.map(entry) }))
   };
 }
 
@@ -70,6 +69,7 @@ export function ChatList(props: {
   profiles: Array<{ value: string; label: string }>;
   onFilters: (changes: Partial<ChatListFilters>) => void;
   onSelect: (chat: InboxChat) => void;
+  typing: (chat: InboxChat) => string | undefined;
   rowActions: (chat: InboxChat) => readonly ChatListRowAction[];
   onMore: () => void;
   moreBusy: boolean;
@@ -82,18 +82,19 @@ export function ChatList(props: {
     Boolean(filters.inboundTo), Boolean(filters.listKey), Boolean(filters.profileSource), Boolean(filters.profileId)].filter(Boolean).length;
   const peopleFilters = filters.filter === 'people' || filters.filter === 'all';
   const { blocks, chats } = useMemo(() => {
+    const entry = (chat: InboxChat) => chatListEntry(chat, props.typing(chat));
     const byId = new Map<string, InboxChat>();
     const remember = (chat: InboxChat) => { byId.set(chat.id, chat); return chat; };
     const list = (props.inbox?.items ?? []).map((item): ChatListBlock => {
-      if (item.type === 'chat') return { type: 'chat', chat: chatListEntry(remember(item.chat)) };
+      if (item.type === 'chat') return { type: 'chat', chat: entry(remember(item.chat)) };
       [item.community.root, ...item.community.children, ...item.community.former.flatMap(group => group.chats)].forEach(remember);
-      return block(item.community);
+      return block(item.community, entry);
     });
     if (props.focusedChat && !byId.has(props.focusedChat.id)) {
-      list.push({ type: 'chat', chat: chatListEntry(remember(props.focusedChat)) });
+      list.push({ type: 'chat', chat: entry(remember(props.focusedChat)) });
     }
     return { blocks: list, chats: byId };
-  }, [props.inbox, props.focusedChat, draftRevision]);
+  }, [props.inbox, props.focusedChat, props.typing, draftRevision]);
 
   const presence = (shown: ChatListEntry) => {
     const chat = chats.get(shown.id);

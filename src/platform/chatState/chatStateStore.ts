@@ -1,3 +1,5 @@
+import { ChatPresenceStore } from './chatPresenceStore';
+import type { ChatPresence } from '../transport/chatStateEvents';
 import { writeChatOrganization } from './chatOrganizationStore';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { ChatEventPublisher } from '../chatEvents/chatEvents';
@@ -155,6 +157,12 @@ export function mergeChatState(previous: ChatStateFacts | undefined, observation
 }
 
 export class ChatStateStore {
+  readonly presence = new ChatPresenceStore(chatId => this.events.publish(chatId, 'presence'));
+
+  onPresence(observation: ChatPresence): void {
+    this.presence.observe(observation);
+  }
+
   constructor(
     private readonly db: PrismaClient,
     private readonly bindingId: string,

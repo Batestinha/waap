@@ -37,6 +37,17 @@ describe('chat event connection', () => {
     expect(last().closed).toBe(true);
   });
 
+  it('keeps the opted-in notification stream open in a hidden tab', () => {
+    const handler = vi.fn();
+    show(false);
+    const stop = connectChatEvents(undefined, handler, true);
+    expect(last().url).toBe('/api/v1/whatsapp/chat-events?notifications=true');
+    last().onmessage!({ data: message });
+    expect(handler).toHaveBeenCalledWith(JSON.parse(message));
+    stop();
+    expect(last().closed).toBe(true);
+  });
+
   it('backs off up to 30 seconds, and starts over once a hint arrives', () => {
     const stop = connectChatEvents('crew', vi.fn());
     for (const wait of [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]) {

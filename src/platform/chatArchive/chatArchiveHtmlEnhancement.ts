@@ -367,6 +367,31 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     return toolbar;
   };
 
+  const openingMarker = Number(root.dataset.archiveUnreadMarker);
+  const openingCount = Number(root.dataset.archiveUnreadCount);
+  let openingDivider;
+  let openingScroll = root.dataset.archiveUnreadPosition === 'true';
+  const placeOpeningDivider = () => {
+    if (!Number.isFinite(openingMarker) || !(openingCount > 0)) return;
+    const rows = entries.filter(entry => entry.dataset.archiveMessageKind === 'message');
+    const newer = entry => Number(entry.dataset.archiveTimestamp) > openingMarker;
+    const unread = rows.filter(newer);
+    const anchor = root.dataset.archiveUnreadAnchor;
+    if (openingDivider) openingDivider.remove();
+    if (rows.length === unread.length && anchor && !rows.some(row => row.dataset.archiveMessageId === anchor)) return;
+    const adjacent = state.start === 'newest' ? unread.at(-1) : unread[0];
+    if (!adjacent) return;
+    if (!openingDivider) {
+      openingDivider = document.createElement('div');
+      openingDivider.className = 'day archive-live-divider';
+      openingDivider.setAttribute('role', 'separator');
+      const count = openingCount >= 100 ? '99+' : String(openingCount);
+      openingDivider.textContent = root.lang === 'pt-PT' ? 'Novas mensagens (' + count + ')' : 'New messages (' + count + ')';
+      openingDivider.setAttribute('aria-label', openingDivider.textContent);
+    }
+    if (state.start === 'newest') adjacent.after(openingDivider); else adjacent.before(openingDivider);
+  };
+
   const render = () => {
     if (renderedOrder !== state.start) {
       renderedOrder = state.start;
@@ -385,8 +410,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
           previousDay = entry.dataset.archiveDay;
           entryPages.set(entry.dataset.archiveIndex, pageIndex + 1);
         });
-        groupConversation(container);
       });
+      placeOpeningDivider();
+      pages.forEach(page => groupConversation(page.querySelector('.archive-message-page-entries')));
     }
     const direction = state.start === 'newest' ? -1 : 1;
     const mediaList = mediaPanel.querySelector('.media-list');
@@ -920,7 +946,14 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
     if (hostedControls && message.type === 'restore-scroll' && Number.isFinite(message.scrollTop)) {
       initialPositionPending = false;
-      requestAnimationFrame(() => window.scrollTo(0, Math.max(0, message.scrollTop)));
+      const atDefault = message.scrollTop === 0 || message.scrollTop === Number.MAX_SAFE_INTEGER;
+      if (openingScroll && openingDivider?.isConnected && atDefault && state.view === 'messages') {
+        openingScroll = false;
+        requestAnimationFrame(() => openingDivider.scrollIntoView({ block: 'center' }));
+      } else {
+        openingScroll = false;
+        requestAnimationFrame(() => window.scrollTo(0, Math.max(0, message.scrollTop)));
+      }
       return;
     }
     if (hostedControls && (message.type === 'media-ready' || message.type === 'media-error')
@@ -965,9 +998,19 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   state = stateFromHash();
   render();
   if (embedded) window.parent.postMessage({ channel: archiveChannel, version: 1, type: 'ready', liveUpdates: true }, '*');
-  requestAnimationFrame(() => { if (initialPositionPending) positionCurrentView(false); });
+  requestAnimationFrame(() => {
+    if (!initialPositionPending) return;
+    if (openingScroll && openingDivider?.isConnected && state.view === 'messages') {
+      initialPositionPending = false;
+      openingDivider.scrollIntoView({ block: 'center' });
+    } else positionCurrentView(false);
+  });
   window.addEventListener('load', () => {
-    if (initialPositionPending) positionCurrentView(false);
+    if (!initialPositionPending) return;
+    if (openingScroll && openingDivider?.isConnected && state.view === 'messages') {
+      initialPositionPending = false;
+      openingDivider.scrollIntoView({ block: 'center' });
+    } else positionCurrentView(false);
   }, { once: true });
 })();`;
 

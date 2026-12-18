@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ChatPresenceStore } from '../src/platform/chatState/chatPresenceStore';
+import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { readOpeningUnread } from '../src/platform/chatState/chatStateReads';
+import type { PrismaClient } from '@prisma/client';
+
+afterEach(() => vi.useRealTimers());
+
+it('deduplicates subscription attempts across opens, including overlapping calls and PN spellings', async () => {
+  vi.useFakeTimers();
+  const store = new ChatPresenceStore(vi.fn());
+  const attempt = vi.fn(async () => { throw new Error('paced out'); });
+  await Promise.all([
+    store.subscribe(['123@c.us', '789@lid'], attempt),
+    store.subscribe(['123@s.whatsapp.net'], attempt),
+    store.subscribe(['789@lid'], attempt)
+  ]);
+  vi.advanceTimersByTime(599_999);
+  await store.subscribe(['789@lid'], attempt);
+  expect(attempt).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(1);
+  await store.subscribe(['789@lid'], attempt);
+  expect(attempt).toHaveBeenCalledTimes(2);
+});
+
+it('expires incoming activity after 25 seconds and immediately handles paused', () => {
+  vi.useFakeTimers();
+  const publish = vi.fn();
+  const store = new ChatPresenceStore(publish);
+  const event = { chatId: '123@c.us', participant: '123@c.us' };
+  const chat = ['123@s.whatsapp.net'];
+  store.observe({ ...event, kind: 'online' });
+  store.observe({ ...event, kind: 'typing' });
+  vi.advanceTimersByTime(24_999);
+  expect(store.read(chat).map(value => value.kind)).toEqual(['typing', 'online']);
+  vi.advanceTimersByTime(1);
+  expect(store.read(chat).map(value => value.kind)).toEqual(['online']);
+  expect(publish.mock.calls).toEqual([[chat[0]], [chat[0]], [chat[0]]]);
+  store.observe({ ...event, kind: 'recording' });
+  store.observe({ ...event, kind: 'paused' });
+  expect(store.read(chat).map(value => value.kind)).toEqual(['online']);
+  store.observe({ ...event, kind: 'offline' });
+  expect(store.read(chat)).toEqual([]);
+});
+
+function operations() {
+  const marker = new Date('2026-12-18T12:00:00Z');
+  const db = {
+    $queryRaw: vi.fn().mockResolvedValue([{ marker, count: 0 }]),
+    groupRegistry: { findUnique: vi.fn().mockResolvedValue(null) },
+    waMessageSearchDocument: { findFirst: vi.fn().mockResolvedValue(null) },
+    waMessage: { findMany: vi.fn().mockResolvedValue([{ chatId: '123@g.us' }]) }
+  };
+  const bridge = vi.fn().mockResolvedValue([]);
+  const service: OperatorConsoleOperationsService = Object.assign(Object.create(OperatorConsoleOperationsService.prototype), {
+    db, crewInboxEventBindings: vi.fn().mockResolvedValue(['sender']), executeRuntimeBridgeActionForBinding: bridge
+  });
+  return { db, bridge, service };
+}
+
+describe('authorised chat reads', () => {
+  const target = { crewId: 'crew', chatId: '123@g.us', runtimeBindingId: 'sender' };
+
+  it('only subscribes to an authorised private chat and uses a separate read', async () => {
+    const { service, bridge } = operations();
+    await expect(service.operatorChatPresence({ ...target, runtimeBindingId: 'other', chatId: '123@lid' }, true))
+      .rejects.toMatchObject({ statusCode: 403 });
+    await expect(service.operatorChatPresence(target, true)).rejects.toMatchObject({ statusCode: 400 });
+    expect(bridge).not.toHaveBeenCalled();
+    await service.operatorChatPresence({ ...target, chatId: '123@lid' }, true);
+    expect(bridge.mock.calls[0]?.slice(0, 3)).toEqual(['operator.presenceSubscribe', { chatId: '123@lid' }, 'sender']);
+    await service.operatorChatPresence(target);
+    expect(bridge.mock.calls[1]?.slice(0, 3)).toEqual(['operator.presenceRead', { chatId: '123@g.us' }, 'sender']);
+  });
+
+  it('opening a chat only selects the stored read marker and does not call the runtime', async () => {
+    const { db, service, bridge } = operations();
+    await expect(service.operatorOpeningUnread(target)).resolves.toEqual({ members: [], unread: null });
+    expect(bridge).not.toHaveBeenCalled();
+    const sql = (db.$queryRaw.mock.calls[0]?.[0] as TemplateStringsArray).join(' ');
+    expect(sql).toContain('SELECT');
+    expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/u);
+  });
+
+  it('locates the unread anchor through the archive even when it is on an older page', async () => {
+    const { db, service, bridge } = operations();
+    const marker = '2026-12-18T12:00:00.000Z';
+    const page = { messageId: 'anchor', page: 2, cursor: 'older', snapshot: marker };
+    const locateMessagePage = vi.fn().mockResolvedValue(page);
+    Object.assign(service, {
+      resolveCrewInbox: vi.fn().mockResolvedValue({ context: { runtimeBindingId: 'leader' } }),
+      chatArchiveForRuntime: vi.fn().mockReturnValue({ locateMessagePage })
+    });
+    db.$queryRaw.mockResolvedValue([{ marker: new Date(marker), count: 60 }]);
+    db.waMessageSearchDocument.findFirst.mockResolvedValue({ message: { waMsgId: 'first-unread' } });
+    await expect(service.operatorOpeningUnread(target)).resolves.toEqual({
+      members: [], unread: { marker, count: 60, archiveBindingId: 'leader', page }
+    });
+    expect(locateMessagePage).toHaveBeenCalledWith({ chatId: target.chatId, messageId: 'first-unread', pageSize: 50, order: 'desc' });
+    expect(bridge).not.toHaveBeenCalled();
+  });
+
+  it('suppresses an incoming notice for a muted account and chat', async () => {
+    const { db, service, bridge } = operations();
+    db.$queryRaw.mockResolvedValue([{ id: target.chatId, markedUnread: null, archived: null, pinned: null,
+      muted: true, mutedUntil: new Date(Date.now() + 60_000) }]);
+    await expect(service.operatorIncomingNotice({ crewId: target.crewId, bindingId: 'sender', chatId: target.chatId,
+      after: new Date().toISOString() })).resolves.toEqual([]);
+    expect(bridge).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { marker: new Date('2026-12-18T12:00:00Z'), count: 2, expected: { marker: '2026-12-18T12:00:00.000Z', count: 2 } },
+    { marker: new Date('2026-12-18T12:00:00Z'), count: 0, expected: undefined },
+    { marker: null, count: null, expected: undefined }
+  ])('only provides a divider for positive known unread ($count)', async ({ marker, count, expected }) => {
+    const db = { $queryRaw: vi.fn().mockResolvedValue([{ marker, count }]) };
+    await expect(readOpeningUnread(db as unknown as PrismaClient, { bindingId: 'sender', chatId: target.chatId, aliases: [] }))
+      .resolves.toEqual(expected);
+  });
+});

@@ -1,3 +1,4 @@
+import { ChatNotificationSettings } from './ChatNotificationSettings';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, RecordList, Space, LoadingIndicator, Switch, BodyParagraph, ListRowContent, ListRow } from '#ui';
@@ -30,5 +31,6 @@ export function NotificationPreferences(props: { apiPath: string }): ReactElemen
     {data ? <RecordList records={data.categories} renderRow={(category) => <ListRow extra={
       <Switch aria-label={category.label} checked={category.enabled} disabled={Boolean(saving)} busy={saving === category.id} onChange={(checked) => void save(category.id, checked)} />
     }><ListRowContent title={category.label} description={category.description} /></ListRow>} /> : null}
+    <ChatNotificationSettings />
   </Space>;
 }
