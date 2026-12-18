@@ -391,7 +391,7 @@ export function OperatorLayout(props: {
     <WorkspaceShell className={`operator-shell${density ? ` operator-density-${density}` : ''}${sidebarHidden && !isMobile ? ' sidebar-hidden' : ''}`} mobile={isMobile} detail={!isMobile && isDetail} adwaita={{
         sidebar: <div id="operator-sidebar">
           <AdwaitaHeaderBar end={!isMobile && !sidebarHidden && accountMenu} title={
-            <strong className="operator-product-name">{props.manifest.product.name}</strong>
+            <div className="operator-sidebar-brand"><WaapMark size={24} /><strong className="operator-product-name">{props.manifest.product.name}</strong></div>
           } />
           <h2 className="pref-nav-label">Workspaces</h2>
           {workspaceLinks}
