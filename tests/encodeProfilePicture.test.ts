@@ -1,20 +1,32 @@
 import { describe, expect, it, vi } from 'vitest';
-import { encodeProfilePicture, pictureFrame } from '../src/platform/operatorConsole/client/src/components/encodeProfilePicture';
+import { accountPictureLimit, compactPictureLimit, encodeProfilePicture, pictureFrame, preparePicture } from '../src/platform/operatorConsole/client/src/components/encodeProfilePicture';
 
 describe('profile picture encoding', () => {
   const prefix = 'data:image/jpeg;base64,';
-  const limit = prefix + 'A'.repeat(500_000);
-
-  it('keeps the first JPEG that fits the account bridge, including its exact limit', () => {
+  it.each([accountPictureLimit, compactPictureLimit])('keeps the first JPEG within %i characters', max => {
+    const limit = prefix + 'A'.repeat(max);
     const toDataURL = vi.fn().mockReturnValueOnce(limit + 'AAAA').mockReturnValueOnce(limit);
-    expect(encodeProfilePicture({ toDataURL })).toBe(limit);
+    expect(encodeProfilePicture({ toDataURL }, max)).toBe(limit);
     expect(toDataURL).toHaveBeenCalledTimes(2);
     expect(toDataURL.mock.calls[1]![1]).toBeLessThan(toDataURL.mock.calls[0]![1]);
   });
 
-  it.each(['data:,', 'data:image/png;base64,AAAA', limit + 'AAAA'])('rejects unusable output %#', url => {
+  it('resizes detailed group pictures and keeps the preview and payload in sync', () => {
+    const source = { width: 640, toDataURL: () => prefix + 'A'.repeat(60_004) } as HTMLCanvasElement;
+    const drawImage = vi.fn();
+    const smaller = { getContext: () => ({ drawImage }), toDataURL: () => prefix + 'A'.repeat(60_000) };
+    vi.stubGlobal('document', { createElement: () => smaller });
+    try {
+      const result = preparePicture(source, compactPictureLimit);
+      expect(drawImage).toHaveBeenCalledWith(source, 0, 0, 480, 480);
+      expect(result.url).toBe(prefix + result.base64);
+      expect(JSON.stringify({ photo: result.base64 }).length).toBeLessThan(64 * 1024);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each(['data:,', 'data:image/png;base64,AAAA', prefix])('rejects unusable output %#', url => {
     const toDataURL = vi.fn(() => url);
-    expect(() => encodeProfilePicture({ toDataURL })).toThrow();
+    expect(() => encodeProfilePicture({ toDataURL }, accountPictureLimit)).toThrow();
   });
 });
 
