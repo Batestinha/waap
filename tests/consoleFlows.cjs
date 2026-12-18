@@ -77,7 +77,8 @@ async function checkSidebarBrand(page) {
 }
 
 async function run(browser,width,lang){
-  if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS || process.env.INLINE_PANELS) {
+  const pluginAccessibility = Boolean(process.env.PLUGIN_SETTINGS_ACCESSIBILITY);
+  if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS || process.env.INLINE_PANELS || pluginAccessibility) {
     fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
     fixtures['chat-surfaces'] = {
       chatId: 'club@g.us', runtimeBindingId: 'b1', profileId: 'club',
@@ -94,7 +95,7 @@ async function run(browser,width,lang){
         contextKey: 'club', input: {type: 'object', properties: id === 'event' ? { title: { type: 'string', label: 'Title' } } : {} } }))
     };
   }
-  if (process.env.INLINE_PANELS || process.env.FIELD_CLICKS) {
+  if (process.env.INLINE_PANELS || process.env.FIELD_CLICKS || pluginAccessibility) {
     const surfaces = fixtures['chat-surfaces'];
     fixtures.live = {participants:[{wid:'10001@lid',identityId:'alex',displayName:'Alex',isBot:false,isAdmin:false,isSuperAdmin:false}],
       contacts:[{wid:'10001@lid',identityId:'alex',displayName:'Alex'}],capabilities:{botIsMember:true,canApproveMembers:false},
@@ -194,7 +195,7 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -273,7 +274,7 @@ async function run(browser,width,lang){
       assert.equal(url.searchParams.get('runtimeBindingId'),'b1');
       payload={kind:'console-view.v1',blocks:[{type:'text',text:'Alex has confirmed attendance'}]};
     }
-    if(process.env.INLINE_PANELS && key==='plugin.sample0.notices' && req.method()==='PATCH'){
+    if((process.env.INLINE_PANELS || pluginAccessibility) && key==='plugin.sample0.notices' && req.method()==='PATCH'){
       payload={...fixtures.controls.controls[0],effectiveValue:JSON.parse(req.postData()).value};
     }
     if(key==='crew.worker.remove'){
@@ -1215,14 +1216,28 @@ async function run(browser,width,lang){
     assert.match(await shot('inline-participant'), /Alex has confirmed attendance/);
     assert.match(await page.$eval('.member-list .chat-panel-disclosure', el => el.textContent), /From Club Calendar/);
     await page.click('button[aria-label="Back to Settings"]'); await wait();
+  } else if (pluginAccessibility) {
+    await page.click('button[aria-label="Settings"]');
+    await wait(600);
+  }
+  if (process.env.INLINE_PANELS || pluginAccessibility) {
     await button('Permissions'); await wait();
     await page.click('section:not([hidden]) > div > .chat-panel-list [data-ui=collapse-header]'); await wait(500);
     const policy = await shot('inline-permissions');
     assert.match(policy,/Send archive notices/);
-    assert.match(policy, /From Club Calendar/);
-    assert.match(policy,/See affected chats/);
+    if (!pluginAccessibility) {
+      assert.match(policy, /From Club Calendar/);
+      assert.match(policy,/See affected chats/);
+    }
     assert.doesNotMatch(policy,/Additional notice option/);
     const archiveNotice = '[id="control-plugin.sample0.notices"] [role="switch"][aria-label="Send archive notices"]';
+    const switchElement = await page.waitForSelector(archiveNotice, { visible: true, timeout: 5000 });
+    if (pluginAccessibility) {
+      const accessibleSwitch = await page.accessibility.snapshot({ root: switchElement });
+      assert.equal(accessibleSwitch.role, 'switch');
+      assert.equal(accessibleSwitch.name, 'Send archive notices');
+      assert.equal(accessibleSwitch.checked, false);
+    }
     await page.focus(archiveNotice);
     await page.keyboard.press('Space');
     await page.waitForFunction(() => document.body.innerText.includes('Additional notice option'), { timeout: 5000 });
@@ -1238,7 +1253,7 @@ async function run(browser,width,lang){
     assert.equal(await page.$('.plugin-contribution'),null,'Plugin settings must keep the standard workspace layout');
     assert.deepEqual(errors,[]);
     await browserContext.close();
-    console.log('Inline panels verified at', width);
+    console.log(pluginAccessibility ? 'Plugin settings accessibility verified at' : 'Inline panels verified at', width);
     return;
   }
   if(process.env.CONTEXTUAL){
