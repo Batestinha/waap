@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { archiveMemberReader, type MemberReader } from '../src/platform/chatArchive/archiveMemberReader';
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
@@ -9,12 +10,18 @@ import { backfillChatArchiveScopeHistory } from '../src/platform/chatArchive/cha
 import { chatArchiveWebMessagesSchema, chatArchiveWebChatsSchema, chatArchiveWebViewSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
 import { backfillLegacySensitiveMessages, sensitiveProviderMessageId, suppressedArchiveMessageIds } from '../src/platform/chatArchive/sensitiveMessageSuppression';
 import { PrismaTopomareMfaWhatsappReceiptStore } from '../src/platform/integrations/topomareMfaWhatsapp/receiptStore';
+import { UnitResolver } from '../src/platform/governance/units/unitResolver';
+import { HOST_CONTRACTS } from '../src/platform/pluginRuntime/hostContracts';
 
 const url = process.env.WABP_ARCHIVE_POSTGRES_TEST_DATABASE_URL;
 const database = url ? describe : describe.skip;
 const issuer = 'https://id.example/realms/topomare';
 const past = new Date('2020-01-01T00:00:00.000Z');
 const now = new Date('2040-01-01T00:00:00.000Z');
+const archiveProvider = {
+  pluginId: 'official.chat-archive',
+  hostContracts: [{ contract: HOST_CONTRACTS.chatArchiveAccess, serviceId: 'archive-access' }]
+};
 database('archive scope and read isolation with PostgreSQL', () => {
   let db: PrismaClient;
   const accounts: string[] = [];
@@ -36,26 +43,56 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     const actor = { issuer, subject: id, topomareUserId: randomUUID() };
     await db.federatedSubjectLink.create({ data: { ...actor, identityId: identity.id, verifiedAt: past } });
-    const profile = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: 'official.chat-archive', enabled: true } } } });
+    const profile = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'My community', pluginInstances: { create: { pluginId: archiveProvider.pluginId, enabled: true } } } });
     const memberChatId = `${id}-member@g.us`;
     const archiveChatId = `${id}-archive@g.us`;
     const scope = await db.unit.create({ data: { id: profile.id, whatsAppAccountId: id, kind: 'COMMUNITY', name: profile.name,
       rootChatId: memberChatId, chats: { create: [{ chatId: memberChatId, origin: 'ROOT' }, { chatId: archiveChatId, origin: 'GOVERNOR_DERIVED' }] } } });
-    const memberGroup = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: memberChatId, displayName: 'Current membership', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: profile.id } } } });
+    // The member reader checks freshness against the wall clock.
+    const memberGroup = await db.groupRegistry.create({ data: {
+      runtimeBindingId: id, chatId: memberChatId, displayName: 'Current membership', enrollmentStatus: 'ENROLLED',
+      participantSyncStatus: 'success', participantsSyncedAt: new Date(),
+      chatProfiles: { create: { botProfileId: profile.id } }
+    } });
     const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: identity.id, plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: memberGroup.id, active: true } });
     const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: archiveChatId, displayName: 'History', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: profile.id } } } });
+    await db.groupCommunityMetadata.create({ data: {
+      groupId: group.id, isHidden: false, visibilityObservedAt: new Date(),
+      metadataSource: 'whatsmeow.GetGroupInfo', metadataKeysJson: ['isHidden']
+    } });
     const chat = await db.waChat.create({ data: { runtimeBindingId: id, chatId: group.chatId, context: 'GROUP', displayName: 'History', groupId: group.id } });
     const buffers = new Map<string, Buffer>();
     const archive = new ChatArchiveService(db, id, { runtimeBindingId: id, mediaStore: { read: async key => buffers.get(key) ?? null, write: async () => 'unused', delete: async () => {} } });
-    const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, id, id));
-    const service = new ChatArchiveWebService({ allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db, archive, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer, allowedScopeIds: [scope.id], now: () => now });
+    const units = new UnitResolver(db, id);
+    const memberReader = archiveMemberReader(db, id, [archiveProvider], async (pluginId, unitId) => {
+      const botProfileId = await units.profileForUnit(unitId);
+      if (!botProfileId) return false;
+      const instance = await db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId, botProfileId } } });
+      return instance?.enabled === true;
+    }, async (_pluginId, _serviceId, _unitId, groups) => ({
+      // This fixture's plugin shares observed visible history with current unit members.
+      chatIds: groups.filter(group => group.member || group.hidden === false).map(group => group.chatId)
+    }));
+    function createService({ source = archive, externalAccess = true, readMembers = memberReader }: {
+      source?: ChatArchiveService; externalAccess?: boolean; readMembers?: MemberReader;
+    } = {}) {
+      const access = new ChatArchiveAccessService(db, id, id, undefined, undefined, readMembers);
+      const exporter = new ChatArchiveExportService(source, access);
+      return new ChatArchiveWebService({
+        db, archive: source, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer,
+        allowLegacyV1: true, installationId: 'installation', scopePluginId: archiveProvider.pluginId,
+        allowedScopeIds: [scope.id], now: () => now, memberReader: readMembers,
+        externalAccess: async scopeId => externalAccess && scopeId === scope.id
+      });
+    }
+    const service = createService();
     const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
     async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string; fromMe?: boolean }) {
       const waMsgId = input.waMsgId ?? randomUUID();
       const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
       return db.waMessageSearchDocument.create({ data: { waMessageId: stored.id, runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', bodyText: input.text, searchText: input.text, bodyLength: input.text.length } });
     }
-    return { id, actor, identity, scope, membership, group, chat, buffers, archive, service, request, message };
+    return { id, actor, identity, scope, membership, group, chat, buffers, archive, service, createService, request, message };
   }
 
   it('paginates, searches and exports one authorized copy of a group message across overlapping bindings', async () => {
@@ -70,14 +107,6 @@ database('archive scope and read isolation with PostgreSQL', () => {
       whatsAppAccountId: observer.id, runtimeBindingId: observer.id, chatId, scopeId: serving.scope.id,
       provenance: 'fixture', evidenceKey: `overlap:${observer.id}`
     } });
-    const service = new ChatArchiveWebService({
-      allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive',
-      db, archive: serving.archive, exporter: new ChatArchiveExportService(serving.archive, new ChatArchiveAccessService(db, serving.id, serving.id)),
-      whatsAppAccountId: serving.id, runtimeBindingId: serving.id, issuer, allowedScopeIds: [serving.scope.id],
-      externalAccess: async id => id === serving.scope.id,
-      memberReader: async (identities, unit) => new Set(unit === serving.scope.id && identities.includes(serving.identity.id) ? [chatId] : []),
-      now: () => now
-    });
     const shared = 'DUPLICATE-STANZA';
     const at = new Date('2020-06-05T00:00:00Z');
     const preferred = await serving.message({ waMsgId: shared, timestamp: at, text: 'Recorded by serving bot' });
@@ -102,7 +131,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     for (const row of [preferred, duplicate, older, latest]) {
       await db.waMessageSearchDocument.update({ where: { id: row.id }, data: { paginationTimestamp: row.timestamp } });
     }
-    const read = (input: object) => service.read(serving.request(input));
+    const read = (input: object) => serving.service.read(serving.request(input));
 
     await expect(read({ op: 'chats' })).resolves.toMatchObject({ body: { items: [
       { id: serving.chat.id, messageCount: 3, lastMessage: { text: 'Latest reply' } }
@@ -199,10 +228,11 @@ database('archive scope and read isolation with PostgreSQL', () => {
       reactorWid: serving.identity.wid, emoji: '💚', reactedAt: reactionAt
     } });
 
+    // The member archive renders from the signed-in viewer's perspective (0d6331ca8).
     await expect(read({ op: 'messages' })).resolves.toMatchObject({ body: { total: 5, items: expect.arrayContaining([
       { id: reply.id, reply: expect.objectContaining({ messageId: outgoing.id, text: 'Original bot send' }) },
-      { id: outgoing.id, fromMe: true, author: { name: 'Sending bot' }, text: 'Original bot send' },
-      { id: older.id, fromMe: true }, { id: latest.id, fromMe: true }
+      { id: outgoing.id, fromMe: false, author: { name: 'Sending bot' }, text: 'Original bot send' },
+      { id: older.id, fromMe: false }, { id: latest.id, fromMe: true }
     ].map(fields => expect.objectContaining(fields))) } });
     for (const id of [incoming.id, variant.id]) {
       await expect(read({ op: 'locate-message', messageId: id })).resolves.toMatchObject({ body: { messageId: outgoing.id } });
@@ -216,23 +246,44 @@ database('archive scope and read isolation with PostgreSQL', () => {
     expect(updatedTranscript.html.match(/class="reaction-event-lead"/g)).toHaveLength(1);
     expect(updatedTranscript.html).toContain(`data-archive-reaction-target="${outgoing.id}"`);
     const sendMarkup = updatedTranscript.html.split('data-archive-copy-text="Original bot send"')[1];
-    expect(sendMarkup?.split('</article>')[0]).toContain('message-row outgoing');
+    expect(sendMarkup?.split('</article>')[0]).toContain('message-row incoming');
   });
 
-  it('uses central membership while preserving local scope, private ownership and identity boundaries', async () => {
+  it('requires local chat membership evidence for centrally authorized reads and preserves identity and scope boundaries', async () => {
     const f = await fixture();
     const other = await fixture();
     await f.message({ text: 'central grant history' });
     await other.message({ text: 'FOREIGN PRIVATE DATA' });
-    await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
     const authorization = { installationId: 'installation', identityIds: [f.identity.id], scopeIds: [f.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
     const read = (extra: object, grants = authorization) => f.service.read({ schemaVersion: 2, request: f.request(extra), authorization: grants });
     expect(await read({ op: 'messages' })).toMatchObject({ body: { total: 1, items: [{ text: 'central grant history' }] } });
     await expect(read({ op: 'messages', chatId: other.chat.id })).rejects.toMatchObject({ statusCode: 404 });
     await expect(read({ op: 'messages' }, { ...authorization, scopeIds: [other.scope.id] })).rejects.toMatchObject({ statusCode: 404 });
     await expect(read({ op: 'messages' }, { ...authorization, identityIds: [other.identity.id] })).rejects.toMatchObject({ statusCode: 404 });
+    // Centrally granted scopes still require the local member reader to open chats (ce9de9702).
+    await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
+    await expect(read({ op: 'messages' })).rejects.toMatchObject({ statusCode: 404 });
+    await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: true } });
     await db.federatedSubjectLink.updateMany({ where: { identityId: f.identity.id }, data: { revokedAt: past } });
     await expect(read({ op: 'messages' })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('requires both external access and a readable chat to open group history', async () => {
+    const f = await fixture();
+    await f.message({ text: 'History behind both access checks' });
+    const chats = f.request({ op: 'chats', chatId: undefined });
+    const messages = f.request({ op: 'messages' });
+    await expect(f.service.read(messages)).resolves.toMatchObject({ body: { total: 1 } });
+
+    const externalAccessOff = f.createService({ externalAccess: false });
+    await expect(externalAccessOff.read({ schemaVersion: 1, actor: f.actor, op: 'catalog' }))
+      .resolves.toMatchObject({ body: { scopes: [], personal: { available: false } } });
+    await expect(externalAccessOff.read(chats)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(externalAccessOff.read(messages)).rejects.toMatchObject({ statusCode: 404 });
+
+    const noReadableChats = f.createService({ readMembers: async () => new Set<string>() });
+    await expect(noReadableChats.read(chats)).resolves.toMatchObject({ body: { items: [] } });
+    await expect(noReadableChats.read(messages)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('returns the same employer chat identifiers and visible history from the standby', async () => {
@@ -240,11 +291,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const standby = await fixture();
     await employer.message({ text: 'Authorized employer history' });
     await standby.message({ text: 'Unrelated standby history' });
-    const archive = standby.archive;
-    const exporter = new ChatArchiveExportService(archive, new ChatArchiveAccessService(db, employer.id, employer.id));
-    const service = new ChatArchiveWebService({ db, archive, exporter, installationId: 'installation',
-      scopePluginId: 'official.chat-archive', whatsAppAccountId: employer.id, runtimeBindingId: employer.id,
-      issuer, allowedScopeIds: [employer.scope.id], now: () => now });
+    const service = employer.createService({ source: standby.archive });
     const authorization = { installationId: 'installation', identityIds: [employer.identity.id],
       scopeIds: [employer.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
     const envelope = { schemaVersion: 2, authorization, request: employer.request({ op: 'messages' }) };
@@ -277,11 +324,11 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await f.message({ text: 'hidden subgroup history' });
     await db.groupRegistry.update({
       where: { id: f.group.id },
-      data: { participantSyncStatus: 'success', participantsSyncedAt: now }
+      data: { participantSyncStatus: 'success', participantsSyncedAt: new Date() }
     });
-    await db.groupCommunityMetadata.create({
+    await db.groupCommunityMetadata.update({
+      where: { groupId: f.group.id },
       data: {
-        groupId: f.group.id,
         linkedParentChatId: `${f.id}-member@g.us`,
         isCommunity: false,
         isCommunityAnnounce: false,
@@ -328,7 +375,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
 
     await db.groupRegistry.update({
       where: { id: f.group.id },
-      data: { participantsSyncedAt: now }
+      data: { participantsSyncedAt: new Date() }
     });
     await db.identityAccessRecord.update({ where: { id: exactMembership.id }, data: { active: false } });
     await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
