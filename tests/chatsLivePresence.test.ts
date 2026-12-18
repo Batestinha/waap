@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatPresenceStore } from '../src/platform/chatState/chatPresenceStore';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { readOpeningUnread } from '../src/platform/chatState/chatStateReads';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 
 afterEach(() => vi.useRealTimers());
 
@@ -142,6 +142,35 @@ describe('authorised chat reads', () => {
     });
     expect(locateMessagePage).toHaveBeenCalledWith({ chatId: target.chatId, messageId: 'first-unread', pageSize: 50, order: 'desc' });
     expect(bridge).not.toHaveBeenCalled();
+  });
+
+  it('locates private unread in the authorised sender’s account archive', async () => {
+    const chatId = '123@lid';
+    const marker = '2026-12-18T12:00:00.000Z';
+    const page = { messageId: 'private-anchor', page: 1, cursor: null, snapshot: marker };
+    const locateMessagePage = vi.fn().mockResolvedValue(page);
+    const chatArchiveForRuntime = vi.fn().mockReturnValue({ locateMessagePage });
+    const db = {
+      $queryRaw: vi.fn().mockImplementationOnce((_query: TemplateStringsArray, tables: Prisma.Sql) =>
+        tables.values.map(table_name => ({ table_name }))).mockResolvedValueOnce([{ marker: new Date(marker), count: 2 }]),
+      botSetting: { findUnique: vi.fn().mockResolvedValue({ valueJson: { crews: [
+        { id: 'crew', employerBindingId: 'leader', workers: [{ bindingId: 'sender' }] }
+      ] } }) },
+      runtimeBinding: { findUnique: vi.fn(async ({ where: { id } }) =>
+        ({ id, whatsAppSessionId: `${id}-session`, whatsAppAccountId: `${id}-account` })) },
+      waIdentity: { findMany: vi.fn().mockResolvedValue([]) },
+      waMessageSearchDocument: { findFirst: vi.fn().mockResolvedValue({ message: { waMsgId: 'private-unread' } }) }
+    };
+    const service: OperatorConsoleOperationsService = Object.assign(Object.create(OperatorConsoleOperationsService.prototype), {
+      db, chatArchiveForRuntime
+    });
+    await expect(service.operatorOpeningUnread({ ...target, chatId })).resolves.toEqual({
+      members: [], unread: { marker, count: 2, archiveBindingId: 'sender', page }
+    });
+    expect(chatArchiveForRuntime).toHaveBeenCalledWith({
+      runtimeBindingId: 'sender', whatsAppSessionId: 'sender-session', whatsAppAccountId: 'sender-account'
+    }, 'account');
+    expect(locateMessagePage).toHaveBeenCalledWith({ chatId, messageId: 'private-unread', pageSize: 50, order: 'desc' });
   });
 
   it('suppresses an incoming notice for a muted account and chat', async () => {

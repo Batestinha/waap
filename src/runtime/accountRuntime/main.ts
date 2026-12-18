@@ -41,6 +41,7 @@ import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
 import { archiveCourier, authorizeArrivalArchive, deliveryPlanner } from '../../platform/chatArchive/archiveCourier';
 import { archivedGroupHistoryReader, countArchivedGroupHistory } from '../../platform/chatArchive/archivedGroupHistory';
 import type { ReadArchivedGroupHistory } from '../../platform/transport/groupHistoryBundle';
+import { archiveSendQuoteResolver } from '../../platform/chatArchive/archiveSendQuote';
 import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService, chatArchiveScopeName } from '../../platform/chatArchive/chatArchiveNotice';
 import { SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
@@ -398,6 +399,7 @@ async function main(): Promise<void> {
     privateChatAliases,
     // Native history shares read the archive when this process's caches do not reach back far enough.
     readArchivedGroupHistory: async (group, window) => readArchivedGroupHistory ? readArchivedGroupHistory(group, window) : [],
+    resolveSendQuote: archiveSendQuoteResolver(prisma, config.RUNTIME_BINDING_ID),
     identityAddresses
   });
   identityAddresses.bindSource(runtimeTransport);
@@ -811,7 +813,8 @@ async function main(): Promise<void> {
         body: sent.action.text,
         hasMedia: false,
         links: [],
-        ...(quotedMessageId ? { replyTo: { messageId: quotedMessageId } } : {}),
+        ...(quotedMessageId && !('quoteDropped' in sent.result && sent.result.quoteDropped === true)
+          ? { replyTo: { messageId: quotedMessageId } } : {}),
         mentions: [],
         context: chatId.endsWith('@g.us') ? 'group' : 'private'
       };
@@ -4310,7 +4313,7 @@ function createRuntimeAdminActions(input: {
           if (chatId.endsWith('@g.us') && !(await input.transport.getGroupCapabilities(chatId)).canSend) {
             throw new Error('This WhatsApp account cannot send messages to this group.');
           }
-          return {allowed:true};
+          return { allowed: true, supportsRequiredQuotes: true };
         }
         case 'operator.contact': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:contactOperationSchema}).parse(body);

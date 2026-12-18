@@ -18,7 +18,10 @@ export async function transcriptDelivery(
     where: { runtimeBindingId: bindingId, waMsgId: { in: ids } },
     select: { waMsgId: true, deliveredAt: true, readAt: true }
   })).map(row => [row.waMsgId, row]));
-  return new Map(messages.map(message => [message.searchDocumentId, deliveryTick(deliveries.get(receiptStanzaId(message.waMsgId)))]));
+  return new Map(messages.flatMap(message => {
+    const delivery = deliveries.get(receiptStanzaId(message.waMsgId));
+    return delivery ? [[message.searchDocumentId, deliveryTick(delivery)] as const] : [];
+  }));
 }
 
 export function chatAddresses(read: InboxAccountRead): string[] {
@@ -37,6 +40,7 @@ interface InboxFactRow {
   mutedUntil: Date | null;
   archived: boolean | null;
   own: boolean | null;
+  hasDelivery: boolean;
   deliveredAt: Date | null;
   readAt: Date | null;
 }
@@ -160,7 +164,7 @@ export function inboxAccountFactsQuery(chats: InboxAccountRead[], includeUnread 
       (preview."runtimeBindingId" = r.binding AND preview."fromMe")
         OR regexp_replace(regexp_replace(preview."authorWid", ':[0-9]+@', '@'), '@s[.]whatsapp[.]net$', '@c.us')
           = ANY(ARRAY(SELECT replace(wid, '@s.whatsapp.net', '@c.us') FROM unnest(account.wids) AS wid)) AS own,
-      delivery."deliveredAt", delivery."readAt"
+      delivery."waMsgId" IS NOT NULL AS "hasDelivery", delivery."deliveredAt", delivery."readAt"
     FROM requested r
     JOIN account_addresses account ON account.id = r.binding
     LEFT JOIN facts ON facts.id = r.id
@@ -182,6 +186,6 @@ export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccoun
     ...(includeUnread ? { unreadCount: row.unreadCount } : {}),
     ...listFacts(row, now),
     ...(row.mentioned !== null ? { mentioned: row.mentioned } : {}),
-    ...(row.own ? { delivery: deliveryTick(row) } : {})
+    ...(row.own && row.hasDelivery ? { delivery: deliveryTick(row) } : {})
   }]));
 }

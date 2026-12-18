@@ -95,6 +95,10 @@ export interface InboxCommunity {
 
 export type InboxItem = { type: 'community'; community: InboxCommunity } | { type: 'chat'; chat: InboxChat };
 
+export function inboxItemChat(item: InboxItem): InboxChat {
+  return item.type === 'chat' ? item.chat : item.community.root;
+}
+
 export interface InboxBot { bindingId: string; name: string; standing: 'employer' | 'worker' | 'solo'; avatarDataUrl?: string | undefined }
 
 export interface InboxOrganization {
@@ -110,6 +114,8 @@ export interface CrewInbox {
   organization?: InboxOrganization;
   total: number;
   nextCursor: string | null;
+  /** Identifies the filtered row order and archive placement across requests for one window. */
+  pageRevision?: string;
   counts: { people: number; communities: number; groups: number; fixtures: number; former: number };
   /** The chat named by `chatId` (or the root of `unitId`), even when it is on another page or filtered out. */
   focus?: { chat: InboxChat; community?: InboxCommunity | undefined } | undefined;
@@ -213,7 +219,7 @@ export function sortInbox(items: InboxItem[], sort: InboxSort): InboxItem[] {
   return keyed.sort((a, b) => compareState(a.chat, b.chat, sort) || compare(a.key, b.key, sort) || a.id.localeCompare(b.id)).map(row => row.item);
 }
 
-/** Opaque page cursor: an offset into the filtered, sorted list. */
+/** Opaque page cursor: an offset into the filtered, sorted active rows. */
 export function encodeInboxCursor(offset: number): string { return `o${offset}`; }
 export function decodeInboxCursor(cursor: string | undefined): number {
   const match = /^o(\d{1,7})$/.exec(cursor ?? '');
@@ -223,8 +229,12 @@ export function decodeInboxCursor(cursor: string | undefined): number {
 export function pageInbox(items: InboxItem[], query: Pick<CrewInboxQuery, 'cursor' | 'pageSize'>): { items: InboxItem[]; nextCursor: string | null } {
   const size = Math.max(1, Math.min(query.pageSize ?? INBOX_PAGE_SIZE, INBOX_MAX_PAGE_SIZE));
   const offset = decodeInboxCursor(query.cursor);
-  const page = items.slice(offset, offset + size);
-  return { items: page, nextCursor: offset + size < items.length ? encodeInboxCursor(offset + size) : null };
+  const active = items.filter(item => !inboxItemChat(item).archived);
+  const page = active.slice(offset, offset + size);
+  return {
+    items: offset === 0 ? page.concat(items.filter(item => inboxItemChat(item).archived)) : page,
+    nextCursor: offset + size < active.length ? encodeInboxCursor(offset + size) : null
+  };
 }
 
 function stateOf(chat: InboxChat): InboxState | undefined {

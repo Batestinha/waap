@@ -112,7 +112,8 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
           const onOpeningPage = !navigatedArchive.current && (unreadPage?.cursor ?? undefined) === (criteria.cursor || undefined)
             && !criteria.since && !criteria.until && !criteria.query;
           const html = decorateOpeningUnread(parsed.html, props.openingUnread, onOpeningPage, unreadPage?.messageId);
-          return Response.json({ ...parsed, html });
+          return Response.json({ ...parsed, html: conversation.current
+            ? html.replace('<html ', '<html data-archive-follow-latest="true" ') : html });
         }
         return Response.json(parsed);
       } catch (cause) {

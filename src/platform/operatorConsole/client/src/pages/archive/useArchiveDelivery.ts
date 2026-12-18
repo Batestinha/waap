@@ -37,8 +37,15 @@ export function useArchiveDelivery(
     container?.addEventListener('load', onFrameLoad, true);
     const onMessage = (event: MessageEvent) => {
       const message = event.data;
-      if (!requestedFrame || event.source !== requestedFrame || requestedFrame !== frame()
-          || message?.channel !== channel || message.type !== 'messages' || message.requestId !== requestId
+      const current = frame();
+      if (!current || event.source !== current) return;
+      // A receipt can arrive between rendering a live page and mounting its rows.
+      if (message?.channel === 'topomare.archive' && message.version === 1 && message.type === 'live-appended' && !message.error) {
+        schedule();
+        return;
+      }
+      if (!requestedFrame || event.source !== requestedFrame || message?.channel !== channel
+          || message.type !== 'messages' || message.requestId !== requestId
           || !controller || controller.signal.aborted) return;
       const batch = messageIds.safeParse(message.ids);
       if (!batch.success) return;

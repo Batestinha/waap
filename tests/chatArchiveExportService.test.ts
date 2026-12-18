@@ -94,6 +94,75 @@ describe('ChatArchiveExportService', () => {
     });
   });
 
+  it('follows live Chats near the latest edge and after a composer send, while preserving history reading', async () => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const row = (index: number, fromMe = false) => message(`Message ${index}`, {
+      searchDocumentId: `doc-${index}`, waMsgId: `msg-${index}`, fromMe,
+      timestamp: new Date(Date.UTC(2026, 11, 18, 12, 0, index))
+    });
+    const render = async (messages: ChatArchiveSearchResult[], operator = true) => (await exporter.exportAuthorizedMessages({
+      chatId: '123@lid', chatTitle: 'Live Chats', format: 'html', presentation: 'embedded', order: 'asc', deferredMedia: true,
+      messages, ...(operator ? { operatorDelivery: new Map(), operatorMessageContexts: new Map(messages.map(message => [message.searchDocumentId, {
+        providerMessageId: message.waMsgId, fromMe: message.fromMe, senderName: 'Sender'
+      }])) } : {})
+    })).buffer.toString();
+    const recent = await render(Array.from({ length: 30 }, (_, index) => row(index)));
+    const first = await render([row(30)]);
+    const second = await render([row(31)]);
+    const own = await render([row(32, true)]);
+    const position = (page: Page) => page.evaluate(() => {
+      const { scrollHeight, clientHeight } = document.documentElement;
+      return { top: scrollY, bottomGap: scrollHeight - clientHeight - scrollY, scrollHeight };
+    });
+    const append = (page: Page, html: string, index: number) => page.evaluate(({ html, index }) => new Promise<boolean>(resolve => {
+      const channel = { channel: 'topomare.archive', version: 1 };
+      const receive = (event: MessageEvent) => {
+        if (event.data?.type !== 'live-appended' || event.data.requestId !== index) return;
+        window.removeEventListener('message', receive);
+        resolve(event.data.unread);
+      };
+      window.addEventListener('message', receive);
+      window.postMessage({ ...channel, type: 'host-ready' }, '*');
+      window.postMessage({ ...channel, type: 'append-live', requestId: index, html, previousHeadId: `doc-${index - 1}` }, '*');
+    }), { html, index });
+    const atBottom = () => document.documentElement.scrollHeight - document.documentElement.clientHeight === scrollY;
+    await withArchiveHtmlPage(recent.replace('<html ', '<html data-archive-follow-latest="true" '), async page => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight - document.documentElement.clientHeight - 12));
+      expect((await position(page)).bottomGap).toBe(12);
+      expect(await append(page, first, 30)).toBe(false);
+      expect((await position(page)).bottomGap).toBe(0);
+
+      await page.setViewport({ width: 800, height: 420 });
+      await page.waitForFunction(atBottom, { timeout: 2000 });
+      expect((await position(page)).bottomGap).toBe(0);
+
+      await page.evaluate(() => window.scrollTo(0, 100));
+      expect(await append(page, second, 31)).toBe(true);
+      expect((await position(page)).top).toBe(100);
+
+      await page.evaluate(() => window.postMessage({ channel: 'topomare.archive', version: 1, type: 'composer-queued' }, '*'));
+      await page.waitForFunction(atBottom, { timeout: 2000 });
+      expect(await append(page, own, 32)).toBe(false);
+      const pending = await position(page);
+      expect(pending.bottomGap).toBe(0);
+      expect(await page.$eval('[data-archive-delivery="doc-32"]', node => getComputedStyle(node).display)).toBe('none');
+      await page.evaluate(() => {
+        const request = { channel: 'wabp.archive-delivery', requestId: 1 };
+        window.postMessage({ ...request, type: 'request' }, '*');
+        window.postMessage({ ...request, type: 'patch', delivery: { 'doc-32': 'sent' } }, '*');
+      });
+      await page.waitForFunction(previousHeight => document.documentElement.scrollHeight > previousHeight
+        && document.documentElement.scrollHeight - document.documentElement.clientHeight === scrollY, { timeout: 2000 }, pending.scrollHeight);
+    });
+    await withArchiveHtmlPage(await render(Array.from({ length: 30 }, (_, index) => row(index)), false), async page => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect(await append(page, first, 30)).toBe(true);
+      expect((await position(page)).bottomGap).toBeGreaterThan(0);
+    });
+  });
+
   it('attaches operator context only when the owner renderer explicitly supplies it',async()=>{
     const service=new ChatArchiveExportService({} as never,{} as never);const row=message('Owner context',{searchDocumentId:'doc-owner'});
     const base={chatId:'group@g.us',chatTitle:'Menu',format:'html' as const,presentation:'embedded' as const,deferredMedia:true,messages:[row]};
@@ -106,19 +175,22 @@ describe('ChatArchiveExportService', () => {
     const pdf = vi.fn(async (html: string) => Buffer.from(html));
     const service = new ChatArchiveExportService({} as never, {} as never, pdf);
     const own = message('Own', { searchDocumentId: 'own', fromMe: true });
+    const pending = message('Pending', { searchDocumentId: 'pending', fromMe: true });
     const inbound = message('Inbound', { searchDocumentId: 'inbound' });
     const base = { chatId: 'group@g.us', chatTitle: 'Delivery', format: 'html' as const,
-      locale: 'pt-PT' as const, generatedAt: new Date('2026-12-18T12:00:00Z'), messages: [own, inbound] };
+      locale: 'pt-PT' as const, generatedAt: new Date('2026-12-18T12:00:00Z'), messages: [own, pending, inbound] };
     const member = { ...base, presentation: 'embedded' as const, deferredMedia: true };
     const ticks = new Map([['own', 'read'], ['inbound', 'read']] as const);
     const context = new Map([
       ['own', { providerMessageId: own.waMsgId, fromMe: true, senderName: 'Own' }],
+      ['pending', { providerMessageId: pending.waMsgId, fromMe: true, senderName: 'Own' }],
       ['inbound', { providerMessageId: inbound.waMsgId, fromMe: false, senderName: 'Inbound' }]
     ]);
     const html = (await service.exportAuthorizedMessages({
-      ...member, embeddedOwnMessageIds: new Set(['own']), operatorMessageContexts: context, operatorDelivery: ticks
+      ...member, embeddedOwnMessageIds: new Set(['own', 'pending']), operatorMessageContexts: context, operatorDelivery: ticks
     })).buffer.toString();
     expect(html).toContain('data-archive-delivery="own" data-status="read" role="img" aria-label="Lida"');
+    expect(html).toContain('data-archive-delivery="pending" role="img" hidden');
     expect(html).not.toContain('data-archive-delivery="inbound"');
     expect(html).toContain('wabp.archive-delivery');
     await expect(service.exportAuthorizedMessages({ ...member, operatorDelivery: ticks }))

@@ -84,6 +84,7 @@ import { MessageAttachmentStore } from '../delivery/messageAttachmentStore';
 import { I18nService } from '../i18n';
 import { assertContainerRuntime } from '../runtime/containerRuntime';
 import { ChatArchiveService, createChatArchiveTransport, LocalChatArchiveMediaStore } from '../chatArchive';
+import { archiveSendQuoteResolver } from '../chatArchive/archiveSendQuote';
 import { PrismaPluginDataStore } from '../pluginRuntime/manager/pluginDataStore';
 import type { PluginServiceRegistrationContext } from '../pluginRuntime/types';
 
@@ -120,6 +121,7 @@ async function main(): Promise<void> {
     // Declared by the loaded plugin and granted on this account; until the plugins are loaded, nobody has it.
     pluginQueuePriority: async (pluginId) => Boolean(declaresQueuePriority?.(pluginId)) && runtimeConfig.pluginHasQueuePriorityGrant(pluginId),
     isKnownPrivateContact: archivedPrivateContactLookup(prisma, config.RUNTIME_BINDING_ID, privateChatAliases),
+    resolveSendQuote: archiveSendQuoteResolver(prisma, config.RUNTIME_BINDING_ID),
     privateChatAliases
   });
   identityAddresses.bindSource(runtimeTransport);

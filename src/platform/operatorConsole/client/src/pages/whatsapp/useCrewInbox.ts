@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { decodeInboxCursor, INBOX_MAX_PAGE_SIZE, INBOX_PAGE_SIZE, type CrewInbox } from '../../../../crewInboxContract';
+import { decodeInboxCursor, inboxItemChat, INBOX_MAX_PAGE_SIZE, INBOX_PAGE_SIZE, type CrewInbox } from '../../../../crewInboxContract';
 import { ApiError, api, errorMessage } from '../../api/client';
 import { createPageDataLoader, type PageDataLoader } from '../../app/pageDataLoader';
 
-export async function readInboxWindow(
-  size: number,
-  read: (pageSize: number, cursor?: string) => Promise<CrewInbox>
-): Promise<CrewInbox> {
+type ReadInboxPage = (pageSize: number, cursor?: string) => Promise<CrewInbox>;
+
+async function readInboxWindowOnce(size: number, read: ReadInboxPage): Promise<CrewInbox | undefined> {
   const first = await read(Math.min(size, INBOX_MAX_PAGE_SIZE));
+  if (!first.nextCursor || size <= INBOX_MAX_PAGE_SIZE) return first;
   const items = [...first.items];
-  const seen = new Set(items.map(item => item.type === 'chat' ? item.chat.id : item.community.root.id));
-  let cursor = first.nextCursor;
+  const seen = new Set(items.map(item => inboxItemChat(item).id));
   // Reload the loaded window from the beginning. An activity change can move
   // a chat across any cursor, and the cursor is an offset in the current order.
+  let cursor: CrewInbox['nextCursor'] = first.nextCursor;
   for (let offset = INBOX_MAX_PAGE_SIZE; cursor && offset < size; offset += INBOX_MAX_PAGE_SIZE) {
     const page = await read(Math.min(size - offset, INBOX_MAX_PAGE_SIZE), cursor);
+    if (page.pageRevision !== first.pageRevision) return undefined;
     for (const item of page.items) {
-      const id = item.type === 'chat' ? item.chat.id : item.community.root.id;
+      const { id } = inboxItemChat(item);
       if (!seen.has(id)) {
         seen.add(id);
         items.push(item);
@@ -24,7 +25,16 @@ export async function readInboxWindow(
     }
     cursor = page.nextCursor;
   }
-  return { ...first, items, nextCursor: cursor };
+  const active = items.filter(item => !inboxItemChat(item).archived);
+  const archived = items.filter(item => inboxItemChat(item).archived);
+  return { ...first, items: active.concat(archived), nextCursor: cursor };
+}
+
+export async function readInboxWindow(size: number, read: ReadInboxPage): Promise<CrewInbox> {
+  // An archive change or a reorder between requests can shift an offset past a row. Retry the whole window once.
+  const window = await readInboxWindowOnce(size, read) ?? await readInboxWindowOnce(size, read);
+  if (!window) throw new Error('The chat list changed while loading. Try again.');
+  return window;
 }
 
 export function useCrewInbox(listKey: string, refreshKey: number, onAuthLost: () => void) {

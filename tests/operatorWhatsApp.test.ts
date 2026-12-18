@@ -90,6 +90,44 @@ describe('operator WhatsApp boundaries',() => {
     expect(identityFindMany).toHaveBeenCalledTimes(1);
     expect(manager).not.toHaveBeenCalled();
   });
+  it('queues the stored LID message key when a private conversation is open under its phone number', async () => {
+    const chatId = '351900000001@c.us';
+    const storedId = 'false_123@lid_original';
+    const findFirst = vi.fn(async ({ where }: { where: { chatId: string | { in: string[] }; waMsgId: string | { in: string[] } } }) => {
+      const ids = typeof where.waMsgId === 'string' ? [where.waMsgId] : where.waMsgId.in;
+      return typeof where.chatId === 'object' && where.chatId.in.includes('123@lid') && ids.includes(storedId)
+        ? { waMsgId: storedId, authorWid: '123@lid', fromMe: false } : null;
+    });
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service, {
+      db: {
+        waMessage: { findFirst },
+        waIdentity: { findMany: vi.fn(async () => [{ id: 'peer', wid: chatId, aliases: [{ wid: '123@lid' }] }]) },
+        outboxMessage: { findUnique: vi.fn(async () => null) }
+      },
+      runtimeContextFromBody: vi.fn(async () => ({ runtimeBindingId: 'runtime' })),
+      executeRuntimeBridgeActionForBinding: vi.fn(async () => ({ allowed: true, supportsRequiredQuotes: true })),
+      configForRuntime: () => ({ RUNTIME_BINDING_ID: 'runtime' }),
+      auditOperatorConsoleSystemAction: vi.fn()
+    });
+    const enqueue = vi.spyOn(OutboxService.prototype, 'enqueue').mockResolvedValue('queued');
+    try {
+      await expect(service.operatorSend({ runtimeBindingId: 'runtime', chatId, requestId,
+        content: { kind: 'text', text: 'Reply', quotedMessageId: 'false_351900000001@c.us_original' }
+      }, 'owner')).resolves.toMatchObject({ outboxId: 'queued' });
+      expect(enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId,
+        payload: expect.objectContaining({ content: { kind: 'text', text: 'Reply', quotedMessageId: storedId } })
+      }));
+      enqueue.mockClear();
+      Object.assign(service, { executeRuntimeBridgeActionForBinding: vi.fn(async () => ({ allowed: true })) });
+      await expect(service.operatorSend({ runtimeBindingId: 'runtime', chatId, requestId,
+        content: { kind: 'text', text: 'Reply', quotedMessageId: storedId }
+      }, 'owner')).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('needs an update') });
+      expect(enqueue).not.toHaveBeenCalled();
+    } finally {
+      enqueue.mockRestore();
+    }
+  });
   it('resolves access only for the selected contact in the selected account',async()=>{
     const detail={accessPlanes:['group_member'],sources:['Manual grant'],scopesAndRoles:[]};
     const contactAccessDetail=vi.fn(async()=>detail);
