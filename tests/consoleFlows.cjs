@@ -651,6 +651,70 @@ async function run(browser,width,lang){
     await browserContext.close();
     return;
   }
+  if (process.env.WORKSPACE_ORDER) {
+    page.setDefaultTimeout(8000);
+    const phone = width < 992;
+    const cacheKey = 'wabp.workspaceOrder.v1.' + JSON.stringify(['oidc', 'order-operator']);
+    const standard = ['Operations', 'Chats', 'Bots', 'WhatsApp Remote', 'WAAPS', 'Accounts & Devices', 'Platform'];
+    const menu = 'nav[aria-label="Workspaces"]';
+    const saves = () => writes.filter(write => write.key === 'workspace-order').map(write => JSON.parse(write.data).order);
+    const order = async () => {
+      if (phone && !await page.$(menu)) await page.click('[aria-label="Open workspaces"]');
+      await page.waitForSelector(menu + ' a', { visible: true });
+      return page.$$eval(menu + ' li a', links => links.map(link => link.textContent.trim()));
+    };
+    // The order arrives after the first paint, so wait for it instead of reading once.
+    const expectOrder = async expected => {
+      let actual;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        actual = await order();
+        if (actual.join() === expected.join()) return;
+        await wait(100);
+      }
+      assert.deepEqual(actual, expected);
+    };
+    fixtures.session = { ...fixtures.session, operatorId: 'order-operator' };
+    fixtures['workspace-order'] = { order: null };
+    await page.goto('http://test.invalid/');
+    await page.waitForFunction(() => location.pathname === '/operator-notifications');
+    await expectOrder(standard);
+    assert.deepEqual(saves(), [], 'the default order is not saved as a choice');
+    await shot('workspace-order-default');
+
+    await page.evaluate(label => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === label).click(), 'Edit order');
+    await page.waitForSelector('[aria-label="Drag Platform"]', { visible: true });
+    await page.focus('[aria-label="Drag Platform"]');
+    await page.keyboard.press('Space'); await wait();
+    await page.keyboard.press('ArrowUp'); await wait();
+    await page.keyboard.press('Space'); await wait();
+    const moved = [...standard.slice(0, 5), 'Platform', 'Accounts & Devices'];
+    await expectOrder(moved);
+    const savedIds = ['operations', 'whatsapp', 'bots', 'native-ui', 'plugins', 'installation', 'accounts'];
+    assert.deepEqual(saves(), [savedIds]);
+
+    // Another browser, or the same one at a new address: only the server knows the order.
+    fixtures['workspace-order'] = { order: savedIds };
+    await page.evaluate(() => localStorage.clear());
+    await page.goto('http://test.invalid/');
+    await expectOrder(moved);
+    assert.deepEqual(saves(), [savedIds]);
+
+    // An order from before the server kept it is handed over once.
+    fixtures['workspace-order'] = { order: null };
+    await page.evaluate((key, ids) => localStorage.setItem(key, JSON.stringify(ids)), cacheKey, ['bots', 'operations']);
+    await page.goto('http://test.invalid/');
+    await expectOrder(['Bots', 'Operations', 'Chats', 'WhatsApp Remote', 'WAAPS', 'Accounts & Devices', 'Platform']);
+    assert.deepEqual(saves(), [savedIds, ['bots', 'operations']]);
+
+    // The server's order wins over an older copy in this browser.
+    fixtures['workspace-order'] = { order: savedIds };
+    await page.goto('http://test.invalid/');
+    await expectOrder(moved);
+    assert.deepEqual(saves(), [savedIds, ['bots', 'operations']]);
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    return;
+  }
   if (process.env.ADWAITA_APPEARANCE) {
     // The theme is shared. Only the edited preference is sent.
     const device = width < 840 ? 'phone' : 'desktop';

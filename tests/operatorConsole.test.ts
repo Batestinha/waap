@@ -19,6 +19,7 @@ import { pageIdForPath, routeForPage } from '../src/platform/operatorConsole/cli
 import { ResourceList } from '../src/platform/operatorConsole/client/src/components/ResourceList';
 import { TopContextBar } from '../src/platform/operatorConsole/client/src/layout/TopContextBar';
 import { archiveChatSections, archiveDirectoryGroups } from '../src/platform/operatorConsole/client/src/pages/archive/archiveHierarchy';
+import { OperatorWorkspaceOrderService, WORKSPACE_ORDER_PATH } from '../src/platform/operatorConsole/workspaceOrder';
 import { createOperatorConsoleServer } from '../src/platform/operatorConsole/server';
 import {
   OperatorConsoleOperationsService,
@@ -233,6 +234,39 @@ describe('operator console', () => {
       error: 'Not Found',
       message: 'Unknown runtime admin action: official.community-events.adopt'
     })).toBe('Unknown runtime admin action: official.community-events.adopt');
+  });
+
+  it('keeps each operator\'s own workspace order on the server', async () => {
+    const config = loadOperatorConsoleConfig({ repoRoot: makeTempDir(), env: consoleEnv() });
+    const rows = new Map<string, unknown>();
+    const db = { botSetting: {
+      findUnique: vi.fn(async ({ where }: { where: { key: string } }) => rows.has(where.key) ? { valueJson: rows.get(where.key) } : null),
+      upsert: vi.fn(async ({ where, create }: { where: { key: string }; create: { valueJson: unknown } }) => { rows.set(where.key, create.valueJson); })
+    } };
+    const workspaceOrder = new OperatorWorkspaceOrderService(db as never);
+    const server = createOperatorConsoleServer({
+      config, auth: testOperatorConsoleAuth(config), workspaceOrder,
+      registry: new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules()),
+      accountRuntimes: {} as never, operations: {} as never
+    });
+    try {
+      const url = WORKSPACE_ORDER_PATH;
+      const headers = authenticatedRequestHeaders();
+      const order = ['installation', 'operations', 'whatsapp'];
+      expect((await server.inject({ url, headers: { host: headers.host } })).statusCode).toBe(401);
+      expect((await server.inject({ url, headers })).json()).toEqual({ order: null });
+      const unsafe = { ...headers };
+      delete unsafe['x-topomare-csrf'];
+      expect((await server.inject({ method: 'PUT', url, headers: unsafe, payload: { order } })).statusCode).toBe(403);
+      for (const invalid of [{}, { order: [] }, { order: ['bots', 'bots'] }, { order: [1] }, { order, other: true }]) {
+        expect((await server.inject({ method: 'PUT', url, headers, payload: invalid })).statusCode).toBe(400);
+      }
+      expect(rows.size).toBe(0);
+      expect((await server.inject({ method: 'PUT', url, headers, payload: { order } })).json()).toEqual({ order });
+      expect((await server.inject({ url, headers })).json()).toEqual({ order });
+      const other = { provider: 'topomare', operatorId: 'somebody-else' } as never;
+      expect(await workspaceOrder.get(other)).toEqual({ order: null });
+    } finally { await server.close(); }
   });
 
   it('authorizes bot directory requests and keeps presentation data out of the audit log', async () => {
