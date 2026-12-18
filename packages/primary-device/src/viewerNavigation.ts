@@ -82,15 +82,15 @@ export class AndroidViewerNavigation {
       if (!button) {
         const more = findNode(nodes, app, [], OVERFLOW);
         if (!more) throw new Error('Search is unavailable in this Android conversation.');
-        await this.click(app, more, check);
+        await this.click(app, more, display, check);
         button = await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, ['menuitem_search'], SEARCH), 2_500, 'the conversation search control');
       }
-      await this.click(app, button, check);
+      await this.click(app, button, display, check);
       await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, SEARCH_PANEL), 3_000, 'the Android conversation search panel');
       return 'search';
     }
 
-    await this.click(app, header, check);
+    await this.click(app, header, display, check);
     const info = await this.ui.waitFor(async nodes => {
       const visibleNodes = snapshot(nodes);
       const foreground = await check();
@@ -113,13 +113,21 @@ export class AndroidViewerNavigation {
     return 'info';
   }
 
-  private async click(app: WhatsAppPackage, node: UiNode, check: CheckControl): Promise<void> {
+  private async click(app: WhatsAppPackage, node: UiNode, display: Display, check: CheckControl): Promise<void> {
     await check();
     const outcome = await this.ui.act(app, node.id ? 'id' : node.desc ? 'desc' : 'text', node.id || node.desc || node.text, 'click');
     if (outcome === 'done') return;
-    if (outcome !== 'refused') throw new Error('The requested Android control changed.');
+    let target = node;
+    if (outcome !== 'refused') {
+      // WhatsApp Business can expose the same resource ID in an off-screen accessibility node.
+      // Only use coordinates when a fresh snapshot still contains one visible instance of the control.
+      const current = visible(await this.ui.snapshot(), app, display).filter(candidate =>
+        candidate.id === node.id && candidate.text === node.text && candidate.desc === node.desc);
+      if (current.length !== 1) throw new Error('The requested Android control changed.');
+      target = current[0]!;
+    }
     await check();
-    await this.ui.tap(node);
+    await this.ui.tap(target);
   }
 
   private async start(user: number, app: WhatsAppPackage, intent: string): Promise<void> {

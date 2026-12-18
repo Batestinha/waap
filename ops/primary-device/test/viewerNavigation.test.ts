@@ -17,7 +17,7 @@ function node(id: string, text = ''): UiNode {
   };
 }
 
-function fixture(screens: UiNode[][]) {
+function fixture(screens: UiNode[][], clickResult = 'refused') {
   const starts: string[] = [];
   const taps: string[] = [];
   const swipes: number[][] = [];
@@ -39,7 +39,7 @@ function fixture(screens: UiNode[][]) {
       if (match === undefined) throw new Error('Unverified Android screen');
       return match;
     },
-    act: async () => 'refused',
+    act: async () => clickResult,
     tap: async (target: UiNode) => { taps.push(target.id); },
     swipe: async (...points: number[]) => { swipes.push(points); }
   } as unknown as Ui;
@@ -105,4 +105,21 @@ test('a pinned group information activity can open without exposing its layout r
   assert.equal(reached, 'media');
   assert.deepEqual(taps, [pkg + ':id/conversation_contact_name']);
   assert.deepEqual(swipes, []);
+});
+
+test('a pinned Business group header can be tapped when the helper finds an off-screen duplicate', async () => {
+  const header = node('conversation_contact_name', 'Fixture group');
+  const hidden = { ...header, bounds: [20, 2000, 680, 2100] as UiNode['bounds'] };
+  const { navigation, taps } = fixture([[header], [header, hidden], [node('group_chat_info_layout_root')]], 'ambiguous');
+  const reached = await navigation.openPanel(10, pkg, { chatId, panel: 'info', title: 'Fixture group' }, display, conversation);
+  assert.equal(reached, 'info');
+  assert.deepEqual(taps, [header.id]);
+});
+
+test('an ambiguous Business group header is left alone if a later snapshot still has two visible controls', async () => {
+  const header = node('conversation_contact_name', 'Fixture group');
+  const { navigation, taps } = fixture([[header], [header, header]], 'ambiguous');
+  await assert.rejects(navigation.openPanel(10, pkg, { chatId, panel: 'info', title: 'Fixture group' }, display,
+    conversation), /The requested Android control changed/);
+  assert.deepEqual(taps, []);
 });
