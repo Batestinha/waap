@@ -1454,8 +1454,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
         microphone: linkedMedia || primaryAudio,
         imageClipboard: linkedMedia || (engine instanceof PrimaryDeviceViewportEngine && engine.canTransferFiles),
         fileDrop: linkedMedia || (engine instanceof PrimaryDeviceViewportEngine && engine.canTransferFiles),
-        openPhoneChat: linkedMedia || (engine instanceof PrimaryDeviceViewportEngine && engine.canOpenChat),
-        openChatPanel: linkedMedia || (engine instanceof PrimaryDeviceViewportEngine && engine.canOpenPanels)
+        openPhoneChat: engine instanceof PrimaryDeviceViewportEngine && engine.canOpenChat,
+        openChatPanel: engine instanceof PrimaryDeviceViewportEngine && engine.canOpenPanels
       },
       ...(engine?.layout(running) ?? { compactLayout: 'desktop' as const, chatOpen: false, backAvailable: false, navAvailable: false }),
       ...(lane ? { display: lane.display } : {}),
