@@ -444,3 +444,26 @@
   [data-theme] .pref-plugin-row { gap: 4px; }
   .pref-account { padding: 4px; }
 }
+
+/* Dialogs mount outside .operator-content. Give fields a shrinkable track
+   and put the padding on each row instead of nesting two padded cards. */
+[data-theme] .pref-entry { grid-template-columns: minmax(0, 1fr); }
+[data-theme] .pref-entry > * { min-inline-size: 0; max-inline-size: 100%; }
+[data-theme] .pref-entry :is(input, .ui-field) { inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
+[data-theme] [data-ui="modal-body"] .m-section:has(> .m-section-box) {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+[data-theme] [data-ui="modal-body"] .m-section-box {
+  padding: 0;
+  gap: 0;
+  overflow-wrap: anywhere;
+}
+[data-theme] [data-ui="modal-body"] .m-section-box > :is(.m-setting-row,.pref-button) {
+  padding: 10px 16px;
+  min-block-size: 52px;
+}
+[data-theme] [data-ui="modal-body"] .m-section-box > * + * { border-block-start: 1px solid var(--console-divider); }
+[data-theme] .pref-combo > * { max-inline-size: 100%; }
