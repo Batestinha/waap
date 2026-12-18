@@ -200,7 +200,7 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -669,6 +669,69 @@ async function run(browser,width,lang){
     options.targets = ['group'];
     fixtures.targets = [{id:'club@g.us',label:'Riverside club'}];
     assert.deepEqual(errors, []);
+    await browserContext.close();
+    return;
+  }
+  if (process.env.UNIT_DIRECTORY) {
+    fixtures.bots.pendingVoices = 1;
+    fixtures.bots.units.unassigned = ['Meetup','Meetup','123@lid','Former group'].map((name,i)=>({
+      name, chatId: i===2 ? name : i+'@g.us', community:false, statuses:[i===3?'RETIRED':'DISCOVERED']
+    }));
+    page.setDefaultTimeout(4500);
+    const clickText = async text => {
+      const match = await page.evaluateHandle(text=>Array.from(document.querySelectorAll('button,[role=radio]'))
+        .find(e=>e.getClientRects().length && e.textContent.trim()===text),text);
+      assert(match.asElement(),text);
+      await match.asElement().click(); await wait(300);
+    };
+    const screen = async name => {
+      await shot(name);
+      const over = await page.$$eval('body,.operator-content,.pref-page,.pref-actions,.pref-switcher,[data-ui=modal-body],.roster-identities',
+        nodes=>nodes.filter(e=>e.clientWidth && e.scrollWidth-e.clientWidth>2).map(e=>e.className));
+      assert.deepEqual(over,[],name);
+      return page.evaluate(()=>document.body.innerText);
+    };
+    await go('/bots/units');
+    assert.match(await screen('managed'),/1 profile · Complete/);
+    await page.click('[aria-label="Filters"]');
+    await page.waitForSelector('[aria-label="Serving bot"]',{visible:true});
+    await screen('filters');
+    await cancel();
+    await clickText('Unassigned');
+    const list=await screen('unassigned');
+    assert.match(list,/0@g.us[\s\S]*1@g.us[\s\S]*Unnamed Group[\s\S]*123@lid/);
+    assert.doesNotMatch(list,/Former group/);
+    await clickText('Assign…');
+    assert.match(await screen('assign-one'),/Assign Meetup · 0@g.us/);
+    await cancel();
+    await page.click('[aria-label="Create Personal Unit…"]');
+    await page.waitForSelector('input[aria-label="Verified identity ID"]',{visible:true});
+    await screen('personal');
+    await cancel();
+    await clickText('Select');
+    const boxes=await page.$$('[aria-label^="Select Meetup"]');
+    assert.equal(boxes.length,2);
+    for(const box of boxes) await box.click();
+    assert.match(await screen('selection'),/2 selected/);
+    await clickText('Assign To…');
+    assert.match(await screen('assign-many'),/Assign 2 Units/);
+    await page.click('[aria-label="Responsible party"]');
+    await page.waitForSelector('[role=option]',{visible:true});
+    await page.click('[role=option]');
+    await wait(250);
+    await cancel();
+    await clickText('Cancel');
+    await go('/crews');
+    assert.match(await screen('by-bot'),/1 legacy voice awaits migration review/);
+    assert.equal(await page.$eval('.roster-identities .pref-error',e=>e.textContent), 'Stopped');
+    await clickText('By Crew');
+    await page.click('.roster-crew summary');
+    assert.match(await screen('by-crew'),/Riverside club/);
+    await clickText('Create Bot…');
+    await page.waitForSelector('input[aria-label="Bot name"]',{visible:true});
+    await screen('new-bot');
+    await cancel();
+    assert.deepEqual(errors,[]);
     await browserContext.close();
     return;
   }
