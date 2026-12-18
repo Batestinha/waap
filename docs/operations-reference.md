@@ -680,7 +680,7 @@ The message list has its own scroll region beside the editor on desktop and tabl
 
 ### Operator workspaces
 
-The default workspace order is Chats, Bots, WAAPS, Accounts & Devices, Native UI, Platform and Operations. Use a workspace's drag handle to move it. Account-specific workflows use the selected bot.
+The console opens on Operations > Attention. The default workspace order is Operations, Chats, Bots, WhatsApp Remote, WAAPS, Accounts & Devices and Platform. Choose **Edit order** to drag workspaces into another order. Each operator's order is kept with their account on the server, so it survives updates and follows them to other browsers. Account-specific workflows use the selected bot.
 
 WhatsApp uses one conversation workspace: chats and contacts on the left, history
 and a composer on the right. Each conversation opens its WhatsApp settings and
