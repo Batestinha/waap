@@ -1,3 +1,4 @@
+import { ProfilePicturePicker } from '../../components/ProfilePicturePicker';
 import { useState } from 'react';
 import { Alert, Button, Input, ConfirmAction, ComboBox, Space, Switch } from '#ui';
 import { Link } from 'react-router-dom';
@@ -73,18 +74,10 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
           action={<Button disabled={busy} onClick={() => void change(edit)}>Retry</Button>} />}
         <SettingRow label="Name" help="This name is applied to the linked WhatsApp account."><Input key={bot.id + bot.name} aria-label="Name" defaultValue={bot.name} maxLength={100}
           onBlur={event => { if (event.target.value.trim() !== bot.name) void change({ ...edit, name: event.target.value }); }} /></SettingRow>
-        <SettingRow label="Picture" help="JPEG, PNG or WebP up to 375 KB. The picture is applied to WhatsApp.">
+        <SettingRow label="Picture" help="Choose a JPEG, PNG or WebP. WAAP automatically sizes it for WhatsApp.">
           {bot.avatar && <><img src={bot.avatar} width={48} height={48} alt={bot.name} />
             <Button disabled={busy} onClick={() => change({ ...edit, avatar: null })}>Remove picture</Button></>}
-          <input type="file" aria-label="Picture" accept="image/jpeg,image/png,image/webp" disabled={busy}
-            onChange={event => {
-              const file = event.target.files?.[0];
-              if (!file) return;
-              if (file.size > 375000) { setError('Choose a picture up to 375 KB.'); return; }
-              const reader = new FileReader();
-              reader.onload = () => void change({ ...edit, avatar: reader.result });
-              reader.readAsDataURL(file);
-            }} />
+          <ProfilePicturePicker key={bot.id} disabled={busy} onApply={avatar => void change({ ...edit, avatar })} />
         </SettingRow>
         <SettingRow label={account?.name ?? 'Account unavailable'} help="Stop both senders and transfer any managed communities first. The bot’s name and picture will carry over when the new account connects.">
           <ComboBox aria-label="Replacement account" placeholder="Choose a linked account" className="full-width" searchable searchField="label"
