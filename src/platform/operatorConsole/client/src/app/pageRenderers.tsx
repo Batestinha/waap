@@ -1,13 +1,11 @@
 import { PluginExtensionPage, WorkQueuesPage } from '../pages/plugins/ConsoleExtensions';
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
-import { StatisticsPage } from '../pages/operations/StatisticsPage';
-import { ActivityPage } from '../pages/operations/ActivityPage';
+import { HistoryPage } from '../pages/operations/HistoryPage';
 import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspace';
 import type { ReactElement } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { ArchivePage } from '../pages/archive/ArchivePage';
 import { NotificationCenterPage } from '../pages/notifications/NotificationCenterPage';
-import { OverviewPage } from '../pages/overview/OverviewPage';
 import { ScopesPage } from '../pages/groups/ScopesPage';
 import { CrewsPage } from '../pages/runtime/CrewsPage';
 import { CrewChatsPage } from '../pages/crew/CrewChatsPage';
@@ -49,7 +47,6 @@ const PAGE_RENDERERS = {
   contacts:props => <ConversationsPage {...props} />,
   aiRouting: props => <AiRoutingPage {...props} />,
   conversations:props => <ConversationsPage {...props} />,
-  overview: (props) => <OverviewPage {...props} />,
   notifications: (props) => <NotificationCenterPage {...props} />,
   controls: (props) => <ControlsPage {...props} />,
   resource: (props) => <ResourcePage {...props} />,
@@ -72,8 +69,7 @@ const PAGE_RENDERERS = {
   language: (props) => <LanguagePage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />,
-  statistics: props => <StatisticsPage {...props} />,
-  activity: (props) => <ActivityPage {...props} />,
+  history: props => <HistoryPage {...props} />,
   primaryDevice: (props) => <PrimaryDevicePage {...props} />,
   dovecote: (props) => <DovecotePage {...props} />
 } satisfies Record<OperatorConsolePageRenderer, OperatorPageRenderer>;

@@ -1,46 +1,45 @@
-import { ActionIcon } from '../../components/ActionIcon';
-import type { ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { installedPluginsPath as PLUGINS_PATH } from '../../../../pluginNavigation';
 import { PluginRuntimeActivationPanel } from '../plugins/PluginsPage';
 import type { PluginStoreResponse } from '../../types';
 import { Button, Accordion, Space, BodyText } from '#ui';
-import { useNavigate } from 'react-router-dom';
-import { Activity, AlertTriangle, Bell, Database, Puzzle, Server, Smartphone, Unplug } from 'lucide-react';
+import { Database, Puzzle, Server, Smartphone, Unplug } from 'lucide-react';
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';
 import { AsyncBoundary } from '../../components/AsyncState';
-import { PageActions } from '../../components/PageActions';
 import { OperatorConsoleActions } from '../../components/OperatorConsoleActions';
-import { EmptyState, EntityRow, RowIcon, Section, StatusLabel, TechnicalDetails, formatWhen, toneForSeverity, type Tone } from '../../components/modern';
+import { EmptyState, EntityRow, RowIcon, Section, StatusLabel, TechnicalDetails, formatWhen, type Tone } from '../../components/modern';
 import type {
   OperatorConsoleOverviewAction,
   OperatorConsoleOverviewRuntime,
   OperatorConsoleOverviewState
 } from '../../types';
 
-const ATTENTION_PATH = '/operator-console/notifications';
-const ACTIVITY_PATH = '/operations/activity';
+const OVERVIEW_API_PATH = '/api/v1/operator-console/overview';
 const CONNECTIONS_PATH = '/platform/whatsapp-accounts-providers';
+
 function PluginRuntimeStatus(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'>) {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
   return <AsyncBoundary state={store}>{data => <PluginRuntimeActivationPanel summary={data.runtimeActivation} />}</AsyncBoundary>;
 }
 
-export function OverviewPage(props: RoutedPageProps): ReactElement {
-  const state = usePageData<OperatorConsoleOverviewState>(props.page.apiPath, props.refreshKey, props.onAuthLost);
-  return (
+/** Health of the installation, under the open problems on Attention. `focused` is a link that asks for it. */
+export function HealthPanel(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & {
+  focused: boolean;
+  reloadRuntimes: () => void;
+}): ReactElement {
+  const state = usePageData<OperatorConsoleOverviewState>(OVERVIEW_API_PATH, props.refreshKey, props.onAuthLost);
+  const section = useRef<HTMLDivElement>(null);
+  const ready = Boolean(state.data);
+  useEffect(() => {
+    if (props.focused && ready) section.current?.scrollIntoView({ block: 'start' });
+  }, [props.focused, ready]);
+  return <div ref={section} className="diagnostics-page"><Section title="Health">
     <AsyncBoundary state={state}>
-      {(data) => (
-        <OverviewContent
-          data={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
-          reload={() => {
-            state.reload();
-            void props.runtimeContext.reload();
-          }}
-        />
-      )}
+      {(data) => <HealthContent data={data} focused={props.focused} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
+        reload={() => { state.reload(); props.reloadRuntimes(); }} />}
     </AsyncBoundary>
-  );
+  </Section></div>;
 }
 
 function overallTone(status: OperatorConsoleOverviewState['overallStatus']): Tone {
@@ -51,32 +50,20 @@ function overallLabel(status: OperatorConsoleOverviewState['overallStatus']): st
   return status === 'ok' ? 'Everything is working' : status === 'critical' ? 'Something is down' : status === 'warning' ? 'Something needs attention' : 'Checking';
 }
 
-function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & { data: OperatorConsoleOverviewState; reload: () => void }): ReactElement {
+function HealthContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & {
+  data: OperatorConsoleOverviewState; focused: boolean; reload: () => void
+}): ReactElement {
   const { data } = props;
-  const navigate = useNavigate();
   const summary = data.summary;
   const database = data.health.database;
   const bridge = data.health.runtimeBridge;
-  return (
-    <div className="m-page diagnostics-page">
-      <PageActions secondary={[{ id: 'refresh', label: 'Refresh', icon: <ActionIcon name="refresh" />, run: props.reload }]}
-        menu={[
-          { key: 'attention', label: data.incidents.length ? `Attention (${data.incidents.length})` : 'Attention',
-            icon: <Bell size={16} />, onClick: () => navigate(ATTENTION_PATH) },
-          { key: 'activity', label: 'Activity', icon: <Activity size={16} />, onClick: () => navigate(ACTIVITY_PATH) },
-        ]} />
-      <Space wrap>
-        <StatusLabel tone={overallTone(data.overallStatus)}>{overallLabel(data.overallStatus)}</StatusLabel>
-        <BodyText type="secondary">Checked {formatWhen(data.generatedAt)}</BodyText>
-      </Space>
-      {data.incidents.some(incident => incident.severity !== 'info') ? <Section title="Needs attention" flush>
-        <div className="m-list diagnostics-list">
-          {data.incidents.filter(incident => incident.severity !== 'info').map(incident =>
-            <EntityRow key={incident.id} title={incident.title}
-              leading={<RowIcon tone={toneForSeverity(incident.severity)}><AlertTriangle size={17} /></RowIcon>}
-              subtitle={[incident.primaryLabel, incident.detail].filter(Boolean).join(' · ')} />)}
-        </div>
-      </Section> : null}
+  return <>
+    <Space wrap>
+      <StatusLabel tone={overallTone(data.overallStatus)}>{overallLabel(data.overallStatus)}</StatusLabel>
+      <BodyText type="secondary">Checked {formatWhen(data.generatedAt)}</BodyText>
+    </Space>
+    <details className="diagnostics-disclosure diagnostics-sections" open={props.focused || data.overallStatus !== 'ok' || undefined}>
+      <summary>Connections, bots and plugins</summary>
       <Section title="Connections" flush>
         <div className="m-list diagnostics-list">
           <EntityRow leading={<RowIcon tone={database.ok ? 'ok' : 'critical'}><Database size={17} /></RowIcon>}
@@ -98,8 +85,8 @@ function OverviewContent(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost
       ]} />
       <Accordion sections={[{key:'runtime', label:'Plugin runtime status',
         children:<PluginRuntimeStatus refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} />}]} />
-    </div>
-  );
+    </details>
+  </>;
 }
 
 function OverviewRuntimes(props: { runtimes: OperatorConsoleOverviewRuntime[]; reload: () => void }): ReactElement {

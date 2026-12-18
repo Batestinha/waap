@@ -132,7 +132,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         policyPath={stringValue(updates.policyPath)} updateAllPath={stringValue(updates.updateAllPath)} refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
-        {management && data.runtimeActivation?.failed ? <Alert withIcon tone="error" title="A plugin could not activate" detail="Open Operations → Diagnostics for runtime status." /> : null}
+        {management && data.runtimeActivation?.failed ? <Alert withIcon tone="error" title="A plugin could not activate" detail="Open Operations → Attention → Health for runtime status." /> : null}
         {(desktop ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={filterButton} />
           : <header className="plugin-store-toolbar" aria-label="Plugin list tools">
             <ListSearch aria-label="Search plugins" placeholder="Search plugins"

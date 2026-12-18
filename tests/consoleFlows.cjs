@@ -11,7 +11,7 @@ const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
   ['whatsapp-web','WhatsApp Remote','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
   ['plugin-catalog','Store','pluginCatalog'],['installed-plugins','Plugins','pluginCatalog'],['operator-notifications','Attention','notifications'],
-  ['operator-overview','Diagnostics','overview'],['operator-statistics','Statistics','statistics'],['ai-routing','AI Routing','aiRouting'],
+  ['operator-history','History','history'],['ai-routing','AI Routing','aiRouting'],
   ['platform-language','Language','language'],['primary-device','Device pool','primaryDevice']
 ].map(([id,title,renderer],order)=>({id,title,navLabel:title,renderer,order,apiPath:'/api/'+id,path:'/'+id,
   ...(id==='chat-archive'?{runtimeContext:'single-required'}:{}),
@@ -36,7 +36,7 @@ const fixtures={manifest,appearance:{phone:{theme:'light'},desktop:{theme:'light
   'crew.overview':{result:{crews:[{id:'demo',employer,employerBindingId:'b0',workers:[{bindingId:'b1',binding:member,duties:[],readiness:{groups:{gaps:[]}}}]}],available:[]}},
   'crew.inbox':{result:{bots:bots.map(b=>({bindingId:b.runtimeBindingId,name:b.label,standing:b.crew.role})),items:['Riverside club','Alex'].map((title,i)=>({type:'chat',chat:{id:i?'alex@s.whatsapp.net':'club@g.us',defaultSender:'b1',kind:i?'personal':'group',title,messageCount:4,lastMessage:{text:'Hello',sentAt:now,authorName:'Alex',type:'text'},lastMessageAt:now,bots:[{bindingId:'b0',present:false,acts:false},{bindingId:'b1',present:true,acts:true}]}})),total:2}},
   'whatsapp-accounts-providers':{runtimes:bots,sessions:[],accounts:bots.map(b=>({whatsAppAccountId:b.whatsAppAccountId,displayName:b.label,providerLinks:[],sessionIds:[]}))},
-  'operator-statistics':{crews:[],commands:[],series:[],from,historicalFrom:from,started:from,totals:{messages:23},averageSendMs:null},
+  'operator-history':{crews:[],commands:[],series:[],from,historicalFrom:from,started:from,totals:{messages:23},averageSendMs:null},
   'operator-notifications':{generatedAt:now,summary,notifications:[{id:'power',title:'Service unavailable',primaryLabel:'Alba',severity:'critical',domain:'runtime',detail:'Service did not respond.',occurredAt:now,actions:[]}]},
   inventory:{available:false,numbers:[],slots:[]},list:[{name:'Club profile',kind:'GROUP',id:'club',pluginCount:1}],
   'plugin-store':{plugins:['Club Calendar','Photo Library','Weather'].map((name,i)=>({name,pluginId:'sample'+i,installed:true,installedVersion:'1.2.0',latestCompatibleVersion:'1.3.0',category:'Tools',description:'Example plugin for club members.',updateAvailable:i===2}))},
@@ -55,7 +55,7 @@ Object.assign(fixtures,{
   'transfer-units':fixtures.list,'scope.transfer.overview':{result:{scope:fixtures.detail,ownerBindings:[employer],candidates:[member],plan:null,queuedJobs:null,transfers:[]}},
   onboarding:{available:true,onboarding:null},controls:{controls:[]},targets:[{id:'club@g.us',label:'Riverside club'}],
   'control-panel':{installed:[],available:[],packs:[],languages:[]},'audit.recent':{result:[]},
-  'operator-overview':{overallStatus:'ok',generatedAt:now,summary:{totalAccounts:2,totalRuntimes:2,whatsappReadyRuntimes:2,runningRuntimes:2,installedPlugins:3,actionRequired:1,pluginUpdates:1},
+  overview:{overallStatus:'ok',generatedAt:now,summary:{totalAccounts:2,totalRuntimes:2,whatsappReadyRuntimes:2,runningRuntimes:2,installedPlugins:3,actionRequired:1,pluginUpdates:1},
     health:{database:{ok:true},runtimeBridge:{unavailable:0}},incidents:[],runtimes:[],plugins:{rows:[],installed:3,updatesAvailable:1}},
   status:{available:false,connected:false,settings:{overlayEnabled:false},state:"idle",providers:[],slots:[],capacity:[]},'primary-device':{available:true,slots:[],activity:{kind:'idle',text:'Ready'},capacity:[]},
   'chat.serving':{result:{crews:[],kind:'group',chatId:'club@g.us',fixture:{fixture:false,reason:null,source:null}}},'native-controls':{controls:[]}
@@ -560,7 +560,7 @@ async function run(browser,width,lang){
         storage:{kind:'internal'},sensitivity:{sensitive:false},ui:{widget:'builder',builderId:'generic.console-view.v1',
           builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda',create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}}
     ]};
-    fixtures['operator-overview'].runtimes = [{...bots[0],running:false,whatsappReady:false,bridgeActionsAvailable:true,
+    fixtures.overview.runtimes = [{...bots[0],running:false,whatsappReady:false,bridgeActionsAvailable:true,
       lifecycleActionsAvailable:true,lastError:'Connection unavailable. Check this account before continuing.'}];
     const visible = selector => page.waitForSelector(selector,{visible:true,timeout:4500});
     const bar = '[data-ui=workspace-mobile-bar]';
@@ -570,7 +570,7 @@ async function run(browser,width,lang){
       for (const [label,extra] of labels) assert.equal(extra,0,label+' overflow');
       for (const label of expected) assert(labels.some(([value])=>value===label),JSON.stringify(labels));
     };
-    await go('/operator-overview');
+    await go('/operator-notifications?focus=health');
     await shot('diagnostics');
     await visible('.diagnostics-list .m-row-trailing');
     await labelsFit(['Queues']);
@@ -693,7 +693,7 @@ async function run(browser,width,lang){
       return [fontSize, fontWeight, lineHeight];
     });
     fixtures.notifications = fixtures['operator-notifications'];
-    await go('/operator-overview');
+    await go('/operator-notifications?focus=health');
     await page.waitForSelector('.diagnostics-page .m-section-title', { visible: true });
     assert.deepEqual(await typography(title), ['16px', '700', '20px']);
     const section = await typography('.diagnostics-page .m-section-title');
@@ -708,11 +708,11 @@ async function run(browser,width,lang){
     const icons = new Map(await page.$$eval(pages + ' a', links =>
       links.map(link => [link.innerText.trim(), link.querySelector('svg')?.classList[1]])));
     if (mobile && await page.$(more)) await cancel();
-    assert.deepEqual(['Attention', 'Activity', 'Diagnostics', 'Statistics'].map(label => icons.get(label)),
-      ['lucide-bell', 'lucide-activity', 'lucide-stethoscope', 'lucide-chart-no-axes-column']);
+    assert.deepEqual(['Attention', 'History'].map(label => icons.get(label)),
+      ['lucide-bell', 'lucide-activity']);
     await shot('consistent-diagnostics');
 
-    await go('/operator-statistics');
+    await go('/operator-history?view=statistics');
     await page.waitForSelector('.statistics-page .m-section-title', { visible: true });
     assert.deepEqual(await typography('.statistics-page .m-section-title'), section);
     assert.deepEqual(await typography('.statistics-page [data-ui="card-title"]'), section);
@@ -833,7 +833,7 @@ async function run(browser,width,lang){
   if (process.env.SECTION_LAYOUT) {
     const mobile = width < 600;
     const available = manifest.modules[0].pages;
-    const source = available.find(p=>p.id==='operator-overview');
+    const source = available.find(p=>p.id==='operator-history');
     if (!available.some(p=>p.id==='sample-5')) for(let n=5;n<=7;n++) {
       available.push({...source,id:'sample-'+n,path:'/sample-'+n,navLabel:'Report '+n,order:100+n});
     }
@@ -1336,8 +1336,8 @@ async function run(browser,width,lang){
       ['transfer','/crews?tab=move&unitId=club'],['profiles','/settings/bot-profiles'],
       ['accounts','/whatsapp-accounts-providers'],['connect','/whatsapp-accounts-providers?connect=external'],
       ['native','/native-ui'],['pool','/primary-device'],['installed','/plugin-catalog'],['store','/plugin-catalog?view=store'],
-      ['sources','/plugin-catalog?view=sources'],['setup','/sample-settings?scopeId=club&runtimeBindingId=b0'],['tools','/sample-settings?scopeId=club&runtimeBindingId=b0&tab=tools&targetId=club%40g.us'],['queues','/operations/work?scopeId=stale'],['activity','/operations/activity'],
-      ['diagnostics','/operator-overview'],['statistics','/operator-statistics'],['routing','/ai-routing?previewBot=b0'],
+      ['sources','/plugin-catalog?view=sources'],['setup','/sample-settings?scopeId=club&runtimeBindingId=b0'],['tools','/sample-settings?scopeId=club&runtimeBindingId=b0&tab=tools&targetId=club%40g.us'],['queues','/operations/work?scopeId=stale'],['activity','/operator-history'],
+      ['health','/operator-notifications?focus=health'],['statistics','/operator-history?view=statistics'],['routing','/ai-routing?previewBot=b0'],
       ['languages','/installation/language-packs']
     ]){
       await go(path);

@@ -393,7 +393,7 @@ The operator console is a DB-backed configuration editor, account control surfac
 - **Platform → Plugins** for installed packages, updates and sources.
 - **Bots → Bot Profiles → Plugins** for enablement, settings and tools.
 - **Settings:** Delivery (pacing, cooldowns, private-message limits, read receipts), Language, Bot replies, Bot Profiles (formerly Shared Settings; `Scope` in the database), Bot crews (crew, take over, Move a community, activity).
-- **Operations:** Attention (unresolved problems), Diagnostics and, on an install with a primary device, **Primary device**: whether it runs, what it is doing, which account each WhatsApp app on each Android user holds, the free places, and the connects and moves it ran (**Check the device** reads its accounts again).
+- **Operations:** Attention (unresolved problems and health), Work queues, History (activity and statistics) and, on an install with a primary device, **Primary device**: whether it runs, what it is doing, which account each WhatsApp app on each Android user holds, the free places, and the connects and moves it ran (**Check the device** reads its accounts again).
 
 Normal mutable configuration lives in the database; `.env.docker.example` / `.env` hold bootstrap and recovery values only.
 

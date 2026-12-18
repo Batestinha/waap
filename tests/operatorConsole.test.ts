@@ -278,17 +278,15 @@ describe('operator console', () => {
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
     expect(operationsTabs.find(page => page.id === 'work-queues')?.contextPicker).toBe('account');
-    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'Activity', 'Diagnostics', 'Statistics']);
+    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'History']);
     const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
       .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
     expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device pool' });
     expect(withDevices.find(page => page.id === 'dovecote')).toMatchObject({ renderer: 'dovecote', navLabel: 'Number inventory' });
     expect(withDevices.find(page => page.id === 'dovecote')?.navParentId).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
-      'operator-overview',
-      'operator-statistics',
+      'operator-history',
       'operator-notifications',
-      'operator-activity',
       'work-queues',
       'ai-routing',
       'chat-archive',
@@ -335,13 +333,18 @@ describe('operator console', () => {
     for (const removed of ['group.addGroup', 'group.mode', 'account.setKnownType', 'account.setAccessPlane', 'account.setScopedRole']) {
       expect(actionIds).not.toContain(removed);
     }
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-overview')).toMatchObject({
-      title: 'Diagnostics',
-      renderer: 'overview',
-      apiPath: '/api/v1/operator-console/overview',
-      path: '/operator-console/overview',
-      mutation: 'none',
-      refreshIntervalMs: 10000
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-notifications')).toMatchObject({
+      title: 'Attention',
+      renderer: 'notifications',
+      path: '/operator-console/notifications',
+      routeAliases: ['/operator-console/overview', '/runtime/remote-access', '/runtime/secrets'].map(path => ({ path, search: '?focus=health' }))
+    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-history')).toMatchObject({
+      title: 'History',
+      renderer: 'history',
+      apiPath: '/api/v1/operator-console/statistics',
+      path: '/operations/history',
+      routeAliases: [{ path: '/operations/activity', search: '?view=activity' }, { path: '/operations/statistics', search: '?view=statistics' }]
     });
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('overview');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('audit-ops');
@@ -4397,13 +4400,13 @@ describe('operator console', () => {
     const app = operatorClientSource();
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
-    expect(app).toContain('function OverviewPage');
-    expect(app).toContain('overview: (props) => <OverviewPage');
+    expect(app).toContain('function HealthPanel');
+    expect(app).toContain('<HealthPanel focused=');
     expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}');
     expect(app).toContain("runtime.running ? 'restart' : 'start'");
     expect(modules).toContain("id: 'operator-overview'");
-    expect(modules).toContain("path: '/operator-console/overview'");
-    expect(modules).toContain("renderer: 'overview'");
+    expect(modules).toContain("'/operator-console/overview'");
+    expect(modules).not.toContain("renderer: 'overview'");
     expect(app).toContain('function QuickActions');
     expect(app).toContain('function WorkbenchPage');
     expect(modules).not.toContain("title: 'Command Parity'");
