@@ -6,7 +6,7 @@ const baseline = process.env.BASELINE === '1';
 const [dir, shots] = process.argv.slice(2);
 require('tsx/cjs');
 const { workspacePresentation: present } = require('../src/platform/operatorConsole/workspacePresentation.ts');
-const { installedPluginsPath } = require('../src/platform/operatorConsole/pluginNavigation.ts');
+const { installedPluginsPath, waapsPath } = require('../src/platform/operatorConsole/pluginNavigation.ts');
 const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
   ['whatsapp-web','WhatsApp Remote','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
@@ -15,6 +15,7 @@ const pages = [
   ['platform-language','Language','language'],['primary-device','Device pool','primaryDevice']
 ].map(([id,title,renderer],order)=>({id,title,navLabel:title,renderer,order,apiPath:'/api/'+id,path:'/'+id,
   ...(id==='chat-archive'?{runtimeContext:'single-required'}:{}),
+  ...(id==='plugin-catalog'?{path:waapsPath,title:'WAAPS'}:{}),
   ...(id==='installed-plugins'?{path:installedPluginsPath,apiPath:'/api/plugin-store'}:{}),
   rendererOptions: id==='installed-plugins'? {installed:true,sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
@@ -66,9 +67,10 @@ async function checkSidebarBrand(page) {
     const title = header.querySelector('.operator-product-name');
     const menu = header.querySelector('[data-adwaita-header=end] [data-main-menu]');
     const bounds = header.getBoundingClientRect();
+    const mark = header.querySelector('.operator-sidebar-brand svg')?.getBoundingClientRect();
     const text = title.getBoundingClientRect();
     const button = menu.getBoundingClientRect();
-    return title.textContent === 'WAAP' && text.width > 0 && text.right <= button.left
+    return mark?.width === 24 && mark.right <= text.left && title.textContent === 'WAAP' && text.width > 0 && text.right + 16 <= button.left && bounds.right - button.right < 24
       && button.right <= bounds.right && button.bottom <= bounds.bottom;
   }), 'sidebar title and main menu fit on one row');
 }
@@ -187,12 +189,18 @@ async function run(browser,width,lang){
         context:{providerMessageId:'crew-key',senderName:'Alex',fromMe:false}},'*')">Message actions</button>
     </body></html>` };
   }
+  if (process.env.WAAPS_STORE) {
+    fixtures['plugin-store'].plugins.splice(3, Infinity,
+      {pluginId:'sample3',name:'Albums',description:'Browse shared photos.',category:'Media',compatible:true,latestCompatibleVersion:'1.0'},
+      {pluginId:'sample4',name:'Legacy',category:'Tools',compatible:false,installBlockedReason:'Requires a newer version.'});
+    for (const plugin of fixtures['plugin-store'].plugins) fixtures[plugin.pluginId] = { plugin, enabledProfiles: [] };
+  }
   let messageMenuReads = 0;
   let dismissed = false;
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -316,6 +324,103 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if (process.env.WAAPS_STORE) {
+    page.setDefaultTimeout(7500);
+    const see = selector => page.waitForSelector(selector, { visible: true });
+    const snap = async name => {
+      await wait(180);
+      const overflow = await page.evaluate(() => Array.from(document.querySelectorAll(
+        '.operator-content,.waaps-grid,.waaps-tile,.waaps-detail,.waaps-categories,.plugin-inventory,.plugin-get,.pref-switcher,[data-ui=modal-body]'
+      )).filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 2).map(el => el.className));
+      assert.deepEqual(overflow, [], name + ' at ' + width);
+      if (shots) await page.screenshot({path: shots + '/' + name + '-' + width + '.png'});
+    };
+    const click = async selector => { await see(selector); await page.click(selector); await wait(220); };
+    const back = () => click('[data-keyboard-back]');
+    const escape = async () => { await page.keyboard.press('Escape'); await wait(320); };
+    const dialog = '[role=dialog][aria-modal=true][data-open],[role=alertdialog][data-open]';
+    const choose = async text => {
+      const option = await page.evaluateHandle(text => Array.from(document.querySelectorAll('.pref-switcher [role=radio],.waaps-categories button'))
+        .find(node => node.textContent.trim() === text && node.getClientRects().length), text);
+      assert(option.asElement(), 'missing view ' + text);
+      await option.asElement().click(); await wait(250);
+    };
+    await go('/plugins/waaps');
+    await see('.waaps-tile');
+    assert.equal(await page.$$eval('.waaps-tile', rows => rows.length), 5);
+    assert.equal(await page.$('.waaps-store [role=switch]'), null);
+    if (await page.$('.operator-phone-app-bar')) {
+      await click('[aria-label="Open workspaces"]');
+      await see('.operator-drawer-brand svg');
+      await snap('drawer');
+      await escape();
+    } else await checkSidebarBrand(page);
+    await snap('explore');
+    await click('[aria-label="Next featured plugin"]');
+    assert.equal(await page.$eval(".waaps-spotlight h2", el => el.textContent), "Club Calendar");
+    await click('[aria-label="Previous featured plugin"]');
+    assert.equal(await page.$eval(".waaps-spotlight h2", el => el.textContent), "Albums");
+    await choose('Media');
+    assert.equal(await page.$$eval('.waaps-tile', rows => rows.length), 1);
+    await click('.waaps-tile');
+    await see('.plugin-get-actions button');
+    await snap('product');
+    await click('.plugin-get-actions button');
+    await see(dialog);
+    await snap('install');
+    assert.match(await page.$eval(dialog, node => node.innerText), /restart affected bots/);
+    await escape();
+    assert.equal(await page.$(dialog), null);
+    await click('.plugin-product summary');
+    await snap('technical');
+    await back();
+    await see('.waaps-tile');
+    assert.equal(await page.$$eval('.waaps-tile', rows => rows.length), 1);
+    await choose('All');
+    await click('[data-ui=directory-search-trigger]');
+    await see('input[aria-label="Search plugins"]');
+    await page.type('input[aria-label="Search plugins"]', 'unavailable');
+    await page.waitForFunction(() => document.body.innerText.includes('No plugins match'));
+    await snap('no-results');
+    await escape();
+    await see('.waaps-tile');
+    await click('a.waaps-tile[href*="sample4"]');
+    assert(await page.$eval('.plugin-get-actions button', el => el.disabled));
+    await back();
+    await click('a.waaps-tile[href*="sample2"]');
+    await click('.plugin-get-actions button');
+    await see('[aria-label="Manage Plugin…"]');
+    await snap('management');
+    await click('[aria-label="Manage Plugin…"]');
+    await see(dialog);
+    await snap('permissions');
+    await escape();
+    await back();
+    await see('.plugin-get');
+    await back();
+    await choose('Installed');
+    await see('.plugin-inventory');
+    await snap('installed');
+    await page.focus('[data-plugin-row-menu]');
+    await page.keyboard.down('Shift'); await page.keyboard.press('F10'); await page.keyboard.up('Shift');
+    await see('[role=menuitem]');
+    await snap('menu');
+    await escape();
+    await choose('Updates');
+    await see('.plugin-auto-updates');
+    await click('.plugin-auto-updates summary');
+    await snap('policy');
+    await click('.plugin-auto-updates summary');
+    await click('.plugin-management button[data-variant=primary]');
+    await see(dialog);
+    await snap('review');
+    await escape();
+    assert(!writes.some(x => ['install','remove','update','update-all','trust','update-policy'].includes(x.key)));
+    assert.deepEqual(errors, []);
+    console.log('WAAPS workflows passed', width);
+    await browserContext.close();
+    return;
+  }
   if (process.env.HIG_WORKFLOWS) {
     page.setDefaultTimeout(5000);
     await go(installedPluginsPath + '?view=updates');
@@ -411,7 +516,7 @@ async function run(browser,width,lang){
     await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Attention summary' &&
       document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent.startsWith('Notification restored.'));
     assert.match(await page.evaluate(() => document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent),
-      /^Notification restored\. .*critical\. .*warnings?\. .*unread\./);
+      /^Notification restored\. Health unavailable for 2 bots\. 1 critical\. 1 unread\./);
     assert.deepEqual(errors, []);
     console.log('Plugin review, notification filters, dismissal and restore passed at ' + width);
     await browserContext.close();
