@@ -46,7 +46,7 @@ const manifest: any = { product: { name: 'WABP', version: 'fixture' }, modules: 
 const BIG = [['ria', 'Ria'], ['tome', 'Tomé'], ['vera', 'Vera'], ['luis', 'Luís'], ['nuno', 'Nuno'], ['iris', 'Íris']] as const;
 const bots = [
   { runtimeBindingId: 'mara', label: 'Mara', whatsAppSessionId: 'mara', whatsAppAccountId: 'mara', whatsAppAccountDisplayName: 'Mara', running: true, crew: { role: 'employer', crewId: 'crew-1', employerBindingId: 'mara' } },
-  { runtimeBindingId: 'gil', label: 'Gil', whatsAppSessionId: 'gil', whatsAppAccountId: 'gil', whatsAppAccountDisplayName: 'Gil', running: true, crew: { role: 'worker', crewId: 'crew-1', employerBindingId: 'mara' } },
+  { runtimeBindingId: 'gil', label: 'Gil', whatsAppSessionId: 'gil', whatsAppAccountId: 'account-gil', whatsAppAccountDisplayName: 'Gil', running: true, crew: { role: 'worker', crewId: 'crew-1', employerBindingId: 'mara' } },
   { runtimeBindingId: 'desk', label: 'Helpdesk', whatsAppSessionId: 'desk', whatsAppAccountId: 'desk', whatsAppAccountDisplayName: 'Helpdesk', running: false },
   ...BIG.map(([id, name], index) => ({ runtimeBindingId: id, label: name, whatsAppSessionId: id, whatsAppAccountId: id, whatsAppAccountDisplayName: name, running: index !== 4,
     crew: { role: index ? 'worker' : 'employer', crewId: 'crew-2', employerBindingId: 'ria' } }))
@@ -235,10 +235,12 @@ function portrait(id: string): string {
   return 'data:image/svg+xml;base64,' + btoa(svg);
 }
 const accountsData = (() => {
-  const accounts = [['mara', 'Mara'], ['gil', 'Gil'], ['desk', 'Helpdesk'], ...BIG].map(([id, name]) => ({ whatsAppAccountId: id, displayName: name, appType: 'personal', profilePictureUrl: portrait(id!),
-    phoneNumber: null, wid: id, formattedPhoneNumber: null, sessionIds: [id], providerLinks: [] }));
-  const runtimes = accounts.map(({ whatsAppAccountId: id }) => ({ runtimeBindingId: id, whatsAppAccountId: id, whatsAppSessionId: id, whatsAppSessionState: 'READY',
-    whatsAppSessionWid: id, whatsAppSessionLastReadyAt: null, settings: { waPrimaryTransportProvider: 'whatsmeow' }, bot: { running: id !== 'desk' && id !== 'nuno' } }));
+  const accounts = bots.map(bot => ({ whatsAppAccountId: bot.whatsAppAccountId, displayName: bot.whatsAppAccountDisplayName,
+    appType: 'personal', profilePictureUrl: portrait(bot.runtimeBindingId), phoneNumber: null,
+    wid: bot.whatsAppAccountId, formattedPhoneNumber: null, sessionIds: [bot.whatsAppSessionId], providerLinks: [] }));
+  const runtimes = bots.map(bot => ({ runtimeBindingId: bot.runtimeBindingId, whatsAppAccountId: bot.whatsAppAccountId,
+    whatsAppSessionId: bot.whatsAppSessionId, whatsAppSessionState: 'READY', whatsAppSessionWid: bot.whatsAppAccountId,
+    whatsAppSessionLastReadyAt: null, settings: { waPrimaryTransportProvider: 'whatsmeow' }, bot: { running: bot.running } }));
   return { accounts, runtimes, sessions: [], transportProviders: [], launcher: {} };
 })();
 type ManagedUnit = Directory['units']['managed'][number];

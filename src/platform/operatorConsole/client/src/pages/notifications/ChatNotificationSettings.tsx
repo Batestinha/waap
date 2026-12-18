@@ -30,21 +30,23 @@ export function ChatNotificationSettings() {
     void Notification.requestPermission().then(setPermission).catch(() => setPermission(desktopPermission()));
   };
   const privacy = pt ? 'Ocultar a pré-visualização da mensagem' : 'Hide message preview';
-  return <AdwaitaPreferencesGroup title={pt ? 'Conversas' : 'Chats'}>
-    <PreferenceField label={desktop} kind="switch" help={pt
-      ? 'Mostra notificações no ambiente de trabalho e a contagem no separador.'
-      : 'Show desktop notifications and a count in the browser tab.'}>
-      <Switch aria-label={desktop} checked={preferences.enabled} disabled={!loaded || saving} onChange={enabled => {
-        if (enabled) askPermission();
-        commit({ enabled });
-      }} />
-    </PreferenceField>
-    <PreferenceField label={sound} kind="switch">
-      <Switch aria-label={sound} checked={preferences.sound} disabled={!preferences.enabled || saving} onChange={enabled => commit({ sound: enabled })} />
-    </PreferenceField>
-    <PreferenceField label={privacy} kind="switch">
-      <Switch aria-label={privacy} checked={preferences.hidePreview} disabled={!preferences.enabled || saving} onChange={hidePreview => commit({ hidePreview })} />
-    </PreferenceField>
+  return <>
+    <AdwaitaPreferencesGroup title={pt ? 'Conversas' : 'Chats'}>
+      <PreferenceField label={desktop} kind="switch" help={pt
+        ? 'Mostra notificações no ambiente de trabalho e a contagem no separador.'
+        : 'Show desktop notifications and a count in the browser tab.'}>
+        <Switch aria-label={desktop} checked={preferences.enabled} disabled={!loaded || saving} onChange={enabled => {
+          if (enabled) askPermission();
+          commit({ enabled });
+        }} />
+      </PreferenceField>
+      <PreferenceField label={sound} kind="switch">
+        <Switch aria-label={sound} checked={preferences.sound} disabled={!preferences.enabled || saving} onChange={enabled => commit({ sound: enabled })} />
+      </PreferenceField>
+      <PreferenceField label={privacy} kind="switch">
+        <Switch aria-label={privacy} checked={preferences.hidePreview} disabled={!preferences.enabled || saving} onChange={hidePreview => commit({ hidePreview })} />
+      </PreferenceField>
+    </AdwaitaPreferencesGroup>
     {error && <Alert tone="error" title={pt ? 'Não foi possível guardar as preferências.' : 'Could not save your preferences.'} />}
     {preferences.enabled && permission === 'default' && <Button onClick={askPermission}>
       {pt ? 'Permitir notificações neste navegador' : 'Allow notifications in this browser'}
@@ -55,5 +57,5 @@ export function ChatNotificationSettings() {
     {permission === 'unsupported' && <BodyParagraph type="secondary">{pt
       ? 'Este navegador não suporta notificações no ambiente de trabalho.'
       : 'This browser does not support desktop notifications.'}</BodyParagraph>}
-  </AdwaitaPreferencesGroup>;
+  </>;
 }

@@ -385,7 +385,9 @@ async function checkLiveShot(page, name) {
   }
   if (/^(32|33)-/.test(name)) {
     const unread = name.startsWith('32-');
-    assert.equal(await page.$eval('.chat-type-filter [aria-checked="true"]', node => node.textContent), unread ? 'Unread' : 'Favorites');
+    const label = unread ? 'Unread' : 'Favorites';
+    await waitForState(page, `Expected ${label} to be selected`, () =>
+      document.querySelector('.chat-type-filter [aria-checked="true"]')?.textContent?.trim() ?? null, selected => selected === label);
     const expected = unread ? [anaId, neighbourId, '351910000310@s.whatsapp.net'] : [anaId, '351910000222@s.whatsapp.net'];
     await page.waitForFunction((ids, first) => {
       const actual = [...document.querySelectorAll('.conversation-list [data-chat-id]')].map(node => node.dataset.chatId);
