@@ -80,13 +80,24 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       expect((await readInboxAccountFacts(db, request)).get(chatId)?.unreadCount).toBe(100);
       expect((await readInboxAccountFacts(db, [{ chatId, bindingId: mag, aliases: [] }])).get(chatId)?.unreadCount).toBeNull();
 
+      // Give the planner realistic chat selectivity without adding rows to the
+      // chats used by the assertions. Binding deletion also removes these rows.
+      await db.$executeRaw`
+        INSERT INTO "WaMessage" ("id", "runtimeBindingId", "chatId", "waMsgId", "timestamp", "messageType")
+        SELECT ${testId} || '-plan-' || n,
+          CASE WHEN n % 2 = 0 THEN ${mag} ELSE ${giz} END,
+          (10000 + n % 401)::text || '@g.us',
+          'plan-' || n, ${at(9)}::timestamp - n * interval '1 minute', 'chat'
+        FROM generate_series(1, 20000) AS series(n)
+      `;
+      await db.$executeRaw`ANALYZE "WaMessage"`;
       const explain = await db.$transaction(async tx => {
         await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
         return tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`EXPLAIN (COSTS OFF) ${inboxAccountFactsQuery(request)}`);
       });
       const plan = explain.map(row => row['QUERY PLAN']).join('\n');
-      expect(plan).toMatch(/WaMessage_(?:runtimeBindingId_)?chatId_timestamp_idx/u);
       if (process.env.CHAT_STATE_PRINT_PLAN === '1') console.info(plan);
+      expect(plan).toContain('WaMessage_runtimeBindingId_chatId_timestamp_idx');
 
       publish.mockClear();
       await store.onReceipts([{ chatId, type: 'read', messageIds: ['own'], participant: '333@lid', at: at(8).toISOString() }]);
@@ -119,5 +130,5 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
         await db.$disconnect();
       }
     }
-  });
+  }, 30_000);
 });
