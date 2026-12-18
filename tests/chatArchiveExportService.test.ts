@@ -94,6 +94,76 @@ describe('ChatArchiveExportService', () => {
     });
   });
 
+  it.each([
+    ['asc', false], ['asc', true], ['desc', false], ['desc', true]
+  ] as const)('opens at unread and jumps to latest in %s order (host restore: %s)', async (order, restore) => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const timestamp = (index: number) => new Date(Date.UTC(2026, 11, 18, 12, 0, index));
+    const html = (await exporter.exportAuthorizedMessages({
+      chatId: '123@lid', chatTitle: 'Opening unread', format: 'html', presentation: 'embedded', order, deferredMedia: true,
+      messages: Array.from({ length: 10 }, (_, index) => message(`Message ${index}\n`.repeat(24), {
+        searchDocumentId: `doc-${index}`, waMsgId: `msg-${index}`, timestamp: timestamp(index)
+      }))
+    })).buffer.toString().replace('<html ', `<html data-archive-follow-latest="true" data-archive-unread-position="true" data-archive-unread-marker="${timestamp(7).getTime()}" data-archive-unread-count="2" `);
+    const latest = order === 'asc' ? Number.MAX_SAFE_INTEGER : 0;
+    await withArchiveHtmlPage(html, async page => {
+      await page.waitForFunction(() => {
+        const divider = document.querySelector('.archive-live-divider')?.getBoundingClientRect();
+        return divider && Math.abs(divider.top + divider.height / 2 - innerHeight / 2) <= 1;
+      }, { timeout: 2000 });
+      const start = await page.evaluate(() => scrollY);
+      expect(await page.$eval('.archive-live-divider', node => node.textContent)).toBe('New messages (2)');
+      const opening = await page.evaluate(({ latest, restore }) => new Promise<number>(resolve => {
+        const channel = { channel: 'topomare.archive', version: 1 };
+        window.postMessage({ ...channel, type: 'host-ready' }, '*');
+        if (restore) window.postMessage({ ...channel, type: 'restore-scroll', scrollTop: latest }, '*');
+        window.addEventListener('message', function receive(event) {
+          if (event.data?.type !== (restore ? 'restore-scroll' : 'host-ready')) return;
+          window.removeEventListener('message', receive);
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(scrollY)));
+        });
+      }), { latest, restore });
+      expect(opening).toBe(start);
+      await page.evaluate(latest => window.postMessage({ channel: 'topomare.archive', version: 1,
+        type: 'restore-scroll', scrollTop: latest }, '*'), latest);
+      await page.waitForFunction(order => scrollY === (order === 'asc'
+        ? document.documentElement.scrollHeight - document.documentElement.clientHeight : 0), { timeout: 2000 }, order);
+    });
+  });
+
+  it.each(['asc', 'desc'] as const)('marks only incoming live entries as unread in %s order', async order => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const render = async (indexes: number[], own: number[] = []) => (await exporter.exportAuthorizedMessages({
+      chatId: '123@lid', chatTitle: 'Live archive', format: 'html', presentation: 'embedded', order, deferredMedia: true,
+      embeddedOwnMessageIds: new Set(own.map(index => `doc-${index}`)),
+      messages: indexes.map(index => message(`Message ${index}\n`.repeat(24), {
+        searchDocumentId: `doc-${index}`, waMsgId: `msg-${index}`,
+        timestamp: new Date(Date.UTC(2026, 11, 18, 12, 0, index))
+      }))
+    })).buffer.toString();
+    const initial = await render([0, 1, 2, 3, 4, 5]);
+    const own = await render([6], [6]);
+    const mixed = await render([7, 8, 9], [7, 9]);
+    await withArchiveHtmlPage(initial, async page => {
+      await page.evaluate(() => window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*'));
+      const append = (html: string, requestId: number) => page.evaluate(({ html, requestId }) => new Promise(resolve => {
+        window.addEventListener('message', function receive(event) {
+          if (event.data?.type !== 'live-appended' || event.data.requestId !== requestId) return;
+          window.removeEventListener('message', receive);
+          resolve({ count: event.data.count, unread: event.data.unread });
+        });
+        window.postMessage({ channel: 'topomare.archive', version: 1, type: 'append-live', html, requestId }, '*');
+      }), { html, requestId });
+      expect.soft(await append(own, 1)).toEqual({ count: 1, unread: false });
+      expect.soft(await page.$('.archive-live-divider')).toBeNull();
+      expect(await append(mixed, 2)).toEqual({ count: 3, unread: true });
+      expect(await page.$eval('.archive-live-divider', node => [
+        (node.previousElementSibling as HTMLElement)?.dataset.archiveMessageId,
+        (node.nextElementSibling as HTMLElement)?.dataset.archiveMessageId
+      ])).toEqual(order === 'asc' ? ['doc-7', 'doc-8'] : ['doc-8', 'doc-7']);
+    });
+  });
+
   it('follows live Chats near the latest edge and after a composer send, while preserving history reading', async () => {
     const exporter = new ChatArchiveExportService({} as never, {} as never);
     const row = (index: number, fromMe = false) => message(`Message ${index}`, {
