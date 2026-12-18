@@ -1,34 +1,83 @@
 import type { Page } from 'puppeteer';
 
-/** These are the public interface controller and helpers shipped by the pinned client. */
+/** Use the same native chat model and commands as the pinned client's interface controller. */
 export async function openWhatsAppWebChat(
   page: Page,
   chatId: string,
   panel: 'chat' | 'info' | 'search',
   check: () => void
 ): Promise<void> {
-  const hasHelpers = await page.evaluate(() => {
-    const helpers = (window as unknown as { WWebJS?: { getChat?: unknown } }).WWebJS;
-    return typeof helpers?.getChat === 'function';
-  });
-  check();
-  if (!hasHelpers) {
-    const { LoadUtils } = require('whatsapp-web.js/src/util/Injected/Utils') as { LoadUtils: () => void };
-    await page.evaluate(LoadUtils);
-    check();
-  }
-  const InterfaceController = require('whatsapp-web.js/src/util/InterfaceController') as new (options: { pupPage: Page }) => {
-    openChatWindow(chatId: string): Promise<unknown>;
-    openChatDrawer(chatId: string): Promise<unknown>;
-    openChatSearch(chatId: string): Promise<unknown>;
-  };
   const id = chatId.replace(/@s\.whatsapp\.net$/, '@c.us');
-  const controller = new InterfaceController({ pupPage: page });
-  await controller.openChatWindow(id);
-  check();
-  if (panel === 'info') await controller.openChatDrawer(id);
-  if (panel === 'search') await controller.openChatSearch(id);
-  check();
+  const target = await page.evaluateHandle(async (id) => {
+    type Chat = { id: { _serialized: string }; formattedTitle?: string };
+    type Wid = { _serialized: string };
+    type Modules = {
+      WAWebWidFactory: { createWid(id: string): Wid };
+      WAWebCollections: { Chat: { get(wid: Wid): Chat | undefined } };
+      WAWebFindChatAction: { findOrCreateLatestChat(wid: Wid): Promise<{ chat?: Chat }> };
+      WAWebCmd: { Cmd: { openChatBottom(args: { chat: Chat }): unknown; openDrawerMid(chat: Chat): unknown; chatSearch(chat: Chat): unknown } };
+    };
+    const { require: load } = window as unknown as { require<K extends keyof Modules>(name: K): Modules[K] };
+    const wid = load('WAWebWidFactory').createWid(id);
+    const { Chat: chats } = load('WAWebCollections');
+    const { Cmd } = load('WAWebCmd');
+    const chat: Chat | undefined = chats.get(wid) ?? (await Promise.race([
+      load('WAWebFindChatAction').findOrCreateLatestChat(wid),
+      new Promise<undefined>(resolve => setTimeout(resolve, 4_000))
+    ]))?.chat;
+    if (!chat || chat.id._serialized !== id) throw new Error('WhatsApp Web could not find the requested chat.');
+    const title = chat.formattedTitle;
+    const header = '#main header [data-testid="conversation-info-header-chat-title"]';
+    return {
+      async open() {
+        // The native command can keep waiting for history after the conversation is already open.
+        // Watch the header change while the command settles so the rest of the navigation can proceed.
+        const previous = document.querySelector(header)?.textContent;
+        const reached = Promise.resolve(Cmd.openChatBottom({ chat }));
+        let observer: MutationObserver | undefined;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            reached,
+            new Promise<void>((resolve, reject) => {
+              timeout = setTimeout(() => reject(new Error('WhatsApp Web did not open the requested chat.')), 5_000);
+              if (!title || title === previous) return;
+              const verify = () => { if (document.querySelector(header)?.textContent === title) resolve(); };
+              observer = new MutationObserver(verify);
+              observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+              verify();
+            })
+          ]);
+        } finally {
+          observer?.disconnect();
+          clearTimeout(timeout);
+        }
+      },
+      panel(panel: 'info' | 'search') {
+        // These commands address the verified model directly. Their promises can remain pending
+        // during history fetches, so the caller checks the native panel separately.
+        const opening = panel === 'info' ? Cmd.openDrawerMid(chat) : Cmd.chatSearch(chat);
+        void Promise.resolve(opening).catch(() => undefined);
+      }
+    };
+  }, id);
+  try {
+    check();
+    await target.evaluate(chat => chat.open());
+    check();
+    if (panel === 'chat') return;
+    await target.evaluate((chat, panel) => chat.panel(panel), panel);
+    check();
+    // Both drawers are native columns. The information drawer has a stable test id and
+    // search supplies the input in the drawer header.
+    await page.waitForSelector(panel === 'info' ? '[data-testid="chat-info-drawer"]' :
+      '[data-wabp-part="drawer"] :is(input[type="text"], [contenteditable="true"][role="textbox"])', {
+      visible: true, timeout: 4_000
+    }).catch(() => { throw new Error('WhatsApp Web did not show the requested panel.'); });
+    check();
+  } finally {
+    await target.dispose().catch(() => undefined);
+  }
 }
 
 export async function copyClipboardImage(page: Page, authorize: () => void) {
