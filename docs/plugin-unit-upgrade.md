@@ -11,7 +11,7 @@ It never imports an old package to discover its version.
 1. Take a restorable backup of PostgreSQL, plugin databases, installation
    directories and account state. Rehearse on an isolated restore. Retain the
    transition image and previous archives for recovery.
-2. Install the transition host at `16ef6e9ff9313fd61e3b54f694f50147826aeac5`
+2. Install the transition host at `f2cd1dabd14fe744589aa324357ef57b5f6c5fcb`
    (SDK 0.3.116 and Core API 0.3.105). Complete its database migrations. Use
    the matching platform pin and the registry with the warning policy.
 3. Wait for the new immutable WAAPS releases. Verify each archive against
