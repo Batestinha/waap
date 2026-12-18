@@ -24,6 +24,11 @@ export interface HostFlowPromptInput extends FlowPromptPromptInput {
   nativeSpec?: FlowPresentationSpec | undefined;
   /** The plugin has supplied the question. Do not add a generic heading. */
   authoredPrompt?: boolean | undefined;
+  /**
+   * The controls (Keep, Skip, Back) are offered only as native UI. Sent as text, the prompt is the plugin's question
+   * and its own entries: a text step's commands (/skip, /keep, /back) still work without being written into it.
+   */
+  nativeOnlyControls?: boolean | undefined;
 }
 
 export const nativeFlowContent = z
@@ -71,6 +76,7 @@ export function nativeFlowPrompt(input: {
   t: TranslateFn;
   multiple?: boolean | undefined;
   deliveryKey?: string | undefined;
+  nativeOnlyControls?: boolean | undefined;
 }): NativeFlowContent | undefined {
   if (!input.binding || !input.question.trim()) return;
   const { spec, options, t } = input;
@@ -96,8 +102,11 @@ export function nativeFlowPrompt(input: {
       return { prompt: parsed.data, optionIds: options.map((o) => o.id) };
     return;
   }
+  // Buttons with labels too long to show are numbered, with the labels listed in the message body. A text step's
+  // prompt is the plugin's text alone, so its long labels go in a form instead.
   const choiceForm = !spec && (input.multiple || options.length > NATIVE_BUTTON_CHOICE_LIMIT
-    || options.some(option => option.id === 'core-flow-page-next' || option.id === 'core-flow-page-previous'));
+    || options.some(option => option.id === 'core-flow-page-next' || option.id === 'core-flow-page-previous')
+    || Boolean(input.nativeOnlyControls) && options.some((option) => labelLength(option.label) > NATIVE_BUTTON_LABEL_LIMIT));
   const kind = spec?.kind === 'form' || choiceForm ? 'inline-form' : 'buttons';
   const numbered = kind === 'buttons' && options.some((option) => labelLength(option.label) > NATIVE_BUTTON_LABEL_LIMIT);
   const title = input.authoredPrompt ? undefined : t('core.flow.native.choose');

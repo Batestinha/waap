@@ -1,6 +1,6 @@
 {
   "name": "@waaps/plugin-sdk",
-  "version": "0.3.114",
+  "version": "0.3.115",
   "description": "Portable contracts and helpers for waap plugins.",
   "license": "MIT",
   "type": "commonjs",
