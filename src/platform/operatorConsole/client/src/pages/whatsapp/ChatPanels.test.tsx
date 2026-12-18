@@ -18,7 +18,7 @@ function panels(query: string) {
   const html = renderToStaticMarkup(element(MemoryRouter, { initialEntries: ['/chats?' + query] },
     element(ChatPanelList, { host, slots: host.panels })));
   return Array.from(html.matchAll(/<button [^>]*aria-expanded="(true|false)"[^>]*>(.*?)<\/button>/gs),
-    ([, expanded, content]) => [content.replace(/<[^>]+>/g, ''), expanded === 'true']);
+    ([, expanded, content = '']) => [content.replace(/<[^>]+>/g, ''), expanded === 'true']);
 }
 
 describe('chat tool links', () => {
