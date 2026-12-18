@@ -1,4 +1,4 @@
-import { PreferencesFooter } from '#ui';
+import { Button, PreferencesFooter } from '#ui';
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 interface DraftState {
@@ -52,12 +52,15 @@ function createDraftRegistry() {
 
 const PreferenceContext = createContext<ReturnType<typeof createDraftRegistry> | null>(null);
 
-export function PreferenceSession({ children }: { children: ReactNode }) {
+export function PreferenceSession({ children, pacing }: { children: ReactNode; pacing?: boolean }) {
   const existing = useContext(PreferenceContext);
   const [registry] = useState(createDraftRegistry);
   const snapshot = useSyncExternalStore(registry.subscribe, registry.snapshot, () => emptyStatus);
   if (existing) return children;
-  const controls = <PreferencesFooter busy={snapshot.busy} dirty={snapshot.dirty} canDefault={snapshot.canDefault}
+  const controls = pacing && !snapshot.dirty ? <div className="m-section-box">
+    <div className="pref-button"><Button variant="text" disabled={snapshot.busy || !snapshot.canDefault}
+      onClick={() => registry.execute('defaults')}>Reset to Defaults</Button></div>
+  </div> : <PreferencesFooter busy={snapshot.busy} dirty={snapshot.dirty} canDefault={snapshot.canDefault}
     onApply={() => registry.execute('apply')} onReset={() => registry.execute('reset')} onDefaults={() => registry.execute('defaults')} />;
   return <PreferenceContext.Provider value={registry}>
     {children}

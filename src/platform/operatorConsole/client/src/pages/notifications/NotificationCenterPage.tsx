@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, DirectoryItem, DrawerPanel, ActionMenu, DialogPanel, ComboBox, Space, BodyText } from "#ui";
+import { useFeedback, Alert, Button, DirectoryItem, DrawerPanel, ActionMenu, DialogPanel, ComboBox, Space } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import { attentionEmpty } from '../../components/reviewState';
 import type { ReactElement } from 'react';
@@ -10,7 +10,8 @@ import { useSearchParams } from 'react-router-dom';
 import type { RoutedPageProps } from '../../app/routes';
 import { NOTIFICATIONS_CHANGED, notificationsChanged } from '../../api/notificationEvents';
 import { PageSearch } from '../../components/PageSearch';
-import { HealthPanel } from '../overview/HealthPanel';
+import { attentionHealth } from '../overview/healthSummary';
+import { HealthPanel, useHealth } from '../overview/HealthPanel';
 import { NotificationPreferences } from './NotificationPreferences';
 import type { AsyncState } from '../../components/AsyncState';
 import { ApiError, api, errorMessage } from '../../api/client';
@@ -68,6 +69,8 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
   }), [props.page.apiPath, status, severity, domain, query]);
   const state = useNotificationPages(path, props.refreshKey, props.onAuthLost);
   const [healthRefresh, setHealthRefresh] = useState(0);
+  const health = useHealth(props.refreshKey + healthRefresh, props.onAuthLost);
+  const overview = health.error || health.loading ? null : health.data;
   const listed = state.data || state.error
     ? (state.data?.notifications ?? []).filter(item => !item.dismissedAt && !item.resolvedAt && !item.archivedAt).map(item => item.sourceId)
     : undefined;
@@ -75,6 +78,7 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
     <AsyncBoundary state={state}>
       {(data) => (
         <NotificationCenterContent
+          health={attentionHealth(overview, Boolean(health.error))}
           data={data}
           fresh={!state.loading && !state.error && data.summary.collection?.stale === false}
           preferencesApiPath={String(props.page.rendererOptions?.preferencesApiPath ?? '')}
@@ -95,13 +99,14 @@ export function NotificationCenterPage(props: RoutedPageProps): ReactElement {
       )}
     </AsyncBoundary>
     <div className="m-page attention-health">
-      <HealthPanel focused={params.get('focus') === 'health'} listed={listed} refreshKey={props.refreshKey + healthRefresh}
+      <HealthPanel state={health} focused={params.get('focus') === 'health'} listed={listed} refreshKey={props.refreshKey + healthRefresh}
         onAuthLost={props.onAuthLost} reloadRuntimes={() => void props.runtimeContext.reload()} />
     </div>
   </>);
 }
 
 function NotificationCenterContent(props: {
+  health: string;
   fresh: boolean;
   data: OperatorConsoleNotificationListResponse;
   preferencesApiPath: string;
@@ -117,6 +122,13 @@ function NotificationCenterContent(props: {
   reload: () => void;
 }): ReactElement {
   const { toast } = useFeedback();
+  const refreshing = useRef(false);
+  useEffect(() => {
+    if (refreshing.current && props.fresh) {
+      refreshing.current = false;
+      toast.success('Notifications updated');
+    }
+  }, [props.data, props.fresh, toast]);
   const phone = useIsPhone();
   const [params, setParams] = useSearchParams();
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -141,9 +153,9 @@ function NotificationCenterContent(props: {
     setParams(next);
   };
   const quietHistory = (render: (item: OperatorConsoleNotification) => ReactElement) =>
-    <details className="attention-history"
+    <details className="attention-history pref-expander"
       open={(props.status !== 'active' || quiet.some(item => item.id === requested)) || undefined}>
-      <summary><>Quiet and past notifications</>{quiet.length ? ` (${quiet.length})` : ''}</summary>
+      <summary><>Quiet and Past Notifications</>{quiet.length ? ` (${quiet.length})` : ''}</summary>
       {quiet.length ? <div className="attention-tasks">{quiet.map(render)}</div> : null}
     </details>;
   const markAllRead = async () => {
@@ -172,8 +184,8 @@ function NotificationCenterContent(props: {
     key: 'settings', label: 'Notification settings', icon: <Settings size={16} />, onClick: () => setPreferencesOpen(true),
   }] : [];
   const loadMore = props.data.nextCursor ? <Button onClick={props.loadMore}>Load more</Button> : null;
-  const criticalCount = summary.critical ? `${summary.critical} critical` : props.fresh ? 'Nothing critical' : 'Checking critical alerts';
-  const warningCount = `${summary.warning} ${summary.warning === 1 ? 'warning' : 'warnings'}`;
+  const criticalCount = summary.critical ? `${summary.critical} critical` : props.fresh ? '0 critical notifications' : 'Checking critical alerts';
+  const warningCount = props.health && !summary.warning ? null : `${summary.warning} ${summary.warning === 1 ? 'warning' : 'warnings'}`;
   const unreadCount = `${summary.unread} unread`;
   const updated = `Updated ${formatWhen(props.data.generatedAt)}`;
   return (
@@ -181,7 +193,7 @@ function NotificationCenterContent(props: {
       {summary.collection?.stale ? <Alert tone="warning" withIcon title="Some sources are delayed" detail={summary.collection.message} /> : null}
       <PageSearch query={props.query} onQuery={props.setQuery} label="Search alerts"
         actions={<>
-          <Button variant="text" icon={<ActionIcon name="refresh" />} onClick={props.reload} aria-label="Refresh" />
+          <Button variant="text" icon={<ActionIcon name="refresh" />} onClick={() => { refreshing.current = true; props.reload(); }} aria-label="Refresh" />
           <ActionMenu actions={[...filterActions, readAction, ...settings]}><Button variant="text" icon={<ActionIcon name="overflow" />} aria-label="Attention options" /></ActionMenu>
         </>} />
       {filtersOpen && <DialogPanel title="Filter notifications" open onDismiss={() => setFiltersOpen(false)}>
@@ -193,18 +205,19 @@ function NotificationCenterContent(props: {
       </DialogPanel>}
       <div tabIndex={-1} ref={summaryRef} role="group" aria-label="Attention summary" aria-describedby={summaryDescriptionId}>
         <span id={summaryDescriptionId} hidden>
-          {[announcement?.message, criticalCount, warningCount, unreadCount, updated].filter(Boolean).join(". ")}
+          {[announcement?.message, props.health, criticalCount, warningCount, unreadCount, updated].filter(Boolean).join(". ")}
         </span>
         <Space aria-hidden="true" wrap>
           <StatusLabel tone={summary.critical ? 'critical' : props.fresh ? 'ok' : 'neutral'}>{criticalCount}</StatusLabel>
-          <StatusLabel tone={summary.warning ? 'warning' : 'neutral'}>{warningCount}</StatusLabel>
+          {props.health && <StatusLabel tone="warning">{props.health}</StatusLabel>}
+          {warningCount && <StatusLabel tone="warning">{warningCount}</StatusLabel>}
           <StatusLabel tone={summary.unread ? 'info' : 'neutral'}>{unreadCount}</StatusLabel>
-          <BodyText type="secondary">{updated}</BodyText>
+          {filtered && props.health && !props.data.notifications.length && <Button onClick={clear}>Clear Filters</Button>}
         </Space>
       </div>
       <>
         {todo.length > 0 && <section className="attention-tasks" aria-label="Needs attention">{todo.map(showTask)}</section>}
-        {!props.data.notifications.length && <EmptyState compact icon={<BellOff size={22} />} title={title}
+        {!props.data.notifications.length && !props.health && props.fresh && <EmptyState compact icon={<BellOff size={22} />} title={title}
           action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />}
         {quietHistory(showTask)}
         {loadMore}

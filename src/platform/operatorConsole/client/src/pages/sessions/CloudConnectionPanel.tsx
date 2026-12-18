@@ -101,7 +101,7 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
   return (
     <Section boxed title="Meta Cloud">
       <Space direction="vertical" className="full-width">
-        <SettingRow label={t('Account type', 'Tipo de conta') + ': ' + appTypeLabel(state?.account.appType ?? accountType)}>
+        <SettingRow label={t('Account Type', 'Tipo de conta')} help={appTypeLabel(state?.account.appType ?? accountType)}>
           <Button
             variant="text"
             size="small"
@@ -112,7 +112,7 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
               })
             }
           >
-            {t('Refresh account type', 'Atualizar tipo de conta')}
+            {t('Refresh Account Type', 'Atualizar tipo de conta')}
           </Button>
         </SettingRow>
         {state && !business && (
@@ -165,10 +165,10 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
         )}
         <Space wrap>
           {business && state?.source !== 'server' && (
-            <Button disabled={busy} onClick={edit}>
+            <Button variant="text" disabled={busy} onClick={edit}>
               {connected
                 ? t('Update credentials', 'Atualizar credenciais')
-                : t('Connect Meta Cloud', 'Ligar à Meta Cloud')}
+                : t('Connect Meta Cloud…', 'Ligar à Meta Cloud')}
             </Button>
           )}
           {business && connected && (
@@ -214,7 +214,7 @@ export function CloudConnectionPanel({ binding, accountType, onChanged }: { bind
       </Space>
       <ConfirmationDialog confirm={{ label: t('Verify and save', 'Verificar e guardar'), onPress: () => void save().catch(() => {}), busy: busy }}
         open={editing}
-        title={t('Connect Meta Cloud', 'Ligar à Meta Cloud')}
+        title={t('Connect Meta Cloud…', 'Ligar à Meta Cloud')}
         onDismiss={() => {
           if (!busy) {
             setEditing(false);

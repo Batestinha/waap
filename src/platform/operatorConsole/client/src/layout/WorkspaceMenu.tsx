@@ -1,7 +1,5 @@
-import { useState } from 'react';
 import { Button } from '#ui';
-import { GripVertical, ListOrdered } from "lucide-react";
-import { Check } from "#ui/icons";
+import { GripVertical } from "lucide-react";
 import { Link } from 'react-router-dom';
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
@@ -29,6 +27,7 @@ export function orderedWorkspaces(groups: OperatorConsoleNavGroup[], saved: unkn
 export function WorkspaceMenu(props: {
   groups: OperatorConsoleNavGroup[];
   /** The operator's own order, or anything else for the default one. */
+  editing?: boolean;
   saved: unknown;
   collapsed: boolean;
   selected: string;
@@ -36,8 +35,7 @@ export function WorkspaceMenu(props: {
   onNavigate: () => void;
   onReorder: (order: string[]) => void;
 }) {
-  // USER 12-14 review: reordering is an occasional task, so the drag handles show only in an explicit edit mode.
-  const [editing, setEditing] = useState(false);
+  const editing = Boolean(props.editing);
   const groups = orderedWorkspaces(props.groups, props.saved);
   const ids = groups.map(group => group.id);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -59,9 +57,6 @@ export function WorkspaceMenu(props: {
         </ul>
       </SortableContext>
     </DndContext>
-    {props.collapsed ? null : <Button variant="text" size="small" className="workspace-edit-order" aria-pressed={editing}
-      icon={editing ? <Check size={16} /> : <ListOrdered size={16} />} onClick={() => setEditing(value => !value)}>
-      {editing ? 'Done' : 'Edit order'}</Button>}
   </nav>;
 }
 
