@@ -360,6 +360,16 @@ async function run(browser,width,lang){
     assert.equal(await page.$eval(".waaps-spotlight h2", el => el.textContent), "Club Calendar");
     await click('[aria-label="Previous featured plugin"]');
     assert.equal(await page.$eval(".waaps-spotlight h2", el => el.textContent), "Albums");
+    const tiles = () => page.$$eval('.waaps-tile', rows=>rows.map(row=>new URL(row.href).searchParams.get('plugin')));
+    const original = await tiles();
+    for (const order of ['Z to A','A to Z']) {
+      if (await page.$('.operator-phone-app-bar')) await openPageActions();
+      await click('[aria-label="Plugin filters"]');
+      await page.locator('::-p-text(Sort by name '+order+')').click();
+      await wait(300);
+      if (await page.$('[data-ui=drawer][data-open]')) await escape();
+      assert.deepEqual(await tiles(), order === 'Z to A' ? original.slice().reverse() : original);
+    }
     await choose('Media');
     assert.equal(await page.$$eval('.waaps-tile', rows => rows.length), 1);
     await click('.waaps-tile');
@@ -514,7 +524,7 @@ async function run(browser,width,lang){
     await page.click('[aria-label="Actions for Service unavailable"]');
     await page.locator('::-p-text(Restore)').filter(el => el.closest('[role=menuitem],button')).click();
     await page.waitForFunction(() => document.activeElement.getAttribute('aria-label') === 'Attention summary' &&
-      document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent.startsWith('Notification restored.'));
+      document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent.startsWith('Notification restored. Health unavailable for 2 bots.'));
     assert.match(await page.evaluate(() => document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent),
       /^Notification restored\. Health unavailable for 2 bots\. 1 critical\. 1 unread\./);
     assert.deepEqual(errors, []);
