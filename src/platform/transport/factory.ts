@@ -29,6 +29,7 @@ import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { createPacedTransport, PaceGate } from './paceGate';
 import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from './groupSnapshotCache';
 import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
+import type { ResolveSendQuote } from './sendQuote';
 
 export interface CreateRuntimeTransportOptions {
   restrictionDb?: PrismaClient;
@@ -50,6 +51,7 @@ export interface CreateRuntimeTransportOptions {
   privateChatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
   /** The chat archive, for native history shares after a restart emptied the live sessions' caches. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
+  resolveSendQuote?: ResolveSendQuote | undefined;
   identityAddresses: Pick<
     IdentityAddressService,
     | 'resolveDeliveryAddress'
@@ -117,6 +119,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     identityAddresses: options.identityAddresses,
     nativeGroupMutationPacer: featureNativeGroupMutations,
     readArchivedGroupHistory: options.readArchivedGroupHistory,
+    resolveSendQuote: options.resolveSendQuote,
     onReachoutTimelock: async lock => {
       const kind = lock.temporary ? 'temporary' : lock.enforcementType === 'RESTRICT_ALL_COMPANIONS' ? 'linked' : 'reachout';
       if (kind === 'reachout') await privateMessageSafety?.noteReachoutTimelock(lock);

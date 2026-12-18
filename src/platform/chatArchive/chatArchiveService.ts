@@ -28,7 +28,7 @@ import {
   type TransportAdapter
 } from '../transport/transportTypes';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
-import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
+import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import { archiveMessageKey } from './chatArchiveMessageKey';
 import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
@@ -2067,13 +2067,35 @@ export class ChatArchiveService {
       throw new TypeError(`Archive quote resolution accepts at most ${MAX_MESSAGE_PAGE_LIMIT} message IDs.`);
     }
     if (!waMsgIds.length) return new Map<string, string>();
-    const where = await this.messageListWhere({ chatId: input.chatId, snapshotAt: input.snapshotAt }, { excludeHidden: true });
+    await this.lineage();
+    const chatFilter = await this.resolveSearchChatIds({ query: '*', chatIds: [input.chatId] });
+    if (chatFilter.kind !== 'some') return new Map<string, string>();
+    const where = await this.messageListWhere({ chatId: input.chatId, snapshotAt: input.snapshotAt }, { excludeHidden: true, chatFilter });
     if (!where) return new Map<string, string>();
+    const addresses = uniqueStrings(chatFilter.chatIds.flatMap(chatId => [
+      chatId, chatId.replace(/@c\.us$/u, '@s.whatsapp.net'), chatId.replace(/@s\.whatsapp\.net$/u, '@c.us')
+    ]));
+    const lookups = waMsgIds.map(id => {
+      const lookup = whatsAppMessageIdLookup(id);
+      const key = parseSerializedWhatsAppMessageId(id);
+      if (key && !key.remoteChatId.endsWith('@g.us') && addresses.includes(key.remoteChatId)) {
+        lookup.ids = uniqueStrings([...lookup.ids, ...addresses.map(remoteChatId => serializeWhatsAppMessageKey({ ...key, remoteChatId })!)]);
+      }
+      return { id, ...lookup };
+    });
     const rows = await this.db.waMessageSearchDocument.findMany({
-      where: { AND: [where, { message: { is: { waMsgId: { in: waMsgIds } } } }] },
+      where: { AND: [where, { message: { is: { OR: [
+        { waMsgId: { in: uniqueStrings(lookups.flatMap(lookup => lookup.ids)) } },
+        ...lookups.flatMap(lookup => lookup.groupStanzaPrefix ? [{ waMsgId: { startsWith: lookup.groupStanzaPrefix } }] : [])
+      ] } } }] },
       select: { id: true, message: { select: { waMsgId: true } } }
     });
-    return new Map(rows.map(row => [row.message.waMsgId, row.id]));
+    const exact = new Map(rows.map(row => [row.message.waMsgId, row.id]));
+    return new Map(lookups.flatMap(lookup => {
+      const id = exact.get(lookup.id) ?? lookup.ids.map(alias => exact.get(alias)).find(Boolean)
+        ?? rows.find(row => lookup.groupStanzaPrefix && row.message.waMsgId.startsWith(lookup.groupStanzaPrefix))?.id;
+      return id ? [[lookup.id, id] as const] : [];
+    }));
   }
 
   /** Project one bounded page with the same visibility rules as individual details. */
@@ -2096,14 +2118,14 @@ export class ChatArchiveService {
 
   private async messageListWhere(
     input: ChatArchiveListMessagesInput,
-    options: { excludeHidden?: boolean | undefined } = {}
+    options: { excludeHidden?: boolean | undefined; chatFilter?: SearchChatIdFilter } = {}
   ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
     const requestedChatIds = [
       ...(input.chatId ? [input.chatId] : []),
       ...(input.chatIds ?? [])
     ];
     await this.lineage(); // chat resolution below reads the lineage's bots
-    const chatIdFilter = await this.resolveSearchChatIds({
+    const chatIdFilter = options.chatFilter ?? await this.resolveSearchChatIds({
       query: '*',
       ...(input.chatId !== undefined || input.chatIds !== undefined
         ? { chatIds: requestedChatIds }

@@ -87,8 +87,8 @@ func carouselCardImage(raw *waE2E.Message) *waE2E.ImageMessage {
 	return card
 }
 
-// observeSentImage keeps the media reference of an image this account just sent. The journal does not record own
-// media sends and forgets everything on restart; a plugin's staged image must still head a carousel card later.
+// observeSentImage keeps the media reference of an image this account just sent.
+// A plugin's staged image must still head a carousel card after a restart empties the journal.
 func (s *Server) observeSentImage(ctx context.Context, client *whatsmeow.Client, chat types.JID, stanzaID types.MessageID, message *waE2E.Message) {
 	card := carouselCardImage(message)
 	if card == nil || stanzaID == "" {

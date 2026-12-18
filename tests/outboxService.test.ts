@@ -22,6 +22,26 @@ const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
 
 describe('OutboxService delivery selection', () => {
+  it('passes a required quote for an existing operator outbox payload and surfaces the send failure', async () => {
+    const quotedChatId = 'group@g.us';
+    const quotedMessageId = 'false_group@g.us_original_123@lid';
+    const row = outboxRow({ chatId: '123@lid', payloadJson: {
+      kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'text', text: 'Private reply', quotedMessageId, quotedChatId }
+    } });
+    const transport = transportMock();
+    const message = 'The required quoted message is unavailable. Nothing was sent.';
+    vi.mocked(transport.sendText).mockRejectedValueOnce(new Error(message));
+    const db = sendDb(row);
+
+    await expect(outboxService(db).sendNext(transport)).resolves.toMatchObject({ kind: 'failed', error: message });
+    expect(transport.sendText).toHaveBeenCalledExactlyOnceWith(row.chatId, 'Private reply', expect.objectContaining({
+      quotedMessageId, quotePolicy: { mode: 'required', messageId: quotedMessageId, sourceChatId: quotedChatId }
+    }));
+    expect(db.outboxMessage.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: OutboxStatus.FAILED, lastError: message })
+    }));
+  });
   it('pins a retried continuation invitation to its private chat and stable provider key', async () => {
     const row = outboxRow({
       chatId: '123@lid', status: OutboxStatus.RETRYING, attempts: 1,

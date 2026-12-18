@@ -94,6 +94,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setEventLocation(saved.eventLocation??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setText(saved.text);setMentions(saved.mentions);setMentionAll(saved.mentionAll);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
     activeKey.current = key;
     setRetrySend(false);
+    setDelivery([]);
     const controller = new AbortController();
     let timer:number|undefined;
     setCapabilityError('');
@@ -232,8 +233,14 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if(recording || busy || !capability?.canSend)return;
     setRetrySend(false);
     if(kind==='event'&&(!Number.isFinite(Date.parse(eventStarts))||Boolean(eventEnds&&(!Number.isFinite(Date.parse(eventEnds))||Date.parse(eventEnds)<=Date.parse(eventStarts))))){setFailure('Choose valid event start and end times.');return;}
-    const content = kind === 'text' ? {kind,text,mentionedWids:mentions,mentionAll,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...(replyTo ? {quotedMessageId:replyTo,...(replyContext&&replyContext.sourceChatId!==props.chatId?{quotedChatId:replyContext.sourceChatId}:{})} : {}),...(kind !== 'sticker' && text ? {caption:text} : {})}
+    if (replyTo && (kind === 'poll' || kind === 'event')) {
+      setFailure('Remove the quote or choose a message type that supports replies.');
+      return;
+    }
+    const message = kind === 'text' ? {kind,text,mentionedWids:mentions,mentionAll} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...(kind !== 'sticker' && text ? {caption:text} : {})}
       : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
+    const content = replyTo ? { ...message, quotedMessageId: replyTo,
+      ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {}) } : message;
     const fingerprint=JSON.stringify({key,content});
     if(request.current?.body !== fingerprint)request.current={body:fingerprint,id:crypto.randomUUID()};
     presence.stop();
@@ -322,6 +329,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer">
       {capabilityAlert}
       {failureAlert}
+      {!failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
+        <Alert withIcon tone="error" title={delivery[0].lastError} />}
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
       {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);}}>{LABELS[kind]}</Tag>
         {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
