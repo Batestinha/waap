@@ -31,7 +31,7 @@ describe('schema field presentation', () => {
   ])('names the editable $schema.type control', ({ schema, value }) => {
     const html = renderToStaticMarkup(<SchemaValueInput label="Plugin setting" schema={schema}
       value={value} onChange={() => {}} onCommit={() => {}} />);
-    expect(html).toMatch(/<(?:input|button)\b[^>]*aria-label="Plugin setting"/u);
+    expect(html).toMatch(/<(?:input\b|[^>]+role="switch")[^>]*aria-label="Plugin setting"/u);
   });
 
   it('does not offer arbitrary fields for an explicitly fieldless action', () => {
