@@ -29,6 +29,7 @@ import type { TransportAdapter } from '../../transport/transportTypes';
 import type { I18nService } from '../../i18n';
 import type { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import type { PluginExternalActionRegistry } from '../../pluginRuntime/runtime/pluginExternalActionRegistry';
+import { UnitResolver } from '../../governance/units/unitResolver';
 import { storedRegistrationIdentityIds } from '../../governance/authz/storedIntegrationScopeMembers';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { topomareDeploymentIntegration } from './http';
@@ -137,10 +138,11 @@ export async function createTopomareDeployment(
   const { config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n,
     pluginManager, pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded } = input;
   const { mfaTransport, mfaSendPathReady } = prepared as { mfaTransport: ReturnType<typeof sealMfaTransport> | undefined; mfaSendPathReady: boolean };
-    const scopesOf = (manager: Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig'>) => configuredRegistrationScopes({
+    const scopesOf = (manager: Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig'>, bindingId: string) => configuredRegistrationScopes({
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       pluginLoaded: loadedPluginIds.has(connectionOwnerId),
-      listScopes: () => manager.listEnabledScopes(connectionOwnerId),
+      listProfiles: () => manager.listEnabledScopes(connectionOwnerId),
+      actingChats: () => new UnitResolver(prisma, bindingId).actingChats(),
       resolveConfig: async scopeId => {
         const { config: settings } = await manager.resolveConfig(connectionOwnerId, scopeId);
         return managerLoaded ? settings : { ...settings, websiteAccountAccess: Array.isArray(settings.allowedCapabilities) &&
@@ -150,7 +152,7 @@ export async function createTopomareDeployment(
     // Crew failover (crewRoles.ts): a standby worker serves its employer's communities too, by the employer's own
     // settings, so sign-in codes and registration keep working while the employer is down.
     const registrationScopes = async () => {
-      const own = await scopesOf(pluginManager);
+      const own = await scopesOf(pluginManager, config.RUNTIME_BINDING_ID);
       if (!input.crewStanding) return own;
       let served: Awaited<ReturnType<typeof crewServedAccounts>>;
       try {
@@ -162,7 +164,7 @@ export async function createTopomareDeployment(
       for (const account of served) {
         const employer = await botAccess(prisma, account.whatsAppAccountId, connectionOwnerId);
         if (!employer || employer.mode === 'disabled') continue;
-        const employerScopes = await scopesOf(pluginManager.readViewForAccount(account.whatsAppAccountId, account.bindingId))
+        const employerScopes = await scopesOf(pluginManager.readViewForAccount(account.whatsAppAccountId, account.bindingId), account.bindingId)
           .catch(() => []);
         for (const scope of employerScopes) {
           if (!result.some((existing) => existing.scopeId === scope.scopeId)) result.push(scope);
