@@ -4440,12 +4440,17 @@ function createRuntimeAdminActions(input: {
           // Reactions and pins are read from the archive, which records every reaction and pin notice.
           if(operation.kind === 'pinned-messages') return input.chatArchive.getPinnedMessages(chatId);
           if(operation.kind === 'message') {
-            const archived = await input.db.waMessage.findFirst({where:{runtimeBindingId:input.config.RUNTIME_BINDING_ID,chatId,waMsgId:operation.messageId}});
+            const aliases = chatId.endsWith('@g.us') ? undefined : await input.identityAddresses.savedPrivateAddresses(chatId);
+            const archived = await input.db.waMessage.findFirst({ where: {
+              runtimeBindingId: input.config.RUNTIME_BINDING_ID,
+              chatId: aliases ? { in: [chatId, ...aliases] } : chatId,
+              waMsgId: operation.messageId
+            } });
             if(!archived) throw new Error('Select a message recorded in this conversation.');
-            if(operation.action === 'reactions') return input.chatArchive.getMessageReactions(chatId, operation.messageId);
+            if(operation.action === 'reactions') return input.chatArchive.getMessageReactions(archived.chatId, operation.messageId);
             if (operation.action === 'react') {
-              const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
-              if (archived.fromMe && chatId.endsWith('@g.us')) {
+              const result = await operateOperatorChat(input.transport, archived.chatId, operation as ChatOperation);
+              if (archived.fromMe && archived.chatId.endsWith('@g.us')) {
                 const receipt = z.object({ reactionMessageId: z.string().min(1) }).safeParse(result);
                 // Only an authenticated console operation with an exact new provider receipt
                 // can mark an observation from a companion as manually sent.
@@ -4456,7 +4461,7 @@ function createRuntimeAdminActions(input: {
               }
               return result;
             }
-            if(operation.action === 'vote') return operateOperatorChat(input.transport, chatId, {
+            if(operation.action === 'vote') return operateOperatorChat(input.transport, archived.chatId, {
               kind: 'message', action: 'vote', messageId: operation.messageId, options: operation.options ?? []
             }, archived.payloadJson);
             if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
@@ -4464,7 +4469,7 @@ function createRuntimeAdminActions(input: {
               if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
               // The provider's in-memory message journal is empty after a restart.
               // Retained archive media remains subject to its visibility/expiry checks.
-              const stored=await input.chatArchive.getVisibleStickerMessageDownload(chatId,operation.messageId);
+              const stored=await input.chatArchive.getVisibleStickerMessageDownload(archived.chatId,operation.messageId);
               const media=stored ? {filename:stored.media.filename ?? 'sticker.webp',mimeType:stored.media.mimeType ?? 'image/webp',buffer:stored.buffer} : await input.transport.downloadMedia(operation.messageId);
               if(!media)throw new Error('Sticker media is unavailable.');
               return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
@@ -4477,9 +4482,10 @@ function createRuntimeAdminActions(input: {
             if(operation.action === 'pin-message') {await input.transport.pinMessage(operation.messageId,operation.durationSeconds ?? 86400);return {completed:true};}
             if(operation.action === 'unpin-message') {await input.transport.unpinMessage(operation.messageId);return {completed:true};}
             if(operation.action === 'delete-everyone') {
-              if(!archived.fromMe && (!chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(chatId)).canDeleteMessages)) throw new Error('This account cannot delete that message for everyone.');
+              if(!archived.fromMe && (!archived.chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(archived.chatId)).canDeleteMessages)) throw new Error('This account cannot delete that message for everyone.');
               return input.transport.deleteMessage(operation.messageId);
             }
+            return operateOperatorChat(input.transport, archived.chatId, operation as ChatOperation);
           }
           const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
           if ((operation.kind === 'clear' || operation.kind === 'delete') && objectValue(result).completed === true) {
