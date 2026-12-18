@@ -39,6 +39,20 @@ It never imports an old package to discover its version.
    Stop on unknown, ambiguous or colliding owners. Resolve them before applying.
    Repeat the preview after applying and verify that no tables remain pending.
    Do not copy one profile's data into several units.
+
+   Admin Assistant, Event Manager and Integration Manager also store
+   continuations in PostgreSQL. With writers still stopped, run each installed
+   plugin's `migrations/continuations.sql` from its new verified archive
+   **on the transition schema**. Drain pending membership exports first.
+   Follow the plugin README to supply the reviewed bindings as a JSON array
+   in `owners.json`. Use the connection for the corresponding installation.
+
+       psql -X -v bindings="$(cat owners.json)" -f migrations/continuations.sql
+       psql -X -v bindings="$(cat owners.json)" -v apply=true -f migrations/continuations.sql
+
+   The first command previews and rolls back. Investigate any unexpected
+   count or error before applying. Repeat the preview and require zero
+   pending records before continuing.
 5. Update all installed packages on the transition host. Install dependency
    providers before consumers. Check settings, data, scheduled jobs and
    continuations using a unit and a Bot Profile with different identifiers.
