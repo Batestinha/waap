@@ -715,7 +715,8 @@ async function run(browser,width,lang){
     await visible('.diagnostics-list .m-row-trailing');
     const health = await page.$eval('.diagnostics-page',el=>el.innerText);
     assert.match(health,/Also Happening Now[\s\S]*Workflows are stalled/);
-    assert.doesNotMatch(health,/Bot runtime is stopped/);
+    assert.doesNotMatch(health,/Bot runtime is stopped|2 of 2 connected/);
+    assert.match(health,/Incomplete status · 1 reported · 0 running/);
     await labelsFit(['Queues']);
     if (phone) assert(await page.$eval('.diagnostics-list .m-row:has(.m-row-trailing)',row=>{
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
@@ -1088,14 +1089,20 @@ async function run(browser,width,lang){
       const box = section.querySelector(':scope > .m-section-box');
       return { title: title.textContent.trim(), size: getComputedStyle(title).fontSize, border: getComputedStyle(box).borderTopWidth };
     }));
-    assert.deepEqual(pluginSections.map(({ title }) => title), ['Used by', 'What it may do', 'Works with']);
+    assert.deepEqual(pluginSections.map(({ title }) => title), ['What It May Do', 'Works With', 'Used By']);
     assert(pluginSections.every(({ size, border }) => size === wanted[0].size && border === '1px'));
     await shot('plugin-section-layout');
 
+    fixtures.preview = {routes:[{task:'assistant', title:'Assistant Conversations', status:'Ready',
+      reason:'Matches the selected profile.', accounts:[
+        {id:'first',label:'Primary',model:'Large'}, {id:'second',label:'Secondary',model:'Small'}
+      ]}]};
     await go('/ai-routing?previewBot=b0');
-    const routing = await page.waitForSelector('section[aria-labelledby] .m-section-box:has(.routes)', { visible: true });
+    const routing = await page.waitForSelector('section[aria-labelledby] .pref-routes:has(.pref-expander)', { visible: true });
     const heading = await routing.evaluate(list => document.getElementById(list.closest('section').getAttribute('aria-labelledby')).textContent);
-    assert.equal(heading, 'Installation-wide availability');
+    assert.equal(heading, 'Installation-Wide Availability');
+    await page.click('.pref-routes summary');
+    assert.match(await routing.evaluate(list => list.innerText), /Assistant Conversations[\s\S]*Primary · Large[\s\S]*Fallback Order[\s\S]*Secondary · Small/);
     await shot('routing-section-layout');
     assert.deepEqual(errors, []);
     await browserContext.close();
@@ -1155,27 +1162,24 @@ async function run(browser,width,lang){
     };
     await audit('profiles');
     assert(await page.evaluate(()=>document.querySelector('meta[name=theme-color]').content===getComputedStyle(document.documentElement).backgroundColor));
-    await sections(['roster','bot profiles']);
+    await sections(['roster','units']);
     assert.equal(await page.$('[data-ui=page-fab]'),null);
     if (mobile) {
       assert.equal(await page.$$eval('[data-keyboard-back]',nodes=>nodes.length),1);
       assert(await page.$('.scope-plugin-list a[href*="/sample0/settings"]'));
       assert(!await page.$('.scope-plugin-list [title=Settings]'));
-      await press('.page-overflow');
-      await audit('overflow');
-      assert.match(await page.$eval('.operator-overflow',el=>el.innerText),/Rename[\s\S]*Duplicate/i);
-      await cancel();
-      await page.$eval('.profile-sections [role=tab]:last-child',el=>el.click());
-      await wait();
-      assert(await page.$eval('.profile-sections [aria-selected=true]',el=>{
-        const b=el.getBoundingClientRect();
-        return b.left>=0 && b.right<=innerWidth;
-      }));
     } else {
       await checkSidebarBrand(page);
-      for(const label of ['Rename','Duplicate']) assert(await page.$('button[aria-label="'+label+'"][title="'+label+'"]'));
       assert(await page.$('.scope-plugin-list [title=Settings]'));
     }
+    // Profile links now open the unit editor. Renaming is inline and copying is an expander.
+    assert.equal(await page.$eval('input[aria-label="Profile name"]', el=>el.value), 'Club profile');
+    const copy = await page.evaluateHandle(()=>Array.from(document.querySelectorAll('summary'))
+      .find(el=>el.textContent.includes('Create, Duplicate or Import')));
+    await copy.asElement().click();
+    await page.waitForSelector('input[aria-label="New profile name"]',{visible:true,timeout:3000});
+    await audit('profile-copy');
+    await copy.asElement().click();
     await go('/whatsapp-accounts-providers');
     await audit('accounts');
     await sections(['accounts','device pool']);
@@ -1203,10 +1207,10 @@ async function run(browser,width,lang){
         const title=document.getElementById(dialog.getAttribute('aria-labelledby'));
         const description=document.getElementById(dialog.getAttribute('aria-describedby'));
         const brand=dialog.querySelector('.operator-drawer-brand');
-        const close=dialog.querySelector('[data-slot=sheet-close]');
+        const close=dialog.querySelector('[data-ui=drawer-close] button');
         return title?.textContent==='WAAP' && description?.textContent==='Platform for WhatsApp Automation'
           && brand.querySelector('svg[aria-hidden=true]') !== null
-          && brand.getBoundingClientRect().right<=close.getBoundingClientRect().left;
+          && brand.querySelector('div').getBoundingClientRect().right<=close.getBoundingClientRect().left;
       }));
       assert.match(await page.$eval('.operator-mobile-nav',el=>el.innerText),/Bots/i);
       await press('.operator-mobile-nav [data-ui=drawer-close] button');
@@ -1216,14 +1220,14 @@ async function run(browser,width,lang){
     await page.waitForSelector('label[data-ui=radio]',{visible:true,timeout:3000});
     await audit('connect');
     await cancel();
-    await go('/crews?crewId=demo&tab=coverage');
-    await page.waitForSelector('label[data-ui=checkbox]',{visible:true,timeout:3000});
+    await go('/bots/units?unitId=riverside&tab=coverage');
+    await page.waitForFunction(()=>document.body.innerText.includes('Chat Coverage'),{timeout:3000});
     await audit('coverage');
-    await go('/crews?tab=move&unitId=club');
+    await go('/bots/units?unitId=riverside&tab=overview');
     await audit('transfer');
-    await press('[data-ui=select] button[aria-hidden=true]');
-    await page.waitForSelector('[data-ui=select-option]',{visible:true,timeout:2000});
-    await press('[data-ui=select-option]');
+    await press('[aria-label="New responsible party"]');
+    await page.waitForSelector('[role=option]',{visible:true,timeout:3000});
+    await press('[role=option]');
     await go('/primary-device');
     await audit('device-pool');
     if (mobile) {
@@ -1279,7 +1283,7 @@ async function run(browser,width,lang){
     fixtures.appearance = { phone: { theme: 'light' }, desktop: { theme: 'light', density: 'compact' } };
     await page.goto('http://test.invalid/chats?inbox=list');
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light' &&
-      document.querySelectorAll('.chat-list-chips button').length === 4);
+      document.querySelectorAll('.chat-type-filter [role=radio]').length === 6);
     const fits = async selector => {
       await page.waitForSelector(selector, { visible: true, timeout: 3500 });
       const clipped = await page.$$eval(selector, nodes => nodes.filter(node => {
@@ -1292,7 +1296,7 @@ async function run(browser,width,lang){
     };
     await wait();
     await shot('adwaita-list');
-    await fits('.chat-list-chips button');
+    await fits('.chat-type-filter [role=radio]');
     await fits('.chat-list-toolbar button');
     assert(await page.$eval('.conversation-rail', rail => {
       const list = rail.querySelector('.conversation-list').getBoundingClientRect();
