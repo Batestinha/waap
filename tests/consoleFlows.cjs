@@ -11,7 +11,7 @@ const pages = [
   ['chat-archive','Chats','conversations'],['crews','Roster','crews'],['scopes','Bot Profiles','scopes'],
   ['whatsapp-web','WhatsApp Remote','whatsAppWeb'],['whatsapp-accounts-providers','Accounts','whatsAppAccountsProviders'],
   ['plugin-catalog','Store','pluginCatalog'],['installed-plugins','Plugins','pluginCatalog'],['operator-notifications','Attention','notifications'],
-  ['operator-history','History','history'],['ai-routing','AI Routing','aiRouting'],
+  ['operator-history','History','statistics'],['ai-routing','AI Routing','aiRouting'],
   ['platform-language','Language','language'],['primary-device','Device pool','primaryDevice']
 ].map(([id,title,renderer],order)=>({id,title,navLabel:title,renderer,order,apiPath:'/api/'+id,path:'/'+id,
   ...(id==='chat-archive'?{runtimeContext:'single-required'}:{}),

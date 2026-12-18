@@ -815,6 +815,7 @@ export interface OperatorConsoleNavSection {
 export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'devices' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity' | 'qr-code' | 'sync-alt' | 'whatsapp-qr';
 
 export type OperatorConsolePageRenderer =
+  | 'overview'
   | 'notifications'
   | 'controls'
   | 'resource'
@@ -838,7 +839,8 @@ export type OperatorConsolePageRenderer =
   | 'language'
   | 'chatArchive'
   | 'whatsAppWeb'
-  | 'history'
+  | 'activity'
+  | 'statistics'
   | 'primaryDevice'
   | 'dovecote';
 

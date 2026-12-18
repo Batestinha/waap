@@ -196,7 +196,7 @@ function overviewModule(): OperatorConsoleModule {
           path: '/operations/history',
           routeAliases: [{ path: '/operations/activity', search: '?view=activity' }, { path: '/operations/statistics', search: '?view=statistics' }],
           apiPath: '/api/v1/operator-console/statistics',
-          renderer: 'history',
+          renderer: 'statistics',
           order: 43,
           runtimeContext: 'internal-multi',
           mutation: 'none',

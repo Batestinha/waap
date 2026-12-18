@@ -342,7 +342,7 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'operator-history')).toMatchObject({
       title: 'History',
-      renderer: 'history',
+      renderer: 'statistics',
       apiPath: '/api/v1/operator-console/statistics',
       path: '/operations/history',
       routeAliases: [{ path: '/operations/activity', search: '?view=activity' }, { path: '/operations/statistics', search: '?view=statistics' }]

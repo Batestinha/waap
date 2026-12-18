@@ -332,7 +332,7 @@ export function OperatorLayout(props: {
     onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
     onSelectMember={member => accounts.selectAccount(member.account)}
     onSelectAccount={account => accounts.selectAccount(account)} /> : null;
-  const pageScope = !machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'history' &&
+  const pageScope = !machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
     <BodyText type="secondary" className="operator-header-scope">All accounts</BodyText>;
   const accountMenu = <AccountMenu session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
     mobileMenu={compactMenu ? {
@@ -445,10 +445,10 @@ const VIEW_ICONS: Partial<Record<OperatorConsolePageDescriptor['renderer'], Para
   chatArchive: 'database',
   controls: 'settings',
   conversations: 'messages',
-  history: 'activity',
   notifications: 'attention',
   pluginCatalog: 'plugins',
   scopes: 'bot',
+  statistics: 'activity',
   whatsAppAccountsProviders: 'devices',
 };
 
