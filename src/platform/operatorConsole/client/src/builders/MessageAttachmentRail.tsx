@@ -37,7 +37,7 @@ const PLACEMENT_LABEL: Record<MessageSlotPlacement, string> = {
 
 interface StoredFile { id: string; filename: string; mimeType: string }
 
-export function MessageAttachmentRail(props: { runtimeBindingId: string; unitId: string; slotKey: string }) {
+export function MessageAttachmentRail(props: { runtimeBindingId: string; profileId: string; slotKey: string }) {
   const [rows, setRows] = useState<MessageSlotAttachment[]>([]);
   const [saved, setSaved] = useState('[]');
   const [error, setError] = useState('');
@@ -53,14 +53,14 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; unitId:
     void api<{ attachments: MessageSlotAttachment[] }>(withQueryParams('/api/v1/operator-console/message-attachments', {
       runtimeBindingId: props.runtimeBindingId,
       slotKey: props.slotKey,
-      ...(props.unitId ? { unitId: props.unitId } : {})
+      ...(props.profileId ? { profileId: props.profileId } : {})
     })).then(result => {
       if (!active) return;
       setRows(result.attachments);
       setSaved(JSON.stringify(result.attachments));
     }).catch(cause => { if (active) setError(errorMessage(cause)); });
     return () => { active = false; };
-  }, [props.runtimeBindingId, props.unitId, props.slotKey]);
+  }, [props.runtimeBindingId, props.profileId, props.slotKey]);
 
   const upload = async (file: File, sticker: boolean): Promise<StoredFile> => api<StoredFile>(withQueryParams('/api/v1/whatsapp/attachments', {
     runtimeBindingId: props.runtimeBindingId,
@@ -137,7 +137,7 @@ export function MessageAttachmentRail(props: { runtimeBindingId: string; unitId:
         bodyJson: {
           runtimeBindingId: props.runtimeBindingId,
           slotKey: props.slotKey,
-          ...(props.unitId ? { unitId: props.unitId } : {}),
+          ...(props.profileId ? { profileId: props.profileId } : {}),
           attachments
         }
       });

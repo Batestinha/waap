@@ -1,3 +1,4 @@
+import { UnitResolver } from '../governance/units/unitResolver';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { PrismaClient } from '@prisma/client';
@@ -28,7 +29,10 @@ export async function sendTextResolvingSlot(input: SlotDeliveryDeps & {
   const slot = input.options?.messageSlot;
   if (!slot?.key) return input.sendText(input.chatId, input.text, input.options);
   const store = new MessageAttachmentStore(input.db, input.whatsAppAccountId);
-  const attachments = await store.slot(slot.key, slot.unitId);
+  const profileId = slot.unitId
+    ? await new UnitResolver(input.db, input.runtimeBindingId).profileInContext(slot.unitId)
+    : null;
+  const attachments = await store.slot(slot.key, profileId);
   const mentioned = applyConcreteMentions(input.text);
   const steps = planMessageSlot(mentioned.text, attachments);
   if (steps.length === 0) return {};

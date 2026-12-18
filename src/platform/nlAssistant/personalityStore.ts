@@ -25,10 +25,6 @@ export function personalityStanza(id: string, chat: string): string | undefined 
   const parsed = parseSerializedWhatsAppMessageId(id);
   return parsed ? (parsed.remoteChatId === chat ? parsed.stanzaId : undefined) : id.trim() || undefined;
 }
-/** The Bot Profile an address keys personality rows by. */
-function profileOf(address: PersonalityAddress): string {
-  return address.profileId ?? address.unitId;
-}
 function receiptKey(address: PersonalityAddress, id: string): string {
   return 'personality:reply:' + digest(address.botIdentityId, address.unitId, address.groupWid, id);
 }
@@ -92,7 +88,9 @@ export class AssistantPersonalityStore {
     return usableProfileWhere(this.account);
   }
   private async link(a: PersonalityAddress) {
-    return { botProfileId: profileOf(a), botProfile: await this.usableProfile(a.botIdentityId),
+    const profileId = await this.profileIdFor(a.unitId, { chatId: a.groupWid });
+    if (!profileId || (a.profileId && profileId !== a.profileId)) return { id: { in: [] as string[] } };
+    return { botProfileId: profileId, botProfile: await this.usableProfile(a.botIdentityId),
       group: { chatId: a.groupWid, runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' as const } };
   }
   async groupProfile(a: PersonalityAddress): Promise<ScopePersonality | undefined> {
@@ -114,8 +112,7 @@ export class AssistantPersonalityStore {
   async replyPresentation(pluginUnitId: string, botIdentityId: string | undefined, audience: AssistantReplyAudience,
     question = '', conversation?: AssistantConversationContext) {
     if (!botIdentityId || botIdentityId !== this.ownIdentity()) return;
-    const unitId = await this.profileIdFor(pluginUnitId, this.audienceGroup(audience));
-    if (!unitId) return;
+    if (!await this.profileIdFor(pluginUnitId, this.audienceGroup(audience))) return;
     const unit = await this.db.unit.findUniqueOrThrow({ where: { id: pluginUnitId }, select: { name: true } });
     const voice = await selectedVoice(this.db, { botIdentityId, unitId: pluginUnitId });
     const explicit = configuredReplyStyle(voice?.replyStyle);

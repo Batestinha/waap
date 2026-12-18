@@ -46,8 +46,8 @@ const storedSchema = z.object({
 
 export type StoredMessageAttachments = z.infer<typeof storedSchema>;
 
-export function deliveryAttachmentSettingKey(unitId?: string | null): string {
-  return `i18n.deliveryAttachments:${encodeURIComponent(unitId ?? '')}`;
+export function deliveryAttachmentSettingKey(profileId?: string | null): string {
+  return `i18n.deliveryAttachments:${encodeURIComponent(profileId ?? '')}`;
 }
 
 export function assertDeliverableAttachment(attachment: MessageSlotAttachment): void {
@@ -79,39 +79,39 @@ export function assertDeliverableAttachment(attachment: MessageSlotAttachment): 
 export class MessageAttachmentStore {
   constructor(private readonly db: PrismaClient, private readonly whatsAppAccountId: string) {}
 
-  async read(unitId?: string | null): Promise<StoredMessageAttachments> {
+  async read(profileId?: string | null): Promise<StoredMessageAttachments> {
     const row = await this.db.runtimeSetting.findUnique({
-      where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: deliveryAttachmentSettingKey(unitId) } }
+      where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key: deliveryAttachmentSettingKey(profileId) } }
     });
     if (!row) return { version: 1, slots: {} };
     return storedSchema.parse(row.valueJson);
   }
 
   /** Scope entries replace the account entry for the same slot. A missing scope slot inherits. */
-  async effective(unitId?: string | null): Promise<Record<string, MessageSlotAttachment[]>> {
+  async effective(profileId?: string | null): Promise<Record<string, MessageSlotAttachment[]>> {
     const account = await this.read(null);
-    if (!unitId) return account.slots;
-    const scoped = await this.read(unitId);
+    if (!profileId) return account.slots;
+    const scoped = await this.read(profileId);
     return { ...account.slots, ...scoped.slots };
   }
 
-  async slot(key: string, unitId?: string | null): Promise<MessageSlotAttachment[]> {
-    if (unitId) {
-      const scoped = await this.read(unitId);
+  async slot(key: string, profileId?: string | null): Promise<MessageSlotAttachment[]> {
+    if (profileId) {
+      const scoped = await this.read(profileId);
       if (Object.hasOwn(scoped.slots, key)) return scoped.slots[key] ?? [];
     }
     const account = await this.read(null);
     return account.slots[key] ?? [];
   }
 
-  async saveSlot(unitId: string | null, slotKey: string, attachments: MessageSlotAttachment[], runtimeBindingId?: string): Promise<MessageSlotAttachment[]> {
+  async saveSlot(profileId: string | null, slotKey: string, attachments: MessageSlotAttachment[], runtimeBindingId?: string): Promise<MessageSlotAttachment[]> {
     const parsed = z.array(messageSlotAttachmentSchema).max(30).parse(attachments);
     for (const attachment of parsed) assertDeliverableAttachment(attachment);
-    const current = await this.read(unitId);
+    const current = await this.read(profileId);
     const previousIds = mediaIds(current.slots[slotKey] ?? []);
     const slots = { ...current.slots, [slotKey]: parsed };
     const valueJson = storedSchema.parse({ version: 1, slots }) as unknown as Prisma.InputJsonObject;
-    const key = deliveryAttachmentSettingKey(unitId);
+    const key = deliveryAttachmentSettingKey(profileId);
     await this.db.runtimeSetting.upsert({
       where: { whatsAppAccountId_key: { whatsAppAccountId: this.whatsAppAccountId, key } },
       create: {

@@ -1125,18 +1125,18 @@ export class OperatorConsoleOperationsService {
     const body = z.object({
       runtimeBindingId: z.string().min(1),
       slotKey: z.string().min(1).max(400),
-      unitId: z.string().min(1).max(160).optional()
+      profileId: z.string().min(1).max(160).optional()
     }).parse(input);
     const context = await this.runtimeContextFromBody(body);
     const store = new MessageAttachmentStore(this.db, context.whatsAppAccountId);
-    return { attachments: await store.slot(body.slotKey, body.unitId ?? null) };
+    return { attachments: await store.slot(body.slotKey, body.profileId ?? null) };
   }
 
   async saveMessageAttachments(input: unknown) {
     const body = z.object({
       runtimeBindingId: z.string().min(1),
       slotKey: z.string().min(1).max(400),
-      unitId: z.string().min(1).max(160).nullable().optional(),
+      profileId: z.string().min(1).max(160).nullable().optional(),
       attachments: z.array(messageSlotAttachmentSchema).max(30)
     }).parse(input);
     const context = await this.runtimeContextFromBody(body);
@@ -1149,7 +1149,7 @@ export class OperatorConsoleOperationsService {
     }
     const store = new MessageAttachmentStore(this.db, context.whatsAppAccountId);
     try {
-      const attachments = await store.saveSlot(body.unitId ?? null, body.slotKey, body.attachments, context.runtimeBindingId);
+      const attachments = await store.saveSlot(body.profileId ?? null, body.slotKey, body.attachments, context.runtimeBindingId);
       return { saved: true, attachments };
     } catch (error) {
       if (error instanceof ZodError) throw httpError(400, error.issues[0]?.message ?? 'This attachment cannot be saved.');

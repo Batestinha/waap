@@ -1663,7 +1663,8 @@ export class PluginEventDispatcher {
       ...(messageAttachmentStore ? {
         messageSlotsWithAttachments: async (unitId: string) => {
           if (!(await this.settings.isEnabled(pluginId, unitId))) return new Set<string>();
-          const attachmentsBySlot = await messageAttachmentStore.effective(unitId);
+          const profileId = currentScopeClockContext(unitId).botProfileId ?? (await this.deps.scopeResolver.resolveScope(unitId))?.botProfileId;
+          const attachmentsBySlot = await messageAttachmentStore.effective(profileId);
           const namespacePrefix = `${plugin.manifest.messageNamespace}.`;
           return new Set(Object.keys(plugin.manifest.defaultMessages).filter(key =>
             key.startsWith(namespacePrefix) && attachmentsBySlot[key]?.length
