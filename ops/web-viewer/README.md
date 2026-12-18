@@ -19,6 +19,7 @@ older viewer switches it back to driving the page itself.
 | File | Purpose |
 | --- | --- |
 | `Dockerfile` | Chromium and its helpers from one Debian snapshot. Build from the repository root. |
+| `fonts.conf` | Keeps Latin text in the Liberation fonts. The Noto packages cover the other scripts. |
 | `package.json`, `package-lock.json` | Puppeteer at run time. esbuild, zod and whatsapp-web.js (its injected helpers) only to bundle the engine, at the console's versions. |
 | `context.txt` | The WABP sources the engine is bundled from; the release tool copies exactly these. |
 | `qualify.cjs` | Runs the console browser suites with the candidate viewer image. Use `--primary` to qualify the independently deployed Primary capture service. |
