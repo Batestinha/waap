@@ -1,4 +1,4 @@
-import { chatReceiptSchema, chatStateObservationSchema, type ChatStateObserver } from './chatStateEvents';
+import { chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, type ChatStateObserver } from './chatStateEvents';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { companionRoutingRequired, type CompanionBinding } from '../whatsapp/companion';
@@ -359,6 +359,7 @@ interface RpcEvent {
   pollVote?: RpcPollVoteEvent | undefined;
   objectStateUpdate?: unknown;
   receipts?: unknown;
+  groupMessageSent?: unknown;
   chatStates?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
   reachoutTimelock?: { active?: unknown; endsAt?: unknown; enforcementType?: unknown } | undefined;
@@ -2923,6 +2924,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         }
       }
       return { status: observation.processingReceiptStatus ?? 'completed', reason: observation.processingReceiptReason };
+    }
+    if (event.type === 'group_message_sent' && this.chatStateObserver) {
+      await this.chatStateObserver.onGroupMessageSent(groupMessageSentSchema.parse(event.groupMessageSent));
+      return;
     }
     if (event.type === 'receipt' && this.chatStateObserver) {
       await this.chatStateObserver.onReceipts(chatReceiptSchema.array().parse(event.receipts));

@@ -6,14 +6,15 @@ import { createKeyedResultCache } from '../src/platform/operatorConsole/keyedRes
 
 const chatId = '123@g.us';
 const at = (second: number) => new Date(Date.UTC(2026, 11, 18, 12, 0, second)).toISOString();
-const receipt = (type: ChatReceipt['type'], participant: string, second: number, recipientCount?: number): ChatReceipt =>
-  ({ chatId, type, participant, at: at(second), messageIds: ['stanza'], recipientCount });
+const receipt = (type: ChatReceipt['type'], participant: string, second: number): ChatReceipt =>
+  ({ chatId, type, participant, at: at(second), messageIds: ['stanza'] });
+const sent = (recipientCount: number) => ({ chatId, messageId: 'stanza', recipientCount });
 const fact = (second: number, fields: Partial<ChatStateObservation>): ChatStateObservation =>
   ({ chatId, at: at(second), fromFullSync: false, ...fields });
 
 describe('delivery and chat-state writes', () => {
   it('deduplicates recipients, keeps stronger out-of-order receipts and requires each group recipient', () => {
-    const first = mergeReceipts(undefined, [receipt('read', 'one@lid', 5, 2)])!;
+    const first = mergeReceipts(undefined, [receipt('read', 'one@lid', 5)], sent(2))!;
     expect(first).toMatchObject({ deliveredCount: 1, readCount: 1, deliveredAt: null, readAt: null });
     expect(deliveryTick(first)).toBe('sent');
     expect(mergeReceipts(first, [receipt('delivered', 'one@lid', 2), receipt('read', 'one@lid', 4)])).toBeUndefined();
@@ -35,6 +36,42 @@ describe('delivery and chat-state writes', () => {
     expect(deliveryTick(mergeReceipts(undefined, [{ ...receipt('read', 'one@lid', 3), chatId: '44@lid' }]))).toBe('read');
   });
 
+  it('converges when the send observation comes before or after receipts and seals the first total', () => {
+    const receipts = [receipt('read', 'one@lid', 4), receipt('read', 'two@lid', 5)];
+    const earlySend = mergeReceipts(undefined, [], sent(2))!;
+    const earlyReceipts = mergeReceipts(undefined, receipts)!;
+    expect(deliveryTick(earlySend)).toBe('sent');
+    expect(deliveryTick(earlyReceipts)).toBe('sent');
+    const complete = mergeReceipts(earlySend, receipts)!;
+    expect(complete).toEqual(mergeReceipts(earlyReceipts, [], sent(2)));
+    expect(deliveryTick(complete)).toBe('read');
+    expect(mergeReceipts(complete, [], sent(1))).toBeUndefined();
+    expect(mergeReceipts(complete, [], sent(3))).toBeUndefined();
+  });
+
+  it('keeps a group tick partial for one person seen under both addresses', () => {
+    const first = mergeReceipts(undefined, [receipt('read', 'one@c.us', 1)], sent(2))!;
+    const unlinked = mergeReceipts(first, [receipt('read', 'one@lid', 2)])!;
+    expect(unlinked).toMatchObject({ deliveredCount: 1, readCount: 1, readAt: null });
+    const linked = mergeReceipts(unlinked, [{ ...receipt('read', 'one@c.us', 3), participantAlias: 'one@lid' }])!;
+    expect(linked).toMatchObject({ deliveredCount: 1, readCount: 1, readAt: null });
+    const repeatedLid = mergeReceipts(linked, [receipt('read', 'one@lid', 4)])!;
+    expect(repeatedLid).toMatchObject({ readCount: 1, readAt: null });
+    const both = mergeReceipts(repeatedLid, [receipt('read', 'two@lid', 5)])!;
+    expect(both).toMatchObject({ readCount: 2, readAt: new Date(at(5)) });
+  });
+
+  it('keeps sent for a group phone send with no send observation and for an empty recipient set', () => {
+    const phoneReceipt = receipt('read', 'one@lid', 3);
+    const phone = mergeReceipts(undefined, [phoneReceipt])!;
+    const empty = mergeReceipts(undefined, [phoneReceipt], sent(0))!;
+    expect(phone.recipientCount).toBeNull();
+    expect(empty.recipientCount).toBe(0);
+    expect(deliveryTick(phone)).toBe('sent');
+    expect(deliveryTick(empty)).toBe('sent');
+    expect(mergeReceipts(empty, [], sent(2))).toBeUndefined();
+  });
+
   it('reconciles independent facts and never rewinds a read marker or replaces live marked-unread with an older seed', () => {
     const read = mergeChatState(undefined, fact(5, { readThroughAt: at(4), markedUnread: false, pinned: true }))!;
     const marked = mergeChatState(read, fact(8, { markedUnread: true }))!;
@@ -48,8 +85,8 @@ describe('delivery and chat-state writes', () => {
   });
 
   it('writes one batch and publishes after commit, skips duplicate writes and ignores bot-sent messages for unread', async () => {
-    const sent = receipt('read', 'one@lid', 3, 1);
-    const existing = { ...mergeReceipts(undefined, [sent])!, waMsgId: 'stanza' };
+    const received = receipt('read', 'one@lid', 3);
+    const existing = { ...mergeReceipts(undefined, [received])!, waMsgId: 'stanza' };
     const waMessageDelivery = { findMany: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([existing]) };
     const waChatState = { findMany: vi.fn().mockResolvedValue([]) };
     const writes = vi.fn();
@@ -68,17 +105,23 @@ describe('delivery and chat-state writes', () => {
     } };
     const publish = vi.fn(() => expect(inTransaction).toBe(false));
     const store = new ChatStateStore(db as never, 'binding', { publish });
-    await store.onReceipts([sent, { ...sent, messageIds: ['other'] }, sent]);
+    await store.onReceipts([received, { ...received, messageIds: ['other'] }, received]);
     expect(writes).toHaveBeenCalledTimes(1);
     expect(publish).toHaveBeenCalledOnce();
     expect(publish).toHaveBeenLastCalledWith(chatId, 'receipt');
-    await store.onReceipts([sent, sent]);
+    await store.onReceipts([received, received]);
     expect(writes).toHaveBeenCalledTimes(1);
     await store.primaryPhoneMessage({ chatId, fromMe: true, timestamp: new Date(at(8)) });
     expect(writes).toHaveBeenCalledTimes(1);
     await store.primaryPhoneMessage({ chatId, fromMe: true, fromPrimaryPhone: true, timestamp: new Date(at(9)) });
     expect(writes).toHaveBeenCalledTimes(2);
     expect(publish).toHaveBeenLastCalledWith(chatId, 'state');
+    await store.onGroupMessageSent(sent(1));
+    expect(writes).toHaveBeenCalledTimes(3);
+    expect(publish).toHaveBeenLastCalledWith(chatId, 'receipt');
+    waMessageDelivery.findMany.mockResolvedValue([{ ...mergeReceipts(existing, [], sent(1))!, waMsgId: 'stanza' }]);
+    await store.onGroupMessageSent(sent(2));
+    expect(writes).toHaveBeenCalledTimes(3);
   });
 
   it('reads the whole visible page in one query and preserves unknown unread independently of the marked flag', async () => {

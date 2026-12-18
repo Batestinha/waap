@@ -56,7 +56,8 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       } });
       await store.primaryPhoneMessage({ chatId, fromMe: true, fromPrimaryPhone: true, timestamp: at(3) });
       await store.primaryPhoneMessage({ chatId, fromMe: true, timestamp: at(8) });
-      await store.onReceipts([{ chatId, type: 'read', messageIds: ['own'], participant: '333@lid', recipientCount: 1, at: at(8).toISOString() }]);
+      await store.onReceipts([{ chatId, type: 'read', messageIds: ['own'], participant: '333@lid', at: at(8).toISOString() }]);
+      await store.onGroupMessageSent({ chatId, messageId: 'own', recipientCount: 1 });
       const one = await readInboxAccountFacts(db, request);
       expect(one.get(chatId)).toEqual({ unreadCount: 1, markedUnread: false, mentioned: true, delivery: 'read' });
       expect(one.get(emptyChat)).toEqual({ unreadCount: null });
@@ -83,7 +84,7 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       if (process.env.CHAT_STATE_PRINT_PLAN === '1') console.info(plan);
 
       publish.mockClear();
-      await store.onReceipts([{ chatId, type: 'read', messageIds: ['own'], participant: '333@lid', recipientCount: 1, at: at(8).toISOString() }]);
+      await store.onReceipts([{ chatId, type: 'read', messageIds: ['own'], participant: '333@lid', at: at(8).toISOString() }]);
       expect(publish).not.toHaveBeenCalled();
       await db.runtimeBinding.delete({ where: { id: giz } });
       expect(await db.waChatState.count({ where: { runtimeBindingId: giz } })).toBe(0);

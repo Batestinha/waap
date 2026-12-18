@@ -451,6 +451,13 @@ type Receipt struct {
 	MessageSender types.JID
 }
 
+// GroupMessageSent is emitted for an accepted group send with a known recipient total (WABP).
+type GroupMessageSent struct {
+	Chat           types.JID
+	ID             types.MessageID
+	RecipientCount int
+}
+
 // ChatPresence is emitted when a chat state update (also known as typing notification) is received.
 //
 // Note that WhatsApp won't send you these updates unless you mark yourself as online:

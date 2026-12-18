@@ -9,8 +9,7 @@ export const chatReceiptSchema = z.object({
   // Local address mapping can become available after an earlier receipt.
   participantAlias: address.optional(),
   type: z.enum(['delivered', 'read', 'played']),
-  at: time,
-  recipientCount: z.number().int().positive().optional()
+  at: time
 });
 
 export const chatStateObservationSchema = z.object({
@@ -26,9 +25,17 @@ export const chatStateObservationSchema = z.object({
   archived: z.boolean().optional()
 });
 
+export const groupMessageSentSchema = z.object({
+  chatId: address.refine(id => id.endsWith('@g.us')),
+  messageId: address,
+  recipientCount: z.number().int().nonnegative().max(2147483647)
+});
+
+export type GroupMessageSent = z.infer<typeof groupMessageSentSchema>;
 export type ChatReceipt = z.infer<typeof chatReceiptSchema>;
 export type ChatStateObservation = z.infer<typeof chatStateObservationSchema>;
 export interface ChatStateObserver {
   onReceipts(receipts: ChatReceipt[]): Promise<void>;
+  onGroupMessageSent(sent: GroupMessageSent): Promise<void>;
   onState(observations: ChatStateObservation[]): Promise<void>;
 }

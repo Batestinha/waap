@@ -3334,6 +3334,12 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
 		s.observeWhatsAppMessage(event)
+	case *events.GroupMessageSent:
+		if event.Chat.Server == types.GroupServer && !event.Chat.IsEmpty() && event.ID != "" && event.RecipientCount >= 0 {
+			s.publish(rpc.Event{Type: "group_message_sent", GroupMessageSent: &rpc.GroupMessageSent{
+				ChatID: event.Chat.ToNonAD().String(), MessageID: event.ID, RecipientCount: event.RecipientCount,
+			}})
+		}
 	case *events.Receipt:
 		s.receipts.note(event)
 		receipt, state := s.mapChatReceipt(event)

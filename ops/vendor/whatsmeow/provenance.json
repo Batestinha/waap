@@ -91,9 +91,14 @@
       "path": "patches/0016-group-history-upload.patch",
       "sha256": "17cffaa2807153135d0468c75ec558af9479215a20ebb98c2444ad7889b112ed",
       "reason": "Send recent group history to added members: the group-history media type (HKDF info \"Group History\", MMS path group-history), its application/protobuf upload, and access to the message send lock for group-direct encryption."
+    },
+    {
+      "path": "patches/0017-group-send-recipient-count.patch",
+      "sha256": "7ea0ece1d4f2ab2fc2bf7ce8a539dc9c579828abe4b0db85112a06094f5c2e77",
+      "reason": "Observe the distinct group recipients in the encrypted send and report the total after provider acceptance."
     }
   ],
-  "vendoredTreeSha256": "b4b6b474b2c7895dcbc30cd233ab11ccab2669de44190c45b37661fa305e6793",
+  "vendoredTreeSha256": "5ef407f9f717eb0ff4cfc630166ebe296cf9b9f456aea7d6194f543cd38ff773",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

@@ -35,6 +35,12 @@ func TestChatStateReceiptMapping(t *testing.T) {
 		len(got.MessageIDs) != 2 || got.At != stateTime(at) {
 		t.Fatalf("receipt = %#v", got)
 	}
+	receipt.Sender = types.NewADJID("654", types.LIDDomain, 4)
+	receipt.SenderAlt = types.NewADJID("987", 0, 4)
+	linked, _ := s.mapChatReceipt(receipt)
+	if linked == nil || linked.Participant != got.Participant || linked.ParticipantAlias != "654@lid" {
+		t.Fatalf("PN and LID did not share the receipt identity: %#v", linked)
+	}
 	receipt.Type, receipt.IsFromMe = types.ReceiptTypeReadSelf, true
 	s.handleWhatsmeowEvent(receipt)
 	out = <-eventsOut
@@ -105,5 +111,27 @@ func TestChatStatePrimaryPhonePrivateMessageKeepsCommandEvidenceSeparate(t *test
 	event.Info.Sender.Device = 4
 	if marker = primaryPhonePrivateChatState(event, result, nil, aliases); marker != nil {
 		t.Fatalf("companion send advanced the read marker: %#v", marker)
+	}
+}
+
+func TestGroupMessageSentPublishesCountIncludingZero(t *testing.T) {
+	s := NewServer(Config{})
+	_, eventsOut := s.broker.Subscribe()
+	jid := types.NewJID("123", types.GroupServer)
+	for _, count := range []int{2, 0} {
+		s.handleWhatsmeowEvent(&events.GroupMessageSent{Chat: jid, ID: "sent-id", RecipientCount: count})
+		select {
+		case event := <-eventsOut:
+			sent := event.GroupMessageSent
+			if event.Type != "group_message_sent" || sent == nil || sent.MessageID != "sent-id" || sent.ChatID != "123@g.us" || sent.RecipientCount != count {
+				t.Fatalf("unexpected send observation: %#v", event)
+			}
+			wire, _ := json.Marshal(sent)
+			if count == 0 && !strings.Contains(string(wire), `"recipientCount":0`) {
+				t.Fatalf("zero recipient total omitted: %s", wire)
+			}
+		default:
+			t.Fatal("send observation missing")
+		}
 	}
 }

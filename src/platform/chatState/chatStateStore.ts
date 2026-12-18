@@ -1,9 +1,9 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { ChatEventPublisher } from '../chatEvents/chatEvents';
-import type { ChatReceipt, ChatStateObservation } from '../transport/chatStateEvents';
+import type { ChatReceipt, ChatStateObservation, GroupMessageSent } from '../transport/chatStateEvents';
 
 type Stage = ChatReceipt['type'];
-type Recipient = Partial<Record<Stage, string>>;
+type Recipient = Partial<Record<Stage, string>> & { lid?: string };
 type Recipients = Record<string, Recipient>;
 export type DeliveryTick = 'sent' | 'delivered' | 'read';
 const stages = ['delivered', 'read', 'played'] as const;
@@ -28,18 +28,30 @@ function latest(...values: Array<string | undefined>): string | undefined {
   return values.reduce((a, b) => b && (!a || Date.parse(b) > Date.parse(a)) ? b : a, undefined);
 }
 
-export function mergeReceipts(previous: (DeliveryFacts & { recipients: Recipients }) | undefined, receipts: ChatReceipt[]) {
-  const chatId = previous?.chatId ?? receipts[0]!.chatId;
-  const recipientCount = previous?.recipientCount ?? (chatId.endsWith('@g.us')
-    ? receipts.find(receipt => receipt.recipientCount !== undefined)?.recipientCount ?? null : 1);
+export function mergeReceipts(
+  previous: (DeliveryFacts & { recipients: Recipients }) | undefined,
+  receipts: ChatReceipt[],
+  sent?: GroupMessageSent
+) {
+  const chatId = previous?.chatId ?? sent?.chatId ?? receipts[0]?.chatId;
+  if (!chatId) return;
+  const group = chatId.endsWith('@g.us');
+  const recipientCount = previous?.recipientCount ?? (group ? sent?.recipientCount ?? null : 1);
   const recipients = new Map(Object.entries(previous?.recipients ?? {}));
+  const canonicalByLid = new Map([...recipients].flatMap(([key, person]) => person.lid ? [[person.lid, key] as const] : []));
   let changed = !previous || recipientCount !== previous.recipientCount;
   for (const receipt of receipts) {
-    const key = receipt.participant;
+    // When the provider has a mapping, it sends a PN key and its LID alias.
+    const key = canonicalByLid.get(receipt.participant) ?? receipt.participant;
     const alias = receipt.participantAlias;
     const old = recipients.get(key) ?? {};
     const alternate = alias && alias !== key ? recipients.get(alias) : undefined;
     const merged = { ...old };
+    if (alias && alias !== key && alias !== old.lid) {
+      merged.lid = alias;
+      canonicalByLid.set(alias, key);
+      changed = true;
+    }
     const rank = stages.indexOf(receipt.type);
     for (const [index, stage] of stages.entries()) {
       const known = latest(old[stage], alternate?.[stage]);
@@ -55,9 +67,22 @@ export function mergeReceipts(previous: (DeliveryFacts & { recipients: Recipient
   }
   if (!changed) return;
   const stageFacts = (stage: Stage) => {
-    const times = [...recipients.values()].flatMap(recipient => recipient[stage] ? [recipient[stage]!] : []);
-    const at = recipientCount !== null && times.length >= recipientCount ? latest(...times) : undefined;
-    return { count: times.length, at: at ? new Date(at) : null };
+    let count = 0;
+    let unlinkedPhones = 0;
+    let unlinkedLids = 0;
+    let time: string | undefined;
+    for (const [key, recipient] of recipients) {
+      const at = recipient[stage];
+      if (!at) continue;
+      time = latest(time, at);
+      if (!group || recipient.lid) count++;
+      else if (key.endsWith('@lid')) unlinkedLids++;
+      else unlinkedPhones++;
+    }
+    // Unlinked PN and LID receipts may describe the same person. Each namespace
+    // provides a lower bound until the local mapping can join them.
+    count += Math.max(unlinkedPhones, unlinkedLids);
+    return { count, at: recipientCount && count >= recipientCount && time ? new Date(time) : null };
   };
   const delivered = stageFacts('delivered');
   const read = stageFacts('read');
@@ -142,6 +167,14 @@ export class ChatStateStore {
       if (!events) byId.set(id, events = []);
       events.push(receipt);
     }
+    await this.writeDelivery(byId);
+  }
+
+  async onGroupMessageSent(sent: GroupMessageSent): Promise<void> {
+    await this.writeDelivery(new Map([[sent.messageId, []]]), sent);
+  }
+
+  private async writeDelivery(byId: Map<string, ChatReceipt[]>, sent?: GroupMessageSent): Promise<void> {
     const ids = [...byId.keys()];
     for (let offset = 0; offset < ids.length; offset += BATCH_SIZE) {
       const batch = ids.slice(offset, offset + BATCH_SIZE);
@@ -152,7 +185,7 @@ export class ChatStateStore {
         } })).map(row => [row.waMsgId, row]));
         const rows = batch.flatMap(id => {
           const previous = existing.get(id);
-          const next = mergeReceipts(previous && { ...previous, recipients: previous.recipients as Recipients }, byId.get(id)!);
+          const next = mergeReceipts(previous && { ...previous, recipients: previous.recipients as Recipients }, byId.get(id)!, sent);
           return next ? [{ ...next, waMsgId: id }] : [];
         });
         if (rows.length) await tx.$executeRaw`INSERT INTO "WaMessageDelivery"
@@ -162,7 +195,8 @@ export class ChatStateStore {
             ${row.recipientCount}, ${row.deliveredAt}, ${row.readAt}, ${row.playedAt},
             ${row.deliveredCount}, ${row.readCount}, ${row.playedCount}, ${JSON.stringify(row.recipients)}::jsonb)`))}
           ON CONFLICT ("runtimeBindingId", "waMsgId") DO UPDATE SET
-            "recipientCount" = EXCLUDED."recipientCount", "deliveredAt" = EXCLUDED."deliveredAt",
+            "recipientCount" = COALESCE("WaMessageDelivery"."recipientCount", EXCLUDED."recipientCount"),
+            "deliveredAt" = EXCLUDED."deliveredAt",
             "readAt" = EXCLUDED."readAt", "playedAt" = EXCLUDED."playedAt",
             "deliveredCount" = EXCLUDED."deliveredCount", "readCount" = EXCLUDED."readCount",
             "playedCount" = EXCLUDED."playedCount", "recipients" = EXCLUDED."recipients"`;

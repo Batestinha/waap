@@ -3007,12 +3007,23 @@ describe('WhatsmeowRpcAdapter', () => {
     })).rejects.toThrow(expectedField);
   });
 
+  it('passes accepted group send totals through to the account observer', async () => {
+    const onGroupMessageSent = vi.fn(async () => {});
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>(),
+      chatStateObserver: { onGroupMessageSent, onReceipts: vi.fn(), onState: vi.fn() } });
+    const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent.bind(adapter);
+    const sent = { chatId: '123@g.us', messageId: 'stanza', recipientCount: 0 };
+    await handle({ type: 'group_message_sent', groupMessageSent: sent });
+    expect(onGroupMessageSent).toHaveBeenCalledExactlyOnceWith(sent);
+  });
+
   it('reconciles local chat settings on each SSE connection', async () => {
     let connections = 0;
     let closeFirst: (() => void) | undefined;
     const at = '2026-12-18T12:00:00.000Z';
     const onState = vi.fn(async () => {});
     const onReceipts = vi.fn(async () => {});
+    const onGroupMessageSent = vi.fn(async () => {});
     const health = { providerId: 'whatsmeow', ready: true, connected: true, userJid: 'bot@s.whatsapp.net' };
     const fetchImpl = vi.fn<typeof fetch>(async url => {
       const path = String(url);
@@ -3028,7 +3039,7 @@ describe('WhatsmeowRpcAdapter', () => {
         }
       }));
     });
-    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, chatStateObserver: { onState, onReceipts } });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, chatStateObserver: { onState, onReceipts, onGroupMessageSent } });
     try {
       await adapter.start({});
       await vi.waitFor(() => expect(onState).toHaveBeenCalledWith([expect.objectContaining({ pinned: true })]));
