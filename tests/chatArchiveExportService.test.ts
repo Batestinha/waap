@@ -111,7 +111,8 @@ describe('ChatArchiveExportService', () => {
         const divider = document.querySelector('.archive-live-divider')?.getBoundingClientRect();
         return divider && Math.abs(divider.top + divider.height / 2 - innerHeight / 2) <= 1;
       }, { timeout: 2000 });
-      const start = await page.evaluate(() => scrollY);
+      // The frame hides its own toolbar on host-ready, so compare the place on screen, not scrollY.
+      const start = await page.$eval('.archive-live-divider', node => node.getBoundingClientRect().top);
       expect(await page.$eval('.archive-live-divider', node => node.textContent)).toBe('New messages (2)');
       const opening = await page.evaluate(({ latest, restore }) => new Promise<number>(resolve => {
         const channel = { channel: 'topomare.archive', version: 1 };
@@ -120,10 +121,11 @@ describe('ChatArchiveExportService', () => {
         window.addEventListener('message', function receive(event) {
           if (event.data?.type !== (restore ? 'restore-scroll' : 'host-ready')) return;
           window.removeEventListener('message', receive);
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve(scrollY)));
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(
+            document.querySelector('.archive-live-divider')!.getBoundingClientRect().top)));
         });
       }), { latest, restore });
-      expect(opening).toBe(start);
+      expect(Math.abs(opening - start)).toBeLessThanOrEqual(1);
       await page.evaluate(latest => window.postMessage({ channel: 'topomare.archive', version: 1,
         type: 'restore-scroll', scrollTop: latest }, '*'), latest);
       await page.waitForFunction(order => scrollY === (order === 'asc'
