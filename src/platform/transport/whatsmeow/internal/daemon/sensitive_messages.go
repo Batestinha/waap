@@ -58,6 +58,15 @@ func (s *Server) sensitiveObservationExcluded(event *events.Message) bool {
 	if target := firstPinInChatMessage(event).GetKey().GetID(); target != "" {
 		ids = append(ids, target)
 	}
+	for _, candidate := range eventMessageCandidates(event) {
+		target := reactionMessage(candidate).GetKey().GetID()
+		if target == "" {
+			target = encryptedReactionMessage(candidate).GetTargetMessageKey().GetID()
+		}
+		if target != "" {
+			ids = append(ids, target)
+		}
+	}
 	if quote := normalizedMessageContextInfo(event).GetStanzaID(); quote != "" {
 		ids = append(ids, quote)
 	}

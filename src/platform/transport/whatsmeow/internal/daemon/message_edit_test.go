@@ -20,8 +20,8 @@ func TestAcceptedOwnEditPublishesArchiveMutationOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit := (&whatsmeow.Client{}).BuildEdit(target.chat, "original", &waE2E.Message{Conversation: proto.String("after edit")})
-	event := acceptedEditObservation(target, whatsmeow.SendResponse{ID: "accepted-edit", Timestamp: time.Now(), Sender: types.NewJID("456", types.DefaultUserServer)}, edit, types.EmptyJID)
-	server.handleWhatsmeowEvent(event)
+	event := acceptedMessageMutation(target, whatsmeow.SendResponse{ID: "accepted-edit", Timestamp: time.Now(), Sender: types.NewJID("456", types.DefaultUserServer)}, edit, types.EmptyJID)
+	server.observeMessage(event, messageObservationAccepted)
 	got := receiveBrokerEvent(t, channel)
 	if got.MessageKind != rpc.MessageKindUpdate || got.NormalizedMessage == nil || got.NormalizedMessage.ID != "true_fixture@g.us_original_123@lid" || got.NormalizedMessage.Body != "after edit" {
 		t.Fatalf("accepted edit projection = %#v", got)

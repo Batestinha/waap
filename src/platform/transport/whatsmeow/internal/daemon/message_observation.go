@@ -30,7 +30,12 @@ const (
 	messageObservationLive messageObservationOrigin = iota
 	messageObservationHistory
 	messageObservationOutbound
+	messageObservationAccepted
 )
+
+func (origin messageObservationOrigin) emits() bool {
+	return origin == messageObservationLive || origin == messageObservationAccepted
+}
 
 type messageDecodeClass uint8
 
@@ -144,7 +149,7 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 
 	if projection.decodeClass != messageDecodeComplete {
 		awaitingEnrichment := false
-		if projection.decodeClass == messageDecodeIncomplete && (!state.hasBest || (origin == messageObservationLive && !state.hasLiveEmission)) {
+		if projection.decodeClass == messageDecodeIncomplete && (!state.hasBest || (origin.emits() && !state.hasLiveEmission)) {
 			state.pending = true
 			awaitingEnrichment = true
 			if origin == messageObservationLive && !projection.message.FromMe && s.client != nil && now.Sub(state.lastRequestAt) >= messageEnrichmentRequestInterval {
@@ -163,6 +168,11 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 	}
 
 	revision := semanticMessageRevision(projection.message)
+	if ownImmutableMessageMutation(projection.message) {
+		// A receipt and its echo can use different account/device addresses and display names.
+		// A reaction or revoke stanza represents one immutable mutation in either envelope.
+		revision = stringHash([]byte(projection.sourceEventID))
+	}
 	quality := normalizedMessageQuality(projection.message)
 	candidate := projection.message
 	mutation := projection.mutation
@@ -212,10 +222,8 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 	}
 	state.pending = false
 
-	if origin == messageObservationLive {
+	if origin.emits() {
 		candidate.IsHistoryMessage = false
-	}
-	if origin == messageObservationLive {
 		if state.lastEmittedRevision == revision {
 			s.mu.Unlock()
 			return messageIngestResult{action: messageIngestIgnore, sourceEventID: projection.sourceEventID}
@@ -242,7 +250,7 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 	}
 	state.lastStoredRevision = revision
 
-	if origin != messageObservationLive {
+	if !origin.emits() {
 		s.mu.Unlock()
 		return messageIngestResult{
 			action:        messageIngestStoreOnly,
@@ -663,9 +671,18 @@ func isKnownSystemMessageType(messageType string) bool {
 	}
 }
 
+func ownImmutableMessageMutation(message rpc.NormalizedMessage) bool {
+	return message.FromMe && (message.Reaction != nil || message.Type == "message_deleted")
+}
+
 func sourceMessageEventID(event *events.Message, normalized rpc.NormalizedMessage) string {
 	if event == nil {
 		return ""
+	}
+	if ownImmutableMessageMutation(normalized) {
+		if id := firstNonEmpty(event.SourceWebMsg.GetKey().GetID(), string(event.Info.ID)); id != "" {
+			return "own-mutation:" + id
+		}
 	}
 	if key := event.SourceWebMsg.GetKey(); key != nil && strings.TrimSpace(key.GetID()) != "" {
 		return serializeMessageID(
@@ -711,7 +728,7 @@ func (s *Server) upsertJournalMessageLocked(
 			if message.FromPrimaryPhone {
 				existing[idx].message.FromPrimaryPhone = true
 			}
-			if origin == messageObservationLive && !entry.liveEmitted {
+			if origin.emits() && !entry.liveEmitted {
 				return true, entry.everLiveEmitted
 			}
 			return false, entry.everLiveEmitted
