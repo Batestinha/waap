@@ -78,8 +78,13 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
   if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete extension target.');
   const { metadata, tool } = await declaredExtension(db, pluginId, toolId, target, profileId, enabled);
   const prefix = `/api/v1/plugins/${pluginId}/:scopeId/operations/${operation}`;
-  if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.replace('/:unitId/', '/:scopeId/').split('?')[0] === prefix))) deny('Operation unavailable in this extension.');
-  let domainId = targetId;
+  const endpoint = metadata.panels.filter(panel => tool.panelIds.includes(panel.id))
+    .flatMap(panel => Object.values(panel.builderEndpoints))
+    .find(url => url.replace('/:unitId/', '/:scopeId/').split('?')[0] === prefix);
+  if (!endpoint) deny('Operation unavailable in this extension.');
+  // Profile-enabled installation tools keep their target sentinel, but the
+  // profile is the actual scope for access checks and shared storage.
+  let domainId = target === 'installation' ? profileId : targetId;
   let unitId: string | undefined;
   let identityId: string | undefined;
   if (target === 'group' || target === 'community') {
@@ -120,5 +125,10 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
   }
   const toolContext: ConsoleExtensionContext = { target: target as ConsoleExtensionTarget, targetId, profileId, domainId, unitId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
   const { unitId: _unit, scopeId: _path, profileId: _profile, ...operationFields } = payload;
-  return { payload: { ...operationFields, ...(unitId ? { unitId, scopeId: unitId } : {}) }, toolContext };
+  // Older panels parse a strict scope-only request. Keep the resolved unit on the
+  // trusted context and only add the wire field for panels that declare it.
+  const binding = endpoint.includes('/:unitId/')
+    ? (unitId ? { unitId, scopeId: unitId } : {})
+    : { scopeId: domainId };
+  return { payload: { ...operationFields, ...binding }, toolContext };
 }
