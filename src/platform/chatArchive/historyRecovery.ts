@@ -12,64 +12,82 @@ function cursor(message: NormalizedMessage): Cursor {
   return { messageId: message.id, fromMe: message.fromMe, senderWid: message.authorWid || message.senderWid,
     at: message.timestamp.getTime() };
 }
-type Window = { session: string; from: number; until: number };
-export type RecoveryJob = Window & (
-  | { kind: 'discover'; after?: string }
-  | { kind: 'repair'; chatId: string; missingId?: string; before?: Cursor }
-);
+type WindowStart = { session: string; from: number };
+type Window = WindowStart & { until: number };
+type DiscoveryPage = Window & { kind: 'discover'; cursor?: string };
+export type RecoveryJob =
+  | (WindowStart & { kind: 'discover'; until?: never; cursor?: never })
+  | DiscoveryPage
+  | (Window & { kind: 'repair'; chatId: string; missingId?: string; before?: Cursor });
 type Dependencies = {
   db: PrismaClient;
   binding: string;
   session: string;
   queue: BotJobQueue;
   archive: Pick<ChatArchiveService, 'archiveMessageIfEligible' | 'knownArchiveKeys'>;
-  transport: Pick<TransportAdapter, 'getKnownChats' | 'getChatMessages' | 'prepareChatHistoryForArchive' | 'downloadMedia'>;
+  transport: Pick<TransportAdapter, 'getArchiveRecoveryMessages' | 'getChatMessages' | 'prepareChatHistoryForArchive' | 'downloadMedia'>;
 };
 
 export async function scheduleRecovery(queue: BotJobQueue, job: RecoveryJob) {
-  const key = createHash('sha256').update(JSON.stringify(job)).digest('hex');
+  const key = createHash('sha256')
+    .update(JSON.stringify(job.until === undefined ? { ...job, queuedAt: Date.now() } : job))
+    .digest('hex');
   await enqueueJob(queue, 'archive.recover', job, {
     jobId: 'archive-repair-' + key, delay: job.kind === 'discover' ? 60_000 : 15_000,
     priority: JOB_PRIORITIES.maintenance, attempts: 3
   });
 }
 
-// Read the local session's catalog after reconnect. Never ask a device for an inventory.
-// A newer timestamp only authorizes inspection of the local journal, not a history request.
-async function discover(deps: Dependencies, job: RecoveryJob & { kind: 'discover' }) {
-  const chats = await deps.transport.getKnownChats?.();
-  if (!chats) return;
-  const recent = chats.filter(c => c.lastMessageAt && c.lastMessageAt.getTime() >= job.from &&
-    c.lastMessageAt.getTime() <= job.until && (!job.after || c.chatId > job.after))
-    .sort((a,b) => a.chatId < b.chatId ? -1 : a.chatId > b.chatId ? 1 : 0);
-  const batch = recent.slice(0, 100);
-  if (!batch.length) return;
-  const recorded = await deps.db.waChat.findMany({
-    where: { runtimeBindingId: deps.binding, chatId: { in: batch.map(c => c.chatId) } },
-    select: { chatId: true, lastMessageAt: true }
-  });
-  const latest = new Map(recorded.map(row => [row.chatId, row.lastMessageAt?.getTime()]));
-  for (const chat of batch) {
-    const last = latest.get(chat.chatId);
-    // A deleted or previously unknown conversation must not be reconstructed on startup.
-    if (last == null || last >= chat.lastMessageAt!.getTime()) continue;
-    await scheduleRecovery(deps.queue, { kind: 'repair', session: job.session, chatId: chat.chatId,
-      from: Math.max(job.from, last), until: job.until });
+async function discover(deps: Dependencies, job: DiscoveryPage) {
+  const { from, until, cursor } = job;
+  const page = await deps.transport.getArchiveRecoveryMessages?.({ from, until, ...(cursor ? { cursor } : {}) })
+    .catch(() => undefined);
+  if (!page) return 'inbound-record-unavailable';
+  if (page.messages.length) {
+    const byChat = new Map<string, typeof page.messages>();
+    for (const message of page.messages) {
+      const messages = byChat.get(message.chatId) ?? [];
+      messages.push(message);
+      byChat.set(message.chatId, messages);
+    }
+    // Only inspect conversations with existing archive content.
+    const recorded = await deps.db.waChat.findMany({
+      where: { runtimeBindingId: deps.binding, chatId: { in: [...byChat.keys()] }, lastMessageAt: { not: null } },
+      select: { chatId: true }
+    });
+    for (const { chatId } of recorded) {
+      const messages = byChat.get(chatId)!;
+      const known = await deps.archive.knownArchiveKeys(chatId, messages);
+      for (const message of messages) {
+        const key = archiveMessageKey(chatId, message.id);
+        if (known.has(key)) continue;
+        const at = message.timestamp.getTime();
+        await scheduleRecovery(deps.queue, { kind: 'repair', session: job.session, chatId, missingId: message.id,
+          from: at, until: Math.max(until, at) });
+        known.add(key);
+      }
+    }
   }
-  if (recent.length > batch.length) await scheduleRecovery(deps.queue, { ...job, after: batch.at(-1)!.chatId });
+  if (page.nextCursor) await scheduleRecovery(deps.queue, { kind: 'discover', session: job.session, from, until, cursor: page.nextCursor });
 }
 
 export async function recoverHistory(deps: Dependencies, job: RecoveryJob) {
-  if (job.session !== deps.session || !Number.isFinite(job.from) || !Number.isFinite(job.until) || job.from > job.until) return;
+  // The initial job includes receipts during the readiness delay. Cursor pages carry the same end.
+  const until = job.kind === 'discover' && job.cursor === undefined ? job.until ?? Date.now() : job.until;
+  if (job.session !== deps.session || until === undefined || !Number.isFinite(job.from) || !Number.isFinite(until) || job.from > until) return;
   const report = async (outcome: string, recovered = 0, duplicates = 0, skipped = 0) => {
     await deps.db.auditLog.create({ data: {
       action: 'chat.archive.recovery',
       targetJson: { runtimeBindingId: deps.binding, ...(job.kind === 'repair' ? { chatId: job.chatId } : {}) },
-      metadataJson: { outcome, recovered, duplicates, skipped, from: job.from, until: job.until }
+      metadataJson: { outcome, recovered, duplicates, skipped, from: job.from, until }
     } });
   };
   try {
-    if (job.kind === 'discover') return await discover(deps, job);
+    if (job.kind === 'discover') {
+      const outcome = await discover(deps, { ...job, until });
+      if (outcome) await report(outcome);
+      return;
+    }
     const { chatId, missingId } = job;
     if (job.before && (!Number.isFinite(job.before.at) || job.before.at <= job.from || job.before.at > job.until)) return;
     const key = (id: string) => archiveMessageKey(chatId, id);

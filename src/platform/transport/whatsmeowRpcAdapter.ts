@@ -57,6 +57,7 @@ import type {
   RequiredGroupCreatorAddClaimMode,
   ArchiveShadowDeleteInput,
   ArchiveShadowMutationResult,
+  ArchiveRecoveryMessagePage,
   ChatMessageFetchOptions,
   ChatHistoryArchiveReadback,
   ChatHistoryPreparationOptions,
@@ -1441,6 +1442,25 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       ...chat,
       ...(lastMessageAt ? { lastMessageAt: new Date(lastMessageAt) } : {})
     }));
+  }
+
+  async getArchiveRecoveryMessages(window: { from: number; until: number; cursor?: string }): Promise<ArchiveRecoveryMessagePage> {
+    const query = new URLSearchParams({
+      from: new Date(window.from).toISOString(),
+      until: new Date(window.until).toISOString()
+    });
+    if (window.cursor) query.set('cursor', window.cursor);
+    const result = await this.request<{
+      messages: Array<{ chatId: string; id: string; timestamp: string }>;
+      nextCursor?: string;
+    }>('GET', `/v1/messages/archive-recovery?${query}`, undefined, 10_000);
+    return {
+      messages: result.messages.map(message => ({
+        ...message,
+        timestamp: parseRpcDate(message.timestamp, 'archive recovery timestamp')
+      })),
+      nextCursor: result.nextCursor
+    };
   }
 
   getKnownGroups(): Promise<KnownGroup[]> {

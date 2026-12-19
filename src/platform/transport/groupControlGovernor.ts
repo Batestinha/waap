@@ -81,6 +81,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getKnownContacts: BYPASS,
   getBusinessCatalog: GROUP_READ,
   getKnownChats: BYPASS,
+  getArchiveRecoveryMessages: BYPASS,
   isKnownContact: BYPASS,
   // Account changes (app state) are changes like group ones: human pace.
   saveContactToAddressBook: GROUP_MUTATION,

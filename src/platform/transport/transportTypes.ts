@@ -53,6 +53,11 @@ export interface NormalizedMessagePrivacy {
   disappearing?: boolean | undefined;
 }
 
+export interface ArchiveRecoveryMessagePage {
+  messages: Array<Pick<NormalizedMessage, 'chatId' | 'id' | 'timestamp'>>;
+  nextCursor?: string | undefined;
+}
+
 export type NativeChatSettingsOperation =
   | { kind: 'inspect' | 'unmute' | 'chat-favorites' | 'chat-lists' }
   | { kind: 'set-chat-favorite'; enabled: boolean }
@@ -95,6 +100,7 @@ export interface TransportAdapter extends Omit<PluginTransportAdapter, RetiredPr
   unpinMessage(messageId: string): Promise<void>;
   subscribeChatPresence?(chatId: string): Promise<void>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions & { requiredProviderId?: TransportProviderRuntimeId }): Promise<NormalizedMessage[]>;
+  getArchiveRecoveryMessages?(window: { from: number; until: number; cursor?: string }): Promise<ArchiveRecoveryMessagePage>;
   /** Returns false only if this device lacks the original poll, before sending a vote. */
   voteInPoll?(chatId: string, messageId: string, options: string[], maximumSelections: number): Promise<boolean>;
   canRenderNativeCarousel?(chatId: string, imageIds: string[]): Promise<boolean>;

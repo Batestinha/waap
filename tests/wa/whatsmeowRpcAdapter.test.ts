@@ -1993,6 +1993,25 @@ describe('WhatsmeowRpcAdapter', () => {
     await expect(adapter.getKnownChats()).resolves.toEqual([{ chatId: 'test@g.us', context: 'group', lastMessageAt: new Date('2026-12-04T00:00:00Z') }]);
   });
 
+  it('reads archive recovery references from the local inbound record', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [{ chatId: 'test@g.us', id: 'target', timestamp: '2026-12-04T00:00:01Z' }],
+      nextCursor: '2026-12-04T00:00:01.123456Z/42'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const from = new Date('2026-12-04T00:00:00Z');
+    const until = new Date('2026-12-04T00:01:00Z');
+    const cursor = '2026-12-04T00:00:00.123456Z/32';
+    await expect(adapter.getArchiveRecoveryMessages({ from: +from, until: +until, cursor })).resolves.toEqual({
+      messages: [{ chatId: 'test@g.us', id: 'target', timestamp: new Date('2026-12-04T00:00:01Z') }],
+      nextCursor: '2026-12-04T00:00:01.123456Z/42'
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const url = new URL(String(fetchImpl.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe('/v1/messages/archive-recovery');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ from: from.toISOString(), until: until.toISOString(), cursor });
+  });
+
   it('derives bounded compound RPC timeouts from every planned primitive mutation', () => {
     expect(nativeGroupMutationRequestTimeoutMs(
       { quietPeriodMs: 60_000, jitterMs: 10_000 },
