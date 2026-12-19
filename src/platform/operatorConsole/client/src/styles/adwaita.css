@@ -1,4 +1,7 @@
 :root[data-theme] {
+  --operator-browse-width: 1426px;
+  --operator-group-width: 920px;
+  --operator-picker-width: 760px;
   --console-ink: var(--adw-text);
   --console-bg: var(--adw-window);
   --console-surface: var(--adw-view);
@@ -123,7 +126,6 @@
 [data-theme] .operator-content .m-section { border: 0; background: transparent; padding: 0; }
 [data-theme] .operator-content .m-section-header { padding-inline: 2px; }
 [data-theme] .controls-page .operator-preferences [data-ui="adwaita-preferences-page"] { max-width: none; }
-[data-theme] .controls-page .preference-help { max-inline-size: 66ch; }
 .operator-sidebar-brand {
   display: flex;
   align-items: center;
@@ -238,10 +240,48 @@
   box-shadow: var(--adw-card-shadow);
   font-weight: 600;
 }
-[data-theme] .operator-content :is(.pref-page, .attention-page, .attention-health, .m-page-narrow) {
-  inline-size: min(100%, 920px);
+/* Constrain the contents, leaving the scroll pane and split views full size. */
+[data-theme] .operator-content > :is(.m-page, .access-page, .crew-page, .statistics-page):not(:has(.whatsapp-web-workspace)):not(.whatsapp-web-workspace, .activity-browser-page),
+[data-theme] .operator-content :is(.pref-page, .attention-page, .attention-health, .m-page-narrow, .plugin-config-page) {
+  inline-size: min(100%, var(--operator-browse-width));
   margin-inline: auto;
   min-inline-size: 0;
+}
+
+/* Two 648px groups and a 24px gutter fit at 1320px of available space.
+   Auto-fit collapses the unused track when there is only one group. */
+[data-theme] :is(.operator-groups, .diagnostics-sections, .language-page, .ai-panel:has(> .ai-limits),
+    .operator-preferences [data-ui="adwaita-preferences-page"]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 648px), 1fr));
+  gap: 18px 24px;
+  align-items: start;
+}
+[data-theme] :is(.operator-groups, .diagnostics-sections, .language-page, .ai-panel:has(> .ai-limits),
+    .operator-preferences [data-ui="adwaita-preferences-page"]) > * {
+  inline-size: min(100%, var(--operator-group-width));
+  min-inline-size: 0;
+  margin-inline: auto;
+  margin-block-start: 0;
+}
+[data-theme] .ai-panel:has(> .ai-limits) > :not(.ai-limits, .ai-accounts) {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+}
+.operator-group-column {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+[data-theme] .controls-page > .m-section-box,
+[data-theme] .plugin-config-page [data-ui="adwaita-preferences-page"] {
+  inline-size: min(100%, var(--operator-group-width));
+  max-width: var(--operator-group-width);
+  margin-inline: auto;
+}
+[data-theme] .operator-content :is(.m-row-subtitle, .preference-help) {
+  max-inline-size: 66ch;
+  overflow-wrap: anywhere;
 }
 [data-theme] .operator-content .m-section-box:has(> :is(.m-row,.m-setting-row,.pref-button)) {
   gap: 0;
