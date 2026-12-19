@@ -30,6 +30,8 @@ import {
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import { archiveMessageKey } from './chatArchiveMessageKey';
+import { archiveLiveOverlap } from './chatArchiveLiveWindow';
+import type { ArchiveBindingWindow } from './chatArchiveWebMessageQuery';
 import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
 import {
@@ -190,6 +192,7 @@ export interface ChatArchiveListMessagesInput {
   snapshotAt?: Date | undefined;
   excludeCommandLike?: boolean | undefined;
   includeTimelineEventTargets?: boolean | undefined;
+  includeLiveArrivals?: boolean | undefined;
   since?: Date | undefined;
   until?: Date | undefined;
   includeExpired?: boolean | undefined;
@@ -369,6 +372,7 @@ export interface ChatArchiveSearchResult {
   authorIdentity?: ChatArchiveAuthorIdentity | undefined;
   fromMe: boolean;
   timestamp: Date;
+  firstArchivedAt?: Date | undefined;
   messageType: string;
   archiveDisposition?: ChatArchiveDisposition | undefined;
   archiveDiagnosticType?: string | undefined;
@@ -2121,11 +2125,12 @@ export class ChatArchiveService {
     const rows = await this.db.waMessageSearchDocument.findMany({
       where: { AND: [where, { id: { in: ids } }] }, include: archiveRowInclude()
     });
-    return this.withAuthorIdentities(rows, input.stateAsOf ?? input.now ?? new Date(),
+    const details = await this.withAuthorIdentities(rows, input.stateAsOf ?? input.now ?? new Date(),
       input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input),
       this.readBindings && this.readBindings.length > 1
         ? { chatId, bindingByTarget: new Map(rows.map(row => [row.message.waMsgId, row.runtimeBindingId])) }
         : undefined);
+    return details.map((detail, index) => ({ ...detail, firstArchivedAt: rows[index]!.firstArchivedAt }));
   }
 
   private async messageListWhere(
@@ -2155,6 +2160,9 @@ export class ChatArchiveService {
       ...(input.since ? { gte: input.since } : {}),
       ...(input.until ? { lt: input.until } : {})
     };
+    const timeSelections: Prisma.WaMessageSearchDocumentWhereInput[] = [{ timestamp: timestampWindow }];
+    if (input.includeLiveArrivals && input.since) timeSelections.push(archiveLiveOverlap(input.since));
+    if (timelineTargetWaMsgIds.length) timeSelections.push({ message: { waMsgId: { in: timelineTargetWaMsgIds } } });
     const query = normalizeBodyText(input.query ?? '');
     const authorWid = input.authorWid?.trim();
     const mentionedWid = input.mentionedWid?.trim();
@@ -2189,14 +2197,7 @@ export class ChatArchiveService {
         ...(input.snapshotAt ? [{ firstArchivedAt: { lte: input.snapshotAt } }] : []),
         ...(input.excludeCommandLike === true ? [{ NOT: { bodyText: { startsWith: '/' } } }] : []),
         ...(Object.keys(timestampWindow).length > 0
-          ? timelineTargetWaMsgIds.length > 0
-            ? [{
-                OR: [
-                  { timestamp: timestampWindow },
-                  { message: { waMsgId: { in: timelineTargetWaMsgIds } } }
-                ]
-              }]
-            : [{ timestamp: timestampWindow }]
+          ? [timeSelections.length > 1 ? { OR: timeSelections } : timeSelections[0]!]
           : [])
       ]
     };
@@ -2254,15 +2255,30 @@ export class ChatArchiveService {
   }
 
   /**
-   * Newest of the visible message head, a reaction (including a removal), and an
-   * object-state event. The head poll calls this. Ordinary page reads do not.
+   * Head poll activity from the newest event and changes within the indexed
+   * message overlap. Ordinary page reads do not call this.
    */
   async latestChatActivity(input: {
     chatId: string;
     message?: { id: string; at: Date } | undefined;
+    resolveChatAliases?: boolean | undefined;
+    memberVisibility?: { windows: readonly ArchiveBindingWindow[]; documents: Prisma.WaMessageSearchDocumentWhereInput } | undefined;
   }): Promise<{ at: string; key: string } | null> {
     const chatId = input.chatId.trim();
     if (!chatId) return null;
+    if (input.resolveChatAliases) await this.lineage();
+    const chatFilter = input.resolveChatAliases
+      ? await this.resolveSearchChatIds({ query: '*', chatIds: [chatId] })
+      : { kind: 'some' as const, chatIds: [chatId] };
+    if (chatFilter.kind !== 'some') return null;
+    const address = input.resolveChatAliases ? { in: chatFilter.chatIds } : chatId;
+    const member = input.memberVisibility;
+    const eventWindows = (field: 'reactedAt' | 'occurredAt') => member ? {
+      OR: member.windows.map(window => ({
+        runtimeBindingId: window.runtimeBindingId,
+        [field]: { gte: window.validFrom ?? undefined, lt: window.validUntil ?? undefined }
+      }))
+    } : {};
     const db = this.db as unknown as {
       waMessageReaction?: {
         findFirst(args: unknown): Promise<{ id: string; reactedAt: Date } | null>;
@@ -2271,17 +2287,23 @@ export class ChatArchiveService {
         findFirst(args: unknown): Promise<{ sourceWaMsgId: string; occurredAt: Date } | null>;
       };
     };
-    const [reaction, state] = await Promise.all([
+    const [reaction, state, recent] = await Promise.all([
       db.waMessageReaction?.findFirst({
-        where: { runtimeBindingId: this.readBindingFilter(), message: { chatId } },
+        where: { runtimeBindingId: this.readBindingFilter(), message: { chatId: address }, ...eventWindows('reactedAt') },
         orderBy: [{ reactedAt: 'desc' }, { id: 'desc' }],
         select: { id: true, reactedAt: true }
       }) ?? null,
       db.waObjectStateEvent?.findFirst({
-        where: { runtimeBindingId: this.readBindingFilter(), targetMessage: { chatId } },
+        where: { runtimeBindingId: this.readBindingFilter(),
+          targetMessage: { chatId: address, ...(member ? { searchDocument: { is: member.documents } } : {}) },
+          ...eventWindows('occurredAt') },
         orderBy: [{ occurredAt: 'desc' }, { sourceWaMsgId: 'desc' }],
         select: { sourceWaMsgId: true, occurredAt: true }
-      }) ?? null
+      }) ?? null,
+      input.message && (member || input.resolveChatAliases)
+        ? this.recentChatActivity(input.message.at, member?.documents
+          ?? this.messageListWhere({ chatId }, { chatFilter, excludeHidden: true }))
+        : []
     ]);
     const candidates: Array<{ at: Date; key: string }> = [];
     if (input.message) candidates.push({ at: input.message.at, key: `message:${input.message.id}` });
@@ -2289,7 +2311,26 @@ export class ChatArchiveService {
     if (state) candidates.push({ at: state.occurredAt, key: archiveStateActivityKey(state.sourceWaMsgId) });
     candidates.sort((left, right) => right.at.getTime() - left.at.getTime() || (left.key < right.key ? 1 : left.key > right.key ? -1 : 0));
     const latest = candidates[0];
-    return latest ? { at: latest.at.toISOString(), key: latest.key } : null;
+    if (!latest) return null;
+    // Hash the full indexed overlap so either of two same-second updates can move the key.
+    const key = recent.length || latest.key.length > 200
+      ? `live:${createHash('sha256').update(JSON.stringify([candidates, recent])).digest('hex')}`
+      : latest.key;
+    return { at: latest.at.toISOString(), key };
+  }
+
+  private async recentChatActivity(edge: Date, visibility: Prisma.WaMessageSearchDocumentWhereInput |
+    Promise<Prisma.WaMessageSearchDocumentWhereInput | null>) {
+    const where = await visibility;
+    if (!where) return [];
+    const { timestamp } = archiveLiveOverlap(edge);
+    // Anchor the poll to message time so delayed writes count and idle keys stay stable.
+    return this.db.waMessageSearchDocument.findMany({
+      where: { AND: [where, { timestamp }] },
+      orderBy: { id: 'asc' },
+      select: { id: true, timestamp: true, firstArchivedAt: true, storedAt: true,
+        message: { select: { messageType: true, hasMedia: true, archiveDisposition: true } } }
+    });
   }
 
   async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
@@ -5326,6 +5367,7 @@ function messagePageFilterHash(
     excludeCommandLike: input.excludeCommandLike === true,
     since: input.since ? validPageDate(input.since, 'since').toISOString() : null,
     until: input.until ? validPageDate(input.until, 'until').toISOString() : null,
+    ...(input.includeLiveArrivals ? { includeLiveArrivals: true } : {}),
     includeExpired: input.includeExpired === true,
     includeCommunityRootGroups: input.includeCommunityRootGroups === true,
     order

@@ -115,7 +115,18 @@ describe('shared operator archive browser', () => {
     const exportAuthorizedMessages = vi.spyOn(ChatArchiveExportService.prototype, 'exportAuthorizedMessages')
       .mockResolvedValue({ filename: 'archive.html', mimeType: 'text/html; charset=utf-8', buffer: Buffer.from('<html/>'), messageCount: 1, chatTitle: 'Principal', format: 'html' });
 
-    await operations.chatArchiveView({ runtimeBindingId: 'fixture-runtime', chatId: 'group@g.us' });
+    const since = '2026-10-10T17:59:00.000Z';
+    const until = '2026-10-10T18:05:00.000Z';
+    await operations.chatArchiveView({ runtimeBindingId: 'fixture-runtime', chatId: 'group@g.us',
+      since, until, includeTimelineEvents: 'true' });
+
+    expect(archive.listMessagePage).toHaveBeenCalledWith(expect.objectContaining({
+      since: new Date(since), until: new Date(until), includeLiveArrivals: true
+    }));
+    expect(archive.getMessageDetails).toHaveBeenCalledWith({
+      chatId: 'group@g.us', searchDocumentIds: ['message-1'], includeExpired: false,
+      snapshotAt: new Date('2026-10-10T18:00:00.000Z'), stateAsOf: new Date('2026-10-10T18:00:00.000Z')
+    });
 
     expect(db.waMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       runtimeBindingId: 'fixture-runtime', fromMe: true,

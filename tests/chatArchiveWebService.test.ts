@@ -42,7 +42,8 @@ function harness(
     conversationAvatarDataUrls: vi.fn(async (_ids: string[]) => new Map<string,string>()),
     messagePreviewsById: vi.fn(async (_input: unknown) => [] as Array<{searchDocumentId:string;chatId:string;sentAt:string;authorName:string;text:string;type:string}>),
     getMessageDetails: vi.fn(async (input: { searchDocumentIds: string[] }) => Promise.all(input.searchDocumentIds.map(searchDocumentId => archive.getMessageDetail({ ...input, searchDocumentId })))),
-    avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>())
+    avatarDataUrlsForMessages: vi.fn(async () => new Map<string, string>()),
+    visibleTimelineTargetWaMsgIds: vi.fn(async () => [])
   };
   const exporter = { exportAuthorizedMessages: vi.fn() };
   const service = new ChatArchiveWebService({
@@ -520,7 +521,7 @@ describe('archive web service authorization', () => {
     });
     expect(JSON.stringify(exported.messages)).not.toMatch(/35190000000|872345678901|transport-message|reaction-transport|vote-transport/);
   });
-  it('resolves quote text, author and attachment state from the authorized target row', async () => {
+  it('resolves an authorized quote before the live range and keeps the access window', async () => {
     const { db, archive, exporter, service } = harness();
     const replyTimestamp = new Date('2026-08-03T10:01:00.000Z');
     const targetTimestamp = new Date('2026-08-03T10:00:00.000Z');
@@ -548,9 +549,13 @@ describe('archive web service authorization', () => {
         });
     exporter.exportAuthorizedMessages.mockResolvedValue({ buffer: Buffer.from('<html>quote</html>') });
 
-    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired' }));
+    await service.read(request({ op: 'view', selection: { scopeId: 'scope' }, chatId: 'retired',
+      since: replyTimestamp.toISOString(), includeTimelineEvents: true }));
 
     const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
+    const originalWhere = db.waMessage.findMany.mock.calls[0]?.[0];
+    expect(JSON.stringify(originalWhere)).not.toContain(replyTimestamp.toISOString());
+    expect(JSON.stringify(originalWhere)).toContain('2026-09-01T00:00:00.000Z');
     expect(exported.messages[0].replyTo).toMatchObject({
       messageId: 'target-document', bodyText: 'Report for @David', messageType: 'document', hasMedia: true,
       authorIdentity: { displayName: 'Target Author', wids: [], lids: [], aliases: [] }

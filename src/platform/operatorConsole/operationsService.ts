@@ -3731,10 +3731,10 @@ export class OperatorConsoleOperationsService {
       order: parsed.order ?? 'desc', pageSize: parsed.pageSize, cursor: parsed.cursor,
       snapshotAt: parsed.snapshot ? new Date(parsed.snapshot) : undefined, includeAuthorIdentities: false,
       bodyPreviewCharacters: 420,
-      ...(parsed.includeTimelineEvents ? { includeTimelineEventTargets: true } : {}) });
+      ...(parsed.includeTimelineEvents ? { includeTimelineEventTargets: true, includeLiveArrivals: true } : {}) });
     const loaded = await archive.getMessageDetails({
       chatId: parsed.chatId, searchDocumentIds: page.items.map(item => item.searchDocumentId), includeExpired: false,
-      since: criteria.since, until: criteria.until, snapshotAt: new Date(page.pageInfo.asOf),
+      snapshotAt: new Date(page.pageInfo.asOf),
       stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
     });
     const byId = new Map(loaded.map(detail => [detail.searchDocumentId, detail]));
@@ -3834,6 +3834,7 @@ export class OperatorConsoleOperationsService {
     const head = page.items[0];
     const activity = await archive.latestChatActivity({
       chatId: parsed.chatId,
+      resolveChatAliases: true,
       ...(head ? { message: { id: head.searchDocumentId, at: head.timestamp } } : {})
     });
     return activity ? { ...page, activity } : page;

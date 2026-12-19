@@ -91,7 +91,7 @@ export function ChatList(props: {
   const extraFilters = [filters.fixtures !== 'both', filters.when !== 'both', Boolean(filters.state), Boolean(filters.savedBy),
     Boolean(filters.inboundTo), Boolean(filters.listKey), Boolean(filters.profileSource), Boolean(filters.profileId)].filter(Boolean).length;
   const peopleFilters = filters.filter === 'people' || filters.filter === 'all';
-  const { blocks, chats } = useMemo(() => {
+  const { blocks, chats, focused } = useMemo(() => {
     const entry = (chat: InboxChat) => chatListEntry(chat, props.typing(chat));
     const byId = new Map<string, InboxChat>();
     const remember = (chat: InboxChat) => { byId.set(chat.id, chat); return chat; };
@@ -100,10 +100,12 @@ export function ChatList(props: {
       [item.community.root, ...item.community.children, ...item.community.former.flatMap(group => group.chats)].forEach(remember);
       return block(item.community, entry);
     });
-    if (props.focusedChat && !byId.has(props.focusedChat.id)) {
-      list.push({ type: 'chat', chat: entry(remember(props.focusedChat)) });
-    }
-    return { blocks: list, chats: byId };
+    const focused = props.focusedChat;
+    const addresses = new Set(focused ? [focused.id, ...(focused.aliases ?? [])] : []);
+    const outsideList = focused && !focused.archived && ![...byId.values()].some(chat =>
+      addresses.has(chat.id) || chat.aliases?.some(alias => addresses.has(alias))) ? focused : undefined;
+    if (outsideList) list.push({ type: 'chat', chat: entry(remember(outsideList)) });
+    return { blocks: list, chats: byId, focused: outsideList };
   }, [props.inbox, props.focusedChat, props.typing, draftRevision]);
 
   const presence = (shown: ChatListEntry) => {
@@ -167,8 +169,8 @@ export function ChatList(props: {
   return <aside className="conversation-rail" aria-label="Chats">
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
 
-    {props.focusedChat && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
-    {props.focusedChat ? favouritesUnavailable : null}
+    {focused && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
+    {focused ? favouritesUnavailable : null}
     {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
       onChange={value => props.onFilters({ filter: value })} />}

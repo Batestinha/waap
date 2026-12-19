@@ -1956,7 +1956,8 @@ function renderHtmlTimelineEntry(input: {
     ? input.message.reactionEvent.lineKey
     : input.message.id;
   const reactionTarget = input.message.reactionEvent?.lineTargetId;
-  const liveAttrs = `${input.message.liveRefresh ? ' data-archive-live-target="refresh"' : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
+  const liveTarget = input.message.liveArrival ? 'arrival' : input.message.liveRefresh ? 'refresh' : undefined;
+  const liveAttrs = `${liveTarget ? ` data-archive-live-target="${liveTarget}"` : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
   const speakerKey = input.message.speakerIdentityId ?? input.message.author.reference
     ?? (input.message.author.name || input.message.id);
   const speaker = !input.linkedMediaUrlForId || input.message.direction === 'system' ? '' : createHash('sha256')
