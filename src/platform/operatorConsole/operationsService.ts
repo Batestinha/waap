@@ -1,3 +1,8 @@
+import { readTranscriptMessageMarks, readTranscriptPollVotes, starredPageSize, type StarCursor } from '../chatState/messageMarkerReads';
+import { readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
+import { pollStateAt } from '../chatArchive/chatArchiveObjectState';
+import type { OperatorPollCard } from '../chatArchive/chatArchiveExportService';
+import { chatArchiveMessageTypeLabel } from '../chatArchive/chatArchiveService';
 import { operatorAlbumEchoRequests, operatorEchoRequests } from '../outbox/operatorMessageEcho';
 import { archiveMessageKey } from '../chatArchive/chatArchiveMessageKey';
 import { pendingMessageRetentionMs, previewOperatorMessage, type OperatorPendingMessage } from './operatorPendingMessage';
@@ -310,8 +315,31 @@ const chatArchiveDeliveryInputSchema = z.object({
   perspective: z.literal('account').optional(),
   chatId: requiredArchiveQueryParam,
   avatars: z.literal(true).optional(),
+  includeMarks: z.literal(true).optional(),
   messageIds: z.array(z.string().min(1).max(160)).min(1).max(200)
 }).strict();
+const archiveMessageReadContextSchema = z.object({
+  runtimeBindingId: requiredRuntimeBindingIdSchema,
+  viewerBindingId: requiredRuntimeBindingIdSchema.optional(),
+  perspective: z.literal('account').optional(),
+  chatId: operatorChatIdSchema.optional()
+}).strict();
+const starCursorSchema = z.object({
+  observedAt: z.string().datetime(),
+  chatId: operatorChatIdSchema,
+  stanzaId: z.string().min(1).max(160),
+  fromMe: z.boolean()
+}).strict();
+
+function decodeStarCursor(value: string | undefined): StarCursor | undefined {
+  if (!value) return;
+  try {
+    return starCursorSchema.parse(JSON.parse(Buffer.from(value, 'base64url').toString('utf8')));
+  } catch {
+    throw httpError(400, 'Invalid starred messages cursor.');
+  }
+}
+
 const chatArchiveLocationInputSchema = z.object({
   perspective: z.literal('account').optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
@@ -3927,6 +3955,78 @@ export class OperatorConsoleOperationsService {
     return viewerBindingId;
   }
 
+  private async archiveMessageReadContext(input: z.infer<typeof archiveMessageReadContextSchema>) {
+    const context = await this.resolveRuntimeContext(input);
+    if (!(await this.databaseStatus()).ok) throw httpError(503, 'Chat archive storage is unavailable.');
+    const viewer = await this.resolveArchiveViewer(context, input.viewerBindingId);
+    const perspective = conversationPerspective(input);
+    if (perspective === 'account' && viewer !== context.runtimeBindingId) {
+      throw httpError(400, 'Choose the account that owns this conversation.');
+    }
+    const archive = this.chatArchiveForRuntime(context, perspective);
+    const actorArchive = viewer === context.runtimeBindingId && perspective === 'account' ? archive
+      : this.chatArchiveForRuntime(viewer === context.runtimeBindingId ? context : await this.resolveRuntimeContext({ runtimeBindingId: viewer }), 'account');
+    return { archive, actorArchive, viewer };
+  }
+
+  private async messageMarkAddresses(chatId: string) {
+    const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
+    return chatAddresses({ chatId, aliases });
+  }
+
+  async chatArchivePinned(input: unknown) {
+    const parsed = archiveMessageReadContextSchema.extend({ chatId: operatorChatIdSchema }).parse(input);
+    const { archive, actorArchive, viewer } = await this.archiveMessageReadContext(parsed);
+    const addresses = await this.messageMarkAddresses(parsed.chatId);
+    const rows = await archive.operatorPinnedMessages(viewer, addresses);
+    const previews = await actorArchive.messagePreviewsById({ searchDocumentIds: rows.map(row => row.previewId) });
+    const byId = new Map(previews.map(preview => [preview.searchDocumentId, preview]));
+    return { items: rows.flatMap(row => {
+      const preview = byId.get(row.previewId);
+      if (!preview) return [];
+      return [{ id: row.id, senderName: preview.authorName,
+        text: preview.text || chatArchiveMessageTypeLabel(preview.type), expiresAt: row.expiry.toISOString() }];
+    }) };
+  }
+
+  async chatArchiveStarred(input: unknown) {
+    const parsed = archiveMessageReadContextSchema.extend({ cursor: z.string().regex(/^[A-Za-z0-9_-]+$/u).max(1024).optional() }).parse(input);
+    const cursor = decodeStarCursor(parsed.cursor);
+    const { archive, actorArchive, viewer } = await this.archiveMessageReadContext(parsed);
+    const addresses = parsed.chatId ? await this.messageMarkAddresses(parsed.chatId) : undefined;
+    const rows = await archive.operatorStarredMessages(viewer, addresses, cursor);
+    const page = rows.slice(0, starredPageSize);
+    const last = page.at(-1);
+    const previews = await actorArchive.messagePreviewsById({ searchDocumentIds: page.map(row => row.previewId) });
+    const byId = new Map(previews.map(preview => [preview.searchDocumentId, preview]));
+    return {
+      items: page.flatMap(row => {
+        const preview = byId.get(row.previewId);
+        if (!preview) return [];
+        return [{ id: row.id, chatId: parsed.chatId ?? preview.chatId, chatTitle: row.title || preview.chatId,
+          senderName: preview.authorName, time: preview.sentAt, text: preview.text || chatArchiveMessageTypeLabel(preview.type) }];
+      }),
+      nextCursor: rows.length > starredPageSize && last ? Buffer.from(JSON.stringify({
+        observedAt: last.observedAt.toISOString(), chatId: last.chatId, stanzaId: last.stanzaId, fromMe: last.fromMe
+      } satisfies StarCursor)).toString('base64url') : null
+    };
+  }
+
+  async chatArchiveReactions(input: unknown) {
+    const parsed = archiveMessageReadContextSchema.extend({ chatId: operatorChatIdSchema, messageId: z.string().min(1).max(160) }).parse(input);
+    const { archive, actorArchive, viewer } = await this.archiveMessageReadContext(parsed);
+    const [selected] = await archive.operatorDeliveryMessages(parsed.chatId, [parsed.messageId]);
+    if (!selected) throw httpError(404, 'Archived message was not found.');
+    const addresses = await this.messageMarkAddresses(parsed.chatId);
+    const source = await this.findOperatorMessage(viewer, parsed.chatId, selected.waMsgId, addresses);
+    if (!source || await isArchivedMessageRevoked(this.db, { runtimeBindingId: viewer, addresses, waMsgId: source.waMsgId, fromMe: source.fromMe })) {
+      throw httpError(404, 'Archived message was not found.');
+    }
+    const own = await readRuntimeAccountIdentityMatcher(this.db, [viewer]);
+    const groups = await actorArchive.operatorReactionPeople(viewer, addresses, source.waMsgId, own);
+    return { groups };
+  }
+
   async chatArchiveDelivery(input: unknown) {
     const parsed = chatArchiveDeliveryInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
@@ -3943,7 +4043,25 @@ export class OperatorConsoleOperationsService {
     }
     const messages = await archive.operatorDeliveryMessages(parsed.chatId, parsed.messageIds);
     const owned = await archiveOwnedMessages(this.db, viewer, messages);
-    return Object.fromEntries(await transcriptDelivery(this.db, viewer, messages.filter(message => owned.has(message.searchDocumentId))));
+    const delivery = Object.fromEntries(await transcriptDelivery(this.db, viewer, messages.filter(message => owned.has(message.searchDocumentId))));
+    if (!parsed.includeMarks || !parsed.viewerBindingId) return delivery;
+    const addresses = await this.messageMarkAddresses(parsed.chatId);
+    const now = new Date();
+    const targets = messages.map(message => ({ ...message, fromMe: owned.has(message.searchDocumentId) }));
+    const polls = targets.filter(message => ['poll', 'poll_creation'].includes(message.messageType));
+    const [marks, votes] = await Promise.all([
+      readTranscriptMessageMarks(this.db, viewer, addresses, targets, now),
+      readTranscriptPollVotes(this.db, viewer, addresses, polls, now)
+    ]);
+    return {
+      delivery,
+      marks: Object.fromEntries(messages.map(({ searchDocumentId }) =>
+        [searchDocumentId, marks.get(searchDocumentId) ?? { starred: false, pinExpiresAt: null }])),
+      pollSelections: Object.fromEntries(polls.map(({ searchDocumentId }) => {
+        const vote = votes.get(searchDocumentId);
+        return [searchDocumentId, !vote?.removed && vote?.payload.kind === 'poll_vote' ? vote.payload.selectedOptions : []];
+      }))
+    };
   }
 
   async chatArchiveView(input: unknown = {}) {
@@ -3990,6 +4108,9 @@ export class OperatorConsoleOperationsService {
     const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, viewerBindingId, renderedDetails);
     const operatorDelivery = parsed.mediaOnly ? undefined
       : await transcriptDelivery(this.db, viewerBindingId, renderedDetails.filter(message => embeddedOwnMessageIds.has(message.searchDocumentId)));
+    const operatorRowState = parsed.viewerBindingId && !parsed.mediaOnly ? await this.operatorTranscriptRowState(
+      viewerBindingId, parsed.chatId, renderedDetails, embeddedOwnMessageIds
+    ) : undefined;
     const outboxAddresses = new Set([parsed.chatId, ...renderedDetails.map(detail => detail.chatId)]);
     const albumChatIds = new Set([parsed.chatId]);
     if (parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size && !parsed.chatId.endsWith('@g.us')) {
@@ -4029,7 +4150,7 @@ export class OperatorConsoleOperationsService {
       }] as const;
     }));
     const document = await exporter.exportAuthorizedMessages({
-      avatarDataUrls, embeddedOwnMessageIds, operatorDelivery,
+      avatarDataUrls, embeddedOwnMessageIds, operatorDelivery, operatorRowState,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
       operatorMessageContexts,
@@ -4051,6 +4172,30 @@ export class OperatorConsoleOperationsService {
       previousCursor: page.pageInfo.previousCursor, hasPreviousPage: page.pageInfo.hasPreviousPage,
       snapshot: new Date(page.pageInfo.asOf).toISOString() } };
     return parsed.deferredMedia ? browserArchivePage(body, renderedDetails, parsed.knownRevision) : body;
+  }
+
+  private async operatorTranscriptRowState(viewer: string, chatId: string,
+    messages: Awaited<ReturnType<ChatArchiveService['getMessageDetails']>>, owned: ReadonlySet<string>) {
+    const now = new Date();
+    const addresses = await this.messageMarkAddresses(chatId);
+    const targets = messages.map(message => ({ ...message, fromMe: owned.has(message.searchDocumentId) }));
+    const [marks, votes] = await Promise.all([
+      readTranscriptMessageMarks(this.db, viewer, addresses, targets, now),
+      readTranscriptPollVotes(this.db, viewer, addresses, targets.filter(message => message.payload?.kind === 'poll'), now)
+    ]);
+    return new Map(messages.map(message => {
+      const documentId = message.searchDocumentId;
+      let poll: OperatorPollCard | undefined;
+      if (message.payload?.kind === 'poll') {
+        const { options, selectableOptionsCount, endsAt } = message.payload.poll;
+        const vote = votes.get(documentId);
+        const state = pollStateAt(vote ? [vote] : [], now, options);
+        const selected = new Set(state.options.filter(option => option.voteCount > 0).map(option => option.id));
+        poll = { maximum: selectableOptionsCount, closed: Boolean(endsAt && new Date(endsAt) <= now),
+          options: new Map(options.map(option => [option.id, { name: option.name, selected: selected.has(option.id) }])) };
+      }
+      return [documentId, { documentId, marks: marks.get(documentId) ?? { starred: false, pinExpiresAt: null }, poll }] as const;
+    }));
   }
 
   async chatArchiveMessageLocation(input: unknown) {

@@ -56,7 +56,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   const ownArrivals = useMemo(createArrivalSignal, []);
   const arrivals = props.arrivalSignal ?? ownArrivals;
   useChatEvents(!props.arrivalSignal && conversationId ? runtimeBindingId ?? '' : '', hint => {
-    if (hint.kind === 'receipt' || hint.kind === 'resync') ownArrivals.notifyDelivery();
+    if (hint.kind === 'receipt' || hint.kind === 'message-state' || hint.kind === 'resync') ownArrivals.notifyDelivery();
   });
   useArchiveDelivery(frameHost, arrivals, runtimeBindingId, props.viewerBindingId, conversationId,
     Boolean(props.conversation && !conversationId.endsWith('@g.us')), props.onAuthLost);

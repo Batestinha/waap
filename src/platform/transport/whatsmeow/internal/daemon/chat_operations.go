@@ -712,7 +712,10 @@ func forwardableMessage(raw *waE2E.Message) (*waE2E.Message, error) {
 				previous = info.GetForwardingScore()
 			}
 		}
-		info := &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(previous + 1)}
+		if previous < ^uint32(0) {
+			previous++
+		}
+		info := &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(previous)}
 		content.Set(contextField, protoreflect.ValueOfMessage(info.ProtoReflect()))
 		forwarded = true
 		return false

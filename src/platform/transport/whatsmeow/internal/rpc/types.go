@@ -854,7 +854,21 @@ type AlbumAssociation struct {
 	ItemIndex      *int32 `json:"itemIndex,omitempty"`
 }
 
+type NormalizedLinkPreview struct {
+	URL           string `json:"url"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	ThumbnailJPEG []byte `json:"thumbnailJpeg,omitempty"`
+}
+
+type NormalizedMessageContent struct {
+	Forwarded       *bool                  `json:"forwarded,omitempty"`
+	ForwardingScore *uint32                `json:"forwardingScore,omitempty"`
+	LinkPreview     *NormalizedLinkPreview `json:"linkPreview,omitempty"`
+}
+
 type NormalizedMessage struct {
+	ArchiveContent    *NormalizedMessageContent         `json:"archiveContent,omitempty"`
 	AlbumAssociation  *AlbumAssociation                 `json:"albumAssociation,omitempty"`
 	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
 	NativeContent     *NativeMessageContent             `json:"nativeContent,omitempty"`

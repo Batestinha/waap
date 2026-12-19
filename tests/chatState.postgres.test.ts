@@ -1,7 +1,9 @@
+import { pinnedMessagesQuery, readTranscriptMessageMarks, readTranscriptPollVotes, starredMessagesQuery, type StarCursor } from '../src/platform/chatState/messageMarkerReads';
 import { randomUUID } from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { chooseArchiveAvatars } from '../src/platform/chatArchive/archiveAvatarChoice';
+import { readRuntimeAccountIdentityMatcher } from '../src/platform/identity/identityAddressService';
+import { archiveAvatarToken, chooseArchiveAvatars } from '../src/platform/chatArchive/archiveAvatarChoice';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 import { inboxAccountFactsQuery, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../src/platform/chatState/chatStateReads';
 import { readChatOrganization } from '../src/platform/chatState/chatOrganizationStore';
@@ -186,6 +188,146 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
         await db.$disconnect();
       }
     }
+  });
+
+  it('projects private marks, caps active pins at three and keyset-pages the acting account’s starred chats', async () => {
+    await withBindings(async (db, [sender, other]) => {
+      const now = new Date();
+      const at = (seconds: number) => new Date(now.getTime() + seconds * 1000);
+      const group = '456@g.us';
+      const otherChat = '987@g.us';
+      for (const binding of [sender, other]) for (const chatId of [group, otherChat]) {
+        await db.waChat.create({ data: { runtimeBindingId: binding, chatId, context: 'GROUP', displayName: 'Fixture chat' } });
+      }
+      const makeMessage = (binding: string, chatId: string, key: string, timestamp: Date) => db.waMessage.create({ data: {
+        runtimeBindingId: binding, chatId, waMsgId: `false_${chatId}_${key}_123@lid`, timestamp, messageType: 'chat',
+        searchDocument: { create: { runtimeBindingId: binding, chatId, timestamp, messageType: 'chat',
+          bodyText: key, searchText: key, bodyLength: key.length } }
+      }, include: { searchDocument: true } });
+      const messages = await db.$transaction(Array.from({ length: 34 }, (_, index) =>
+        makeMessage(sender, index < 32 ? group : otherChat, `stanza${index}`, at(-120))));
+      const foreign = await makeMessage(other, group, 'stanza0', at(-120));
+      const doc = (index: number) => messages[index]!.searchDocument!.id;
+      const store = new ChatStateStore(db, sender, { publish: vi.fn() });
+      for (let index = 0; index < messages.length; index++) {
+        await store.onMessageStar({ chatId: messages[index]!.chatId, fromMe: false, stanzaId: `stanza${index}`,
+          starred: true, at: at(-80 + index).toISOString() });
+      }
+      await new ChatStateStore(db, other, { publish: vi.fn() }).onMessageStar({
+        chatId: group, fromMe: false, stanzaId: 'stanza0', starred: true, at: at(-1).toISOString()
+      });
+      const pin = (index: number, when: number, expiry: number | null) => db.waMessage.create({ data: {
+        runtimeBindingId: sender, chatId: group, waMsgId: `pin-${index}-${when}`, timestamp: at(when), messageType: 'pin_in_chat',
+        archivePinExpiresAt: expiry === null ? null : at(expiry),
+        reply: { create: { targetWaMsgId: `false_${group}_stanza${index}_351900000001@c.us` } },
+        searchDocument: { create: { runtimeBindingId: sender, chatId: group, timestamp: at(when),
+          messageType: 'pin_in_chat', bodyText: expiry === null ? 'Unpinned a message' : 'Pinned a message', searchText: '', bodyLength: 0 } }
+      } });
+      await db.$transaction([pin(0, -9, 20), pin(1, -8, 20), pin(2, -7, 20), pin(3, -6, 20),
+        pin(4, -5, -1), pin(5, -4, 20), pin(5, -3, null)]);
+      const pinned = await db.$queryRaw<{ id: string; expiry: Date }[]>(pinnedMessagesQuery(sender, [group], now));
+      expect(pinned).toEqual([3, 2, 1].map(index => ({ id: doc(index), previewId: doc(index), expiry: at(20) })));
+      const marked = messages.slice(0, 6).map((message, index) => ({ ...message, searchDocumentId: doc(index) }));
+      const marks = await readTranscriptMessageMarks(db, sender, [group], marked, now);
+      expect(marks.get(doc(3))).toEqual({ starred: true, pinExpiresAt: at(20).toISOString() });
+      expect(marks.get(doc(4))).toEqual({ starred: true, pinExpiresAt: null });
+      expect(marks.get(doc(5))?.pinExpiresAt).toBeNull();
+      const foreignMarks = await readTranscriptMessageMarks(db, other, [group], marked, now);
+      expect(foreignMarks.get(doc(3))).toEqual({ starred: false, pinExpiresAt: null });
+      expect(foreignMarks.get(doc(0))).toEqual({ starred: true, pinExpiresAt: null });
+      const archive = new ChatArchiveService(db, sender, { runtimeBindingId: sender }).forReadBindings([sender]);
+      expect(await archive.operatorPinnedMessages(sender, [group], now)).toEqual(pinned);
+      const alternateView = archive.forReadBindings([other]);
+      expect((await alternateView.operatorStarredMessages(sender, [group], undefined, now)).map(row => row.id))
+        .toEqual([foreign.searchDocument!.id]);
+
+      type Row = Omit<StarCursor, 'observedAt'> & { id: string; observedAt: Date };
+      const first = await db.$queryRaw<Row[]>(starredMessagesQuery(sender, undefined, undefined, now));
+      expect(first.map(row => row.id)).toEqual(Array.from({ length: 31 }, (_, index) => doc(33 - index)));
+      const boundary = first[29]!;
+      const cursor = { chatId: boundary.chatId, stanzaId: boundary.stanzaId, fromMe: boundary.fromMe,
+        observedAt: boundary.observedAt.toISOString() };
+      const next = await db.$queryRaw<Row[]>(starredMessagesQuery(sender, undefined, cursor, now));
+      expect(next.map(row => row.id)).toEqual([3, 2, 1, 0].map(doc));
+      const onlyGroup = await db.$queryRaw<Row[]>(starredMessagesQuery(sender, [group], undefined, now));
+      expect(onlyGroup[0]?.id).toBe(doc(31));
+    });
+  });
+
+  it('resolves reaction people and the acting poll vote across recorded phone and LID aliases', async () => {
+    await withBindings(async (db, [sender, other]) => {
+      const now = new Date();
+      const at = (seconds: number) => new Date(now.getTime() + seconds * 1000);
+      const group = '456@g.us';
+      const ownPhone = '351900000011@c.us';
+      const ownLid = '111@lid';
+      const peer = '222@lid';
+      for (const [id, wid, displayName] of [[sender, ownPhone, 'Acting bot'], [other, peer, 'Bea']] as const) {
+        await db.waIdentity.create({ data: { id, wid, displayName,
+          ...(id === sender ? { aliases: { create: { wid: ownLid } } } : {}) } });
+        await db.whatsAppAccount.update({ where: { id }, data: { wid, identityId: id } });
+        await db.waChat.create({ data: { runtimeBindingId: id, chatId: group, context: 'GROUP' } });
+      }
+      const waMsgId = `false_${group}_POLL_${peer}`;
+      const target = await db.waMessage.create({ data: {
+        runtimeBindingId: sender, chatId: group, waMsgId, timestamp: at(-20), messageType: 'poll_creation'
+      } });
+      const react = (binding: string, id: string, reactorWid: string, emoji: string, when: number, removed = false) => db.waMessage.create({
+        data: { runtimeBindingId: binding, chatId: group, waMsgId: id, timestamp: at(when), messageType: 'reaction',
+          reaction: { create: { runtimeBindingId: binding, targetWaMsgId: `false_${group}_POLL_351900000022@c.us`,
+            reactorWid, emoji, removed, reactedAt: at(when) } } }
+      });
+      await db.$transaction([react(sender, 'own-old', ownPhone, '👏', -8), react(sender, 'own-new', ownLid, '👍', -7),
+        react(sender, 'peer', peer, '👍', -6), react(other, 'foreign', peer, '👋', -5)]);
+      const actor = await readRuntimeAccountIdentityMatcher(db, [sender]);
+      const archive = new ChatArchiveService(db, sender, { runtimeBindingId: sender });
+      expect(await archive.operatorReactionPeople(sender, [group], waMsgId, actor)).toEqual([{ emoji: '👍', people: [
+        { name: 'Bea', avatarRef: archiveAvatarToken(other), own: false },
+        { name: 'Acting bot', avatarRef: archiveAvatarToken(sender), own: true }
+      ] }]);
+      const vote = (id: string, actorWid: string, when: number, removed = false) => db.waObjectStateEvent.create({
+        data: { runtimeBindingId: sender, sourceWaMsgId: id, targetWaMessageId: target.id, targetWaMsgId: waMsgId,
+          eventKind: 'POLL_VOTE', actorWid, occurredAt: at(when), receivedAt: at(when),
+          payloadJson: { version: 1, kind: 'poll_vote', selectedOptions: removed ? [] : [{ id: 'key-1', name: 'First' }] }, removed }
+      });
+      await db.$transaction([vote('own-vote', ownPhone, -4), vote('own-clear', ownLid, -3, true), vote('peer-vote', peer, -2)]);
+      const crewCopy = [{ searchDocumentId: 'crew-document', waMsgId: `true_${group}_POLL_${peer}`, fromMe: false }];
+      const selected = await readTranscriptPollVotes(db, sender, [group], crewCopy, at(-4));
+      expect(selected.get('crew-document')?.payload).toMatchObject({ selectedOptions: [{ id: 'key-1', name: 'First' }] });
+      const cleared = await readTranscriptPollVotes(db, sender, [group], crewCopy, now);
+      expect(cleared.get('crew-document')).toMatchObject({ removed: true, payload: { selectedOptions: [] } });
+    });
+  });
+
+  it('archives new forwarding and preview metadata without putting a thumbnail in searchable text', async () => {
+    await withBindings(async (db, [sender]) => {
+      const archive = new ChatArchiveService(db, sender, { runtimeBindingId: sender });
+      const chatId = '123@lid';
+      const message = { id: 'false_123@lid_NEW', chatId, body: 'https://example.test/', type: 'chat',
+        context: 'private' as const, timestamp: new Date(), fromMe: false, authorWid: chatId, senderWid: chatId,
+        links: [], mentions: [], hasMedia: false };
+      const archiveContent = { forwarded: true, forwardingScore: 4, linkPreview: {
+        url: message.body, title: 'The link', description: 'Summary', thumbnailJpeg: '/9j/2Q=='
+      } };
+      await archive.archiveMessage({ ...message, archiveContent });
+      await archive.archiveMessage(message);
+      const detail = await archive.getMessageDetail({ chatId, waMsgId: message.id, includeActivity: false });
+      expect(detail?.archiveContent).toEqual(archiveContent);
+      const found = await db.waMessageSearchDocument.findUnique({ where: { id: detail?.searchDocumentId ?? '' } });
+      expect(found?.searchText).not.toContain(archiveContent.linkPreview.thumbnailJpeg);
+      const poll = { ...message, id: 'false_123@lid_POLL', type: 'poll_creation', body: 'Pick one',
+        archiveContent: { forwarded: true }, payload: { version: 1, kind: 'poll', poll: {
+          question: 'Pick one', options: [{ id: 'first', name: 'First', ordinal: 1 }],
+          selectableOptionsCount: 1, allowAddOption: false, hideParticipantName: false
+        } } } as const;
+      await archive.archiveMessage({ ...poll, payload: { ...poll.payload, poll: { ...poll.payload.poll, options: [...poll.payload.poll.options] } } });
+      expect(await archive.getMessageDetail({ chatId, waMsgId: poll.id, includeActivity: false }))
+        .toMatchObject({ payload: poll.payload, archiveContent: { forwarded: true } });
+      const older = { ...message, id: 'false_123@lid_OLD' };
+      await archive.archiveMessage(older);
+      await archive.archiveMessage({ ...older, isHistoryMessage: true, archiveContent });
+      expect((await archive.getMessageDetail({ chatId, waMsgId: older.id, includeActivity: false }))?.archiveContent).toBeUndefined();
+    });
   });
 
   it('coalesces forced avatar refresh requests until an attempt starts', async () => {

@@ -246,7 +246,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       ]))];
       void chatEventMatches(hint.chatId, aliases).then(matches => {
         if (!matches || selectedChat.current.crewId !== crewId || selectedChat.current.chatId !== chatId) return;
-        if (hint.kind === 'receipt') {
+        if (hint.kind === 'receipt' || hint.kind === 'message-state') {
           if (hint.bindingId === viewerBindingId) arrivals.notifyDelivery();
         } else arrivals.notify();
       }).catch(() => undefined);

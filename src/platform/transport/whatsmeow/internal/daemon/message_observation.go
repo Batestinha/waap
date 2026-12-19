@@ -818,8 +818,9 @@ func (s *Server) upsertJournalMessageLocked(
 
 func semanticMessageRevision(message rpc.NormalizedMessage) string {
 	semantic := struct {
-		AlbumAssociation  *rpc.AlbumAssociation `json:",omitempty"`
-		PinExpiresAt      string                `json:",omitempty"`
+		AlbumAssociation  *rpc.AlbumAssociation         `json:",omitempty"`
+		ArchiveContent    *rpc.NormalizedMessageContent `json:",omitempty"`
+		PinExpiresAt      string                        `json:",omitempty"`
 		ID                string
 		ChatID            string
 		AuthorWID         string
@@ -838,6 +839,7 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 		Context           string
 	}{
 		AlbumAssociation:  message.AlbumAssociation,
+		ArchiveContent:    message.ArchiveContent,
 		ID:                message.ID,
 		ChatID:            message.ChatID,
 		AuthorWID:         message.AuthorWID,
@@ -877,6 +879,9 @@ func normalizedMessageQuality(message rpc.NormalizedMessage) int {
 	}
 	if message.Payload != nil {
 		quality += 80
+	}
+	if message.ArchiveContent != nil {
+		quality += 5
 	}
 	if message.HasMedia || message.Media != nil {
 		quality += 80

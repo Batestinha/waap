@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { operateOperatorChat, operatorChatControlsForStatus, operatorGroupCapabilities } from '../src/platform/operatorConsole/whatsappOperations';
+import { chatOperationSchema, operateOperatorChat, operatorChatControlsForStatus, operatorGroupCapabilities } from '../src/platform/operatorConsole/whatsappOperations';
 import { WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET } from '../src/platform/transport/capabilities';
 import { TransportGroupNotFoundError, TransportGroupNotMemberError } from '../src/platform/transport/transportErrors';
 import type { TransportStatusSnapshot } from '../src/platform/transport/transportTypes';
@@ -18,6 +18,15 @@ describe('account-specific WhatsApp controls', () => {
     expect(transport.voteInPoll).toHaveBeenCalledTimes(1);
     expect(WHATSMEOW_DAEMON_TRANSPORT_METHOD_NAME_SET.has('voteInPoll')).toBe(true);
     expect(operatorChatControlsForStatus(undefined, method => method === 'voteInPoll').map(c => c.id)).toContain('message:vote');
+  });
+
+  it('requires explicit selections and sends an empty selection as a clear', async () => {
+    const vote = { kind: 'message', action: 'vote', messageId: 'true_12@lid_ABC' } as const;
+    const transport = { deleteChat: vi.fn(), voteInPoll: vi.fn().mockResolvedValue(true) };
+    expect(chatOperationSchema.safeParse(vote).success).toBe(false);
+    const clear = chatOperationSchema.parse({ ...vote, options: [] });
+    await expect(operateOperatorChat(transport, '12@lid', clear)).resolves.toEqual({ completed: true });
+    expect(transport.voteInPoll).toHaveBeenCalledExactlyOnceWith('12@lid', vote.messageId, [], 1);
   });
 
   it('falls back to the linked Web device only when native voting has not sent anything', async () => {

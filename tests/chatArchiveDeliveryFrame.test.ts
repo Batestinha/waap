@@ -9,11 +9,11 @@ describe('operator archive delivery frame', () => {
     const tick = { dataset: { archiveDelivery: 'msg', status: undefined as string | undefined }, hidden: true, setAttribute };
     const focus = { type: 'button' };
     const selection = { text: 'a selected message' };
-    const document = { documentElement: { lang: 'en' }, querySelectorAll: () => [tick], activeElement: focus };
+    const document = { documentElement: { lang: 'en' }, querySelectorAll: (selector: string) => selector === '[data-archive-delivery]' ? [tick] : [], activeElement: focus };
     let dispatch: (event: { source: object; data: object }) => void = () => undefined;
     const window = { parent, scrollY: 72, getSelection: () => selection,
       addEventListener: (_event: string, handler: typeof dispatch) => { dispatch = handler; } };
-    runInNewContext(ARCHIVE_DELIVERY_FRAME_SCRIPT, { document, window });
+    runInNewContext(ARCHIVE_DELIVERY_FRAME_SCRIPT, { document, window, setTimeout, clearTimeout });
     const envelope = { channel: 'wabp.archive-delivery', requestId: 5 };
     dispatch({ source: parent, data: { ...envelope, type: 'request' } });
     expect(parent.postMessage).toHaveBeenCalledWith({ ...envelope, type: 'messages', ids: ['msg'] }, '*');
@@ -32,6 +32,39 @@ describe('operator archive delivery frame', () => {
     expect(window.scrollY).toBe(72);
   });
 
+  it('patches an incoming row from a state hint and hides its pin at expiry', () => {
+    const parent = { postMessage: vi.fn() };
+    const star = { hidden: true };
+    const pin = { dataset: { archivePin: '' }, hidden: true };
+    const option = { dataset: { archivePollOptionKey: 'key-1', archivePollSelected: 'false' } };
+    const mark = { dataset: { archiveMarks: 'incoming' },
+      querySelector: (selector: string) => selector === '[data-archive-pin]' ? pin : star,
+      closest: () => ({ querySelectorAll: () => [option] }) };
+    const document = { documentElement: { lang: 'en' },
+      querySelectorAll: (selector: string) => selector === '[data-archive-marks]' ? [mark] : [] };
+    let dispatch: (event: { source: object; data: object }) => void = () => undefined;
+    const window = { parent, addEventListener: (_event: string, handler: typeof dispatch) => { dispatch = handler; } };
+    vi.useFakeTimers();
+    try {
+      runInNewContext(ARCHIVE_DELIVERY_FRAME_SCRIPT, { document, window, setTimeout, clearTimeout, Date });
+      const envelope = { channel: 'wabp.archive-delivery', requestId: 6 };
+      dispatch({ source: parent, data: { ...envelope, type: 'request' } });
+      expect(parent.postMessage).toHaveBeenCalledWith({ ...envelope, type: 'messages', ids: ['incoming'], includeMarks: true }, '*');
+      dispatch({ source: parent, data: { ...envelope, type: 'patch', marks: {
+        incoming: { starred: true, pinExpiresAt: new Date(Date.now() + 1000).toISOString() }
+      }, pollSelections: { incoming: [{ id: 'key-1' }] } } });
+      expect(option.dataset.archivePollSelected).toBe('true');
+      expect(star.hidden).toBe(false);
+      expect(pin.hidden).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(pin.hidden).toBe(true);
+      dispatch({ source: parent, data: { ...envelope, type: 'patch', marks: { incoming: { starred: false, pinExpiresAt: null } },
+        pollSelections: { incoming: [] } } });
+      expect(star.hidden).toBe(true);
+      expect(option.dataset.archivePollSelected).toBe('false');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('updates and removes a mounted avatar in place after an authenticated frame patch', () => {
     const parent = { postMessage: vi.fn() };
     const tokens = new Set(['avatar', 'avatar-image', 'archive-avatar-old']);
@@ -46,10 +79,10 @@ describe('operator archive delivery frame', () => {
       closest: () => ({ dataset: { archiveMessageId: 'message' } }),
       append: vi.fn()
     };
-    const document = { documentElement: { lang: 'en' }, querySelectorAll: () => [avatar], createElement: () => ({}) };
+    const document = { documentElement: { lang: 'en' }, querySelectorAll: (selector: string) => selector === '[data-archive-avatar-key]' ? [avatar] : [], createElement: () => ({}) };
     let dispatch: (event: { source: object; data: object }) => void = () => undefined;
     const window = { parent, addEventListener: (_event: string, handler: typeof dispatch) => { dispatch = handler; } };
-    runInNewContext(ARCHIVE_DELIVERY_FRAME_SCRIPT, { document, window });
+    runInNewContext(ARCHIVE_DELIVERY_FRAME_SCRIPT, { document, window, setTimeout, clearTimeout });
     const envelope = { channel: 'wabp.archive-delivery', requestId: 7 };
     dispatch({ source: parent, data: { ...envelope, type: 'request-avatars' } });
     expect(parent.postMessage).toHaveBeenCalledWith({ ...envelope, type: 'avatar-messages', ids: ['message'] }, '*');

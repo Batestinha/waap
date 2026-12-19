@@ -3919,6 +3919,7 @@ async function main(): Promise<void> {
         }
         if (archiveResult?.archived) {
           chatEvents.publish(archiveResult.chatId, 'message');
+          if (vote.fromMe === true) chatEvents.publish(archiveResult.chatId, 'message-state');
           await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, 'poll_vote');
         }
         if (routeDecision.disposition !== 'process') {

@@ -363,6 +363,52 @@ describe('ChatArchiveExportService', () => {
       .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(pdfInput)).buffer });
   });
 
+  it('keeps forwards and link previews in member exports and limits marks and poll choices to Chats', async () => {
+    const pdf = vi.fn(async (html: string) => Buffer.from(html));
+    const service = new ChatArchiveExportService({} as never, {} as never, pdf);
+    const link = message('https://example.test/a', { searchDocumentId: 'link',
+      archiveContent: { forwarded: true, forwardingScore: 4, linkPreview: {
+        url: 'https://example.test/a?x=1&y=2', title: '<Headline>', description: 'A short description', thumbnailJpeg: '/9j/2Q=='
+      } } });
+    const text = message('other text', { archiveContent: { forwarded: true, forwardingScore: 3,
+      linkPreview: { url: 'http://example.test/text', title: 'No picture', description: '' } } });
+    const poll = message('Pick one', { searchDocumentId: 'poll', messageType: 'poll_creation', objectView: {
+      kind: 'poll', question: 'Pick one', selectableOptionsCount: 1, totalVoters: 1,
+      allowAddOption: false, hideParticipantName: true,
+      options: [{ id: 'key-1', name: 'A & B', ordinal: 1, voteCount: 1, voters: [] }]
+    } });
+    const base = { chatId: 'group@g.us', chatTitle: 'Chat', format: 'html' as const, messages: [link, text, poll] };
+    const operatorRowState = new Map([
+      ['link', { documentId: 'link', marks: { starred: true, pinExpiresAt: '2027-01-01T00:00:00.000Z' } }],
+      ['poll', { documentId: 'poll', marks: { starred: false, pinExpiresAt: null },
+        poll: { maximum: 1, closed: true, options: new Map([['key-1', { name: 'A & B', selected: true }]]) } }]
+    ]);
+    const embedded = { ...base, presentation: 'embedded' as const, deferredMedia: true };
+    const operator = (await service.exportAuthorizedMessages({ ...embedded, operatorRowState, operatorDelivery: new Map(),
+      operatorMessageContexts: new Map(base.messages.map(row => [row.searchDocumentId, {
+        providerMessageId: row.waMsgId, fromMe: false, senderName: 'Alice'
+      }])) })).buffer.toString();
+    expect(operator).toContain('data-archive-star><svg');
+    expect(operator).toContain('data-archive-pin="2027-01-01T00:00:00.000Z"');
+    expect(operator).toContain('data-archive-poll-max="1" data-archive-poll-multiple="false" data-archive-poll-closed="true"');
+    expect(operator).toContain('data-archive-poll-option-key="key-1" data-archive-poll-option-name="A &amp; B" data-archive-poll-selected="true"');
+
+    for (const input of [embedded, base, { ...base, format: 'pdf' as const }]) {
+      const html = (await service.exportAuthorizedMessages({ ...input, operatorRowState })).buffer.toString();
+      expect(html).toContain('Forwarded many times</div>');
+      expect(html).toContain('Forwarded</div>');
+      expect(html).toContain('href="https://example.test/a?x=1&amp;y=2" target="_blank" rel="noreferrer"');
+      expect(html).toContain('&lt;Headline&gt;');
+      expect(html).toContain('src="data:image/jpeg;base64,/9j/2Q=="');
+      expect(html).toContain('rel="noreferrer"><span><strong>No picture</strong>');
+      const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, '');
+      expect(markup).not.toMatch(/data-archive-(marks|star|pin|poll|menu-context)/u);
+      expect(html).not.toContain('wabp.archive-delivery');
+    }
+    const portuguese = (await service.exportAuthorizedMessages({ ...base, locale: 'pt-PT' })).buffer.toString();
+    expect(portuguese).toContain('Reencaminhada muitas vezes');
+  });
+
   it('authorizes all three inline scripts after adding the composer bridge to an operator transcript', async () => {
     const service = new ChatArchiveExportService({} as never, {} as never);
     const row = message('Own', { searchDocumentId: 'own', fromMe: true });

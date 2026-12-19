@@ -21,6 +21,7 @@ export const normalizedMessageArchiveMetadataSchema = pluginArchiveMetadataSchem
 });
 
 export interface NormalizedMessage extends PluginNormalizedMessage {
+  archiveContent?: import('./archiveMessageContent').ArchiveMessageContent | undefined;
   archive?: z.infer<typeof normalizedMessageArchiveMetadataSchema> | undefined;
   albumAssociation?: { parentStanzaId: string; itemIndex?: number | undefined } | undefined;
   nativeContent?: import('../whatsappControls/nativeContent').NativeContent | undefined;

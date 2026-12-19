@@ -190,6 +190,7 @@ describe('shared operator archive browser', () => {
     const details = [photo('first', true, parent), photo('second', true, parent), photo('received', false, parent),
       photo('phone', true, 'PHONE-PARENT'), { ...photo('quote', true), replyTo: { messageId: parent } }];
     const db = {
+      $queryRaw: vi.fn(async () => []),
       botSetting: { findUnique: vi.fn(async () => null) },
       runtimeBinding: { findMany: vi.fn(async () => []) },
       waMessage: { findMany: vi.fn(async () => details.filter(row => row.fromMe).map(row => ({ id: row.waMessageId,

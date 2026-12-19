@@ -1,3 +1,5 @@
+import { archiveLinkPreviewSchema } from '../transport/archiveMessageContent';
+import type { MessageMarks } from '../chatState/messageMarkerReads';
 import { archiveAvatarToken } from './archiveAvatarChoice';
 import type { DeliveryTick } from '../chatState/chatStateStore';
 import { ARCHIVE_DELIVERY_FRAME_HASH, ARCHIVE_DELIVERY_FRAME_SCRIPT } from './chatArchiveDeliveryFrame';
@@ -262,6 +264,16 @@ export function isChatArchiveExportPartLimitError(error: unknown): error is Chat
 
 /** Owner-console extension; never supplied to public archive exports. */
 type OperatorDeliveryTicks = ReadonlyMap<string, { documentId: string; status: DeliveryTick | undefined }>;
+export interface OperatorPollCard {
+  maximum: number;
+  closed: boolean;
+  options: ReadonlyMap<string, { name: string; selected: boolean }>;
+}
+interface OperatorArchiveRowState {
+  documentId: string;
+  marks: MessageMarks;
+  poll?: OperatorPollCard | undefined;
+}
 export interface OperatorArchiveMessageContext { providerMessageId:string; providerKey?: string | undefined; requestId?: string | undefined; sender?:string | undefined; senderName:string; fromMe:boolean }
 export class ChatArchiveExportService {
   constructor(
@@ -275,6 +287,7 @@ export class ChatArchiveExportService {
    * selection or identity authorization and cannot broaden the supplied rows. */
   async exportAuthorizedMessages(input: {
     operatorDelivery?: ReadonlyMap<string, DeliveryTick> | undefined;
+    operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
     operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
     chatId: string; chatTitle: string; format: 'html' | 'pdf';
     messages: ChatArchiveSearchResult[]; maxBytes?: number | undefined;
@@ -362,6 +375,11 @@ export class ChatArchiveExportService {
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
         viewerIdentityIds, privateViewerPerspective: input.privateViewerPerspective,
         operatorDelivery,
+        operatorRowState: input.format === 'html' && input.presentation === 'embedded' && !input.mediaBrowser
+          && input.operatorMessageContexts && input.operatorDelivery && input.operatorRowState ? new Map(messages.flatMap(message => {
+            const state = input.operatorRowState?.get(message.searchDocumentId);
+            return state ? [[input.deferredMedia ? message.searchDocumentId : message.waMsgId, state] as const] : [];
+          })) : undefined,
         operatorMessageContexts: input.operatorMessageContexts, generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
         ...(input.offerStickerSend === false ? { offerStickerSend: false } : {}),
         ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
@@ -1292,6 +1310,7 @@ interface ArchiveRenderPart extends ChatArchiveExportDocumentPart {
 
 interface ArchiveRenderInput {
   operatorDelivery?: OperatorDeliveryTicks | undefined;
+  operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   snippet?: ArchiveSnippetPresentation | undefined;
   order?: 'asc' | 'desc' | undefined;
@@ -1542,7 +1561,10 @@ function renderTextExport(input: ArchiveRenderInput): string {
     const formText=native?.kind==='form-offer'?[native.prompt.title,native.prompt.body,...native.prompt.fields.map(f=>f.label+' — '+f.choices.map(c=>c.title).join(', ')),native.prompt.footer].filter(Boolean).join('\n')
       :native?.kind==='form-response'?formAnswerRows(native).map(row=>row.label+' — '+row.value).join('\n'):undefined;
     const object = formText===undefined ? renderObjectViewText(message) : '';
-    return `[${archiveDate(message.timestamp, input.locale)}] ${message.author.name}: ${formText??text}${object}${reply}${media}${reactions}`;
+    const forwarded = forwardedLabel(message, input.locale);
+    const preview = message.archiveContent?.linkPreview;
+    const link = preview ? '\n  ' + [preview.title, preview.description, preview.url].filter(Boolean).join(' · ') : '';
+    return `[${archiveDate(message.timestamp, input.locale)}] ${message.author.name}: ${forwarded ? forwarded + '\n  ' : ''}${formText??text}${link}${object}${reply}${media}${reactions}`;
   });
   return `${header.join('\n')}\n\n${body.join('\n')}`;
 }
@@ -1640,6 +1662,12 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
     .archive-hosted-controls .message { padding: 6px; }
     @media(hover:none) { .message-menu-button { opacity:1; } }
+    .archive-forwarded { color: currentColor; opacity: .8; font-size: .85em; font-style: italic; margin-bottom: 4px; }
+    a.archive-link-preview { display: flex; align-items: center; gap: 8px; max-width: 24rem; width: 100%; padding: 6px; margin-bottom: 5px; background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 6px; color: inherit; text-decoration: none; white-space: normal; }
+    a.archive-link-preview:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .archive-link-preview img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; }
+    .archive-link-preview span { display: block; min-width: 0; overflow-wrap: anywhere; }
+    .archive-link-preview small { display: block; opacity: .85; }
     .message-head { display: flex; gap: 10px; align-items: baseline; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
     .author { color: #87d7b4; font-weight: 600; }
     .outgoing .author { color: #d5f1e1; }
@@ -1787,6 +1815,11 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       html:not(.archive-enhanced) main #archive-view-media:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #media-panel { display: block !important; }
     }
   </style>
+  ${input.operatorRowState ? `<style>
+    .archive-message-marks { display: inline-flex; gap: 3px; align-items: center; }
+    .archive-message-marks svg { display: block; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .archive-message-marks [hidden] { display: none; }
+  </style>` : ''}
   ${input.operatorDelivery ? `<style>
     .archive-delivery:not([hidden]) { display: inline-block; inline-size: 1.5em; text-align: center; color: var(--muted); line-height: 1; user-select: none; }
     .archive-delivery::before { content: "✓✓"; letter-spacing: -.3em; padding-inline-end: .3em; }
@@ -1827,6 +1860,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       <div class="archive-message-pages" id="archive-message-pages" data-page-size="${DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE}">
       ${messagePages.map((messages, index) => renderHtmlMessagePage({
         operatorDelivery: input.operatorDelivery,
+        operatorRowState: input.operatorRowState,
         operatorMessageContexts: input.operatorMessageContexts,
         messages,
         pageNumber: index + 1,
@@ -1910,6 +1944,7 @@ function renderHtmlAgeOrderControls(timelineEntryCount: number, locale?: 'en' | 
 
 function renderHtmlMessagePage(input: {
   operatorDelivery?: OperatorDeliveryTicks | undefined;
+  operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
   messages: ChatArchiveTranscriptMessage[];
@@ -1933,6 +1968,7 @@ function renderHtmlMessagePage(input: {
     <div class="archive-message-page-entries">
       ${input.messages.map((message, pageIndex) => renderHtmlTimelineEntry({
         operatorDelivery: input.operatorDelivery,
+        operatorRowState: input.operatorRowState,
         operatorMessageContexts: input.operatorMessageContexts,
         message,
         showDay: pageIndex === 0
@@ -1952,6 +1988,7 @@ function renderHtmlMessagePage(input: {
 
 function renderHtmlTimelineEntry(input: {
   operatorDelivery?: OperatorDeliveryTicks | undefined;
+  operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   message: ChatArchiveTranscriptMessage;
   showDay: boolean;
@@ -1988,7 +2025,8 @@ function renderHtmlTimelineEntry(input: {
       input.avatarAssets,
       input.locale,
       input.offerStickerSend, Boolean(operatorContext),
-      input.message.kind === 'message' ? input.operatorDelivery?.get(input.message.id) : undefined
+      input.message.kind === 'message' ? input.operatorDelivery?.get(input.message.id) : undefined,
+      input.message.kind === 'message' ? input.operatorRowState?.get(input.message.id) : undefined
     )}
   </div>`;
 }
@@ -2057,6 +2095,12 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 11pt; font-weight: 700; }
     ${renderAvatarAssetCss(avatarAssets)}
+    .archive-forwarded { color: currentColor; opacity: .8; font-size: .85em; font-style: italic; margin-bottom: 4px; }
+    a.archive-link-preview { display: flex; align-items: center; gap: 8px; max-width: 24rem; width: 100%; padding: 6px; margin-bottom: 5px; background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 6px; color: inherit; text-decoration: none; white-space: normal; }
+    a.archive-link-preview:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .archive-link-preview img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; }
+    .archive-link-preview span { display: block; min-width: 0; overflow-wrap: anywhere; }
+    .archive-link-preview small { display: block; opacity: .85; }
     .message-head { break-after: avoid; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: #a1b8ab; font-size: 11pt; margin-bottom: 3px; }
     .author { color: #87d7b4; font-weight: 700; }
     .outgoing .author { color: #d5f1e1; }
@@ -2141,7 +2185,8 @@ function renderHtmlMessage(
   locale?: 'en' | 'pt-PT',
   offerStickerSend?: boolean,
   operatorForm = false,
-  delivery?: { documentId: string; status: DeliveryTick | undefined }
+  delivery?: { documentId: string; status: DeliveryTick | undefined },
+  operatorState?: OperatorArchiveRowState
 ): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId), locale);
@@ -2149,15 +2194,46 @@ function renderHtmlMessage(
   if (message.objectStateEvent) {
     return renderObjectStateEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
   }
-  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale, offerStickerSend, operatorForm);
+  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale, offerStickerSend, operatorForm, operatorState?.poll);
   const article = `<article class="message">
     ${renderSearchMatch(message, locale)}
-    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
+    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}${operatorState ? renderMessageMarks(operatorState, locale) : ''}</div>
+    ${renderForwardedLabel(message, locale)}
     ${renderReply(message, Boolean(linkedMediaUrlForId))}
     <div class="body">${body}</div>
     ${renderReactions(message)}${delivery ? renderDeliveryTick(delivery.documentId, delivery.status, locale) : ''}
   </article>`;
   return renderBubbleRow(message.direction, message.author, article, avatarAssets);
+}
+
+function forwardedLabel(message: ChatArchiveTranscriptMessage, locale?: ArchiveLocale): string {
+  const many = (message.archiveContent?.forwardingScore ?? 0) >= 4;
+  if (!many && !message.archiveContent?.forwarded) return '';
+  if (locale === 'pt-PT') return many ? 'Reencaminhada muitas vezes' : 'Reencaminhada';
+  return many ? 'Forwarded many times' : 'Forwarded';
+}
+
+function renderForwardedLabel(message: ChatArchiveTranscriptMessage, locale?: ArchiveLocale): string {
+  const label = forwardedLabel(message, locale);
+  return label ? `<div class="archive-forwarded">${label}</div>` : '';
+}
+
+function renderLinkPreview(message: ChatArchiveTranscriptMessage): string {
+  const preview = archiveLinkPreviewSchema.safeParse(message.archiveContent?.linkPreview).data;
+  if (!preview) return '';
+  return `<a class="archive-link-preview" href="${escapeHtml(preview.url)}" target="_blank" rel="noreferrer">${preview.thumbnailJpeg
+    ? `<img alt="" src="data:image/jpeg;base64,${escapeHtml(preview.thumbnailJpeg)}">` : ''}<span>${preview.title
+    ? `<strong>${escapeHtml(preview.title)}</strong>` : ''}${preview.description
+    ? `<small>${escapeHtml(preview.description)}</small>` : ''}<small>${escapeHtml(new URL(preview.url).host)}</small></span></a>`;
+}
+
+function renderMessageMarks(state: OperatorArchiveRowState, locale?: ArchiveLocale): string {
+  const pt = locale === 'pt-PT';
+  const expiry = state.marks.pinExpiresAt;
+  return `<span class="archive-message-marks" data-archive-marks="${escapeHtml(state.documentId)}">
+    <span role="img" aria-label="${pt ? 'Com estrela' : 'Starred'}" data-archive-star${state.marks.starred ? '' : ' hidden'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"/></svg></span>
+    <span role="img" aria-label="${pt ? 'Afixada' : 'Pinned'}" data-archive-pin="${expiry ?? ''}"${expiry ? '' : ' hidden'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M5 17h14v-2l-3-3V5h2V3H6v2h2v7l-3 3Z"/></svg></span>
+  </span>`;
 }
 
 function renderDeliveryTick(id: string, tick: DeliveryTick | undefined, locale?: 'en' | 'pt-PT'): string {
@@ -2229,7 +2305,8 @@ function renderHtmlMessageBody(
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
   locale?: 'en' | 'pt-PT',
   offerStickerSend?: boolean,
-  operatorForm = false
+  operatorForm = false,
+  operatorPoll?: OperatorPollCard
 ): string {
   const form=renderNativeForm(message,locale==='pt-PT',operatorForm);
   const blocks = form ? [form] : message.text
@@ -2237,8 +2314,10 @@ function renderHtmlMessageBody(
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
+  const preview = renderLinkPreview(message);
+  if (preview) blocks.unshift(preview);
   if (!form && message.objectView && !(message.objectView.kind === 'interactive_response' && message.text)) {
-    blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId), offerStickerSend }));
+    blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId), offerStickerSend, operatorPoll }));
   }
   const claimed = claimedArchiveMediaIds(message.objectView);
   for (const media of mediaForMessage(message)) {
@@ -2266,6 +2345,7 @@ function renderPdfMessage(
   const article = `<article class="message">
     ${renderSearchMatch(message, locale)}
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
+    ${renderForwardedLabel(message, locale)}
     ${renderReply(message)}
     <div class="body">${body}</div>
     ${renderReactions(message)}
@@ -2280,6 +2360,8 @@ function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMed
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
+  const preview = renderLinkPreview(message);
+  if (preview) blocks.unshift(preview);
   if (!form && message.objectView && !(message.objectView.kind === 'interactive_response' && message.text)) {
     blocks.push(renderObjectViewHtml(message, 'omit'));
   }
@@ -2488,7 +2570,7 @@ function renderStickerPackSummaryHtml(
 function renderObjectViewHtml(
   message: ChatArchiveTranscriptMessage,
   images: ArchiveCardImageMode = 'defer',
-  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined; offerStickerSend?: boolean | undefined } = {}
+  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined; offerStickerSend?: boolean | undefined; operatorPoll?: OperatorPollCard | undefined } = {}
 ): string {
   const view = message.objectView;
   if (!view) {
@@ -2497,27 +2579,31 @@ function renderObjectViewHtml(
   if (view.kind === 'sticker_pack') {
     return renderStickerPackHtml(message, view, images, options);
   }
-  return renderObjectViewValueHtml(view, images);
+  return renderObjectViewValueHtml(view, images, options.operatorPoll);
 }
 
 type ArchiveCardImageMode = 'defer' | 'omit';
 
 function renderObjectViewValueHtml(
   view: Exclude<NonNullable<ChatArchiveTranscriptMessage['objectView']>, { kind: 'sticker_pack' }>,
-  images: ArchiveCardImageMode = 'defer'
+  images: ArchiveCardImageMode = 'defer',
+  operatorPoll?: OperatorPollCard
 ): string {
   switch (view.kind) {
     case 'poll': {
       const options = view.options.map((option) => {
         const voters = option.voters.map((voter) => voter.displayName ?? voter.wid).join(', ');
-        return `<div class="object-option"${voters ? ` title="${escapeHtml(voters)}"` : ''}><span>${option.ordinal}. ${escapeHtml(option.name)}</span><strong>${option.voteCount}</strong></div>`;
+        const choice = operatorPoll?.options.get(option.id);
+        const attributes = choice ? ` data-archive-poll-option-key="${escapeHtml(option.id)}" data-archive-poll-option-name="${escapeHtml(choice.name)}" data-archive-poll-selected="${choice.selected}" data-archive-poll-option-ordinal="${option.ordinal}"` : '';
+        return `<div class="object-option"${attributes}${voters ? ` title="${escapeHtml(voters)}"` : ''}><span>${option.ordinal}. ${escapeHtml(option.name)}</span><strong>${option.voteCount}</strong></div>`;
       }).join('');
       const selectionRule = view.selectableOptionsCount === 1
         ? 'Choose one option'
         : view.selectableOptionsCount > 1
           ? `Choose up to ${view.selectableOptionsCount}`
           : 'Multiple selections allowed';
-      return `<section class="object-card">
+      const attributes = operatorPoll ? ` data-archive-poll-max="${operatorPoll.maximum}" data-archive-poll-multiple="${operatorPoll.maximum !== 1}" data-archive-poll-closed="${operatorPoll.closed}"` : '';
+      return `<section class="object-card"${attributes}>
         <div class="object-title">Poll · ${escapeHtml(view.question)}</div>
         <div class="meta">${escapeHtml(selectionRule)} · ${view.totalVoters} voter${view.totalVoters === 1 ? '' : 's'}${view.endsAt ? ` · Ends ${escapeHtml(view.endsAt)}` : ''}</div>
         ${options}

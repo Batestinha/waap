@@ -1,4 +1,7 @@
-import { archiveAvatarMime, avatarAddresses, chooseArchiveAvatars } from './archiveAvatarChoice';
+import { messageStanzaSql, pinnedMessagesQuery, starredMessagesQuery, type StarCursor } from '../chatState/messageMarkerReads';
+import type { readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
+import { archiveMessageContentSchema, type ArchiveMessageContent } from '../transport/archiveMessageContent';
+import { archiveAvatarMime, archiveAvatarToken, avatarAddresses, chooseArchiveAvatars } from './archiveAvatarChoice';
 import { nativeContentSchema, type NativeContent } from '../whatsappControls/nativeContent';
 import { publicMessageText } from './chatArchiveMessagePreview';
 import { isActivePinNotice, legacyPinDurationMs } from './pinNotice';
@@ -383,6 +386,7 @@ export interface ChatArchiveSearchResult {
   timestamp: Date;
   firstArchivedAt?: Date | undefined;
   messageType: string;
+  archiveContent?: ArchiveMessageContent | undefined;
   archiveViewOnce?: boolean | undefined;
   archiveDisappearing?: boolean | undefined;
   archiveDisposition?: ChatArchiveDisposition | undefined;
@@ -1051,6 +1055,7 @@ export class ChatArchiveService {
             payloadJson: true,
             hasMedia: true,
             archiveViewOnce: true,
+            archiveContentJson: true,
             archiveDisappearing: true,
             albumParentStanzaId: true,
             searchDocument: {
@@ -1099,10 +1104,19 @@ export class ChatArchiveService {
         const mergedTimestamp = earlierDate(existingMessage?.timestamp, message.timestamp);
         const mergedAuthorWid = existingMessage?.authorWid?.trim() || message.authorWid;
         const mergedHasMedia = Boolean(existingMessage?.hasMedia || message.hasMedia);
-        const mergedPayloadJson = selectArchivePayloadJson(
-          existingMessage?.payloadJson,
-          message.payload
-        );
+        const mergedPayloadJson = selectArchivePayloadJson(existingMessage?.payloadJson, message.payload);
+        const previousContent = archiveMessageContentSchema.safeParse(existingMessage?.archiveContentJson).data;
+        const observedContent = existingMessage && message.isHistoryMessage ? undefined
+          : archiveMessageContentSchema.safeParse(message.archiveContent).data;
+        const hidePreview = message.privacy?.viewOnce || existingMessage?.archiveViewOnce;
+        const preview = hidePreview ? undefined : observedContent?.linkPreview;
+        const archiveContent = Object.fromEntries(Object.entries({
+          forwarded: previousContent?.forwarded ?? observedContent?.forwarded,
+          forwardingScore: previousContent?.forwardingScore ?? observedContent?.forwardingScore,
+          linkPreview: hidePreview || editMutation ? preview : previousContent?.linkPreview ?? preview
+        }).filter(([, value]) => value !== undefined)) as Prisma.InputJsonObject;
+        const archiveContentJson = Object.keys(archiveContent).length ? archiveContent
+          : previousContent ? Prisma.DbNull : undefined;
         const parsedMergedPayload = normalizedMessagePayloadSchema.safeParse(mergedPayloadJson);
         const archiveMetadata = mergeArchiveMetadata({
           incoming: incomingArchive,
@@ -1164,6 +1178,7 @@ export class ChatArchiveService {
             archiveSourceEventId: archiveMetadata.sourceEventId ?? null,
             archiveDetectedObjectTypes: archiveDetectedObjectTypesJson(archiveMetadata.detectedObjectTypes),
             payloadJson: mergedPayloadJson,
+            ...(archiveContentJson === undefined ? {} : { archiveContentJson }),
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
@@ -1185,6 +1200,7 @@ export class ChatArchiveService {
             archiveSourceEventId: archiveMetadata.sourceEventId ?? null,
             archiveDetectedObjectTypes: archiveDetectedObjectTypesJson(archiveMetadata.detectedObjectTypes),
             payloadJson: mergedPayloadJson,
+            ...(archiveContentJson === undefined ? {} : { archiveContentJson }),
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
@@ -2535,13 +2551,44 @@ export class ChatArchiveService {
     ]);
     if (chatFilter.kind !== 'some') return [];
     return this.db.$queryRaw<Array<Pick<ChatArchiveSearchResult, 'searchDocumentId' | 'chatId' | 'waMessageId' |
-      'waMsgId' | 'fromMe' | 'authorWid' | 'timestamp'>>>`
-      SELECT d.id AS "searchDocumentId", d."waMessageId", d."chatId", d."fromMe", d."authorWid", d.timestamp, m."waMsgId"
+      'waMsgId' | 'fromMe' | 'authorWid' | 'timestamp' | 'messageType'>>>`
+      SELECT d.id AS "searchDocumentId", d."waMessageId", d."chatId", d."fromMe", d."authorWid", d.timestamp, m."waMsgId", m."messageType"
       FROM "WaMessageSearchDocument" d
       JOIN "WaMessage" m ON m.id = d."waMessageId"
       LEFT JOIN "WaMessageReply" reply ON reply."waMessageId" = m.id
       WHERE d.id = ANY(${searchDocumentIds}::text[]) AND d."chatId" = ANY(${chatFilter.chatIds}::text[])
         AND ${archiveOwnerSql(owner)} AND ${this.visibleOperatorMessageSql(new Date())}`;
+  }
+
+  async operatorPinnedMessages(binding: string, addresses: string[], now = new Date()) {
+    const visible = await this.operatorMarkedDocumentProjection(now);
+    return this.db.$queryRaw<{ id: string; previewId: string; expiry: Date }[]>(
+      pinnedMessagesQuery(binding, addresses, now, visible));
+  }
+
+  async operatorStarredMessages(binding: string, addresses: string[] | undefined, cursor: StarCursor | undefined, now = new Date()) {
+    const visible = await this.operatorMarkedDocumentProjection(now);
+    return this.db.$queryRaw<Array<Omit<StarCursor, 'observedAt'> & {
+      id: string; previewId: string; title: string | null; observedAt: Date
+    }>>(starredMessagesQuery(binding, addresses, cursor, now, visible));
+  }
+
+  private async operatorMarkedDocumentProjection(now: Date) {
+    await this.lineage();
+    const owner = await this.messageOwnerWhere();
+    const filter = this.readBindingFilter();
+    const bindings = typeof filter === 'string' ? [filter] : filter.in;
+    return Prisma.sql`
+      SELECT d.id
+      FROM "WaMessage" m
+      JOIN "WaMessageSearchDocument" d ON d."waMessageId" = m.id
+      LEFT JOIN "WaMessageReply" reply ON reply."waMessageId" = m.id
+      WHERE m."runtimeBindingId" = ANY(${bindings}::text[]) AND m."chatId" = target."chatId"
+        AND (${messageStanzaSql(Prisma.sql`m."waMsgId"`)}) = (${messageStanzaSql(Prisma.sql`target."waMsgId"`)})
+        AND (right(target."chatId", 5) = '@g.us' OR m.id = target.id)
+        AND ${archiveOwnerSql(owner)} AND ${this.visibleOperatorMessageSql(now)}
+      ORDER BY (m.id = target.id) DESC, d.id
+      LIMIT 1`;
   }
 
   private visibleOperatorMessageSql(now: Date): Prisma.Sql {
@@ -2820,7 +2867,8 @@ export class ChatArchiveService {
       this.db.waMessage.update({
         where: { id: message.id },
         data: {
-          payloadJson: Prisma.DbNull
+          payloadJson: Prisma.DbNull,
+          archiveContentJson: Prisma.DbNull
         }
       }),
       this.db.waMessageReply.deleteMany({
@@ -2985,6 +3033,41 @@ export class ChatArchiveService {
       groups.set(row.emoji, (groups.get(row.emoji) ?? new Set()).add(row.reactorWid));
     }
     return [...groups].map(([emoji, reactors]) => ({ emoji, count: reactors.size, reactors: [...reactors] }));
+  }
+
+  async operatorReactionPeople(binding: string, addresses: string[], waMsgId: string,
+    matchesAccount: Awaited<ReturnType<typeof readRuntimeAccountIdentityMatcher>>) {
+    const key = parseSerializedWhatsAppMessageId(waMsgId);
+    const stanzaId = key?.stanzaId ?? waMsgId;
+    const rows = await this.db.$queryRaw<{ emoji: string; reactorWid: string; removed: boolean }[]>`
+      SELECT r.emoji, r."reactorWid", r.removed
+      FROM "WaMessageReaction" r
+      JOIN "WaMessage" source ON source.id = r."sourceWaMessageId"
+      WHERE r."runtimeBindingId" = ${binding} AND source."chatId" = ANY(${addresses}::text[])
+        AND (${messageStanzaSql(Prisma.sql`r."targetWaMsgId"`)}) = ${stanzaId}
+        AND (r."targetWaMsgId" = ${stanzaId} OR (
+          split_part(r."targetWaMsgId", '_', 1) = ${key?.fromMe ?? false}::boolean::text
+          AND split_part(r."targetWaMsgId", '_', 2) = ANY(${addresses}::text[])
+        ))
+      ORDER BY r."reactedAt" DESC, r.id DESC
+      LIMIT 2048`;
+    const identities = await this.authorIdentities(rows.map(row => row.reactorWid));
+    const groups = new Map<string, Array<{ name: string; avatarRef: string | null; own: boolean }>>();
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const identity = identities.get(row.reactorWid);
+      const person = identity?.identityId ?? row.reactorWid;
+      const own = matchesAccount(identity?.identityId, [row.reactorWid]);
+      const slot = own ? 'acting-account' : person;
+      if (seen.has(slot)) continue;
+      seen.add(slot);
+      if (row.removed || !row.emoji) continue;
+      const people = groups.get(row.emoji) ?? [];
+      people.push({ name: identity?.displayName || (own ? 'This account' : 'Unknown participant'),
+        avatarRef: identity ? archiveAvatarToken(identity.identityId) : null, own });
+      groups.set(row.emoji, people);
+    }
+    return [...groups].map(([emoji, people]) => ({ emoji, people }));
   }
 
   /** The messages with an unexpired pin in the latest observed notice for each stanza. */
@@ -4308,6 +4391,7 @@ function archiveRowInclude() {
         messageType: true,
         archiveDisposition: true,
         archiveViewOnce: true,
+        archiveContentJson: true,
         archiveDisappearing: true,
         archiveDiagnosticType: true,
         transportProviderId: true,
@@ -4420,6 +4504,7 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
   const native=nativeContentSchema.safeParse(row.nativeContentJson);
   const parsedPayload = normalizedMessagePayloadSchema.safeParse(row.message.payloadJson);
   const payload = parsedPayload.success ? parsedPayload.data as NormalizedMessagePayload : undefined;
+  const archiveContent = archiveMessageContentSchema.safeParse(row.message.archiveContentJson).data;
   const media = (row.message.media ?? []).map(toMediaSummary);
   const archiveDisposition = parseArchiveDisposition(row.message.archiveDisposition);
   const archiveDetectedObjectTypes = parseArchiveDetectedObjectTypes(row.message.archiveDetectedObjectTypes);
@@ -4433,6 +4518,7 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     authorWid: row.authorWid,
     fromMe: row.fromMe,
     timestamp: row.timestamp,
+    ...(archiveContent ? { archiveContent } : {}),
     archiveViewOnce: row.message.archiveViewOnce ?? undefined,
     archiveDisappearing: row.message.archiveDisappearing ?? undefined,
     messageType: row.message.messageType || row.messageType,

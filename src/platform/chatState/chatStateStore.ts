@@ -170,12 +170,13 @@ export class ChatStateStore {
   ) {}
 
   async onMessageStar(star: MessageStar): Promise<void> {
-    await this.db.$executeRaw`INSERT INTO "WaMessageStar"
+    const changed = await this.db.$executeRaw`INSERT INTO "WaMessageStar"
       ("runtimeBindingId", "chatId", "stanzaId", "fromMe", "starred", "observedAt")
       VALUES (${this.bindingId}, ${star.chatId}, ${star.stanzaId}, ${star.fromMe}, ${star.starred}, ${new Date(star.at)})
       ON CONFLICT ("runtimeBindingId", "chatId", "stanzaId", "fromMe") DO UPDATE
         SET "starred" = EXCLUDED."starred", "observedAt" = EXCLUDED."observedAt"
         WHERE "WaMessageStar"."observedAt" < EXCLUDED."observedAt"`;
+    if (changed) this.events.publish(star.chatId, 'message-state');
   }
 
   async onReceipts(receipts: ChatReceipt[]): Promise<void> {
