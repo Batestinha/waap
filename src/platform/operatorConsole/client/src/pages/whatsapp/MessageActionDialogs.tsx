@@ -111,9 +111,11 @@ export function MessageWork({ jobs, close, registerStop, settled }: {
 export interface StarredItem { id: string; chatId: string; chatTitle: string; senderName: string; time: string; text: string }
 interface StarPage { items: StarredItem[]; nextCursor: string | null }
 
-export function StarredMessages({ bindings, chatId, openMessage, unstar }: {
+export function StarredMessages({ bindings, chatId, archiveBinding, openMessage, unstar }: {
   bindings: readonly { bindingId: string; name: string }[];
   chatId?: string;
+  /** The bot whose copy of a group the transcript shows. */
+  archiveBinding?: string;
   openMessage(row: StarredItem, binding: string): Promise<void>;
   unstar(row: StarredItem, binding: string): Promise<void>;
 }) {
@@ -130,7 +132,9 @@ export function StarredMessages({ bindings, chatId, openMessage, unstar }: {
       const cursor = before[bindingId]?.nextCursor;
       try {
         const next = await api<StarPage>(withQueryParams('/api/v1/chat/archive/starred', {
-          runtimeBindingId: bindingId, perspective: 'account', chatId, cursor
+          ...(archiveBinding && chatId?.endsWith('@g.us')
+            ? { runtimeBindingId: archiveBinding, viewerBindingId: bindingId } : { runtimeBindingId: bindingId, perspective: 'account' }),
+          chatId, cursor
         }), { signal });
         if (!signal.aborted) setPages(current => ({ ...current, [bindingId]: {
           items: [...(current[bindingId]?.items ?? []), ...next.items], nextCursor: next.nextCursor

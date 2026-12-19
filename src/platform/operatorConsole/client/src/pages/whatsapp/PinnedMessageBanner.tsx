@@ -6,8 +6,8 @@ import { formLabel as t } from './InlineFormEditor';
 
 interface PinnedMessage { id: string; senderName: string; text: string; expiresAt: string }
 
-export function PinnedMessageBanner({ chatId, binding, revision, jump, unpin, menu }: {
-  chatId: string; binding: string; revision: number; jump(id: string): void;
+export function PinnedMessageBanner({ chatId, binding, archiveBinding, revision, jump, unpin, menu }: {
+  chatId: string; binding: string; archiveBinding: string; revision: number; jump(id: string): void;
   menu(id: string): Promise<{ actions: readonly { id: string }[] }>;
   unpin(id: string): Promise<void>;
 }) {
@@ -19,7 +19,8 @@ export function PinnedMessageBanner({ chatId, binding, revision, jump, unpin, me
   useEffect(() => {
     const controller = new AbortController();
     void api<{ items: PinnedMessage[] }>(withQueryParams('/api/v1/chat/archive/pinned', {
-      chatId, runtimeBindingId: binding, perspective: 'account'
+      // Every bot keeps its own copy of a group message. Ask for the copy that the transcript shows.
+      chatId, runtimeBindingId: archiveBinding, viewerBindingId: binding
     }), { signal: controller.signal }).then(({ items }) => {
       if (!controller.signal.aborted) {
         setPins(items.slice(0, 3));
@@ -27,7 +28,7 @@ export function PinnedMessageBanner({ chatId, binding, revision, jump, unpin, me
       }
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [chatId, binding, revision]);
+  }, [chatId, binding, archiveBinding, revision]);
   const active = pins.filter(pin => Date.parse(pin.expiresAt) > Date.now());
   const pin = active[index % Math.max(1, active.length)];
   useEffect(() => {

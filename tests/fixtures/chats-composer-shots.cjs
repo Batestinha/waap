@@ -1519,6 +1519,10 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
             const frame = await archiveFrame(page);
             await frame.waitForSelector('[data-archive-message-id="phase-starred"]');
             assert.equal(new URL(page.url()).searchParams.get('focusMessage'), 'phase-starred');
+            assert.equal(new URL(page.url()).searchParams.get('chatId'), anaId);
+            await page.goto(origin + '/chats?runtimeBindingId=mara&chatId=' + W('90000000000412@lid') + '&headerPhase=crew-search');
+            await (await archiveFrame(page)).waitForSelector('[data-archive-message-id="phase-starred"]');
+            assert.equal(new URL(page.url()).searchParams.get('chatId'), anaId);
           }
           if (name.includes('-header-labels-')) {
             await clickTarget(page, '::-p-aria([name="Paid"][role="checkbox"])');
