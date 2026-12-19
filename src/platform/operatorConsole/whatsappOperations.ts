@@ -35,14 +35,15 @@ export async function operateOperatorChat(
     if (payload.success && payload.data.kind !== 'poll') throw new Error('Select a poll message.');
     const poll = payload.success && payload.data.kind === 'poll' ? payload.data.poll : undefined;
     const options = operation.options ?? [];
-    if (!options.length || new Set(options).size !== options.length) throw new Error('Choose distinct poll options.');
+    if (new Set(options).size !== options.length) throw new Error('Choose distinct poll options.');
+    if (poll?.endsAt && new Date(poll.endsAt) <= new Date()) throw new Error('This poll is closed.');
     if (poll && options.some(name => !poll.options.some(option => option.name === name))) {
       throw new Error('Choose options offered by this poll.');
     }
     const maximum = poll?.selectableOptionsCount;
     if (maximum && options.length > maximum) throw new Error('Too many options selected for this poll.');
     // A single selection works on older archived polls without a recorded selection limit.
-    if (maximum !== undefined || options.length === 1) {
+    if (maximum !== undefined || options.length <= 1) {
       if (await transport.voteInPoll(chatId, operation.messageId, options, maximum ?? 1)) return { completed: true };
     }
     if (!transport.operateChat) throw new Error('This account cannot vote in the selected poll with its available providers.');
@@ -86,13 +87,13 @@ export const chatOperationSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('direct-privacy'), enabled:z.boolean()}).strict(),
   z.object({kind:z.literal('disappearing'), durationSeconds:z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)])}).strict(),
   z.object({kind:z.literal('labels'),labelIds:z.array(z.string().min(1)).max(100)}).strict(),
-  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','keep','unkeep','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),expectedState:z.string().max(200).nullable().optional(),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
+  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','keep','unkeep','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote','report-to-admins']),expectedState:z.string().max(200).nullable().optional(),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string().min(1).max(1000)).max(32).optional()}).strict()
 ]).superRefine((operation,ctx) => {
   if(operation.kind !== 'message') return;
   if(operation.action === 'edit' && !operation.text) ctx.addIssue({code:'custom',message:'Enter the new text.',path:['text']});
   if(operation.action === 'react' && operation.emoji === undefined) ctx.addIssue({code:'custom',message:'Choose a reaction.',path:['emoji']});
   if(operation.action === 'forward' && !operation.destinationChatId) ctx.addIssue({code:'custom',message:'Choose a destination.',path:['destinationChatId']});
-  if(operation.action === 'vote' && !operation.options?.length) ctx.addIssue({code:'custom',message:'Choose a poll option.',path:['options']});
+  if(operation.action === 'vote' && operation.options === undefined) ctx.addIssue({code:'custom',message:'Provide the poll selections.',path:['options']});
 });
 import { nativeWebMessageSchema } from '../whatsappControls/nativeWebMessages';
 import { formAnswersSchema } from '../whatsappControls/nativeContent';

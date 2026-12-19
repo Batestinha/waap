@@ -14,6 +14,16 @@ const fact = (second: number, fields: Partial<ChatStateObservation>): ChatStateO
   ({ chatId, at: at(second), fromFullSync: false, ...fields });
 
 describe('delivery and chat-state writes', () => {
+  it('publishes a row-state hint only for a newly recorded star revision', async () => {
+    const db = { $executeRaw: vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0) };
+    const publish = vi.fn();
+    const store = new ChatStateStore(db as never, 'binding', { publish });
+    const star = { chatId, stanzaId: 'stanza', fromMe: false, starred: true, at: at(1) };
+    await store.onMessageStar(star);
+    await store.onMessageStar(star);
+    expect(publish).toHaveBeenCalledExactlyOnceWith(chatId, 'message-state');
+  });
+
   it('deduplicates recipients, keeps stronger out-of-order receipts and requires each group recipient', () => {
     const first = mergeReceipts(undefined, [receipt('read', 'one@lid', 5)], sent(2))!;
     expect(first).toMatchObject({ deliveredCount: 1, readCount: 1, deliveredAt: null, readAt: null });

@@ -7,6 +7,22 @@ export const ARCHIVE_DELIVERY_FRAME_SCRIPT = `(() => {
   const labels = ${JSON.stringify(archiveDeliveryLabels)}[document.documentElement.lang === 'pt-PT' ? 'pt-PT' : 'en'];
   const channel = 'wabp.archive-delivery';
   const ticks = () => [...document.querySelectorAll('[data-archive-delivery]')];
+  const marks = () => [...document.querySelectorAll('[data-archive-marks]')];
+  let expiryTimer;
+  const expirePins = () => {
+    clearTimeout(expiryTimer);
+    const now = Date.now();
+    let next = Infinity;
+    for (const mark of marks()) {
+      const pin = mark.querySelector('[data-archive-pin]');
+      if (!pin) continue;
+      const expiry = Date.parse(pin.dataset.archivePin);
+      pin.hidden = !(expiry > now);
+      if (!pin.hidden) next = Math.min(next, expiry);
+    }
+    if (next < Infinity) expiryTimer = setTimeout(expirePins, Math.min(next - now, 2147483647));
+  };
+  expirePins();
   let latestRequest = 0;
   let latestAvatarRequest = 0;
   const pictureUrl = ${ARCHIVE_AVATAR_DATA_URL};
@@ -45,10 +61,34 @@ export const ARCHIVE_DELIVERY_FRAME_SCRIPT = `(() => {
     }
     if (message.type === 'request') {
       latestRequest = message.requestId;
-      const ids = [...new Set(ticks().map(node => node.dataset.archiveDelivery))];
+      const markedRows = marks();
+      const ids = [...new Set([...ticks().map(node => node.dataset.archiveDelivery),
+        ...markedRows.map(node => node.dataset.archiveMarks)])];
       for (let offset = 0; offset < ids.length; offset += 200) {
-        window.parent.postMessage({ channel, type: 'messages', requestId: latestRequest, ids: ids.slice(offset, offset + 200) }, '*');
+        window.parent.postMessage({ channel, type: 'messages', requestId: latestRequest, ids: ids.slice(offset, offset + 200), ...(markedRows.length ? { includeMarks: true } : {}) }, '*');
       }
+    }
+    if (message.type === 'patch' && message.requestId === latestRequest && message.marks) {
+      for (const mark of marks()) {
+        const id = mark.dataset.archiveMarks;
+        if (!Object.hasOwn(message.marks, id)) continue;
+        const state = message.marks[id];
+        const star = mark.querySelector('[data-archive-star]');
+        const pin = mark.querySelector('[data-archive-pin]');
+        if (star) star.hidden = state.starred !== true;
+        if (pin) pin.dataset.archivePin = typeof state.pinExpiresAt === 'string' ? state.pinExpiresAt : '';
+        const choices = message.pollSelections?.[id];
+        if (!Array.isArray(choices)) continue;
+        const options = mark.closest('.message')?.querySelectorAll('[data-archive-poll-option-key]') ?? [];
+        for (const option of options) {
+          option.dataset.archivePollSelected = String(choices.some(choice => choice && (
+            (choice.id && choice.id === option.dataset.archivePollOptionKey) ||
+            (choice.name && choice.name.trim().toLowerCase() === option.dataset.archivePollOptionName.trim().toLowerCase()) ||
+            (choice.ordinal !== undefined && String(choice.ordinal) === option.dataset.archivePollOptionOrdinal)
+          )));
+        }
+      }
+      expirePins();
     }
     if (message.type === 'patch' && message.requestId === latestRequest && message.delivery) {
       for (const tick of ticks()) {

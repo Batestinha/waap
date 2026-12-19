@@ -2,7 +2,12 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"time"
+
 	"net/http"
+	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
@@ -23,7 +28,7 @@ func (s *Server) handleVoteInPoll(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := parseSerializedMessageID(request.MessageID)
 	chat, chatErr := parseJID(request.ChatID)
-	if err != nil || chatErr != nil || !sameNonADJID(pollWireJID(chat), pollWireJID(target.chat)) {
+	if err != nil || chatErr != nil {
 		writeError(w, http.StatusBadRequest, "select a poll recorded in this conversation")
 		return
 	}
@@ -37,13 +42,8 @@ func (s *Server) handleVoteInPoll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if !found || creation.CanonicalMessageID != request.MessageID {
+	if !found {
 		writeJSON(w, http.StatusOK, map[string]bool{"completed": false})
-		return
-	}
-	info, err := originalPollInfo(creation, target)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err = validatePollVoteOptions(creation.Options, request); err != nil {
@@ -55,7 +55,41 @@ func (s *Server) handleVoteInPoll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	vote, err := client.BuildPollVote(r.Context(), &info, request.Options)
+	ctx := r.Context()
+	sameChat := func(a, b types.JID) bool {
+		if sameNonADJID(pollWireJID(a), pollWireJID(b)) {
+			return true
+		}
+		return client.Store.LIDs != nil && isSaveableContactJID(a) && isSaveableContactJID(b) &&
+			sameNonADJID(appStateChatAddress(ctx, client, a), appStateChatAddress(ctx, client, b))
+	}
+	canonical, canonicalErr := parseSerializedMessageID(creation.CanonicalMessageID)
+	if canonicalErr != nil || target.fromMe != canonical.fromMe || target.stanzaID != canonical.stanzaID ||
+		!sameChat(chat, target.chat) || !sameChat(target.chat, canonical.chat) {
+		writeError(w, http.StatusBadRequest, "select a poll recorded in this conversation")
+		return
+	}
+	info, err := originalPollInfo(creation, canonical)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !info.IsGroup {
+		// whatsmeow sends private messages as a LID. Build the vote with the
+		// same address mode, using only the device's saved mappings.
+		if client.Store.LIDs != nil {
+			info.Chat = appStateChatAddress(ctx, client, info.Chat)
+			info.Sender = appStateChatAddress(ctx, client, info.Sender)
+		}
+		if info.IsFromMe && !client.Store.LID.IsEmpty() {
+			info.Sender = client.Store.LID.ToNonAD()
+		}
+		if info.Chat.Server != types.HiddenUserServer || info.Sender.Server != types.HiddenUserServer {
+			writeJSON(w, http.StatusOK, map[string]bool{"completed": false})
+			return
+		}
+	}
+	vote, err := client.BuildPollVote(ctx, &info, request.Options)
 	if errors.Is(err, whatsmeow.ErrOriginalMessageSecretNotFound) {
 		// A different linked device may still have the original poll.
 		writeJSON(w, http.StatusOK, map[string]bool{"completed": false})
@@ -65,9 +99,25 @@ func (s *Server) handleVoteInPoll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if _, err = client.SendMessage(r.Context(), info.Chat, vote); err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+	receipt, err := s.mutateTextSend(ctx, client, info.Chat, vote, whatsmeow.SendRequestExtra{})
+	if err != nil {
+		writeSendError(w, err)
 		return
+	}
+	if receipt.ID != "" && !receipt.Timestamp.IsZero() {
+		voter := platformUserWid(receipt.Sender)
+		if voter == "" {
+			voter = s.currentBotWid()
+		}
+		source := serializeMessageID(true, creation.ChatID, string(receipt.ID), voter)
+		receivedAt := time.Now()
+		update := buildPollVoteUpdate(creation, source, voter, true, whatsmeow.HashPollOptions(request.Options),
+			pollVoteInteractionTime(vote.GetPollUpdateMessage(), receipt.Timestamp, receivedAt), receivedAt)
+		if err := s.storeDurablePollVote(update); err != nil {
+			fmt.Fprintf(os.Stderr, "persist accepted poll vote event: %v\n", err)
+		}
+		s.publish(rpc.Event{Type: "poll_vote", RawType: "poll_vote", ChatID: update.PollChatID,
+			MessageID: update.PollWaMsgID, PollVote: update})
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
 }
@@ -83,6 +133,9 @@ func originalPollInfo(creation pollCreationRecord, target parsedSerializedMessag
 	chat, err := parseJID(creation.ChatID)
 	creator, creatorErr := parseJID(creation.CreatorWID)
 	chat, creator = pollWireJID(chat), pollWireJID(creator)
+	if chat.Server == types.GroupServer && !target.sender.IsEmpty() {
+		creator = pollWireJID(target.sender)
+	}
 	if err != nil || creatorErr != nil || !isSaveableContactJID(creator) || creation.StanzaID != target.stanzaID ||
 		!sameNonADJID(chat, pollWireJID(target.chat)) || (chat.Server != types.GroupServer && !isSaveableContactJID(chat)) {
 		return types.MessageInfo{}, errors.New("the original poll identity is unavailable")
@@ -95,7 +148,7 @@ func originalPollInfo(creation pollCreationRecord, target parsedSerializedMessag
 
 func validatePollVoteOptions(offered []pollOptionRecord, request pollVoteRequest) error {
 	maximum := request.MaximumSelections
-	if maximum == nil || *maximum < 0 || len(request.Options) == 0 || len(request.Options) > len(offered) ||
+	if maximum == nil || *maximum < 0 || request.Options == nil || len(request.Options) > len(offered) ||
 		(*maximum > 0 && len(request.Options) > *maximum) {
 		return errors.New("invalid number of poll selections")
 	}

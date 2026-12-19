@@ -3919,6 +3919,7 @@ async function main(): Promise<void> {
         }
         if (archiveResult?.archived) {
           chatEvents.publish(archiveResult.chatId, 'message');
+          if (vote.fromMe === true) chatEvents.publish(archiveResult.chatId, 'message-state');
           await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, 'poll_vote');
         }
         if (routeDecision.disposition !== 'process') {
@@ -4388,6 +4389,13 @@ function createRuntimeAdminActions(input: {
             }
             return operateOperatorChat(input.transport, chatId, { kind: 'inspect' });
           }
+          if (operation.kind === 'disappearing' && chatId.endsWith('@g.us')) {
+            if (!(await input.transport.getGroupCapabilities(chatId)).canChangeInfo) {
+              throw httpError(403, 'The WhatsApp account cannot change this group’s settings.');
+            }
+            await input.transport.setGroupDisappearingMessages(chatId, operation.durationSeconds);
+            return { completed: true };
+          }
           if (operation.kind === 'direct-privacy' || operation.kind === 'disappearing' || operation.kind === 'mute' || operation.kind === 'unmute') {
             if (input.transport.operateNativeChatSettings) {
               return input.transport.operateNativeChatSettings(chatId, operation);
@@ -4471,6 +4479,14 @@ function createRuntimeAdminActions(input: {
               if (operation.action !== 'delete-local' && (state.deleted || archived.archiveDisposition !== 'user_content' ||
                   archived.searchDocument?.redactedAt)) {
                 throw httpError(409, 'The message content is unavailable.');
+              }
+              if (operation.action === 'report-to-admins') {
+                if (!chatId.endsWith('@g.us') || archived.fromMe) throw httpError(400, 'Choose a received group message.');
+                await operateGroupAdministration({
+                  transport: input.transport,
+                  hasArchivedMessage: (groupId, messageId) => hasRuntimeArchivedMessage(input.db, input.config.RUNTIME_BINDING_ID, groupId, messageId)
+                }, chatId, { kind: 'report', messageId: archived.waMsgId });
+                return { completed: true };
               }
               if (isPairedMessageAction(operation.action)) {
                 const pair = messageActionPair[operation.action];

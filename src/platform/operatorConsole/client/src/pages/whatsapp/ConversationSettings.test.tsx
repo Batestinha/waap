@@ -25,7 +25,7 @@ function elements(node: React.ReactNode): React.ReactElement<Record<string, unkn
 it.each([
   { name: 'read', state: { unreadCount: 0, muted: false }, labels: ['Mark unread'], muted: false },
   { name: 'unread', state: { unreadCount: 0, markedUnread: true, mutedUntil: Date.now() + 60_000 }, labels: ['Mark read'], muted: true },
-  { name: 'unknown', state: {}, labels: ['Mark read', 'Mark unread'], muted: false }
+  { name: 'unknown', state: {}, labels: ['Mark unread'], muted: false }
 ] satisfies Array<{ name: string; state: ConversationState; labels: string[]; muted: boolean }>)(
   'shows applicable settings when read and mute state is $name', async ({ state, labels, muted }) => {
     vi.stubGlobal('React', React);

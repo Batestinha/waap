@@ -1,3 +1,4 @@
+import { archiveMessageContentSchema } from './archiveMessageContent';
 import { chatPresenceSchema, chatOrganizationActionSchema, chatOrganizationSnapshotSchema, chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, messageStarSchema, type ChatStateObserver } from './chatStateEvents';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -3647,8 +3648,9 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  const { reaction, payload, archive, nativeContent, fromPrimaryPhone, privacy, albumAssociation, ...rpcFields } = message;
+  const { reaction, payload, archive, nativeContent, fromPrimaryPhone, privacy, albumAssociation, archiveContent, ...rpcFields } = message;
   const parsedNative = nativeContentSchema.safeParse(nativeContent);
+  const parsedContent = archiveMessageContentSchema.safeParse(archiveContent);
   const albumItemIndex = albumAssociation?.itemIndex;
   const messageWithoutReaction = rpcFields as Omit<
     NormalizedMessage,
@@ -3662,6 +3664,7 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
       };
   const normalized: NormalizedMessage = {
     ...messageWithoutReaction,
+    ...(parsedContent.success ? { archiveContent: parsedContent.data } : {}),
     ...(typeof albumAssociation?.parentStanzaId === 'string' && /^[^_\s]{1,128}$/u.test(albumAssociation.parentStanzaId)
       ? { albumAssociation: {
           parentStanzaId: albumAssociation.parentStanzaId,

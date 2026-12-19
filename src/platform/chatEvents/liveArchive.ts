@@ -10,6 +10,9 @@ export async function archiveLiveMessage(
   events?: Pick<ChatEventPublisher, 'publish'>
 ) {
   const result = await archive.archiveMessageIfEligible(message, options);
-  if (result.archived && !message.isHistoryMessage) events?.publish(result.chatId, 'message');
+  if (result.archived && !message.isHistoryMessage) {
+    events?.publish(result.chatId, 'message');
+    if (message.type === 'pin_in_chat') events?.publish(result.chatId, 'message-state');
+  }
   return result;
 }

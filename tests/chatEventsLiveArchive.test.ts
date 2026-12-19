@@ -25,6 +25,13 @@ describe('live message archive hints', () => {
     expect(publish).toHaveBeenCalledExactlyOnceWith('canonical@g.us', 'message');
   });
 
+  it('refreshes older pinned rows when a pin or unpin notice is archived live', async () => {
+    const archive = { archiveMessageIfEligible: vi.fn().mockResolvedValue(archived) };
+    const publish = vi.fn();
+    await archiveLiveMessage(archive, { ...message, type: 'pin_in_chat', body: 'Unpinned a message' }, {}, { publish });
+    expect(publish.mock.calls).toEqual([[message.chatId, 'message'], [message.chatId, 'message-state']]);
+  });
+
   it('ignores ineligible writes, rejected writes and provider history sync', async () => {
     const archive = {
       archiveMessageIfEligible: vi.fn<ChatArchiveService['archiveMessageIfEligible']>()

@@ -1,10 +1,14 @@
+import { useRef, type ReactNode } from 'react';
+import { assignedBusinessLabels, BusinessLabelChips } from './BusinessChatLabels';
+import { Ellipsis, Star } from '../../components/ActionSymbols';
+import { starredTitle } from './MessageActionDialogs';
 import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { ComboRow, Section, useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, DrawerPanel, Popover, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
+import { ActionMenu, Button, DrawerPanel, Popover, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from '../../components/ActionSymbols';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag } from './conversationDirectory';
@@ -70,6 +74,7 @@ export function ChatList(props: {
   selectedId: string;
   focusedChat?: InboxChat | undefined;
   query: string;
+  messageResults?: ReactNode;
   onQuery: (text: string) => void;
   filters: ChatListFilters;
   filterChips: Array<{ id: string; label: string }>;
@@ -83,6 +88,7 @@ export function ChatList(props: {
   rowActions: (chat: InboxChat) => readonly ChatListRowAction[];
   onMore: () => void;
   moreBusy: boolean;
+  onStarred?: (() => void) | undefined;
 }): ReactElement {
   const phone = useIsPhone();
   const draftRevision = useSyncExternalStore(sessionDrafts.subscribe, sessionDrafts.revision, sessionDrafts.revision);
@@ -161,11 +167,12 @@ export function ChatList(props: {
     ? <BodyText role="status">Favorites are unavailable locally.</BodyText> : undefined;
   const { resolvedTheme } = useAppearance();
   const pt = navigator.language.startsWith('pt');
+  const scrollport = useRef<HTMLDivElement>(null);
   const headerSearch = !phone || !props.selectedId;
   const trigger = <Button size="small" variant="text"
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
     onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
-  const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
+  const count = props.inbox?.total ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
   return <aside className="conversation-rail" aria-label="Chats">
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
 
@@ -174,23 +181,32 @@ export function ChatList(props: {
     {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
       onChange={value => props.onFilters({ filter: value })} />}
-    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId}
+    <div ref={scrollport} className="conversation-list-scroll">
+    <SharedChatList scrollContainerRef={scrollport} colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId}
       forceOpen={Boolean(props.query.trim() || filters.listKey || ['unread', 'favourites'].includes(filters.filter))}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={false}
 
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={phone ? trigger : <Popover trigger="click" title="Filters" open={props.filtersOpen}
+      toolbar={<Space size={4}>{phone ? trigger : <Popover trigger="click" title="Filters" open={props.filtersOpen}
         onOpenChange={props.onFiltersOpen} content={filterPanel}>{trigger}</Popover>}
+        {props.onStarred && <ActionMenu actions={[{ key: 'starred', label: starredTitle(), icon: <Star size={16} />, onClick: props.onStarred }]}>
+          <Button size="small" variant="text" aria-label={pt ? 'Opções da lista de conversas' : 'Chat list menu'} icon={<Ellipsis size={18} />} />
+        </ActionMenu>}</Space>}
 
-      rowAside={presence}
+      rowAside={shown => {
+        const chat = chats.get(shown.id);
+        return <>{presence(shown)}{chat && <BusinessLabelChips labels={assignedBusinessLabels(chat, chat.actionBindingId ?? '', organization)} />}</>;
+      }}
       rowActions={shown => { const chat = chats.get(shown.id); return chat ? props.rowActions(chat) : []; }}
-      empty={favouritesUnavailable}
+      empty={favouritesUnavailable ?? (props.query.trim() ? <BodyText type="secondary" role="status" className="chat-search-none">{pt ? 'Nenhuma conversa com este nome' : 'No chats with this name'}</BodyText> : undefined)}
       error={props.error ? <BodyText type="danger">{props.error}</BodyText> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.moreBusy}
       listClassName="conversation-list" aria-label="Chats and people" />
 
     {count && <div className="conversation-adwaita-count">{count}</div>}
+    {props.messageResults}
+    </div>
 
     {phone && <DrawerPanel title="Filters" side="bottom" height="auto" open={props.filtersOpen} onDismiss={() => props.onFiltersOpen(false)}
       headerActions={<Button variant="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</DrawerPanel>}

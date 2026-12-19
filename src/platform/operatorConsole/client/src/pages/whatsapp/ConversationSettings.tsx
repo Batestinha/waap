@@ -4,24 +4,15 @@ import { useEffect, useState } from 'react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import {
   chatActionSuccess, chatRemovalActions, confirmChatRemoval, isChatMuted, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction,
-  requireCompleted, type ChatOperation, type ConversationState
+  requireCompleted, TIMER_OPTIONS, type ChatOperation, type ConversationState
 } from './conversationActions';
 import { ChatOrganizationSection } from './ChatOrganization';
-import { StringListInput } from '../../components/SchemaForm';
-import { conversationCapabilities } from './conversationCapabilities';
 import { Section, SettingRow } from '../../components/modern';
 
 interface ConversationDetails extends ConversationState {
   disappearingSeconds?: number;
   advancedChatPrivacy?: boolean;
 }
-
-const TIMER_OPTIONS = [
-  { value: 0, label: 'Off' },
-  { value: 86400, label: '24 hours' },
-  { value: 604800, label: '7 days' },
-  { value: 7776000, label: '90 days' }
-];
 
 export function ConversationSettings(props: {
   runtimeBindingId: string;
@@ -30,13 +21,11 @@ export function ConversationSettings(props: {
   onOrganizationChanged?: (() => void) | undefined;
 }) {
   const { toast, dialogs } = useFeedback();
-  const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
   const [detail, setDetail] = useState<ConversationDetails>();
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [duration, setDuration] = useState<number>();
-  const [canLabel, setCanLabel] = useState(false);
   const { runtimeBindingId, chatId } = props;
 
   useEffect(() => {
@@ -49,11 +38,6 @@ export function ConversationSettings(props: {
     }).catch(error => {
       if (!controller.signal.aborted) setError(errorMessage(error));
     });
-    void conversationCapabilities(runtimeBindingId, chatId).then(caps => {
-      if (!controller.signal.aborted) setCanLabel(caps.chatControls?.some(
-        control => control.id === 'labels' && control.availability?.enabled === true
-      ) ?? false);
-    }).catch(() => undefined);
     return () => controller.abort();
   }, [runtimeBindingId, chatId, revision]);
 
@@ -81,9 +65,7 @@ export function ConversationSettings(props: {
 
   const nativeLink = (panel: string) => withQueryParams('/native-ui', { runtimeBindingId, chatId, nativePanel: panel });
   const panels = [
-    ['search', 'Search this chat'], ['media', 'Media, links and documents'],
-    ['starred', 'Starred messages'], ['security', 'Encryption'],
-    ['lock', 'Chat lock'], ['report', 'Report to WhatsApp']
+    ['security', 'Encryption'], ['lock', 'Chat lock']
   ];
 
   return <Section title="Notifications and chat settings">
@@ -116,23 +98,7 @@ export function ConversationSettings(props: {
         </Space>
       </SettingRow>
     </div>
-    <Space direction="vertical" className="full-width">
-      <Button disabled={busy} onClick={() => {
-        setBusy(true);
-        setError('');
-        void api<{ id: string; body: string }[]>('/api/v1/whatsapp/chat-actions', {
-          method: 'POST', bodyJson: { runtimeBindingId, chatId, operation: { kind: 'pinned-messages' } }
-        }).then(setPinnedMessages).catch(error => setError(errorMessage(error))).finally(() => setBusy(false));
-      }}>View pinned messages</Button>
-      {pinnedMessages?.length === 0 ? <BodyText type="secondary">No pinned messages</BodyText> : null}
-      {pinnedMessages?.map(item => <div key={item.id} className="m-row">{item.body || 'Pinned media'}</div>)}
-    </Space>
     <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} onChanged={props.onOrganizationChanged} />
-    {canLabel ? <Button disabled={busy} onClick={() => {
-      let labelIds: string[] = [];
-      dialogs.confirm({ title: 'WhatsApp Business labels', content: <StringListInput placeholder="Label IDs" onChange={values => { labelIds = values; }} />,
-        confirm: { label: 'Save labels', onPress: () => apply({ kind: 'labels', labelIds }) },});
-    }}>Business labels</Button> : null}
     <Space wrap>
       {chatRemovalActions.map(action => <Button destructive key={action.kind} disabled={busy}
         onClick={() => confirmChatRemoval(dialogs, action, () => apply({ kind: action.kind }, undefined, true))}>{action.label}</Button>)}

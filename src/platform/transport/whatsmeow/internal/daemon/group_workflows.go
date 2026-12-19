@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -47,11 +48,12 @@ func (s *Server) handleNativeGroupWorkflow(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusForbidden, "this group has not enabled reports to admins")
 			return
 		}
-		if id := strings.TrimSpace(request.Message); id == "" || len(id) > 160 {
-			writeError(w, http.StatusBadRequest, "a message ID is required")
+		id, err := groupReportStanza(request.Message, info.JID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := client.ReportGroupMessageToAdmins(ctx, info.JID, request.Message); err != nil {
+		if err := client.ReportGroupMessageToAdmins(ctx, info.JID, id); err != nil {
 			writeProviderError(w, err)
 			return
 		}
@@ -126,4 +128,19 @@ func (s *Server) handleNativeGroupWorkflow(w http.ResponseWriter, r *http.Reques
 	default:
 		writeError(w, http.StatusBadRequest, "unknown group workflow")
 	}
+}
+
+func groupReportStanza(raw string, group types.JID) (string, error) {
+	id := strings.TrimSpace(raw)
+	if id == "" || len(id) > 160 {
+		return "", fmt.Errorf("a message ID is required")
+	}
+	if strings.HasPrefix(id, "false_") || strings.HasPrefix(id, "true_") {
+		target, err := parseSerializedMessageID(id)
+		if err != nil || target.chat != group || target.fromMe {
+			return "", fmt.Errorf("choose a received message from this group")
+		}
+		id = target.stanzaID
+	}
+	return id, nil
 }

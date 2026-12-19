@@ -1978,6 +1978,8 @@ model WaMessage {
   /// Whether the message was a disappearing one. Null: not recorded (archived before 2026-12-07).
   archiveDisappearing        Boolean?
   archivePinExpiresAt        DateTime?
+  /// Message-provided forwarding metadata and an optional inline link preview.
+  archiveContentJson         Json?
   /// Provider stanza from the item's MEDIA_ALBUM association, scoped to this binding and chat.
   albumParentStanzaId        String?
   albumItemIndex             Int?
@@ -2294,6 +2296,7 @@ model WaMessageSearchDocument {
   chat                WaChat             @relation(fields: [runtimeBindingId, chatId], references: [runtimeBindingId, chatId], onDelete: Cascade)
   mentions            WaMessageMention[]
 
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "WaMessageSearchDocument_searchText_trgm_idx")
   @@index([runtimeBindingId, chatId, timestamp])
   @@index([runtimeBindingId, chatId, paginationTimestamp, id])
   @@index([runtimeBindingId, firstArchivedAt])

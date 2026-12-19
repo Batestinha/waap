@@ -67,14 +67,20 @@ type ChatState struct {
 	Archived   *bool    `json:"archived,omitempty"`
 }
 
+type ChatOrganizationBusinessLabel struct {
+	Name  string `json:"name"`
+	Color *int32 `json:"color"`
+}
+
 type ChatOrganizationAction struct {
-	Kind   string    `json:"kind"`
-	At     int64     `json:"at"`
-	Chats  *[]string `json:"chats,omitempty"`
-	ID     string    `json:"id,omitempty"`
-	Name   *string   `json:"name"`
-	ChatID string    `json:"chatId,omitempty"`
-	Member *bool     `json:"member,omitempty"`
+	Kind          string                         `json:"kind"`
+	At            int64                          `json:"at"`
+	Chats         *[]string                      `json:"chats,omitempty"`
+	ID            string                         `json:"id,omitempty"`
+	Name          *string                        `json:"name"`
+	BusinessLabel *ChatOrganizationBusinessLabel `json:"businessLabel,omitempty"`
+	ChatID        string                         `json:"chatId,omitempty"`
+	Member        *bool                          `json:"member,omitempty"`
 }
 
 type MessageStar struct {
@@ -854,7 +860,21 @@ type AlbumAssociation struct {
 	ItemIndex      *int32 `json:"itemIndex,omitempty"`
 }
 
+type NormalizedLinkPreview struct {
+	URL           string `json:"url"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	ThumbnailJPEG []byte `json:"thumbnailJpeg,omitempty"`
+}
+
+type NormalizedMessageContent struct {
+	Forwarded       *bool                  `json:"forwarded,omitempty"`
+	ForwardingScore *uint32                `json:"forwardingScore,omitempty"`
+	LinkPreview     *NormalizedLinkPreview `json:"linkPreview,omitempty"`
+}
+
 type NormalizedMessage struct {
+	ArchiveContent    *NormalizedMessageContent         `json:"archiveContent,omitempty"`
 	AlbumAssociation  *AlbumAssociation                 `json:"albumAssociation,omitempty"`
 	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
 	NativeContent     *NativeMessageContent             `json:"nativeContent,omitempty"`

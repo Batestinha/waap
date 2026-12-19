@@ -26,6 +26,7 @@ export interface ChatArchiveTranscript {
 }
 
 export interface ChatArchiveTranscriptMessage {
+  archiveContent?: ChatArchiveSearchResult['archiveContent'];
   formState?: import('../whatsappControls/formReply').FormState | undefined;
   nativeContent?: import('../whatsappControls/nativeContent').NativeContent;
   /** Presentation-only annotation for a single-match search export. */
@@ -370,6 +371,7 @@ function transcriptMessage(
     type: message.messageType,
     typeLabel: chatArchiveMessageTypeLabel(message.messageType),
     text: displayMentions(message.bodyText, message.mentions),
+    ...(message.archiveContent ? { archiveContent: message.archiveContent } : {}),
     ...(message.formState ? {formState:message.formState}:{}),
     ...(message.nativeContent ? {nativeContent:message.nativeContent}:{}),
     ...(message.replyTo

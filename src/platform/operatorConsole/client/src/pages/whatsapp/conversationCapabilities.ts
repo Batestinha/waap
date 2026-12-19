@@ -13,7 +13,7 @@ export interface ConversationCapabilities {
   contactActions: boolean;
   messageActions?: string[];
   nativeMethods?: string[];
-  group?: { canDeleteMessages?: boolean; botIsMember?: boolean };
+  group?: { canDeleteMessages?: boolean; botIsMember?: boolean; canChangeInfo?: boolean };
 }
 
 interface Snapshot {

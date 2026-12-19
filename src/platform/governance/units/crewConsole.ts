@@ -16,6 +16,7 @@ export interface ConsoleCrewBot { bindingId: string; name: string; standing: 'em
 export interface ConsoleChatCell {
   /** The bot is enrolled in the group. */
   present: boolean;
+  canSend?: boolean | undefined;
   standsAside: boolean;
   /** The profile it uses; `follows` when Community Governor gave it (no direct choice). */
   profile: { id: string; name: string; follows: boolean } | null;
@@ -100,9 +101,11 @@ async function crewMembers(db: Pick<Db, 'botSetting' | 'runtimeBinding'>, crewId
 
 type GroupRow = { runtimeBindingId: string; chatId: string; displayName: string | null; enrollmentStatus: EnrollmentStatus; standsAside: boolean;
   whatsAppDeparture: WhatsAppGroupDeparture | null;
+  capabilitySnapshots: Array<{ canSend: boolean }>;
   chatProfiles: Array<{ botProfileId: string; directlyAttached: boolean; botProfile: { name: string } }> };
 
 const GROUP_ROW_SELECT = { runtimeBindingId: true, chatId: true, displayName: true, enrollmentStatus: true, standsAside: true, whatsAppDeparture: true,
+  capabilitySnapshots: { orderBy: { checkedAt: 'desc' as const }, take: 1, select: { canSend: true } },
   chatProfiles: { select: { botProfileId: true, directlyAttached: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' as const } } };
 
 function cellFor(group: GroupRow | undefined, dismantle?: ChatDismantle | undefined): ConsoleChatCell {
@@ -111,7 +114,7 @@ function cellFor(group: GroupRow | undefined, dismantle?: ChatDismantle | undefi
   const present = !dismantle && group.enrollmentStatus === EnrollmentStatus.ENROLLED;
   const gone = group.enrollmentStatus === EnrollmentStatus.LEFT;
   return {
-    present,
+    present, canSend: group.capabilitySnapshots?.[0]?.canSend,
     standsAside: group.standsAside,
     profile: link ? { id: link.botProfileId, name: link.botProfile.name, follows: !link.directlyAttached } : null,
     acts: present && !group.standsAside && Boolean(link),

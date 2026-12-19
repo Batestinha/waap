@@ -84,12 +84,12 @@ export function WhatsAppInfoPane(props: {
     if (id) {
       savedScroll.current = root.current?.closest('.conversation-settings')?.scrollTop ?? 0;
       next.set('info', id);
-      setParams(next, { preventScrollReset: true, state: { whatsappInfoBack: true } });
-    } else if (location.state?.whatsappInfoBack) {
+      setParams(next, { preventScrollReset: true, state: { ...location.state, whatsappInfoBack: true } });
+    } else if (location.state?.whatsappInfoBack && !root.current?.closest('#panel-settings')) {
       navigate(-1);
     } else {
       next.delete('info');
-      setParams(next, { replace: true, preventScrollReset: true });
+      setParams(next, { replace: true, preventScrollReset: true, state: location.state });
     }
   };
 

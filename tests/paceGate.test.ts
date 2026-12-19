@@ -1,3 +1,4 @@
+import { operateOperatorChat } from '../src/platform/operatorConsole/whatsappOperations';
 import { withBotSendOrigin } from '../src/platform/delivery/sendOrigin';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -69,19 +70,36 @@ function harness(policyOverrides: Partial<GroupControlGovernorPolicy> = {}, opti
   const extra = adapter as unknown as Record<string, unknown>;
   extra.markMessageRead = vi.fn(async () => undefined);
   extra.operateChat = vi.fn(async () => ({ completed: true }));
+  const votes = vi.fn(async (_chatId: string, _id: string, _options: string[], _max: number) => ({ at: now }));
+  extra.voteInPoll = async (chatId: string, id: string, selections: string[], max: number) => {
+    await votes(chatId, id, selections, max);
+    return true;
+  };
   extra.subscribeChatPresence = vi.fn(async () => undefined);
   const transport = createTestPacedTransport([{
     id: 'whatsmeow',
     adapter,
     capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'downloadMedia', 'markMessageRead', 'operateChat',
-      'getGroupMetadataSnapshot', 'getKnownChats', 'requestPairingCode', 'subscribeChatPresence'])
+      'getGroupMetadataSnapshot', 'getKnownChats', 'requestPairingCode', 'subscribeChatPresence', 'voteInPoll'])
   }], { governor, privateMessageSafety, budgetStore, policy, now: clock.now, sleep: clock.sleep });
-  return { transport, adapter, sleeps, advance: (ms: number) => { now += ms; }, now: () => now };
+  return { transport, adapter, votes, sleeps, advance: (ms: number) => { now += ms; }, now: () => now };
 }
 
 const rateLimited = (method: string) => new TransportRateLimitError({ providerId: 'whatsmeow', method, source: 'provider', outcome: 'unknown' });
 
 describe('pace gate: every call has a lane', () => {
+  it('paces native poll votes and their clears in the message lane', async () => {
+    const { transport, votes } = harness({}, { known: true });
+    const chatId = '123@g.us';
+    const operation = { kind: 'message', action: 'vote', messageId: 'false_123@g.us_POLL' } as const;
+    await operateOperatorChat(transport, chatId, { ...operation, options: ['First'] });
+    await operateOperatorChat(transport, chatId, { ...operation, options: [] });
+    const acceptedAt = await Promise.all(votes.mock.results.map(result => result.value));
+    expect(acceptedAt[1]!.at).toBeGreaterThan(acceptedAt[0]!.at);
+    expect(votes.mock.calls).toEqual([[chatId, operation.messageId, ['First'], 1], [chatId, operation.messageId, [], 1]]);
+    await transport.stop();
+  });
+
   it('covers every routed method, keeps the governor\'s queue and the message pace, and names what each local call reads', () => {
     expect(Object.keys(TRANSPORT_PACE_RULES).sort()).toEqual([...TRANSPORT_METHOD_NAMES].sort());
     for (const method of TRANSPORT_METHOD_NAMES as readonly RoutedTransportMethodName[]) {

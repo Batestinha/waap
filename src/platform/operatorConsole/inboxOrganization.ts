@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { InboxAccountRead } from '../governance/units/crewInbox';
+import type { BusinessLabel } from './crewInboxContract';
 import { normalizeOrganizationAddress, readChatOrganization } from '../chatState/chatOrganizationStore';
 
 export class InboxContactBlocks {
@@ -25,6 +26,8 @@ export class InboxContactBlocks {
 export async function readInboxOrganization(db: PrismaClient, blocks: InboxContactBlocks, bindingIds: string[], listKey?: string) {
   const favorites = new Map<string, Set<string>>();
   const lists: Array<{ key: string; name: string; bindingId: string }> = [];
+  const businessLabels: Record<string, BusinessLabel[]> = Object.create(null);
+  const businessMemberships = new Map<string, Map<string, Set<string>>>();
   let listsAvailable = false;
   let selectedMembers: Set<string> | undefined;
   for (const { runtimeBindingId: bindingId, collection, state } of await readChatOrganization(db, bindingIds)) {
@@ -35,6 +38,21 @@ export async function readInboxOrganization(db: PrismaClient, blocks: InboxConta
     }
     if (!state.snapshot) continue;
     listsAvailable = true;
+    if (state.snapshot.businessLabels) {
+      const labels = state.actions.flatMap(action => action.kind === 'list' && action.businessLabel
+        ? [{ ...action.businessLabel, id: action.id }] : []);
+      businessLabels[bindingId] = labels.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      const known = new Set(labels.map(label => label.id));
+      const byChat = new Map<string, Set<string>>();
+      for (const action of state.actions) {
+        if (action.kind !== 'membership' || !action.member || !known.has(action.id)) continue;
+        const address = normalizeOrganizationAddress(action.chatId);
+        const ids = byChat.get(address) ?? new Set<string>();
+        ids.add(action.id);
+        byChat.set(address, ids);
+      }
+      businessMemberships.set(bindingId, byChat);
+    }
     for (const action of state.actions) {
       if (action.kind !== 'list' || action.name === null) continue;
       const key = JSON.stringify([bindingId, action.id]);
@@ -48,8 +66,15 @@ export async function readInboxOrganization(db: PrismaClient, blocks: InboxConta
   return {
     summary: {
       favouritesAvailable: favorites.size > 0,
-      listsAvailable,
+      listsAvailable, businessLabels,
       lists: lists.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
+    },
+    labels(chatId: string, aliases: string[]) {
+      const addresses = [chatId, ...aliases].map(normalizeOrganizationAddress);
+      return Object.fromEntries([...businessMemberships].flatMap(([bindingId, chats]) => {
+        const ids = [...new Set(addresses.flatMap(address => [...(chats.get(address) ?? [])]))];
+        return ids.length ? [[bindingId, ids]] : [];
+      }));
     },
     match(read: InboxAccountRead) {
       const addresses = [read.chatId, ...read.aliases].map(normalizeOrganizationAddress);

@@ -309,6 +309,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
+  server.get('/api/v1/whatsapp/message-search', (request, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    if (!principal.permissions.full) return reply.code(403).send({ error: 'Operator access is required.' });
+    reply.header('cache-control', 'no-store');
+    return deps.operations.operatorMessageSearch(request.query);
+  });
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));
   server.get('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSendOffer(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.post('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSend(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));

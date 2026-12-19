@@ -493,7 +493,7 @@ describe('archive web service authorization', () => {
       searchDocumentId: 'public-message', waMessageId: 'internal-row', waMsgId: 'transport-message@g.us',
       chatId: 'retired@g.us', authorWid: '351900000001@s.whatsapp.net',
       authorIdentity: { identityId: 'author-principal', displayName: 'Alice', wids: ['351900000001@s.whatsapp.net'], lids: [], aliases: [] },
-      timestamp, messageType: 'poll_creation', bodyText: 'Hello @872', fromMe: false, hasMedia: false, media: [],
+      timestamp, messageType: 'poll_creation', archiveContent: { forwarded: true, forwardingScore: 4 }, bodyText: 'Hello @872', fromMe: false, hasMedia: false, media: [],
       mentions: [{ wid: '872345678901@lid', token: '@872', start: 6, length: 4,
         identity: { identityId: 'mentioned-principal', displayName: 'David', wids: [], lids: ['872345678901@lid'], aliases: [] } }],
       reactions: [{ sourceMessageId: 'reaction-transport-id', reactorWid: '351900000002@s.whatsapp.net', emoji: '👍', removed: false,
@@ -514,7 +514,7 @@ describe('archive web service authorization', () => {
 
     const exported = exporter.exportAuthorizedMessages.mock.calls[0]?.[0];
     expect(exported.messages[0]).toMatchObject({
-      waMsgId: 'public-message', bodyText: 'Hello @David', mentions: [],
+      waMsgId: 'public-message', bodyText: 'Hello @David', mentions: [], archiveContent: { forwarded: true, forwardingScore: 4 },
       reactions: [{ emoji: '👍', reactorIdentity: { displayName: 'Bea', wids: [], lids: [], aliases: [] } }],
       objectStateEvents: [{ eventKind: 'POLL_VOTE', actorIdentity: { displayName: 'Carlos', wids: [], lids: [], aliases: [] } }],
       objectView: { options: [{ voters: [{ displayName: 'Carlos', wid: expect.stringContaining('public-message_voter_') }] }] }

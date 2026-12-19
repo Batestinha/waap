@@ -13,7 +13,7 @@ export const chatEventSchema = z.object({
   v: z.literal(1),
   bindingId: z.string().min(1).max(CHAT_EVENT_ID_MAX_LENGTH),
   chatId: wireChatId,
-  kind: z.enum(['message', 'receipt', 'state', 'presence'])
+  kind: z.enum(['message', 'receipt', 'state', 'presence', 'message-state'])
 }).strict();
 
 // A binding-wide thumbnail invalidation uses the existing state hint.

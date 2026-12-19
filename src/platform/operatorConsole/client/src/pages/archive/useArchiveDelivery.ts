@@ -7,8 +7,13 @@ const channel = 'wabp.archive-delivery';
 const messageIds = z.array(z.string().min(1).max(160)).min(1).max(200);
 const avatarPatchSchema = z.record(z.string().nullable());
 const patchSchema = z.record(z.enum(['sent', 'delivered', 'read']));
+const markedPatchSchema = z.object({
+  delivery: patchSchema,
+  marks: z.record(z.object({ starred: z.boolean(), pinExpiresAt: z.string().datetime().nullable() })),
+  pollSelections: z.record(z.array(z.object({ id: z.string().optional(), name: z.string().optional(), ordinal: z.number().optional() })))
+});
 
-/** Keep the archive-ui frame mounted and patch only the ticks on its current messages. */
+/** Patch the current messages in the mounted archive frame. */
 export function useArchiveDelivery(
   host: RefObject<HTMLDivElement | null>, arrivals: ArrivalSignal, runtimeBindingId: string | undefined | null,
   viewerBindingId: string | undefined, chatId: string, accountPerspective: boolean, onAuthLost: () => void
@@ -21,6 +26,9 @@ export function useArchiveDelivery(
     let requestedFrame: Window | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
+    let refreshAll = false;
+    let inFlight: string[] | null | undefined;
+    const touched = new Set<string>();
     const frame = () => host.current?.querySelector('iframe')?.contentWindow ?? null;
     const refresh = () => {
       timer = undefined;
@@ -29,9 +37,18 @@ export function useArchiveDelivery(
       controller?.abort();
       controller = new AbortController();
       requestedFrame = current;
-      current.postMessage({ channel, type: 'request', requestId: ++requestId }, '*');
+      for (const id of inFlight ?? []) touched.add(id);
+      inFlight = refreshAll ? null : [...touched];
+      current.postMessage({ channel, type: 'request', requestId: ++requestId,
+        ...(inFlight ? { ids: inFlight } : {}) }, '*');
+      refreshAll = false;
+      touched.clear();
     };
-    const schedule = () => { timer ??= setTimeout(refresh, 150); };
+    const schedule = (messageId?: string) => {
+      if (messageId) touched.add(messageId);
+      else refreshAll = true;
+      timer ??= setTimeout(refresh, 150);
+    };
     const unsubscribe = arrivals.subscribeDelivery(schedule);
     const unsubscribeAvatars = arrivals.subscribeAvatars(() => {
       avatarController?.abort();
@@ -78,17 +95,21 @@ export function useArchiveDelivery(
       const batch = messageIds.safeParse(message.ids);
       if (!batch.success) return;
       const { signal } = controller;
+      const includeMarks = message.includeMarks === true && Boolean(viewerBindingId);
       const target = requestedFrame;
       const id = requestId;
       void api('/api/v1/chat/archive/delivery', {
         method: 'POST', signal,
         bodyJson: {
           chatId, runtimeBindingId, viewerBindingId, messageIds: batch.data,
+          ...(includeMarks ? { includeMarks: true } : {}),
           ...(accountPerspective ? { perspective: 'account' } : {})
         }
       }).then(value => {
         if (!signal.aborted && id === requestId && target === frame()) {
-          target.postMessage({ channel, type: 'patch', requestId: id, delivery: patchSchema.parse(value) }, '*');
+          const patch = includeMarks ? markedPatchSchema.parse(value) : { delivery: patchSchema.parse(value) };
+          inFlight = undefined;
+          target.postMessage({ channel, type: 'patch', requestId: id, ...patch }, '*');
         }
       }).catch(error => {
         if (!signal.aborted && error instanceof ApiError && error.status === 401) onAuthLost();

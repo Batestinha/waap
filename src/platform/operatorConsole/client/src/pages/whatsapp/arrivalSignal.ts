@@ -7,15 +7,15 @@
 export interface ArrivalSignal {
   subscribe: (listener: () => void) => () => void;
   notify: () => void;
-  subscribeDelivery: (listener: () => void) => () => void;
-  notifyDelivery: () => void;
+  subscribeDelivery: (listener: (messageId?: string) => void) => () => void;
+  notifyDelivery: (messageId?: string) => void;
   subscribeAvatars: (listener: () => void) => () => void;
   notifyAvatars: () => void;
 }
 
 export function createArrivalSignal(): ArrivalSignal {
   const listeners = new Set<() => void>();
-  const deliveryListeners = new Set<() => void>();
+  const deliveryListeners = new Set<(messageId?: string) => void>();
   const avatarListeners = new Set<() => void>();
   return {
     subscribe(listener) {
@@ -33,8 +33,8 @@ export function createArrivalSignal(): ArrivalSignal {
     notifyAvatars() {
       for (const listener of [...avatarListeners]) listener();
     },
-    notifyDelivery() {
-      for (const listener of [...deliveryListeners]) listener();
+    notifyDelivery(messageId) {
+      for (const listener of [...deliveryListeners]) listener(messageId);
     },
     notify() {
       for (const listener of [...listeners]) listener();

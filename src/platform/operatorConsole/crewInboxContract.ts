@@ -35,6 +35,7 @@ export interface InboxMessagePreview {
 export interface InboxBotPresence {
   bindingId: string;
   present: boolean;
+  canSend?: boolean | undefined;
   /** It answers there: it has a profile in the chat and does not stand aside. */
   acts: boolean;
   departure?: InboxDeparture | undefined;
@@ -42,6 +43,8 @@ export interface InboxBotPresence {
 
 /** A plugin's mark on a row (SDK chat surfaces, release R2). */
 export interface InboxAnnotation { pluginId: string; label: string; state?: string | undefined; tone?: 'neutral' | 'info' | 'warning' | 'critical' | undefined }
+
+export interface BusinessLabel { id: string; name: string; color: number | null }
 
 export interface InboxChat {
   id: string;
@@ -65,6 +68,7 @@ export interface InboxChat {
   favourite?: boolean;
   blocked?: boolean;
   listKeys?: string[];
+  businessLabelIds?: Record<string, string[]>;
   openable?: false;
   /** Account used for this row’s native actions. */
   actionBindingId?: string;
@@ -105,6 +109,7 @@ export interface InboxBot { bindingId: string; name: string; standing: 'employer
 export interface InboxOrganization {
   favouritesAvailable: boolean;
   listsAvailable: boolean;
+  businessLabels?: Record<string, BusinessLabel[]>;
   lists: Array<{ key: string; name: string; bindingId: string }>;
 }
 
@@ -139,6 +144,7 @@ export interface CrewInboxQuery {
   pageSize?: number | undefined;
   chatId?: string | undefined;
   unitId?: string | undefined;
+  focusBindingId?: string | undefined;
 }
 
 /** What a sort compares, for a chat or a whole community block. */

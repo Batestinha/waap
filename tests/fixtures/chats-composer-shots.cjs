@@ -21,29 +21,60 @@ async function renderFixtureTranscripts() {
   const privateId = '351910000412@s.whatsapp.net';
   const groupId = 'neigh@g.us';
   const archivedAt = new Date('2026-12-11T12:00:00Z');
-  async function render(chatId, title, rows) {
-    const operatorDelivery = new Map(), operatorMessageContexts = new Map();
-    const messages = rows.map(([id, minute, author, bodyText, tick]) => {
+  async function render(chatId, title, rows, phase = false) {
+    const operatorDelivery = new Map(), operatorMessageContexts = new Map(), operatorRowState = new Map();
+    const messages = rows.map(([id, minute, author, bodyText, tick, extra = {}]) => {
       const fromMe = Boolean(tick);
       const authorWid = fromMe ? '90001@lid' : chatId.endsWith('@s.whatsapp.net') ? chatId : `${90002 + rows.findIndex(row => row[2] === author)}@lid`;
       const waMsgId = 'message-' + id;
       if (tick) operatorDelivery.set(id, tick);
       operatorMessageContexts.set(id, { providerMessageId: waMsgId, fromMe, sender: authorWid, senderName: author,
         ...(id === 'fixture-queued-archive' ? { requestId: 'fixture-send-request' } : {}) });
+      if (phase) operatorRowState.set(id, { documentId: id, marks: { starred: id === 'phase-starred', pinExpiresAt: null },
+        ...(id === 'phase-react' ? { ownReaction: '👍' } : {}),
+        ...(id === 'phase-poll' ? { poll: { maximum: 1, closed: false, options: new Map([
+          ['north', { name: 'North trail', selected: false }], ['south', { name: 'South trail', selected: false }]
+        ]) } } : {})
+      });
       return {
         searchDocumentId: id, waMessageId: 'row-' + id, waMsgId, chatId, chatDisplayName: title,
         authorWid, authorIdentity: { identityId: authorWid, displayName: author, wids: [authorWid], lids: [], aliases: [authorWid] },
         fromMe, timestamp: minute instanceof Date ? minute : new Date(Date.UTC(2026, 11, 11, 11, minute)), messageType: 'chat',
-        bodyText, mentions: [], reactions: [], objectStateEvents: [], hasMedia: false
+        bodyText, mentions: [], reactions: [], objectStateEvents: [], hasMedia: false, ...extra
       };
     });
     const output = await exporter.exportAuthorizedMessages({
       chatId, chatTitle: title, format: 'html', locale: 'en', order: 'desc', presentation: 'embedded', deferredMedia: true,
-      generatedAt: archivedAt, messages, embeddedOwnMessageIds: new Set(operatorDelivery.keys()), operatorDelivery, operatorMessageContexts
+      generatedAt: archivedAt, messages, embeddedOwnMessageIds: new Set(operatorDelivery.keys()), operatorDelivery, operatorMessageContexts, operatorRowState
     });
     return { html: output.buffer.toString('utf8'), total: rows.length };
   }
+  const phaseRows = [
+    ...Array.from({ length: 28 }, (_, i) => [`phase-earlier-${i}`, i, 'Tomás', `Earlier message ${i + 1} about the Saturday walking route.`]),
+    ['phase-starred', 40, 'Rita Alves', 'Bring a spare map.'],
+    ['phase-react', 41, 'Rita Alves', 'Meet by the north entrance.', undefined, {
+      reactions: [
+        { sourceMessageId: 'phase-reaction-mara', reactorWid: '90001@lid', emoji: '👍', timestamp: new Date('2026-12-11T11:41:05Z') },
+        { sourceMessageId: 'phase-reaction-rita', reactorWid: '90002@lid', emoji: '👍', timestamp: new Date('2026-12-11T11:41:09Z') }
+      ]
+    }],
+    ['phase-media', 42, 'Tomás', 'Route map', undefined, { messageType: 'document', hasMedia: true,
+      media: [{ id: 'phase-map', mimeType: 'application/pdf', filename: 'route-map.pdf', sizeBytes: 120,
+        hasBinary: true, availability: 'retained', retentionClass: 'archive', storedAt: archivedAt }] }],
+    ['phase-poll', 43, 'Mara', 'Which path should we take?', 'read', { messageType: 'poll_creation', objectView: {
+      kind: 'poll', question: 'Which path should we take?', selectableOptionsCount: 1, totalVoters: 0,
+      allowAddOption: false, hideParticipantName: true, options: [
+        { id: 'north', name: 'North trail', ordinal: 1, voteCount: 0, voters: [] },
+        { id: 'south', name: 'South trail', ordinal: 2, voteCount: 0, voters: [] }
+      ]
+    } }],
+    ['phase-pin', 44, 'Rita Alves', 'Wear walking shoes.'],
+    ['phase-delete', 45, 'Mara', 'Old meeting point', 'read'],
+    ['phase-edit', 46, 'Mara', 'Meet at nine.', 'read']
+  ];
   return {
+    phaseMessages: await render('walk-sat@g.us', 'Saturday walks', phaseRows, true),
+    phaseReadOnly: await render('climb@g.us', 'Climbing partners', phaseRows),
     [privateId]: await render(privateId, 'Ana Ribeiro', [
       ['fixture-read', 46, 'Mara', 'I’ll bring the spare map.', 'read'],
       ['fixture-delivered', 48, 'Mara', 'Let’s meet by the station entrance.', 'delivered'],
@@ -265,6 +296,28 @@ const shots = [
     [`${114 + index * 2}-pending-${state}-phone`, composerChat + '&pending=' + state, 412, 915]
   ]),
   ['119-composer-stickers-waiting-desktop', composerChat + '&composer=stickers-waiting', 1440, 1000],
+  ...['reaction', 'emoji', 'reactors', 'reaction-rollback', 'selection', 'selection-unstar', 'selection-media', 'forward',
+    'forward-limit', 'forward-progress', 'forward-result', 'forward-stop', 'delete-confirm', 'delete-local', 'pinned',
+    'starred-chat', 'starred-crew', 'vote', 'unread-actions', 'read-only', 'vote-failed', 'delete-result'].flatMap((state, index) => {
+    const url = state === 'starred-crew' ? list : state === 'read-only'
+      ? '/chats?runtimeBindingId=mara&chatId=' + W('climb@g.us') : composerChat;
+    return [
+      [`${120 + index * 2}-message-actions-${state}-desktop`, url + '&messageActions=' + state, 1440, 1000],
+      [`${121 + index * 2}-message-actions-${state}-phone`, url + '&messageActions=' + state, 390, 844]
+    ];
+  }),
+  ...[
+    ['settings', composerChat], ['settings-plugin', composerChat + '&panel=settings&info=plugin-official.event-manager-events&section=events'],
+    ['group-menu', composerChat], ['private-menu', ana + '&live=online'], ['unblock', '/chats?runtimeBindingId=mara&chatId=' + W(ruiId) + '&live=online'],
+    ['labels', composerChat], ['crew-search', '/chats?runtimeBindingId=mara&inbox=list&query=map'], ['chat-search', composerChat],
+    ['report', composerChat], ['media', composerChat], ['mute-durations', composerChat],
+    ['short-search', '/chats?runtimeBindingId=mara&inbox=list&query=ma'], ['limited-group', composerChat]
+  ].flatMap(([state, url], index) => {
+    return [
+      [`${164 + index * 2}-header-${state}-desktop`, url + '&headerPhase=' + state, 1440, 1000],
+      [`${165 + index * 2}-header-${state}-phone`, url + '&headerPhase=' + state, 390, 844]
+    ];
+  }),
 ];
 
 async function waitForState(page, description, read, matches) {
@@ -489,8 +542,8 @@ async function checkLiveShot(page, name) {
   if (/^(30|31)-/.test(name)) {
     await page.waitForSelector('[role="menu"]', { visible: true });
     const labels = await page.$$eval('[role="menuitem"]', nodes => nodes.map(node => node.textContent.trim()));
-    assert.ok(labels.includes('Mark read'), 'Show Mark read');
-    assert.equal(labels.includes('Mark unread'), name.startsWith('31-'), 'Show Mark unread when the state is unknown');
+    assert.equal(labels.includes('Mark read'), name.startsWith('30-'), 'Only show Mark read for unread chats');
+    assert.equal(labels.includes('Mark unread'), name.startsWith('31-'), 'Mark unread is available without a read marker');
   }
   if (/^(32|33)-/.test(name)) {
     const unread = name.startsWith('32-');
@@ -981,7 +1034,385 @@ async function checkComposerShot(page, name) {
   }
 }
 
+async function checkMessageActions(page, state) {
+  const ui = name => `[data-ui="${name}"]`;
+  const message = id => `[data-archive-message-id="phase-${id}"]`;
+  const wait = selector => page.waitForSelector(selector, { visible: true });
+  const button = name => `::-p-aria([name="${name}"][role="button"])`;
+  const entry = name => `::-p-aria([name="${name}"][role="menuitem"])`;
+  const action = async name => {
+    await page.waitForSelector(entry(name), { visible: true });
+    await page.click(entry(name));
+  };
+  if (state === 'starred-crew') {
+    await clickTarget(page, button('Chat list menu'));
+    await action('Starred messages');
+    await wait(ui('starred-messages'));
+    await clickTarget(page, button('Load more'));
+    await page.waitForFunction(() => document.querySelector('[data-ui="starred-messages"]')?.textContent.includes('Document'));
+    return;
+  }
+  const frame = await archiveFrame(page);
+  await frame.waitForSelector('html.archive-hosted-controls');
+  // Headless Chrome always reports no mouse. Desktop shots have one, so they drop the touch-only rules.
+  if (page.viewport().width >= 768) {
+    await frame.evaluate(() => {
+      for (const sheet of document.styleSheets) {
+        for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+          const { conditionText } = sheet.cssRules[i];
+          if (conditionText?.replace(/\s/g, '') === '(hover:none)') sheet.deleteRule(i);
+        }
+      }
+    });
+  }
+  if (state === 'read-only') {
+    await frame.waitForSelector(message('poll'));
+    assert.equal(await frame.$('.archive-react-button, .archive-select-message, .archive-poll-submit, [data-archive-marks]'), null);
+    return;
+  }
+  const menu = async (id, name) => {
+    const trigger = message(id) + ' .message-menu-button';
+    await frame.waitForSelector(trigger);
+    await frame.click(trigger);
+    await action(name);
+  };
+  const react = async (viaMenu = false) => {
+    // Touch screens react through the message menu.
+    if (viaMenu || page.viewport().width < 768) await menu('react', 'React');
+    else await frame.click(message('react') + ' .archive-react-button');
+    await wait(ui('message-reaction-bar'));
+    await page.waitForSelector('button[aria-label="React ❤️"]:not([disabled])', { visible: true });
+  };
+  const select = id => menu(id, 'Select');
+  const selectMore = async id => {
+    await frame.waitForSelector(message(id) + ' .archive-select-message');
+    await frame.click(message(id) + ' .archive-select-message');
+  };
+  const activeSelection = async text => {
+    await wait(ui('message-selection'));
+    await page.waitForFunction(value => document.querySelector('[data-ui="message-selection"] [aria-disabled="false"]')?.textContent &&
+      document.querySelector('[data-ui="message-selection"]')?.textContent.includes(value), {}, text);
+  };
+  if (state === 'reaction' || state === 'emoji' || state === 'reaction-rollback') {
+    await react(state === 'emoji');
+    assert.equal(await page.$eval('button[aria-label="Remove reaction 👍"]', node => node.getAttribute('aria-pressed')), 'true');
+    if (state === 'emoji') {
+      await clickTarget(page, button('More reactions'));
+      await page.waitForSelector('input[aria-label="Search emoji"]', { visible: true });
+    }
+    if (state === 'reaction-rollback') {
+      await clickTarget(page, button('React ❤️'));
+      await frame.waitForSelector(message('react') + ' button.reaction[aria-label*="❤️"]');
+      await frame.waitForFunction(selector => !document.querySelector(selector + ' button.reaction[aria-label*="❤️"]') &&
+        Boolean(document.querySelector(selector + ' button.reaction[aria-label*="👍"][aria-label*="your reaction"]')), {}, message('react'));
+    }
+    return;
+  }
+  if (state === 'reactors') {
+    await frame.click(message('react') + ' button.reaction');
+    await wait(ui('message-reactors'));
+    assert.match(await page.$eval(ui('message-reactors'), node => node.textContent), /Rita Alves.*Mara/s);
+    return;
+  }
+  if (state.startsWith('selection')) {
+    await select(state === 'selection-media' ? 'media' : 'starred');
+    if (state === 'selection') await selectMore('react');
+    await activeSelection(state === 'selection' ? '2 selected' : '1 selected');
+    const enabled = state === 'selection-unstar' ? 'Unstar' : state === 'selection-media' ? 'Download' : 'Star';
+    await wait(`${ui('message-selection')} [aria-label="${enabled}"][aria-disabled="false"]`);
+    if (state === 'selection') await wait(`${ui('message-selection')} [aria-label^="Download:"][aria-disabled="true"]`);
+    return;
+  }
+  if (state === 'delete-confirm' || state === 'delete-local' || state === 'delete-result') {
+    await select('delete');
+    if (state === 'delete-local') await selectMore('react');
+    await activeSelection(state === 'delete-local' ? '2 selected' : '1 selected');
+    await clickTarget(page, button('Delete'));
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-ui="modal"]')].some(dialog => dialog.textContent.includes('Delete messages?')));
+    assert.equal((await page.$$('[data-ui="modal"] [role="radiogroup"]')).length, state === 'delete-local' ? 0 : 1);
+    if (state === 'delete-result') {
+      await clickTarget(page, button('Delete'));
+      await frame.waitForSelector(message('delete') + '[data-archive-deleted]');
+      await page.waitForFunction(() => !document.querySelector('[data-ui="message-work"]') &&
+        [...document.querySelectorAll('[data-ui="toast"]')].some(toast => toast.textContent.includes('Deleted.')) &&
+        !document.querySelector('[data-ui="message-selection"]'));
+    }
+    return;
+  }
+  if (state.startsWith('forward')) {
+    if (state === 'forward') {
+      await select('react');
+      await selectMore('starred');
+      await activeSelection('2 selected');
+      await clickTarget(page, button('Forward'));
+    } else await menu('react', 'Forward');
+    await wait(ui('forward-choices'));
+    const candidates = ui('forward-choices') + ' .message-action-list-row';
+    await wait(candidates);
+    if (state === 'forward-limit') {
+      for (let i = 0; i < 5; i++) await page.click(`${candidates}:not([aria-pressed="true"]):not([disabled])`);
+      await page.waitForFunction(() => document.querySelector('[data-ui="forward-choices"]')?.textContent.includes('5 / 5'));
+      assert.ok(await page.$(candidates + '[disabled]'));
+    } else if (state === 'forward') {
+      await page.type('input[aria-label="Search chats"]', 'Carla');
+      await page.waitForFunction(() => [...document.querySelectorAll('.message-action-list-row')].every(row => row.textContent.includes('Carla')) &&
+        !!document.querySelector('.message-action-list-row'));
+      await page.click(candidates);
+    } else {
+      await page.click(candidates);
+      await page.click(candidates + ':not([aria-pressed="true"])');
+      await clickTarget(page, button('Send'));
+      await wait(ui('message-work'));
+      if (state === 'forward-stop') await clickTarget(page, button('Stop'));
+      if (state === 'forward-stop' || state === 'forward-result') {
+        await page.waitForFunction(expected => document.querySelector('[data-ui="message-work"] [role="status"]')?.textContent.includes(expected),
+          {}, state === 'forward-stop' ? '1 stopped' : '1 failed');
+      }
+    }
+    return;
+  }
+  if (state === 'pinned') {
+    await wait(ui('pinned-message-banner'));
+    await clickTarget(page, button('Pinned message: Wear walking shoes.'));
+    await wait('button[aria-label="Pinned message: Bring a spare map."]');
+    await clickTarget(page, button('Pinned message menu'));
+    await page.waitForSelector(entry('Unpin'), { visible: true });
+    return;
+  }
+  if (state === 'starred-chat') {
+    await clickTarget(page, button('Chat tools'));
+    await action('Starred messages');
+    await wait(ui('starred-messages'));
+    assert.ok(await page.$(ui('starred-messages') + ' button[aria-label^="Unstar "]'));
+    return;
+  }
+  if (state === 'vote' || state === 'vote-failed') {
+    await frame.click(message('poll') + ' input[value="north"]');
+    await frame.waitForSelector(message('poll') + ' .archive-poll-submit:not([hidden])');
+    if (state === 'vote-failed') {
+      await frame.click(message('poll') + ' .archive-poll-submit');
+      await frame.waitForFunction(selector => !document.querySelector(selector + ' input:checked') &&
+        Boolean(document.querySelector(selector + ' .archive-poll-submit[hidden]')), {}, message('poll'));
+    }
+    return;
+  }
+  if (state !== 'unread-actions') return;
+  await frame.waitForSelector('.archive-live-divider[role="separator"]');
+  await frame.evaluate(() => { window.phaseFrame = true; });
+  // Position on screen. The pinned bar moves the frame down, and the transcript scrolls by the same amount.
+  const snapshot = async () => {
+    const state = await frame.evaluate(() => ({ url: location.href, scroll: scrollY, same: window.phaseFrame,
+      newest: document.documentElement.scrollHeight - innerHeight - scrollY < 3 }));
+    const top = await page.$eval('.conversation-history iframe', node => node.getBoundingClientRect().top);
+    return { ...state, scroll: state.scroll - top, top };
+  };
+  const preserve = async (before, step) => {
+    const after = await snapshot();
+    const max = await frame.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    assert.ok(after.same && after.url === before.url, 'The same transcript document should stay mounted');
+    // A chat at its newest message stays there when a row grows.
+    if (before.newest && after.newest) return;
+    assert.ok(Math.abs(after.scroll - Math.min(before.scroll, Math.max(0, max) - after.top)) < 3, `Scroll moved from ${before.scroll} to ${after.scroll} after ${step}`);
+  };
+  const nearNewest = async id => {
+    await frame.$eval(message(id), row => row.scrollIntoView({ block: 'center' }));
+  };
+  await nearNewest('pin');
+  let before = await snapshot();
+  await menu('pin', 'Star');
+  await frame.waitForSelector(message('pin') + ' [data-archive-star]:not([hidden])');
+  await preserve(before, 'starring');
+
+  await nearNewest('react');
+  before = await snapshot();
+  await react();
+  await clickTarget(page, button('React ❤️'));
+  await frame.waitForSelector(message('react') + ' button.reaction[aria-label*="❤️"]');
+  await preserve(before, 'reacting');
+
+  await nearNewest('edit');
+  before = await snapshot();
+  await menu('edit', 'Edit message');
+  const editor = await page.waitForSelector('.composer-editor [role="textbox"]', { visible: true });
+  await editor.press('End');
+  await editor.type(' At the station.');
+  await clickTarget(page, button('Send'));
+  await frame.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('At the station.'), {}, message('edit'));
+  await preserve(before, 'editing');
+  await editor.dispose();
+
+  await nearNewest('pin');
+  before = await snapshot();
+  await menu('pin', 'Pin');
+  await clickTarget(page, button('OK'));
+  await wait(ui('pinned-message-banner'));
+  await frame.waitForSelector(message('pin') + ' [data-archive-pin]:not([hidden])');
+  await preserve(before, 'pinning');
+
+  await nearNewest('delete');
+  before = await snapshot();
+  await menu('delete', 'Delete');
+  await clickTarget(page, button('Delete'));
+  await frame.waitForSelector(message('delete') + '[data-archive-deleted]');
+  await preserve(before, 'deleting');
+  await page.waitForFunction(() => !document.querySelector('[data-ui="message-work"]'));
+
+  await nearNewest('poll');
+  before = await snapshot();
+  await frame.click(message('poll') + ' input[value="north"]');
+  await frame.click(message('poll') + ' .archive-poll-submit');
+  await frame.waitForSelector(message('poll') + ' input[value="north"]:checked');
+  await frame.waitForSelector(message('poll') + ' .archive-poll-clear:not([hidden])');
+  const vote = await page.evaluate(() => window.fixtureMessageActions.find(item => item.action === 'vote'));
+  assert.deepEqual(vote.options, ['North trail']);
+  await preserve(before, 'voting');
+}
+
+async function checkHeaderShot(page, state) {
+  const button = name => `::-p-aria([name="${name}"][role="button"])`;
+  const item = name => `::-p-aria([name="${name}"][role="menuitem"])`;
+  const visible = selector => page.waitForSelector(selector, { visible: true });
+  const click = selector => clickTarget(page, selector);
+  const menu = async () => { await click(button('Chat tools')); };
+  const settings = '#panel-settings';
+  const desktop = page.viewport().width >= 1340;
+  const submenu = name => desktop ? item(name) : `::-p-text(${name})`;
+  if (state === 'settings' || state === 'settings-plugin') {
+    if (state === 'settings-plugin') {
+      await visible('.whatsapp-info-detail-header h2');
+      await click(button('Back to Settings'));
+      await visible('.whatsapp-info-row[data-info-page="bots"]');
+      await click(button('Close settings'));
+    }
+    const frame = await archiveFrame(page);
+    await frame.evaluate(() => { window.fixtureSameFrame = true; });
+    await click(composerInput);
+    await page.keyboard.type('Keep this draft.');
+    await click(button('Settings'));
+    await visible(settings);
+    await page.waitForFunction(wide => {
+      const chat = document.querySelector('#panel-chat');
+      return Boolean(chat.getClientRects().length) === wide;
+    }, {}, desktop);
+    if (desktop) {
+      const panes = await page.evaluate(() => ({
+        chat: document.querySelector('#panel-chat').getBoundingClientRect().right,
+        settings: document.querySelector('#panel-settings').getBoundingClientRect().left
+      }));
+      assert.ok(panes.chat <= panes.settings + 1);
+      await click(composerInput);
+      await page.keyboard.type(' Still editable.');
+      assert.equal(await (await archiveFrame(page)).evaluate(() => window.fixtureSameFrame), true);
+    }
+    await page.focus('button[aria-label="Close settings"]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(settings, { hidden: true });
+    assert.equal(await (await archiveFrame(page)).evaluate(() => window.fixtureSameFrame), true);
+    assert.equal(await page.$eval(composerInput, node => node.textContent), desktop ? 'Keep this draft. Still editable.' : 'Keep this draft.');
+    assert.ok(!(await page.evaluate(() => window.fixtureHeaderRequests)).some(operation => operation.kind === 'read'));
+    await click(button('Settings'));
+    await visible(settings);
+    if (state === 'settings-plugin') {
+      await click('button[data-info-page="plugin-official.event-manager-events"]');
+      await visible('.whatsapp-info-detail-header h2');
+      await visible(button('Back to Settings'));
+    }
+    return;
+  }
+  if (state === 'crew-search' || state === 'short-search') {
+    const results = '[data-ui="crew-message-results"]';
+    await visible(results + ' mark');
+    assert.match(await page.$eval(results, node => node.textContent), /Saturday walks.*Tomás.*Route map/s);
+    if (state === 'short-search') {
+      assert.match(await page.$eval(results, node => node.textContent), /recently archived/);
+      assert.equal(await page.$(button('Load more messages')), null);
+      return;
+    }
+    await click(button('Load more messages'));
+    await page.waitForFunction(() => document.querySelectorAll('[data-ui="crew-message-results"] li').length === 2);
+    return;
+  }
+  if (state === 'private-menu' || state === 'unblock') {
+    await menu();
+    const unblock = state === 'unblock';
+    for (const label of ['Contact info', 'Report to WhatsApp', unblock ? 'Unblock contact' : 'Block contact',
+      unblock ? 'Mark unread' : 'Mark read']) await visible(item(label));
+    await visible(unblock ? item('Unmute') : submenu('Mute notifications'));
+    for (const label of ['Group info', 'Exit group', unblock ? 'Block contact' : 'Unblock contact',
+      unblock ? 'Mute notifications' : 'Unmute', unblock ? 'Mark read' : 'Mark unread']) assert.equal(await page.$(item(label)), null);
+    return;
+  }
+  const frame = await archiveFrame(page);
+  if (state === 'report') {
+    const message = '[data-archive-message-id="phase-react"]';
+    await frame.waitForSelector(message);
+    if (desktop) {
+      await frame.evaluate(() => {
+        for (const sheet of document.styleSheets) {
+          for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+            const { conditionText } = sheet.cssRules[i];
+            if (conditionText?.replace(/\s/g, '') === '(hover:none)') sheet.deleteRule(i);
+          }
+        }
+      });
+      await frame.hover(message + ' .message');
+    }
+    await frame.click(message + ' .message-menu-button');
+    await click(item('Report to admins'));
+    await visible('[role="alertdialog"]');
+    assert.match(await page.$eval('[role="alertdialog"]', node => node.textContent), /selected message for the group admins/);
+    return;
+  }
+  await menu();
+  if (state === 'mute-durations') {
+    await click(submenu('Mute notifications'));
+    for (const label of ['8 hours', '1 week', 'Always']) await visible(item(label));
+    assert.equal(await page.$(item('Unmute')), null);
+    return;
+  }
+  if (state === 'group-menu' || state === 'limited-group') {
+    for (const label of ['Group info', 'Search this chat', 'Starred messages', 'Select messages',
+      'Archive', 'Pin chat', 'Mark unread', 'Clear chat', 'Delete chat', 'Exit group']) await visible(item(label));
+    if (state === 'group-menu') await visible(submenu('Disappearing messages'));
+    else assert.equal(await page.$(submenu('Disappearing messages')), null);
+    for (const label of ['Contact info', 'Block contact', 'Report to WhatsApp', 'Mark read', 'Unarchive', 'Unpin chat']) {
+      assert.equal(await page.$(item(label)), null);
+    }
+    return;
+  }
+  if (state === 'labels') {
+    await visible('.conversation-adwaita-title [data-ui="business-labels"]');
+    if (desktop) await visible('.conversation-list [data-ui="business-labels"]');
+    await click(item('Business labels'));
+    await visible('::-p-aria([name="Paid"][role="checkbox"])');
+    return;
+  }
+  if (state === 'media') {
+    await click(item('Media and documents'));
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('section') === 'media');
+    await page.waitForFunction(() => !document.querySelector('.conversation-history [aria-busy="true"]') && document.querySelector('.conversation-history iframe'));
+    await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'));
+    return;
+  }
+  await click(item('Search this chat'));
+  const search = 'input[aria-label="Search this chat"]';
+  await visible(search);
+  await page.type(search, 'slow');
+  await page.waitForFunction(() => window.fixtureSearchRequests.some(entry => entry.query === 'slow'));
+  await page.click(search, { clickCount: 3 });
+  await page.type(search, 'meet');
+  await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('1 / 2'));
+  assert.ok(await page.evaluate(() => window.fixtureSearchRequests.every(entry => entry.chatId === 'walk-sat@g.us')));
+  assert.deepEqual(await page.evaluate(() => window.fixtureSearchAborts), ['slow']);
+  await click(button('Next hit'));
+  await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('2 / 2'));
+}
+
 async function checkShot(page, name, click) {
+  const headerState = /^\d+-header-(.+)-(?:desktop|phone)$/.exec(name);
+  if (headerState) return checkHeaderShot(page, headerState[1]);
+  const messageState = /^\d+-message-actions-(.+)-(?:desktop|phone)$/.exec(name);
+  if (messageState) return checkMessageActions(page, messageState[1]);
   if (name === '04-settings-group' || name === '06-settings-community') {
     await page.waitForSelector('.whatsapp-info-row[data-info-page="bots"]', { visible: true });
     const settingsPages = await page.$$eval('.whatsapp-info-row[data-info-page]', rows => rows.map(row => row.dataset.infoPage));
@@ -1083,7 +1514,43 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
         try {
           await page.screenshot({ path: path.join(out, name + '.png'), fullPage: false });
           console.log('shot ' + name + ' -> ' + page.url().replace(origin, ''));
+          if (name.includes('-header-crew-search-')) {
+            await clickTarget(page, '[data-ui="crew-message-results"] li:last-child button');
+            const frame = await archiveFrame(page);
+            await frame.waitForSelector('[data-archive-message-id="phase-starred"]');
+            assert.equal(new URL(page.url()).searchParams.get('focusMessage'), 'phase-starred');
+          }
+          if (name.includes('-header-labels-')) {
+            await clickTarget(page, '::-p-aria([name="Paid"][role="checkbox"])');
+            await clickTarget(page, '::-p-aria([name="New customer"][role="checkbox"])');
+            await clickTarget(page, '::-p-aria([name="Save labels"][role="button"])');
+            await page.waitForSelector('[role="dialog"]', { hidden: true });
+            await page.waitForFunction(() => document.querySelector('.conversation-adwaita-title [data-ui="business-labels"]')?.textContent.includes('New customer'));
+            assert.deepEqual(await page.evaluate(() => window.fixtureHeaderRequests.find(operation => operation.kind === 'labels').labelIds), ['3', '2']);
+          }
+          if (name.includes('-header-group-menu-')) {
+            await clickTarget(page, '::-p-aria([name="Select messages"][role="menuitem"])');
+            await page.waitForSelector('[data-ui="message-selection"]', { visible: true });
+          }
           if (name.includes('-pending-sending-')) await checkPendingReplacement(page);
+          if (name.includes('-message-actions-forward-result-')) {
+            await clickTarget(page, '::-p-aria([name="Retry failed"][role="button"])');
+            await page.waitForFunction(() => !document.querySelector('[data-ui="message-work"]') &&
+              [...document.querySelectorAll('[data-ui="toast"]')].some(toast => toast.textContent.includes('Forwarded.')));
+            const requests = await page.evaluate(() => window.fixtureMessageActions.filter(row => row.action === 'forward'));
+            assert.equal(requests.length, 3);
+            assert.equal(requests[0].requestId, requests[2].requestId);
+            assert.notEqual(requests[0].requestId, requests[1].requestId);
+          }
+          if (name.includes('-message-actions-reactors-')) {
+            await clickTarget(page, 'button[aria-label="Remove your reaction 👍"]');
+            const frame = await archiveFrame(page);
+            await frame.waitForFunction(() => !document.querySelector('[data-archive-message-id="phase-react"] .archive-own-reaction'));
+          }
+          if (name.includes('-message-actions-starred-chat-')) {
+            await page.click('[data-ui="starred-messages"] button[aria-label^="Unstar "]');
+            await page.waitForFunction(() => document.querySelectorAll('[data-ui="starred-messages"] button[aria-label^="Unstar "]').length === 1);
+          }
         } catch (error) {
           failures.push(error.message);
         }
@@ -1093,6 +1560,7 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
           /^(35|36|37|40)-/.test(name) ? presenceState : desktopLayout;
         const observed = await page.evaluate(inspect).catch(error => ({ unavailable: error.message }));
         console.error(name + ' observed ' + JSON.stringify(observed));
+        await page.screenshot({ path: path.join(out, 'FAILED-' + name + '.png') }).catch(() => undefined);
       }
       await page.close().catch(error => failures.push('Page close failed. ' + error.message));
     }

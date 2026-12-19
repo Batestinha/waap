@@ -622,7 +622,11 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.SensitiveContent == "" && request.QuotedMessageText == "" {
-		s.journalAcceptedSend(chat, response, message)
+		if request.URLPreview != nil {
+			s.observeAcceptedNativePrompt(chat, response, message)
+		} else {
+			s.journalAcceptedSend(chat, response, message)
+		}
 	}
 	writeJSON(w, http.StatusOK, s.quotedSendResponse(chat, response, request.QuotedMessageID, contextInfo))
 }
@@ -876,6 +880,9 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	outbound := s.outboundSendResponse(chat, response)
 	normalized.ID = outbound.MessageID
 	normalized.ChatID = outbound.RemoteChatID
+	if !response.Sender.IsEmpty() {
+		normalized.AuthorWID = response.Sender.ToNonAD().String()
+	}
 	if err := s.registerPollCreation(r.Context(), normalized, nil, message); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -987,6 +994,9 @@ func (s *Server) sendPollWithHistoryOwnerGuard(
 			outbound = s.outboundSendResponse(chat, response)
 			normalized.ID = outbound.MessageID
 			normalized.ChatID = outbound.RemoteChatID
+			if !response.Sender.IsEmpty() {
+				normalized.AuthorWID = response.Sender.ToNonAD().String()
+			}
 			if err := s.registerPollCreation(ctx, normalized, nil, message); err != nil {
 				return err
 			}
@@ -3353,6 +3363,12 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.AppState:
 		s.noteFavoriteSticker(event.Index, event.GetStickerAction(), event.GetTimestamp())
 		if organization := mapChatOrganizationAction(event); organization != nil && organization.At > 0 {
+			s.mu.Lock()
+			business := isBusinessAccount(s.client)
+			s.mu.Unlock()
+			if !business {
+				organization.BusinessLabel = nil
+			}
 			s.queueChatOrganization(*organization)
 		}
 	case *events.AppStateSyncComplete:
@@ -5119,6 +5135,12 @@ func normalizeMessageWithTargetResolver(
 	payload := normalizedMessagePayload(event)
 	media, mediaMimeType := normalizedMessageMedia(event)
 	contextInfo := normalizedMessageContextInfo(event)
+	var preview *rpc.NormalizedLinkPreview
+	for _, candidate := range eventMessageCandidates(event) {
+		if preview = archivedLinkPreview(candidate); preview != nil {
+			break
+		}
+	}
 	messageID := serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid)
 	var protocolReply *rpc.NormalizedMessageReply
 	if protocol := firstProtocolMessage(event); protocol != nil {
@@ -5134,6 +5156,7 @@ func normalizeMessageWithTargetResolver(
 				media, mediaMimeType = messageMedia(edited)
 				payload = normalizedMessagePayloadForMessage(edited)
 				contextInfo = messageContextInfo(edited)
+				preview = archivedLinkPreview(edited)
 				messageID = targetID
 				if isPrivateMessageKeyChat(event.Info.Chat) {
 					if target, err := parseSerializedMessageID(targetID); err == nil {
@@ -5204,6 +5227,7 @@ func normalizeMessageWithTargetResolver(
 		Reaction:          normalizedMessageReaction(event, chatID, targetResolver),
 		Context:           context,
 		Privacy:           normalizedMessagePrivacy(event, contextInfo),
+		ArchiveContent:    archivedMessageContent(contextInfo, preview, messageType),
 	}
 }
 

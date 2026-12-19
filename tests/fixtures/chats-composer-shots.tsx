@@ -21,6 +21,15 @@ import type { WhatsAppWebStatus } from '../../src/platform/operatorConsole/clien
 const params = new URLSearchParams(location.search);
 const livePreview = params.get('live');
 const pendingScenario = params.get('pending');
+const headerPhase = params.get('headerPhase');
+const businessLabels = {
+  mara: [{ id: '1', name: 'Paid', color: 2 }, { id: '2', name: 'New customer', color: 1 }, { id: '3', name: 'Follow up', color: 13 }]
+};
+let fixtureLabels = ['1', '3'];
+const headerRequests: Array<{ kind: string; labelIds?: string[] }> = [];
+const searchRequests: Array<{ query: string; chatId: string | null; cursor: string | null }> = [];
+const searchAborts: string[] = [];
+Object.assign(window, { fixtureHeaderRequests: headerRequests, fixtureSearchRequests: searchRequests, fixtureSearchAborts: searchAborts });
 const anaId = '351910000412@s.whatsapp.net';
 const neighbourId = 'neigh@g.us';
 const liveMarker = '2026-12-11T11:54:00.000Z';
@@ -111,11 +120,11 @@ function livePerson(id: string, title: string, hours: number, extra: Partial<Inb
 }
 const liveChats: InboxChat[] = [
   livePerson('351910000412', 'Ana Ribeiro', 1, {
-    pinned: true, unreadCount: 2, favourite: true, listKeys: ['mara:walks'],
+    pinned: true, unreadCount: 2, favourite: true, ...(headerPhase ? { blocked: headerPhase === 'unblock' } : {}), listKeys: ['mara:walks'],
     lastMessage: msg(1, 'Ana Ribeiro', 'See you Saturday!')
   }),
   livePerson('351910000733', 'Rui Costa', 0.02, {
-    unreadCount: null, mutedUntil: '2099-01-01T00:00:00Z',
+    unreadCount: null, ...(headerPhase ? { blocked: true } : {}), mutedUntil: '2099-01-01T00:00:00Z',
     lastMessage: { ...msg(0.02, 'Mara', 'Your place is confirmed.'), delivery: 'delivered' }
   }),
   livePerson('351910000158', 'Eva Lopes', 0.03, { unreadCount: 0,
@@ -144,7 +153,7 @@ function inbox(body: any): CrewInbox {
     const page = pageInbox(filtered, body);
     const chat = liveChats.find(candidate => candidate.id === body.chatId);
     return {
-      crewId: 'crew-1', bots: inboxBots, organization: liveOrganization,
+      crewId: 'crew-1', bots: inboxBots, organization: headerPhase ? { ...liveOrganization, businessLabels } : liveOrganization,
       items: page.items, total: filtered.length, nextCursor: page.nextCursor,
       counts: { people: 7, communities: 0, groups: 1, fixtures: 0, former: 0 },
       ...(chat ? { focus: { chat } } : {})
@@ -157,11 +166,17 @@ function inbox(body: any): CrewInbox {
     return { crewId: 'crew-2', bots: BIG.map(([bindingId, name], index) => ({ bindingId, name, standing: index ? 'worker' as const : 'employer' as const })),
       items: crew2, total: crew2.length, nextCursor: null, counts: { people: 7, communities: 0, groups: 2, fixtures: 0, former: 1 } };
   }
+  if (headerPhase) {
+    Object.assign(walking.community.children[1]!, {
+      archived: false, pinned: false, unreadCount: 0, actionBindingId: 'mara',
+      businessLabelIds: { mara: fixtureLabels }
+    });
+  }
   const filtered = sortInbox(filterInbox(items, body), body.sort ?? 'recent');
   const paged = pageInbox(filtered, body);
   const focusChat = body.chatId ? allChats.find(c => c.id === body.chatId) : body.unitId ? allChats.find(c => c.unitId === body.unitId && c.kind === 'community') : undefined;
   const community = focusChat ? [walking, test].find(c => [c.community.root, ...c.community.children].some(x => x.id === focusChat.id))?.community : undefined;
-  return { crewId: 'crew-1', bots: inboxBots, items: paged.items, total: filtered.length, nextCursor: paged.nextCursor,
+  return { crewId: 'crew-1', bots: inboxBots, ...(headerPhase ? { organization: { ...liveOrganization, businessLabels } } : {}), items: paged.items, total: filtered.length, nextCursor: paged.nextCursor,
     counts: { people: 7, communities: 2, groups: 2, fixtures: 2, former: 3 }, ...(focusChat ? { focus: { chat: focusChat, community } } : {}) };
 }
 const profile = (id: string, name: string, source: any, via?: string) => ({ id, name, source, ...(via ? { via } : {}) });
@@ -284,6 +299,7 @@ declare global {
     fixtureTranscripts?: Record<string, { html: string; total: number }>;
     fixtureWebStatus: WhatsAppWebStatus;
     fixtureStickerRateLimited?: boolean;
+    fixtureMessageActions?: typeof phaseEvents;
     emitFixtureTyping?: () => Promise<boolean>;
     advanceFixtureSend?: (stage: 'sent' | 'archived') => void;
   }
@@ -300,6 +316,36 @@ if (livePreview === 'preferences') {
 }
 
 const composerShot = params.get('composer');
+const phase = params.get('messageActions') ?? (headerPhase && !livePreview ? 'header' : null);
+const phaseChat = 'walk-sat@g.us';
+const phaseTimes = new Map([['phase-starred', 40], ['phase-react', 41], ['phase-media', 42], ['phase-poll', 43],
+  ['phase-pin', 44], ['phase-delete', 45], ['phase-edit', 46]]);
+const phaseText = new Map([['phase-starred', 'Bring a spare map.'], ['phase-react', 'Meet by the north entrance.'],
+  ['phase-media', 'Route map'], ['phase-poll', 'Which path should we take?'], ['phase-pin', 'Wear walking shoes.'],
+  ['phase-delete', 'Old meeting point'], ['phase-edit', 'Meet at nine.']]);
+const phaseStars = new Set(['phase-starred', ...(phase === 'starred-crew' || phase === 'starred-chat' ? ['phase-edit'] : [])]);
+const phaseExpiry = () => new Date(Date.now() + 86400000).toISOString();
+const phasePins = new Map<string, string>(phase === 'pinned' ? [['phase-pin', phaseExpiry()], ['phase-starred', phaseExpiry()]] : []);
+const phaseEvents: Array<{ action: string; messageId: string; requestId: string; destinationChatId?: string; options?: string[] }> = [];
+window.fixtureMessageActions = phaseEvents;
+const phaseReceipts = new Set<string>();
+let phaseReaction = '👍';
+let phaseVote: string[] = [];
+let phaseForwardFailed = false;
+// The app passes one function for its whole life; a new one per render would reload the transcript.
+const authLost = () => undefined;
+
+function phaseDetail(id: string) {
+  return {
+    timestamp: new Date(Date.UTC(2026, 11, 11, 11, phaseTimes.get(id) ?? 0)).toISOString(),
+    bodyText: phaseText.get(id) ?? '', authorIdentity: { displayName: ['phase-poll', 'phase-delete', 'phase-edit'].includes(id) ? 'Mara' : id === 'phase-media' ? 'Tomás' : 'Rita Alves' },
+    media: id === 'phase-media' ? [{ id: 'phase-map', filename: 'route-map.pdf', hasBinary: true, availability: 'retained' }] : [],
+    ...(id === 'phase-poll' ? { payload: { kind: 'poll', poll: { options: [
+      { id: 'north', name: 'North trail' }, { id: 'south', name: 'South trail' }
+    ] } } } : {})
+  };
+}
+
 const pendingDelivery = new Map<string, OperatorPendingMessage & { chatId: string; runtimeBindingId: string }>();
 if (composerShot === 'camera-refused') {
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
@@ -397,12 +443,49 @@ if (composerShot?.startsWith('recorder-')) {
   if (path === '/api/v1/operator-console/chat-surfaces') return ok(surfaces(u.searchParams.get('chatId') ?? ''));
   if (path === '/api/v1/operator-console/chat-surfaces/draft') return ok(draft(body));
   const chatId = u.searchParams.get('chatId');
+  if (path === '/api/v1/whatsapp/message-search') {
+    const query = u.searchParams.get('query') ?? '';
+    const cursor = u.searchParams.get('cursor');
+    searchRequests.push({ query, chatId, cursor });
+    if (query === 'slow') {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 1200);
+        opts.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          searchAborts.push(query);
+          reject(new DOMException('Aborted', 'AbortError'));
+        }, { once: true });
+      });
+    }
+    const hit = (id: string, before: string, match: string, after: string) => ({
+      id, runtimeBindingId: 'mara', chatId: phaseChat, title: 'Saturday walks',
+      sender: phaseDetail(id).authorIdentity.displayName, timestamp: phaseDetail(id).timestamp,
+      snippet: { before, match, after }
+    });
+    const text = query.toLowerCase();
+    const results = cursor ? [hit('phase-starred', 'Bring a spare ', 'map', '.')] :
+      text === 'meet' ? [hit('phase-edit', '', 'Meet', ' at nine.'), hit('phase-react', '', 'Meet', ' by the north entrance.')] :
+      text === 'map' || text === 'ma' ? [hit('phase-media', 'Route ', query, text === 'ma' ? 'p' : '')] : [];
+    return ok({ items: results, nextCursor: !chatId && !cursor && text === 'map' ? 'next-search' : null,
+      total: chatId ? results.length : null, recent: text.length === 2 });
+  }
+  if (headerPhase && path === '/api/v1/whatsapp/chat-actions') {
+    headerRequests.push(body.operation);
+    if (body.operation?.kind === 'labels') {
+      fixtureLabels = body.operation.labelIds;
+      return ok({ completed: true });
+    }
+  }
   if (path === '/api/v1/whatsapp/composer-draft') {
     if (opts.method === 'PUT') return ok({ accepted: true });
     return ok({ stored: livePreview && chatId === draftChatId && u.searchParams.get('runtimeBindingId') === 'mara' ? storedDraft : null });
   }
   if (path === '/api/v1/whatsapp/link-preview') return ok({
     preview: body.url === 'https://walks.example/trail-map' ? { title: 'Saturday trail map', description: 'Route, meeting point and water stops' } : null
+  });
+  if (phase === 'unread-actions' && path === '/api/v1/whatsapp/opening-unread') return ok({
+    members: [], unread: { marker: '2026-12-11T11:15:00Z', count: 15, archiveBindingId: 'mara',
+      page: { page: 2, cursor: 'fixture-unread', snapshot: at(0), messageId: 'phase-earlier-16' } }
   });
   if (path === '/api/v1/whatsapp/opening-unread') return ok({
     members: chatId === neighbourId && livePreview ? ['Bernardo Lima', 'Eva Lopes', 'Rui Costa'] : [],
@@ -417,6 +500,89 @@ if (composerShot?.startsWith('recorder-')) {
     if (chatId === anaId) return ok([{ kind: livePreview === 'typing' ? 'typing' : 'online', expiresAt }]);
     if (chatId === neighbourId) return ok([{ kind: 'typing', name: 'Bernardo Lima', expiresAt }]);
     return ok([]);
+  }
+  if (phase && path === '/api/v1/chat/archive/view') {
+    const source = phase === 'read-only' ? window.fixtureTranscripts?.phaseReadOnly : window.fixtureTranscripts?.phaseMessages;
+    if (!source) return ok({});
+    let html = source.html.replaceAll('Meet at nine.', phaseText.get('phase-edit') ?? 'Meet at nine.');
+    for (const [key, name] of [['north', 'North trail'], ['south', 'South trail']] as const) {
+      html = html.replace(`data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="false"`,
+        `data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="${phaseVote.includes(name)}"`);
+    }
+    return ok({ schemaVersion: 1, html, total: source.total, ...(headerPhase ? { mediaTotal: 1 } : {}),
+      pageInfo: { nextCursor: null, hasNextPage: false, snapshot: at(0) } });
+  }
+  if (phase && path.startsWith('/api/v1/chat/archive/messages/')) return ok(phaseDetail(decodeURIComponent(path.split('/').at(-1) ?? '')));
+  if (phase && path === '/api/v1/chat/archive/message-location') return ok({ schemaVersion: 1,
+    messageId: u.searchParams.get('messageId'), cursor: null, page: 1, snapshot: at(0) });
+  if (phase && path === '/api/v1/chat/archive/pinned') return ok({
+    items: [...phasePins].map(([id, expiresAt]) => ({ id, text: phaseText.get(id), senderName: 'Rita Alves', expiresAt }))
+  });
+  if (phase && path === '/api/v1/chat/archive/starred') {
+    const cursor = u.searchParams.get('cursor');
+    const bot = u.searchParams.get('runtimeBindingId');
+    return ok({ items: cursor ? [{ id: 'phase-media', chatId: phaseChat, chatTitle: 'Saturday walks', time: phaseDetail('phase-media').timestamp,
+      text: 'Document', senderName: 'Tomás' }] : bot === 'mara' ? [...phaseStars].map(id => ({
+      id, chatId: phaseChat, chatTitle: 'Saturday walks', time: phaseDetail(id).timestamp, text: phaseText.get(id),
+      senderName: phaseDetail(id).authorIdentity.displayName
+    })) : [], nextCursor: !cursor && bot === 'mara' ? 'phase-next' : null });
+  }
+  if (phase && path === '/api/v1/chat/archive/reactions') return ok({ groups: [
+    { emoji: '👍', people: [{ name: 'Rita Alves', own: false }, ...(phaseReaction === '👍' ? [{ name: 'Mara', own: true }] : [])] },
+    ...(phaseReaction && phaseReaction !== '👍' ? [{ emoji: phaseReaction, people: [{ name: 'Mara', own: true }] }] : [])
+  ] });
+  if (phase && path === '/api/v1/chat/archive/delivery') {
+    if (!body.includeMarks) return ok({});
+    return ok({ delivery: {}, marks: Object.fromEntries([...phaseTimes.keys()].map(id => [id, {
+      starred: phaseStars.has(id), pinExpiresAt: phasePins.get(id) ?? null
+    }])), pollSelections: {} });
+  }
+  if (phase && path === '/api/v1/chat/archive/media/phase-map/download') return new Response('PDF fixture', {
+    headers: { 'content-type': 'application/pdf' }
+  });
+  if (phase && path === '/api/v1/whatsapp/message-menu') {
+    const id = u.searchParams.get('latestOwn') ? 'phase-edit' : u.searchParams.get('messageId') ?? '';
+    const detail = phaseDetail(id);
+    return ok({ text: detail.bodyText, message: { id, providerMessageId: 'message-' + id, chatId, senderName: detail.authorIdentity.displayName }, actions: [
+      { id: 'react', label: 'React' }, { id: 'forward', label: 'Forward' },
+      { id: phaseStars.has(id) ? 'unstar' : 'star', label: phaseStars.has(id) ? 'Unstar' : 'Star' },
+      { id: phasePins.has(id) ? 'unpin-message' : 'pin-message', label: phasePins.has(id) ? 'Unpin' : 'Pin' },
+      { id: 'delete-local', label: 'Delete for me', danger: true },
+      ...(headerPhase === 'report' && id === 'phase-react' ? [{ id: 'report-to-admins', label: 'Report to admins', danger: true }] : []),
+      ...(['phase-edit', 'phase-delete'].includes(id) ? [{ id: 'delete-everyone', label: 'Delete for everyone', danger: true }] : []),
+      ...(id === 'phase-edit' ? [{ id: 'edit', label: 'Edit message' }] : [])
+    ] });
+  }
+  if (phase && path === '/api/v1/whatsapp/chat-actions' && body.operation?.kind === 'message') {
+    const { operation, requestId } = body;
+    const id = operation.messageId.replace(/^message-/, '');
+    if (phaseReceipts.has(requestId)) return ok({ completed: true });
+    phaseEvents.push({ ...operation, requestId });
+    if (operation.action === 'forward') {
+      await new Promise(resolve => setTimeout(resolve, phase === 'forward-progress' || phase === 'forward-stop' ? 1200 : 140));
+      if (phase === 'forward-result' && !phaseForwardFailed) {
+        phaseForwardFailed = true;
+        return new Response(JSON.stringify({ error: 'Destination unavailable.' }), { status: 409 });
+      }
+    }
+    if (operation.action === 'react') {
+      if (phase === 'reaction-rollback') {
+        await new Promise(resolve => setTimeout(resolve, 750));
+        return new Response(JSON.stringify({ error: 'Reaction refused.' }), { status: 409 });
+      }
+      phaseReaction = operation.emoji;
+    }
+    if (operation.action === 'edit') phaseText.set(id, operation.text);
+    if (operation.action === 'vote') {
+      if (phase === 'vote-failed') return new Response(JSON.stringify({ error: 'Vote refused.' }), { status: 409 });
+      phaseVote = operation.options;
+    }
+    if (operation.action === 'star') phaseStars.add(id);
+    if (operation.action === 'unstar') phaseStars.delete(id);
+    if (operation.action === 'pin-message') phasePins.set(id, phaseExpiry());
+    if (operation.action === 'unpin-message') phasePins.delete(id);
+    phaseReceipts.add(requestId);
+    return ok({ completed: true });
   }
   if (path === '/api/v1/chat/archive/view') {
     return ok({ schemaVersion: 1, ...(window.fixtureTranscripts?.[chatId ?? ''] ?? window.fixtureTranscripts?.empty),
@@ -518,7 +684,10 @@ if (composerShot?.startsWith('recorder-')) {
     { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
     { value: '351910000202@s.whatsapp.net', label: 'Tomás Pereira' },
     { value: '351910000203@s.whatsapp.net', label: 'Mara Lopes' }
-  ] : [], refreshIntervalMs: 60000, canSend: true, quickReplies: true, nativeMethods: ['sendNativeAlbumPart'], messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts', 'sticker'],
+  ] : [], refreshIntervalMs: 60000, canSend: true, quickReplies: true, nativeMethods: ['sendNativeAlbumPart', ...(headerPhase ? ['operateNativeGroupSettings', 'operateNativeChatSettings',
+      'operateNativeContact', 'setGroupDisappearingMessages'] : [])],
+    ...(headerPhase ? { group: { botIsMember: true, canChangeInfo: headerPhase !== 'limited-group' }, chatControls: [{ id: 'delete' }, { id: 'labels', availability: { enabled: true } }] } : {}),
+    messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts', 'sticker'],
     attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'camera', label: 'Camera' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }, { key: 'sticker', label: 'New sticker' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
@@ -548,8 +717,8 @@ createRoot(document.getElementById('root')!).render(
 function FixtureRuntime() {
   const [selected, setSelected] = React.useState(new URLSearchParams(location.search).get('runtimeBindingId') ?? 'mara');
   const runtimeContext: any = { state: { bots, counts: { total: bots.length, running: bots.filter(bot => bot.running).length } }, selectedRuntimeBindingId: selected, setSelectedRuntimeBindingId: setSelected, reload: async () => { }, loading: false };
-  return <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={() => { }}>{selectedRuntime =>
+  return <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={authLost}>{selectedRuntime =>
     <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}><WhatsAppWebOverlayProvider runtimeContext={selectedRuntime} pages={pages}><ChatNotificationOwner.Provider value={livePreview === 'preferences' ? 'fixture:operator' : ''}><Routes>
-      <Route path="*" element={<PageRouter canAggregate={Boolean(livePreview)} manifest={manifest} pages={pages} refreshKey={0} runtimeContext={selectedRuntime} onAuthLost={() => { }} />} />
+      <Route path="*" element={<PageRouter canAggregate={Boolean(livePreview || headerPhase)} manifest={manifest} pages={pages} refreshKey={0} runtimeContext={selectedRuntime} onAuthLost={authLost} />} />
     </Routes></ChatNotificationOwner.Provider></WhatsAppWebOverlayProvider></OperatorLayout>}</AccountContextProvider>;
 }
