@@ -1,4 +1,4 @@
-import { operatorEchoRequests } from '../outbox/operatorMessageEcho';
+import { operatorAlbumEchoRequests, operatorEchoRequests } from '../outbox/operatorMessageEcho';
 import { archiveMessageKey } from '../chatArchive/chatArchiveMessageKey';
 import { pendingMessageRetentionMs, previewOperatorMessage, type OperatorPendingMessage } from './operatorPendingMessage';
 import { archiveAvatarToken } from '../chatArchive/archiveAvatarChoice';
@@ -3950,6 +3950,7 @@ export class OperatorConsoleOperationsService {
       ...(parsed.includeTimelineEvents ? { includeTimelineEventTargets: true, includeLiveArrivals: true } : {}) });
     const loaded = await archive.getMessageDetails({
       chatId: parsed.chatId, searchDocumentIds: page.items.map(item => item.searchDocumentId), includeExpired: false,
+      ...(parsed.viewerBindingId && !parsed.mediaOnly ? { includeAlbumParents: true } : {}),
       snapshotAt: new Date(page.pageInfo.asOf),
       stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
     });
@@ -3978,9 +3979,13 @@ export class OperatorConsoleOperationsService {
     const operatorDelivery = parsed.mediaOnly ? undefined
       : await transcriptDelivery(this.db, viewerBindingId, renderedDetails.filter(message => embeddedOwnMessageIds.has(message.searchDocumentId)));
     const outboxAddresses = new Set([parsed.chatId, ...renderedDetails.map(detail => detail.chatId)]);
+    const albumChatIds = new Set([parsed.chatId]);
     if (parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size && !parsed.chatId.endsWith('@g.us')) {
       const aliases = await new IdentityAddressService(this.db).savedPrivateAddresses(parsed.chatId) ?? [];
-      for (const id of chatAddresses({ chatId: parsed.chatId, aliases })) outboxAddresses.add(id);
+      for (const id of chatAddresses({ chatId: parsed.chatId, aliases })) {
+        outboxAddresses.add(id);
+        albumChatIds.add(id);
+      }
     }
     const outbox = parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size ? await this.db.outboxMessage.findMany({
       where: { runtimeBindingId: viewerBindingId, chatId: { in: [...outboxAddresses] }, operatorPrincipalId: { not: null },
@@ -3990,17 +3995,23 @@ export class OperatorConsoleOperationsService {
       select: { runtimeBindingId: true, chatId: true, payloadJson: true, providerMessageId: true },
       orderBy: { createdAt: 'desc' }, take: 70
     }) : [];
-    const requestsByChat = new Map<string, Map<string, string>>();
+    const requestsByChat = new Map<string, { messages: Map<string, string>; albumParents: Map<string, string> }>();
     const operatorMessageContexts = new Map(renderedDetails.map(detail => {
       const fromMe = embeddedOwnMessageIds.has(detail.searchDocumentId);
       const providerKey = archiveMessageKey(detail.chatId, detail.waMsgId);
       let requests = requestsByChat.get(detail.chatId);
       if (fromMe && !requests) {
-        requests = operatorEchoRequests(outbox, detail.chatId);
+        requests = {
+          messages: operatorEchoRequests(outbox, detail.chatId),
+          albumParents: operatorAlbumEchoRequests(outbox, detail.chatId, { runtimeBindingId: viewerBindingId, chatIds: albumChatIds })
+        };
         requestsByChat.set(detail.chatId, requests);
       }
+      const albumParent = detail.messageType === 'image' || detail.messageType === 'video' ? detail.albumParentStanzaId : undefined;
+      const requestId = fromMe ? requests?.messages.get(providerKey) ??
+        (albumParent ? requests?.albumParents.get(albumParent) : undefined) : undefined;
       return [detail.searchDocumentId, {
-        providerMessageId: detail.waMsgId, providerKey, requestId: fromMe ? requests?.get(providerKey) : undefined, fromMe,
+        providerMessageId: detail.waMsgId, providerKey, requestId, fromMe,
         senderName: detail.authorIdentity?.displayName || (detail.fromMe ? 'This account' : 'Unknown participant'),
         sender: detail.authorIdentity?.referenceWid || detail.authorWid || undefined
       }] as const;

@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
+import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { pendingMessageRetentionMs } from '../src/platform/operatorConsole/operatorPendingMessage';
 describe('shared operator archive browser', () => {
@@ -174,4 +176,66 @@ describe('shared operator archive browser', () => {
     expect(exportAuthorizedMessages.mock.calls[0]?.[0]).not.toHaveProperty('viewerIdentityIds');
   });
 
+  it.each([
+    { sendChat: 'group@g.us', chatId: 'group@g.us', acknowledged: false },
+    { sendChat: '351900000001@c.us', chatId: '351900000001@s.whatsapp.net', acknowledged: true }
+  ])('adds the album request ID to own photos in $chatId (acknowledged: $acknowledged)', async ({ sendChat, chatId, acknowledged }) => {
+    const requestId = 'album-request';
+    const parent = acknowledged ? 'PARENT' :
+      `3EB0${createHash('sha256').update(`${chatId}\0${requestId}/album`).digest('hex').slice(0, 18).toUpperCase()}`;
+    const photo = (id: string, fromMe: boolean, albumParentStanzaId?: string) => ({
+      searchDocumentId: id, waMessageId: id, waMsgId: id, chatId, fromMe, albumParentStanzaId,
+      timestamp: new Date('2026-10-10T18:00:00.000Z'), messageType: 'image', bodyText: '', mentions: [], reactions: []
+    });
+    const details = [photo('first', true, parent), photo('second', true, parent), photo('received', false, parent),
+      photo('phone', true, 'PHONE-PARENT'), { ...photo('quote', true), replyTo: { messageId: parent } }];
+    const db = {
+      botSetting: { findUnique: vi.fn(async () => null) },
+      runtimeBinding: { findMany: vi.fn(async () => []) },
+      waMessage: { findMany: vi.fn(async () => details.filter(row => row.fromMe).map(row => ({ id: row.waMessageId,
+        chatId, waMsgId: row.waMsgId, authorWid: null }))) },
+      waMessageDelivery: { findMany: vi.fn(async () => []) },
+      outboxMessage: { findMany: vi.fn(async () => [{ runtimeBindingId: 'sending-bot', chatId: sendChat,
+        providerMessageId: acknowledged ? parent : null,
+        payloadJson: { kind: 'operator-message', requestId, content: { kind: 'album', attachmentIds: ['a', 'b'] } }
+      }]) }
+    };
+    const operations = new OperatorConsoleOperationsService(db as never, loadConfig({
+      DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1',
+      SECRET_ENCRYPTION_KEY: '0'.repeat(64), WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'sending-bot'
+    }));
+    const archive = {
+      listMessagePage: vi.fn(async () => ({ items: details, pageInfo: { asOf: '2026-10-10T18:00:00.000Z' } })),
+      getMessageDetails: vi.fn(async () => details), resolveMessageDocumentIds: vi.fn(async () => new Map()),
+      listChats: vi.fn(async () => []), countMessages: vi.fn(async () => details.length),
+      avatarDataUrlsForMessages: vi.fn(async () => new Map())
+    };
+    const internals = operations as unknown as {
+      resolveRuntimeContext(input: unknown): Promise<unknown>;
+      chatArchiveForRuntime(context: unknown): unknown;
+      chatArchiveAccessForRuntime(context: unknown): unknown;
+    };
+    vi.spyOn(internals, 'resolveRuntimeContext').mockResolvedValue({ runtimeBindingId: 'sending-bot' });
+    vi.spyOn(internals, 'chatArchiveForRuntime').mockReturnValue(archive);
+    vi.spyOn(internals, 'chatArchiveAccessForRuntime').mockReturnValue({});
+    const aliases = vi.spyOn(IdentityAddressService.prototype, 'savedPrivateAddresses').mockResolvedValue([sendChat]);
+    const exportMessages = vi.spyOn(ChatArchiveExportService.prototype, 'exportAuthorizedMessages').mockResolvedValue({
+      filename: 'archive.html', mimeType: 'text/html; charset=utf-8', buffer: Buffer.from('<html/>'),
+      messageCount: details.length, chatTitle: chatId, format: 'html'
+    });
+    try {
+      await operations.chatArchiveView({ runtimeBindingId: 'sending-bot', viewerBindingId: 'sending-bot', chatId });
+      const contexts = exportMessages.mock.lastCall?.[0].operatorMessageContexts;
+      expect(contexts && [...contexts].filter(([, context]) => context.requestId).map(([id]) => id)).toEqual(['first', 'second']);
+      expect(contexts?.get('first')).toMatchObject({ providerMessageId: 'first', providerKey: 'first', requestId });
+      expect(contexts?.get('first')).not.toHaveProperty('albumParentStanzaId');
+      expect(archive.getMessageDetails).toHaveBeenCalledWith(expect.objectContaining({ includeAlbumParents: true }));
+      expect(db.outboxMessage.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({
+        runtimeBindingId: 'sending-bot', chatId: { in: expect.arrayContaining([sendChat, chatId]) }, operatorPrincipalId: { not: null }
+      }) }));
+    } finally {
+      aliases.mockRestore();
+      exportMessages.mockRestore();
+    }
+  });
 });
