@@ -723,7 +723,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
             } } : {}),
             ...(userWid ? { userWid } : {}),
             // Conversation labels exist only on WhatsApp Business accounts.
-            accountFeatures: { chatLabels: health.businessAccount === true },
+            accountFeatures: { chatLabels: health.businessAccount === true, quickReplies: health.businessAccount === true },
             ...(message ? { message } : {})
           }
         ]
@@ -1606,6 +1606,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/contacts/save', { wid, contactName, ...profile });
   }
 
+  listQuickReplies() {
+    return this.request<Array<{ shortcut: string; text: string }>>('GET', '/v1/business/quick-replies');
+  }
+
   async listFavoriteStickers(offset=0) {
     return this.request<{items:Array<{id:string;mimeType:string;width:number;height:number}>;hasMore:boolean;nextOffset:number;total:number}>('GET',`/v1/stickers/favorites?offset=${Math.max(0,Math.floor(offset))}`,undefined,90000);
   }
@@ -2368,6 +2372,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       ...(event.location ? { location: event.location } : {}),
       // Absent call: an event without a call link, as on WhatsApp Web.
       call: event.call ?? 'none',
+      ...(event.idempotencyKey ? { idempotencyKey: event.idempotencyKey } : {}),
       ...(event.extraGuestsAllowed !== undefined ? { extraGuestsAllowed: event.extraGuestsAllowed } : {})
     }, 60_000, true, 'sendScheduledEvent');
   }

@@ -445,6 +445,21 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 			PRIMARY KEY (account_id, stanza_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS wabp_quick_replies (
+			device_id TEXT NOT NULL,
+			reply_id TEXT NOT NULL,
+			shortcut TEXT NOT NULL,
+			message TEXT NOT NULL,
+			PRIMARY KEY (device_id, reply_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS wabp_event_call_links (
+			account_id TEXT NOT NULL,
+			stanza_id TEXT NOT NULL,
+			media TEXT NOT NULL,
+			start_time BIGINT NOT NULL,
+			link TEXT,
+			PRIMARY KEY (account_id, stanza_id)
+		)`,
 		`CREATE TABLE IF NOT EXISTS wabp_sent_images (
 			account_id TEXT NOT NULL,
 			stanza_id TEXT NOT NULL,

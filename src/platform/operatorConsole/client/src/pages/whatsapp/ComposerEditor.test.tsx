@@ -19,6 +19,7 @@ import {
   $chooseComposerMention, $composerMentionQuery, composerMentionQuery, matchComposerMembers, registerComposerEnter, registerComposerPaste,
 } from './composerInteractions';
 import { composerPreview } from './composerPreview';
+import { matchQuickReplies, quickReplyQuery, type QuickReply } from './quickReplies';
 import { loadEmojiCatalog } from './emoji/emojiCatalog';
 
 const rita = { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' };
@@ -60,7 +61,7 @@ describe('composer value synchronization', () => {
     vi.unstubAllGlobals();
   });
 
-  function mount(text = '') {
+  function mount(text = '', loadQuickReplies?: () => Promise<QuickReply[]>) {
     // Run the component's effects with real Lexical state and no browser DOM.
     const { editor, edit } = setup(text);
     const onChange = vi.fn<(value: ComposerValue) => void>();
@@ -87,7 +88,7 @@ describe('composer value synchronization', () => {
       refIndex = effectIndex = 0;
       const { props: { children } } = ComposerEditor({
         label: 'Message', placeholder: '', disabled: false, formattable: true, sendOnEnter: true,
-        value, handleRef, onChange, onSend: () => {}, onEditLast,
+        value, handleRef, onChange, onSend: () => {}, onEditLast, loadQuickReplies,
       });
       children.type(children.props);
       renderEffects.splice(0).forEach(effect => effect());
@@ -122,6 +123,39 @@ describe('composer value synchronization', () => {
       }),
     };
   }
+
+  it('inserts a saved quick reply through the slash menu and keeps it dismissed after Escape', async () => {
+    const load = vi.fn(async () => [{ shortcut: 'horário', text: 'Open daily\n9am to 5pm.' }]);
+    const { editor, edit, insert, press, read } = mount('', load);
+    const activeElement = {};
+    vi.stubGlobal('document', { activeElement });
+    editor._headless = true;
+    vi.spyOn(editor, 'getRootElement').mockReturnValue({
+      contains: (node: unknown) => node === activeElement,
+      ownerDocument: { getSelection: () => ({
+        rangeCount: 1, anchorNode: activeElement,
+        getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 0, left: 0 }) }),
+      }) },
+    } as unknown as HTMLElement);
+    edit(() => $selectComposer(0));
+    insert('/ho');
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(press(KEY_ESCAPE_COMMAND).stopPropagation).toHaveBeenCalledOnce();
+    expect(press(KEY_TAB_COMMAND).preventDefault).not.toHaveBeenCalled();
+    expect(read().text).toBe('/ho');
+    insert('r');
+    expect(press(KEY_TAB_COMMAND).preventDefault).toHaveBeenCalledOnce();
+    expect(read().text).toBe('Open daily\n9am to 5pm.');
+  });
+
+  it('recognises only a shortcut at the start of the message, outside URLs and paths', () => {
+    expect(quickReplyQuery('/', 1)).toEqual({ start: 0, end: 1, query: '' });
+    expect(matchQuickReplies([{ shortcut: 'horário', text: 'Open daily' }], 'HORARIO')).toHaveLength(1);
+    for (const text of ['Say /hours', 'https://example.test/help', '/usr/bin', '//example.test', '/hours\n', ' /hours', '/a.txt']) {
+      expect(quickReplyQuery(text, text.length)).toBeNull();
+    }
+    expect(quickReplyQuery('/hours', 2)).toBeNull();
+  });
 
   it('completes at the caret, handles exact shortcodes, and dismisses or defers to the IME', async () => {
     const { editor, edit, insert, press, read } = mount('Hi  there');

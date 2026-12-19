@@ -65,6 +65,7 @@ export interface TransportAdapter extends Omit<PluginTransportAdapter, RetiredPr
   operateNativeAccount?(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown>;
   operateNativeContact?(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>>;
   operateNativeChatSettings?(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown>;
+  listQuickReplies?(): Promise<Array<{ shortcut: string; text: string }>>;
   getBusinessCatalog?(wid: string, cursor?: string): Promise<unknown>;
   operateCommunitySuggestions?(communityJid: string, hintGroupJid: string, operation: CommunitySuggestionOperation): Promise<unknown>;
   operateNativeGroupSettings?(chatId: string, operation: NativeGroupSettingsOperation): Promise<unknown>;

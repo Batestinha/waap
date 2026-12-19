@@ -20,6 +20,7 @@ import {
 } from './composerDocument';
 import { $chooseComposerMention, $composerMentionQuery, matchComposerMembers, registerComposerEnter, registerComposerPaste, type MentionQuery } from './composerInteractions';
 import { emojiCompletionQuery, loadEmojiCatalog, readEmojiTone, rememberEmoji, tonedEmoji, type EmojiCatalog, type EmojiEntry } from './emoji/emojiCatalog';
+import { matchQuickReplies, quickReplyQuery, type QuickReply } from './quickReplies';
 import { composerShortcut, type ComposerFormat } from './composerFormatting';
 
 const FORMATS = [
@@ -51,6 +52,7 @@ interface ComposerEditorProps {
   formattable: boolean;
   sendOnEnter: boolean;
   members?: ComposerMember[] | undefined;
+  loadQuickReplies?: ((signal: AbortSignal) => Promise<QuickReply[]>) | undefined;
   value: ComposerValue;
   handleRef: RefObject<ComposerEditorHandle | null>;
   onChange(value: ComposerValue, trusted: boolean): void;
@@ -96,10 +98,11 @@ function queryKey(match: MentionQuery) {
 type EmojiQuery = NonNullable<ReturnType<typeof emojiCompletionQuery>>;
 type Completion =
   | { kind: 'mention'; match: MentionQuery; choices: Array<ComposerMember | null> }
-  | { kind: 'emoji'; match: EmojiQuery; choices: EmojiEntry[]; failed: boolean; loading: boolean };
+  | { kind: 'emoji'; match: EmojiQuery; choices: EmojiEntry[]; failed: boolean; loading: boolean }
+  | { kind: 'quick-reply'; match: MentionQuery; choices: QuickReply[]; loading: boolean };
 
 function completionKey(open: Completion) {
-  return open.kind === 'emoji' ? emojiQueryKey(open.match) : `mention:${queryKey(open.match)}`;
+  return open.kind === 'emoji' ? emojiQueryKey(open.match) : `${open.kind}:${queryKey(open.match)}`;
 }
 
 function emojiQueryKey(match: EmojiQuery) {
@@ -110,6 +113,12 @@ function $emojiQuery() {
   const selection = $getSelection();
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) return null;
   return emojiCompletionQuery($readComposer(true).text, $composerOffset(selection.anchor, true));
+}
+
+function $quickReplyQuery() {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) return null;
+  return quickReplyQuery($readComposer().text, $composerOffset(selection.anchor, false));
 }
 
 function $chooseEmoji(match: EmojiQuery, entry: EmojiEntry) {
@@ -146,7 +155,7 @@ function ComposerEditorContent(props: ComposerEditorProps) {
   const trustedInput = useRef(false);
   const pt = navigator.language.startsWith('pt');
   const all = pt ? 'Todos' : 'Everyone';
-  const listId = menu?.kind === 'emoji' ? 'chat-composer-emoji' : 'chat-composer-mentions';
+  const listId = `chat-composer-${menu?.kind === 'mention' || !menu ? 'mentions' : menu.kind}`;
 
   useEffect(() => {
     editor.setEditable(!props.disabled);
@@ -206,6 +215,23 @@ function ComposerEditorContent(props: ComposerEditorProps) {
     let loadState: 'idle' | 'loading' | 'failed' = 'idle';
     let mounted = true;
     let lastQuery: string | null = null;
+    let replies: QuickReply[] = [];
+    let replyRead: AbortController | undefined;
+    let repliesLoading = false;
+    function loadReplies() {
+      const load = latest.current.loadQuickReplies;
+      if (!load || replyRead) return;
+      const controller = new AbortController();
+      replyRead = controller;
+      repliesLoading = true;
+      void load(controller.signal).then(result => {
+        if (!controller.signal.aborted) replies = result;
+      }).catch(() => {}).finally(() => {
+        if (controller.signal.aborted) return;
+        repliesLoading = false;
+        editor.getEditorState().read(updatePopup);
+      });
+    }
     const startLoading = () => {
       if (loadState === 'loading') return;
       loadState = 'loading';
@@ -233,8 +259,14 @@ function ComposerEditorContent(props: ComposerEditorProps) {
     }
 
     function openQuery(): Completion | null {
-      const { members, disabled } = latest.current;
+      const { members, disabled, loadQuickReplies } = latest.current;
       if (disabled || editor.isComposing()) return null;
+      const quick = loadQuickReplies && $quickReplyQuery();
+      if (quick) {
+        const choices = matchQuickReplies(replies, quick.query);
+        const open = { kind: 'quick-reply' as const, match: quick, choices, loading: repliesLoading };
+        return (choices.length || repliesLoading) && completionKey(open) !== dismissedQuery.current ? open : null;
+      }
       const emoji = $emojiQuery();
       if (emoji) {
         const choices = !emoji.closed ? catalog?.search(emoji.query, 8) ?? [] : [];
@@ -264,6 +296,12 @@ function ComposerEditorContent(props: ComposerEditorProps) {
           return open.failed || open.loading;
         }
         $chooseEmoji(open.match, choice);
+      } else if (open.kind === 'quick-reply') {
+        const choice = open.choices[index];
+        if (!choice) return open.loading;
+        $addUpdateTag(HISTORY_PUSH_TAG);
+        $selectComposer(open.match.start, open.match.end);
+        $insertComposerText(choice.text);
       } else {
         const choice = open.choices[index];
         if (choice === undefined) return true;
@@ -315,10 +353,19 @@ function ComposerEditorContent(props: ComposerEditorProps) {
       }
       const rect = native.getRangeAt(0).getBoundingClientRect();
       if (!editor.isComposing()) {
-        const emoji = $emojiQuery();
+        const quick = latest.current.loadQuickReplies && $quickReplyQuery();
+        if (quick) loadReplies();
+        else {
+          replyRead?.abort();
+          replyRead = undefined;
+          repliesLoading = false;
+          replies = [];
+        }
+        const emoji = quick ? null : $emojiQuery();
         if (emoji && loadState === 'idle') startLoading();
-        const mention = emoji ? null : $composerMentionQuery();
-        const current = emoji ? emojiQueryKey(emoji) : mention ? `mention:${queryKey(mention)}` : null;
+        const mention = quick || emoji ? null : $composerMentionQuery();
+        const current = quick ? `quick-reply:${queryKey(quick)}` : emoji ? emojiQueryKey(emoji)
+          : mention ? `mention:${queryKey(mention)}` : null;
         if (current !== dismissedQuery.current) dismissedQuery.current = null;
       }
       const open = openQuery();
@@ -409,6 +456,7 @@ function ComposerEditorContent(props: ComposerEditorProps) {
     chooseByPointer.current = (index, trusted) => mutate(() => choose(index), trusted);
     return () => {
       mounted = false;
+      replyRead?.abort();
       unregister.forEach(remove => remove());
       props.handleRef.current = null;
     };
@@ -441,6 +489,16 @@ function ComposerEditorContent(props: ComposerEditorProps) {
         </Button>)}
       </div>
       {!menu.choices.length && <span role="status">{pt ? 'Nenhum membro encontrado' : 'No matching members'}</span>}
+    </div>, document.body)}
+    {menu?.kind === 'quick-reply' && createPortal(<div className="composer-floating composer-mention-menu" style={popupStyle(menu.rect, 244)}>
+      <div id={listId} ref={listbox} role="listbox" aria-label={pt ? 'Respostas rápidas' : 'Quick replies'}>
+        {menu.choices.map((reply, index) => <Button key={index} id={`${listId}-${index}`} role="option" tabIndex={-1}
+          className="composer-quick-reply-option" variant={index === highlightedIndex ? 'primary' : 'text'}
+          aria-selected={index === highlightedIndex} onMouseDown={event => event.preventDefault()} onClick={event => chooseMention(event, index)}>
+          <span>/{reply.shortcut}</span><small>{reply.text}</small>
+        </Button>)}
+      </div>
+      {menu.loading && <span role="status">{pt ? 'A carregar respostas rápidas…' : 'Loading quick replies…'}</span>}
     </div>, document.body)}
     {menu?.kind === 'emoji' && createPortal(<div className="composer-floating composer-mention-menu composer-emoji-menu"
       style={popupStyle(menu.rect, 244)}>

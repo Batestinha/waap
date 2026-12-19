@@ -100,7 +100,7 @@ describe('pace gate: every call has a lane', () => {
     expect(local.map(([method]) => method).sort()).toEqual(['acknowledgeObjectStateUpdates', 'canSendGroupHistoryBundle', 'claimRequiredGroupCreatorAdd',
       'deleteArchiveShadows', 'getAppStateStatus', 'getChatHistoryForArchive', 'getChatMessages', 'getContactAliases', 'getCurrentBotWid',
       'getKnownChats', 'getKnownContacts', 'getPendingObjectStateUpdates', 'getPollSendReceipt', 'getPollVotes', 'getPrivateProbeStatuses',
-      'isKnownContact', 'pruneArchiveShadows', 'reactivatePollSendHistoryOwner', 'releasePollSendReceipt', 'releasePollSendReceiptsByOwner', 'stop']);
+      'isKnownContact', 'listQuickReplies', 'pruneArchiveShadows', 'reactivatePollSendHistoryOwner', 'releasePollSendReceipt', 'releasePollSendReceiptsByOwner', 'stop']);
     for (const [, rule] of local) expect((rule as { reads: string }).reads.length).toBeGreaterThan(3);
   });
 

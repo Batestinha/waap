@@ -225,6 +225,7 @@ export const TRANSPORT_PACE_RULES = {
   getKnownChats: LOCAL('the session\'s chat store'),
   isKnownContact: LOCAL('the session\'s contact store'),
   getAppStateStatus: LOCAL('the session\'s app-state store'),
+  listQuickReplies: LOCAL('quick replies already received through app state'),
   canSendGroupHistoryBundle: LOCAL('a feature flag'),
   claimRequiredGroupCreatorAdd: LOCAL('a claim kept by the daemon')
 } as const satisfies Record<RoutedTransportMethodName, TransportPaceRule>;

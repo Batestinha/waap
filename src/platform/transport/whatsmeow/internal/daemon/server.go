@@ -96,7 +96,7 @@ var supportedMethods = []string{
 	"operateNativeContact",
 	"operateNativeChatSettings",
 	"operateNativeGroupSettings",
-	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker",
+	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker", "listQuickReplies",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
@@ -170,7 +170,7 @@ type Server struct {
 	inboundPrunedAt        atomic.Int64 // when settled inbound rows were last pruned (unix nanoseconds)
 	favoriteStickerMu      sync.Mutex
 	favoriteStickerLoadMu  sync.Mutex
-	favoriteStickers       map[string]*waSyncAction.StickerAction
+	favoriteStickers       map[string]favoriteSticker
 	favoriteStickersLoaded bool
 
 	connectionContext context.Context
@@ -337,6 +337,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/stickers/favorites/{stickerId}", s.handleFavoriteStickerImage)
 	mux.HandleFunc("POST /v1/app-state/recover", s.handleAppStateRecover)
 	mux.HandleFunc("GET /v1/app-state/status", s.handleAppStateStatus)
+	mux.HandleFunc("GET /v1/business/quick-replies", s.handleQuickReplies)
 	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
@@ -2889,7 +2890,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	client.EmitAppStateEventsOnFullSync = true
 	s.favoriteStickerLoadMu.Lock()
 	s.favoriteStickerMu.Lock()
-	s.favoriteStickers = make(map[string]*waSyncAction.StickerAction)
+	s.favoriteStickers = make(map[string]favoriteSticker)
 	s.favoriteStickersLoaded = false
 	s.favoriteStickerMu.Unlock()
 	s.favoriteStickerLoadMu.Unlock()
@@ -2897,6 +2898,9 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	client.AddEventHandler(func(evt any) {
 		if contact, ok := evt.(*events.Contact); ok {
 			s.observeContactSyncFlag(client, contact)
+		}
+		if state, ok := evt.(*events.AppState); ok {
+			s.observeQuickReply(client, polls, state)
 		}
 		catalog.observe(evt)
 		s.handleWhatsmeowEvent(evt)
@@ -3343,7 +3347,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.ClientOutdated:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "WhatsApp rejected the client version (405); restart the runtime to refresh it"})
 	case *events.AppState:
-		s.noteFavoriteSticker(event.Index, event.GetStickerAction())
+		s.noteFavoriteSticker(event.Index, event.GetStickerAction(), event.GetTimestamp())
 		if organization := mapChatOrganizationAction(event); organization != nil && organization.At > 0 {
 			s.queueChatOrganization(*organization)
 		}

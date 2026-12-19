@@ -145,6 +145,8 @@ async function serveAssets(root) {
     type: 'application/json',
     body: fs.readFileSync('src/platform/operatorConsole/client/src/pages/whatsapp/emoji/emojiData.json')
   });
+  const stickers = ['still-lossy-alpha.webp', 'still-lossless.webp', 'animated.webp'].map(file =>
+    fs.readFileSync(path.join('src/platform/transport/whatsmeow/internal/daemon/testdata/stickerpack', file)));
   const crewStreams = new Set();
   const event = (response, data, name) => response.write(`${name ? `event: ${name}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
   const server = createServer((request, response) => {
@@ -169,6 +171,12 @@ async function serveAssets(root) {
       response.writeHead(crewStreams.size ? 204 : 202).end();
       return;
     }
+    if (/^\/api\/v1\/whatsapp\/(attachments\/[0-9a-f-]+|stickers\/favorites\/[a-f0-9]+\/image)$/.test(pathname)) {
+      const index = pathname.includes('/attachments/') ? Number(pathname.endsWith('02')) :
+        Math.max(0, pathname.split('/').at(-2).charCodeAt(0) - 97);
+      response.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store' }).end(stickers[index] ?? stickers[0]);
+      return;
+    }
     if (pathname === '/favicon.ico') { response.writeHead(204).end(); return; }
     const asset = assets.get(pathname) ?? (request.headers['sec-fetch-dest'] === 'document' ? assets.get('/index.html') : undefined);
     if (!asset) { response.writeHead(404).end(); return; }
@@ -184,7 +192,9 @@ async function serveAssets(root) {
 const composerChat = '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us');
 const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview',
   'picker-open', 'picker-search', 'picker-tone', 'shortcode', 'recorder-recording', 'recorder-paused', 'recorder-failed',
-  'tray-three', 'tray-document', 'editor-crop', 'editor-draw', 'camera-preview', 'camera-refused', 'tray-retry'];
+  'tray-three', 'tray-document', 'editor-crop', 'editor-draw', 'camera-preview', 'camera-refused', 'tray-retry',
+  'contacts-picker', 'contacts-manual', 'contacts-preview', 'event-call', 'stickers',
+  'sticker-crop', 'sticker-preview', 'sticker-attached', 'quick-replies'];
 const composerInput = '.composer-editor-input[role="textbox"]';
 
 const shots = [
@@ -489,8 +499,13 @@ async function trayFiles(page, kind, entry) {
       canvas.width = 480;
       canvas.height = 280;
       const ctx = canvas.getContext('2d');
-      ctx.fillStyle = colors[index][0];
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (kind !== 'sticker') {
+        ctx.fillStyle = colors[index][0];
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.translate(95, 10);
+        ctx.scale(0.58, 0.9);
+      }
       ctx.fillStyle = '#fff2bd';
       ctx.beginPath(); ctx.arc(360, 65, 28, 0, 2 * Math.PI); ctx.fill();
       ctx.fillStyle = colors[index][1];
@@ -505,8 +520,8 @@ async function trayFiles(page, kind, entry) {
     }
     const input = document.querySelector('.message-composer input[type="file"]');
     const composer = document.querySelector('.message-composer .composer-editor-input');
-    if (entry === 'picker') {
-      if (!input.multiple) throw new Error('The picker must accept multiple files');
+    if (entry === 'picker' || entry === 'sticker-picker') {
+      if (entry === 'picker' && !input.multiple) throw new Error('The picker must accept multiple files');
       input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     } else if (entry === 'paste') {
@@ -580,10 +595,88 @@ async function checkMediaShot(page, name) {
   }
 }
 
+async function checkComposerAddition(page, name) {
+  const attachment = async label => {
+    await clickTarget(page, 'button[aria-label="Attachments and tools"]');
+    await clickTarget(page, `menuitem/${label}`);
+  };
+  if (name.includes('-contacts-')) {
+    if (name.includes('-contacts-preview-')) {
+      const frame = await archiveFrame(page);
+      const message = await frame.waitForFunction(() => [...document.querySelectorAll('.archive-timeline-entry .message')]
+        .find(node => node.textContent.includes('I have one from last time')));
+      await message.asElement().click({ button: 'right' });
+      await message.dispose();
+      await clickTarget(page, '::-p-aria([name="Reply"][role="menuitem"])');
+      await page.waitForSelector('.composer-reply[aria-label="Reply preview"]', { visible: true });
+    }
+    await attachment('Contact');
+    const contacts = '.composer-contact-row';
+    const search = 'input[aria-label="Search contacts"]';
+    await page.waitForSelector(contacts, { visible: true });
+    assert.ok((await page.$$(contacts)).length < 20);
+    await clickTarget(page, `${contacts}:first-child`);
+    if (name.includes('-contacts-manual-')) {
+      await clickTarget(page, 'text/Enter a number');
+      await page.type('input[aria-label="Contact name"]', 'Rui Costa');
+      await page.type('input[aria-label="Contact number"]', '+351 910 000 733');
+      return;
+    }
+    await page.type(search, 'tomas');
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Tomás'), {}, contacts);
+    await clickTarget(page, `${contacts}:first-child`);
+    if (name.includes('-contacts-preview-')) {
+      await clickTarget(page, 'text/Preview (2)');
+      await page.waitForSelector('.composer-contact-preview', { visible: true });
+      assert.match(await page.$eval('.composer-contact-preview', node => node.textContent), /Rita.*Tomás/u);
+    }
+    return;
+  }
+  if (name.includes('-event-call-')) {
+    await attachment('Event');
+    await page.click(composerInput);
+    await page.keyboard.type('Saturday trail briefing');
+    await page.$eval('input[aria-label="Event start"]', input => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '2026-12-19T09:00');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await clickTarget(page, '::-p-aria([name="Video"][role="radio"])');
+    return;
+  }
+  if (name.includes('-quick-replies-')) {
+    await page.keyboard.type('/');
+    await page.waitForSelector('[role="listbox"][aria-label="Quick replies"] [role="option"]', { visible: true });
+    return;
+  }
+  if (/-composer-(stickers|sticker-)/.test(name)) {
+    await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+    await clickTarget(page, '::-p-aria([name="Stickers"][role="radio"])');
+    await page.waitForSelector('button[aria-label="Choose recent sticker 1"] img', { visible: true });
+    await page.waitForSelector('button[aria-label="Choose favourite sticker 1"] img', { visible: true });
+    if (name.includes('-stickers-')) return;
+    await page.evaluate(() => {
+      document.querySelector('.message-composer input[type="file"]').click = () => {};
+    });
+    await clickTarget(page, 'text/New sticker');
+    await trayFiles(page, 'sticker', 'sticker-picker');
+    await page.waitForSelector('.composer-photo-crop', { visible: true });
+    if (name.includes('-sticker-crop-')) return;
+    await clickTarget(page, 'text/Preview');
+    await page.waitForSelector('canvas[aria-label="Sticker preview"]', { visible: true });
+    await clickTarget(page, '::-p-aria([name="White outline"][role="checkbox"])');
+    if (name.includes('-sticker-attached-')) {
+      await clickTarget(page, 'text/Attach');
+      await page.waitForSelector('.composer-sticker-preview', { visible: true });
+    }
+  }
+}
+
 async function checkComposerShot(page, name) {
   const frame = await archiveFrame(page);
   await page.waitForSelector(composerInput, { visible: true });
   await page.click(composerInput);
+  if (/-composer-(contacts-|event-call-|stickers-|sticker-|quick-replies-)/.test(name)) return checkComposerAddition(page, name);
   if (/-composer-(tray-|editor-|camera-)/.test(name)) return checkMediaShot(page, name);
   if (name.includes('-picker-')) {
     const search = 'input[aria-label="Search emoji"]';

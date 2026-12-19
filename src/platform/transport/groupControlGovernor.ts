@@ -88,6 +88,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   listFavoriteStickers: BYPASS,
   getFavoriteSticker: BYPASS,
   getAppStateStatus: BYPASS,
+  listQuickReplies: BYPASS,
   // Asks WhatsApp's servers about people whose names it doesn't know yet (usync): a lookup, human pace.
   getUserProfileNames: GROUP_READ,
   createGroup: GROUP_MUTATION,

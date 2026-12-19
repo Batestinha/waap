@@ -170,19 +170,19 @@ func TestEventMessageValidatesAndCarriesEditableDetails(t *testing.T) {
 	event, err := server.eventMessage(context.Background(), nil, eventDetailsRequest{
 		Title: " Climb ", StartsAt: "2026-12-20T09:00:00Z", EndsAt: "2026-12-20T12:00:00Z", Location: "Sintra",
 		ReminderOffsetSeconds: &reminder,
-	}, nil)
+	}, nil, "")
 	if err != nil || event.GetName() != "Climb" || event.GetLocation().GetName() != "Sintra" || !event.GetHasReminder() ||
 		event.GetReminderOffsetSec() != 3600 || event.GetExtraGuestsAllowed() || event.GetIsCanceled() || event.GetJoinLink() != "" {
 		t.Fatalf("event = %+v, %v", event, err)
 	}
 	previous := &waE2E.EventMessage{JoinLink: proto.String(callLinkPrefix + "video/abc"), ExtraGuestsAllowed: proto.Bool(true),
 		HasReminder: proto.Bool(true), ReminderOffsetSec: proto.Int64(900)}
-	edited, err := server.eventMessage(context.Background(), nil, eventDetailsRequest{Title: "Climb", StartsAt: "2026-12-21T09:00:00Z"}, previous)
+	edited, err := server.eventMessage(context.Background(), nil, eventDetailsRequest{Title: "Climb", StartsAt: "2026-12-21T09:00:00Z"}, previous, "")
 	if err != nil || edited.GetJoinLink() != previous.GetJoinLink() || !edited.GetExtraGuestsAllowed() || edited.GetReminderOffsetSec() != 900 {
 		t.Fatalf("edited = %+v, %v", edited, err)
 	}
 	none := "none"
-	removed, err := server.eventMessage(context.Background(), nil, eventDetailsRequest{Title: "Climb", StartsAt: "2026-12-21T09:00:00Z", Call: &none}, previous)
+	removed, err := server.eventMessage(context.Background(), nil, eventDetailsRequest{Title: "Climb", StartsAt: "2026-12-21T09:00:00Z", Call: &none}, previous, "")
 	if err != nil || removed.JoinLink != nil {
 		t.Fatalf("an edit without a call must drop the link: %+v, %v", removed, err)
 	}
@@ -194,7 +194,7 @@ func TestEventMessageValidatesAndCarriesEditableDetails(t *testing.T) {
 		"reminder":     {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", ReminderOffsetSeconds: &tooEarly},
 		"unknown call": {Title: "Climb", StartsAt: "2026-12-20T09:00:00Z", Call: proto.String("phone")},
 	} {
-		if _, err := server.eventMessage(context.Background(), nil, request, nil); err == nil {
+		if _, err := server.eventMessage(context.Background(), nil, request, nil, ""); err == nil {
 			t.Fatalf("%s must be refused", name)
 		}
 	}
@@ -223,5 +223,18 @@ func TestStatusAudienceModeNamesWABPModes(t *testing.T) {
 func TestVCardDisplayNameReadsTheFormattedName(t *testing.T) {
 	if got := vCardDisplayName("BEGIN:VCARD\nN:Lima;Ana\nfn:Ana Lima\nEND:VCARD"); got != "Ana Lima" {
 		t.Fatalf("name = %q", got)
+	}
+}
+
+func TestVCardFormattedNameUnescapesWhatsAppPresentation(t *testing.T) {
+	card := "BEGIN:VCARD\r\nVERSION:3.0\r\n" + `FN:Rita\, Alves\; Jr.\\norte\nAmiga` +
+		"\r\nTEL;TYPE=CELL;waid=351910000201:+351910000201\r\nEND:VCARD"
+	message, err := chatContentMessage(chatOperationRequest{Kind: "contacts", VCards: []string{card}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contact := message.GetContactMessage()
+	if contact.GetDisplayName() != "Rita, Alves; Jr.\\norte\nAmiga" || contact.GetVcard() != card {
+		t.Fatalf("contact = %v", contact)
 	}
 }

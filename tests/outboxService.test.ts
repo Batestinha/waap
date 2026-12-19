@@ -32,6 +32,22 @@ describe('OutboxService delivery selection', () => {
     expect(transport.sendText).toHaveBeenCalledExactlyOnceWith(row.chatId, text, expect.objectContaining({ urlPreview }));
   });
 
+  it('passes the same operator event call and request key across delivery attempts', async () => {
+    const startsAt = '2026-09-02T18:00:00.000Z';
+    const row = outboxRow({ chatId: 'group@g.us', deliveryClass: OutboxDeliveryClass.INTERACTIVE, payloadJson: {
+      kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'event', title: 'Town hall', startsAt, timezone: 'Europe/Lisbon', call: 'voice' },
+    } });
+    const transport = transportMock();
+    await outboxService(sendDb(row)).sendNext(transport);
+    await outboxService(sendDb(row)).sendNext(transport);
+    expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(2);
+    expect(transport.sendScheduledEvent).toHaveBeenCalledWith(row.chatId, expect.objectContaining({
+      startsAt: new Date(startsAt), title: 'Town hall', call: 'voice', idempotencyKey: 'console:runtime-1:request',
+    }));
+    expect(transport.sendScheduledEvent.mock.calls[0]).toEqual(transport.sendScheduledEvent.mock.calls[1]);
+  });
+
   it.each(['media', 'document'])('passes operator caption mentions to the %s transport', async kind => {
     const path = resolve('tests/outboxService.test.ts');
     const buffer = await readFile(path);

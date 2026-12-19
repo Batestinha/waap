@@ -15,9 +15,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+type favoriteSticker struct {
+	action *waSyncAction.StickerAction
+	at     int64
+}
+
 // Private account state stays in the daemon. Only opaque IDs and image bytes
 // cross the RPC boundary; encrypted media keys are never sent to the console.
-func (s *Server) noteFavoriteSticker(index []string, action *waSyncAction.StickerAction) {
+func (s *Server) noteFavoriteSticker(index []string, action *waSyncAction.StickerAction, at int64) {
 	if len(index) != 2 || index[0] != appstate.IndexFavoriteSticker || action == nil {
 		return
 	}
@@ -29,10 +34,10 @@ func (s *Server) noteFavoriteSticker(index []string, action *waSyncAction.Sticke
 	s.favoriteStickerMu.Lock()
 	defer s.favoriteStickerMu.Unlock()
 	if s.favoriteStickers == nil {
-		s.favoriteStickers = make(map[string]*waSyncAction.StickerAction)
+		s.favoriteStickers = make(map[string]favoriteSticker)
 	}
 	if action.GetIsFavorite() && !action.GetIsLottie() {
-		s.favoriteStickers[id] = proto.Clone(action).(*waSyncAction.StickerAction)
+		s.favoriteStickers[id] = favoriteSticker{action: proto.Clone(action).(*waSyncAction.StickerAction), at: at}
 	} else {
 		delete(s.favoriteStickers, id)
 	}
@@ -100,7 +105,13 @@ func (s *Server) handleFavoriteStickerList(w http.ResponseWriter, r *http.Reques
 	for id := range s.favoriteStickers {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	sort.Slice(ids, func(i, j int) bool {
+		left, right := s.favoriteStickers[ids[i]], s.favoriteStickers[ids[j]]
+		if left.at != right.at {
+			return left.at > right.at
+		}
+		return ids[i] < ids[j]
+	})
 	if offset > len(ids) {
 		offset = len(ids)
 	}
@@ -110,7 +121,7 @@ func (s *Server) handleFavoriteStickerList(w http.ResponseWriter, r *http.Reques
 	}
 	items := make([]map[string]any, 0, end-offset)
 	for _, id := range ids[offset:end] {
-		a := s.favoriteStickers[id]
+		a := s.favoriteStickers[id].action
 		items = append(items, map[string]any{"id": id, "width": a.GetWidth(), "height": a.GetHeight(), "mimeType": "image/webp"})
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "hasMore": end < len(ids), "nextOffset": end, "total": len(ids)})
@@ -124,7 +135,7 @@ func (s *Server) handleFavoriteStickerImage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	s.favoriteStickerMu.Lock()
-	action := s.favoriteStickers[id]
+	action := s.favoriteStickers[id].action
 	if action != nil {
 		action = proto.Clone(action).(*waSyncAction.StickerAction)
 	}

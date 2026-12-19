@@ -65,6 +65,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'saveContactToAddressBook',
   'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
   'getAppStateStatus',
+  'listQuickReplies',
   'createGroup',
   'createCommunitySubgroupCandidate',
   'createCommunity',
@@ -173,7 +174,7 @@ export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'sendStickerPack',
   'sendContacts',
   'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
-  'getAppStateStatus'
+  'getAppStateStatus', 'listQuickReplies'
 ] as const satisfies readonly TransportMethodName[];
 
 export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [

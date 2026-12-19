@@ -733,7 +733,14 @@ export class OutboxService {
         if(!transport.sendNativePrompt) throw new Error('Native prompts are unavailable on this account.');
         return transport.sendNativePrompt(row.chatId,content.prompt,options.idempotencyKey);
       }
-      if(content.kind==='event')return (await transport.sendScheduledEvent(row.chatId,{title:content.title,description:content.description,location:content.location,startsAt:new Date(content.startsAt),endsAt:content.endsAt?new Date(content.endsAt):undefined,timezone:content.timezone}))??undefined;
+      if (content.kind === 'event') {
+        return (await transport.sendScheduledEvent(row.chatId, {
+          title: content.title, description: content.description, location: content.location,
+          startsAt: new Date(content.startsAt), endsAt: content.endsAt ? new Date(content.endsAt) : undefined,
+          timezone: content.timezone, idempotencyKey: options.idempotencyKey,
+          ...(content.call && content.call !== 'none' ? { call: content.call } : {}),
+        })) ?? undefined;
+      }
       if (content.kind === 'poll') return transport.sendPoll(row.chatId,content.question,content.options,{...options,...(content.allowMultipleAnswers !== undefined ? {allowMultipleAnswers:content.allowMultipleAnswers} : {})});
       if (content.kind === 'location' || content.kind === 'contacts') {
         if(!transport.operateChat) throw new Error('The linked providers do not support this message type.');

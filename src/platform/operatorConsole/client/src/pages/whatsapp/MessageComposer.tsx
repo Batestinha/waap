@@ -4,6 +4,8 @@ import { mentionedWids, restoreMentionTokens, type ComposerValue } from './compo
 import { useComposerFiles } from './composerFiles';
 import { ComposerMediaTray } from './ComposerMediaTray';
 import { ComposerCamera } from './ComposerCamera';
+import { ComposerContactPicker } from './ComposerContactPicker';
+import { contactPhone, contactVCard, type ShareableContact } from './contactCards';
 import { addTrayFiles, emptyCaption, type MediaTrayDraft, type MediaQuote } from './mediaTray';
 import { MAX_POLL_OPTIONS, PollOptions } from './PollOptions';
 import {
@@ -19,7 +21,7 @@ import { loadComposerCapabilities, type ConversationCapabilities as Capability }
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { EditSelection, ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 
 import { Mic, Send, Upload, Smile, Reply } from "../../components/ActionSymbols";
 import { Pencil, X } from "#ui/icons";
@@ -32,6 +34,7 @@ import { useOperatorDraftActivity } from '../../app/editActivity';
 import { EmojiPicker } from './emoji/EmojiPicker';
 import { createVoiceRecorder, type VoiceDraft, type VoiceRecorderState } from './voiceRecorder';
 import { VoiceRecorderBar, voiceRecorderNotice } from './VoiceRecorderBar';
+import type { QuickReply } from './quickReplies';
 import { prepareVoiceSend } from './voiceMessages';
 
 interface Attachment {id:string;filename:string;mimeType:string;sizeBytes:number}
@@ -43,6 +46,9 @@ import { PluginComposerTool } from './PluginComposerTool';
 import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSurfacesContract';
 import type { OperatorComposerDraft, StoredComposerDraft } from '../../../../operatorComposerDrafts';
 import { messagePreviewUrls, parsePreviewUrl } from '../../../../../whatsappControls/messagePreviewUrl';
+
+const StickerEditor = lazy(() => import('./ComposerPhotoEditor'));
+type EventCall = 'none' | 'voice' | 'video';
 
 const draftPath = '/api/v1/whatsapp/composer-draft';
 type LinkPreview = { url: string; title: string; description: string };
@@ -68,6 +74,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [eventEnds,setEventEnds]=useState('');
   const [eventLocation,setEventLocation]=useState('');
   const [eventDescription,setEventDescription]=useState('');
+  const [eventCall, setEventCall] = useState<EventCall>('none');
   const [kind,setKind] = useState('text');
   const [replyContext,setReplyContext]=useState<ReplySelection|null>(null);
   const [picker,setPicker]=useState(false);
@@ -97,8 +104,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [mentions,setMentions]=useState<string[]>([]);
   const [multipleAnswers,setMultipleAnswers]=useState(false);
   const [packAttachments,setPackAttachments]=useState<Attachment[]>([]);
-  const [cardName,setCardName]=useState('');
-  const [cardPhone,setCardPhone]=useState('');
+  const [sharedContacts, setSharedContacts] = useState<ShareableContact[]>([]);
+  const [contactPickerKey, setContactPickerKey] = useState<string>();
+  const [stickerPhoto, setStickerPhoto] = useState<{ key: string; file: File }>();
   const [gif,setGif]=useState(false);
   const [options,setOptions] = useState<string[]>([]);
   const [latitude,setLatitude] = useState<number|null>(null);
@@ -111,6 +119,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [failure,setFailure] = useState('');
   const [capability,setCapability] = useState<Capability|null>(null);
   const presence = useComposerPresence(props.runtimeBindingId, props.chatId, props.presenceActive !== false && Boolean(capability?.canSend));
+  const loadQuickReplies = useCallback((signal: AbortSignal) => api<QuickReply[]>(
+    withQueryParams('/api/v1/whatsapp/quick-replies', { runtimeBindingId: props.runtimeBindingId }), { signal }
+  ), [props.runtimeBindingId]);
   const [capabilityError,setCapabilityError] = useState('');
   const retryCapabilities = useRef<() => void>(() => {});
   const [delivery,setDelivery] = useState<Delivery[]>([]);
@@ -180,11 +191,11 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const savingEdit = useRef<EditSelection|null>(null);
   const lookingUpEdit = useRef(false);
 
-  const draftSnapshot=useRef({kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment,dismissedPreviews});
+  const draftSnapshot=useRef({kind,eventStarts,eventEnds,eventDescription,eventLocation,eventCall,sharedContacts,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment,dismissedPreviews});
   const snapshotKey = useRef('');
   if (draftKey === key) {
     snapshotKey.current = key;
-    draftSnapshot.current={kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment,dismissedPreviews};
+    draftSnapshot.current={kind,eventStarts,eventEnds,eventDescription,eventLocation,eventCall,sharedContacts,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment,dismissedPreviews};
   }
   const previewUrl = useMemo(() => {
     if (edit || kind !== 'text' || draftKey !== key) return;
@@ -245,7 +256,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     return true;
   };
   useEffect(() => {
-    setPicker(false);setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
+    setPicker(false);setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setSharedContacts([]);setContactPickerKey(undefined);setStickerPhoto(undefined);setEventCall('none');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
     setCameraKey(undefined);
     setTrayState({ key, draft: sessionDrafts.read<MediaTrayDraft>(trayDraftId) });
     const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
@@ -257,7 +268,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setDraftKey(key);
     setDismissedPreviews(dismissed);
     setPreviewResult(null);
-    if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setEventLocation(saved.eventLocation??'');setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setMentions(saved.mentions);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
+    if(saved){setEventStarts(saved.eventStarts??'');setEventEnds(saved.eventEnds??'');setEventDescription(saved.eventDescription??'');setEventLocation(saved.eventLocation??'');setEventCall(saved.eventCall??'none');setSharedContacts(saved.sharedContacts??[]);setReplyContext(saved.replyContext ?? null);setKind(saved.kind);setReplyTo(saved.replyTo);setMentions(saved.mentions);setMultipleAnswers(saved.multipleAnswers);setPackAttachments(saved.packAttachments);setOptions(saved.options);setLatitude(saved.latitude);setLongitude(saved.longitude);setVoice(saved.voice);setViewOnce(saved.viewOnce);setGif(saved.gif);setAttachment(saved.attachment);}
     activeKey.current = key;
     setRetrySend(false);
     setDelivery([]);
@@ -406,6 +417,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       setEventEnds(draft.endsAt ? local(draft.endsAt) : '');
       setEventDescription(draft.description ?? '');
       setEventLocation(draft.location ?? '');
+      setEventCall('none');
     } else if (draft.kind === 'location') {
       draftText = draft.name ?? '';
       setLatitude(draft.latitude);
@@ -437,12 +449,15 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   };
   useEffect(() => {
     if (!props.sharedContact) return;
-    setKind('contacts');
-    setCardName(props.sharedContact.name);
-    setCardPhone(props.sharedContact.phone);
+    const phone = contactPhone(props.sharedContact.phone);
+    if (phone) {
+      setSharedContacts([{ id: phone, phone, name: props.sharedContact.name.trim() || '+' + phone }]);
+      setKind('contacts');
+    } else {
+      setContactPickerKey(key);
+    }
     props.onSharedContactConsumed?.();
-  }, [props.sharedContact, props.onSharedContactConsumed]);
-
+  }, [key, props.sharedContact, props.onSharedContactConsumed]);
 
   const upload = async (file:File,uploadKind=kind) => {
     const startedKey=key;setBusy(true);setFailure('');setRetrySend(false);if(uploadKind !== 'sticker-pack')setAttachment(null);
@@ -497,7 +512,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   </>;
   const submit = async () => {
     const startedKey=key;
-    if(recording || busy || !capability?.canSend || (kind === 'poll' && !validPoll))return;
+    if (sendDisabled) return;
     setRetrySend(false);
     if(kind==='event'&&(!Number.isFinite(Date.parse(eventStarts))||Boolean(eventEnds&&(!Number.isFinite(Date.parse(eventEnds))||Date.parse(eventEnds)<=Date.parse(eventStarts))))){setFailure('Choose valid event start and end times.');return;}
     if (replyTo && (kind === 'poll' || kind === 'event')) {
@@ -508,7 +523,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     const caption = kind !== 'sticker' && text ? { caption: text,
       ...(props.compact && text.trim() && (wids.length || mentionAll) ? { mentionedWids: wids, mentionAll } : {}) } : {};
     const message = kind === 'text' ? {kind,text,mentionedWids:wids,mentionAll,...(linkPreview ? { urlPreview: linkPreview } : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...caption}
-      : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options:pollOptions,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
+      : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options:pollOptions,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,...(eventCall !== 'none' ? { call: eventCall } : {}),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:sharedContacts.map(contactVCard)};
     const content = replyTo ? { ...message, quotedMessageId: replyTo,
       ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {}) } : message;
     const fingerprint=JSON.stringify({key,content});
@@ -538,7 +553,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       }
       if(activeKey.current === startedKey){
         if ((local?.updatedAt || undefined) === draftUpdatedAt) {
-          updateText({ text: '', tokens: [], mentionAll: false });setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);setDismissedPreviews(noDismissedPreviews);setPreviewResult(null);
+          updateText({ text: '', tokens: [], mentionAll: false });setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setEventCall('none');setSharedContacts([]);setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);setDismissedPreviews(noDismissedPreviews);setPreviewResult(null);
         }
         request.current=null;props.onQueued?.();toast.success('Message queued. Delivery status appears below.');
       }
@@ -552,7 +567,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     (fileKind && (kind === 'sticker-pack' ? !packAttachments.length || !text.trim() : !attachment)) ||
     (kind === 'text' && !text.trim()) || (kind === 'poll' && !validPoll) ||
     (kind === 'event' && (!text.trim() || !eventStarts || Boolean(eventEnds && new Date(eventEnds) <= new Date(eventStarts)))) ||
-    (kind === 'contacts' && !options.length) || (kind === 'location' && (latitude === null || longitude === null));
+    (kind === 'contacts' && !sharedContacts.length) || (kind === 'location' && (latitude === null || longitude === null));
   const composerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (formatShortcut(event) || event.nativeEvent.isComposing || event.key !== 'Enter' || event.repeat) return;
     if (!((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey ||
@@ -561,6 +576,10 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if (!sendDisabled) void submit();
   };
   const chooseAttachment = (type: string) => {
+    if (type === 'contacts') {
+      setContactPickerKey(key);
+      return;
+    }
     if (type === 'camera' && !/Android|iPhone|iPod|iPad/i.test(navigator.userAgent) &&
         !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
       setCameraKey(key);
@@ -568,7 +587,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     }
     const input = fileInput.current;
     const media = type === 'media' || type === 'album';
-    const sticker = type === 'sticker' || type === 'sticker-pack';
+    const sticker = type === 'sticker' || type === 'sticker-pack' || type === 'new-sticker';
     if (input && (media || sticker || ['document', 'camera', 'audio', 'gif'].includes(type))) {
       fileChoice.current = type;
       input.accept = media ? 'image/*,video/*' : sticker || type === 'camera' ? 'image/*' :
@@ -588,6 +607,11 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     event.currentTarget.value = '';
     if (!files.length) return;
     const type = fileChoice.current;
+    if (type === 'new-sticker') {
+      setPicker(false);
+      setStickerPhoto({ key, file: files[0]! });
+      return;
+    }
     if (type === 'audio' || type === 'sticker' || type === 'sticker-pack') {
       const next = type === 'audio' ? 'media' : type;
       setKind(next);
@@ -603,9 +627,68 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     onCapture={file => { setCameraKey(undefined); addFiles([file]); }}/>;
   const favorite=async(id:string)=>{
     const startedKey=key;setBusy(true);
-    try{const item=await api<Attachment>(`/api/v1/whatsapp/stickers/favorites/${encodeURIComponent(id)}/attachment`,{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId}});if(activeKey.current===startedKey){setKind('sticker');setAttachment(item);setPicker(false);}}
+    try{const item=await api<Attachment>(`/api/v1/whatsapp/stickers/favorites/${encodeURIComponent(id)}/attachment`,{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId}});if(activeKey.current===startedKey){attachSticker(item);}}
     finally{setBusy(false);}
   };
+  const attachSticker = (item: Attachment) => {
+    setKind('sticker');
+    setAttachment(item);
+    setGif(false);
+    setVoice(false);
+    setViewOnce(false);
+    setFailure('');
+    setRetrySend(false);
+    setPicker(false);
+  };
+  const stickerDialog = stickerPhoto?.key === key && props.presenceActive !== false &&
+    <Suspense fallback={null}><StickerEditor file={stickerPhoto.file} pt={pt} sticker
+      onDismiss={() => { setStickerPhoto(undefined); focusComposer(); }}
+      onUnreadable={() => {
+        setStickerPhoto(undefined);
+        setFailure(pt ? 'Não foi possível abrir a fotografia.' : 'Could not open the photo.');
+      }}
+      onDone={file => {
+        setStickerPhoto(undefined);
+        setKind('sticker');
+        setGif(false);
+        setViewOnce(false);
+        void upload(file, 'sticker');
+      }}/></Suspense>;
+  const contactPicker = contactPickerKey === key && props.presenceActive !== false &&
+    <ComposerContactPicker key={key} runtimeBindingId={props.runtimeBindingId} pt={pt}
+      initial={kind === 'contacts' ? sharedContacts : []}
+      onDismiss={() => { setContactPickerKey(undefined); focusComposer(); }}
+      onPreview={contacts => {
+        setSharedContacts(contacts);
+        setKind('contacts');
+        setAttachment(null);
+        setPackAttachments([]);
+        setContactPickerKey(undefined);
+      }}/>;
+  const contactPreview = kind === 'contacts' && <div className="composer-contact-preview"
+    aria-label={pt ? 'Pré-visualização dos contactos' : 'Contact preview'}>
+    <ul>{sharedContacts.map(contact => <li key={contact.id}><strong>{contact.name}</strong><small>+{contact.phone}</small></li>)}</ul>
+    <div><Button size="small" variant="text" disabled={busy} onClick={() => setContactPickerKey(key)}>
+      {pt ? 'Escolher contactos' : 'Choose contacts'}
+    </Button></div>
+  </div>;
+  const eventFields = kind === 'event' && <Space direction="vertical" className="full-width">
+    <label>{pt ? 'Início' : 'Starts'} ({Intl.DateTimeFormat().resolvedOptions().timeZone})
+      <Input type="datetime-local" aria-label={pt ? 'Início do evento' : 'Event start'} value={eventStarts} onChange={event => setEventStarts(event.target.value)}/>
+    </label>
+    <label>{pt ? 'Fim (opcional)' : 'Ends (optional)'}
+      <Input type="datetime-local" aria-label={pt ? 'Fim do evento' : 'Event end'} value={eventEnds} onChange={event => setEventEnds(event.target.value)}/>
+    </label>
+    <Input aria-label={pt ? 'Local do evento' : 'Event location'} placeholder={pt ? 'Local (opcional)' : 'Location (optional)'}
+      value={eventLocation} onChange={event => setEventLocation(event.target.value)}/>
+    <TextArea aria-label={pt ? 'Descrição do evento' : 'Event description'} placeholder={pt ? 'Descrição (opcional)' : 'Description (optional)'}
+      value={eventDescription} onChange={event => setEventDescription(event.target.value)}/>
+    <Field label={pt ? 'Chamada do WhatsApp' : 'WhatsApp call'}>
+      <Segmented aria-label={pt ? 'Chamada do WhatsApp' : 'WhatsApp call'} value={eventCall} onChange={value => setEventCall(value as EventCall)}
+        options={[{ value: 'none', label: pt ? 'Sem chamada' : 'None' },
+          { value: 'voice', label: pt ? 'Voz' : 'Voice' }, { value: 'video', label: pt ? 'Vídeo' : 'Video' }]}/>
+    </Field>
+  </Space>;
   const failureAlert = failure ? <Alert withIcon tone="error" title={failure}
     action={retrySend && <Button busy={busy} disabled={recording || !capability?.canSend}
       onClick={() => void submit()}>Retry send</Button>} /> : null;
@@ -661,7 +744,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         <Segmented value={pickerTab} onChange={setPickerTab} options={[
           { value: 'emoji', label: 'Emoji' }, { value: 'gif', label: 'GIF' }, { value: 'stickers', label: pt ? 'Autocolantes' : 'Stickers' }
         ]}/>
-        {pickerTab === 'stickers' ? <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>
+        {pickerTab === 'stickers' ? <FavoriteStickerPicker key={props.runtimeBindingId} runtimeBindingId={props.runtimeBindingId} disabled={busy}
+          onPick={favorite} composer={{ onRecent: attachSticker, onNew: () => chooseAttachment('new-sticker') }}/>
           : pickerTab === 'gif' ? <div className="composer-gif-upload">
             <p>{pt ? 'Escolhe um GIF ou um vídeo curto.' : 'Choose a GIF or short video.'}</p>
             <Button onClick={() => { chooseAttachment('gif'); setPicker(false); }}>
@@ -675,12 +759,13 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
             }}/>}
       </div>}
     </ComposerPickerPopover>;
-    const entry = <ComposerEditor key={edit ? `edit:${edit.messageId}` : 'draft'} handleRef={compactEditor}
+    const entry = <ComposerEditor key={edit ? `edit:${edit.messageId}` : key} handleRef={compactEditor}
       label={edit ? 'Message' : kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
       placeholder={edit ? 'Type a message' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
         : kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'event' ? 'Event title' : 'Type a message'}
       disabled={edit ? Boolean(editingDraft?.saving) : busy || recording || kind === 'sticker' || kind === 'contacts'}
       formattable={Boolean(edit) || formattable} sendOnEnter={Boolean(edit) || kind === 'text'} members={formattable ? members : undefined}
+      loadQuickReplies={!edit && kind === 'text' && capability?.quickReplies ? loadQuickReplies : undefined}
       value={edit ? editValue : composerValue}
       onChange={edit ? value => setEditDraft({ target: edit, value, ...(editingDraft?.error ? { error: editingDraft.error } : {}) }) : changeComposer}
       onEditLast={edit ? undefined : editLast}
@@ -702,7 +787,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       ? <Button className="composer-mic" variant="text" circular aria-label={micLabel} title={micLabel}
         icon={<Mic size={20}/>} disabled={!canRecord || props.presenceActive === false} onClick={record}/> : null;
     const send = <Button className="composer-send" variant="primary"
-      circular aria-label="Send" aria-keyshortcuts="Control+Enter"
+      circular aria-label={pt ? 'Enviar' : 'Send'} aria-keyshortcuts="Control+Enter"
       icon={<Send size={18}/>} busy={edit ? Boolean(editingDraft?.saving) : busy}
       disabled={edit ? Boolean(editingDraft?.saving) || !editValue.text.trim() : sendDisabled}
       onClick={() => void (edit ? saveEdit() : submit())} />;
@@ -732,9 +817,12 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {!failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
         <Alert withIcon tone="error" title={delivery[0].lastError} />}
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
-      {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);}}>{LABELS[kind]}</Tag>
+      {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);setSharedContacts([]);}}>{kind === 'contacts' && pt ? 'Contactos' : LABELS[kind]}</Tag>
         {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
-        {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={() => chooseAttachment(fileChoice.current ?? kind)}>Choose file</Button>)}
+        {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={() => chooseAttachment(kind)}>Choose file</Button>)}
+        {kind === 'sticker' && attachment && <img className="composer-sticker-preview"
+          src={withQueryParams(`/api/v1/whatsapp/attachments/${encodeURIComponent(attachment.id)}`, { runtimeBindingId: props.runtimeBindingId })}
+          alt={pt ? 'Autocolante para enviar' : 'Sticker to send'}/>}
         {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
           <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
             {tool.label}<PluginAttribution name={tool.pluginName} /></Button>)}
@@ -745,12 +833,14 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
             <InlinePanel host={props.panelHost} slot={pollTool} />
           </DialogPanel></>}
         {kind === 'poll' && pollFields}
-        {kind==='event'&&<Space direction="vertical" className="full-width"><label>Starts ({Intl.DateTimeFormat().resolvedOptions().timeZone})<Input type="datetime-local" aria-label="Event start" value={eventStarts} onChange={event=>setEventStarts(event.target.value)}/></label><label>Ends (optional)<Input type="datetime-local" aria-label="Event end" value={eventEnds} onChange={event=>setEventEnds(event.target.value)}/></label><Input aria-label="Event location" placeholder="Location (optional)" value={eventLocation} onChange={event=>setEventLocation(event.target.value)}/><TextArea aria-label="Event description" placeholder="Description (optional)" value={eventDescription} onChange={event=>setEventDescription(event.target.value)}/></Space>}
+        {eventFields}
         {kind==='location'&&<Space wrap><InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude}/><InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude}/></Space>}
-        {kind==='contacts'&&<Space wrap><Input aria-label="Contact name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact number" placeholder="Number" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim()||!cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(old=>[...old,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact</Button>{options.map((card,index)=><Tag closable key={index} onClose={()=>setOptions(old=>old.filter((_,i)=>i!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3)??'Contact'}</Tag>)}</Space>}
+        {contactPreview}
       </div>}
       {pickFiles}
       {cameraDialog}
+      {contactPicker}
+      {stickerDialog}
       {pluginPanel}
       <ConfirmationDialog confirm={{ label: "Replace draft", onPress: () => { if (pluginTool && replacement?.toolKey === pluginToolKey) useDraft(replacement.draft); } }} title="Replace the current draft?" open={Boolean(pluginTool && replacement?.toolKey === pluginToolKey)} onDismiss={() => setReplacement(null)}>
         <p>The prepared draft will replace the text, reply and attachments in the message box.</p>
@@ -777,6 +867,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         attachments={{ items: capability?.attachmentControls ?? [], choose: chooseAttachment, disabled: busy }}/>
       {pickFiles}
       {cameraDialog}
+      {contactPicker}
+      {stickerDialog}
       {capabilityAlert}
       {failureAlert}
       {voiceNotice}
@@ -787,14 +879,18 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {fileKind ? <Space wrap>{packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}<Button icon={<Upload size={16} />} busy={busy} onClick={() => chooseAttachment(kind)}>Attach file</Button>{attachment ? <Tag closable onClose={() => setAttachment(null)}>{attachment.filename} · {Math.ceil(attachment.sizeBytes/1024)} KiB</Tag> : null}</Space> : null}
       {kind === 'media' && attachment ? <Space wrap>{attachment.mimeType.startsWith('video/') ? <Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox> : null}{attachment.mimeType === 'audio/ogg' ? <Checkbox checked={voice} onChange={event => setVoice(event.target.checked)}>Voice note (OGG/Opus)</Checkbox> : null}{/^(image|video)\//.test(attachment.mimeType) ? <Checkbox checked={viewOnce} onChange={event => setViewOnce(event.target.checked)}>View once</Checkbox> : null}</Space> : null}
       {kind === 'poll' && pollFields}
-      {kind === 'contacts' ? <Space direction="vertical" className="full-width"><Input aria-label="Contact card name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact card number" placeholder="Number with country code" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim() || !cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(current=>[...current,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact card</Button>{options.map((card,index)=><Tag key={index} closable onClose={()=>setOptions(current=>current.filter((_,at)=>at!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3) ?? 'Contact'}</Tag>)}</Space> : null}
+      {contactPreview}
+      {eventFields}
       {kind === 'location' ? <Space wrap><Field label="Latitude"><InputNumber aria-label="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude} /></Field><Field label="Longitude"><InputNumber aria-label="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude} /></Field></Space> : null}
       <Accordion flat size="small" sections={[{key:'options',label:replyTo ? 'Reply and message options · reply selected' : 'Attachments, replies and message options',children:<Space direction="vertical" className="full-width">
       <ComboBox aria-label="Reply to message" searchable searchField="label" clearable placeholder="Reply to a message (optional)" options={messageOptions} value={replyTo} onChange={setReplyTo} style={{width:'100%'}} />
-      <ComboBox aria-label="Message type" value={kind} onChange={value => {setKind(value);setAttachment(null);setPackAttachments([]);setOptions([]);setVoice(false);setViewOnce(false);setGif(false);}} options={(capability?.messageKinds ?? ['text']).map(value => ({value,label:LABELS[value] ?? value}))} style={{minWidth:220}} />
+      <ComboBox aria-label="Message type" value={kind} onChange={value => {
+        if (value === 'contacts') { setContactPickerKey(key); return; }
+        setKind(value);setAttachment(null);setPackAttachments([]);setOptions([]);setVoice(false);setViewOnce(false);setGif(false);
+      }} options={(capability?.messageKinds ?? ['text']).map(value => ({value,label:LABELS[value] ?? value}))} style={{minWidth:220}} />
       {kind === 'text' && capability?.mentionOptions?.length ? <><StringListInput value={mentions} options={capability.mentionOptions} optionsOnly placeholder="Mention group members" onChange={next=>{const added=next.filter(id=>!mentions.includes(id));setMentions(next);if(added.length)updateText(`${text}${text ? ' ' : ''}${added.map(id=>`@${id.split('@')[0]}`).join(' ')}`);}}/><Checkbox checked={mentionAll} onChange={({ target: { checked } }) => setComposerValue(current => ({ ...current, mentionAll: checked }))}>Mention all group members</Checkbox></> : null}
       </Space>}]} />
-      <Space wrap>{typeof MediaRecorder !== 'undefined' ? <Button icon={<Mic size={16}/>} disabled={!canRecord} onClick={record}>{micLabel}</Button> : null}<Button className="composer-send" variant="primary" icon={<Send size={16} />} busy={busy} disabled={!capability?.canSend || (fileKind && (kind === 'sticker-pack' ? !packAttachments.length : !attachment)) || (kind === 'text' && !text.trim())} onClick={() => void submit()}>Send</Button></Space>
+      <Space wrap>{typeof MediaRecorder !== 'undefined' ? <Button icon={<Mic size={16}/>} disabled={!canRecord} onClick={record}>{micLabel}</Button> : null}<Button className="composer-send" variant="primary" icon={<Send size={16} />} busy={busy} disabled={sendDisabled} onClick={() => void submit()}>Send</Button></Space>
       {delivery.length ? <section aria-label="Recent message delivery">{delivery.slice(0,5).map(row => <div key={row.id}><Tag color={row.status === 'FAILED' ? 'red' : row.status === 'SENT' ? 'green' : 'blue'}>{row.status === 'SENT' ? 'Accepted by WhatsApp' : row.status === 'FAILED' ? 'Send failed · inspect before retrying' : 'Queued / sending'}</Tag>{row.lastError ? <BodyText type="danger">{row.lastError}</BodyText> : null}</div>)}</section> : null}
     </Space>
   </Card>;

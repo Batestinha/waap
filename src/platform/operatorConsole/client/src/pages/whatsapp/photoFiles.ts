@@ -1,3 +1,5 @@
+import type { CropRect } from './photoGeometry';
+
 export const standardPhotoSide = 1600;
 export const hdPhotoSide = 4096;
 export const albumMemberBytes = 8 * 1024 * 1024;
@@ -93,5 +95,28 @@ export async function preparePhoto(file: File, hd: boolean) {
     return new File([jpeg], name + '.jpg', { type: jpeg.type });
   } finally {
     freeCanvas(canvas);
+  }
+}
+
+export function paintStickerPreview(canvas: HTMLCanvasElement, source: HTMLCanvasElement, crop: CropRect, outline: boolean) {
+  const side = 512;
+  canvas.width = canvas.height = side;
+  const context = canvas.getContext('2d')!;
+  const sticker = photoCanvas(side, side);
+  try {
+    sticker.context.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, side, side);
+    if (outline) {
+      for (let angle = 0; angle < 16; angle++) {
+        const radians = angle * Math.PI / 8;
+        context.drawImage(sticker.canvas, Math.round(6 * Math.cos(radians)), Math.round(6 * Math.sin(radians)));
+      }
+      context.globalCompositeOperation = 'source-in';
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, side, side);
+      context.globalCompositeOperation = 'source-over';
+    }
+    context.drawImage(sticker.canvas, 0, 0);
+  } finally {
+    freeCanvas(sticker.canvas);
   }
 }

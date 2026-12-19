@@ -1011,6 +1011,8 @@ export interface ScheduledEventInput {
   timezone: string;
   /** A WhatsApp call link WhatsApp creates for the event. Absent: no call link. */
   call?: 'voice' | 'video' | undefined;
+  /** Stable request key for retrying the same event. */
+  idempotencyKey?: string | undefined;
   /** Let the people going bring guests. */
   extraGuestsAllowed?: boolean | undefined;
 }

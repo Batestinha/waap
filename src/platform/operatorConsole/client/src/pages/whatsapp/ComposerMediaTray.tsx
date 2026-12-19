@@ -239,7 +239,7 @@ export function ComposerMediaTray(props: Props) {
                 move(item.id, index + (event.key === 'ArrowLeft' ? -1 : 1));
                 requestAnimationFrame(() => { if (button.isConnected) button.focus(); });
               }} aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"><TrayPreview item={item}/></Button>
-            {!locked && <Button className="composer-tray-remove" variant="text" circular size="small" icon={<X size={14}/>}
+            {!locked && <Button className="composer-tray-remove" variant="text" circular size="small" icon={<span className="composer-tray-remove-mark"><X size={12}/></span>}
               aria-label={pt ? `Remover ${item.file.name}` : `Remove ${item.file.name}`}
               onClick={() => remove(item)}/>}
           </div>)}

@@ -1,0 +1,26 @@
+diff --git a/appstate.go b/appstate.go
+--- a/appstate.go
++++ b/appstate.go
+@@ -200,6 +200,9 @@
+ 	for _, mutation := range mutations {
+ 		if eventsToDispatch != nil && mutation.Operation == waServerSync.SyncdMutation_SET {
+ 			*eventsToDispatch = append(*eventsToDispatch, &events.AppState{Index: mutation.Index, SyncActionValue: mutation.Action})
++		} else if eventsToDispatch != nil && mutation.Operation == waServerSync.SyncdMutation_REMOVE &&
++			len(mutation.Index) == 2 && mutation.Index[0] == appstate.IndexQuickReply {
++			*eventsToDispatch = append(*eventsToDispatch, &events.AppState{Index: mutation.Index, Removed: true})
+ 		}
+ 		evt := cli.dispatchAppState(ctx, name, mutation, fullSync)
+ 		if eventsToDispatch != nil && evt != nil {
+diff --git a/types/events/appstate.go b/types/events/appstate.go
+--- a/types/events/appstate.go
++++ b/types/events/appstate.go
+@@ -178,7 +178,8 @@
+ // AppState is emitted directly for new data received from app state syncing.
+ // You should generally use the higher-level events like events.Contact and events.Mute.
+ type AppState struct {
+-	Index []string
++	Index   []string
++	Removed bool // True for a signed quick-reply removal.
+ 	*waSyncAction.SyncActionValue
+ }
+ 

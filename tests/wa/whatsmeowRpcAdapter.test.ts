@@ -105,10 +105,10 @@ describe('WhatsmeowRpcAdapter', () => {
     const startsAt = new Date('2026-12-20T09:00:00Z');
     const body = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call]![1]!.body)) as Record<string, unknown>;
     await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon' });
-    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true });
+    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true, idempotencyKey: 'console:event-1' });
     expect(fetchImpl.mock.calls[0]![0]).toBe('http://127.0.0.1:32145/v1/send/event');
     expect(body(0)).toEqual({ chatId: 'fixture@g.us', title: 'Climb', startsAt: startsAt.toISOString(), call: 'none' });
-    expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true });
+    expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true, idempotencyKey: 'console:event-1' });
 
     await adapter.sendNativeWebMessage('fixture@g.us', { kind: 'event.edit', messageId: 'true_fixture@g.us_EVENT1', title: 'Climb', startsAt: startsAt.toISOString() });
     await adapter.sendNativeWebMessage('fixture@g.us', {

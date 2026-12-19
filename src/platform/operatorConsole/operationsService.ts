@@ -26,6 +26,7 @@ import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import { deploymentBindingRoles } from '../integrations/deploymentIntegrations';
 import { archiveLineage, archiveView, lineageBindings } from '../chatArchive/chatArchiveLineage';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
+import { recentComposerStickers } from './recentComposerStickers';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
@@ -1097,6 +1098,16 @@ export class OperatorConsoleOperationsService {
     }, context.runtimeBindingId, { requireWhatsappReady: true });
     const parsed = z.object({ result: z.enum(['sent', 'already-sent', 'refused']) }).parse(result);
     return parsed;
+  }
+
+  async operatorQuickReplies(input: unknown) {
+    const context = await this.runtimeContextFromBody(input);
+    return this.executeRuntimeBridgeActionForBinding('operator.quickReplies', {}, context.runtimeBindingId);
+  }
+
+  async operatorRecentStickers(input: unknown, operatorPrincipalId: string) {
+    const context = await this.runtimeContextFromBody(input);
+    return recentComposerStickers(this.db, context.runtimeBindingId, operatorPrincipalId);
   }
 
   async operatorFavoriteStickers(input:unknown) {

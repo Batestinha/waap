@@ -3,10 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { ComposerEditor } from './ComposerEditor';
+import { ComposerContactPicker } from './ComposerContactPicker';
+import { NativeActionsPanel } from './NativeActionsPanel';
 import { ComposerMediaTray } from './ComposerMediaTray';
 import { MessageComposer } from './MessageComposer';
 import { VoiceRecorderBar } from './VoiceRecorderBar';
-import { useMessageMenu, type EditSelection } from './useMessageMenu';
+import { useMessageMenu, type EditSelection, type ReplySelection } from './useMessageMenu';
 import type { ComposerValue } from './composerDocument';
 import type { StoredComposerDraft } from '../../../../operatorComposerDrafts';
 
@@ -38,7 +40,7 @@ const empty = (text: string): ComposerValue => ({ text, tokens: [], mentionAll: 
 const advance = () => new Promise<void>(resolve => setImmediate(resolve));
 
 // Render the component and run its effects without requiring a browser DOM.
-function mount(chat = chatId, compact = true) {
+function mount(chat = chatId, compact = true, reply?: ReplySelection) {
   const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: void | (() => void) }[] = [];
   const effects: (() => void)[] = [];
   let index = 0;
@@ -70,7 +72,7 @@ function mount(chat = chatId, compact = true) {
     loadMenu = useMessageMenu({ runtimeBindingId, entries: [], open: () => {}, reply: () => {}, changed,
       edit: compact ? edit => { selection = edit; } : undefined });
     const result = MessageComposer({
-      chatId: chat, runtimeBindingId, compact, edit: selection, onEditDone: () => { selection = null; },
+      chatId: chat, runtimeBindingId, compact, ...(reply ? { reply } : {}), edit: selection, onEditDone: () => { selection = null; },
       loadLastEdit: async () => (await loadMenu(chat, undefined)).actions.find(action => action.id === 'edit')?.run,
     });
     effects.splice(0).forEach(effect => effect());
@@ -118,6 +120,31 @@ afterEach(() => {
   sessionDrafts.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('shares the selected contact as a reply with its WhatsApp number', async () => {
+  const { request } = fixture();
+  const box = mount(chatId, true, { messageId, sourceChatId: chatId, targetChatId: chatId, author: 'Rita', text: original });
+  box.render();
+  await advance();
+  const tools = elements(box.render()).find(node => node.type === NativeActionsPanel);
+  const attachments = tools?.props.attachments as { choose(kind: string): void };
+  attachments.choose('contacts');
+  const picker = elements(box.render()).find(node => node.type === ComposerContactPicker);
+  const { onPreview } = picker!.props as unknown as React.ComponentProps<typeof ComposerContactPicker>;
+  onPreview([{ id: '351910000201', phone: '351910000201', name: 'João Alves' }]);
+
+  expect(box.named('Reply preview')).toBeDefined();
+  expect(box.named('Contact preview')).toBeDefined();
+  box.press('Send');
+  await advance();
+  expect(request).toHaveBeenCalledWith('/api/v1/whatsapp/messages', expect.objectContaining({
+    bodyJson: expect.objectContaining({ content: {
+      kind: 'contacts', quotedMessageId: messageId,
+      vcards: [expect.stringContaining('TEL;TYPE=CELL;waid=351910000201:+351910000201')],
+    } }),
+  }));
+  box.unmount();
 });
 
 it.each([false, true])('shows a debounced preview and sends only the card still shown (dismissed: %s)', async dismissed => {
