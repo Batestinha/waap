@@ -147,21 +147,34 @@ describe('pending operator messages', () => {
       append(...nodes: Node[]) { this.children.push(...nodes); }
       replaceChildren(...nodes: Node[]) { this.children = nodes; }
       setAttribute(key: string, value: string) { this.attributes[key] = value; }
-      insertAdjacentHTML() {}
       cloneNode() { return this; }
     }
+    const quotedText = Object.assign(new Node(), { textContent: 'Quoted text' });
+    const bodyText = Object.assign(new Node(), { textContent: 'Same text' });
+    const parseFromString = vi.fn()
+      .mockReturnValueOnce({ body: { childNodes: [quotedText] } })
+      .mockReturnValueOnce({ body: { childNodes: [bodyText] } });
+    const importNode = vi.fn((node: Node) => node);
     const paint = runInNewContext(`${CHAT_ARCHIVE_PENDING_FRAME_SCRIPT}\npaintPending`, {
-      root: { lang }, document: { createElement: () => new Node() }, clock: { format: () => '12:00' },
+      root: { lang }, document: { createElement: () => new Node(), importNode }, clock: { format: () => '12:00' },
+      DOMParser: class { parseFromString = parseFromString; },
       arrangeConversationRow: vi.fn()
     });
     const entry = new Node();
     const avatar = new Node();
     avatar.className = 'avatar avatar-fallback';
-    paint(entry, { ...queued, textHtml: 'Same text', status: 'sent' }, { name: 'Mara', avatar });
+    paint(entry, { ...queued, textHtml: '<strong>Same text</strong>', status: 'sent',
+      quote: { author: 'Ana', textHtml: '<em>Quoted text</em>' } }, { name: 'Mara', avatar });
     const [bubble, renderedAvatar] = entry.children[1]!.children;
     expect(entry.dataset.archiveSpeaker).toBe('own');
     expect(bubble?.children[0]?.children[0]?.textContent).toBe('Mara');
     expect(renderedAvatar).toBe(avatar);
+    expect(parseFromString.mock.calls).toEqual([
+      ['<body><em>Quoted text</em></body>', 'text/html'], ['<body><strong>Same text</strong></body>', 'text/html']
+    ]);
+    expect(importNode.mock.calls).toEqual([[quotedText, true], [bodyText, true]]);
+    expect(bubble?.children[1]?.children[1]?.children).toEqual([quotedText]);
+    expect(bubble?.children[2]?.children).toEqual([bodyText]);
     expect(bubble?.children.at(-1)).toMatchObject({
       className: 'archive-delivery', dataset: { status: 'sent' }, attributes: { role: 'img', 'aria-label': label }
     });

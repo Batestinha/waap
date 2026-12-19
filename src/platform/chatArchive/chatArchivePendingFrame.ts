@@ -24,8 +24,7 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
   const matchedRequests = new Set();
   let pendingBot = 'ready';
   let pendingTimer;
-  let pendingSenderMarkup;
-  let pendingSenderName;
+  let lastPendingSender;
   const postPending = (type, requestId) => window.parent.postMessage({ channel: pendingChannel, type, requestId }, '*');
   const stanzaKey = id => typeof id === 'string' ? /^(?:true|false)_[^_]+_([^_]+)(?:_|$)/.exec(id)?.[1] || id : undefined;
   const matchPending = entry => {
@@ -53,6 +52,10 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     if (className) node.className = className;
     if (text) node.textContent = text;
     return node;
+  };
+  const appendPendingHtml = (target, html) => {
+    const parsed = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html');
+    for (const node of parsed.body.childNodes) target.append(document.importNode(node, true));
   };
   const pendingSender = sender => {
     const own = entries.reduce((latest, entry) => entry.dataset.archiveSpeaker === 'own' &&
@@ -95,7 +98,7 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
       quote.append(pendingElement('div', 'quote-author', row.quote.author || pendingLabels.quote));
       if (row.quote.textHtml) {
         const text = pendingElement('div', 'quote-text');
-        text.innerHTML = row.quote.textHtml;
+        appendPendingHtml(text, row.quote.textHtml);
         quote.append(text);
       }
       bubble.append(quote);
@@ -103,7 +106,7 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     const body = pendingElement('div', 'body');
     if (row.kind !== 'text') body.append(pendingElement('div', 'message-kind',
       Object.hasOwn(pendingLabels, row.kind) ? pendingLabels[row.kind] : pendingLabels.media));
-    body.insertAdjacentHTML('beforeend', row.textHtml);
+    appendPendingHtml(body, row.textHtml);
     bubble.append(body);
     const status = pendingElement('div', 'archive-pending-status');
     status.setAttribute('role', 'status');
@@ -174,10 +177,9 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
       pendingNodes.delete(id);
     }
     const sender = pendingRows.size ? pendingSender(message.sender) : undefined;
-    const senderMarkup = sender?.avatar.outerHTML;
-    const senderChanged = senderMarkup !== pendingSenderMarkup || sender?.name !== pendingSenderName;
-    pendingSenderMarkup = senderMarkup;
-    pendingSenderName = sender?.name;
+    const senderChanged = sender?.name !== lastPendingSender?.name ||
+      sender?.avatar.isEqualNode(lastPendingSender?.avatar ?? null) === false;
+    lastPendingSender = sender;
     for (const [id, row] of pendingRows) {
       let node = pendingNodes.get(id);
       if (!node) {

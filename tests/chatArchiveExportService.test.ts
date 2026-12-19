@@ -3505,7 +3505,7 @@ function assertHashedArchiveEnhancement(html: string): void {
   expect(html).toContain(`script-src 'sha256-${digest}'`);
   expect(html).toContain("script-src-attr 'none'");
   expect(html).toContain("connect-src 'none'");
-  expect(script).not.toMatch(/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function|innerHTML|outerHTML|localStorage|sessionStorage)\b/);
+  expect(script).not.toMatch(/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function|innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b/);
 }
 
 function htmlInputAccessibleText(html: string, inputTag: string): string {

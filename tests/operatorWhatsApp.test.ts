@@ -64,7 +64,7 @@ describe('operator WhatsApp boundaries',() => {
       auditOperatorConsoleSystemAction: audit,
     });
     await expect(service.operatorSend(body, 'owner')).resolves.toEqual({ outboxId: 'existing-id', status: 'queued' });
-    expect(retry).toHaveBeenCalledExactlyOnceWith(target, { id: 'existing-id' });
+    expect(retry).toHaveBeenCalledExactlyOnceWith(target, { id: 'existing-id', requireSafeOperatorRetry: true });
     expect(audit).toHaveBeenCalledWith('operator_console.message.queued', expect.objectContaining({ retry: true }));
     await expect(service.operatorSend(body, 'another-operator')).rejects.toMatchObject({ statusCode: 409 });
     findUnique.mockResolvedValueOnce(null);
