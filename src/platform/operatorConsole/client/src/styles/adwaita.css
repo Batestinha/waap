@@ -1,4 +1,7 @@
 :root[data-theme] {
+  --operator-browse-width: 1426px;
+  --operator-group-width: 920px;
+  --operator-picker-width: 760px;
   --console-ink: var(--adw-text);
   --console-bg: var(--adw-window);
   --console-surface: var(--adw-view);
@@ -50,6 +53,16 @@
 }
 [data-theme] .operator-content:has(.conversation-workspace) { padding: 0; }
 [data-theme] .operator-shell [data-ui="adwaita-headerbar"] { flex-shrink: 0; }
+/* Keep the split header level when a workspace has fewer actions. */
+.operator-shell[data-workspace-desktop] { --operator-action-height: 40px; }
+@media (pointer: coarse) {
+  .operator-shell[data-workspace-desktop] { --operator-action-height: 44px; }
+}
+[data-theme] .operator-shell[data-workspace-desktop] :is(#operator-sidebar, [data-workspace-area="main"]) > [data-ui="adwaita-headerbar"] {
+  /* Allow for both padding edges and the bottom border. */
+  min-block-size: calc(var(--operator-action-height) + 2 * 5px + 1px);
+  padding-block: 5px;
+}
 [data-theme] .operator-shell .top-context-workspace { display: none; }
 [data-theme] .operator-shell :is(.operator-phone-heading .workspace-title, [data-adwaita-header="title"]) {
   font-size: var(--operator-title-size);
@@ -113,7 +126,6 @@
 [data-theme] .operator-content .m-section { border: 0; background: transparent; padding: 0; }
 [data-theme] .operator-content .m-section-header { padding-inline: 2px; }
 [data-theme] .controls-page .operator-preferences [data-ui="adwaita-preferences-page"] { max-width: none; }
-[data-theme] .controls-page .preference-help { max-inline-size: 66ch; }
 .operator-sidebar-brand {
   display: flex;
   align-items: center;
@@ -130,7 +142,7 @@
   line-height: var(--operator-caption-leading);
   text-wrap: balance;
 }
-[data-theme] .schema-preference-editor [data-ui="input-number"] + span {
+[data-theme] .schema-preference-editor [data-ui="input-group"] > [data-ui="input-number"] + span {
   border: 0; color: var(--console-text-soft); background: transparent; padding-inline: 8px 0;
 }
 [data-theme] .operator-content :is(.m-section-title, [data-ui="card-title"], [data-ui="adwaita-preferences-group"] > h3) {
@@ -228,10 +240,48 @@
   box-shadow: var(--adw-card-shadow);
   font-weight: 600;
 }
-[data-theme] .operator-content :is(.pref-page, .attention-page, .attention-health, .controls-page) {
-  inline-size: min(100%, 760px);
+/* Constrain the contents, leaving the scroll pane and split views full size. */
+[data-theme] .operator-content > :is(.m-page, .access-page, .crew-page, .statistics-page):not(:has(.whatsapp-web-workspace)):not(.whatsapp-web-workspace, .activity-browser-page),
+[data-theme] .operator-content :is(.pref-page, .attention-page, .attention-health, .m-page-narrow, .plugin-config-page) {
+  inline-size: min(100%, var(--operator-browse-width));
   margin-inline: auto;
   min-inline-size: 0;
+}
+
+/* Two 648px groups and a 24px gutter fit at 1320px of available space.
+   Auto-fit collapses the unused track when there is only one group. */
+[data-theme] :is(.operator-groups, .diagnostics-sections, .language-page, .ai-panel:has(> .ai-limits),
+    .operator-preferences [data-ui="adwaita-preferences-page"]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 648px), 1fr));
+  gap: 18px 24px;
+  align-items: start;
+}
+[data-theme] :is(.operator-groups, .diagnostics-sections, .language-page, .ai-panel:has(> .ai-limits),
+    .operator-preferences [data-ui="adwaita-preferences-page"]) > * {
+  inline-size: min(100%, var(--operator-group-width));
+  min-inline-size: 0;
+  margin-inline: auto;
+  margin-block-start: 0;
+}
+[data-theme] .ai-panel:has(> .ai-limits) > :not(.ai-limits, .ai-accounts) {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+}
+.operator-group-column {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+[data-theme] .controls-page > .m-section-box,
+[data-theme] .plugin-config-page [data-ui="adwaita-preferences-page"] {
+  inline-size: min(100%, var(--operator-group-width));
+  max-width: var(--operator-group-width);
+  margin-inline: auto;
+}
+[data-theme] .operator-content :is(.m-row-subtitle, .preference-help) {
+  max-inline-size: 66ch;
+  overflow-wrap: anywhere;
 }
 [data-theme] .operator-content .m-section-box:has(> :is(.m-row,.m-setting-row,.pref-button)) {
   gap: 0;
@@ -300,8 +350,8 @@
 [data-workspace-area="body"]:has(> :is(.pref-selection-slot,.pref-bottom):not(:empty)) { flex-direction: column; }
 .pref-bottom { flex: none; }
 .pref-bottom .pref-toggle { width: 100%; }
-[data-theme] .controls-page .schema-preference-editor [data-ui="input-number"] + span {
-  inline-size: 5rem;
+[data-theme] .controls-page .schema-preference-editor [data-ui="input-group"] > [data-ui="input-number"] + span {
+  inline-size: var(--operator-unit-width);
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 480px) {
@@ -341,8 +391,17 @@
 }
 [data-theme] .conversation-main .conversation-settings .whatsapp-info-name > h3 { display: none; }
 [data-theme] .controls-page .section-toggle { justify-content: space-between; inline-size: 100%; }
-[data-theme] .controls-page .schema-preference-editor [data-ui="input-number"]:only-child {
-  margin-inline-end: min(5rem, 12vw);
+/* Keep counts and durations aligned, including when the editor stacks below its label. */
+.controls-page {
+  --operator-number-width: 10rem;
+  --operator-unit-width: 5rem;
+}
+[data-theme] .controls-page .operator-preferences [data-ui="preference-row"][data-preference-kind="spin"] .preference-editor {
+  inline-size: calc(var(--operator-number-width) + var(--operator-unit-width));
+  max-inline-size: 100%;
+}
+[data-theme] .controls-page .operator-preferences [data-ui="preference-row"][data-preference-kind="spin"] .schema-preference-editor > [data-ui="input-number"] {
+  max-inline-size: var(--operator-number-width);
 }
 
 /* Keep controls sized to their value and aligned to the trailing edge. */

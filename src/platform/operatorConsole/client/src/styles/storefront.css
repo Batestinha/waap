@@ -1,5 +1,5 @@
 .waaps-store {
-  inline-size: min(100%, 1120px);
+  inline-size: min(100%, var(--operator-browse-width));
   margin-inline: auto;
   container: storefront / inline-size;
 }

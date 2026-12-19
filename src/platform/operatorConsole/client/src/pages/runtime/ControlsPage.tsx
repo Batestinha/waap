@@ -39,6 +39,10 @@ export function ControlsPage(props: RoutedPageProps): ReactElement {
   </div>;
 }
 
+function isMessageGroup(group: { ids: string[] }): boolean {
+  return group.ids.some(id => /^runtime\.transport\.(trafficLimits\.)?privateMessageSafety\./.test(id));
+}
+
 function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: ControlLayout | undefined; runtimeBindingId?: string | undefined }): ReactElement {
   const { toast } = useFeedback();
   const [controls, setControls] = useState(props.controls);
@@ -74,6 +78,20 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
       : <Form layout="vertical" asGroup className="settings-form">{fields}</Form>;
   };
   const groups = props.layout?.groups;
+  // Group by policy, including its advanced controls and limits, without
+  // moving or remounting editors when the available width changes.
+  const columns = groups && groups.some(isMessageGroup) ? [
+    groups.filter(group => !isMessageGroup(group)),
+    groups.filter(isMessageGroup),
+  ].filter(column => column.length) : undefined;
+  const renderGroup = (group: NonNullable<ControlLayout['groups']>[number]) => {
+    const rows = controls.filter(control => group.ids.includes(control.descriptor.id));
+    const title = presets.length ? headerLabel(group.title) : group.title;
+    return group.collapsed
+      ? <CollapsibleSection key={group.title} title={title} description={group.description} preferences={preferenceRows}>{form(rows)}</CollapsibleSection>
+      : <Section key={group.title} className={preferenceRows ? "operator-preference-section" : undefined} title={title}
+          description={group.description} flush={preferenceRows}>{form(rows)}</Section>;
+  };
   const content = <>
     {presets.length > 0 && <PageChrome actions={<Button variant="text" icon={<Gauge size={17} />}
       aria-label={`Speed preset: ${selected?.label ?? 'Custom'}`} title="Speed Preset" onClick={() => setPresetOpen(true)} />} />}
@@ -91,12 +109,10 @@ function ConfiguredControls(props: { controls: ControlValueResponse[]; layout?: 
       </div>
       {error && <Alert tone="error" withIcon title={error} />}
     </DialogPanel>}
-    {groups ? groups.map((group) => {
-      const rows = controls.filter((control) => group.ids.includes(control.descriptor.id));
-      return group.collapsed
-        ? <CollapsibleSection key={group.title} title={presets.length ? headerLabel(group.title) : group.title} description={group.description} preferences={preferenceRows}>{form(rows)}</CollapsibleSection>
-        : <Section key={group.title} className={preferenceRows ? "operator-preference-section" : undefined} title={presets.length ? headerLabel(group.title) : group.title} description={group.description} flush={preferenceRows}>{form(rows)}</Section>;
-    }) : <Section flush={preferenceRows}>{form(controls)}</Section>}
+    {columns ? <div className="operator-groups">
+      {columns.map(column => <div key={column[0]?.title} className="operator-group-column">{column.map(renderGroup)}</div>)}
+    </div> : groups ? <div className="operator-groups">{groups.map(renderGroup)}</div>
+      : <Section flush={preferenceRows}>{form(controls)}</Section>}
   </>;
   return preferenceRows ? <PreferenceSession pacing={presets.length > 0}>{content}</PreferenceSession> : content;
 }
