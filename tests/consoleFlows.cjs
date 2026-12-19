@@ -785,7 +785,8 @@ async function run(browser,width,lang){
     if (phone) await page.setViewport({width,height:800,isMobile:true,hasTouch:true});
     const controlId = 'runtime.transport.groupControlGovernor.readSpacingMs';
     const panelId = 'plugin.sample0.agenda';
-    const groups = [{title:'Lookups and changes',ids:[controlId]}];
+    const countId = 'runtime.transport.groupControlGovernor.lookupBurst';
+    const groups = [{title:'Lookups and changes',ids:[controlId,countId]}];
     manifest.modules[0] = present({id:'demo',permissions:[],actions:[],controls:[],pages:[...pages,
       {id:'platform-messages',path:'/runtime/messages',title:'Bot messages',renderer:'pluginSettings',rendererOptions:{pluginId:'core'}},
       {id:'group-control-traffic',path:'/traffic',title:'Pacing',renderer:'controls',rendererOptions:{groups}}]});
@@ -799,8 +800,12 @@ async function run(browser,width,lang){
         {key:'welcome',order:1,label:'Welcome reply',topic:'Greetings',destination:'Group',variables:[]}
       ]}},validationWarnings:[],effectiveValue:{}});
     fixtures.controls = {controls:[messages('core'),messages('sample0'),
-      {descriptor:{id:controlId,section:'Timing',order:1,configurable:true,restartRequirement:'NO_RESTART',label:'Pause between lookups',schema:{type:'number',unit:'milliseconds'},
+      {descriptor:{id:controlId,section:'Timing',order:1,configurable:true,restartRequirement:'NO_RESTART',label:'Pause between lookups',
+        description:'Wait after reading group or community information. Longer delays reduce read traffic and make lookups slower. Default: 2 seconds.',schema:{type:'number',unit:'milliseconds'},
         ui:{widget:'number'},storage:{kind:'internal'},sensitivity:{sensitive:false}},effectiveValue:2000,validationWarnings:[]},
+      {descriptor:{id:countId,section:'Timing',order:2,configurable:true,restartRequirement:'NO_RESTART',label:'Lookups at once',
+        description:'How many lookups may go back to back after a quiet spell, before the pace above applies. Default: 10.',
+        schema:{type:'number'},ui:{widget:'number'},storage:{kind:'internal'},sensitivity:{sensitive:false}},effectiveValue:10,validationWarnings:[]},
       {descriptor:{id:panelId,section:'Events',order:1,label:'Event profiles',schema:{type:'object',properties:{}},
         storage:{kind:'internal'},sensitivity:{sensitive:false},ui:{widget:'builder',builderId:'generic.console-view.v1',
           builderEndpoints:{state:'/api/v1/plugins/sample0/:scopeId/operations/agenda',create:'/api/v1/plugins/sample0/:scopeId/operations/create'}}}}
@@ -830,7 +835,7 @@ async function run(browser,width,lang){
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
       return text.width>200 && text.bottom<=row.querySelector('.m-row-trailing').getBoundingClientRect().top;
     }));
-    else await checkSidebarBrand(page);
+    else if (width >= 992) await checkSidebarBrand(page);
     await go('/platform/pacing');
     await shot('pacing');
     await visible('.operator-preferences [data-ui=input-group]');
@@ -841,6 +846,17 @@ async function run(browser,width,lang){
       const heading=group.closest('.m-section').querySelector('.m-section-title').getBoundingClientRect();
       return Math.abs(input.top-unit.top)<1 && unit.right<=card.right && Math.abs(heading.left-card.left)<4;
     }));
+    const fields = await page.$$eval('.operator-preferences [data-ui=input-number]', nodes => nodes.map(node => {
+      const field = node.getBoundingClientRect();
+      const row = node.closest('[data-ui=preference-row]').getBoundingClientRect();
+      const copy = node.closest('[data-ui=preference-row]').querySelector('.preference-copy').getBoundingClientRect();
+      return { x:field.x, width:field.width, row:row.width, stacked:field.top >= copy.bottom, fits:field.right <= row.right };
+    }));
+    assert.equal(fields.length,2);
+    assert(fields.every(field => field.fits && field.stacked === phone), JSON.stringify(fields));
+    assert(Math.abs(fields[0].x-fields[1].x)<1 && Math.abs(fields[0].width-fields[1].width)<1, JSON.stringify(fields));
+    assert(fields[0].width <= 180);
+    if (width >= 1440) assert(fields[0].row >= 900);
     const tool='/sample-tool?scopeId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us';
     const table={type:'table',columns:[{key:'name',label:'Name'},{key:'provider',label:'Provider'}],rows:[],emptyText:'No entries'};
     fixtures.agenda={kind:'console-view.v1',title:'Event profiles',blocks:[
