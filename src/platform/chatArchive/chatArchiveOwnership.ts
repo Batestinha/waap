@@ -27,9 +27,10 @@ export async function archiveOwnedMessages(
   db: OwnershipDb,
   bindingId: string,
   messages: readonly OwnershipMessage[],
+  accountMatcher?: Awaited<ReturnType<typeof readRuntimeAccountIdentityMatcher>>,
 ): Promise<ReadonlySet<string>> {
   if (messages.length === 0) return new Set();
-  const matchesAccount = await readRuntimeAccountIdentityMatcher(db, [bindingId]);
+  const matchesAccount = accountMatcher ?? await readRuntimeAccountIdentityMatcher(db, [bindingId]);
   const owned = new Set<string>();
   const unresolved = [];
   for (const message of messages) {

@@ -4105,11 +4105,13 @@ export class OperatorConsoleOperationsService {
     const avatarDataUrls = await avatarReader.avatarDataUrlsForMessages(renderedDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
     });
-    const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, viewerBindingId, renderedDetails);
+    const accountMatcher = parsed.viewerBindingId && !parsed.mediaOnly && renderedDetails.length
+      ? await readRuntimeAccountIdentityMatcher(this.db, [viewerBindingId]) : undefined;
+    const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, viewerBindingId, renderedDetails, accountMatcher);
     const operatorDelivery = parsed.mediaOnly ? undefined
       : await transcriptDelivery(this.db, viewerBindingId, renderedDetails.filter(message => embeddedOwnMessageIds.has(message.searchDocumentId)));
     const operatorRowState = parsed.viewerBindingId && !parsed.mediaOnly ? await this.operatorTranscriptRowState(
-      viewerBindingId, parsed.chatId, renderedDetails, embeddedOwnMessageIds
+      viewerBindingId, parsed.chatId, renderedDetails, embeddedOwnMessageIds, accountMatcher
     ) : undefined;
     const outboxAddresses = new Set([parsed.chatId, ...renderedDetails.map(detail => detail.chatId)]);
     const albumChatIds = new Set([parsed.chatId]);
@@ -4175,7 +4177,8 @@ export class OperatorConsoleOperationsService {
   }
 
   private async operatorTranscriptRowState(viewer: string, chatId: string,
-    messages: Awaited<ReturnType<ChatArchiveService['getMessageDetails']>>, owned: ReadonlySet<string>) {
+    messages: Awaited<ReturnType<ChatArchiveService['getMessageDetails']>>, owned: ReadonlySet<string>,
+    accountMatcher: Awaited<ReturnType<typeof readRuntimeAccountIdentityMatcher>> | undefined) {
     const now = new Date();
     const addresses = await this.messageMarkAddresses(chatId);
     const targets = messages.map(message => ({ ...message, fromMe: owned.has(message.searchDocumentId) }));
@@ -4194,7 +4197,12 @@ export class OperatorConsoleOperationsService {
         poll = { maximum: selectableOptionsCount, closed: Boolean(endsAt && new Date(endsAt) <= now),
           options: new Map(options.map(option => [option.id, { name: option.name, selected: selected.has(option.id) }])) };
       }
-      return [documentId, { documentId, marks: marks.get(documentId) ?? { starred: false, pinExpiresAt: null }, poll }] as const;
+      const ownReaction = message.reactions
+        .filter(reaction => !reaction.removed && reaction.emoji
+          && accountMatcher?.(reaction.reactorIdentity?.identityId, [reaction.reactorWid]))
+        .reduce<typeof message.reactions[number] | undefined>((latest, reaction) =>
+          !latest || reaction.timestamp > latest.timestamp ? reaction : latest, undefined)?.emoji;
+      return [documentId, { documentId, marks: marks.get(documentId) ?? { starred: false, pinExpiresAt: null }, poll, ownReaction }] as const;
     }));
   }
 

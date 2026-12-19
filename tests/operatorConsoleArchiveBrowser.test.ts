@@ -187,12 +187,19 @@ describe('shared operator archive browser', () => {
       searchDocumentId: id, waMessageId: id, waMsgId: id, chatId, fromMe, albumParentStanzaId,
       timestamp: new Date('2026-10-10T18:00:00.000Z'), messageType: 'image', bodyText: '', mentions: [], reactions: []
     });
-    const details = [photo('first', true, parent), photo('second', true, parent), photo('received', false, parent),
+    const ownWid = '351910009999@s.whatsapp.net';
+    const reacted = { ...photo('first', true, parent), reactions: [
+      { sourceMessageId: 'own-reaction', reactorWid: ownWid, emoji: '👍', removed: false,
+        timestamp: new Date('2026-10-10T18:00:01.000Z') },
+      { sourceMessageId: 'someone-else', reactorWid: '351910008888@s.whatsapp.net', emoji: '❤️', removed: false,
+        timestamp: new Date('2026-10-10T18:00:02.000Z') }
+    ] };
+    const details = [reacted, photo('second', true, parent), photo('received', false, parent),
       photo('phone', true, 'PHONE-PARENT'), { ...photo('quote', true), replyTo: { messageId: parent } }];
     const db = {
       $queryRaw: vi.fn(async () => []),
       botSetting: { findUnique: vi.fn(async () => null) },
-      runtimeBinding: { findMany: vi.fn(async () => []) },
+      runtimeBinding: { findMany: vi.fn(async () => [{ account: { wid: ownWid, identityId: null, identity: null }, whatsAppSession: { wid: ownWid } }]) },
       waMessage: { findMany: vi.fn(async () => details.filter(row => row.fromMe).map(row => ({ id: row.waMessageId,
         chatId, waMsgId: row.waMsgId, authorWid: null }))) },
       waMessageDelivery: { findMany: vi.fn(async () => []) },
@@ -229,6 +236,9 @@ describe('shared operator archive browser', () => {
       const contexts = exportMessages.mock.lastCall?.[0].operatorMessageContexts;
       expect(contexts && [...contexts].filter(([, context]) => context.requestId).map(([id]) => id)).toEqual(['first', 'second']);
       expect(contexts?.get('first')).toMatchObject({ providerMessageId: 'first', providerKey: 'first', requestId });
+      expect(exportMessages.mock.lastCall?.[0].operatorRowState?.get('first')?.ownReaction).toBe('👍');
+      expect(exportMessages.mock.lastCall?.[0].operatorRowState?.get('second')?.ownReaction).toBeUndefined();
+      expect(db.runtimeBinding.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: { id: { in: ['sending-bot'] } } }));
       expect(contexts?.get('first')).not.toHaveProperty('albumParentStanzaId');
       expect(archive.getMessageDetails).toHaveBeenCalledWith(expect.objectContaining({ includeAlbumParents: true }));
       expect(db.outboxMessage.findMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: expect.objectContaining({

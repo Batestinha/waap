@@ -367,6 +367,8 @@ describe('ChatArchiveExportService', () => {
     const pdf = vi.fn(async (html: string) => Buffer.from(html));
     const service = new ChatArchiveExportService({} as never, {} as never, pdf);
     const link = message('https://example.test/a', { searchDocumentId: 'link',
+      reactions: [{ sourceMessageId: 'own-reaction', reactorWid: 'alice@c.us', emoji: '👍', removed: false,
+        timestamp: new Date('2026-11-06T18:42:00Z') }],
       archiveContent: { forwarded: true, forwardingScore: 4, linkPreview: {
         url: 'https://example.test/a?x=1&y=2', title: '<Headline>', description: 'A short description', thumbnailJpeg: '/9j/2Q=='
       } } });
@@ -379,7 +381,7 @@ describe('ChatArchiveExportService', () => {
     } });
     const base = { chatId: 'group@g.us', chatTitle: 'Chat', format: 'html' as const, messages: [link, text, poll] };
     const operatorRowState = new Map([
-      ['link', { documentId: 'link', marks: { starred: true, pinExpiresAt: '2027-01-01T00:00:00.000Z' } }],
+      ['link', { documentId: 'link', ownReaction: '👍', marks: { starred: true, pinExpiresAt: '2027-01-01T00:00:00.000Z' } }],
       ['poll', { documentId: 'poll', marks: { starred: false, pinExpiresAt: null },
         poll: { maximum: 1, closed: true, options: new Map([['key-1', { name: 'A & B', selected: true }]]) } }]
     ]);
@@ -388,6 +390,7 @@ describe('ChatArchiveExportService', () => {
       operatorMessageContexts: new Map(base.messages.map(row => [row.searchDocumentId, {
         providerMessageId: row.waMsgId, fromMe: false, senderName: 'Alice'
       }])) })).buffer.toString();
+    expect(operator).toContain('data-archive-own-reaction="true"');
     expect(operator).toContain('data-archive-star><svg');
     expect(operator).toContain('data-archive-pin="2027-01-01T00:00:00.000Z"');
     expect(operator).toContain('data-archive-poll-max="1" data-archive-poll-multiple="false" data-archive-poll-closed="true"');
@@ -402,7 +405,7 @@ describe('ChatArchiveExportService', () => {
       expect(html).toContain('src="data:image/jpeg;base64,/9j/2Q=="');
       expect(html).toContain('rel="noreferrer"><span><strong>No picture</strong>');
       const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, '');
-      expect(markup).not.toMatch(/data-archive-(marks|star|pin|poll|menu-context)/u);
+      expect(markup).not.toMatch(/data-archive-(marks|star|pin|poll|menu-context|own-reaction|deleted-message)/u);
       expect(html).not.toContain('wabp.archive-delivery');
     }
     const portuguese = (await service.exportAuthorizedMessages({ ...base, locale: 'pt-PT' })).buffer.toString();

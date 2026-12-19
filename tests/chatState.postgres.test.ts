@@ -303,6 +303,7 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
     await withBindings(async (db, [sender]) => {
       const archive = new ChatArchiveService(db, sender, { runtimeBindingId: sender });
       const chatId = '123@lid';
+      await db.waIdentity.create({ data: { id: sender, wid: chatId } });
       const message = { id: 'false_123@lid_NEW', chatId, body: 'https://example.test/', type: 'chat',
         context: 'private' as const, timestamp: new Date(), fromMe: false, authorWid: chatId, senderWid: chatId,
         links: [], mentions: [], hasMedia: false };

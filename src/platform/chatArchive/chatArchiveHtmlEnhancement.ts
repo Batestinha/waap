@@ -1,3 +1,4 @@
+import { CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT } from './chatArchiveInteractionFrame';
 import { CHAT_ARCHIVE_PENDING_FRAME_SCRIPT } from './chatArchivePendingFrame';
 import { createHash } from 'node:crypto';
 
@@ -72,6 +73,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const entryPages = new Map();
   let initialPositionPending = true;
   let hostedControls = false;
+  let viewerEnabled = false;
   const pendingMedia = new Set();
   const mediaUrls = new Map();
   let playbackTarget;
@@ -83,6 +85,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     playingAudio = player;
   }, true);
   const revealMedia = (element, url) => {
+    if (viewerEnabled && element instanceof HTMLVideoElement && element.closest('.archive-visual')) return;
     if (element.getAttribute('src') !== url) element.src = url;
     element.hidden = false;
     const button = element.parentElement.querySelector('[data-archive-load-media]');
@@ -108,9 +111,13 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   }, { rootMargin: '180px' }) : undefined;
   const watchImages = (scope = document) => {
     for (const element of scope.querySelectorAll('img[data-archive-media-id], video[data-archive-media-id]')) {
+      if (viewerEnabled && element instanceof HTMLVideoElement && element.closest('.archive-visual')) continue;
       if (observer) observer.observe(element);
       else if (element.getClientRects().length) requestMedia(element);
     }
+  };
+  const unwatchImages = scope => {
+    for (const element of scope.querySelectorAll('img[data-archive-media-id], video[data-archive-media-id]')) observer?.unobserve(element);
   };
   const refreshPackMedia = (scope) => {
     for (const element of scope.querySelectorAll('img[data-archive-media-id], video[data-archive-media-id]')) {
@@ -514,6 +521,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   };
 
   const positionCurrentView = (moveFocus) => {
+    if (embedded) {
+      initialPositionPending = false;
+      interaction.suspendEarlier();
+    }
     const target = state.view === 'media'
       ? mediaPanel
       : state.showAll
@@ -736,13 +747,14 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   document.addEventListener('contextmenu', event => {
     if (!embedded || !hostedControls || !(event.target instanceof Element)
       || event.target.closest('a, input, textarea, video, audio')) return;
+    if (interaction.selecting) { event.preventDefault(); return; }
     const entry = messageEntry(event.target);
     if (!entry) return;
     event.preventDefault();
     messageMenu(entry, event.clientX, event.clientY);
   });
   document.addEventListener('keydown', event => {
-    if (!embedded || !hostedControls || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
+    if (!embedded || !hostedControls || interaction.selecting || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return;
     const entry = messageEntry(event.target);
     const button = entry?.querySelector('.message-menu-button');
     if (!button) return;
@@ -774,6 +786,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const toolbar = arrangeConversationRow(entry, bubble);
     (toolbar || bubble).append(button);
   } };
+  ${CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT}
   enhanceEntries(entries);
   let liveDivider, latestLiveEntry, liveUnread = false;
   let liveReadObserver, latestLiveVisible = false;
@@ -839,15 +852,23 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   };
   const pendingAvatarUrl = ${ARCHIVE_AVATAR_DATA_URL};
   ${CHAT_ARCHIVE_PENDING_FRAME_SCRIPT}
-  const appendLive = message => {
-    const reply = (count, error) => window.parent.postMessage({ channel:archiveChannel, version:1,
-      type:'live-appended', requestId:message.requestId, count, unread:liveUnread, ...(error ? {error} : {}) }, '*');
+  let restoreAnchorFrame;
+  let previousOverflowAnchor;
+  const appendLive = (message, mode = 'live') => {
+    const earlier = mode === 'earlier';
+    const refresh = mode === 'refresh';
+    const reply = (count, error) => !refresh && window.parent.postMessage({ channel:archiveChannel, version:1,
+      type:earlier ? 'earlier-applied' : 'live-appended', requestId:message.requestId, count, unread:liveUnread, ...(error ? {error} : {}) }, '*');
     const container = pages[state.page - 1]?.querySelector('.archive-message-page-entries');
-    if (!Number.isSafeInteger(message.requestId) || typeof message.html !== 'string'
+    if ((!refresh && !Number.isSafeInteger(message.requestId)) || typeof message.html !== 'string'
       || message.html.length > 8 * 1024 * 1024 || !container || state.view !== 'messages') {
       reply(0, 'Invalid live archive page'); return;
     }
+    if (earlier && interaction.dragging) { reply(0, 'selection-drag'); return false; }
     const parsed = new DOMParser().parseFromString(message.html, 'text/html');
+    if (earlier && !parsed.querySelector('#archive-message-pages .archive-message-page-entries')) {
+      reply(0, 'Invalid archive transcript'); return false;
+    }
     const sources = Array.from(parsed.querySelectorAll('#archive-message-pages .archive-timeline-entry[data-archive-message-id]'));
     const keptReactionKeys = new Map();
     const syncTargets = new Set();
@@ -870,26 +891,27 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       const entry = document.importNode(source, true);
       // Only inert message markup crosses the frame bridge. The document's
       // original CSP and enhancement script remain in force.
-      for (const node of entry.querySelectorAll('script, iframe, object, embed')) node.remove();
+      for (const node of entry.querySelectorAll('script, iframe, object, embed, meta, link, style')) node.remove();
       return entry;
     };
     const added = [];
     const replaced = [];
     for (const source of sources) {
+      if (refresh && (source.dataset.archiveMessageKind !== 'message' || source.dataset.archiveMessageId !== message.messageId)) continue;
       const stamp = Number(source.dataset.archiveTimestamp);
       if (!Number.isFinite(stamp)) continue;
       const key = entryKey(source);
       const kind = source.dataset.archiveMessageKind;
       const existing = entries.find(entry => entry.isConnected && entryKey(entry) === key);
       if (kind === 'message') {
-        const refresh = source.dataset.archiveLiveTarget === 'refresh';
+        const refreshRow = source.dataset.archiveLiveTarget === 'refresh';
         const sync = source.dataset.archiveContentSync === '1' || source.dataset.archiveReactionSync === '1';
-        if (existing && (refresh || sync)) replaced.push({ existing, source });
+        if (existing && !earlier && (refresh || refreshRow || sync)) replaced.push({ existing, source });
         const previousHead = source.dataset.archiveMessageId === message.previousHeadId;
-        if (refresh || existing || knownEntries.has(key) || (previousHead && source.dataset.archiveLiveTarget !== 'arrival')) continue;
+        if (refresh || (!earlier && refreshRow) || existing || knownEntries.has(key) || (previousHead && source.dataset.archiveLiveTarget !== 'arrival')) continue;
       } else if (kind === 'reaction-event') {
-        if (existing) { replaced.push({ existing, source }); continue; }
-        if (knownEntries.has(key) || (Number.isFinite(edge) && stamp <= edge)) continue;
+        if (existing) { if (!earlier) replaced.push({ existing, source }); continue; }
+        if (knownEntries.has(key) || (!earlier && Number.isFinite(edge) && stamp <= edge)) continue;
       } else if (existing || knownEntries.has(key) || source.dataset.archiveMessageId === message.previousHeadId) continue;
       const entry = adopt(source);
       entry.dataset.archiveIndex = String(++liveIndex);
@@ -897,7 +919,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       added.push(entry);
     }
     const removed = [];
-    for (const target of syncTargets) {
+    for (const target of mode === 'live' ? syncTargets : []) {
       const keep = keptReactionKeys.get(target) || new Set();
       for (const entry of entries) {
         if (!entry.isConnected || entry.dataset.archiveMessageKind !== 'reaction-event') continue;
@@ -906,24 +928,29 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
         if (!keep.has(key)) removed.push(entry);
       }
     }
-    if (!added.length && !replaced.length && !removed.length) { reply(0); return; }
+    if (!added.length && !replaced.length && !removed.length) { reply(0); return !refresh; }
     // Measure against the old edge. Even refreshing the last bubble can change its height.
-    const followLatest = latestScroll.shouldFollow();
+    const followLatest = !earlier && latestScroll.shouldFollow();
     const anchor = Array.from(container.querySelectorAll('.archive-timeline-entry[data-archive-message-id]')).find(entry => {
       const box = entry.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight;
     });
     const anchorKey = anchor ? entryKey(anchor) : '';
     const anchorTop = anchor?.getBoundingClientRect().top;
     const scrollTop = window.scrollY;
-    const overflowAnchor = root.style.overflowAnchor;
+    if (restoreAnchorFrame !== undefined) cancelAnimationFrame(restoreAnchorFrame);
+    else previousOverflowAnchor = root.style.overflowAnchor;
     root.style.overflowAnchor = 'none';
     initialPositionPending = false;
     const mounted = [];
+    let focusReplacement;
     for (const item of replaced) {
       const entry = adopt(item.source);
       entry.dataset.archiveIndex = item.existing.dataset.archiveIndex || entry.dataset.archiveIndex;
       matchPending(entry);
+      const hadFocus = item.existing.contains(document.activeElement);
+      unwatchImages(item.existing);
       item.existing.replaceWith(entry);
+      if (hadFocus) focusReplacement = entry;
       if (latestLiveEntry === item.existing) latestLiveEntry = entry;
       const index = entries.indexOf(item.existing);
       if (index >= 0) entries[index] = entry;
@@ -932,6 +959,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
     for (const entry of removed) {
       knownEntries.delete(entryKey(entry));
+      unwatchImages(entry);
       entry.remove();
       const index = entries.indexOf(entry);
       if (index >= 0) entries.splice(index, 1);
@@ -941,13 +969,14 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       const direction = orderDirection();
       added.sort((a, b) => direction * entryOrder(a, b));
       for (const entry of added) {
-        matchPending(entry);
+        if (!earlier) matchPending(entry);
         insertTimelineEntry(container, entry);
+        entryPages.set(entry.dataset.archiveIndex, state.page);
       }
       positionPending(container);
       entries.push(...added);
       entries.sort((a, b) => direction * entryOrder(a, b));
-      incoming = added.filter(entry => entry.querySelector('.message-row.incoming'));
+      incoming = earlier ? [] : added.filter(entry => entry.querySelector('.message-row.incoming'));
       if (incoming.length) {
         if (!liveDivider) {
           liveDivider = document.createElement('div'); liveDivider.className = 'day archive-live-divider';
@@ -961,6 +990,10 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const refreshed = mounted.concat(added);
     importAvatarRules(parsed, refreshed);
     enhanceEntries(refreshed);
+    for (const entry of refreshed) interaction.enhance(entry);
+    interaction.reconcileSelection();
+    const focusTarget = focusReplacement?.querySelector(interaction.selecting ? '.archive-select-message' : '.object-option input') || focusReplacement;
+    focusTarget?.focus({ preventScroll: true });
     placeOpeningDivider();
     groupConversation(container);
     for (const entry of refreshed) watchImages(entry);
@@ -974,9 +1007,13 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       if (currentAnchor && currentAnchor.isConnected && anchorTop !== undefined) window.scrollBy(0, currentAnchor.getBoundingClientRect().top - anchorTop);
       else window.scrollTo(0, scrollTop);
     }
-    requestAnimationFrame(() => { root.style.overflowAnchor = overflowAnchor; });
+    restoreAnchorFrame = requestAnimationFrame(() => {
+      root.style.overflowAnchor = previousOverflowAnchor;
+      restoreAnchorFrame = undefined;
+    });
     reply(added.length);
     if (incoming.length) watchLiveRead();
+    return true;
   };
   window.addEventListener('hashchange', () => {
     initialPositionPending = false;
@@ -998,8 +1035,13 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (message.channel !== archiveChannel || message.version !== 1) return;
     if (message.type === 'host-ready') {
       // The host queues its optional opening restore immediately after host-ready.
-      if (!hostedControls && openingScroll) window.postMessage('topomare.archive.opening-positioned', '*');
+      if (!hostedControls) {
+        if (openingScroll) window.postMessage('topomare.archive.opening-positioned', '*');
+        window.parent.postMessage({ channel: archiveChannel, version: 1, type: 'earlier-ready' }, '*');
+      }
       hostedControls = true;
+      viewerEnabled = message.viewer === true;
+      interaction.configure(message);
       if (followChat) postPending('ready');
       root.classList.add('archive-hosted-controls');
       render();
@@ -1020,6 +1062,8 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       }
       return;
     }
+    if (hostedControls && interaction.receive(message, item => appendLive(item, 'refresh'))) return;
+    if (hostedControls && message.type === 'insert-earlier') { appendLive(message, 'earlier'); return; }
     if (hostedControls && message.type === 'append-live') { appendLive(message); return; }
     if (hostedControls && followChat && message.type === 'composer-queued' && state.view === 'messages') {
       initialPositionPending = false;
@@ -1033,6 +1077,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       return;
     }
     if (hostedControls && message.type === 'jump-to-live') {
+      interaction.suspendEarlier();
       if (latestLiveEntry?.isConnected) {
         initialPositionPending = false;
         latestLiveEntry.scrollIntoView({ block: 'center' });
@@ -1042,6 +1087,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (hostedControls && message.type === 'focus-message' && typeof message.messageId === 'string') {
       const entry = entries.find(item => item.dataset.archiveMessageId === message.messageId);
       if (entry) {
+        interaction.suspendEarlier();
         initialPositionPending = false;
         if (followChat) latestScroll.release();
         state = { ...state, view: 'messages' };
@@ -1053,6 +1099,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       return;
     }
     if (hostedControls && message.type === 'restore-scroll' && Number.isFinite(message.scrollTop)) {
+      interaction.suspendEarlier();
       initialPositionPending = false;
       if (followChat) latestScroll.release();
       const atDefault = message.scrollTop === 0 || message.scrollTop === Number.MAX_SAFE_INTEGER;
@@ -1074,12 +1121,13 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       pendingMedia.delete(message.mediaId);
       const elements = Array.from(document.querySelectorAll('[data-archive-media-id]'))
         .filter(element => element.dataset.archiveMediaId === message.mediaId);
-      if (message.type === 'media-ready' && message.buffer instanceof ArrayBuffer
-        && message.buffer.byteLength <= 50 * 1024 * 1024 && typeof message.mimeType === 'string'
+      const asset = message.blob instanceof Blob ? message.blob
+        : message.buffer instanceof ArrayBuffer ? new Blob([message.buffer], { type: message.mimeType }) : undefined;
+      if (message.type === 'media-ready' && asset && asset.size <= 50 * 1024 * 1024 && typeof message.mimeType === 'string'
         && ['image/avif', 'image/bmp', 'image/gif', 'image/jpeg', 'image/png', 'image/webp',
           'video/mp4', 'video/webm', 'video/ogg', 'video/mpeg', 'video/quicktime', 'video/x-m4v',
           'audio/aac', 'audio/flac', 'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/x-m4a', 'audio/x-wav'].includes(message.mimeType)) {
-        const url = URL.createObjectURL(new Blob([message.buffer], { type: message.mimeType }));
+        const url = URL.createObjectURL(asset.type === message.mimeType ? asset : asset.slice(0, asset.size, message.mimeType));
         mediaUrls.set(message.mediaId, url);
         for (const element of elements) revealMedia(element, url);
       } else {
@@ -1115,6 +1163,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   requestAnimationFrame(() => {
     if (!initialPositionPending) return;
     if (positionOpeningUnread && openingDivider?.isConnected && state.view === 'messages') {
+      interaction.suspendEarlier();
       initialPositionPending = false;
       openingDivider.scrollIntoView({ block: 'center' });
     } else positionCurrentView(false);
@@ -1122,6 +1171,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   window.addEventListener('load', () => {
     if (!initialPositionPending) return;
     if (positionOpeningUnread && openingDivider?.isConnected && state.view === 'messages') {
+      interaction.suspendEarlier();
       initialPositionPending = false;
       openingDivider.scrollIntoView({ block: 'center' });
     } else positionCurrentView(false);
