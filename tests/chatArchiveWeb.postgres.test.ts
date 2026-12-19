@@ -304,6 +304,20 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const sendMarkup = updatedTranscript.html.split('data-archive-copy-text="Original bot send"')[1];
     expect(sendMarkup?.split('</article>')[0]).toContain('message-row incoming');
 
+    // A removal leaves no reaction to draw, but an open transcript must still replace the message.
+    const removedAt = new Date('2020-06-08T01:00:00Z');
+    const change = (data: { emoji: string; removed: boolean; reactedAt: Date }) => db.waMessageReaction.updateMany({
+      where: { sourceWaMessageId: reaction.id }, data });
+    await change({ emoji: '', removed: true, reactedAt: removedAt });
+    const removal = chatArchiveWebViewSchema.parse((await read({ op: 'view', presentation: 'embedded', deferredMedia: true,
+      since: removedAt.toISOString(), until: '2020-06-09T00:00:00Z', includeTimelineEvents: true }) as { body: unknown }).body);
+    if (!('html' in removal)) throw new Error('Expected the transcript without the reaction.');
+    expect(removal.html).toContain(`data-archive-message-id="${outgoing.id}"`);
+    expect(removal.html).toContain('data-archive-reaction-sync="1"');
+    expect(removal.html).not.toContain('class="reaction"');
+    expect(removal.html).not.toContain('class="reaction-event-lead"');
+    await change({ emoji: '💚', removed: false, reactedAt: reactionAt });
+
     await db.waMessage.create({ data: {
       runtimeBindingId: observer.id, chatId, waMsgId: 'DELETION-STANZA', timestamp: reactionAt, messageType: 'message_deleted',
       reply: { create: { targetWaMsgId: outgoingId } }
