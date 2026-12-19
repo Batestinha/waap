@@ -116,8 +116,8 @@ database('Chats message search with PostgreSQL', () => {
         INSERT INTO "WaMessageSearchDocument" (id, "waMessageId", "runtimeBindingId", "chatId", timestamp, "messageType",
           "bodyText", "searchText", "bodyLength", "firstArchivedAt", "storedAt")
         SELECT n::text, n::text, ${local}, 'plan-' || (n % 3000) || '@g.us', now(), 'chat',
-          CASE WHEN n % 20000 = 0 THEN ${query} ELSE 'Typical message ' || md5(n::text) END,
-          CASE WHEN n % 20000 = 0 THEN ${query} ELSE 'Typical message ' || md5(n::text) END, 48, now(), now()
+          CASE WHEN n % 20000 = 0 THEN ${query} WHEN n % 20 = 0 THEN 'Percurso ' || md5(n::text) ELSE 'Typical message ' || md5(n::text) END,
+          CASE WHEN n % 20000 = 0 THEN ${query} WHEN n % 20 = 0 THEN 'Percurso ' || md5(n::text) ELSE 'Typical message ' || md5(n::text) END, 48, now(), now()
         FROM generate_series(1, ${rows}::int) n`;
       await tx.$executeRaw`INSERT INTO "WaMessage"
         SELECT id, id, "runtimeBindingId", "chatId", 'chat', 'user_content' FROM "WaMessageSearchDocument"`;
@@ -126,13 +126,20 @@ database('Chats message search with PostgreSQL', () => {
       await tx.$executeRaw`ANALYZE "WaMessageSearchDocument"`;
       await tx.$executeRaw`ANALYZE "WaMessage"`;
       await tx.$executeRaw`ANALYZE "WaChat"`;
+      const search = (term: string) => operatorMessageSearchQuery({ query: term, bindings, snapshot: new Date(), excludedChats: [],
+        owner: Prisma.sql`TRUE`, visible: Prisma.sql`d."redactedAt" IS NULL` });
       const explain = async (term: string) => {
-        const sql = operatorMessageSearchQuery({ query: term, bindings, snapshot: new Date(), excludedChats: [],
-          owner: Prisma.sql`TRUE`, visible: Prisma.sql`d."redactedAt" IS NULL` });
+        const sql = search(term);
         return JSON.stringify(await tx.$queryRaw(Prisma.sql`EXPLAIN (FORMAT JSON) ${sql}`));
       };
       expect(await explain(query)).toContain(expectedIndex);
       expect(await explain('Ro')).toContain('WaMessageSearchDocument_runtimeBindingId_firstArchivedAt_idx');
+      // 30 matches, 30,000 matches and the recent window. Timings are for the log, hosts differ.
+      for (const term of [query, 'Percurso', 'Ro']) {
+        const started = performance.now();
+        const found = await tx.$queryRaw<unknown[]>(search(term));
+        console.info(`search timing: ${term} ${found.length} rows ${Math.round(performance.now() - started)} ms of ${rows}`);
+      }
     }, { timeout: 120000 });
   }, 125000);
 });
