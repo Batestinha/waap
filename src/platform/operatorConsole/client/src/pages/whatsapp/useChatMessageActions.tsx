@@ -417,7 +417,8 @@ export function useChatMessageActions({ target, host, arrivals, archiveChannel, 
       void react(popup.messageId, popup.own === emoji ? '' : emoji, popup.own ?? '');
     }} /> : null;
   return { bar, overlay, transcript, fromMenu, forward, deleteMessages, changed, pinsRevision, refreshPins,
-    jump: (messageId: string) => post('operator-jump-message', { messageId }) };
+    select: () => post('set-selection', { active: true }),
+    jump: (messageId: string, focus = true) => post('operator-jump-message', { messageId, focus }) };
 }
 
 function starredActionTitle() {

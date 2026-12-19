@@ -47,7 +47,7 @@ export function sendMessageAction(binding: string, chatId: string, providerId: s
       ? 'A conversa ou a conta selecionada mudou.' : 'The selected conversation or account changed.');
     const response = await api<MessageActionResponse | unknown[]>('/api/v1/whatsapp/chat-actions', {
       method: 'POST', bodyJson: {
-        runtimeBindingId: binding, chatId, confirm: action.startsWith('delete-'),
+        runtimeBindingId: binding, chatId, confirm: action.startsWith('delete-') || action === 'report-to-admins',
         ...(action === 'info' ? {} : { requestId }),
         operation: { kind: 'message', messageId: providerId, action, ...value }
       }

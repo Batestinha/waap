@@ -44,10 +44,10 @@ describe('Chats row actions', () => {
 
   it('shows applicable actions for people, member groups, community roots and former chats', () => {
     expect(actions(direct).map(action => action.key)).toEqual([
-      'read', 'unread', 'pin', 'mute', 'archive', 'favourite', 'block', 'clear', 'delete'
+      'unread', 'pin', 'mute', 'archive', 'favourite', 'block', 'clear', 'delete'
     ]);
     expect(actions(group).map(action => action.key)).toEqual([
-      'read', 'unread', 'pin', 'mute', 'archive', 'favourite', 'leave', 'clear', 'delete'
+      'unread', 'pin', 'mute', 'archive', 'favourite', 'leave', 'clear', 'delete'
     ]);
     expect(actions({ ...group, kind: 'community' }).map(action => action.key)).not.toContain('leave');
     expect(actions({ ...group, bots: [{ bindingId: 'other', present: true, acts: true }] }).map(action => action.key)).not.toContain('leave');
@@ -58,8 +58,8 @@ describe('Chats row actions', () => {
   });
 
   it.each([
-    { unreadCount: null, keys: ['read', 'unread'] },
-    { unreadCount: null, markedUnread: false, keys: ['read', 'unread'] },
+    { unreadCount: null, keys: ['unread'] },
+    { unreadCount: null, markedUnread: false, keys: ['unread'] },
     { unreadCount: null, markedUnread: true, keys: ['read'] },
     { unreadCount: 0, keys: ['unread'] },
     { unreadCount: 2, keys: ['read'] }
@@ -136,7 +136,7 @@ describe('Chats row actions', () => {
 
   it.each(['archive', 'pin', 'mute', 'read', 'unread', 'favourite'])('refreshes after a successful %s action', async kind => {
     const onSnapshotChanged = vi.fn();
-    const action = actions({ ...direct, favourite: false }, { onSnapshotChanged }).find(action => action.key === kind);
+    const action = actions({ ...direct, favourite: false, unreadCount: kind === 'read' ? 1 : 0 }, { onSnapshotChanged }).find(action => action.key === kind);
     click(kind === 'mute' ? action?.children?.[0] : action);
     expect(request).toHaveBeenCalledOnce();
     expect(onSnapshotChanged).not.toHaveBeenCalled();

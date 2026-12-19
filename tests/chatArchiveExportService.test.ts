@@ -409,6 +409,7 @@ describe('ChatArchiveExportService', () => {
       expect(html).toContain('rel="noreferrer"><span><strong>No picture</strong>');
       const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, '');
       expect(markup).not.toMatch(/data-archive-(marks|star|pin|poll|menu-context|own-reaction|deleted)/u);
+      expect(markup).not.toMatch(/business-labels|search-this-chat|crew-message-results|report-to-admins/u);
       expect(html).not.toContain('wabp.archive-delivery');
     }
     const portuguese = (await service.exportAuthorizedMessages({ ...base, locale: 'pt-PT' })).buffer.toString();

@@ -2296,6 +2296,7 @@ model WaMessageSearchDocument {
   chat                WaChat             @relation(fields: [runtimeBindingId, chatId], references: [runtimeBindingId, chatId], onDelete: Cascade)
   mentions            WaMessageMention[]
 
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin, map: "WaMessageSearchDocument_searchText_trgm_idx")
   @@index([runtimeBindingId, chatId, timestamp])
   @@index([runtimeBindingId, chatId, paginationTimestamp, id])
   @@index([runtimeBindingId, firstArchivedAt])

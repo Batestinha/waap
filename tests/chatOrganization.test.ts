@@ -61,6 +61,10 @@ describe('stored WhatsApp organization', () => {
     await store.onOrganization([member(5, true)]);
     expect(await missingChatOrganization(db, 'one')).toEqual(['lists']);
     await store.onOrganization(snapshot('7', 7, [member(5, true)]));
+    expect(await missingChatOrganization(db, 'one')).toEqual(['lists']);
+    await store.onOrganization({ ...snapshot('7', 8, [
+      member(5, true), { kind: 'list', id: '17', at: 5, name: null, businessLabel: { name: 'Paid', color: 2 } }
+    ]), businessLabels: true });
     expect(await missingChatOrganization(db, 'one')).toEqual([]);
   });
 });

@@ -306,6 +306,18 @@ const shots = [
       [`${121 + index * 2}-message-actions-${state}-phone`, url + '&messageActions=' + state, 390, 844]
     ];
   }),
+  ...[
+    ['settings', composerChat], ['settings-plugin', composerChat + '&panel=settings&info=plugin-official.event-manager-events&section=events'],
+    ['group-menu', composerChat], ['private-menu', ana + '&live=online'], ['unblock', '/chats?runtimeBindingId=mara&chatId=' + W(ruiId) + '&live=online'],
+    ['labels', composerChat], ['crew-search', '/chats?runtimeBindingId=mara&inbox=list&query=map'], ['chat-search', composerChat],
+    ['report', composerChat], ['media', composerChat], ['mute-durations', composerChat],
+    ['short-search', '/chats?runtimeBindingId=mara&inbox=list&query=ma'], ['limited-group', composerChat]
+  ].flatMap(([state, url], index) => {
+    return [
+      [`${164 + index * 2}-header-${state}-desktop`, url + '&headerPhase=' + state, 1440, 1000],
+      [`${165 + index * 2}-header-${state}-phone`, url + '&headerPhase=' + state, 390, 844]
+    ];
+  }),
 ];
 
 async function waitForState(page, description, read, matches) {
@@ -530,8 +542,8 @@ async function checkLiveShot(page, name) {
   if (/^(30|31)-/.test(name)) {
     await page.waitForSelector('[role="menu"]', { visible: true });
     const labels = await page.$$eval('[role="menuitem"]', nodes => nodes.map(node => node.textContent.trim()));
-    assert.ok(labels.includes('Mark read'), 'Show Mark read');
-    assert.equal(labels.includes('Mark unread'), name.startsWith('31-'), 'Show Mark unread when the state is unknown');
+    assert.equal(labels.includes('Mark read'), name.startsWith('30-'), 'Only show Mark read for unread chats');
+    assert.equal(labels.includes('Mark unread'), name.startsWith('31-'), 'Mark unread is available without a read marker');
   }
   if (/^(32|33)-/.test(name)) {
     const unread = name.startsWith('32-');
@@ -1256,7 +1268,147 @@ async function checkMessageActions(page, state) {
   await preserve(before, 'voting');
 }
 
+async function checkHeaderShot(page, state) {
+  const button = name => `::-p-aria([name="${name}"][role="button"])`;
+  const item = name => `::-p-aria([name="${name}"][role="menuitem"])`;
+  const visible = selector => page.waitForSelector(selector, { visible: true });
+  const click = selector => clickTarget(page, selector);
+  const menu = async () => { await click(button('Chat tools')); };
+  const settings = '#panel-settings';
+  const desktop = page.viewport().width >= 1340;
+  const submenu = name => desktop ? item(name) : `::-p-text(${name})`;
+  if (state === 'settings' || state === 'settings-plugin') {
+    if (state === 'settings-plugin') {
+      await visible('.whatsapp-info-detail-header h2');
+      await click(button('Back to Settings'));
+      await visible('.whatsapp-info-row[data-info-page="bots"]');
+      await click(button('Close settings'));
+    }
+    const frame = await archiveFrame(page);
+    await frame.evaluate(() => { window.fixtureSameFrame = true; });
+    await click(composerInput);
+    await page.keyboard.type('Keep this draft.');
+    await click(button('Settings'));
+    await visible(settings);
+    await page.waitForFunction(wide => {
+      const chat = document.querySelector('#panel-chat');
+      return Boolean(chat.getClientRects().length) === wide;
+    }, {}, desktop);
+    if (desktop) {
+      const panes = await page.evaluate(() => ({
+        chat: document.querySelector('#panel-chat').getBoundingClientRect().right,
+        settings: document.querySelector('#panel-settings').getBoundingClientRect().left
+      }));
+      assert.ok(panes.chat <= panes.settings + 1);
+      await click(composerInput);
+      await page.keyboard.type(' Still editable.');
+      assert.equal(await (await archiveFrame(page)).evaluate(() => window.fixtureSameFrame), true);
+    }
+    await page.focus('button[aria-label="Close settings"]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(settings, { hidden: true });
+    assert.equal(await (await archiveFrame(page)).evaluate(() => window.fixtureSameFrame), true);
+    assert.equal(await page.$eval(composerInput, node => node.textContent), desktop ? 'Keep this draft. Still editable.' : 'Keep this draft.');
+    assert.ok(!(await page.evaluate(() => window.fixtureHeaderRequests)).some(operation => operation.kind === 'read'));
+    await click(button('Settings'));
+    await visible(settings);
+    if (state === 'settings-plugin') {
+      await click('button[data-info-page="plugin-official.event-manager-events"]');
+      await visible('.whatsapp-info-detail-header h2');
+      await visible(button('Back to Settings'));
+    }
+    return;
+  }
+  if (state === 'crew-search' || state === 'short-search') {
+    const results = '[data-ui="crew-message-results"]';
+    await visible(results + ' mark');
+    assert.match(await page.$eval(results, node => node.textContent), /Saturday walks.*Tomás.*Route map/s);
+    if (state === 'short-search') {
+      assert.match(await page.$eval(results, node => node.textContent), /recently archived/);
+      assert.equal(await page.$(button('Load more messages')), null);
+      return;
+    }
+    await click(button('Load more messages'));
+    await page.waitForFunction(() => document.querySelectorAll('[data-ui="crew-message-results"] li').length === 2);
+    return;
+  }
+  if (state === 'private-menu' || state === 'unblock') {
+    await menu();
+    const unblock = state === 'unblock';
+    for (const label of ['Contact info', 'Report to WhatsApp', unblock ? 'Unblock contact' : 'Block contact',
+      unblock ? 'Mark unread' : 'Mark read']) await visible(item(label));
+    await visible(unblock ? item('Unmute') : submenu('Mute notifications'));
+    for (const label of ['Group info', 'Exit group', unblock ? 'Block contact' : 'Unblock contact',
+      unblock ? 'Mute notifications' : 'Unmute', unblock ? 'Mark read' : 'Mark unread']) assert.equal(await page.$(item(label)), null);
+    return;
+  }
+  const frame = await archiveFrame(page);
+  if (state === 'report') {
+    const message = '[data-archive-message-id="phase-react"]';
+    await frame.waitForSelector(message);
+    if (desktop) {
+      await frame.evaluate(() => {
+        for (const sheet of document.styleSheets) {
+          for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+            const { conditionText } = sheet.cssRules[i];
+            if (conditionText?.replace(/\s/g, '') === '(hover:none)') sheet.deleteRule(i);
+          }
+        }
+      });
+      await frame.hover(message + ' .message');
+    }
+    await frame.click(message + ' .message-menu-button');
+    await click(item('Report to admins'));
+    await visible('[role="dialog"]');
+    assert.match(await page.$eval('[role="dialog"]', node => node.textContent), /selected message for the group admins/);
+    return;
+  }
+  await menu();
+  if (state === 'mute-durations') {
+    await click(submenu('Mute notifications'));
+    for (const label of ['8 hours', '1 week', 'Always']) await visible(item(label));
+    assert.equal(await page.$(item('Unmute')), null);
+    return;
+  }
+  if (state === 'group-menu' || state === 'limited-group') {
+    for (const label of ['Group info', 'Search this chat', 'Starred messages', 'Select messages',
+      'Archive', 'Pin chat', 'Mark unread', 'Clear chat', 'Delete chat', 'Exit group']) await visible(item(label));
+    if (state === 'group-menu') await visible(submenu('Disappearing messages'));
+    else assert.equal(await page.$(submenu('Disappearing messages')), null);
+    for (const label of ['Contact info', 'Block contact', 'Report to WhatsApp', 'Mark read', 'Unarchive', 'Unpin chat']) {
+      assert.equal(await page.$(item(label)), null);
+    }
+    return;
+  }
+  if (state === 'labels') {
+    await visible('.conversation-adwaita-title [data-ui="business-labels"]');
+    if (desktop) await visible('.conversation-list [data-ui="business-labels"]');
+    await click(item('Business labels'));
+    await visible('::-p-aria([name="Paid"][role="checkbox"])');
+    return;
+  }
+  if (state === 'media') {
+    await click(item('Media and documents'));
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('section') === 'media');
+    return;
+  }
+  await click(item('Search this chat'));
+  const search = 'input[aria-label="Search this chat"]';
+  await visible(search);
+  await page.type(search, 'slow');
+  await page.waitForFunction(() => window.fixtureSearchRequests.some(entry => entry.query === 'slow'));
+  await page.click(search, { clickCount: 3 });
+  await page.type(search, 'meet');
+  await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('1 / 2'));
+  assert.ok(await page.evaluate(() => window.fixtureSearchRequests.every(entry => entry.chatId === 'walk-sat@g.us')));
+  assert.deepEqual(await page.evaluate(() => window.fixtureSearchAborts), ['slow']);
+  await click(button('Next hit'));
+  await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('2 / 2'));
+}
+
 async function checkShot(page, name, click) {
+  const headerState = /^\d+-header-(.+)-(?:desktop|phone)$/.exec(name);
+  if (headerState) return checkHeaderShot(page, headerState[1]);
   const messageState = /^\d+-message-actions-(.+)-(?:desktop|phone)$/.exec(name);
   if (messageState) return checkMessageActions(page, messageState[1]);
   if (name === '04-settings-group' || name === '06-settings-community') {
@@ -1360,6 +1512,24 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
         try {
           await page.screenshot({ path: path.join(out, name + '.png'), fullPage: false });
           console.log('shot ' + name + ' -> ' + page.url().replace(origin, ''));
+          if (name.includes('-header-crew-search-')) {
+            await clickTarget(page, '[data-ui="crew-message-results"] li:last-child button');
+            const frame = await archiveFrame(page);
+            await frame.waitForSelector('[data-archive-message-id="phase-starred"]');
+            assert.equal(new URL(page.url()).searchParams.get('focusMessage'), 'phase-starred');
+          }
+          if (name.includes('-header-labels-')) {
+            await clickTarget(page, '::-p-aria([name="Paid"][role="checkbox"])');
+            await clickTarget(page, '::-p-aria([name="New customer"][role="checkbox"])');
+            await clickTarget(page, '::-p-aria([name="Save labels"][role="button"])');
+            await page.waitForSelector('[role="dialog"]', { hidden: true });
+            await page.waitForFunction(() => document.querySelector('.conversation-adwaita-title [data-ui="business-labels"]')?.textContent.includes('New customer'));
+            assert.deepEqual(await page.evaluate(() => window.fixtureHeaderRequests.find(operation => operation.kind === 'labels').labelIds), ['3', '2']);
+          }
+          if (name.includes('-header-group-menu-')) {
+            await clickTarget(page, '::-p-aria([name="Select messages"][role="menuitem"])');
+            await page.waitForSelector('[data-ui="message-selection"]', { visible: true });
+          }
           if (name.includes('-pending-sending-')) await checkPendingReplacement(page);
           if (name.includes('-message-actions-forward-result-')) {
             await clickTarget(page, '::-p-aria([name="Retry failed"][role="button"])');

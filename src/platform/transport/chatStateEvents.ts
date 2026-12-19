@@ -35,7 +35,8 @@ export const chatOrganizationCollections = ['favorites', 'lists'] as const;
 const actionAt = z.number().int().nonnegative().safe();
 export const chatOrganizationActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('favorites'), at: actionAt, chats: z.array(address).max(20_000) }),
-  z.object({ kind: z.literal('list'), at: actionAt, id: address, name: z.string().max(200).nullable() }),
+  z.object({ kind: z.literal('list'), at: actionAt, id: address, name: z.string().max(200).nullable(),
+    businessLabel: z.object({ name: z.string().min(1).max(200), color: z.number().int().nullable() }).optional() }),
   z.object({ kind: z.literal('membership'), at: actionAt, id: address, chatId: address, member: z.boolean() })
 ]);
 
@@ -43,6 +44,7 @@ export const chatOrganizationSnapshotSchema = z.object({
   collection: z.enum(chatOrganizationCollections),
   version: z.string().regex(/^[1-9]\d{0,19}$/),
   startedAt: actionAt,
+  businessLabels: z.boolean().optional(),
   actions: z.array(chatOrganizationActionSchema)
 }).refine(value => value.actions.every(action => (action.kind === 'favorites') === (value.collection === 'favorites')));
 

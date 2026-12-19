@@ -1,3 +1,7 @@
+import { assignedBusinessLabels, BusinessLabelChips, BusinessLabelPicker } from './BusinessChatLabels';
+import { CrewMessageResults, SearchThisChat, type MessageSearchHit } from './ChatMessageSearch';
+import { conversationCapabilities, type ConversationCapabilities } from './conversationCapabilities';
+import { postContactAction } from './conversationActions';
 import { usePendingSends } from './usePendingSends';
 import { useChatMessageActions } from './useChatMessageActions';
 import { readMessageMenu, sendMessageAction } from './chatMessageActions';
@@ -10,7 +14,7 @@ import { useChatPresence } from './useChatPresence';
 import { Section, ComboRow } from '../../components/modern';
 import {
   useFeedback, AdwaitaHeaderBar, AdwaitaStatusPage, Alert, Button, ActionMenu, Input, RecordList, ComboBox, Space,
-  BodyText, Heading, ListRow,
+  BodyText, Heading, ListRow, useMediaQuery, type ActionMenuItem,
 } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import './conversation-adwaita.css';
@@ -25,11 +29,11 @@ import { useMessageMenu, type EditSelection, type ReplySelection } from "./useMe
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 
-import { ArrowLeft, MessageCircle, MessageSquare, UserRound, Users } from "../../components/ActionSymbols";
-import { Download, Check, ChevronDown, ChevronRight, Plus, Settings } from "#ui/icons";
+import { ArrowLeft, MessageCircle, UserRound, Users } from "../../components/ActionSymbols";
+import { Download, Check, ChevronDown, ChevronRight, Plus, Search, Settings, X } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
-import { api, withQueryParams } from '../../api/client';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
 import { DEFAULT_ARCHIVE_FILTERS } from '../archive/archiveTranscriptState';
 import { ArchivePage, ArchiveExportDialog } from '../archive/ArchivePage';
@@ -44,8 +48,8 @@ import { MessageComposer } from './MessageComposer';
 import { NewConversationDialog } from './NewConversationDialog';
 import { SyncChatsAndContacts } from './SyncChatsAndContacts';
 import {
-  archiveCopy, ConversationAvatar, ConversationSplitPane, groupDeparture, readableChatTitle, useChatAvatarRefresh,
-  useConversationSplit, type ChatAvatarUpdate, type ConversationEntry
+  ConversationAvatar, ConversationSplitPane, groupDeparture, readableChatTitle, useChatAvatarRefresh,
+  useConversationSplit, type ChatAvatarUpdate, type ChatListRowAction, type ConversationEntry
 } from './conversationDirectory';
 import { ChatList, type ChatListFilters } from './ChatList';
 import { pluginSettingsPages, wabpSettingsPages, type ServingPaths } from './ChatServing';
@@ -54,11 +58,17 @@ import { pagePath, useCrew } from '../crew/crewModel';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxItem, InboxSort } from '../../../../crewInboxContract';
 import type { ChatServing } from '../../../../chatServingContract';
 
+const SETTINGS_KEYS = ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info'];
 const archiveChannel = 'topomare.archive';
 const SORT_KEY = 'wabp-chat-list-sort';
 const SORTS: InboxSort[] = ['recent', 'az', 'za', 'messages', 'size', 'oldest'];
 /** Old links: the chat's "WhatsApp settings" and "Bot Profile" panels are its Settings now (USER 12-11). */
 const PANEL_ALIASES: Record<string, { panel: string; info?: string }> = { whatsapp: { panel: 'settings' }, scope: { panel: 'settings', info: 'bots' } };
+
+function supportedMenuActions(rows: readonly ChatListRowAction[]): ActionMenuItem[] {
+  return rows.flatMap(({ children, disabledReason, ...action }) => disabledReason
+    ? [] : [{ ...action, ...(children ? { children: supportedMenuActions(children) } : {}) }]);
+}
 
 function inboxChats(items: InboxItem[]): Array<{ chat: InboxChat; community?: InboxCommunity }> {
   return items.flatMap(item => item.type === 'chat' ? [{ chat: item.chat }] : [
@@ -83,6 +93,8 @@ function entryOf(chat: InboxChat): ConversationEntry {
 export function ConversationsPage(props: RoutedPageProps) {
   const { toast, dialogs } = useFeedback();
   const split = useConversationSplit();
+  const sideSettings = useMediaQuery('(min-width: 1340px)');
+  const location = useLocation();
   const crew = useCrew(props);
   const crewId = crew?.crewId ?? '';
   const employer = crew?.bindingId ?? '';
@@ -114,7 +126,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     const next = new URLSearchParams(params);
     for (const key of drop) next.delete(key);
     for (const [key, value] of Object.entries(changes)) if (value) next.set(key, value); else next.delete(key);
-    setParams(next, { replace });
+    setParams(next, { replace, preventScrollReset: true, state: location.state });
   };
   const panel = PANEL_ALIASES[params.get('panel') ?? '']?.panel ?? params.get('panel') ?? 'chat';
   const query = params.get('query') ?? '';
@@ -135,7 +147,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
 
   // The list: the crew's inbox, filtered, sorted and paged by the server; "Show more" appends the next page.
-  const listInput = crewId ? { crewId, ...(search ? { query: search } : {}), filter: filters.filter, sort: filters.sort, fixtures: filters.fixtures,
+  const listInput = crewId ? { crewId, ...(search ? { query: search.slice(0, 120) } : {}), filter: filters.filter, sort: filters.sort, fixtures: filters.fixtures,
     when: filters.when, ...Object.fromEntries((['state', 'listKey', 'savedBy', 'inboundTo', 'profileSource', 'profileId'] as const)
       .filter(key => filters[key]).map(key => [key, filters[key]])) } : null;
   const listKey = JSON.stringify(listInput);
@@ -197,8 +209,15 @@ export function ConversationsPage(props: RoutedPageProps) {
   const setSendAs = (bindingId: string) => { sessionDrafts.set(senderMemoryKey, bindingId); update({ as: bindingId }, true); };
   const historyReader = chatId.endsWith('@g.us') ? employer : reader;
   const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
+  const needsActionFocus = Boolean(found && sendAs && sendAs !== found.chat.actionBindingId);
+  const actionFocus = useDirectoryRead<CrewInbox>('crew.inbox', crewId && needsActionFocus
+    ? { crewId, chatId, pageSize: 1, focusBindingId: sendAs } : null, props.refreshKey, props.onAuthLost);
+  const actionChat = needsActionFocus ? actionFocus.data?.focus?.chat : found?.chat;
+
   const opening = useChatOpening(crewId, found?.chat.id ?? chatId, found ? viewerBindingId : '');
-  const presence = useChatPresence(crewId, found?.chat ?? null, viewerBindingId, panel === 'chat');
+  const settingsOpen = panel === 'settings';
+  const chatVisible = panel === 'chat' || settingsOpen && sideSettings;
+  const presence = useChatPresence(crewId, found?.chat ?? null, viewerBindingId, chatVisible);
   const sender = bots.find(bot => bot.bindingId === sendAs);
   const senderName = sender?.name ?? '';
 
@@ -225,8 +244,8 @@ export function ConversationsPage(props: RoutedPageProps) {
       channel: archiveChannel, version: 1, type: 'composer-queued'
     }, '*');
   };
-  const refreshInbox = useRef(() => { page.reload(); focus.reload(); });
-  refreshInbox.current = () => { page.reload(); focus.reload(); };
+  const refreshInbox = useRef(() => { page.reload(); focus.reload(); actionFocus.reload(); });
+  refreshInbox.current = () => { page.reload(); focus.reload(); actionFocus.reload(); };
   const eventRefresh = useMemo(() => throttleInboxRefresh(() => refreshInbox.current()), [crewId]);
   useEffect(() => eventRefresh.cancel, [eventRefresh]);
   const rowActions = useChatRowActions({ canChangeChats: props.canAggregate === true, runtimes: props.runtimeContext.state?.bots ?? [],
@@ -270,7 +289,6 @@ export function ConversationsPage(props: RoutedPageProps) {
     profiles: stringValue(options.sharedSettingsPath, '/settings/bot-profiles'),
   };
   const isGroup = Boolean(selected && selected.kind !== 'personal');
-  const settingsOpen = panel === 'settings';
   const groups = useOptionalPageData<GroupTreeState>(reader && (isGroup || dialog) ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId: reader, includeInactive: true }) : null, props.refreshKey, props.onAuthLost);
   const contacts = useOptionalPageData<{ rows: JsonRecord[] }>(reader && settingsOpen && selected?.kind === 'personal' ? withQueryParams('/api/v1/whatsapp/contacts', { runtimeBindingId: reader }) : null, props.refreshKey, props.onAuthLost);
   const nativeCatalog = useOptionalPageData<{ controls: Parameters<typeof GroupDetailWorkspace>[0]['nativeCatalogControls'] }>(reader && settingsOpen && isGroup ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId: reader }) : null, props.refreshKey, props.onAuthLost);
@@ -288,14 +306,29 @@ export function ConversationsPage(props: RoutedPageProps) {
 
   const entries = useMemo(() => loaded.map(row => entryOf(row.chat)), [loaded]);
   const select = (id: string) => {
-    update({ chatId: id }, false, ['inbox', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit']);
+    update({ chatId: id }, false, ['inbox', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot',
+      'section', 'chatSearch', 'cursor', 'page', 'mediaCursor', 'mediaPage', 'unit', ...SETTINGS_KEYS]);
   };
   const showList = () => setParams(inboxListSearch(params));
-  const selectPanel = (value: string) => update(
-    value === 'chat' ? { panel: value, section: '' } : { panel: value },
-    false,
-    ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info']
-  );
+  const selectPanel = (value: string) => update({ panel: value === 'chat' ? '' : value }, false, SETTINGS_KEYS);
+  const settingsToggle = useRef<HTMLButtonElement>(null);
+  const settingsClose = useRef<HTMLButtonElement>(null);
+  const dismissSettings = () => {
+    selectPanel('chat');
+    requestAnimationFrame(() => settingsToggle.current?.focus());
+  };
+  useEffect(() => {
+    if (settingsOpen && !params.has('info')) settingsClose.current?.focus({ preventScroll: true });
+  }, [settingsOpen]);
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      dismissSettings();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [settingsOpen, params]);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [recipientQuery, setRecipientQuery] = useState('');
   // Search across the crew independently of the current list's filters and pagination.
@@ -328,7 +361,6 @@ export function ConversationsPage(props: RoutedPageProps) {
       await api('/api/v1/whatsapp/group-join', { method: 'POST', bodyJson: { runtimeBindingId: bindingId, inviteLink, confirm: true } }); reload(); toast.success('Join submitted. An administrator may need to approve your request.');
     } },});
   };
-  const location = useLocation();
   const [exportKey, setExportKey] = useState('');
   const conversationKey = JSON.stringify([crewId, historyReader, viewerBindingId, chatId]);
   // Plugin surfaces follow the profile of the bot that sends here (R2).
@@ -356,25 +388,44 @@ export function ConversationsPage(props: RoutedPageProps) {
         current.sendAs === selection.runtimeBindingId) setEdit({ ...selection, chatId });
     } : undefined,
     changed: messageActions.changed });
+  const openLocatedMessage = async (item: Pick<MessageSearchHit, 'id' | 'chatId'>, binding: string, keepSearch = false) => {
+    const targetChatId = keepSearch ? chatId : item.chatId;
+    const group = targetChatId.endsWith('@g.us');
+    const located = await api<{ messageId: string; cursor: string | null; page: number; snapshot: string }>(
+      withQueryParams('/api/v1/chat/archive/message-location', { chatId: targetChatId, messageId: item.id,
+        runtimeBindingId: group ? employer : binding, viewerBindingId: binding,
+        perspective: group ? undefined : 'account', order: 'desc', pageSize: 50 }));
+    if (selectedChat.current.crewId !== crewId || selectedChat.current.chatId !== chatId) return false;
+    update({ chatId: targetChatId, as: binding, order: 'desc', cursor: located.cursor ?? '',
+      page: String(located.page), messageSnapshot: located.snapshot, focusMessage: located.messageId }, false,
+    ['inbox', 'section', 'since', 'until', 'mediaCursor', 'mediaPage', 'mediaSnapshot', 'unit',
+      ...(keepSearch ? [] : ['panel', 'chatSearch', ...SETTINGS_KEYS])]);
+    return true;
+  };
+  const chatSearchOpen = params.get('chatSearch') === 'open' && selected?.kind !== 'community' && Boolean(historyReader);
+  const [headerCaps, setHeaderCaps] = useState<{ key: string; caps: ConversationCapabilities }>();
+  const [headerBlock, setHeaderBlock] = useState<{ key: string; blocked: boolean }>();
+  const rowBinding = actionChat?.id === shownChatId ? actionChat.actionBindingId ?? '' : '';
+  const rowKey = JSON.stringify([crewId, rowBinding, shownChatId]);
+  useEffect(() => {
+    if (!rowBinding || !shownChatId) return;
+    let active = true;
+    void conversationCapabilities(rowBinding, shownChatId).then(caps => {
+      if (active) setHeaderCaps({ key: rowKey, caps });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [rowKey, rowBinding, shownChatId]);
   const showStars = (inChat: boolean) => {
     const bindings = inChat ? bots.filter(bot => bot.bindingId === acting) : bots;
     if (!bindings.length) return;
     const open = async (item: StarredItem, binding: string) => {
       if (selectedChat.current.crewId !== crewId) return;
-      if (inChat && panel === 'chat' && acting === binding && [shownChatId, chatId].includes(item.chatId)) {
+      if (inChat && chatVisible && params.get('section') !== 'media' && acting === binding && [shownChatId, chatId].includes(item.chatId)) {
         starDialog.destroy();
         messageActions.jump(item.id);
         return;
       }
-      const located = await api<{ messageId: string; cursor: string | null; page: number; snapshot: string }>(
-        withQueryParams('/api/v1/chat/archive/message-location', { chatId: item.chatId, messageId: item.id,
-          runtimeBindingId: item.chatId.endsWith('@g.us') ? employer : binding,
-          viewerBindingId: item.chatId.endsWith('@g.us') ? binding : undefined, perspective: item.chatId.endsWith('@g.us') ? undefined : 'account', order: 'desc', pageSize: 50 }));
-      if (selectedChat.current.crewId !== crewId) return;
-      starDialog.destroy();
-      update({ chatId: item.chatId, as: binding, order: 'desc', cursor: located.cursor ?? '',
-        page: String(located.page), messageSnapshot: located.snapshot, focusMessage: located.messageId }, false,
-      ['inbox', 'panel', 'section', 'query', 'since', 'until', 'mediaCursor', 'mediaPage', 'mediaSnapshot', 'info', 'unit']);
+      if (await openLocatedMessage(item, binding)) starDialog.destroy();
     };
     const starDialog = dialogs.show({ title: starredTitle(), width: 580, closable: true, actions: null,
       content: <StarredMessages bindings={bindings} {...(inChat ? { chatId: shownChatId } : {})} openMessage={open}
@@ -440,7 +491,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       records={current} renderRow={child => renderChild(child, linked !== undefined)} />;
   };
   const chatSettings = selected && selected.kind !== 'community' && reader
-    ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} onOrganizationChanged={eventRefresh.request} onStarred={acting ? () => showStars(true) : undefined} /> : null;
+    ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} onOrganizationChanged={eventRefresh.request} /> : null;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
   const extraPages = selected ? [...wabpSettingsPages({ page: props, chatId, person: selected.kind === 'personal', serving, paths }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
@@ -482,31 +533,61 @@ export function ConversationsPage(props: RoutedPageProps) {
         {communityName} <ChevronRight size={12} /></Button>
       : !presence.subtitle && !memberNames && <BodyText type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : selected.kind === 'community' ? 'Community' : 'Group'}</BodyText>}
   </Space>;
-  const chatToolItems = chatMenu.map((slot, i) => ({
-    key: 'chat-tool-' + i, label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
-    onClick: () => { dialogs.show({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }); },
-  }));
-  if (acting) chatToolItems.unshift({
-    key: 'starred', label: <span>{starredTitle()}</span>, onClick: () => showStars(true)
-  });
-  const chatTools = chatToolItems.length > 0 && <ActionMenu actions={chatToolItems}>
+  const settingsTab = tabs.find(item => item.id === 'settings');
+  const labelCatalog = (inbox ?? focus.data)?.organization;
+  const labelChoices = labelCatalog?.businessLabels?.[surfaceBot];
+  const headerLabels = selected ? assignedBusinessLabels(selected, surfaceBot, labelCatalog) : [];
+  const caps = headerCaps?.key === rowKey ? headerCaps.caps : undefined;
+  const blocked = actionChat?.blocked ?? (headerBlock?.key === rowKey ? headerBlock.blocked : undefined);
+  const availableRowActions = actionChat && rowBinding && caps ? rowActions({
+    ...actionChat, ...(blocked !== undefined ? { blocked } : {})
+  }, { header: true, caps }) : [];
+  const chatToolItems: ActionMenuItem[] = [
+    ...(settingsTab ? [{ key: 'info', label: selected?.kind === 'personal' ? t('Contact info', 'Informações do contacto')
+      : selected?.kind === 'community' ? t('Community info', 'Informações da comunidade') : t('Group info', 'Informações do grupo'),
+      onClick: () => selectPanel('settings') }] : []),
+    ...(historyReader && selected?.kind !== 'community' ? [{
+      key: 'search', label: t('Search this chat', 'Pesquisar nesta conversa'), icon: <Search size={16} />,
+      onClick: () => update({ chatSearch: 'open', panel: sideSettings ? panel : '', section: '' }, false, sideSettings ? [] : SETTINGS_KEYS)
+    }, {
+      key: 'media', label: t('Media and documents', 'Multimédia e documentos'),
+      onClick: () => update({ section: 'media', chatSearch: '', panel: sideSettings ? panel : '' }, false, sideSettings ? [] : SETTINGS_KEYS)
+    }] : []),
+    ...(acting ? [{
+      key: 'starred', label: starredTitle(), onClick: () => showStars(true)
+    }, ...(chatVisible && params.get('section') !== 'media' && !messageActions.bar && opening ? [{
+      key: 'select', label: t('Select messages', 'Selecionar mensagens'), onClick: messageActions.select
+    }] : [])] : []),
+    ...(labelChoices?.length && acting && props.canAggregate ? [{
+      key: 'labels', label: t('Business labels', 'Etiquetas comerciais'), onClick: () => {
+        const picker = dialogs.show({ title: t('WhatsApp Business labels', 'Etiquetas do WhatsApp Business'), actions: null, closable: true,
+          content: <BusinessLabelPicker labels={labelChoices} assigned={headerLabels.map(label => label.id)}
+            target={{ runtimeBindingId: surfaceBot, chatId }} close={() => picker.destroy()} changed={eventRefresh.request} /> });
+      }
+    }] : []),
+    ...supportedMenuActions(availableRowActions),
+    ...(selected?.kind === 'personal' && reader && found && props.canAggregate ? [{
+      key: 'report', label: t('Report to WhatsApp', 'Denunciar ao WhatsApp'),
+      onClick: () => window.location.assign(withQueryParams('/native-ui', { runtimeBindingId: reader, chatId, nativePanel: 'report' }))
+    }] : []),
+    ...chatMenu.map((slot, i) => ({
+      key: 'chat-tool-' + i, label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
+      onClick: () => { dialogs.show({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }); }
+    }))
+  ];
+  const blockRead = useRef<string | null>(null);
+  const chatTools = chatToolItems.length > 0 && <ActionMenu actions={chatToolItems} onOpenChange={open => {
+    if (!open || selected?.kind !== 'personal' || !rowBinding || !props.canAggregate ||
+        blocked !== undefined || blockRead.current === rowKey ||
+        !(caps?.contactActions || caps?.nativeMethods?.includes('operateNativeContact'))) return;
+    blockRead.current = rowKey;
+    void postContactAction<{ blocked?: boolean }>({ runtimeBindingId: rowBinding, chatId: shownChatId }, { kind: 'inspect' })
+      .then(profile => {
+        if (typeof profile.blocked === 'boolean' && blockRead.current === rowKey) setHeaderBlock({ key: rowKey, blocked: profile.blocked });
+      }).catch(() => undefined).finally(() => { if (blockRead.current === rowKey) blockRead.current = null; });
+  }}>
     <Button variant="text" aria-label="Chat tools" icon={<ActionIcon name="overflow" />} />
   </ActionMenu>;
-  const paneActions = tabs.filter(item => item.id !== panel).map(item => {
-    const id = stringValue(item.id);
-    if (id === 'chat' && selected?.kind !== 'community') {
-      const language = navigator.language.startsWith('pt') ? 'pt' : 'en';
-      const label = archiveCopy[language].messagesTab;
-      return <Button key={id} variant="text" size="small" aria-label={label} title={label}
-        icon={<MessageSquare size={16} aria-hidden="true" />} onClick={() => selectPanel(id)}>
-        <span className="conversation-messages-label">{label}</span>
-      </Button>;
-    }
-    const label = stringValue(item.label);
-    return <Button key={id} variant="text" aria-label={label} title={label}
-      icon={id === 'chat' ? <MessageCircle size={16} /> : <Settings size={16} />}
-      onClick={() => selectPanel(id)} />;
-  });
   const back = <Button className="conversation-back" variant="text" aria-label="Back to chats"
     icon={<ArrowLeft size={20} />} onClick={showList} />;
   return <>
@@ -532,18 +613,26 @@ export function ConversationsPage(props: RoutedPageProps) {
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
+      messageResults={<CrewMessageResults crewId={crewId} query={query} onAuthLost={props.onAuthLost}
+        open={hit => { void openLocatedMessage(hit, hit.runtimeBindingId).catch(error => toast.error(errorMessage(error))); }} />}
       onMore={page.more} moreBusy={page.moreBusy} onStarred={bots.length ? () => showStars(false) : undefined}
       />
     <main ref={chatSurface} className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
         <div className="conversation-adwaita-header"><AdwaitaHeaderBar
-          title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}</div>}
+          title={<div className="conversation-adwaita-title"><strong title={title}>{title}</strong>{titleContext}<BusinessLabelChips labels={headerLabels} /></div>}
           start={<>{split && back}<ConversationAvatar size={32} src={selected.avatarDataUrl} kind={selected.kind} label={title} /></>}
-          end={<>{paneActions}{chatTools}<div ref={setHistoryHeaderTarget} /></>} /></div>
-        <div className="conversation-body">
+          end={<>{settingsTab && <Button ref={settingsToggle} variant="text" aria-label={stringValue(settingsTab.label)}
+            aria-expanded={settingsOpen} icon={<Settings size={16} />} onClick={() => settingsOpen ? dismissSettings() : selectPanel('settings')} />}
+            {chatTools}<div ref={setHistoryHeaderTarget} hidden={!chatVisible} /></>} /></div>
+        <div className={`conversation-body${settingsOpen && sideSettings ? ' has-side-settings' : ''}`}>
           <section id="panel-chat"
             aria-label="Messages"
-            className="conversation-chat" hidden={panel !== 'chat'}>
+            className="conversation-chat" hidden={!chatVisible}>
+            {chatSearchOpen && <SearchThisChat key={conversationKey} crewId={crewId} chatId={shownChatId} viewerBindingId={viewerBindingId}
+              onAuthLost={props.onAuthLost} close={() => update({ chatSearch: '' }, true)}
+              jump={hit => { if (acting && archiveHost.current?.querySelector('iframe')) messageActions.jump(hit.id, false);
+                else void openLocatedMessage(hit, viewerBindingId, true).catch(error => toast.error(errorMessage(error))); }} />}
             {selected.kind === 'community' ? (panel === 'chat' ? <div className="conversation-settings">
               <Heading level={4}>Community conversations</Heading>
               <Space wrap>
@@ -563,13 +652,13 @@ export function ConversationsPage(props: RoutedPageProps) {
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader && (opening || (!found && (page.error || focus.error || focus.data))) ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
-                key={conversationKey} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined}
+                key={conversationKey} historyHeaderTarget={historyHeaderTarget}
                 loadMessageMenu={acting ? loadMessageMenu : undefined} transcriptActions={messageActions.transcript} viewerBindingId={viewerBindingId} openingUnread={opening?.unread} conversation={entryOf(selected)} arrivalSignal={arrivals} pendingTranscript={sendAs ? pending.transcript : undefined}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
                 ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
-                : <><div className="conversation-composer-slot" hidden={Boolean(messageActions.bar)}><MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact chatSurface={chatSurface} presenceActive={panel === 'chat'} reply={reply} onReplyConsumed={() => setReply(null)}
+                : <><div className="conversation-composer-slot" hidden={Boolean(messageActions.bar)}><MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact chatSurface={chatSurface} presenceActive={chatVisible} reply={reply} onReplyConsumed={() => setReply(null)}
                     edit={edit} onEditDone={() => setEdit(null)}
                     {...(acting ? { loadLastEdit: async () => (await loadMessageMenu(shownChatId, undefined)).actions.find(action => action.id === 'edit')?.run } : {})}
                     senderControl={composerSender} senderReason={reason}
@@ -588,7 +677,11 @@ export function ConversationsPage(props: RoutedPageProps) {
           </section>
           <section hidden={!settingsOpen} id="panel-settings"
             aria-label="Conversation settings"
-            className="conversation-settings">{settingsOpen ? <div key={`${reader}:${chatId}:settings`}>
+            className="conversation-settings-panel">{settingsOpen ? <>
+            <AdwaitaHeaderBar title={<Heading level={4}>{t('Conversation settings', 'Definições da conversa')}</Heading>}
+              end={<Button ref={settingsClose} variant="text" aria-label={t('Close settings', 'Fechar definições')}
+                icon={<X size={17} />} onClick={dismissSettings} />} />
+            <div className="conversation-settings" key={`${reader}:${chatId}:settings`}>
             {surfaces.error ? <Alert withIcon tone="warning" title="Chat extensions are unavailable"
               action={<Button onClick={surfaces.reload}>Retry</Button>} /> : null}
             {senders.length > 1 ? <Section boxed><ComboRow label="WhatsApp Settings As">{senderSwitch}</ComboRow></Section> : null}
@@ -605,7 +698,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                 createChild={() => setDialog({ kind: 'child', bindingId: reader })}
                 groupDirectory={linked => renderGroupDirectory(linked)} chatSettings={chatSettings} extraPages={extraPages} />}
             </ChatPanelsContext.Provider>
-          </div> : null}</section>
+          </div></> : null}</section>
           {!['chat', 'settings'].includes(panel) ? <Button onClick={() => selectPanel('chat')}>Return to chat</Button> : null}
         </div>
       </> : <div className="conversation-welcome"><AdwaitaStatusPage icon={<MessageCircle />} title="Choose a chat or a person" /></div>}
@@ -614,7 +707,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     <CreateCommunityDrawer open={dialog?.kind === 'community'} runtimeBindingId={dialog?.bindingId ?? employer} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityChildGroupDrawer open={dialog?.kind === 'child'} parentCommunity={selectedGroup?.kind === 'community' ? selectedGroup.group : undefined} runtimeBindingId={dialog?.bindingId ?? reader} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
   </ConversationSplitPane>
-    {panel === 'chat' && messageActions.overlay}
+    {chatVisible && messageActions.overlay}
     {selected && historyReader && exportKey === conversationKey && <ArchiveExportDialog initialFormat="html"
       close={() => setExportKey('')} chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS}
       runtimeBindingId={historyReader} exportApiPath="/api/v1/chat/archive-export" />}

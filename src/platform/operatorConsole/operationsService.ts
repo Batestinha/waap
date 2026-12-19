@@ -338,6 +338,17 @@ function operatorArchiveDeleteId(binding: string, chatId: string, waMsgId: strin
   return 'operator-archive-delete-' + createHash('sha256').update(JSON.stringify([binding, chat, stanza])).digest('hex');
 }
 
+function decodeMessageSearchCursor(value: string | undefined) {
+  if (!value) return;
+  try {
+    const date = z.string().datetime().transform(value => new Date(value));
+    return z.object({ at: date, id: z.string().min(1).max(200), snapshot: date }).strict()
+      .parse(JSON.parse(Buffer.from(value, 'base64url').toString('utf8')));
+  } catch {
+    throw httpError(400, 'Invalid message search cursor.');
+  }
+}
+
 function decodeStarCursor(value: string | undefined): StarCursor | undefined {
   if (!value) return;
   try {
@@ -466,7 +477,8 @@ const actionSchemas = {
     state: z.enum(['left', 'removed', 'dismantled', 'unknown', 'ignored']).optional(),
     savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(), profileId: z.string().max(200).optional(),
     profileSource: z.enum(['direct', 'inherited']).optional(), cursor: z.string().regex(/^o\d+$/).optional(),
-    pageSize: z.coerce.number().int().min(1).max(INBOX_MAX_PAGE_SIZE).optional(), chatId: z.string().trim().max(200).optional(), unitId: z.string().trim().max(200).optional() }),
+    pageSize: z.coerce.number().int().min(1).max(INBOX_MAX_PAGE_SIZE).optional(), chatId: z.string().trim().max(200).optional(), unitId: z.string().trim().max(200).optional(),
+    focusBindingId: z.string().trim().min(1).max(200).optional() }),
   chatServing: z.object({ chatId: z.string().trim().min(3).max(200), bindingId: z.string().trim().min(1).optional() }),
   chatFixture: z.object({ chatId: groupChatIdSchema, mark: z.enum(['fixture', 'production', 'inherit']) }),
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
@@ -1163,6 +1175,16 @@ export class OperatorConsoleOperationsService {
     })) actions.push({ id: 'reactions', label: 'View reactions' });
     if (edit) actions.push({ id: 'edit', label: 'Edit message' });
     if (detail.fromMe && supports('info')) actions.push({ id: 'info', label: 'Delivery information' });
+    if (isGroup && !detail.fromMe && capabilities.group?.botIsMember && capabilities.nativeMethods?.includes('operateNativeGroupSettings')) {
+      const group = await this.db.groupRegistry.findUnique({
+        where: { runtimeBindingId_chatId: { runtimeBindingId: body.runtimeBindingId, chatId: body.chatId } },
+        select: { communityMetadata: { select: { isCommunity: true, isCommunityAnnounce: true, rawJson: true } } }
+      });
+      const metadata = group?.communityMetadata;
+      if (metadata && !metadata.isCommunity && !metadata.isCommunityAnnounce && isRecord(metadata.rawJson) && metadata.rawJson.reportToAdminMode === true) {
+        actions.push({ id: 'report-to-admins', label: 'Report to admins', danger: true });
+      }
+    }
     if (capabilities.chatActions) actions.push(deleteLocal);
     if (supports('delete-everyone') && (detail.fromMe || capabilities.group?.canDeleteMessages)) {
       actions.push({ id: 'delete-everyone', label: 'Delete for everyone', danger: true });
@@ -1435,7 +1457,7 @@ export class OperatorConsoleOperationsService {
         }
       }
     }
-    if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone','report-to-admins'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
     const intent = body.requestId ? { operatorPrincipalId, chatId: body.chatId, operation: { ...body.operation } } : undefined;
     let chatId = body.chatId;
     if (body.operation.kind === 'message') {
@@ -1444,6 +1466,13 @@ export class OperatorConsoleOperationsService {
       const addresses = chatAddresses({ chatId, aliases });
       const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.operation.messageId, addresses);
       if (!source) throw httpError(404, 'The message is unavailable in this conversation.');
+      if (body.operation.action === 'report-to-admins') {
+        if (!chatId.endsWith('@g.us') || source.fromMe) throw httpError(400, 'Choose a received group message.');
+        const detail = await this.chatArchiveForRuntime(context, 'account').getMessageDetail({
+          chatId: source.chatId, waMsgId: source.waMsgId, includeActivity: false
+        });
+        if (!detail) throw httpError(404, 'The message is unavailable in this conversation.');
+      }
       chatId = source.chatId;
       body.operation.messageId = source.waMsgId;
     }
@@ -3959,9 +3988,32 @@ export class OperatorConsoleOperationsService {
     return [context.runtimeBindingId, ...(crew?.workers.map(worker => worker.bindingId) ?? [])];
   }
 
+  async operatorMessageSearch(input: unknown) {
+    const query = z.object({
+      crewId: z.string().trim().min(1).max(200),
+      query: z.string().trim().min(2).max(200),
+      chatId: operatorChatIdSchema.optional(),
+      viewerBindingId: z.string().trim().min(1).max(200).optional(),
+      cursor: z.string().regex(/^[A-Za-z0-9_-]+$/u).max(512).optional()
+    }).strict().refine(value => !value.viewerBindingId || value.chatId).parse(input);
+    const { crew, context, archiveCrew } = await this.resolveCrewInbox(query.crewId);
+    const bindings = [context.runtimeBindingId, ...(crew?.workers.map(worker => worker.bindingId) ?? [])];
+    if (query.viewerBindingId && !bindings.includes(query.viewerBindingId)) {
+      throw httpError(403, 'The sender is outside this crew.');
+    }
+    const cursor = decodeMessageSearchCursor(query.cursor);
+    const { service } = await this.crewArchiveReader(context, archiveCrew);
+    return service.operatorMessageSearch({
+      query: query.query, bindings, chatId: query.chatId, viewer: query.viewerBindingId, cursor
+    });
+  }
+
   /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
   private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>, operatorId?: string) {
     const { crew, employer, context, archiveCrew } = await this.resolveCrewInbox(input.crewId);
+    if (input.focusBindingId && (!input.chatId || ![employer, ...(crew?.workers.map(worker => worker.bindingId) ?? [])].includes(input.focusBindingId))) {
+      throw httpError(403, 'Choose a sender from the chat’s crew.');
+    }
     const { key, service } = await this.crewArchiveReader(context, archiveCrew);
     const counts = this.crewInboxCounts.get(key, async () => {
       const rows = await service.messageCountsByChat({});

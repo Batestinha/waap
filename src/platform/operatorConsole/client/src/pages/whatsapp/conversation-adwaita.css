@@ -348,3 +348,86 @@
 .pinned-message-preview span { min-inline-size: 0; }
 .conversation-composer-slot { display: contents; }
 .conversation-composer-slot[hidden] { display: none; }
+
+.conversation-body.has-side-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 42%, 470px);
+}
+.conversation-settings-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--adw-window);
+}
+.conversation-settings-panel[hidden] { display: none; }
+.conversation-settings-panel > [data-ui="adwaita-headerbar"] { flex-shrink: 0; }
+.has-side-settings > .conversation-settings-panel { border-inline-start: 1px solid var(--adw-border); }
+.has-side-settings > .conversation-chat { min-inline-size: 0; }
+.conversation-list-scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.conversation-list-scroll .conversation-list { flex: 0 0 auto; overflow: visible; margin: 0; }
+.conversation-list-scroll > .chat-list-panel { min-block-size: auto; }
+.chat-search-results, .search-this-chat, .business-label-picker {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  padding: 8px;
+}
+.chat-search-results { border-block-start: 1px solid var(--adw-border); }
+.chat-search-results ul { list-style: none; padding: 0; margin: 0; }
+.chat-search-results .chat-search-hit {
+  display: grid;
+  justify-items: start;
+  block-size: auto;
+  min-block-size: 48px;
+  padding: 8px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-search-hit > span { min-inline-size: 0; }
+.chat-search-hit time, .chat-search-results p, .search-this-chat p { color: var(--adw-dim); }
+.chat-search-hit mark { background-color: var(--console-selected); color: var(--console-text); font-weight: 700; }
+.search-this-chat {
+  border-block-end: 1px solid var(--adw-border);
+  background: var(--adw-header);
+  flex-shrink: 0;
+}
+.chat-search-controls { display: flex; align-items: center; gap: 4px; min-inline-size: 0; }
+.chat-search-controls > :first-child { flex: 1 1 0; min-inline-size: 0; }
+.search-this-chat p, .chat-search-results p { margin: 0; font-size: 0.8rem; }
+.business-label-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.conversation-adwaita-title > .business-label-chips { max-block-size: 24px; overflow: auto; }
+.business-label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  border: 1px solid var(--adw-border);
+  border-radius: 999px;
+  padding: 1px 5px;
+  color: var(--console-text);
+  background: var(--adw-card);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.business-label-color { flex: 0 0 8px; block-size: 8px; border-radius: 50%; background-color: var(--adw-dim); }
+.business-label-picker .message-action-list { display: grid; justify-items: start; gap: 8px; text-align: start; }
+.conversation-list-scroll .chat-list-toolbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--adw-sidebar);
+}

@@ -59,12 +59,13 @@ func (s *Server) flushChatOrganizationLocked() {
 }
 
 type nativeOrganizationSnapshot struct {
-	version   uint64
-	startedAt int64
-	actions   []rpc.ChatOrganizationAction
-	favorites []types.JID
-	lists     map[string]*waSyncAction.LabelEditAction
-	members   map[string]map[types.JID]bool
+	businessLabels *bool
+	version        uint64
+	startedAt      int64
+	actions        []rpc.ChatOrganizationAction
+	favorites      []types.JID
+	lists          map[string]*waSyncAction.LabelEditAction
+	members        map[string]map[types.JID]bool
 }
 
 type nativeOrganizationRequest struct {
@@ -211,8 +212,14 @@ func (s *Server) readNativeOrganization(ctx context.Context, client *whatsmeow.C
 		version: version, startedAt: startedAt, actions: make([]rpc.ChatOrganizationAction, 0), lists: make(map[string]*waSyncAction.LabelEditAction),
 		members: make(map[string]map[types.JID]bool),
 	}
+	if !favorites {
+		state.businessLabels = proto.Bool(isBusinessAccount(client))
+	}
 	for _, event := range events {
 		if action := mapChatOrganizationAction(event); action != nil && (action.Kind == "favorites") == favorites {
+			if !isBusinessAccount(client) {
+				action.BusinessLabel = nil
+			}
 			state.actions = append(state.actions, *action)
 		}
 		switch {
@@ -258,8 +265,11 @@ func mapChatOrganizationAction(event *events.AppState) *rpc.ChatOrganizationActi
 		action.Kind, action.Chats = "favorites", &chats
 	case len(event.Index) == 2 && event.Index[0] == appstate.IndexLabelEdit && event.GetLabelEditAction() != nil:
 		action.Kind, action.ID = "list", event.Index[1]
-		if label := event.GetLabelEditAction(); isPersonalChatList(label) {
+		label := event.GetLabelEditAction()
+		if isPersonalChatList(label) {
 			action.Name = proto.String(label.GetName())
+		} else if isBusinessChatLabel(label) {
+			action.BusinessLabel = &rpc.ChatOrganizationBusinessLabel{Name: label.GetName(), Color: label.Color}
 		}
 	case len(event.Index) >= 3 && event.Index[0] == appstate.IndexLabelAssociationChat && event.GetLabelAssociationAction() != nil:
 		jid, err := types.ParseJID(event.Index[2])
@@ -279,10 +289,14 @@ func organizationSnapshot(snapshot *nativeOrganizationSnapshot, favorites bool) 
 	if favorites {
 		collection = "favorites"
 	}
-	return map[string]any{
+	result := map[string]any{
 		"collection": collection, "version": strconv.FormatUint(snapshot.version, 10),
 		"startedAt": snapshot.startedAt, "actions": snapshot.actions,
 	}
+	if snapshot.businessLabels != nil {
+		result["businessLabels"] = *snapshot.businessLabels
+	}
+	return result
 }
 
 func organizationListsForChat(snapshot *nativeOrganizationSnapshot, chat types.JID) []map[string]any {
@@ -296,6 +310,20 @@ func organizationListsForChat(snapshot *nativeOrganizationSnapshot, chat types.J
 		return strings.Compare(left["name"].(string), right["name"].(string))
 	})
 	return rows
+}
+
+func isBusinessChatLabel(action *waSyncAction.LabelEditAction) bool {
+	if action == nil || action.GetDeleted() || strings.TrimSpace(action.GetName()) == "" {
+		return false
+	}
+	switch action.GetType() {
+	case waSyncAction.LabelEditAction_BUSINESS:
+		return true
+	case waSyncAction.LabelEditAction_NONE, waSyncAction.LabelEditAction_PREDEFINED:
+		return action.Color != nil || action.PredefinedID != nil
+	default:
+		return false
+	}
 }
 
 func isPersonalChatList(action *waSyncAction.LabelEditAction) bool {

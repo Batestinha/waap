@@ -1,3 +1,5 @@
+import { useRef, type ReactNode } from 'react';
+import { assignedBusinessLabels, BusinessLabelChips } from './BusinessChatLabels';
 import { Ellipsis, Star } from '../../components/ActionSymbols';
 import { starredTitle } from './MessageActionDialogs';
 import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
@@ -72,6 +74,7 @@ export function ChatList(props: {
   selectedId: string;
   focusedChat?: InboxChat | undefined;
   query: string;
+  messageResults?: ReactNode;
   onQuery: (text: string) => void;
   filters: ChatListFilters;
   filterChips: Array<{ id: string; label: string }>;
@@ -164,6 +167,7 @@ export function ChatList(props: {
     ? <BodyText role="status">Favorites are unavailable locally.</BodyText> : undefined;
   const { resolvedTheme } = useAppearance();
   const pt = navigator.language.startsWith('pt');
+  const scrollport = useRef<HTMLDivElement>(null);
   const headerSearch = !phone || !props.selectedId;
   const trigger = <Button size="small" variant="text"
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
@@ -177,7 +181,8 @@ export function ChatList(props: {
     {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
       onChange={value => props.onFilters({ filter: value })} />}
-    <SharedChatList colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId}
+    <div ref={scrollport} className="conversation-list-scroll">
+    <SharedChatList scrollContainerRef={scrollport} colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId}
       forceOpen={Boolean(props.query.trim() || filters.listKey || ['unread', 'favourites'].includes(filters.filter))}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={false}
@@ -189,7 +194,10 @@ export function ChatList(props: {
           <Button size="small" variant="text" aria-label={pt ? 'Opções da lista de conversas' : 'Chat list menu'} icon={<Ellipsis size={18} />} />
         </ActionMenu>}</Space>}
 
-      rowAside={presence}
+      rowAside={shown => {
+        const chat = chats.get(shown.id);
+        return <>{presence(shown)}{chat && <BusinessLabelChips labels={assignedBusinessLabels(chat, chat.actionBindingId ?? '', organization)} />}</>;
+      }}
       rowActions={shown => { const chat = chats.get(shown.id); return chat ? props.rowActions(chat) : []; }}
       empty={favouritesUnavailable}
       error={props.error ? <BodyText type="danger">{props.error}</BodyText> : undefined}
@@ -197,6 +205,8 @@ export function ChatList(props: {
       listClassName="conversation-list" aria-label="Chats and people" />
 
     {count && <div className="conversation-adwaita-count">{count}</div>}
+    {props.messageResults}
+    </div>
 
     {phone && <DrawerPanel title="Filters" side="bottom" height="auto" open={props.filtersOpen} onDismiss={() => props.onFiltersOpen(false)}
       headerActions={<Button variant="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</DrawerPanel>}

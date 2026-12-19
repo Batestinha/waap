@@ -3363,6 +3363,12 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.AppState:
 		s.noteFavoriteSticker(event.Index, event.GetStickerAction(), event.GetTimestamp())
 		if organization := mapChatOrganizationAction(event); organization != nil && organization.At > 0 {
+			s.mu.Lock()
+			business := isBusinessAccount(s.client)
+			s.mu.Unlock()
+			if !business {
+				organization.BusinessLabel = nil
+			}
 			s.queueChatOrganization(*organization)
 		}
 	case *events.AppStateSyncComplete:

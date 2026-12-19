@@ -15,6 +15,13 @@ export function muteOperation(choice: string): ChatOperation {
   return { kind: 'mute', ...(hours ? { until: Date.now() + hours * 3600000 } : {}) };
 }
 
+export const TIMER_OPTIONS = [
+  { value: 0, label: 'Off' },
+  { value: 86400, label: '24 hours' },
+  { value: 604800, label: '7 days' },
+  { value: 7776000, label: '90 days' }
+];
+
 export interface ConversationState {
   archived?: boolean | undefined;
   pinned?: boolean | undefined;
@@ -28,7 +35,7 @@ export function organizeChatActions(state?: ConversationState) {
   const read = { kind: 'read', label: 'Mark read' };
   const unread = { kind: 'unread', label: 'Mark unread' };
   const reading = state?.markedUnread || (state?.unreadCount ?? 0) > 0 ? [read]
-    : state?.unreadCount == null ? [read, unread] : [unread];
+    : [unread];
   return {
     archive: { kind: state?.archived ? 'unarchive' : 'archive', label: state?.archived ? 'Unarchive' : 'Archive' },
     pin: { kind: state?.pinned ? 'unpin' : 'pin', label: state?.pinned ? 'Unpin chat' : 'Pin chat' },

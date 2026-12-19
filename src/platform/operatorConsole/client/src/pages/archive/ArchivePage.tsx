@@ -48,7 +48,8 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
   const conversationId = props.conversation?.id ?? new URLSearchParams(location.search).get('chatId') ?? '';
   const frameHost = useRef<HTMLDivElement>(null);
   const navigatedArchive = useRef(false);
-  const openingSearch = useRef(location.search);
+  const readerSearch = props.conversation ? conversationReaderSearch(location.search) : location.search;
+  const openingSearch = useRef(readerSearch);
   const openingUnread = useRef(props.openingUnread).current;
   const unreadPage = openingUnread?.archiveBindingId === runtimeBindingId ? openingUnread?.page : undefined;
   const openingDecorated = useRef(false);
@@ -139,7 +140,13 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
   }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.viewerBindingId, openingUnread, unreadPage, props.page.refreshIntervalMs, arrivals, liveMessageMenu]);
   const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
     navigatedArchive.current = true;
-    if (props.conversation) params.set('chatId', props.conversation.id);
+    if (props.conversation) {
+      params.set('chatId', props.conversation.id);
+      const current = new URLSearchParams(location.search);
+      for (const [key, value] of current) {
+        if (!READER_PARAMETERS.has(key)) params.set(key, value);
+      }
+    }
     const target = { pathname: location.pathname, search: `?${params}`, hash: location.hash };
     const navigationState = { ...locationStateRecord(location.state), ...state };
     if (replace) {
@@ -151,9 +158,9 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
       return;
     }
     navigate(target, { state: navigationState });
-  }, [navigate, location.pathname, location.hash, location.state, props.conversation?.id]);
-  const initialSearch = new URLSearchParams(location.search);
-  if (unreadPage?.cursor && !navigatedArchive.current && openingSearch.current === location.search
+  }, [navigate, location.pathname, location.hash, location.search, location.state, props.conversation?.id]);
+  const initialSearch = new URLSearchParams(readerSearch);
+  if (unreadPage?.cursor && !navigatedArchive.current && openingSearch.current === readerSearch
     && !['cursor', 'section', 'focusMessage', 'query', 'since', 'until', 'order'].some(key => initialSearch.has(key))) {
     initialSearch.set('cursor', unreadPage.cursor);
     initialSearch.set('page', String(unreadPage.page));
@@ -263,3 +270,14 @@ function locationStateRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+
+const READER_PARAMETERS = new Set([
+  'chatId', 'section', 'cursor', 'page', 'messageSnapshot', 'focusMessage',
+  'mediaCursor', 'mediaPage', 'mediaSnapshot', 'since', 'until', 'order'
+]);
+
+export function conversationReaderSearch(search: string): string {
+  const params = new URLSearchParams(search);
+  return new URLSearchParams([...params].filter(([key, value]) => READER_PARAMETERS.has(key)
+    && (key !== 'section' || value === 'media'))).toString();
+}

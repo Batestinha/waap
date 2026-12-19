@@ -292,6 +292,21 @@ describe('operator WhatsApp boundaries',() => {
     });
   });
 
+  it('offers Report to admins on a received message only in a group that turned reports on', async () => {
+    const caps = { ...menuCaps, group: { botIsMember: true }, nativeMethods: ['operateNativeGroupSettings'] };
+    const offered = async (row: ReturnType<typeof menuRow>, metadata: object) => {
+      const { service, db } = menuService(row, caps);
+      Object.assign(db, { groupRegistry: { findUnique: vi.fn().mockResolvedValue({
+        communityMetadata: { isCommunity: false, isCommunityAnnounce: false, rawJson: { reportToAdminMode: true }, ...metadata }
+      }) } });
+      return (await service.operatorMessageMenu(groupTarget)).actions.some(action => action.id === 'report-to-admins');
+    };
+    await expect(offered(menuRow(), {})).resolves.toBe(true);
+    await expect(offered(menuRow({ fromMe: true }), {})).resolves.toBe(false);
+    await expect(offered(menuRow(), { rawJson: {} })).resolves.toBe(false);
+    await expect(offered(menuRow(), { isCommunityAnnounce: true })).resolves.toBe(false);
+  });
+
   it('keeps form submission in chats accepted by the form parent validator', async () => {
     const nativeContentJson = { kind: 'form-offer', prompt: {
       kind: 'inline-form', title: 'Choose a color', body: 'Which color?',

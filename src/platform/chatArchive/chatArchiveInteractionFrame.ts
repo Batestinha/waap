@@ -143,14 +143,15 @@ export const CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT = `
     const enhanceReactions = entry => {
       const tools = entry.querySelector('.archive-message-tools');
       if (!tools || !selectable(entry)) return;
-      if (controls.react && !tools.querySelector('.archive-react-button')) {
+      if (controls.react && !entry.querySelector('.archive-react-button')) {
         const react = button('☺', 'archive-react-button');
         react.setAttribute('aria-label', label('React to message', 'Reagir à mensagem'));
         react.addEventListener('click', () => {
           const box = react.getBoundingClientRect();
           post('react', { messageId: entry.dataset.archiveMessageId, x: box.right, y: box.bottom });
         });
-        tools.prepend(react);
+        // The tools corner is a positioned box. The button sits beside the bubble.
+        tools.before(react);
       }
       for (const chip of entry.querySelectorAll('span.reaction')) {
         const emoji = chip.querySelector('.reaction-emoji')?.textContent;
@@ -512,8 +513,10 @@ export const CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT = `
           if (!entry?.isConnected || !entry.getClientRects().length) post('show-message', { messageId: message.messageId, scrollTop: window.scrollY });
           else {
             this.suspendEarlier();
-            entry.focus({ preventScroll: true });
+            if (message.focus !== false) entry.focus({ preventScroll: true });
+            entry.classList.add('archive-focused-message');
             entry.scrollIntoView({ block: 'center' });
+            setTimeout(() => entry.classList.remove('archive-focused-message'), 4000);
           }
         } else if (message.type === 'operator-poll-accepted' && controls.poll && validId(message.messageId) &&
           voting.has(message.messageId) && Array.isArray(message.optionIds) && message.optionIds.length <= 32 &&

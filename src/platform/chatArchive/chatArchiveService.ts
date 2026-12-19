@@ -1,3 +1,4 @@
+import { MESSAGE_SEARCH_PAGE, messageSearchSnippet, operatorMessageSearchQuery, usesRecentMessageWindow, type MessageSearchCursor, type MessageSearchRow } from './operatorMessageSearch';
 import { messageStanzaSql, pinnedMessagesQuery, starredMessagesQuery, type StarCursor } from '../chatState/messageMarkerReads';
 import type { readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
 import { archiveMessageContentSchema, type ArchiveMessageContent } from '../transport/archiveMessageContent';
@@ -2602,6 +2603,55 @@ export class ChatArchiveService {
           reply."targetWaMsgId", split_part(reply."targetWaMsgId", '_', 3)
         )
       )`;
+  }
+
+  async operatorMessageSearch(input: {
+    query: string; bindings: string[]; chatId?: string | undefined; viewer?: string | undefined; cursor?: MessageSearchCursor | undefined;
+  }) {
+    const query = normalizeBodyText(input.query);
+    const recent = usesRecentMessageWindow(query);
+    const empty = { items: [], nextCursor: null, total: input.chatId ? 0 : null, recent };
+    const view = await this.lineage();
+    const crewBindings = input.bindings.filter(binding => this.viewBindings(view).includes(binding));
+    const accountPerspective = Boolean(input.viewer && input.chatId && !input.chatId.endsWith('@g.us'));
+    const bindings = accountPerspective ? crewBindings.filter(binding => binding === input.viewer) : crewBindings;
+    if (Array.from(query).length < 2 || !bindings.length) return empty;
+    const chatFilter = input.chatId ? await this.resolveSearchChatIds({ query, chatIds: [input.chatId] }) : undefined;
+    if (chatFilter?.kind === 'none') return empty;
+    const addresses = chatFilter?.kind === 'some' ? chatFilter.chatIds : undefined;
+    const [roots, owner, ignored] = await Promise.all([
+      this.communityRootGroupChatIds(addresses),
+      accountPerspective ? Promise.resolve({}) : this.messageOwnerWhere(),
+      this.db.groupRegistry.findMany({
+        where: { runtimeBindingId: { in: bindings }, enrollmentStatus: EnrollmentStatus.IGNORED },
+        select: { chatId: true }
+      })
+    ]);
+    const now = new Date();
+    const snapshot = input.cursor?.snapshot ?? now;
+    const rows = await this.db.$queryRaw<MessageSearchRow[]>(operatorMessageSearchQuery({
+      query, bindings, addresses, viewer: input.viewer, snapshot, cursor: input.cursor,
+      owner: archiveOwnerSql(owner), visible: this.visibleOperatorMessageSql(now),
+      excludedChats: uniqueStrings([...roots, ...ignored.map(row => row.chatId)])
+    }));
+    const page = rows.slice(0, MESSAGE_SEARCH_PAGE);
+    const authorAddresses = uniqueStrings(page.flatMap(row =>
+      [row.authorWid ?? '', ...(row.chatId.endsWith('@g.us') ? [] : [row.chatId])]));
+    const identities = authorAddresses.length ? await this.authorIdentities(authorAddresses) : new Map();
+    const last = rows.length > MESSAGE_SEARCH_PAGE ? page.at(-1) : undefined;
+    return {
+      recent,
+      total: rows[0]?.total ?? (input.chatId ? 0 : null),
+      nextCursor: last ? Buffer.from(JSON.stringify({
+        at: last.timestamp.toISOString(), id: last.id, snapshot: snapshot.toISOString()
+      })).toString('base64url') : null,
+      items: page.map(row => ({
+        id: row.id, runtimeBindingId: row.runtimeBindingId, chatId: row.chatId,
+        title: archiveChatDisplayName(row.title, row.chatId) || identities.get(row.chatId)?.displayName || row.chatId,
+        sender: identities.get(row.authorWid ?? '')?.displayName || (row.fromMe ? 'Topo & Maré' : 'Unknown participant'),
+        timestamp: row.timestamp.toISOString(), snippet: messageSearchSnippet(row.searchText, query)
+      }))
+    };
   }
 
   /** Fresh activity for sorting and paging, with one timestamp/index seek per archive chat. */

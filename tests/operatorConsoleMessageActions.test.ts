@@ -19,8 +19,8 @@ function fixture() {
   const archive = {
     getMessageDetails: vi.fn(async (value: { chatId: string; searchDocumentIds: string[] }) =>
       value.chatId === chatId && value.searchDocumentIds.includes(messageId) ? [entry] : []),
-    getMessageDetail: vi.fn(async (value: { chatId: string; searchDocumentId: string }) =>
-      value.chatId === chatId && value.searchDocumentId === messageId ? entry : null),
+    getMessageDetail: vi.fn(async (value: { chatId: string; searchDocumentId?: string; waMsgId?: string }) =>
+      value.chatId === chatId && (value.searchDocumentId === messageId || value.waMsgId === providerId) ? entry : null),
     locateMessagePage: vi.fn(async ({ messageId }: { messageId: string }) => messageId === 'employer-copy'
       ? { schemaVersion: 1, cursor: null, page: 1, snapshot: entry.timestamp.toISOString(), messageId } : null),
     listMessagePage: vi.fn(), countMessages: vi.fn(), resolveMessageDocumentIds: vi.fn(async () => new Map()),
@@ -172,6 +172,22 @@ describe('Chats action routes', () => {
     await expect(service.operatorChatAction(body, 'operator')).resolves.toMatchObject({ replay: true, result: { completed: true } });
     await expect(service.operatorChatAction(body, 'someone-else')).rejects.toMatchObject({ statusCode: 409 });
     expect(bridge.mock.calls.filter(([name]) => name === 'operator.chat')).toHaveLength(1);
+  });
+
+  it('requires confirmation and an archived message before dispatching a report to group admins', async () => {
+    const { service, bridge, archive } = fixture();
+    const input = { runtimeBindingId: 'employer', chatId, requestId, operation: {
+      kind: 'message', action: 'report-to-admins', messageId: providerId
+    } };
+    await expect(service.operatorChatAction(input, 'operator')).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.operatorChatAction({ ...input, confirm: true, chatId: 'other@g.us' }, 'operator'))
+      .rejects.toMatchObject({ statusCode: 404 });
+    archive.getMessageDetail.mockResolvedValueOnce(null);
+    await expect(service.operatorChatAction({ ...input, confirm: true }, 'operator')).rejects.toMatchObject({ statusCode: 404 });
+    expect(bridge).not.toHaveBeenCalled();
+    await expect(service.operatorChatAction({ ...input, confirm: true }, 'operator')).resolves.toMatchObject({ result: { completed: true } });
+    expect(bridge).toHaveBeenCalledWith('operator.chat', { chatId, operation: input.operation },
+      'employer', { requireWhatsappReady: true });
   });
 
   it('refuses other crews, missing bindings, and unconfirmed deletes before dispatch', async () => {

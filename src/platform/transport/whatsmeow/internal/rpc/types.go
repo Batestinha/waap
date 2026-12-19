@@ -67,14 +67,20 @@ type ChatState struct {
 	Archived   *bool    `json:"archived,omitempty"`
 }
 
+type ChatOrganizationBusinessLabel struct {
+	Name  string `json:"name"`
+	Color *int32 `json:"color"`
+}
+
 type ChatOrganizationAction struct {
-	Kind   string    `json:"kind"`
-	At     int64     `json:"at"`
-	Chats  *[]string `json:"chats,omitempty"`
-	ID     string    `json:"id,omitempty"`
-	Name   *string   `json:"name"`
-	ChatID string    `json:"chatId,omitempty"`
-	Member *bool     `json:"member,omitempty"`
+	Kind          string                         `json:"kind"`
+	At            int64                          `json:"at"`
+	Chats         *[]string                      `json:"chats,omitempty"`
+	ID            string                         `json:"id,omitempty"`
+	Name          *string                        `json:"name"`
+	BusinessLabel *ChatOrganizationBusinessLabel `json:"businessLabel,omitempty"`
+	ChatID        string                         `json:"chatId,omitempty"`
+	Member        *bool                          `json:"member,omitempty"`
 }
 
 type MessageStar struct {

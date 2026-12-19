@@ -309,6 +309,38 @@ describe('live list state before paging', () => {
     expect(query).toHaveBeenCalledTimes(6);
   });
 
+  it('uses the selected bot only for the focused chat’s actions', async () => {
+    const archive = deps();
+    const accountFacts = vi.fn(async (reads: Array<{ chatId: string; bindingId: string }>) =>
+      new Map(reads.map(read => [read.chatId, { unreadCount: read.bindingId === 'giz' ? 4 : 1 }])));
+    const inbox = await crewInbox(db(), { crewId: 'crew-1', chatId: 'book@g.us', focusBindingId: 'giz' }, {
+      ...archive, archive: { ...archive.archive, accountFacts }
+    });
+    expect(inbox.focus?.chat).toMatchObject({ actionBindingId: 'giz', unreadCount: 4 });
+    expect(inbox.items).toContainEqual(expect.objectContaining({ chat: expect.objectContaining({
+      id: 'book@g.us', actionBindingId: 'mag', unreadCount: 1
+    }) }));
+  });
+
+  it('keeps Business labels and their aliased chat memberships separate from personal lists', async () => {
+    const actions = [
+      { kind: 'list', id: '17', name: 'Trips', at: 2 },
+      { kind: 'list', id: '18', name: null, businessLabel: { name: 'Paid', color: 2 }, at: 2 },
+      { kind: 'membership', chatId: '1234@lid', id: '18', member: true, at: 3 },
+      { kind: 'membership', chatId: '351910000001@c.us', id: '18', member: false, at: 4 }
+    ];
+    const state = (businessLabels: boolean) => ({ snapshot: { version: '2', startedAt: 5, businessLabels }, actions });
+    const database = { $queryRaw: vi.fn(async () => [
+      { runtimeBindingId: 'mag', collection: 'lists', state: state(true) },
+      { runtimeBindingId: 'giz', collection: 'lists', state: state(false) }
+    ]) } as never;
+    const organization = await readInboxOrganization(database, new InboxContactBlocks(), ['mag', 'giz']);
+    expect(organization.summary.businessLabels).toEqual({ mag: [{ id: '18', name: 'Paid', color: 2 }] });
+    expect(organization.summary.lists.map(list => list.name)).toEqual(['Trips', 'Trips']);
+    expect(organization.labels('351910000001@s.whatsapp.net', ['1234@lid'])).toEqual({ mag: ['18'] });
+    expect(organization.labels('351910000001@s.whatsapp.net', [])).toEqual({});
+  });
+
   it('keeps the normal inbox entry point on local reads, including thumbnails', async () => {
     const conversationAvatarDataUrls = vi.fn(async () => new Map());
     const bridge = vi.fn();

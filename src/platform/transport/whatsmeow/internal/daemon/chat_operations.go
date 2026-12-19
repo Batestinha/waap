@@ -319,19 +319,35 @@ func (s *Server) applyChatState(ctx context.Context, w http.ResponseWriter, clie
 	writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
 }
 
-func (s *Server) chatLabels(ctx context.Context, client *whatsmeow.Client, address types.JID) ([]string, *nativeOrganizationSnapshot, error) {
+func (s *Server) chatLabels(ctx context.Context, client *whatsmeow.Client, address types.JID) (map[string][]types.JID, *nativeOrganizationSnapshot, error) {
 	snapshot, err := s.readNativeOrganization(ctx, client, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	labels := []string{}
+	addresses := jidAliases(address)
+	if isSaveableContactJID(address) {
+		alias, err := verifiedPNLIDAlias(ctx, client, address)
+		if err != nil {
+			return nil, nil, err
+		}
+		addresses = appendUniqueJIDAliases(addresses, alias)
+	}
+	return businessLabelMemberships(snapshot, addresses), snapshot, nil
+}
+
+func businessLabelMemberships(snapshot *nativeOrganizationSnapshot, addresses []types.JID) map[string][]types.JID {
+	labels := make(map[string][]types.JID)
 	for id, members := range snapshot.members {
-		if members[address] {
-			labels = append(labels, id)
+		if !isBusinessChatLabel(snapshot.lists[id]) {
+			continue
+		}
+		for _, address := range addresses {
+			if members[address] {
+				labels[id] = append(labels[id], address)
+			}
 		}
 	}
-	slices.Sort(labels)
-	return labels, snapshot, nil
+	return labels
 }
 
 func (s *Server) setChatLabels(ctx context.Context, w http.ResponseWriter, client *whatsmeow.Client, chat types.JID, requested []string) {
@@ -350,7 +366,7 @@ func (s *Server) setChatLabels(ctx context.Context, w http.ResponseWriter, clien
 	wanted := map[string]bool{}
 	for _, id := range requested {
 		id = strings.TrimSpace(id)
-		if _, known := snapshot.lists[id]; !known || snapshot.lists[id].GetDeleted() {
+		if !isBusinessChatLabel(snapshot.lists[id]) {
 			writeError(w, http.StatusBadRequest, "unknown WhatsApp label: "+id)
 			return
 		}
@@ -358,13 +374,15 @@ func (s *Server) setChatLabels(ctx context.Context, w http.ResponseWriter, clien
 	}
 	patch := appstate.PatchInfo{Type: appstate.WAPatchRegular}
 	for id := range wanted {
-		if !slices.Contains(current, id) {
+		if len(current[id]) == 0 {
 			patch.Mutations = append(patch.Mutations, appstate.BuildLabelChat(address, id, true).Mutations...)
 		}
 	}
-	for _, id := range current {
+	for id, addresses := range current {
 		if !wanted[id] {
-			patch.Mutations = append(patch.Mutations, appstate.BuildLabelChat(address, id, false).Mutations...)
+			for _, memberAddress := range addresses {
+				patch.Mutations = append(patch.Mutations, appstate.BuildLabelChat(memberAddress, id, false).Mutations...)
+			}
 		}
 	}
 	if len(patch.Mutations) > 0 {
@@ -408,7 +426,12 @@ func (s *Server) inspectChat(ctx context.Context, w http.ResponseWriter, client 
 		result["readOnly"] = false
 	}
 	if labels, _, err := s.chatLabels(ctx, client, address); err == nil {
-		result["labels"] = labels
+		ids := make([]string, 0, len(labels))
+		for id := range labels {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		result["labels"] = ids
 	}
 	writeJSON(w, http.StatusOK, result)
 }

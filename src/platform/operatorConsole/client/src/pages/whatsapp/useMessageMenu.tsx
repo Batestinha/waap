@@ -80,6 +80,7 @@ export function useMessageMenu(props: {
       'delete-local': formLabel('Delete', 'Eliminar'), 'delete-everyone': formLabel('Delete', 'Eliminar'),
       star: formLabel('Star', 'Marcar com estrela'), unstar: formLabel('Unstar', 'Remover estrela'),
       'pin-message': formLabel('Pin', 'Fixar'), 'unpin-message': formLabel('Unpin', 'Desafixar'),
+      'report-to-admins': formLabel('Report to admins', 'Denunciar aos administradores'),
       keep: formLabel('Keep', 'Conservar'), unkeep: formLabel('Stop keeping', 'Deixar de conservar'),
       'fill-form': formLabel('Fill in form', 'Preencher formulário'), 'event.rsvp': formLabel('Respond to event', 'Responder ao evento'),
       'event.edit': formLabel('Edit event', 'Editar evento'), 'event.cancel': formLabel('Cancel event', 'Cancelar evento')
@@ -181,6 +182,17 @@ export function useMessageMenu(props: {
             <li key={index}>{formatCell(row)}</li>
           )}</ul> : 'WhatsApp returned no details.' });
         }).catch(() => undefined);
+        return;
+      }
+      if (action.id === 'report-to-admins') {
+        dialogs.confirm({ title: names[action.id],
+          content: formLabel('WhatsApp flags the selected message for the group admins to review.',
+            'O WhatsApp assinala a mensagem selecionada para análise pelos administradores do grupo.'),
+          confirm: { destructive: true, onPress: async () => {
+            await run(action.id, {}, false);
+            void toast.success(formLabel('Message reported to admins.', 'Mensagem denunciada aos administradores.'));
+          } }
+        });
         return;
       }
       if(action.danger){dialogs.confirm({title:action.label,content:'Remove this message from WhatsApp? Retained archive copies follow the archive policy.',confirm: { destructive:true, onPress: ()=>run(action.id) },});return;}

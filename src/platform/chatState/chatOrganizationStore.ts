@@ -6,7 +6,7 @@ import {
 } from '../transport/chatStateEvents';
 
 const storedOrganizationSchema = z.object({
-  snapshot: z.object({ version: z.string(), startedAt: z.number() }).optional(),
+  snapshot: z.object({ version: z.string(), startedAt: z.number(), businessLabels: z.boolean().optional() }).optional(),
   actions: z.array(chatOrganizationActionSchema)
 });
 type StoredOrganization = z.infer<typeof storedOrganizationSchema>;
@@ -25,7 +25,9 @@ function keyOf(action: ChatOrganizationAction): string {
 /** Full reads have a collection version. Individual events carry per-entry action timestamps. */
 export function mergeChatOrganization(previous: StoredOrganization, observation: ChatOrganizationAction[] | ChatOrganizationSnapshot): StoredOrganization | undefined {
   const snapshot = Array.isArray(observation) ? undefined : observation;
-  if (snapshot && previous.snapshot && BigInt(snapshot.version) <= BigInt(previous.snapshot.version)) return;
+  const labelUpgrade = snapshot?.businessLabels !== undefined && previous.snapshot?.businessLabels === undefined;
+  if (snapshot && previous.snapshot && (BigInt(snapshot.version) < BigInt(previous.snapshot.version)
+      || snapshot.version === previous.snapshot.version && !labelUpgrade)) return;
   const incoming = Array.isArray(observation) ? observation : observation.actions;
   const actions = new Map(previous.actions.map(action => [keyOf(action), action]));
   if (snapshot) {
@@ -39,13 +41,13 @@ export function mergeChatOrganization(previous: StoredOrganization, observation:
   for (const action of incoming) {
     const key = keyOf(action);
     const current = actions.get(key);
-    if (current && action.at <= current.at) continue;
+    if (current && (action.at < current.at || action.at === current.at && !labelUpgrade)) continue;
     if (!current && !snapshot && previous.snapshot && action.at <= previous.snapshot.startedAt) continue;
     actions.set(key, action);
     changed = true;
   }
   if (!changed) return;
-  return { snapshot: snapshot ? { version: snapshot.version, startedAt: snapshot.startedAt } : previous.snapshot, actions: [...actions.values()] };
+  return { snapshot: snapshot ? { version: snapshot.version, startedAt: snapshot.startedAt, businessLabels: snapshot.businessLabels ?? previous.snapshot?.businessLabels } : previous.snapshot, actions: [...actions.values()] };
 }
 
 type OrganizationRow = { runtimeBindingId: string; collection: string; state: Prisma.JsonValue };
@@ -63,7 +65,8 @@ export async function readChatOrganization(db: PrismaClient, bindingIds: readonl
 
 export async function missingChatOrganization(db: PrismaClient, bindingId: string): Promise<ChatOrganizationCollection[]> {
   const known = new Set((await readChatOrganization(db, [bindingId])).filter(row =>
-    row.state.snapshot || row.collection === 'favorites' && row.state.actions.some(action => action.kind === 'favorites')
+    row.collection === 'lists' ? row.state.snapshot?.businessLabels !== undefined
+      : row.state.snapshot || row.state.actions.some(action => action.kind === 'favorites')
   ).map(row => row.collection));
   return chatOrganizationCollections.filter(collection => !known.has(collection));
 }
