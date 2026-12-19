@@ -91,6 +91,8 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       const byName = PLUGIN_NAME_ORDER.compare(pluginTitle(left), pluginTitle(right));
       return (sortDescending ? -byName : byName) || stringValue(left.pluginId).localeCompare(stringValue(right.pluginId));
     });
+    const sources = asArray(data.registries).map(asRecord).filter(source => source.enabled === true);
+    const completeCatalog = sources.length > 0 && sources.every(source => source.ok === true);
     const pluginNames = new Map(plugins.map(plugin => [stringValue(plugin.pluginId), pluginTitle(plugin)]));
     const packages = management ? plugins.filter(plugin => plugin.installed === true) : plugins;
     const filtered = packages.filter(plugin => (view !== 'updates' || plugin.updateAvailable === true)
@@ -106,7 +108,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       return <Alert tone="info" title="This plugin is not installed." action={<Link to={waapsPath + '?' + next}>View in WAAPS</Link>} />;
     }
     if (!machineRead && selectedPluginId) return <div className="pref-page waaps-detail">
-      <PluginDetailPage storefront={!platform} canManage={canManage} key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
+      <PluginDetailPage completeCatalog={completeCatalog} storefront={!platform} canManage={canManage} key={selectedPluginId} management={management} pluginId={selectedPluginId} pluginNames={pluginNames} store={data} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} onChanged={packagesChanged} workspacePages={props.manifest.modules.find(module => module.id === `plugin:${selectedPluginId}`)?.pages ?? []} runtimeBindingId={props.runtimeContext.selectedRuntimeBindingId} />
     </div>;
     const storeCard = (plugin: JsonRecord) => {
           const pluginId = stringValue(plugin.pluginId);
@@ -114,7 +116,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
           return <Card className="plugin-store-card" key={pluginId}>
             <div className="plugin-store-identity"><PluginIcon plugin={plugin} /><div><Heading level={4} style={{margin:0}}>{pluginTitle(plugin)}</Heading><PluginAuthorLine plugin={plugin} /></div></div>
             <BodyParagraph className="plugin-store-description" type="secondary">{stringValue(plugin.description)}</BodyParagraph>
-            <PluginRelationshipSummary dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
+            <PluginRelationshipSummary completeCatalog={completeCatalog} dependencies={plugin.dependencies} integrations={plugin.integrations} names={pluginNames} />
             {plugin.supersededBy ? <BodyParagraph>Replaced by {stringValue(plugin.replacementName, stringValue(plugin.supersededBy))}</BodyParagraph> : null}
             <span className="plugin-store-status" data-tone={plugin.compatible === false ? 'error' : plugin.updateAvailable ? 'warning' : plugin.installed ? 'ok' : undefined}>
               {plugin.compatible === false ? 'Not compatible' : plugin.updateAvailable ? `Update to ${stringValue(plugin.latestCompatibleVersion, 'latest')} available`
@@ -464,7 +466,7 @@ function PluginAuthorLine(props: { plugin: Record<string, unknown>; linked?: boo
 function PluginDetailPage(props: {
   storefront: boolean;
   canManage: boolean;
-  management: boolean; pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[];
+  management: boolean; completeCatalog: boolean; pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[];
   runtimeBindingId: string; pluginId: string; store: JsonRecord; refreshKey: number; onAuthLost: () => void; onChanged: () => void
 }): ReactElement {
   const [params, setParams] = useSearchParams();
@@ -484,7 +486,7 @@ function PluginDetailPage(props: {
         {(data) => {
           const plugin = { ...asRecord(data.plugin), ...pluginFromStore(props.store, props.pluginId) };
           if (!plugin.pluginId) return <Empty description="Plugin unavailable" />;
-          const packagePanel = <PluginPackagePanel canManage={props.canManage} management={props.management} names={props.pluginNames} plugin={plugin} detail={data} openDetails={params.get('tab') === 'health'} onChanged={() => {
+          const packagePanel = <PluginPackagePanel completeCatalog={props.completeCatalog} canManage={props.canManage} management={props.management} names={props.pluginNames} plugin={plugin} detail={data} openDetails={params.get('tab') === 'health'} onChanged={() => {
             props.onChanged();
             detail.reload();
           }} />;
@@ -513,7 +515,7 @@ function PluginDetailPage(props: {
   );
 }
 
-function PluginPackagePanel(props: { canManage: boolean; management: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void; openDetails?: boolean }): ReactElement {
+function PluginPackagePanel(props: { canManage: boolean; management: boolean; completeCatalog: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void; openDetails?: boolean }): ReactElement {
   const { toast, dialogs } = useFeedback();
   const pluginId = stringValue(props.plugin.pluginId);
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
@@ -637,11 +639,11 @@ function PluginPackagePanel(props: { canManage: boolean; management: boolean; na
         {Array.isArray(props.detail.updateDependencyStatus)
           ? <>
               <p className="plugin-about-text">Now (version {stringValue(props.plugin.installedVersion)}):</p>
-              <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />
+              <PluginRelationshipList completeCatalog={props.completeCatalog} dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />
               <p className="plugin-about-text">After the update to {stringValue(props.plugin.latestCompatibleVersion)}:</p>
-              <PluginRelationshipList dependencies={props.detail.updateDependencyStatus} integrations={props.detail.updateIntegrationStatus} names={props.names} />
+              <PluginRelationshipList completeCatalog={props.completeCatalog} dependencies={props.detail.updateDependencyStatus} integrations={props.detail.updateIntegrationStatus} names={props.names} />
             </>
-          : <PluginRelationshipList dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />}
+          : <PluginRelationshipList completeCatalog={props.completeCatalog} dependencies={props.detail.dependencyStatus} integrations={props.detail.integrationStatus} names={props.names} />}
       </Section>
       {props.management && manageOpen ? <DialogPanel title="Manage Plugin" open onDismiss={() => { setManageOpen(false); setForceRemove(false); setPurgeData(props.plugin.removalPurgeData === true); }}>
         <div className="plugin-more-body">

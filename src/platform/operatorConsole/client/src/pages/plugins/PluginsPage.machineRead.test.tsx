@@ -114,6 +114,17 @@ describe('machine reader plugin catalog', () => {
     expect(html).toMatch(/Requires<\/dt>[^]*?Integration Manager[^]*?\^1\.0\.0/);
     expect(html).toMatch(/Supports<\/dt>[^]*?Calendar/);
   });
+  it('omits unavailable optional peers only after all enabled sources load', () => {
+    const peer = {pluginId:'example.retired', versionRange:'*'};
+    const plugins = [{...catalog[0], dependencies:[{pluginId:'example.required'}], integrations:[peer]}];
+    for (const ok of [true, false]) {
+      const registries = [{enabled:true, ok}, {enabled:false, ok:false}];
+      usePageData.mockReturnValue({data:{plugins, registries},loading:false,error:'',reload:vi.fn()});
+      const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/waaps']}><PluginsPage {...props} /></MemoryRouter>);
+      expect(html).toContain('example.required');
+      expect(html.includes('example.retired')).toBe(!ok);
+    }
+  });
   it('names a plugin once under Supports when it backs several integrations', () => {
     const integration = catalog[0]!.integrations![0]!;
     usePageData.mockReturnValue({data:{plugins:[{...catalog[0],integrations:[integration,{...integration,description:'Second use'}]}]},loading:false,error:'',reload:vi.fn()});
