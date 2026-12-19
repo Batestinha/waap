@@ -469,6 +469,7 @@ model RuntimeBinding {
   waMessages                 WaMessage[]
   waMessageDeliveries        WaMessageDelivery[]
   waChatStates               WaChatState[]
+  waMessageStars             WaMessageStar[]
   waChatOrganization          WaChatOrganization[]
   waMessageMedia             WaMessageMedia[]
   waMessageReactions         WaMessageReaction[]
@@ -1976,6 +1977,10 @@ model WaMessage {
   archiveViewOnce            Boolean?
   /// Whether the message was a disappearing one. Null: not recorded (archived before 2026-12-07).
   archiveDisappearing        Boolean?
+  archivePinExpiresAt        DateTime?
+  /// Provider stanza from the item's MEDIA_ALBUM association, scoped to this binding and chat.
+  albumParentStanzaId        String?
+  albumItemIndex             Int?
   pollId                     String?
   processedAt                DateTime?
   binding                    RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
@@ -2031,6 +2036,18 @@ model WaChatState {
   binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
 
   @@id([runtimeBindingId, chatId])
+}
+
+model WaMessageStar {
+  runtimeBindingId String
+  chatId           String
+  stanzaId         String
+  fromMe           Boolean
+  starred          Boolean
+  observedAt       DateTime
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@id([runtimeBindingId, chatId, stanzaId, fromMe])
 }
 
 model WaChatOrganization {
@@ -2214,6 +2231,7 @@ model WaMessageMedia {
 }
 
 model WaArchiveAvatar {
+  confirmedAbsent    Boolean         @default(false)
   id                 String          @id @default(cuid())
   runtimeBindingId   String
   wid                String
@@ -2412,6 +2430,7 @@ model ActionRateLimit {
 }
 
 model OutboxMessage {
+  operatorRetrySafe   Boolean             @default(false)
   operatorPrincipalId String?
   providerMessageId   String?
   id                  String              @id @default(cuid())
@@ -2430,6 +2449,7 @@ model OutboxMessage {
   @@index([runtimeBindingId, deliveryClass, status, nextAttemptAt, createdAt], map: "OutboxMessage_runtimeBindingId_deliveryClass_status_nextAttempt")
   @@index([runtimeBindingId, status, createdAt])
   @@index([status, createdAt])
+  @@index([runtimeBindingId, chatId, status, createdAt], map: "OutboxMessage_transcript_delivery_idx")
   @@index([chatId, createdAt])
 }
 

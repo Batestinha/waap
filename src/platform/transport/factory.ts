@@ -37,6 +37,7 @@ export interface CreateRuntimeTransportOptions {
   expectedAccountPhoneNumber?: string | undefined;
   createNewWhatsmeowDevice?: boolean | undefined;
   chatStateObserver?: ChatStateObserver | undefined;
+  onPictureChanged?: ((wid: string, removedAt?: Date) => Promise<void>) | undefined;
   isIngressOpen?: (() => boolean) | undefined;
   /** Allows cache-only reads by the account runtime. The transport closes this cache on shutdown. */
   groupSnapshots?: GroupSnapshotCache;
@@ -116,6 +117,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     nativeGroupMutationPolicy,
     isIngressOpen: options.isIngressOpen,
     chatStateObserver: options.chatStateObserver,
+    onPictureChanged: options.onPictureChanged,
     identityAddresses: options.identityAddresses,
     nativeGroupMutationPacer: featureNativeGroupMutations,
     readArchivedGroupHistory: options.readArchivedGroupHistory,

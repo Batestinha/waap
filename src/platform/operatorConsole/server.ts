@@ -348,7 +348,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post('/api/v1/whatsapp/presence', request => deps.operations.operatorChatPresence(request.body, true));
   server.get('/api/v1/whatsapp/opening-unread', request => deps.operations.operatorOpeningUnread(request.query));
   server.get('/api/v1/whatsapp/incoming-notice', request => deps.operations.operatorIncomingNotice(request.query));
-  server.get('/api/v1/whatsapp/delivery', request => deps.operations.operatorDelivery(request.query));
+  server.get('/api/v1/whatsapp/delivery', request =>
+    deps.operations.operatorDelivery(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.post('/api/v1/whatsapp/delivery/retry', request =>
+    deps.operations.operatorRetryDelivery(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.addContentTypeParser('application/octet-stream', (_request,payload,done) => done(null,payload));
   server.post('/api/v1/whatsapp/attachments',{bodyLimit:OPERATOR_UPLOAD_LIMIT},request => deps.operations.operatorUpload(request.query,request.body as Readable));
   server.get('/api/v1/whatsapp/attachments/:attachmentId', async (request, reply) => {

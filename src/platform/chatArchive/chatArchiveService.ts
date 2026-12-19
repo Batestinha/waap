@@ -1,5 +1,7 @@
+import { archiveAvatarMime, avatarAddresses, chooseArchiveAvatars } from './archiveAvatarChoice';
 import { nativeContentSchema, type NativeContent } from '../whatsappControls/nativeContent';
 import { publicMessageText } from './chatArchiveMessagePreview';
+import { isActivePinNotice, legacyPinDurationMs } from './pinNotice';
 import type { ArchivedStickerMessage } from './archivedStickerSend';
 import { ChatArchiveSkipReason, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
@@ -30,6 +32,7 @@ import {
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import { archiveMessageKey } from './chatArchiveMessageKey';
+import { archiveAlbumKey, archiveAlbumQuotes } from './chatArchiveAlbumQuotes';
 import { archiveLiveOverlap } from './chatArchiveLiveWindow';
 import type { ArchiveBindingWindow } from './chatArchiveWebMessageQuery';
 import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
@@ -186,6 +189,7 @@ export interface ChatArchiveListMessagesInput {
   chatIds?: string[] | undefined;
   authorWid?: string | undefined;
   mentionedWid?: string | undefined;
+  userContentOnly?: boolean;
   fromMe?: boolean | undefined;
   hasText?: boolean | undefined;
   mediaOnly?: boolean | undefined;
@@ -261,19 +265,24 @@ export interface ChatArchiveMessageSelectionMetrics {
   bodyCharacterCount: number;
 }
 
-interface ChatArchiveMessageDetailFilter {
+interface ArchiveAlbumVisibility {
+  now?: Date | undefined;
+  includeExpired?: boolean | undefined;
+  snapshotAt?: Date | undefined;
+  albumWindows?: readonly ArchiveBindingWindow[] | undefined;
+}
+
+interface ChatArchiveMessageDetailFilter extends ArchiveAlbumVisibility {
   chatId: string;
   /** Time bounds on quoted originals when the caller has already selected the detail rows. */
   since?: Date | undefined;
   until?: Date | undefined;
-  snapshotAt?: Date | undefined;
   /** The member archive resolves its own originals with its windowed canonical reader. */
   resolveReplyCopies?: boolean | undefined;
+  includeActivity?: boolean | undefined;
   /** Maximum event-state time for a separately authorized historical selection. */
   stateAsOf?: Date | undefined;
-  includeExpired?: boolean | undefined;
   includeCommunityRootGroups?: boolean | undefined;
-  now?: Date | undefined;
 }
 
 export type ChatArchiveMessageDetailInput = ChatArchiveMessageDetailFilter & (
@@ -374,6 +383,8 @@ export interface ChatArchiveSearchResult {
   timestamp: Date;
   firstArchivedAt?: Date | undefined;
   messageType: string;
+  archiveViewOnce?: boolean | undefined;
+  archiveDisappearing?: boolean | undefined;
   archiveDisposition?: ChatArchiveDisposition | undefined;
   archiveDiagnosticType?: string | undefined;
   transportProviderId?: string | null | undefined;
@@ -1041,6 +1052,7 @@ export class ChatArchiveService {
             hasMedia: true,
             archiveViewOnce: true,
             archiveDisappearing: true,
+            albumParentStanzaId: true,
             searchDocument: {
               select: {
                 bodyText: true,
@@ -1122,6 +1134,13 @@ export class ChatArchiveService {
           displayName: options.chatDisplayName
         });
 
+        const association = message.albumAssociation;
+        const albumFields = association && (!existingMessage?.albumParentStanzaId ||
+          existingMessage.albumParentStanzaId === association.parentStanzaId)
+          ? { albumParentStanzaId: association.parentStanzaId,
+              ...(association.itemIndex !== undefined ? { albumItemIndex: association.itemIndex } : {}) }
+          : {};
+
         const waMessage = await tx.waMessage.upsert({
           where: {
             runtimeBindingId_waMsgId: {
@@ -1148,6 +1167,8 @@ export class ChatArchiveService {
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
+            ...(message.archive?.pinExpiresAt ? { archivePinExpiresAt: new Date(message.archive.pinExpiresAt) } : {}),
+            ...albumFields,
             processedAt: new Date()
           },
           update: {
@@ -1167,6 +1188,8 @@ export class ChatArchiveService {
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
+            ...(message.archive?.pinExpiresAt ? { archivePinExpiresAt: new Date(message.archive.pinExpiresAt) } : {}),
+            ...albumFields,
             processedAt: new Date()
           },
           select: { id: true }
@@ -1619,7 +1642,7 @@ export class ChatArchiveService {
       take: clampLimit(input.limit)
     });
 
-    return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.searchWhere(input, true));
+    return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.searchWhere(input, true), input);
   }
 
   async searchHitCounts(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchHitCount[]> {
@@ -1788,7 +1811,7 @@ export class ChatArchiveService {
     return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.messageListWhere({
       chatId: input.chatId, chatIds: input.chatIds, includeCommunityRootGroups: input.includeCommunityRootGroups,
       includeExpired: input.includeExpired, now: input.now, since: input.since, until: input.until, snapshotAt: input.snapshotAt
-    }));
+    }), input);
   }
 
   /**
@@ -1946,8 +1969,15 @@ export class ChatArchiveService {
     if (!row) {
       return null;
     }
+    if (input.includeActivity === false) {
+      const result = toSearchResult(row);
+      if (result.authorWid) {
+        result.authorIdentity = requiredAuthorIdentity(await this.authorIdentities([result.authorWid]), result.authorWid);
+      }
+      return result;
+    }
     const [result] = await this.withAuthorIdentities([row], input.stateAsOf ?? input.now ?? new Date(),
-      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input));
+      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input), input);
     return result ?? null;
   }
 
@@ -1987,7 +2017,7 @@ export class ChatArchiveService {
     if (!row) {
       return null;
     }
-    const [result] = await this.withAuthorIdentities([row], input.now ?? new Date(), async () => where);
+    const [result] = await this.withAuthorIdentities([row], input.now ?? new Date(), async () => where, input);
     return result ?? null;
   }
 
@@ -2126,7 +2156,7 @@ export class ChatArchiveService {
       where: { AND: [where, { id: { in: ids } }] }, include: archiveRowInclude()
     });
     const details = await this.withAuthorIdentities(rows, input.stateAsOf ?? input.now ?? new Date(),
-      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input),
+      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input), input,
       this.readBindings && this.readBindings.length > 1
         ? { chatId, bindingByTarget: new Map(rows.map(row => [row.message.waMsgId, row.runtimeBindingId])) }
         : undefined);
@@ -2192,6 +2222,7 @@ export class ChatArchiveService {
         ...(authorWid ? [{ authorWid }] : []),
         ...(mentionedWid ? [{ mentions: { some: { mentionedWid } } }] : []),
         ...(input.fromMe !== undefined ? [{ fromMe: input.fromMe }] : []),
+        ...(input.userContentOnly ? [{ message: { is: { archiveDisposition: 'user_content' } } }] : []),
         ...(input.hasText === true ? [{ bodyText: { not: '' } }] : []),
         ...(input.mediaOnly ? [{ message: { is: { hasMedia: true } } }] : []),
         ...(input.snapshotAt ? [{ firstArchivedAt: { lte: input.snapshotAt } }] : []),
@@ -2952,24 +2983,25 @@ export class ChatArchiveService {
     return [...groups].map(([emoji, reactors]) => ({ emoji, count: reactors.size, reactors: [...reactors] }));
   }
 
-  /**
-   * The messages pinned in a chat, from the archived pin and unpin notices. A pin lasts at most 30 days; the notice
-   * does not say for how long, so a pin older than that is treated as expired.
-   */
+  /** The messages with an unexpired pin in the latest observed notice for each stanza. */
   async getPinnedMessages(chatId: string, now: Date = new Date()): Promise<Array<{ id: string; body: string; pinnedAt: string }>> {
     await this.lineage();
     const notices = await this.db.waMessage.findMany({
-      where: { runtimeBindingId: this.readBindingFilter(), chatId, messageType: 'pin_in_chat', timestamp: { gte: new Date(now.getTime() - 30 * 86_400_000) } },
-      orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
-      select: { timestamp: true, reply: { select: { targetWaMsgId: true } }, searchDocument: { select: { bodyText: true } } },
+      where: { runtimeBindingId: this.readBindingFilter(), chatId, messageType: 'pin_in_chat', timestamp: { gte: new Date(now.getTime() - legacyPinDurationMs) } },
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      select: { timestamp: true, archivePinExpiresAt: true, reply: { select: { targetWaMsgId: true } },
+        searchDocument: { select: { bodyText: true } } },
       take: 2000
     });
     const pinned = new Map<string, Date>();
+    const seen = new Set<string>();
     for (const notice of notices) {
       const target = notice.reply?.targetWaMsgId;
       if (!target) continue;
-      if (notice.searchDocument?.bodyText === 'Unpinned a message') pinned.delete(target);
-      else pinned.set(target, notice.timestamp);
+      const stanza = archivedStanzaId(target, chatId);
+      if (seen.has(stanza)) continue;
+      seen.add(stanza);
+      if (isActivePinNotice({ ...notice, bodyText: notice.searchDocument?.bodyText ?? null }, now)) pinned.set(target, notice.timestamp);
     }
     if (!pinned.size) return [];
     const targets = await this.db.waMessageSearchDocument.findMany({
@@ -3047,7 +3079,7 @@ export class ChatArchiveService {
    * An explicit read view (forReadBindings, the members' archive website) keeps its own windows.
    */
   private async messageOwnerWhere(): Promise<ArchiveOwnerPredicate> {
-    if (this.readBindings?.length) return { runtimeBindingId: this.readBindingFilter() };
+    if (this.readBindings) return { runtimeBindingId: this.readBindingFilter() };
     const view = await this.lineage();
     const segments = view.segments;
     const only = segments[0];
@@ -3089,7 +3121,6 @@ export class ChatArchiveService {
    */
   forReadBindings(runtimeBindingIds: readonly string[]): this {
     const ids = [...new Set(runtimeBindingIds.filter(Boolean))];
-    if (ids.length <= 1 && (!ids.length || ids[0] === this.runtimeBindingId)) return this;
     const view = Object.create(this) as this;
     view.readBindings = ids;
     return view;
@@ -3102,7 +3133,7 @@ export class ChatArchiveService {
   }
 
   private readBindingFilter(): string | { in: string[] } {
-    if (this.readBindings?.length) return { in: [...this.readBindings] };
+    if (this.readBindings) return { in: [...this.readBindings] };
     // Reads keyed by message, media or person follow every bot of the lineage (messages were chosen above).
     const lineage = this.lineageCache ? this.viewBindings(this.lineageCache.view) : [];
     return lineage.length > 1 ? { in: lineage } : this.runtimeBindingId;
@@ -3161,48 +3192,31 @@ export class ChatArchiveService {
     messages: ChatArchiveSearchResult[],
     options: ChatArchiveAvatarLoadOptions = {}
   ): Promise<ChatArchiveAvatarDataUrls> {
+    const loaded = await this.loadMessageAvatars(messages, options);
+    return new Map([...loaded].filter((entry): entry is [string, string] => entry[1] !== null));
+  }
+
+  private async loadMessageAvatars(messages: ChatArchiveSearchResult[], options: ChatArchiveAvatarLoadOptions) {
     const avatarRefs = archiveIdentityAvatarRefs(messages);
     if (avatarRefs.length === 0) {
-      return new Map();
+      return new Map<string, string | null>();
     }
     const maxDataUrlCharacters = options.maxDataUrlCharacters ?? Number.MAX_SAFE_INTEGER;
     if (!Number.isSafeInteger(maxDataUrlCharacters) || maxDataUrlCharacters < 0) {
       throw new RangeError('Archive avatar maximum size must be a non-negative safe integer.');
     }
-    const identityIdByWid = new Map(avatarRefs.map((ref) => [ref.wid, ref.identityId]));
-    const rows = await this.db.waArchiveAvatar.findMany({
-      where: {
-        runtimeBindingId: this.readBindingFilter(),
-        wid: { in: avatarRefs.map((ref) => ref.wid) },
-        storageKey: { not: null },
-        mimeType: { not: null }
-      },
-      select: {
-        wid: true,
-        mimeType: true,
-        storageKey: true
-      },
-      orderBy: { wid: 'asc' }
-    });
-    const rowByWid = new Map(rows.map((row) => [row.wid, row] as const));
-    const candidates = options.prioritizeMessageOrder
-      ? avatarRefs.flatMap(({ identityId, wid }) => {
-          const row = rowByWid.get(wid);
-          return row ? [{ identityId, row }] : [];
-        })
-      : rows.flatMap((row) => {
-          const identityId = identityIdByWid.get(row.wid);
-          return identityId ? [{ identityId, row }] : [];
-        });
-    const avatars = new Map<string, string>();
+    const references = new Map(avatarRefs.map(({ identityId, wids }) => [identityId, wids]));
+    const chosen = await chooseArchiveAvatars(this.db, this.readBindingFilter(), references);
+    const candidates = [...chosen];
+    if (!options.prioritizeMessageOrder) candidates.sort((a, b) => (a[1]?.wid ?? '').localeCompare(b[1]?.wid ?? ''));
+    const avatars = new Map<string, string | null>();
     let dataUrlCharacters = 0;
-    for (const { identityId, row } of candidates) {
-      if (dataUrlCharacters >= maxDataUrlCharacters) {
-        break;
-      }
-      if (!row.storageKey || !row.mimeType) {
+    for (const [identityId, row] of candidates) {
+      if (!row?.storageKey || !row.mimeType || !archiveAvatarMime.test(row.mimeType)) {
+        avatars.set(identityId, null);
         continue;
       }
+      if (dataUrlCharacters >= maxDataUrlCharacters) continue;
       const buffer = await this.mediaStore.read(row.storageKey);
       if (buffer) {
         const dataUrl = `data:${row.mimeType};base64,${buffer.toString('base64')}`;
@@ -3216,6 +3230,11 @@ export class ChatArchiveService {
     return avatars;
   }
 
+  async avatarDataUrlUpdates(chatId: string, searchDocumentIds: string[], avatarReader: ChatArchiveService, maxDataUrlCharacters: number) {
+    const details = await this.getMessageDetails({ chatId, searchDocumentIds, resolveReplyCopies: false });
+    return avatarReader.loadMessageAvatars(details, { maxDataUrlCharacters, prioritizeMessageOrder: true });
+  }
+
   /** Serve cached thumbnails immediately. A ready account runtime handles requested refreshes. */
   async conversationAvatarDataUrls(chatIds: string[], refresh = false): Promise<Map<string, string>> {
     if (chatIds.length > 200) throw new TypeError('At most 200 conversation thumbnails are supported.');
@@ -3223,23 +3242,16 @@ export class ChatArchiveService {
     if (!ids.length) return new Map();
     const identities = await this.identityAddresses.resolvePersistedStableIdentities(ids.filter(id => !id.endsWith('@g.us')));
     const aliases = new Map(identities.map(({ wid, resolution }) => [wid, this.identityAddresses.contactLookupAddresses(resolution)]));
-    const addresses = uniqueStrings(ids.flatMap(id => [id, ...(aliases.get(id) ?? [])]));
     if (refresh) {
       const byIdentity = new Map(identities.map(({ wid, resolution }) => [wid, resolution.deliveryChatId]));
       void this.requestConversationAvatars(uniqueStrings(ids.map(id => byIdentity.get(id) || id)))
         .catch(error => logger.debug({ error }, 'Conversation avatar request could not be recorded'));
     }
-    const rows = await this.db.waArchiveAvatar.findMany({ where: { runtimeBindingId: this.readBindingFilter(), wid: { in: addresses }, refreshedAt: { gt: new Date(0) } },
-      select: { wid: true, storageKey: true, mimeType: true, refreshedAt: true }, orderBy: { refreshedAt: 'desc' } });
-    const byAddress = new Map<string, typeof rows[number]>();
-    for (const row of rows) if (!byAddress.has(row.wid)) byAddress.set(row.wid, row);
+    const selected = await chooseArchiveAvatars(this.db, this.readBindingFilter(),
+      new Map(ids.map(id => [id, [id, ...(aliases.get(id) ?? [])]])));
     const loaded = new Map<string, string>(); const result = new Map<string, string>(); let budget = 2 * 1024 * 1024;
-    for (const id of ids) {
-      const row = [id, ...(aliases.get(id) ?? [])].flatMap(address => {
-        const row = byAddress.get(address);
-        return row ? [row] : [];
-      }).sort((left, right) => (right.refreshedAt?.getTime() ?? 0) - (left.refreshedAt?.getTime() ?? 0))[0];
-      if (!row?.storageKey || !row.mimeType || !/^image\/(jpeg|png|webp|gif)$/u.test(row.mimeType)) continue;
+    for (const [id, row] of selected) {
+      if (!row?.storageKey || !row.mimeType || !archiveAvatarMime.test(row.mimeType)) continue;
       let data = loaded.get(row.storageKey);
       if (!data) { const buffer = await this.mediaStore.read(row.storageKey); if (!buffer || buffer.length > 299_970) continue;
         data = `data:${row.mimeType};base64,${buffer.toString('base64')}`; if (data.length > budget) continue; budget -= data.length; loaded.set(row.storageKey, data); }
@@ -3248,7 +3260,7 @@ export class ChatArchiveService {
     return result;
   }
 
-  private async requestConversationAvatars(wids: string[]): Promise<void> {
+  private async requestConversationAvatars(wids: string[], force = false): Promise<void> {
     const now = new Date();
     const stale = new Date(now.getTime() - ARCHIVE_AVATAR_REFRESH_INTERVAL_MS);
     const retry = new Date(now.getTime() - ARCHIVE_AVATAR_RETRY_INTERVAL_MS);
@@ -3259,23 +3271,40 @@ export class ChatArchiveService {
       SELECT candidate.id, ${this.runtimeBindingId}, candidate.wid, ${new Date(0)}, ${now}, ${now}
       FROM (VALUES ${Prisma.join(eligible.map(wid => Prisma.sql`(${randomUUID()}::text, ${wid}::text)`))}) candidate(id, wid)
       LEFT JOIN "WaArchiveAvatar" current ON current."runtimeBindingId" = ${this.runtimeBindingId} AND current."wid" = candidate.wid
-      WHERE current.id IS NULL OR (current."refreshRequestedAt" IS NULL AND current."refreshedAt" < ${stale}
-        AND (current."refreshAttemptedAt" IS NULL OR current."refreshAttemptedAt" < ${retry}))
+      WHERE current.id IS NULL
+        OR (${force} AND (current."refreshRequestedAt" IS NULL OR current."refreshAttemptedAt" >= current."refreshRequestedAt"))
+        OR (current."refreshRequestedAt" IS NULL AND current."refreshedAt" < ${stale}
+          AND (current."refreshAttemptedAt" IS NULL OR current."refreshAttemptedAt" < ${retry}))
       ON CONFLICT ("runtimeBindingId", "wid") DO UPDATE SET "refreshRequestedAt" = excluded."refreshRequestedAt"
-      WHERE "avatar"."refreshRequestedAt" IS NULL AND "avatar"."refreshedAt" < ${stale}
-        AND ("avatar"."refreshAttemptedAt" IS NULL OR "avatar"."refreshAttemptedAt" < ${retry})
+      WHERE (${force} AND ("avatar"."refreshRequestedAt" IS NULL OR "avatar"."refreshAttemptedAt" >= "avatar"."refreshRequestedAt"))
+        OR ("avatar"."refreshRequestedAt" IS NULL AND "avatar"."refreshedAt" < ${stale}
+          AND ("avatar"."refreshAttemptedAt" IS NULL OR "avatar"."refreshAttemptedAt" < ${retry}))
     `);
   }
 
-  async refreshRequestedAvatars(read: (wid: string) => Promise<ArchivePicture>, canRead: () => boolean): Promise<void> {
+  async requestChangedAvatar(wid: string, ownWid?: string, removedAt?: Date): Promise<boolean> {
+    const [identity] = wid.endsWith('@g.us') ? [] : await this.identityAddresses.resolvePersistedStableIdentities([wid]);
+    const resolution = identity?.resolution;
+    const addresses = avatarAddresses([wid, ...(resolution ? this.identityAddresses.contactLookupAddresses(resolution) : [])]);
+    const address = ownWid && addresses.includes(ownWid) ? ownWid : resolution?.addressBookWid ?? wid;
+    const changed = removedAt ? await this.storeAvatar(address, null, removedAt) : false;
+    await this.requestConversationAvatars([address], true);
+    return changed;
+  }
+
+  async refreshRequestedAvatars(read: (wid: string) => Promise<ArchivePicture>, canRead: () => boolean, changed?: () => void): Promise<void> {
     const queued = await this.db.waArchiveAvatar.findMany({
       where: { runtimeBindingId: this.runtimeBindingId, refreshRequestedAt: { not: null } },
       orderBy: { refreshRequestedAt: 'asc' }, take: ARCHIVE_AVATAR_BATCH, select: { wid: true }
     });
     for (const { wid } of queued) {
       if (!canRead()) break;
-      await this.refreshAvatar(wid, read);
+      if (await this.refreshAvatar(wid, read)) changed?.();
     }
+  }
+
+  async queueAccountAvatar(wid: string): Promise<void> {
+    await this.requestConversationAvatars([wid]);
   }
 
   /** Warm the same persistent avatar cache for the verified account identity. */
@@ -3343,17 +3372,17 @@ export class ChatArchiveService {
     wid: string,
     downloadProfilePicture: (wid: string) => Promise<DownloadedMedia | null>
   ): Promise<void> {
-    return this.refreshAvatar(wid, async address => {
+    await this.refreshAvatar(wid, async address => {
       const photo = await downloadProfilePicture(address);
       return photo ? { status: 'found', ...photo } : { status: 'unavailable' };
     });
   }
 
-  private readonly avatarRefreshes = new Map<string, Promise<void>>();
+  private readonly avatarRefreshes = new Map<string, Promise<boolean>>();
 
-  private async refreshAvatar(wid: string, read: (wid: string) => Promise<ArchivePicture>): Promise<void> {
+  private async refreshAvatar(wid: string, read: (wid: string) => Promise<ArchivePicture>): Promise<boolean> {
     const address = wid.trim();
-    if (!address) return;
+    if (!address) return false;
     const pending = this.avatarRefreshes.get(address);
     if (pending) return pending;
     const work = this.refreshOneAvatar(address, read).finally(() => this.avatarRefreshes.delete(address));
@@ -3361,42 +3390,67 @@ export class ChatArchiveService {
     return work;
   }
 
-  private async refreshOneAvatar(wid: string, read: (wid: string) => Promise<ArchivePicture>): Promise<void> {
+  private async refreshOneAvatar(wid: string, read: (wid: string) => Promise<ArchivePicture>): Promise<boolean> {
     const now = new Date();
     const where = { runtimeBindingId_wid: { runtimeBindingId: this.runtimeBindingId, wid } };
-    const existing = await this.db.waArchiveAvatar.findUnique({ where, select: {
-      id: true, mimeType: true, sha256: true, storageKey: true, refreshedAt: true,
-      refreshAttemptedAt: true, refreshRequestedAt: true
-    } });
-    if (existing && (now.getTime() - existing.refreshedAt.getTime() < ARCHIVE_AVATAR_REFRESH_INTERVAL_MS ||
-        existing.refreshAttemptedAt && now.getTime() - existing.refreshAttemptedAt.getTime() < ARCHIVE_AVATAR_RETRY_INTERVAL_MS)) {
-      if (existing.refreshRequestedAt) await this.db.waArchiveAvatar.update({ where, data: { refreshRequestedAt: null } });
-      return;
-    }
+    const existing = await this.db.waArchiveAvatar.findUnique({ where });
+    if (existing && !existing.refreshRequestedAt && (
+      now.getTime() - existing.refreshedAt.getTime() < ARCHIVE_AVATAR_REFRESH_INTERVAL_MS ||
+      existing.refreshAttemptedAt && now.getTime() - existing.refreshAttemptedAt.getTime() < ARCHIVE_AVATAR_RETRY_INTERVAL_MS
+    )) return false;
 
+    if (existing?.refreshRequestedAt) {
+      // A newer event can leave one request queued while this read is in flight.
+      const claimed = await this.db.waArchiveAvatar.updateMany({ where: {
+        id: existing.id, refreshedAt: existing.refreshedAt, refreshRequestedAt: existing.refreshRequestedAt
+      }, data: { refreshAttemptedAt: now } });
+      if (!claimed.count) return false;
+    }
     const result = await read(wid).catch(() => ({ status: 'unavailable' as const }));
-    const photo = result.status === 'found' && result.buffer.length > 0 && result.buffer.length <= MAX_ARCHIVE_AVATAR_BYTES &&
-      /^image\/(jpeg|png|webp|gif)$/u.test(result.mimeType) ? result : undefined;
-    const id = existing?.id ?? randomUUID();
-    const base = { refreshAttemptedAt: now, refreshRequestedAt: null };
-    if (!photo && result.status !== 'absent') {
-      await this.db.waArchiveAvatar.upsert({ where, create: {
-        id, runtimeBindingId: this.runtimeBindingId, wid, refreshedAt: new Date(0), ...base
-      }, update: base });
-      return;
+    if (result.status === 'absent' || result.status === 'found' && result.buffer.length > 0 &&
+        result.buffer.length <= MAX_ARCHIVE_AVATAR_BYTES && archiveAvatarMime.test(result.mimeType)) {
+      return this.storeAvatar(wid, result.status === 'found' ? result : null, now, existing);
     }
+    const data = { refreshAttemptedAt: now, refreshRequestedAt: null };
+    if (existing) {
+      await this.db.waArchiveAvatar.updateMany({ where: { id: existing.id, refreshedAt: existing.refreshedAt,
+        refreshRequestedAt: existing.refreshRequestedAt }, data });
+    } else {
+      await this.db.waArchiveAvatar.createMany({ data: { runtimeBindingId: this.runtimeBindingId, wid,
+        refreshedAt: new Date(0), ...data }, skipDuplicates: true });
+    }
+    return false;
+  }
 
-    const sha256 = photo ? createHash('sha256').update(photo.buffer).digest('hex') : null;
-    const storageKey = photo && (!existing?.storageKey || existing.sha256 !== sha256)
-      ? await this.mediaStore.write({ whatsAppAccountId: this.whatsAppAccountId, mediaId: `avatar-${id}`, buffer: photo.buffer })
-      : photo ? existing?.storageKey ?? null : null;
-    const data = { ...base, mimeType: photo?.mimeType ?? null, sha256, storageKey, refreshedAt: now };
-    await this.db.waArchiveAvatar.upsert({
-      where, create: { id, runtimeBindingId: this.runtimeBindingId, wid, ...data }, update: data
-    });
-    if (existing?.storageKey && existing.storageKey !== storageKey) {
-      await this.mediaStore.delete(existing.storageKey).catch(() => undefined);
+  async storeAccountAvatar(wid: string, dataUrl: string | null, syncedAt: Date): Promise<boolean> {
+    const picture = dataUrl?.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/u);
+    if (dataUrl !== null && !picture) throw new Error('Invalid synced account picture.');
+    return this.storeAvatar(wid, picture ? { mimeType: picture[1]!, buffer: Buffer.from(picture[2]!, 'base64') } : null, syncedAt);
+  }
+
+  private async storeAvatar(wid: string, picture: DownloadedMedia | null, at: Date,
+    observed?: Awaited<ReturnType<PrismaClient['waArchiveAvatar']['findUnique']>>, retry = true): Promise<boolean> {
+    const key = { runtimeBindingId: this.runtimeBindingId, wid };
+    const existing = observed === undefined
+      ? await this.db.waArchiveAvatar.findUnique({ where: { runtimeBindingId_wid: key } }) : observed;
+    if (existing && existing.refreshedAt >= at) return false;
+    const sha256 = picture ? createHash('sha256').update(picture.buffer).digest('hex') : null;
+    const changed = existing?.sha256 !== sha256 || existing?.confirmedAbsent !== !picture;
+    const storageKey = picture && (existing?.sha256 !== sha256 || !existing.storageKey)
+      ? await this.mediaStore.write({ whatsAppAccountId: this.whatsAppAccountId, mediaId: `avatar-${randomUUID()}`, buffer: picture.buffer })
+      : picture ? existing?.storageKey ?? null : null;
+    const data = { mimeType: picture?.mimeType ?? null, sha256, storageKey, refreshedAt: at, confirmedAbsent: !picture,
+      refreshAttemptedAt: at, refreshRequestedAt: null };
+    const write = existing
+      ? await this.db.waArchiveAvatar.updateMany({ where: { id: existing.id, refreshedAt: existing.refreshedAt,
+        refreshRequestedAt: existing.refreshRequestedAt }, data })
+      : await this.db.waArchiveAvatar.createMany({ data: { ...key, ...data }, skipDuplicates: true });
+    const unused = write.count ? existing?.storageKey : storageKey;
+    if (unused && (write.count ? unused !== storageKey : unused !== existing?.storageKey)) {
+      await this.mediaStore.delete(unused).catch(() => undefined);
     }
+    if (!write.count && observed === undefined && retry) return this.storeAvatar(wid, picture, at, undefined, false);
+    return Boolean(write.count && changed);
   }
 
   private async prepareMediaArchive(
@@ -3745,13 +3799,36 @@ export class ChatArchiveService {
     }
   }
 
+  private async fillAlbumQuotes(rows: ArchiveRow[], results: ChatArchiveSearchResult[], visibility: ArchiveAlbumVisibility) {
+    const linkedItems = rows.flatMap(({ runtimeBindingId, chatId, message, waMessageId }, index) =>
+      message.albumParentStanzaId && !results[index]!.replyTo
+        ? [{ runtimeBindingId, chatId, parentStanzaId: message.albumParentStanzaId, waMessageId, waMsgId: message.waMsgId, index }]
+        : []);
+    if (!linkedItems.length) return;
+    const windows = visibility.albumWindows;
+    const quotes = await archiveAlbumQuotes(this.db, linkedItems, {
+      now: visibility.now ?? new Date(), includeExpired: visibility.includeExpired, snapshotAt: visibility.snapshotAt,
+      windows, owner: windows ? Prisma.empty : archiveOwnerSql(await this.messageOwnerWhere())
+    });
+    for (const item of linkedItems) {
+      const quote = quotes.get(archiveAlbumKey(item));
+      if (!quote || (windows
+        ? quote.firstItemStanzaId !== archiveMessageKey(item.chatId, item.waMsgId)
+        : quote.firstItemId !== item.waMessageId)) continue;
+      const { messageId, authorWid, messageType, bodyText, hasMedia } = quote;
+      results[item.index]!.replyTo = { messageId, authorWid, messageType, bodyText, hasMedia };
+    }
+  }
+
   private async withAuthorIdentities(
     rows: ArchiveRow[],
     objectStateAsOf: Date,
     replyVisibility: (() => Promise<Prisma.WaMessageSearchDocumentWhereInput | null>) | undefined,
+    albumVisibility: ArchiveAlbumVisibility,
     shared?: { chatId: string; bindingByTarget: ReadonlyMap<string, string> }
   ): Promise<ChatArchiveSearchResult[]> {
     const results = rows.map(toSearchResult);
+    await this.fillAlbumQuotes(rows, results, albumVisibility);
     if (replyVisibility) await this.fillReplyCopies(rows, results, replyVisibility);
     const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
     const targetByKey = new Map(targetMessageIds.map(id => [shared ? archiveMessageKey(shared.chatId, id) : id, id]));
@@ -4223,8 +4300,11 @@ function archiveRowInclude() {
     message: {
       select: {
         waMsgId: true,
+        albumParentStanzaId: true,
         messageType: true,
         archiveDisposition: true,
+        archiveViewOnce: true,
+        archiveDisappearing: true,
         archiveDiagnosticType: true,
         transportProviderId: true,
         archiveObservationKind: true,
@@ -4349,6 +4429,8 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     authorWid: row.authorWid,
     fromMe: row.fromMe,
     timestamp: row.timestamp,
+    archiveViewOnce: row.message.archiveViewOnce ?? undefined,
+    archiveDisappearing: row.message.archiveDisappearing ?? undefined,
     messageType: row.message.messageType || row.messageType,
     ...(archiveDisposition !== 'user_content' ? { archiveDisposition } : {}),
     ...(row.message.archiveDiagnosticType
@@ -4844,7 +4926,7 @@ const LOW_INFORMATION_ARCHIVE_MESSAGE_TYPES = new Set([
 
 function archiveIdentityAvatarRefs(
   messages: ChatArchiveSearchResult[]
-): Array<{ identityId: string; wid: string }> {
+): Array<{ identityId: string; wids: string[] }> {
   const identities = messages.flatMap((message) => [
     message.authorIdentity,
     message.replyTo?.authorIdentity,
@@ -4852,14 +4934,11 @@ function archiveIdentityAvatarRefs(
     ...message.reactions.map((reaction) => reaction.reactorIdentity),
     ...(message.objectStateEvents ?? []).map((event) => event.actorIdentity)
   ]).filter((identity): identity is ChatArchiveAuthorIdentity => Boolean(identity));
-  const refsByIdentityId = new Map<string, { identityId: string; wid: string }>();
+  const refsByIdentityId = new Map<string, { identityId: string; wids: string[] }>();
   for (const identity of identities) {
-    if (identity.referenceWid) {
-      refsByIdentityId.set(identity.identityId, {
-        identityId: identity.identityId,
-        wid: identity.referenceWid
-      });
-    }
+    const wids = avatarAddresses([...(refsByIdentityId.get(identity.identityId)?.wids ?? []),
+      identity.referenceWid ?? '', identity.canonicalWid ?? '', ...identity.wids, ...identity.lids]);
+    if (wids.length) refsByIdentityId.set(identity.identityId, { identityId: identity.identityId, wids });
   }
   return [...refsByIdentityId.values()];
 }
@@ -5362,6 +5441,7 @@ function messagePageFilterHash(
     authorWid: input.authorWid?.trim() || null,
     mentionedWid: input.mentionedWid?.trim() || null,
     fromMe: input.fromMe ?? null,
+    ...(input.userContentOnly ? { userContentOnly: true } : {}),
     hasText: input.hasText === true,
     ...(input.mediaOnly ? { mediaOnly: true } : {}),
     excludeCommandLike: input.excludeCommandLike === true,

@@ -1,9 +1,15 @@
+import { operatorEchoRequests } from '../outbox/operatorMessageEcho';
+import { archiveMessageKey } from '../chatArchive/chatArchiveMessageKey';
+import { pendingMessageRetentionMs, previewOperatorMessage, type OperatorPendingMessage } from './operatorPendingMessage';
+import { archiveAvatarToken } from '../chatArchive/archiveAvatarChoice';
+import { canEditArchivedMessage, canForwardArchivedMessage, isArchivedMessageRevoked, pairedMessageAction, readMessageActionState } from '../chatState/messageActionState';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey } from '../transport/messageIds';
 import { chatEventId } from '../chatEvents/chatEvents';
 import { chatEventSchema, publicChatEventId } from '../chatEvents/chatEventContract';
 import { syncedRoster } from '../pluginRuntime/runtime/syncedRosterFallback';
 import { InboxContactBlocks, readInboxOrganization } from './inboxOrganization';
-import { readOpeningUnread, chatAddresses, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
+import { chatAddresses } from '../chatState/chatAddresses';
+import { readOpeningUnread, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
 import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -99,7 +105,7 @@ import {
 } from '../governance/scopes/scopeDuplicationService';
 import { AuditService } from '../audit';
 import { OpsService } from '../operations';
-import { OutboxService } from '../outbox/outboxService';
+import { OutboxService, type OutboxPayload } from '../outbox/outboxService';
 import {
   createOutboxDeliveryQueue,
   createOutboxWakeCallback
@@ -302,6 +308,7 @@ const chatArchiveDeliveryInputSchema = z.object({
   viewerBindingId: requiredRuntimeBindingIdSchema.optional(),
   perspective: z.literal('account').optional(),
   chatId: requiredArchiveQueryParam,
+  avatars: z.literal(true).optional(),
   messageIds: z.array(z.string().min(1).max(160)).min(1).max(200)
 }).strict();
 const chatArchiveLocationInputSchema = z.object({
@@ -723,6 +730,8 @@ interface OperatorConsoleOperationsServiceDeps {
 }
 
 const RUNTIME_BRIDGE_LIVE_DETAIL_ACTION_TIMEOUT_MS = 12_000;
+const MENU_CAPABILITIES_FRESH_MS = 30_000;
+const MENU_CAPABILITIES_TIMEOUT_MS = 3_000;
 const DURABLE_OPERATION_BRIDGE_RETRY_MS = 3_000;
 const DURABLE_OPERATION_BRIDGE_RETRY_LIMIT = 100;
 const DURABLE_NATIVE_CONTROL_IDS = new Set([
@@ -735,7 +744,8 @@ export class OperatorConsoleOperationsService {
   async accountProfilePicture(accountId: string) {
     return new AccountProfilePictureService(this.db, new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR)).read(accountId);
   }
-  private menuCapabilities?: Map<string,{at:number;value:unknown;refreshing?:boolean}>;
+  private menuCapabilities?: Map<string, { at: number; value: Awaited<ReturnType<OperatorConsoleOperationsService['operatorCapabilities']>> }>;
+  private menuCapabilityReads?: Map<string, Promise<Awaited<ReturnType<OperatorConsoleOperationsService['operatorCapabilities']>>>>;
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
   private readonly accountManager: AccountManager;
@@ -961,12 +971,23 @@ export class OperatorConsoleOperationsService {
     return this.executeRuntimeBridgeActionForBinding('operator.groupJoin',{inviteLink:body.inviteLink},context.runtimeBindingId,{requireWhatsappReady:true});
   }
 
-  async operatorCapabilities(input:unknown) {
-    const body = operatorTargetSchema.parse(input);
+  private async operatorChatSettingsFacts(runtimeBindingId: string, chatId: string) {
+    const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
+    const target = { bindingId: runtimeBindingId, chatId, aliases };
+    const facts = (await readInboxListState(this.db, [target], true)).get(chatId);
+    return { ...facts, blocked: this.inboxContactBlocks.blocked(runtimeBindingId, chatAddresses(target)) };
+  }
+
+  async operatorCapabilities(input: unknown, signal?: AbortSignal) {
+    const body = operatorTargetSchema.extend({ includeChatState: z.literal('true').optional() }).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {
+    signal?.throwIfAborted();
+    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities', { chatId: body.chatId }, context.runtimeBindingId,
+      { signal }) as {
       nativeProviders?: Array<{ providerId: string; ready: boolean; methods: string[] }>;
       canSend: boolean;
+      chatActions?: boolean;
+      group?: { canDeleteMessages?: boolean; botIsMember?: boolean };
       chatControls?: Array<{ id: string }>;
       messageActions?: string[];
     };
@@ -975,13 +996,47 @@ export class OperatorConsoleOperationsService {
     const linked=idle.length?await this.db.whatsAppProviderLink.findMany({where:{whatsAppAccountId:context.whatsAppAccountId,providerId:{in:idle},status:'LINKED'},select:{providerId:true}}):[];
     const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods))];
     const groupPin = (id: string) => id === 'message:pin-message' || id === 'message:unpin-message';
-    const value = body.chatId.endsWith('@g.us') ? { ...snapshot, nativeMethods } : { ...snapshot, nativeMethods,
+    const chatState = body.includeChatState ? await this.operatorChatSettingsFacts(context.runtimeBindingId, body.chatId) : undefined;
+    const value = body.chatId.endsWith('@g.us') ? { ...snapshot, nativeMethods, chatState } : { ...snapshot, nativeMethods, chatState,
       chatControls: snapshot.chatControls?.filter(control => !groupPin(control.id)),
       messageActions: snapshot.messageActions?.filter(action => !groupPin(action))
     };
+    signal?.throwIfAborted();
     const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
     if(cache.size>128)cache.delete(cache.keys().next().value!);
     return value;
+  }
+
+  private async capabilitiesForMessageMenu(target: { runtimeBindingId: string; chatId: string }) {
+    const key = `${target.runtimeBindingId}:${target.chatId}`;
+    const cached = this.menuCapabilities?.get(key);
+    if (cached && Date.now() - cached.at <= MENU_CAPABILITIES_FRESH_MS) return cached.value;
+
+    const reads = this.menuCapabilityReads ??= new Map();
+    let read = reads.get(key);
+    if (!read) {
+      const controller = new AbortController();
+      let timeout: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(controller.signal.reason);
+        }, MENU_CAPABILITIES_TIMEOUT_MS);
+      });
+      read = Promise.race([this.operatorCapabilities(target, controller.signal), deadline])
+        .catch(() => { throw httpError(503, 'Could not load message actions. Open the message menu to try again.'); })
+        .finally(() => {
+          clearTimeout(timeout);
+          reads.delete(key);
+        });
+      reads.set(key, read);
+    }
+
+    if (cached) {
+      void read.catch(() => undefined);
+      return cached.value;
+    }
+    return read;
   }
 
   private async operatorArchivedMessage(runtimeBindingId: string, chatId: string, searchDocumentId?: string) {
@@ -992,20 +1047,23 @@ export class OperatorConsoleOperationsService {
 
     const accountArchive = this.chatArchiveForRuntime(context, 'account');
     if (!searchDocumentId) {
-      const { items } = await accountArchive.listMessagePage({ chatId, fromMe: true, order: 'desc', pageSize: 1 });
+      const { items } = await accountArchive.listMessagePage({ chatId, fromMe: true, userContentOnly: true, order: 'desc', pageSize: 1 });
       if (!items[0]) throw httpError(404, 'Archived message was not found.');
       searchDocumentId = items[0].searchDocumentId;
     }
-    const exact = await accountArchive.getMessageDetail({ chatId, searchDocumentId });
+    const exact = await accountArchive.getMessageDetail({ chatId, searchDocumentId, includeActivity: false });
     if (exact) return exact;
 
     if (chatId.endsWith('@g.us')) {
       // The crew transcript may show a different account's copy of this group message.
-      const shared = await this.chatArchiveForRuntime(context).getMessageDetail({ chatId, searchDocumentId });
-      if (shared) {
-        const observed = await accountArchive.getMessageDetail({ chatId, waMsgId: shared.waMsgId })
-          ?? await accountArchive.findMessageByStanzaId({ chatId, messageId: shared.waMsgId });
-        if (observed) return observed;
+      const shared = await this.db.waMessageSearchDocument.findUnique({
+        where: { id: searchDocumentId, chatId, redactedAt: null },
+        select: { message: { select: { waMsgId: true } } }
+      });
+      const observed = shared && await this.findOperatorMessage(runtimeBindingId, chatId, shared.message.waMsgId, [chatId]);
+      if (observed) {
+        const detail = await accountArchive.getMessageDetail({ chatId, waMsgId: observed.waMsgId, includeActivity: false });
+        if (detail) return detail;
       }
     }
 
@@ -1015,40 +1073,78 @@ export class OperatorConsoleOperationsService {
   async operatorMessageMenu(input:unknown) {
     const body=operatorTargetSchema.extend({
       messageId:z.string().min(1).max(160).optional(),
-      latestOwn:z.literal('true').optional()
+      latestOwn:z.literal('true').optional(),
+      panelLookups: z.string().max(6144).transform((value, ctx) => {
+        try { return JSON.parse(value) as unknown; }
+        catch { ctx.addIssue({ code: 'custom', message: 'Invalid message panel lookup.' }); return z.NEVER; }
+      }).pipe(z.array(chatSurfaceDetailQuery.pick({ pluginId: true, sectionId: true, contextKey: true })).max(8)).optional()
     }).refine(value => Boolean(value.messageId) !== Boolean(value.latestOwn)).parse(input);
     const detail = await this.operatorArchivedMessage(body.runtimeBindingId, body.chatId, body.messageId);
-    const key=`${body.runtimeBindingId}:${body.chatId}`;
-    const cached=this.menuCapabilities?.get(key);
-    if(cached&&Date.now()-cached.at>30000&&!cached.refreshing){cached.refreshing=true;void this.operatorCapabilities(body).catch(()=>{}).finally(()=>{cached.refreshing=false;});}
-    const capabilities=(cached?.value??await this.operatorCapabilities(body)) as {canSend:boolean;chatActions:boolean;nativeMethods?:string[];messageActions?:string[];group?:{canDeleteMessages?:boolean}};
-    const sender=detail.authorIdentity?.referenceWid || detail.authorWid;
-    const senderName=detail.authorIdentity?.displayName || 'Unknown participant';
+    const capabilities = await this.capabilitiesForMessageMenu({ runtimeBindingId: body.runtimeBindingId, chatId: body.chatId });
+    const supports = (action: string) => capabilities.messageActions?.includes(`message:${action}`) === true;
+    const sender = detail.authorIdentity?.referenceWid || detail.authorWid;
+    const senderName = detail.authorIdentity?.displayName || 'Unknown participant';
     const isGroup = body.chatId.endsWith('@g.us');
-    const actions:Array<{id:string;label:string;danger?:boolean}>=[];
-    if(capabilities.canSend)actions.push({id:'reply',label:'Reply'});
-    if(sender && !detail.fromMe && isGroup)actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${senderName}`});
-    if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
-    if(isGroup && capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
-    if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
-    const additionalActions = [
-      ...(isGroup ? [{ id: 'unpin-message', label: 'Unpin message' }] : []),
-      { id: 'unstar', label: 'Unstar message' },
-      { id: 'keep', label: 'Keep disappearing message' },
-      { id: 'unkeep', label: 'Stop keeping message' },
-      { id: 'reactions', label: 'View reactions' },
-      ...(detail.fromMe ? [{ id: 'edit', label: 'Edit message' }, { id: 'info', label: 'Delivery information' }] : [])
-    ];
-    actions.push(...additionalActions.filter(action => capabilities.messageActions?.includes(`message:${action.id}`)));
-    if(detail.nativeContent?.kind==='form-offer' && !detail.fromMe && capabilities.canSend && capabilities.nativeMethods?.includes('sendNativePrompt')) {
-      const states=await formStates(this.db,body.runtimeBindingId,body.chatId,[detail.waMsgId]);
+    const disappearing = detail.archiveDisappearing === true;
+    const aliases = isGroup ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [];
+    const state = await readMessageActionState(this.db, {
+      runtimeBindingId: body.runtimeBindingId, addresses: chatAddresses({
+        chatId: body.chatId, aliases: [detail.chatId, ...aliases]
+      }), waMsgId: detail.waMsgId, fromMe: detail.fromMe, disappearing
+    });
+    const actions: Array<{ id: string; label: string; danger?: boolean; expectedState?: string | null }> = [];
+    const message = { id: detail.searchDocumentId, providerMessageId: detail.waMsgId, chatId: detail.chatId,
+      sender, senderName, text: detail.bodyText, fromMe: detail.fromMe, type: detail.messageType };
+    const deleteLocal = { id: 'delete-local', label: 'Delete for me', danger: true };
+    if (state.deleted || (detail.archiveDisposition ?? 'user_content') !== 'user_content') {
+      if (!body.latestOwn && capabilities.chatActions) actions.push(deleteLocal);
+      return { text: '', actions, message: { ...message, text: '' }, contentAvailable: false };
+    }
+    const edit = canEditArchivedMessage(detail, detail.bodyText) && supports('edit');
+    if (body.latestOwn) {
+      if (edit) actions.push({ id: 'edit', label: 'Edit message' });
+      return { text: detail.bodyText, actions, message };
+    }
+    if (capabilities.canSend) actions.push({ id: 'reply', label: 'Reply' });
+    if (sender && !detail.fromMe && isGroup) {
+      if (capabilities.group?.botIsMember !== false) actions.push({ id: 'reply-private', label: 'Reply privately' });
+      actions.push({ id: 'message-user', label: `Message ${senderName}` });
+    }
+    if (capabilities.chatActions) {
+      actions.push({ id: 'react', label: 'React' });
+      if (canForwardArchivedMessage(detail)) actions.push({ id: 'forward', label: 'Forward' });
+      actions.push({ id: pairedMessageAction(state, 'star'), label: state.starred ? 'Unstar' : 'Star', expectedState: state.revisions.star });
+    }
+    const pin = pairedMessageAction(state, 'pin');
+    if (isGroup && supports(pin)) actions.push({ id: pin, label: state.pinned ? 'Unpin' : 'Pin', expectedState: state.revisions.pin });
+    const keep = pairedMessageAction(state, 'keep');
+    if (disappearing && supports(keep)) actions.push({ id: keep, label: state.kept ? 'Stop keeping' : 'Keep', expectedState: state.revisions.keep });
+    if (supports('reactions') && await this.db.waMessageReaction.findFirst({
+      where: { runtimeBindingId: body.runtimeBindingId, targetWaMsgId: detail.waMsgId, removed: false, emoji: { not: '' } },
+      select: { id: true }
+    })) actions.push({ id: 'reactions', label: 'View reactions' });
+    if (edit) actions.push({ id: 'edit', label: 'Edit message' });
+    if (detail.fromMe && supports('info')) actions.push({ id: 'info', label: 'Delivery information' });
+    if (capabilities.chatActions) actions.push(deleteLocal);
+    if (supports('delete-everyone') && (detail.fromMe || capabilities.group?.canDeleteMessages)) {
+      actions.push({ id: 'delete-everyone', label: 'Delete for everyone', danger: true });
+    }
+    // readFormParent requires a private chat address when submitting a form response.
+    if(!isGroup && detail.nativeContent?.kind==='form-offer' && !detail.fromMe && capabilities.canSend && capabilities.nativeMethods?.includes('sendNativePrompt')) {
+      const states=await formStates(this.db,body.runtimeBindingId,detail.chatId,[detail.waMsgId]);
       if(!states.has(detail.waMsgId)) actions.push({id:'fill-form',label:'Fill in form'});
     }
     if(detail.nativeContent) actions.push({id:'native-content',label:detail.nativeContent.kind==='form-offer'?'View form':'View structured reply'});
-    if (detail.payload?.kind==='event' && capabilities.nativeMethods?.includes('sendNativeWebMessage')) {
+    if (detail.payload?.kind === 'event' && !detail.payload.event.cancelled && capabilities.nativeMethods?.includes('sendNativeWebMessage')) {
       for (const id of detail.fromMe ? ['event.edit','event.cancel'] : ['event.rsvp']) actions.push({id,label:id});
     }
-    return {text:detail.bodyText,actions,nativeContent:detail.nativeContent,message:{id:detail.searchDocumentId,providerMessageId:detail.waMsgId,chatId:body.chatId,sender,senderName,text:detail.bodyText,fromMe:detail.fromMe}};
+    const panels = await Promise.all((body.panelLookups ?? []).map(async lookup => {
+      const result = await this.chatSurfaceDetail({
+        ...lookup, runtimeBindingId: body.runtimeBindingId, chatId: body.chatId, messageId: detail.waMsgId
+      }, true).catch(() => undefined);
+      return result && 'rowId' in result && result.rowId ? { ...lookup, rowId: result.rowId } : null;
+    }));
+    return { text: detail.bodyText, actions, nativeContent: detail.nativeContent, message, panels: panels.filter(Boolean) };
   }
 
   private async linkedIdentityIds(operatorPrincipalId: string): Promise<string[]> {
@@ -1237,7 +1333,7 @@ export class OperatorConsoleOperationsService {
       orderBy: { timestamp: 'desc' }, take: directId ? 10 : 100,
       select: { chatId: true, waMsgId: true, authorWid: true, searchDocument: { select: { id: true, chat: { select: { displayName: true, group: { select: { displayName: true } } } } } } }
     });
-    const heads = recent.filter(row => chatAddresses({ chatId: row.chatId, bindingId: runtimeBindingId, aliases: [] })
+    const heads = recent.filter(row => chatAddresses({ chatId: row.chatId, aliases: [] })
       .some(id => chatEventId(id) === query.chatId));
     const chatId = heads[0]?.chatId;
     if (!chatId) return [];
@@ -1297,15 +1393,20 @@ export class OperatorConsoleOperationsService {
     if (body.operation.kind === 'message') {
       const { runtimeBindingId } = context;
       const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
-      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const addresses = chatAddresses({ chatId, aliases });
       const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.operation.messageId, addresses);
       if (!source) throw httpError(404, 'The message is unavailable in this conversation.');
       chatId = source.chatId;
       body.operation.messageId = source.waMsgId;
     }
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId, operation: body.operation },
+    const run = () => this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId, operation: body.operation },
       context.runtimeBindingId, { requireWhatsappReady: true });
+    if (body.operation.kind === 'inspect-settings') {
+      const [detail, facts] = await Promise.all([run(), this.operatorChatSettingsFacts(context.runtimeBindingId, chatId)]);
+      return { ...facts, ...(detail && typeof detail === 'object' ? detail : {}), unreadCount: facts.unreadCount, markedUnread: facts.markedUnread };
+    }
+    return run();
   }
 
   async operatorAttachmentContent(input: unknown) {
@@ -1472,7 +1573,7 @@ export class OperatorConsoleOperationsService {
       const privateReply = sourceIsGroup && sourceChatId !== chatId && !chatId.endsWith('@g.us');
       const forbidden = () => httpError(403, 'Private replies must go to the original group message sender.');
       const aliases = sourceIsGroup || chatId.endsWith('@g.us') ? [] : await identities.savedPrivateAddresses(chatId) ?? [];
-      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const addresses = chatAddresses({ chatId, aliases });
       if (!privateReply && !addresses.includes(sourceChatId)) throw forbidden();
       const source = await this.findOperatorMessage(runtimeBindingId, sourceChatId, body.content.quotedMessageId, addresses);
       if (!source) throw httpError(404, 'The quoted message is unavailable.');
@@ -1484,6 +1585,9 @@ export class OperatorConsoleOperationsService {
         }
       }
       if (!supportsRequiredQuotes) throw httpError(409, 'This account runtime needs an update to send quoted replies.');
+      if (await isArchivedMessageRevoked(this.db, {
+        runtimeBindingId, addresses: sourceIsGroup ? [source.chatId] : addresses, waMsgId: source.waMsgId, fromMe: source.fromMe
+      })) throw httpError(409, 'The quoted message was deleted.');
       body.content.quotedMessageId = source.waMsgId;
     }
     if(body.content.kind === 'sticker-pack') {
@@ -1491,9 +1595,23 @@ export class OperatorConsoleOperationsService {
       if(found !== new Set(body.content.attachmentIds).size)throw httpError(404,'A sticker attachment expired or belongs to another account.');
     }
     let dedupeKey = 'console:' + context.runtimeBindingId + ':' + body.requestId;
+    if (body.content.kind === 'native-web-message' && 'messageId' in body.content.operation) {
+      const { chatId } = body;
+      const { runtimeBindingId } = context;
+      const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
+      const addresses = chatAddresses({ chatId, aliases });
+      const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.content.operation.messageId, addresses);
+      if (!source || await isArchivedMessageRevoked(this.db, { runtimeBindingId, addresses, ...source })) {
+        throw httpError(409, 'The event message is unavailable.');
+      }
+      body.content.operation.messageId = source.waMsgId;
+    }
     if (body.content.kind === 'native-form-response') {
       requireNativeOperation('message', 'inline-form');
       const parent = await readFormParent(this.db,context.runtimeBindingId,body.chatId,body.content.parentMessageId);
+      if (await isArchivedMessageRevoked(this.db, {
+        runtimeBindingId: context.runtimeBindingId, addresses: [body.chatId], waMsgId: parent.parentId, fromMe: false
+      })) throw httpError(409, 'The form was deleted.');
       body.content.answers = checkedFormAnswers(parent.form, body.content.answers);
       dedupeKey = formSubmissionKey(context.runtimeBindingId, body.chatId, parent.parentId);
       const received=await existingFormReply(this.db,context.runtimeBindingId,body.chatId,parent.parentId);
@@ -1519,7 +1637,7 @@ export class OperatorConsoleOperationsService {
     if (body.retryFailedVoice || body.retryFailedMedia) {
       const unavailable = body.retryFailedVoice ? 'This voice note is unavailable.' : 'This media message is unavailable.';
       if (!existing || existing.operatorPrincipalId !== operatorPrincipalId) throw httpError(404, unavailable);
-      const result = await this.retryOutboxForRuntime(context, { id: existing.id });
+      const result = await this.retryOutboxForRuntime(context, { id: existing.id, requireSafeOperatorRetry: true });
       if (result.kind === 'not-found') throw httpError(404, unavailable);
       if (result.kind === 'updated') await this.auditOperatorConsoleSystemAction('operator_console.message.queued', {
         runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, outboxId: existing.id,
@@ -1560,15 +1678,61 @@ export class OperatorConsoleOperationsService {
     return { accepted };
   }
 
-  async operatorDelivery(input:unknown) {
-    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid().optional() }).parse(input);
+  async operatorDelivery(input: unknown, operatorPrincipalId?: string) {
+    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid().optional(), transcript: z.literal('true').optional() }).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return this.db.outboxMessage.findMany({
-      where: { runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, operatorPrincipalId: { not: null },
-        ...(body.outboxId ? { id: body.outboxId } : {}) },
-      orderBy: { createdAt: 'desc' }, take: 20,
-      select: { id: true, status: true, createdAt: true, sentAt: true, lastError: true, providerMessageId: true },
+    const aliases = body.transcript && !body.chatId.endsWith('@g.us')
+      ? await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [] : [];
+    const addresses = chatAddresses({ chatId: body.chatId, aliases });
+    const where = { runtimeBindingId: context.runtimeBindingId, chatId: body.transcript ? { in: addresses } : body.chatId,
+      operatorPrincipalId: { not: null },
+      ...(body.outboxId ? { id: body.outboxId } : {}) };
+    const orderBy = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.OutboxMessageOrderByWithRelationInput[];
+    if (!body.transcript) return this.db.outboxMessage.findMany({
+      where, orderBy, take: 20,
+      select: { id: true, status: true, createdAt: true, sentAt: true, lastError: true, providerMessageId: true, operatorRetrySafe: true }
     });
+    const now = Date.now();
+    const [active, failed, completed] = await Promise.all([
+      this.db.outboxMessage.findMany({ where: { ...where, status: { in: ['PENDING', 'RETRYING'] } }, orderBy, take: 50 }),
+      this.db.outboxMessage.findMany({ where: { ...where, status: 'FAILED', createdAt: { gte: new Date(now - pendingMessageRetentionMs) } }, orderBy, take: 20 }),
+      this.db.outboxMessage.findMany({ where: { ...where, status: 'SENT', sentAt: { gte: new Date(now - 3 * 60_000) } }, orderBy, take: 20 })
+    ]);
+    const archive = this.chatArchiveForRuntime(context, 'account');
+    return Promise.all([...active, ...failed, ...completed].flatMap(row => {
+      const payload = row.payloadJson as OutboxPayload | null;
+      if (payload?.kind !== 'operator-message') return [];
+      return [(async (): Promise<OperatorPendingMessage> => {
+        const { content } = payload;
+        const quoted = 'quotedMessageId' in content && content.quotedMessageId;
+        // A quote from another conversation can carry private context.
+        const quote = quoted && (!content.quotedChatId || addresses.includes(content.quotedChatId)) && row.status !== 'SENT'
+          ? await archive.getMessageDetail({ chatId: body.chatId, waMsgId: quoted }).catch(() => null) : null;
+        return {
+          ...previewOperatorMessage(content, quote ? { author: quote.authorIdentity?.displayName, text: quote.bodyText.slice(0, 280) } : undefined),
+          requestId: payload.requestId, outboxId: row.id, createdAt: row.createdAt.getTime(),
+          status: row.status === 'SENT' ? 'sent' : row.status === 'FAILED' ? 'failed' : 'pending',
+          ...(row.providerMessageId ? { providerMessageId: row.providerMessageId } : {}),
+          ...(row.status === 'FAILED' && row.lastError ? { reason: row.lastError } : {}),
+          canRetry: row.status === 'FAILED' && row.operatorRetrySafe && row.operatorPrincipalId === operatorPrincipalId
+        };
+      })()];
+    }));
+  }
+
+  async operatorRetryDelivery(input: unknown, operatorPrincipalId: string) {
+    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid() }).strict().parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const aliases = body.chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [];
+    const addresses = chatAddresses({ chatId: body.chatId, aliases });
+    const row = await this.db.outboxMessage.findFirst({ where: {
+      id: body.outboxId, chatId: { in: addresses }, runtimeBindingId: context.runtimeBindingId,
+      operatorPrincipalId, status: 'FAILED', operatorRetrySafe: true
+    }, select: { id: true } });
+    if (!row) throw httpError(409, 'This send cannot be safely retried.');
+    const result = await this.retryOutboxForRuntime(context, { id: row.id, requireSafeOperatorRetry: true });
+    if (result.kind === 'not-found') throw httpError(409, 'This send cannot be safely retried.');
+    return { outboxId: row.id };
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {
@@ -3006,7 +3170,7 @@ export class OperatorConsoleOperationsService {
 
   private async retryOutboxForRuntime(
     context: SelectedRuntimeContext,
-    input: { id: string; actorIdentityId?: string }
+    input: { id: string; actorIdentityId?: string; requireSafeOperatorRetry?: boolean }
   ) {
     const outboxQueue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {
@@ -3258,6 +3422,7 @@ export class OperatorConsoleOperationsService {
     options: RuntimeBridgeActionOptions = {}
   ): Promise<unknown> {
     const binding = await this.resolveRuntimeContext({ runtimeBindingId });
+    options.signal?.throwIfAborted();
     if (!binding.envFile) {
       throw httpError(409, `Bot ${runtimeBindingId} does not have a runtime env file.`);
     }
@@ -3271,7 +3436,8 @@ export class OperatorConsoleOperationsService {
     options: RuntimeBridgeActionOptions = {}
   ): Promise<unknown> {
     const target = this.runtimeBridgeActionTarget(envFile);
-    const status = await this.assertRuntimeBridgeTarget(target);
+    const status = await this.assertRuntimeBridgeTarget(target, options.signal);
+    options.signal?.throwIfAborted();
     if (options.requireWhatsappReady && (!status.whatsappReady || status.state !== 'ready')) {
       throw httpError(409, 'The selected bot runtime is not WhatsApp-ready. Start or reconnect it before replaying the calendar hint.');
     }
@@ -3292,6 +3458,8 @@ export class OperatorConsoleOperationsService {
       ? httpError(504, PLUGIN_CONSOLE_ACTION_STILL_RUNNING)
       : new RuntimeBridgeTimeoutError(target.appBaseUrl, timeoutMs!, `action ${actionId}`);
     const controller = timeoutMs === undefined ? undefined : new AbortController();
+    const signal = options.signal && controller
+      ? AbortSignal.any([controller.signal, options.signal]) : options.signal ?? controller?.signal;
     let timedOut = false;
     const timeout = timeoutMs === undefined
       ? undefined
@@ -3309,7 +3477,7 @@ export class OperatorConsoleOperationsService {
           method: 'POST',
           headers,
           body: JSON.stringify(body ?? {}),
-          ...(controller ? { signal: controller.signal } : {})
+          ...(signal ? { signal } : {})
         });
       } catch (error) {
         if (timedOut && timeoutMs !== undefined) {
@@ -3347,9 +3515,9 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget): Promise<BotRuntimeConnectionStatus> {
+  private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget, signal?: AbortSignal): Promise<BotRuntimeConnectionStatus> {
     try {
-      return await fetchRuntimeBridgeStatus(target);
+      return await fetchRuntimeBridgeStatus(target, signal);
     } catch (error) {
       if (error instanceof RuntimeBridgeClientError) {
         throw httpError(error.statusCode, error.message);
@@ -3754,6 +3922,13 @@ export class OperatorConsoleOperationsService {
     const perspective = conversationPerspective(parsed);
     const archive = perspective === 'account' ? this.chatArchiveForRuntime(context, perspective)
       : (await this.crewArchiveReader(context, crewRoleOf(await readCrews(this.db), context.runtimeBindingId)?.crew)).service;
+    if (parsed.avatars) {
+      const crew = parsed.viewerBindingId ? crewRoleOf(await readCrews(this.db), context.runtimeBindingId)?.crew : undefined;
+      const avatarReader = crew ? await this.crewInboxAvatarArchive(context, crew) : archive;
+      const avatars = await archive.avatarDataUrlUpdates(parsed.chatId, parsed.messageIds.slice(0, 100), avatarReader,
+        MAX_EMBEDDED_AVATAR_DATA_URL_CHARS);
+      return Object.fromEntries([...avatars].map(([identity, data]) => [archiveAvatarToken(identity), data]));
+    }
     const messages = await archive.operatorDeliveryMessages(parsed.chatId, parsed.messageIds);
     const owned = await archiveOwnedMessages(this.db, viewer, messages);
     return Object.fromEntries(await transcriptDelivery(this.db, viewer, messages.filter(message => owned.has(message.searchDocumentId))));
@@ -3794,17 +3969,47 @@ export class OperatorConsoleOperationsService {
     });
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
     const [chat] = await archive.listChats({ chatIds: [parsed.chatId], includeExpired: false });
-    const avatarDataUrls = await archive.avatarDataUrlsForMessages(renderedDetails, {
+    const crew = parsed.viewerBindingId ? crewRoleOf(await readCrews(this.db), context.runtimeBindingId)?.crew : undefined;
+    const avatarReader = crew ? await this.crewInboxAvatarArchive(context, crew) : archive;
+    const avatarDataUrls = await avatarReader.avatarDataUrlsForMessages(renderedDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
     });
     const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, viewerBindingId, renderedDetails);
     const operatorDelivery = parsed.mediaOnly ? undefined
       : await transcriptDelivery(this.db, viewerBindingId, renderedDetails.filter(message => embeddedOwnMessageIds.has(message.searchDocumentId)));
+    const outboxAddresses = new Set([parsed.chatId, ...renderedDetails.map(detail => detail.chatId)]);
+    if (parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size && !parsed.chatId.endsWith('@g.us')) {
+      const aliases = await new IdentityAddressService(this.db).savedPrivateAddresses(parsed.chatId) ?? [];
+      for (const id of chatAddresses({ chatId: parsed.chatId, aliases })) outboxAddresses.add(id);
+    }
+    const outbox = parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size ? await this.db.outboxMessage.findMany({
+      where: { runtimeBindingId: viewerBindingId, chatId: { in: [...outboxAddresses] }, operatorPrincipalId: { not: null },
+        OR: [{ status: { in: ['PENDING', 'RETRYING'] } },
+          { status: 'FAILED', createdAt: { gte: new Date(Date.now() - pendingMessageRetentionMs) } },
+          { sentAt: { gte: new Date(Date.now() - 3 * 60_000) } }] },
+      select: { runtimeBindingId: true, chatId: true, payloadJson: true, providerMessageId: true },
+      orderBy: { createdAt: 'desc' }, take: 70
+    }) : [];
+    const requestsByChat = new Map<string, Map<string, string>>();
+    const operatorMessageContexts = new Map(renderedDetails.map(detail => {
+      const fromMe = embeddedOwnMessageIds.has(detail.searchDocumentId);
+      const providerKey = archiveMessageKey(detail.chatId, detail.waMsgId);
+      let requests = requestsByChat.get(detail.chatId);
+      if (fromMe && !requests) {
+        requests = operatorEchoRequests(outbox, detail.chatId);
+        requestsByChat.set(detail.chatId, requests);
+      }
+      return [detail.searchDocumentId, {
+        providerMessageId: detail.waMsgId, providerKey, requestId: fromMe ? requests?.get(providerKey) : undefined, fromMe,
+        senderName: detail.authorIdentity?.displayName || (detail.fromMe ? 'This account' : 'Unknown participant'),
+        sender: detail.authorIdentity?.referenceWid || detail.authorWid || undefined
+      }] as const;
+    }));
     const document = await exporter.exportAuthorizedMessages({
       avatarDataUrls, embeddedOwnMessageIds, operatorDelivery,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
-      operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:embeddedOwnMessageIds.has(detail.searchDocumentId),senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
+      operatorMessageContexts,
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
       mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, offerStickerSend: false, generatedAt: new Date(page.pageInfo.asOf),
       ...(parsed.includeTimelineEvents && criteria.since ? {
@@ -4063,7 +4268,7 @@ export class OperatorConsoleOperationsService {
     return { ...query, profileId: contexts.length === 1 ? contexts[0]!.profileId : null, composerTools, settingsSections, panels: panels.sort((a,b) => a.order - b.order) };
   }
 
-  async chatSurfaceDetail(input: unknown) {
+  async chatSurfaceDetail(input: unknown, localOnly = false) {
     const query = chatSurfaceDetailQuery.parse(input);
     const runtime = await this.resolveRuntimeContext(query);
     const { plugins } = await discoverChatSurfaces(this.db, runtime, query.chatId, query.pluginId);
@@ -4085,7 +4290,7 @@ export class OperatorConsoleOperationsService {
     if (query.messageId && context) {
       const slot = plugin?.manifest.operatorConsole.chatPanels?.find(row => row.id === query.sectionId && row.targets.includes(context.target));
       if (!slot?.messageOperation) throw httpError(404, 'No message action in this chat.');
-      const result = await this.readChatContribution(query.pluginId, slot.messageOperation, runtime, context, { messageId: query.messageId });
+      const result = await this.readChatContribution(query.pluginId, slot.messageOperation, runtime, context, { messageId: query.messageId }, localOnly);
       return z.object({ rowId: z.string().min(1).max(256).nullable() }).parse(result);
     }
     if (!section || !context || !section.targets.includes(context.target)) throw httpError(404, 'This plugin summary is unavailable for the selected chat.');
@@ -4145,11 +4350,11 @@ export class OperatorConsoleOperationsService {
   }
 
   private async readChatContribution(pluginId: string, operation: string, runtime: SelectedRuntimeContext,
-    context: SurfaceContext, input: Record<string, unknown>) {
+    context: SurfaceContext, input: Record<string, unknown>, localOnly = false) {
     const loaded = await this.pluginStore.consolePlugin(pluginId, runtime);
     if (!loaded || !await loaded.manager.isEnabled(pluginId, context.profileId)) throw httpError(404, 'This plugin is unavailable in the selected Bot Profile.');
     return this.invokeLoadedPluginConsoleOperation(loaded, runtime, `${pluginId}.${operation}`,
-      { scopeId: context.domainId, runtimeBindingId: runtime.runtimeBindingId, input }, 'operator', 'read', context);
+      { scopeId: context.domainId, runtimeBindingId: runtime.runtimeBindingId, input }, 'operator', 'read', context, localOnly);
   }
 
   async availablePluginExtensionTargets(pluginId: string, toolId: string, input: unknown) {
@@ -4176,7 +4381,7 @@ export class OperatorConsoleOperationsService {
 
   private async invokeLoadedPluginConsoleOperation(
     loaded: NonNullable<Awaited<ReturnType<PluginStoreService['consolePlugin']>>>, runtime: SelectedRuntimeContext,
-    operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization'], access?: 'read', toolContext?: ConsoleToolContext
+    operationId: string, payload: unknown, authorization: PluginConsoleOperationDeclaration['authorization'], access?: 'read', toolContext?: ConsoleToolContext, localOnly = false
   ): Promise<unknown> {
     const config = this.configForRuntime(runtime);
     const fields = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
@@ -4218,8 +4423,11 @@ export class OperatorConsoleOperationsService {
         },
         // Answers before the public gateway gives up on the request (about 100 s), so a long change is
         // reported as still running rather than as a gateway error.
-        executeRuntimeAction: (actionId, input, options) => this.executeRuntimeBridgeActionForBinding(actionId, input, runtime.runtimeBindingId,
-          { ...options, timeoutMs: PLUGIN_CONSOLE_ACTION_WAIT_MS, stillRunningOnTimeout: true }),
+        executeRuntimeAction: (actionId, input, options) => {
+          if (localOnly) return Promise.reject(httpError(409, 'This menu action requires a live read.'));
+          return this.executeRuntimeBridgeActionForBinding(actionId, input, runtime.runtimeBindingId,
+            { ...options, timeoutMs: PLUGIN_CONSOLE_ACTION_WAIT_MS, stillRunningOnTimeout: true });
+        },
         actorWid: () => this.operatorConsoleActorWid,
         actorIdentityId: () => this.ensureOperatorConsoleActorIdentityId(),
         audit: (actionId, input, target) => this.auditOperatorConsoleAction(actionId, input, target)
@@ -5047,6 +5255,7 @@ function errorMessageText(error: unknown): string {
 }
 
 interface RuntimeBridgeActionOptions {
+  signal?: AbortSignal | undefined;
   requireWhatsappReady?: boolean | undefined;
   /** How long to wait for the account; without it most actions wait as long as the request lasts. */
   timeoutMs?: number | undefined;

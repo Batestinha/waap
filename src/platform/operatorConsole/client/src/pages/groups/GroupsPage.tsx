@@ -188,6 +188,12 @@ function NativeControlsPanel(props: {
       (!included.size || included.has(descriptor.section)) &&
       (!props.ids || props.ids.includes(descriptor.id)) && !props.excludeIds?.includes(descriptor.id)
     )
+    .filter(({ descriptor }) => {
+      const roleChange = descriptor.memberOptionRules?.some(rule =>
+        !rule.when && (rule.eligibility === 'non-admin-participants' || rule.eligibility === 'admin-participants'));
+      return !roleChange || props.live?.participants === undefined ||
+        memberOptionPathsForNativeControl(descriptor).some(path => memberOptionsForNativeControl(descriptor, props.live, undefined, path).length > 0);
+    })
     .sort((left, right) => left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order);
   if (!props.nativeControls) {
     return (

@@ -1380,8 +1380,7 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		writeSendError(w, err)
 		return
 	}
-	s.observeAcceptedMessageMutation(messageID, receipt, message)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted", "notice": s.acceptedChatNotice(messageID, receipt, message)})
 }
 
 func (s *Server) handleMarkMessageRead(w http.ResponseWriter, r *http.Request) {
@@ -1480,11 +1479,12 @@ func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
+	receipt, err := client.SendMessage(r.Context(), target.chat, message)
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 }
 
 func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
@@ -1518,11 +1518,12 @@ func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
+	receipt, err := client.SendMessage(r.Context(), target.chat, message)
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 }
 
 func (s *Server) handleDownloadMedia(w http.ResponseWriter, r *http.Request) {
@@ -3360,6 +3361,10 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
 		s.observeWhatsAppMessage(event)
+	case *events.Picture:
+		if picture := pictureChangedEvent(event); picture != nil {
+			s.publish(*picture)
+		}
 	case *events.ChatPresence:
 		if event.IsFromMe || event.Chat.IsEmpty() || event.Sender.IsEmpty() {
 			return
@@ -3401,6 +3406,10 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		}
 		if state != nil {
 			s.publish(rpc.Event{Type: "chat_state", ChatStates: []rpc.ChatState{*state}})
+		}
+	case *events.Star:
+		if star := s.mapMessageStar(event); star != nil {
+			s.publish(rpc.Event{Type: "message_star", MessageStar: star})
 		}
 	case *events.Pin, *events.Mute, *events.Archive, *events.MarkChatAsRead:
 		if state := s.mapChatAppState(evt); state != nil {
@@ -3515,7 +3524,9 @@ func (s *Server) currentBotAliasStrings() []string {
 }
 
 func (s *Server) publish(event rpc.Event) bool {
-	event.At = time.Now().UTC().Format(time.RFC3339Nano)
+	if event.Type != "picture" || event.At == "" {
+		event.At = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	return s.broker.Publish(event)
 }
 
@@ -5186,6 +5197,7 @@ func normalizeMessageWithTargetResolver(
 		IsHistoryMessage:  history,
 		MediaMimeType:     mediaMimeType,
 		ReplyTo:           firstNormalizedReply(protocolReply, normalizedMessageReply(contextInfo, chatID, currentBotWids)),
+		AlbumAssociation:  normalizedAlbumAssociation(event, messageType),
 		Mentions:          normalizedMessageMentions(body, contextInfo, currentBotWids, event.IsBotInvoke),
 		Reaction:          normalizedMessageReaction(event, chatID, targetResolver),
 		Context:           context,
@@ -7616,6 +7628,16 @@ func jidAliases(jid types.JID) []types.JID {
 		aliases = appendUniqueJID(aliases, types.NewJID(jid.User, types.DefaultUserServer))
 	}
 	return aliases
+}
+
+func pictureChangedEvent(event *events.Picture) *rpc.Event {
+	switch event.JID.Server {
+	case types.DefaultUserServer, types.LegacyUserServer, types.HiddenUserServer, types.GroupServer:
+		if event.JID.User != "" {
+			return &rpc.Event{Type: "picture", ChatID: platformUserWid(event.JID), PictureRemoved: event.Remove, At: event.Timestamp.UTC().Format(time.RFC3339Nano)}
+		}
+	}
+	return nil
 }
 
 func platformUserWid(jid types.JID) string {

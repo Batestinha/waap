@@ -1,3 +1,4 @@
+import { previewOperatorMessage, type OperatorPendingMessage } from '../../src/platform/operatorConsole/operatorPendingMessage';
 // Offline screenshots of the Chats composer (USER 12-11). Sample data only (invented names); no server, no WhatsApp.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -19,6 +20,7 @@ import type { WhatsAppWebStatus } from '../../src/platform/operatorConsole/clien
 
 const params = new URLSearchParams(location.search);
 const livePreview = params.get('live');
+const pendingScenario = params.get('pending');
 const anaId = '351910000412@s.whatsapp.net';
 const neighbourId = 'neigh@g.us';
 const liveMarker = '2026-12-11T11:54:00.000Z';
@@ -47,7 +49,7 @@ const pages: any = workspacePresentation({ id: 'fixture', pages: raw } as any).p
 const manifest: any = { product: { name: 'WABP', version: 'fixture' }, modules: [{ id: 'fixture', pages, actions: [] }], navigation: {} };
 const BIG = [['ria', 'Ria'], ['tome', 'Tomé'], ['vera', 'Vera'], ['luis', 'Luís'], ['nuno', 'Nuno'], ['iris', 'Íris']] as const;
 const bots = [
-  { runtimeBindingId: 'mara', label: 'Mara', whatsAppSessionId: 'mara', whatsAppAccountId: 'mara', whatsAppAccountDisplayName: 'Mara', running: true, crew: { role: 'employer', crewId: 'crew-1', employerBindingId: 'mara' } },
+  { runtimeBindingId: 'mara', label: 'Mara', whatsAppSessionId: 'mara', whatsAppAccountId: 'mara', whatsAppAccountDisplayName: 'Mara', running: true, whatsAppSessionState: pendingScenario === 'restarting' ? 'STARTING' : 'READY', crew: { role: 'employer', crewId: 'crew-1', employerBindingId: 'mara' } },
   { runtimeBindingId: 'gil', label: 'Gil', whatsAppSessionId: 'gil', whatsAppAccountId: 'account-gil', whatsAppAccountDisplayName: 'Gil', running: true, crew: { role: 'worker', crewId: 'crew-1', employerBindingId: 'mara' } },
   { runtimeBindingId: 'desk', label: 'Helpdesk', whatsAppSessionId: 'desk', whatsAppAccountId: 'desk', whatsAppAccountDisplayName: 'Helpdesk', running: false },
   ...BIG.map(([id, name], index) => ({ runtimeBindingId: id, label: name, whatsAppSessionId: id, whatsAppAccountId: id, whatsAppAccountDisplayName: name, running: index !== 4,
@@ -282,6 +284,7 @@ declare global {
     fixtureTranscripts?: Record<string, { html: string; total: number }>;
     fixtureWebStatus: WhatsAppWebStatus;
     emitFixtureTyping?: () => Promise<boolean>;
+    advanceFixtureSend?: (stage: 'sent' | 'archived') => void;
   }
 }
 
@@ -296,9 +299,7 @@ if (livePreview === 'preferences') {
 }
 
 const composerShot = params.get('composer');
-const voiceOutboxId = 'fixture-voice-delivery';
-let voiceQueued = false;
-const mediaDelivery = new Map<string, { id: string; status: string; lastError: string | null }>();
+const pendingDelivery = new Map<string, OperatorPendingMessage & { chatId: string; runtimeBindingId: string }>();
 if (composerShot === 'camera-refused') {
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
     getUserMedia: async () => { throw new DOMException('Fixture camera permission denied', 'NotAllowedError'); }
@@ -451,32 +452,48 @@ if (composerShot?.startsWith('recorder-')) {
   if (path.endsWith('/attachment') && path.startsWith('/api/v1/whatsapp/stickers/favorites/')) return ok({
     id: '9254bb68-c553-4276-9ada-268be0d9bd01', filename: 'Trail.webp', mimeType: 'image/webp', sizeBytes: 1200,
   });
-  if (path === '/api/v1/whatsapp/messages' && composerShot === 'recorder-failed') {
-    voiceQueued = true;
-    return ok({ outboxId: voiceOutboxId, status: 'queued' });
+  if (path === '/api/v1/chat/archive/delivery') return ok({});
+  if (path === '/api/v1/whatsapp/messages' && (pendingScenario || composerShot === 'recorder-failed' || composerShot === 'tray-retry')) {
+    const { requestId, content, runtimeBindingId, chatId } = body;
+    const reason = composerShot === 'recorder-failed' ? 'The voice message could not be delivered.'
+      : composerShot === 'tray-retry' && content.kind === 'document' ? 'The document could not be delivered.'
+      : pendingScenario === 'failed' ? 'WhatsApp refused the message.' : undefined;
+    const row: OperatorPendingMessage & { chatId: string; runtimeBindingId: string } = {
+      ...previewOperatorMessage(content), createdAt: Date.now(), chatId, runtimeBindingId, requestId, outboxId: requestId,
+      status: reason ? 'failed' as const : 'pending' as const, reason, canRetry: Boolean(reason) };
+    pendingDelivery.set(requestId, row);
+    if (pendingScenario === 'sending') window.advanceFixtureSend = stage => {
+      if (stage === 'sent') { row.status = 'sent'; return; }
+      const replay = window.fixtureTranscripts?.archivedOwnSend;
+      const frame = document.querySelector<HTMLIFrameElement>('.conversation-history iframe');
+      if (!replay || !frame?.contentWindow) throw new Error('Archived send fixture is missing');
+      const html = replay.html.replaceAll('fixture-send-request', requestId)
+        .replace(/data-archive-timestamp="\d+"/g, `data-archive-timestamp="${row.createdAt}"`)
+        .replace(/data-archive-day="[^"]+"/g, `data-archive-day="${new Date(row.createdAt).toISOString().slice(0, 10)}"`);
+      frame.contentWindow.postMessage({ channel: 'topomare.archive', version: 1, type: 'append-live',
+        requestId: 900, previousHeadId: 'fixture-walk-3', html }, '*');
+    };
+    return ok({ outboxId: requestId, status: 'queued' });
   }
-  if (path === '/api/v1/whatsapp/messages' && composerShot === 'tray-retry') {
-    const id = body.requestId as string;
-    const failed = body.content.kind === 'document' && !body.retryFailedMedia;
-    mediaDelivery.set(id, { id, status: failed ? 'FAILED' : 'SENT', lastError: failed ? 'The document could not be delivered.' : null });
-    return ok({ outboxId: id, status: 'queued' });
+  if (path === '/api/v1/whatsapp/delivery') {
+    const binding = u.searchParams.get('runtimeBindingId');
+    return ok([...pendingDelivery.values()].filter(row => row.chatId === chatId && row.runtimeBindingId === binding));
   }
-  if (path === '/api/v1/whatsapp/delivery' && mediaDelivery.size) {
-    const id = u.searchParams.get('outboxId');
-    return ok([...mediaDelivery.values()].filter(row => !id || row.id === id));
-  }
-  if (path === '/api/v1/whatsapp/delivery') return ok(voiceQueued ? [
-    { id: voiceOutboxId, status: 'FAILED', lastError: 'The voice message could not be delivered.', providerMessageId: null }
-  ] : []);
   if (path === '/api/v1/whatsapp/attachments' && opts.method === 'POST') return ok({
     id: crypto.randomUUID(), filename: u.searchParams.get('filename'),
     mimeType: u.searchParams.get('sticker') === 'true' ? 'image/webp' : u.searchParams.get('mimeType'), sizeBytes: opts.body.size
   });
   if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
-    u.searchParams.get('messageId')?.includes('fixture-walk-2')) {
-    const text = 'I have one from last time 🗺️';
-    return ok({ text, actions: [{ id: 'reply', label: 'Reply' }],
-      message: { providerMessageId: 'message-fixture-walk-2', chatId, senderName: 'Tomás', text } });
+    /fixture-walk-[12]/.test(u.searchParams.get('messageId') ?? '')) {
+    const active = u.searchParams.get('messageId')?.includes('fixture-walk-1');
+    const text = active ? 'Can someone bring the map?' : 'I have one from last time 🗺️';
+    return ok({ text, actions: [
+      { id: 'reply', label: 'Reply' },
+      active ? { id: 'unstar', label: 'Unstar' } : { id: 'star', label: 'Star' },
+      active ? { id: 'unpin-message', label: 'Unpin' } : { id: 'pin-message', label: 'Pin' },
+      active ? { id: 'unkeep', label: 'Stop keeping' } : { id: 'keep', label: 'Keep' }
+    ], message: { providerMessageId: active ? 'message-fixture-walk-1' : 'message-fixture-walk-2',
+      chatId, senderName: active ? 'Rita' : 'Tomás', text } });
   }
   if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
     (u.searchParams.get('latestOwn') === 'true' || u.searchParams.get('messageId') === 'fixture-walk-3')) {
@@ -489,8 +506,8 @@ if (composerShot?.startsWith('recorder-')) {
     { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
     { value: '351910000202@s.whatsapp.net', label: 'Tomás Pereira' },
     { value: '351910000203@s.whatsapp.net', label: 'Mara Lopes' }
-  ] : [], refreshIntervalMs: 60000, canSend: true, quickReplies: true, nativeMethods: ['sendNativeAlbumPart'], messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
-    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'camera', label: 'Camera' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
+  ] : [], refreshIntervalMs: 60000, canSend: true, quickReplies: true, nativeMethods: ['sendNativeAlbumPart'], messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts', 'sticker'],
+    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'camera', label: 'Camera' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }, { key: 'sticker', label: 'New sticker' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
   if (path === '/api/v1/whatsapp-web/status') return ok(window.fixtureWebStatus);

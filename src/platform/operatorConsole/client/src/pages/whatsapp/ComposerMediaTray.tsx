@@ -1,3 +1,4 @@
+import type { TrackSend } from './usePendingSends';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, ConfirmationDialog } from '#ui';
 import { ChevronLeft, ChevronRight, Pencil, Plus, X } from '#ui/icons';
@@ -51,6 +52,7 @@ interface Props {
   onAdd(files: File[]): void;
   onClose(discarded: boolean): void;
   onQueued(): void;
+  trackSend?: TrackSend | undefined;
   onQuoteSent(quotedMessageId: string): void;
   onBusy(busy: boolean): void;
 }
@@ -115,7 +117,7 @@ export function ComposerMediaTray(props: Props) {
       }
       const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
       for (const message of remaining.plan!) {
-        await sendTrayMessage(target, message, pt, signal, () => latest.current.onQueued());
+        await sendTrayMessage(target, message, pt, signal, () => latest.current.onQueued(), props.trackSend);
         signal.throwIfAborted();
         const sent = new Set(message.items.map(item => item.id));
         const items = remaining.items.filter(item => !sent.has(item.id));

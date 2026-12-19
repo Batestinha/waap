@@ -45,7 +45,8 @@ export class RuntimeBridgeTimeoutError extends RuntimeBridgeClientError {
 export const RUNTIME_BRIDGE_STATUS_TIMEOUT_MS = 5_000;
 
 export async function fetchRuntimeBridgeStatus(
-  target: RuntimeBridgeTargetIdentity
+  target: RuntimeBridgeTargetIdentity,
+  signal?: AbortSignal
 ): Promise<BotRuntimeConnectionStatus> {
   const url = new URL('/internal/runtime/status', target.appBaseUrl);
   const headers: Record<string, string> = {};
@@ -64,7 +65,9 @@ export async function fetchRuntimeBridgeStatus(
     timeout.unref();
   }
   try {
-    const response = await fetch(url, { headers, signal: controller.signal });
+    const response = await fetch(url, { headers,
+      signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
+    });
     const payload = await response.json().catch((error) => {
       if (timedOut) {
         throw error;

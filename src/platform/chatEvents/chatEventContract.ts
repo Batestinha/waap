@@ -16,6 +16,8 @@ export const chatEventSchema = z.object({
   kind: z.enum(['message', 'receipt', 'state', 'presence'])
 }).strict();
 
+// A binding-wide thumbnail invalidation uses the existing state hint.
+export const archiveAvatarHintId = 'archive-avatar@g.us';
 export const chatResync = { kind: 'resync' } as const;
 export type ChatEvent = z.infer<typeof chatEventSchema>;
 export type ChatEventHint = ChatEvent | typeof chatResync;

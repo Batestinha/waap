@@ -167,6 +167,9 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		return messageIngestResult{action: messageIngestIgnore, sourceEventID: projection.sourceEventID}
 	}
 
+	if state.bestMessage.AlbumAssociation != nil && projection.message.AlbumAssociation == nil {
+		projection.message.AlbumAssociation = state.bestMessage.AlbumAssociation
+	}
 	revision := semanticMessageRevision(projection.message)
 	if ownImmutableMessageMutation(projection.message) {
 		// A receipt and its echo can use different account/device addresses and display names.
@@ -194,6 +197,12 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		if keepBest {
 			candidate = state.bestMessage
 			revision = state.bestRevision
+			if candidate.AlbumAssociation == nil && projection.message.AlbumAssociation != nil {
+				candidate.AlbumAssociation = projection.message.AlbumAssociation
+				revision = semanticMessageRevision(candidate)
+				state.bestMessage = candidate
+				state.bestRevision = revision
+			}
 			quality = state.bestQuality
 			mutation = state.bestMutation
 			mutationAt = state.bestMutationAt
@@ -379,6 +388,21 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		messageKind = rpc.MessageKindSystem
 	}
 
+	if keep := firstKeepInChatMessage(event); keep != nil {
+		targetID := s.resolveMessageKeyTargetID(event, keep.GetKey(), normalized.ChatID)
+		switch keep.GetKeepType() {
+		case waE2E.KeepType_KEEP_FOR_ALL:
+			normalized.Type, normalized.Body = "keep_in_chat", "Kept a message"
+		case waE2E.KeepType_UNDO_KEEP_FOR_ALL:
+			normalized.Type, normalized.Body = "unkeep_in_chat", "Stopped keeping a message"
+		}
+		if targetID != "" && (normalized.Type == "keep_in_chat" || normalized.Type == "unkeep_in_chat") {
+			normalized.ReplyTo = &rpc.NormalizedMessageReply{MessageID: targetID}
+			mutation = messageMutationSystem
+			messageKind = rpc.MessageKindSystem
+		}
+	}
+
 	if protocol := firstProtocolMessage(event); protocol != nil {
 		switch protocol.GetType() {
 		case waE2E.ProtocolMessage_MESSAGE_EDIT:
@@ -410,6 +434,17 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		mutation,
 		mutationAt,
 	)
+
+	if pin := firstPinInChatMessage(event); normalized.Type == "pin_in_chat" && pin.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL {
+		for _, message := range eventMessageCandidates(event) {
+			if duration := pinDurationSeconds(message); duration > 0 && duration <= 30*86400 {
+				if at, err := time.Parse(time.RFC3339Nano, normalized.Timestamp); err == nil {
+					normalized.Archive.PinExpiresAt = stateTime(at.Add(time.Duration(duration) * time.Second))
+				}
+				break
+			}
+		}
+	}
 
 	return messageObservationProjection{
 		sourceEventID: sourceEventID,
@@ -481,6 +516,8 @@ func isSemanticArchiveSystemMessageType(messageType string) bool {
 		"ephemeral_setting_change",
 		"message_deleted",
 		"pin",
+		"keep_in_chat",
+		"unkeep_in_chat",
 		"pin_in_chat",
 		"pin_in_chat_message",
 		"pin_message",
@@ -781,6 +818,8 @@ func (s *Server) upsertJournalMessageLocked(
 
 func semanticMessageRevision(message rpc.NormalizedMessage) string {
 	semantic := struct {
+		AlbumAssociation  *rpc.AlbumAssociation `json:",omitempty"`
+		PinExpiresAt      string                `json:",omitempty"`
 		ID                string
 		ChatID            string
 		AuthorWID         string
@@ -798,6 +837,7 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 		Reaction          *rpc.NormalizedMessageReaction
 		Context           string
 	}{
+		AlbumAssociation:  message.AlbumAssociation,
 		ID:                message.ID,
 		ChatID:            message.ChatID,
 		AuthorWID:         message.AuthorWID,
@@ -814,6 +854,9 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 		Mentions:          message.Mentions,
 		Reaction:          message.Reaction,
 		Context:           message.Context,
+	}
+	if message.Archive != nil {
+		semantic.PinExpiresAt = message.Archive.PinExpiresAt
 	}
 	encoded, _ := json.Marshal(semantic)
 	return stringHash(encoded)
@@ -968,6 +1011,42 @@ func pinInChatMessage(message *waE2E.Message) *waE2E.PinInChatMessage {
 		}
 	}
 	return message.GetPinInChatMessage()
+}
+
+func pinDurationSeconds(message *waE2E.Message) uint32 {
+	if message == nil {
+		return 0
+	}
+	if message.GetPinInChatMessage() != nil {
+		return message.GetMessageContextInfo().GetMessageAddOnDurationInSecs()
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if duration := pinDurationSeconds(wrapped); duration != 0 {
+			return duration
+		}
+	}
+	return 0
+}
+
+func firstKeepInChatMessage(event *events.Message) *waE2E.KeepInChatMessage {
+	for _, message := range eventMessageCandidates(event) {
+		if keep := keepInChatMessage(message); keep != nil {
+			return keep
+		}
+	}
+	return nil
+}
+
+func keepInChatMessage(message *waE2E.Message) *waE2E.KeepInChatMessage {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if keep := keepInChatMessage(wrapped); keep != nil {
+			return keep
+		}
+	}
+	return message.GetKeepInChatMessage()
 }
 
 func authoritativeMessageMutationTimestamp(event *events.Message, mutation messageMutationKind) time.Time {

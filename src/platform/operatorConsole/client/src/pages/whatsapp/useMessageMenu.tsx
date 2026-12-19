@@ -9,51 +9,69 @@ import { useCallback, useRef } from 'react';
 
 import type { MessageMenuLoader } from '@topomare/archive-ui';
 import { asArray, asRecord, formatCell } from '../../components/value';
+import { requireCompleted } from './conversationActions';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
 export interface EditSelection { messageId:string; chatId:string; runtimeBindingId:string; text:string; save(text:string):Promise<unknown> }
-interface Menu { nativeContent?:NativeContent;text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
+interface Menu { nativeContent?:NativeContent;text:string; actions:Array<{id:string;label:string;danger?:boolean;expectedState?:string|null}>; panels?: Array<{ pluginId: string; sectionId: string; contextKey: string; rowId: string }>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
 export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;edit?:((edit:EditSelection)=>void)|undefined;changed:()=>void}) {
   const {dialogs,toast}=useFeedback();
   const current=useRef(props);current.current=props;
   return useCallback(async(chatId:string,id:string|undefined,context?:Parameters<MessageMenuLoader>[2]):Promise<Awaited<ReturnType<MessageMenuLoader>>>=>{
     const props=current.current;
+    const host = props.panelHost;
+    const slots = id !== undefined && host?.chatId === chatId && host.runtimeBindingId === props.runtimeBindingId
+      ? host.panels.filter(slot => slot.messageLookup && slot.contexts.length === 1).slice(0, 8) : [];
+    const panelLookups = slots.map(slot => ({ pluginId: slot.pluginId, sectionId: slot.id, contextKey: slot.contexts[0]!.key }));
     let data: Menu;
     try {
       data = await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu', {
-        runtimeBindingId: props.runtimeBindingId, chatId, ...(id === undefined ? { latestOwn: 'true' } : { messageId: id })
+        runtimeBindingId: props.runtimeBindingId, chatId, ...(id === undefined ? { latestOwn: 'true' } : { messageId: id }),
+        panelLookups: panelLookups.length ? JSON.stringify(panelLookups) : undefined
       }));
     } catch (error) {
       // A crew transcript can include messages the sending account never observed.
       if ((context || id === undefined) && error instanceof ApiError && error.status === 404) {
         return { text: context?.text ?? '', actions: [] };
       }
+      if (error instanceof ApiError && error.status === 503) {
+        toast.error(formLabel('Could not load message actions. Open the menu again to retry.',
+          'Não foi possível carregar as ações da mensagem. Abre o menu novamente para tentar de novo.'));
+      }
       throw error;
     }
-    const host = props.panelHost;
     const matches = new Map<string, () => void>();
-    if (id !== undefined && host && host.chatId === chatId && host.runtimeBindingId === props.runtimeBindingId && data.message.providerMessageId) {
-      await Promise.all(host.panels.filter(slot => slot.messageLookup && slot.contexts.length === 1).map(async slot => {
-        const match = await api<{rowId: string | null}>(withQueryParams('/api/v1/operator-console/chat-surfaces/detail', {
-          runtimeBindingId: host.runtimeBindingId, chatId, pluginId: slot.pluginId, sectionId: slot.id,
-          contextKey: slot.contexts[0]!.key, messageId: data.message.providerMessageId
-        })).catch(() => null);
-        const rowId = match?.rowId;
-        if (!rowId) return;
-        const key = slot.pluginId + '/' + slot.id;
-        data.actions.push({id: key, label: slot.placement === 'polls' ? 'Manage poll' : 'Manage event'});
-        matches.set(key, () => dialogs.show({ title: slot.title, width: 720, closable: true,
-          content: <InlinePanel host={host} slot={slot} focusRow={rowId} /> }));
-      }));
+    if (host) for (const match of data.panels ?? []) {
+      const slot = slots.find(slot => slot.pluginId === match.pluginId && slot.id === match.sectionId && slot.contexts[0]?.key === match.contextKey);
+      if (!slot) continue;
+      const key = slot.pluginId + '/' + slot.id;
+      data.actions.push({ id: key, label: slot.placement === 'polls' ? 'Manage poll' : 'Manage event' });
+      matches.set(key, () => dialogs.show({ title: slot.title, width: 720, closable: true,
+        content: <InlinePanel host={host} slot={slot} focusRow={match.rowId} /> }));
     }
-    const names:Record<string,string>={'fill-form':formLabel('Fill in form','Preencher formulário'),'event.rsvp':formLabel('Respond to event','Responder ao evento'),'event.edit':formLabel('Edit event','Editar evento'),'event.cancel':formLabel('Cancel event','Cancelar evento')};
+    const names: Record<string, string> = {
+      star: formLabel('Star', 'Marcar com estrela'), unstar: formLabel('Unstar', 'Remover estrela'),
+      'pin-message': formLabel('Pin', 'Fixar'), 'unpin-message': formLabel('Unpin', 'Desafixar'),
+      keep: formLabel('Keep', 'Conservar'), unkeep: formLabel('Stop keeping', 'Deixar de conservar'),
+      'fill-form': formLabel('Fill in form', 'Preencher formulário'), 'event.rsvp': formLabel('Respond to event', 'Responder ao evento'),
+      'event.edit': formLabel('Edit event', 'Editar evento'), 'event.cancel': formLabel('Cancel event', 'Cancelar evento')
+    };
     const run=async(action:string,value:Record<string,unknown>={},reportError=true)=>{
       try {
-        const result = await api('/api/v1/whatsapp/chat-actions', { method: 'POST', bodyJson: {
+        if (current.current.runtimeBindingId !== props.runtimeBindingId) {
+          throw new Error(formLabel('The selected account changed.', 'A conta selecionada mudou.'));
+        }
+        const expectedState = data.actions.find(item => item.id === action)?.expectedState;
+        const result = await api<{ completed?: boolean; state?: 'recorded' | 'unknown' } | unknown[]>('/api/v1/whatsapp/chat-actions', { method: 'POST', bodyJson: {
           runtimeBindingId: props.runtimeBindingId, chatId, confirm: action.startsWith('delete-'),
-          operation: { kind: 'message', messageId: data.message.providerMessageId, action, ...value }
+          operation: { kind: 'message', messageId: data.message.providerMessageId, action, expectedState, ...value }
         } });
+        if (!Array.isArray(result)) {
+          requireCompleted(result);
+          if (result.state === 'unknown') toast.info(formLabel('WhatsApp accepted the change. The new state is unavailable.',
+            'O WhatsApp aceitou a alteração. O novo estado está indisponível.'));
+        }
         if (action !== 'info' && action !== 'reactions') props.changed();
         return result;
       }
@@ -77,7 +95,7 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
             if(current.current.runtimeBindingId!==props.runtimeBindingId) throw new Error(formLabel('The selected account changed.','A conta selecionada mudou.'));
             try {checkedFormAnswers(form,answers);} catch {const msg=formLabel('Choose an answer for each question.','Escolhe uma resposta para cada pergunta.');toast.error(msg);throw new Error(msg);}
             try {
-              await api('/api/v1/whatsapp/messages',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId,requestId,content:{kind:'native-form-response',parentMessageId:data.message.providerMessageId,answers}}});
+              await api('/api/v1/whatsapp/messages',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:data.message.chatId,requestId,content:{kind:'native-form-response',parentMessageId:data.message.providerMessageId,answers}}});
               props.changed();
             } catch(error){toast.error(errorMessage(error));throw error;}
           } },cancelLabel:formLabel('Cancel','Cancelar'),

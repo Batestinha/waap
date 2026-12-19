@@ -86,7 +86,7 @@ export const chatOperationSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('direct-privacy'), enabled:z.boolean()}).strict(),
   z.object({kind:z.literal('disappearing'), durationSeconds:z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)])}).strict(),
   z.object({kind:z.literal('labels'),labelIds:z.array(z.string().min(1)).max(100)}).strict(),
-  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','keep','unkeep','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
+  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','keep','unkeep','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),expectedState:z.string().max(200).nullable().optional(),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
 ]).superRefine((operation,ctx) => {
   if(operation.kind !== 'message') return;
   if(operation.action === 'edit' && !operation.text) ctx.addIssue({code:'custom',message:'Enter the new text.',path:['text']});
@@ -110,7 +110,7 @@ const operatorAlbumCaption = z.object({ caption: z.string().max(4000).optional()
   .strict()
   .refine(value => (value.mentionedWids === undefined && value.mentionAll === undefined) || Boolean(value.caption?.trim()),
     { path: ['caption'], message: 'Mentions require a media caption.' });
-const operatorUrlPreviewSchema = z.object({
+export const operatorUrlPreviewSchema = z.object({
   url: z.string().max(messagePreviewLimits.url).refine(value => Boolean(parsePreviewUrl(value))),
   title: z.string().min(1).max(messagePreviewLimits.title).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.title),
   description: z.string().max(messagePreviewLimits.description).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.description)

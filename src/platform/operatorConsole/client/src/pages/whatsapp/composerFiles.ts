@@ -70,8 +70,11 @@ const frameScriptHash = 'QZaaomyNZlCFZuuM9zH5/j8lgH4LrDj3nFzCX98AdvY=';
 
 export function enableComposerFileBridge(html: string): string {
   const csp = /(<meta http-equiv="Content-Security-Policy" content="[^"]*?\bscript-src)(\s)/iu;
-  if (!csp.test(html)) return html;
-  return html.replace(csp, `$1 'sha256-${frameScriptHash}'$2`).replace(/<\/body>/iu, `<script>${frameScript}</script></body>`);
+  let bodyEnd = -1;
+  for (const match of html.matchAll(/<\/body>/giu)) bodyEnd = match.index;
+  if (bodyEnd < 0 || !csp.test(html)) return html;
+  const bridged = `${html.slice(0, bodyEnd)}<script>${frameScript}</script>${html.slice(bodyEnd)}`;
+  return bridged.replace(csp, `$1 'sha256-${frameScriptHash}'$2`);
 }
 
 export function useComposerFiles(surface: RefObject<HTMLElement | null> | undefined, enabled: boolean, onFile: (pick: FilePick) => void) {

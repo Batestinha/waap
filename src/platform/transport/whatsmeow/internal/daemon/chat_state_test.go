@@ -54,6 +54,35 @@ func TestChatStateReceiptMapping(t *testing.T) {
 	}
 }
 
+func TestPhoneStarAndUnstarPublishMessageState(t *testing.T) {
+	s := NewServer(Config{})
+	_, eventsOut := s.broker.Subscribe()
+	at := time.Unix(1_750_000_000, 0)
+	for _, test := range []struct {
+		jid     types.JID
+		chatID  string
+		starred bool
+	}{
+		{types.NewADJID("987", 0, 4), "987@c.us", true},
+		{types.NewADJID("654", types.LIDDomain, 4), "654@lid", false},
+	} {
+		s.handleWhatsmeowEvent(&events.Star{
+			ChatJID: test.jid, MessageID: "target", Timestamp: at, IsFromMe: true,
+			Action: &waSyncAction.StarAction{Starred: pointer.Ptr(test.starred)},
+		})
+		select {
+		case out := <-eventsOut:
+			want := rpc.MessageStar{ChatID: test.chatID, StanzaID: "target", At: stateTime(at), FromMe: true, Starred: test.starred}
+			if out.Type != "message_star" || out.MessageStar == nil || *out.MessageStar != want {
+				t.Fatalf("star event = %#v, want %#v", out, want)
+			}
+		default:
+			t.Fatal("star event was not published")
+		}
+		at = at.Add(time.Second)
+	}
+}
+
 func TestChatStateAppStateMappingAndHistorySeed(t *testing.T) {
 	s := NewServer(Config{})
 	_, eventsOut := s.broker.Subscribe()

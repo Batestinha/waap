@@ -15,13 +15,33 @@ export function muteOperation(choice: string): ChatOperation {
   return { kind: 'mute', ...(hours ? { until: Date.now() + hours * 3600000 } : {}) };
 }
 
-export function organizeChatActions(state?: { archived?: boolean | undefined; pinned?: boolean | undefined }) {
-  return [
-    { kind: state?.archived ? 'unarchive' : 'archive', label: state?.archived ? 'Unarchive' : 'Archive' },
-    { kind: state?.pinned ? 'unpin' : 'pin', label: state?.pinned ? 'Unpin chat' : 'Pin chat' },
-    { kind: 'read', label: 'Mark read' },
-    { kind: 'unread', label: 'Mark unread' }
-  ] as const;
+export interface ConversationState {
+  archived?: boolean | undefined;
+  pinned?: boolean | undefined;
+  markedUnread?: boolean | undefined;
+  unreadCount?: number | null | undefined;
+  muted?: boolean | undefined;
+  mutedUntil?: number | string | null | undefined;
+}
+
+export function organizeChatActions(state?: ConversationState) {
+  const read = { kind: 'read', label: 'Mark read' };
+  const unread = { kind: 'unread', label: 'Mark unread' };
+  const reading = state?.markedUnread || (state?.unreadCount ?? 0) > 0 ? [read]
+    : state?.unreadCount == null ? [read, unread] : [unread];
+  return {
+    archive: { kind: state?.archived ? 'unarchive' : 'archive', label: state?.archived ? 'Unarchive' : 'Archive' },
+    pin: { kind: state?.pinned ? 'unpin' : 'pin', label: state?.pinned ? 'Unpin chat' : 'Pin chat' },
+    reading
+  } as const;
+}
+
+export function isChatMuted(state?: ConversationState): boolean {
+  if (state?.muted === false) return false;
+  const until = state?.mutedUntil;
+  if (typeof until === 'string') return Date.parse(until) > Date.now();
+  if (typeof until === 'number') return until < 0 || until > Date.now();
+  return state?.muted === true;
 }
 
 export function favouriteAction(favourite: boolean) {

@@ -173,6 +173,21 @@ func muteState(at time.Time) **string {
 	return &value
 }
 
+func (s *Server) mapMessageStar(event *events.Star) *rpc.MessageStar {
+	if event.Action == nil || event.Action.Starred == nil || event.MessageID == "" || event.Timestamp.IsZero() {
+		return nil
+	}
+	lids, _ := s.chatStateIdentity()
+	chatID, _ := chatStateAddress(context.Background(), lids, event.ChatJID, types.EmptyJID)
+	if chatID == "" {
+		return nil
+	}
+	return &rpc.MessageStar{
+		ChatID: chatID, StanzaID: event.MessageID, FromMe: event.IsFromMe,
+		Starred: event.Action.GetStarred(), At: stateTime(event.Timestamp),
+	}
+}
+
 func (s *Server) mapChatAppState(event any) *rpc.ChatState {
 	var (
 		jid   types.JID

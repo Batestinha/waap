@@ -5,6 +5,7 @@ import { archiveMemberReader, type MemberReader } from '../src/platform/chatArch
 import { ChatArchiveWebService } from '../src/platform/chatArchive/chatArchiveWebService';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
+import { archiveSendQuoteResolver } from '../src/platform/chatArchive/archiveSendQuote';
 import { ChatArchiveAccessService } from '../src/platform/chatArchive/chatArchiveAccessService';
 import { backfillChatArchiveScopeHistory } from '../src/platform/chatArchive/chatArchiveScopeHistory';
 import { chatArchiveWebMessagesSchema, chatArchiveWebChatsSchema, chatArchiveWebViewSchema } from '../src/platform/chatArchive/chatArchiveWebContracts';
@@ -94,6 +95,61 @@ database('archive scope and read isolation with PostgreSQL', () => {
     }
     return { id, actor, identity, scope, membership, group, chat, buffers, archive, service, createService, request, message };
   }
+
+  it('shows a hidden album quote only on its first visible linked item', async () => {
+    const f = await fixture();
+    const chatId = f.chat.chatId;
+    const original = await f.message({ waMsgId: 'original', text: 'Original album quote' });
+    const albumAt = new Date('2020-06-05T00:00:00Z');
+    await db.waMessage.create({ data: {
+      runtimeBindingId: f.id, chatId, waMsgId: `false_${chatId}_album-parent_${f.identity.wid}`,
+      timestamp: albumAt, messageType: 'album', archiveDisposition: 'technical_hidden',
+      reply: { create: { targetWaMsgId: 'original', targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } }
+    } });
+    const item = async (label: string, index?: number) => {
+      const waMsgId = `false_${chatId}_${label}_${f.identity.wid}`;
+      const document = await f.message({ waMsgId, timestamp: albumAt, text: label });
+      await db.waMessage.update({ where: { id: document.waMessageId }, data: {
+        messageType: 'image', hasMedia: true, archiveViewOnce: false,
+        ...(index === undefined ? {} : { albumParentStanzaId: 'album-parent', albumItemIndex: index })
+      } });
+      await db.waMessageSearchDocument.update({ where: { id: document.id }, data: { paginationTimestamp: albumAt, messageType: 'image' } });
+      return { id: document.id, waMsgId };
+    };
+    const unlinked = await item('unlinked-photo');
+    const second = await item('second-photo', 1);
+    const first = await item('first-photo', 0);
+    const read = async (query?: string) => {
+      const result = await f.service.read(f.request({ op: 'messages', ...(query ? { query } : {}) }));
+      return chatArchiveWebMessagesSchema.parse((result as { body: unknown }).body);
+    };
+    const replies = async () => (await read()).items.flatMap(row => row.reply ? [{ item: row.id, target: row.reply.messageId }] : []);
+    expect((await read()).total).toBe(4);
+    expect(await replies()).toEqual([{ item: first.id, target: original.id }]);
+    expect((await read('second-photo')).items[0]?.reply).toBeUndefined();
+    expect((await read('unlinked-photo')).items[0]).toMatchObject({ id: unlinked.id });
+    await expect(f.archive.listMessages({ chatId, now, excludeHidden: true })).resolves.toEqual(
+      expect.arrayContaining([expect.objectContaining({ searchDocumentId: first.id,
+        replyTo: expect.objectContaining({ messageId: 'original' }) })])
+    );
+    await expect(archiveSendQuoteResolver(db, f.id)(second.waMsgId)).resolves.toMatchObject({
+      quoteSnapshot: { messageId: second.waMsgId, messageType: 'image' }
+    });
+
+    const document = await f.service.read(f.request({ op: 'export', format: 'html' }));
+    if (document.kind !== 'binary') throw new Error('Expected an archive export.');
+    const text = document.buffer.toString();
+    expect(text.match(/class="quote-text">Original album quote<\/div>/g)).toHaveLength(1);
+    expect(text).not.toContain('UNAUTHORIZED QUOTE SNAPSHOT');
+
+    await db.waMessage.create({ data: {
+      runtimeBindingId: f.id, chatId, waMsgId: 'album-item-deletion', timestamp: albumAt,
+      messageType: 'message_deleted', reply: { create: { targetWaMsgId: first.waMsgId } }
+    } });
+    expect(await replies()).toEqual([{ item: second.id, target: original.id }]);
+    await db.waMessageSearchDocument.update({ where: { id: original.id }, data: { redactedAt: now } });
+    expect(await replies()).toEqual([]);
+  });
 
   it('paginates, searches and exports one authorized copy of a group message across overlapping bindings', async () => {
     const serving = await fixture();

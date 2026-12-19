@@ -1,3 +1,4 @@
+import type { TrackSend } from './usePendingSends';
 import { useComposerPresence } from './composerPresence';
 import { ComposerEditor, ComposerFormatBar, type ComposerEditorHandle } from './ComposerEditor';
 import { mentionedWids, restoreMentionTokens, type ComposerValue } from './composerDocument';
@@ -67,7 +68,7 @@ function persistedDraft(value: { text: string; mentions: string[]; mentionTokens
   };
 }
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; chatSurface?: RefObject<HTMLElement | null>; onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;edit?:EditSelection|null;onEditDone?:()=>void;loadLastEdit?:()=>Promise<MessageMenuAction['run'] | undefined>;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; chatSurface?: RefObject<HTMLElement | null>; onQueued?:()=>void;trackSend?: TrackSend | undefined;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;edit?:EditSelection|null;onEditDone?:()=>void;loadLastEdit?:()=>Promise<MessageMenuAction['run'] | undefined>;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
   const {toast} = useFeedback();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
@@ -100,6 +101,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [previewResult, setPreviewResult] = useState<{ key: string; url: string; preview: LinkPreview | null } | null>(null);
   const [draftKey, setDraftKey] = useState('');
   const draftSession = useRef<{ key: string; generation: number; baseline: string; updatedAt: number;
+    sendRequest?: OperatorComposerDraft['sendRequest'];
     pending?: StoredComposerDraft | undefined; timer?: number | undefined; flush: (keepalive?: boolean) => void } | null>(null);
   const [mentions,setMentions]=useState<string[]>([]);
   const [multipleAnswers,setMultipleAnswers]=useState(false);
@@ -259,7 +261,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setPicker(false);setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setSharedContacts([]);setContactPickerKey(undefined);setStickerPhoto(undefined);setEventCall('none');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
     setCameraKey(undefined);
     setTrayState({ key, draft: sessionDrafts.read<MediaTrayDraft>(trayDraftId) });
-    const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
+    const saved = sessionDrafts.read<typeof draftSnapshot.current & Pick<OperatorComposerDraft, 'sendRequest'>>(key);
     const initial = saved
       ? { text: saved.text, tokens: saved.mentionTokens ?? restoreMentionTokens(saved.text, saved.mentions), mentionAll: saved.mentionAll }
       : { text: sessionDrafts.get(key), tokens: [], mentionAll: false };
@@ -277,7 +279,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     const generation = sessionDrafts.generation();
     const initialUpdatedAt = sessionDrafts.composerMark(key)?.updatedAt ?? 0;
     const local: NonNullable<typeof draftSession.current> = {
-      key, generation, updatedAt: initialUpdatedAt,
+      key, generation, updatedAt: initialUpdatedAt, sendRequest: saved?.sendRequest,
       baseline: JSON.stringify(persistedDraft({ ...initial, mentions: saved?.mentions ?? [],
         mentionTokens: props.compact ? initial.tokens : undefined, replyTo: saved?.replyTo,
         replyContext: saved?.replyContext ?? null, dismissedPreviews: dismissed })),
@@ -289,8 +291,10 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         const bodyJson = { ...target, ...pending };
         void api(draftPath, { method: 'PUT', bodyJson,
           keepalive: keepalive && new TextEncoder().encode(JSON.stringify(bodyJson)).length <= 60 * 1024 }).catch(() => {
-          if (draftSession.current === local && local.updatedAt === pending.updatedAt &&
-              local.baseline === JSON.stringify(pending.draft)) local.pending = pending;
+          const fingerprint = JSON.stringify(pending.draft ? { ...pending.draft, sendRequest: undefined } : null);
+          if (draftSession.current === local && local.updatedAt === pending.updatedAt && local.baseline === fingerprint) {
+            local.pending = pending;
+          }
         });
       }
     };
@@ -309,6 +313,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         targetChatId: props.chatId, text: reply.text ?? '', author: reply.author ?? 'Reply' } : null;
       const dismissedPreviews = draft?.dismissedPreviews ?? noDismissedPreviews;
       local.updatedAt = updatedAt;
+      local.sendRequest = draft?.sendRequest;
       local.baseline = JSON.stringify(persistedDraft({ ...value, mentions: draft?.mentions ?? [],
         mentionTokens: props.compact ? tokens : undefined, replyTo: reply?.messageId, replyContext: context, dismissedPreviews }));
       setComposerValue(value);
@@ -326,16 +331,16 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       setCapabilityError('');
       window.clearInterval(timer);
       if (value.refreshIntervalMs > 0) timer = window.setInterval(() => {
-        if (document.visibilityState === 'visible') void load();
+        if (!props.trackSend && document.visibilityState === 'visible') void load();
       }, value.refreshIntervalMs);
     }, error => setCapabilityError(errorMessage(error)));
     void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${whatsAppPlainText(stringValue(row.bodyPreview,stringValue(row.messageType,'Message')))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
     const load = () => api<Delivery[]>(withQueryParams('/api/v1/whatsapp/delivery',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(rows => {if(!controller.signal.aborted)setDelivery(rows);}).catch(() => {});
-    void load();
+    if (!props.trackSend) void load();
     return () => {
       window.removeEventListener('pagehide', flushOnHide);
       local.flush();
-      if (snapshotKey.current === key) sessionDrafts.save(key, draftSnapshot.current, generation);
+      if (snapshotKey.current === key) sessionDrafts.save(key, { ...draftSnapshot.current, sendRequest: local.sendRequest }, generation);
       activeKey.current = '';
       controller.abort();
       window.clearInterval(timer);
@@ -349,6 +354,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if (!local || draftKey !== key || local.key !== key || local.baseline === draftFingerprint ||
         local.generation !== sessionDrafts.generation()) return;
     local.baseline = draftFingerprint;
+    local.sendRequest = undefined;
     local.updatedAt = Math.max(Date.now(), local.updatedAt + 1);
     local.pending = { draft, updatedAt: local.updatedAt };
     sessionDrafts.markComposer(key, draft ? draft.text.trim() || '…' : '', local.updatedAt);
@@ -489,12 +495,15 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     quotedMessageId: replyTo,
     ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {})
   } : {};
+  const trackOutgoing = props.trackSend;
+  const trackSend: TrackSend | undefined = trackOutgoing && ((requestId, content, retry, quotePreview, consumeDraft) =>
+    trackOutgoing(requestId, content, retry, quotePreview ?? replyContext ?? undefined, consumeDraft));
   const record = () => {
     if (!capability?.canSend || busy || activeEdit.current || props.presenceActive === false) return;
     presence.stop();
     setPicker(false);
     const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
-    void voiceRecorder.start(prepareVoiceSend(target, quote, pt), replyTo);
+    void voiceRecorder.start(prepareVoiceSend(target, quote, pt, trackSend), replyTo);
   };
   const recorderBar = recording && <VoiceRecorderBar recorder={voiceRecorder} state={voiceState} stream={recordingStream}
     canSend={Boolean(capability?.canSend)} onDismiss={focusComposer}/>;
@@ -520,44 +529,96 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       return;
     }
     const wids = props.compact ? mentionedWids(mentionTokens) : mentions;
+    const local = draftSession.current;
+    const sendingDraft = persistedDraft(draftSnapshot.current);
+    const sendingFingerprint = JSON.stringify(sendingDraft);
+    const savedRequest = kind === 'text' && local?.baseline === sendingFingerprint ? local.sendRequest : undefined;
+    const preview = savedRequest ? savedRequest.urlPreview : linkPreview ?? undefined;
     const caption = kind !== 'sticker' && text ? { caption: text,
       ...(props.compact && text.trim() && (wids.length || mentionAll) ? { mentionedWids: wids, mentionAll } : {}) } : {};
-    const message = kind === 'text' ? {kind,text,mentionedWids:wids,mentionAll,...(linkPreview ? { urlPreview: linkPreview } : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...caption}
+    const message = kind === 'text' ? {kind,text,mentionedWids:wids,mentionAll,...(preview ? { urlPreview: preview } : {})} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...caption}
       : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options:pollOptions,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,...(eventCall !== 'none' ? { call: eventCall } : {}),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:sharedContacts.map(contactVCard)};
     const content = replyTo ? { ...message, quotedMessageId: replyTo,
       ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {}) } : message;
     const fingerprint=JSON.stringify({key,content});
-    if(request.current?.body !== fingerprint)request.current={body:fingerprint,id:crypto.randomUUID()};
-    const local = draftSession.current;
-    const draftUpdatedAt = local?.updatedAt || undefined;
+    const requestId = savedRequest?.id ??
+      (kind !== 'text' && request.current?.body === fingerprint ? request.current.id : crypto.randomUUID());
+    request.current = { body: fingerprint, id: requestId };
     const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
-    presence.stop();
-    setBusy(true);setFailure('');
-    try {
-      const result = await api<{ draftCleanupFailed?: boolean }>('/api/v1/whatsapp/messages', {
-        method: 'POST', bodyJson: { ...target, requestId: request.current.id, content, draftUpdatedAt }
-      });
-      if (result?.draftCleanupFailed && draftUpdatedAt !== undefined && local?.generation === sessionDrafts.generation()) {
-        // The sent draft's timestamp lets the retry clear that version without overwriting a newer edit.
-        void api(draftPath, { method: 'PUT', keepalive: true,
-          bodyJson: { ...target, updatedAt: draftUpdatedAt, draft: null } }).catch(() => {});
+    if (local && sendingDraft && kind === 'text' && !savedRequest) {
+      local.baseline = sendingFingerprint;
+      local.updatedAt = Math.max(Date.now(), local.updatedAt + 1);
+      local.sendRequest = { id: requestId, urlPreview: preview };
+      local.pending = { draft: { ...sendingDraft, sendRequest: local.sendRequest }, updatedAt: local.updatedAt };
+      sessionDrafts.markComposer(startedKey, sendingDraft.text.trim(), local.updatedAt);
+    }
+    const draftUpdatedAt = local?.updatedAt || undefined;
+    let consumed = false;
+    const consumeDraft = (serverCleared = false) => {
+      if (consumed || !local || local.generation !== sessionDrafts.generation()) return;
+      consumed = true;
+      if ((local.updatedAt || undefined) !== draftUpdatedAt ||
+          (sessionDrafts.composerMark(startedKey)?.updatedAt ?? 0) > local.updatedAt) {
+        return;
       }
-      if (local && local.generation === sessionDrafts.generation() && (local.updatedAt || undefined) === draftUpdatedAt &&
-          (sessionDrafts.composerMark(startedKey)?.updatedAt ?? 0) <= local.updatedAt) {
-        window.clearTimeout(local.timer);
-        local.pending = undefined;
-        local.baseline = 'null';
-        sessionDrafts.save(startedKey, undefined, local.generation);
-        sessionDrafts.set(startedKey, '');
-        sessionDrafts.markComposer(startedKey, '', local.updatedAt);
+      window.clearTimeout(local.timer);
+      local.pending = undefined;
+      local.sendRequest = undefined;
+      local.baseline = 'null';
+      if (!serverCleared && draftUpdatedAt !== undefined) {
+        local.pending = { updatedAt: draftUpdatedAt, draft: null };
+        local.flush(true);
       }
-      if(activeKey.current === startedKey){
-        if ((local?.updatedAt || undefined) === draftUpdatedAt) {
-          updateText({ text: '', tokens: [], mentionAll: false });setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setEventCall('none');setSharedContacts([]);setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);setDismissedPreviews(noDismissedPreviews);setPreviewResult(null);
+      sessionDrafts.save(startedKey, undefined, local.generation);
+      sessionDrafts.set(startedKey, '');
+      sessionDrafts.markComposer(startedKey, '', local.updatedAt);
+      if (activeKey.current !== startedKey || JSON.stringify(persistedDraft(draftSnapshot.current)) !== sendingFingerprint) return;
+      if (request.current?.id === requestId) request.current = null;
+      updateText({ text: '', tokens: [], mentionAll: false });
+      setKind('text');
+      setEventStarts('');
+      setEventEnds('');
+      setEventDescription('');
+      setEventLocation('');
+      setEventCall('none');
+      setSharedContacts([]);
+      setReplyTo(undefined);
+      setReplyContext(null);
+      setAttachment(null);
+      setPackAttachments([]);
+      setMentions([]);
+      setVoice(false);
+      setViewOnce(false);
+      setGif(false);
+      setOptions([]);
+      setDismissedPreviews(noDismissedPreviews);
+      setPreviewResult(null);
+    };
+    const send = async () => {
+      const tracking = trackSend?.(requestId, content, send, undefined, consumeDraft);
+      if (local?.updatedAt === draftUpdatedAt) local?.flush(true);
+      presence.stop();
+      setBusy(true);setFailure('');
+      try {
+        const result = await api<{ outboxId: string; draftCleanupFailed?: boolean }>('/api/v1/whatsapp/messages', {
+          method: 'POST', bodyJson: { ...target, requestId, content, draftUpdatedAt }
+        });
+        if (!result?.outboxId) throw new Error('The message queue did not confirm the send.');
+        consumeDraft(!result.draftCleanupFailed);
+        tracking?.queued(result.outboxId);
+        if(activeKey.current === startedKey){
+          props.onQueued?.();
+          if (!tracking) toast.success('Message queued. Delivery status appears below.');
         }
-        request.current=null;props.onQueued?.();toast.success('Message queued. Delivery status appears below.');
-      }
-    } catch(error) {if(activeKey.current === startedKey){setFailure(errorMessage(error));setRetrySend(true);}} finally {setBusy(false);}
+      } catch (error) {
+        tracking?.failed(error);
+        if (!tracking && activeKey.current === startedKey) {
+          setFailure(errorMessage(error));
+          setRetrySend(true);
+        }
+      } finally { setBusy(false); }
+    };
+    await send();
   };
   const capabilityAlert = capabilityError && <Alert withIcon tone="warning"
     title={`Could not load sending options. ${capabilityError}`}
@@ -587,7 +648,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     }
     const input = fileInput.current;
     const media = type === 'media' || type === 'album';
-    const sticker = type === 'sticker' || type === 'sticker-pack' || type === 'new-sticker';
+    const sticker = type === 'sticker' || type === 'sticker-pack';
     if (input && (media || sticker || ['document', 'camera', 'audio', 'gif'].includes(type))) {
       fileChoice.current = type;
       input.accept = media ? 'image/*,video/*' : sticker || type === 'camera' ? 'image/*' :
@@ -607,12 +668,12 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     event.currentTarget.value = '';
     if (!files.length) return;
     const type = fileChoice.current;
-    if (type === 'new-sticker') {
+    if (type === 'sticker') {
       setPicker(false);
       setStickerPhoto({ key, file: files[0]! });
       return;
     }
-    if (type === 'audio' || type === 'sticker' || type === 'sticker-pack') {
+    if (type === 'audio' || type === 'sticker-pack') {
       const next = type === 'audio' ? 'media' : type;
       setKind(next);
       setAttachment(null);
@@ -731,7 +792,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       <ComposerMediaTray key={key} runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} pt={pt} draft={tray}
         quote={quote} reply={replyPreview} members={members} dragging={fileDrop} canSend={Boolean(capability?.canSend)}
         albums={Boolean(capability?.nativeMethods?.includes('sendNativeAlbumPart'))}
-        onChange={setTray} onAdd={addFiles} onQueued={() => props.onQueued?.()}
+        onChange={setTray} onAdd={addFiles} onQueued={() => props.onQueued?.()} trackSend={trackSend}
         onBusy={value => { trayBusy.current = value; }}
         onQuoteSent={id => { if (draftSnapshot.current.replyTo === id) clearReply(); }}
         onClose={discarded => {
@@ -758,7 +819,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
           { value: 'emoji', label: 'Emoji' }, { value: 'gif', label: 'GIF' }, { value: 'stickers', label: pt ? 'Autocolantes' : 'Stickers' }
         ]}/>
         {pickerTab === 'stickers' ? <FavoriteStickerPicker key={props.runtimeBindingId} runtimeBindingId={props.runtimeBindingId} disabled={busy}
-          onPick={favorite} composer={{ onRecent: attachSticker, onNew: () => chooseAttachment('new-sticker') }}/>
+          onPick={favorite} composer={{ onRecent: attachSticker, onNew: () => chooseAttachment('sticker') }}/>
           : pickerTab === 'gif' ? <div className="composer-gif-upload">
             <p>{pt ? 'Escolhe um GIF ou um vídeo curto.' : 'Choose a GIF or short video.'}</p>
             <Button onClick={() => { chooseAttachment('gif'); setPicker(false); }}>
@@ -827,7 +888,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {capabilityAlert}
       {failureAlert}
       {voiceNotice}
-      {!failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
+      {!props.trackSend && !failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
         <Alert withIcon tone="error" title={delivery[0].lastError} />}
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
       {stickerPreview || (kind !== 'text' && <div className="composer-content-editor">

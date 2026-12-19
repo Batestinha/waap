@@ -602,15 +602,16 @@ func (s *Server) operateChatMessage(ctx context.Context, w http.ResponseWriter, 
 			KeepType:    keepType.Enum(),
 			TimestampMS: proto.Int64(time.Now().UnixMilli()),
 		}}
-		if _, err := s.mutateTextSend(ctx, client, target.chat, message, whatsmeow.SendRequestExtra{}); err != nil {
+		receipt, err := s.mutateTextSend(ctx, client, target.chat, message, whatsmeow.SendRequestExtra{})
+		if err != nil {
 			writeSendError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
+		writeJSON(w, http.StatusOK, map[string]any{"completed": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 	case "star", "unstar":
 		address := appStateChatAddress(ctx, client, target.chat)
 		starred := request.Action == "star"
-		patch := appstate.PatchInfo{Type: appstate.WAPatchRegularHigh, Mutations: []appstate.MutationInfo{{
+		patch := appstate.PatchInfo{Type: appstate.WAPatchRegularHigh, Timestamp: time.Now(), Mutations: []appstate.MutationInfo{{
 			Index:     messageAppStateIndex(appstate.IndexStar, address, target),
 			Version:   2,
 			Operation: waServerSync.SyncdMutation_SET,
@@ -620,7 +621,12 @@ func (s *Server) operateChatMessage(ctx context.Context, w http.ResponseWriter, 
 			writeProviderError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
+		star := s.mapMessageStar(&events.Star{
+			ChatJID: address, MessageID: target.stanzaID, IsFromMe: target.fromMe,
+			Timestamp: patch.Timestamp, Action: &waSyncAction.StarAction{Starred: &starred},
+		})
+		s.publish(rpc.Event{Type: "message_star", MessageStar: star})
+		writeJSON(w, http.StatusOK, map[string]any{"completed": true, "messageStar": star})
 	case "delete-local":
 		address := appStateChatAddress(ctx, client, target.chat)
 		action := &waSyncAction.DeleteMessageForMeAction{DeleteMedia: proto.Bool(false)}

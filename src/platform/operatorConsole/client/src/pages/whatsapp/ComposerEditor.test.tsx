@@ -449,6 +449,18 @@ describe('composer pasted and dropped files', () => {
     }
   });
 
+  it('inserts the bridge before the final body close and preserves the earlier script', () => {
+    const reader = '<script>const text = "</body>";</script>';
+    const html = enableComposerFileBridge(`<meta http-equiv="Content-Security-Policy" content="script-src 'sha256-existing'"><body>${reader}İ</BODY>`);
+    expect(html).toContain(`${reader}İ<script>`);
+    expect(html.endsWith('</script></BODY>')).toBe(true);
+  });
+
+  it('leaves the page and its CSP intact without a closing body tag', () => {
+    const html = '<meta http-equiv="Content-Security-Policy" content="script-src \'sha256-existing\'"><body>';
+    expect(enableComposerFileBridge(html)).toBe(html);
+  });
+
   it('relays a drop and a clipboard image from the sandbox with a matching CSP hash', () => {
     const html = enableComposerFileBridge('<html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'sha256-existing\'"></head><body></body></html>');
     const script = /<script>([\s\S]+)<\/script>/u.exec(html)![1]!;

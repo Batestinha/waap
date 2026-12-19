@@ -7,7 +7,7 @@ import type { RuntimeContextBot } from '../../types';
 import { errorMessage } from '../../api/client';
 import {
   blockContactLabel, chatActionSuccess, chatRemovalActions, confirmChatRemoval, confirmContactBlock, confirmExitGroup, exitGroupLabel, exitGroupSuccess,
-  favouriteAction, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction, postContactAction, postExitGroup,
+  favouriteAction, isChatMuted, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction, postContactAction, postExitGroup,
   requireCompleted, type ChatOperation
 } from './conversationActions';
 import { cachedConversationCapabilities } from './conversationCapabilities';
@@ -58,9 +58,7 @@ export function useChatRowActions(props: {
       }
     }
 
-    const [archive, pin, read, unread] = organizeChatActions(chat);
-    const readActions = chat.markedUnread || (chat.unreadCount ?? 0) > 0 ? [read]
-      : chat.unreadCount == null ? [read, unread] : [unread];
+    const { archive, pin, reading } = organizeChatActions(chat);
     const chatReason = disabledReason ?? (caps?.chatActions === false ? 'The default sender does not support WhatsApp conversation operations.' : undefined);
     const muteReason = caps?.nativeMethods?.includes('operateNativeChatSettings') ? disabledReason : chatReason;
     const direct = (kind: string, label: string, reason: string | undefined): ChatListRowAction => ({
@@ -68,7 +66,7 @@ export function useChatRowActions(props: {
       onClick: () => { if (!reason) void run(() => apply({ kind })); }
     });
     const favourite = favouriteAction(chat.favourite === true);
-    const muted = Boolean(chat.mutedUntil && Date.parse(chat.mutedUntil) > Date.now());
+    const muted = isChatMuted(chat);
     const favouriteReason = disabledReason ?? (caps?.nativeMethods && !caps.nativeMethods.includes('operateNativeChatSettings')
       ? 'Synchronized chat organization is unavailable for this account.'
       : chat.favourite === undefined ? 'Favorite status is unavailable locally.' : undefined);
@@ -76,7 +74,7 @@ export function useChatRowActions(props: {
       ? 'Contact operations are unavailable for this account.' : undefined);
     const leaveReason = disabledReason ?? (caps?.group?.botIsMember === false ? 'The WhatsApp account is no longer in this group.' : undefined);
     return [
-      ...readActions.map(({ kind, label }) => direct(kind, label, chatReason)),
+      ...reading.map(({ kind, label }) => direct(kind, label, chatReason)),
       direct(pin.kind, pin.label, chatReason),
       muted ? direct('unmute', 'Unmute', muteReason) : {
         key: 'mute', label: 'Mute notifications', disabledReason: muteReason,

@@ -1,3 +1,4 @@
+import type { TrackSend } from './usePendingSends';
 import { api, withQueryParams } from '../../api/client';
 import type { SendVoice } from './voiceRecorder';
 
@@ -17,38 +18,53 @@ export function waitForDeliveryCheck(signal: AbortSignal) {
 }
 
 export function prepareVoiceSend(target: { runtimeBindingId: string; chatId: string },
-  quote: { quotedMessageId?: string; quotedChatId?: string }, pt: boolean): SendVoice {
+  quote: { quotedMessageId?: string; quotedChatId?: string }, pt: boolean, trackSend?: TrackSend): SendVoice {
   let attachmentId: string | undefined;
   const requestId = crypto.randomUUID();
   let outboxId: string | undefined;
   let retryFailedVoice = false;
-  return async (audio, signal, queued, viewOnce) => {
+  const enqueue = async (audio: Blob, viewOnce: boolean, signal?: AbortSignal) => {
+    const options = signal ? { signal } : {};
     if (!attachmentId) {
       const { id } = await api<{ id: string }>(withQueryParams('/api/v1/whatsapp/attachments', {
         runtimeBindingId: target.runtimeBindingId, filename: 'voice-recording', mimeType: audio.type.split(';')[0]!, voice: 'true'
-      }), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: audio, signal });
+      }), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: audio, ...options });
       attachmentId = id;
     }
+    const result = await api<{ outboxId: string }>('/api/v1/whatsapp/messages', {
+      method: 'POST', bodyJson: {
+        ...target, requestId, content: { kind: 'media', attachmentId, voice: true, ...(viewOnce ? { viewOnce } : {}), ...quote },
+        ...(retryFailedVoice ? { retryFailedVoice: true } : {})
+      }, ...options
+    });
+    if (!result.outboxId) throw new Error(pt ? 'Não foi possível confirmar o envio.' : 'Could not confirm the send.');
+    return result.outboxId;
+  };
+  return async (audio, signal, queued, viewOnce) => {
+    if (trackSend) {
+      const tracking = trackSend(requestId, { kind: 'media', voice: true, ...quote });
+      try {
+        tracking.queued(await enqueue(audio, viewOnce));
+        queued();
+      } catch (error) {
+        tracking.failed(error);
+        throw error;
+      }
+      return;
+    }
     if (!outboxId || retryFailedVoice) {
-      const result = await api<{ outboxId: string }>('/api/v1/whatsapp/messages', {
-        method: 'POST', bodyJson: {
-          ...target, requestId, content: { kind: 'media', attachmentId, voice: true, ...(viewOnce ? { viewOnce } : {}), ...quote },
-          ...(retryFailedVoice ? { retryFailedVoice: true } : {})
-        }, signal
-      });
-      outboxId = result.outboxId;
-      if (!outboxId) throw new Error(pt ? 'Não foi possível confirmar o envio.' : 'Could not confirm the send.');
+      outboxId = await enqueue(audio, viewOnce, signal);
       retryFailedVoice = false;
     }
     queued();
     const path = withQueryParams('/api/v1/whatsapp/delivery', { ...target, outboxId });
     while (!signal.aborted) {
-      const rows = await api<Array<{ id: string; status: string; lastError: string | null }>>(path, { signal });
+      const rows = await api<Array<{ id: string; status: string; lastError: string | null; operatorRetrySafe?: boolean }>>(path, { signal });
       const row = rows.find(item => item.id === outboxId);
       if (!row) throw new Error(pt ? 'Não foi possível confirmar a entrega.' : 'Could not confirm delivery.');
       if (row.status === 'SENT') return;
       if (row.status === 'FAILED') {
-        retryFailedVoice = true;
+        retryFailedVoice = row.operatorRetrySafe === true;
         throw new Error(row.lastError || (pt ? 'Não foi possível enviar a mensagem de voz.' : 'Could not send the voice message.'));
       }
       await waitForDeliveryCheck(signal);

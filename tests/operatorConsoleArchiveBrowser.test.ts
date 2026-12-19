@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { pendingMessageRetentionMs } from '../src/platform/operatorConsole/operatorPendingMessage';
 describe('shared operator archive browser', () => {
   it('refreshes thumbnails across the same crew as the initial conversation list', async () => {
     const db = {
@@ -82,6 +83,37 @@ describe('shared operator archive browser', () => {
       since: new Date('2026-10-01T00:00:00.000Z'), until: new Date('2026-10-05T00:00:00.000Z'),
       snapshotAt: new Date('2026-10-04T09:00:00.000Z')
     });
+  });
+
+  it('reads pending delivery only for the selected sending account and conversation and reserves Retry for its operator', async () => {
+    const createdAt = new Date();
+    const base = { createdAt, providerMessageId: null, operatorRetrySafe: true, lastError: 'Refused' };
+    const row = (status: string, operatorPrincipalId: string, requestId: string) => ({
+      ...base, status, operatorPrincipalId, id: 'outbox-' + requestId,
+      payloadJson: { kind: 'operator-message', operatorPrincipalId, requestId, content: { kind: 'text', text: 'Same text' } }
+    });
+    const db = { outboxMessage: { findMany: vi.fn(async ({ where }) => where.status === 'FAILED'
+      ? [row('FAILED', 'operator', 'a'), row('FAILED', 'another-operator', 'b')]
+      : where.status === 'SENT' ? [] : [row('PENDING', 'operator', 'c')]) } };
+    const operations = new OperatorConsoleOperationsService(db as never, loadConfig({
+      DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1',
+      SECRET_ENCRYPTION_KEY: '0'.repeat(64), WHATSAPP_ACCOUNT_ID: 'fixture-account', RUNTIME_BINDING_ID: 'fixture-runtime'
+    }));
+    const internals = operations as unknown as { runtimeContextFromBody(input: unknown): Promise<unknown> };
+    vi.spyOn(internals, 'runtimeContextFromBody').mockResolvedValue({ runtimeBindingId: 'sending-bot' });
+    await expect(operations.operatorDelivery({ runtimeBindingId: 'sending-bot', chatId: '123@g.us', transcript: 'true' }, 'operator'))
+      .resolves.toMatchObject([
+        { requestId: 'c', text: 'Same text', status: 'pending', canRetry: false },
+        { requestId: 'a', text: 'Same text', status: 'failed', canRetry: true, reason: 'Refused' },
+        { requestId: 'b', text: 'Same text', status: 'failed', canRetry: false, reason: 'Refused' }
+      ]);
+    for (const [query] of db.outboxMessage.findMany.mock.calls) {
+      expect(query.where).toMatchObject({ runtimeBindingId: 'sending-bot', chatId: { in: ['123@g.us'] }, operatorPrincipalId: { not: null } });
+    }
+    const failures = db.outboxMessage.findMany.mock.calls.find(([query]) => query.where.status === 'FAILED')?.[0];
+    expect(failures).toMatchObject({ where: { createdAt: { gte: expect.any(Date) } }, take: 20 });
+    expect(failures?.where.createdAt.gte.getTime()).toBeGreaterThanOrEqual(createdAt.getTime() - pendingMessageRetentionMs);
+    expect(failures?.where.createdAt.gte.getTime()).toBeLessThanOrEqual(Date.now() - pendingMessageRetentionMs);
   });
 
   it('keeps bot-session direction and loads page avatars in the waap archive viewer', async () => {

@@ -77,7 +77,17 @@ type ChatOrganizationAction struct {
 	Member *bool     `json:"member,omitempty"`
 }
 
+type MessageStar struct {
+	ChatID   string `json:"chatId"`
+	StanzaID string `json:"stanzaId"`
+	FromMe   bool   `json:"fromMe"`
+	Starred  bool   `json:"starred"`
+	At       string `json:"at"`
+}
+
 type Event struct {
+	PictureRemoved   bool                     `json:"pictureRemoved,omitempty"`
+	MessageStar      *MessageStar             `json:"messageStar,omitempty"`
 	ChatOrganization []ChatOrganizationAction `json:"chatOrganization,omitempty"`
 	GroupMessageSent *GroupMessageSent        `json:"groupMessageSent,omitempty"`
 	Receipts         []ChatReceipt            `json:"receipts,omitempty"`
@@ -791,6 +801,7 @@ type NormalizedMessageReaction struct {
 }
 
 type NormalizedMessageArchiveMetadata struct {
+	PinExpiresAt        string                            `json:"pinExpiresAt,omitempty"`
 	Version             int                               `json:"version"`
 	Disposition         string                            `json:"disposition"`
 	Reason              string                            `json:"reason,omitempty"`
@@ -838,7 +849,13 @@ type NativeMessageContent struct {
 	Tables   [][]NativeTableRow `json:"tables,omitempty"`
 }
 
+type AlbumAssociation struct {
+	ParentStanzaID string `json:"parentStanzaId"`
+	ItemIndex      *int32 `json:"itemIndex,omitempty"`
+}
+
 type NormalizedMessage struct {
+	AlbumAssociation  *AlbumAssociation                 `json:"albumAssociation,omitempty"`
 	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
 	NativeContent     *NativeMessageContent             `json:"nativeContent,omitempty"`
 	ID                string                            `json:"id"`

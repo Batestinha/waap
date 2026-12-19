@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFile,rm } from 'node:fs/promises';
 import { Readable } from 'node:stream';
+import sharp from 'sharp';
 import { afterEach,describe,expect,it,vi } from 'vitest';
 import { cleanupOperatorAttachments,openOperatorAttachment,operatorAttachmentResponse,storeOperatorAttachment } from '../src/platform/operatorConsole/operatorAttachmentStore';
+import { PACK_MAX_ANIMATED_BYTES, PACK_MAX_STILL_BYTES, PACK_STICKER_DIMENSION } from '../src/platform/transport/stickerPackConformance';
 const files:string[]=[];
 afterEach(async()=>{await Promise.all(files.splice(0).map(file=>rm(file,{force:true})));});
 function database(){const rows=new Map<string,Record<string,unknown>>();return {operatorConsoleAttachment:{findMany:vi.fn(async()=>[]),findFirst:vi.fn(async()=>null),create:vi.fn(async({data}:{data:Record<string,unknown>})=>{files.push(String(data.path));rows.set(String(data.id),data);return data;}),update:vi.fn(async({where,data}:{where:{id:string};data:Record<string,unknown>})=>{const row={...rows.get(where.id),...data};rows.set(where.id,row);return row;}),delete:vi.fn()},outboxMessage:{findFirst:vi.fn(async()=>null)}};}
@@ -14,6 +16,52 @@ describe('operator attachment lifecycle',()=>{
   const data={...db.operatorConsoleAttachment.create.mock.calls[0]![0].data,...db.operatorConsoleAttachment.update.mock.calls[0]![0].data};
   expect(data.runtimeBindingId).toBe('runtime-a');expect(data.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
   expect(result).not.toHaveProperty('path');expect(await readFile(String(data.path))).toEqual(bytes);
+ });
+ const frame = (background: string) => sharp({ create: {
+  width: PACK_STICKER_DIMENSION, height: PACK_STICKER_DIMENSION, channels: 4, background
+ } });
+ it.each([
+  {
+   name: 'transparent PNG declared as WebP', filename: 'e2e.webp', mimeType: 'image/webp',
+   make: () => frame('#dc543880').png().toBuffer(), pages: 1, keepBytes: false
+  },
+  {
+   name: 'JPEG', filename: 'trail.jpg', mimeType: 'image/jpeg',
+   make: () => frame('#427f65').jpeg().toBuffer(), pages: 1, keepBytes: false
+  },
+  {
+   name: 'still WebP declared as PNG', filename: 'still.png', mimeType: 'image/png',
+   make: () => frame('#427f6580').webp().toBuffer(), pages: 1, keepBytes: true
+  },
+  {
+   name: 'animated WebP', filename: 'animation.webp', mimeType: 'image/webp',
+   make: async () => sharp([
+    await frame('#427f6580').png().toBuffer(), await frame('#dc543880').png().toBuffer()
+   ], { join: { animated: true } }).webp({ delay: [100, 200], loop: 0 }).toBuffer(),
+   pages: 2, keepBytes: true
+  }
+ ])('stores $name as a WhatsApp-compliant WebP sticker', async ({ filename, mimeType, make, pages, keepBytes }) => {
+  const db = database();
+  const input = await make();
+  const limit = pages > 1 ? PACK_MAX_ANIMATED_BYTES : PACK_MAX_STILL_BYTES;
+  expect(input.length).toBeLessThanOrEqual(limit);
+  const result = await storeOperatorAttachment(db as never, 'runtime-a', Readable.from(input), filename, mimeType, false, true);
+  const storedPath = db.operatorConsoleAttachment.create.mock.calls[0]![0].data.path;
+  const stored = await readFile(String(storedPath));
+
+  expect(stored.toString('ascii', 0, 4)).toBe('RIFF');
+  expect(stored.toString('ascii', 8, 12)).toBe('WEBP');
+  expect(result).toMatchObject({ filename: filename.replace(/\.[^.]+$/, '.webp'), mimeType: 'image/webp', sizeBytes: stored.length });
+  expect(stored.length).toBeLessThanOrEqual(limit);
+  const image = sharp(stored, { animated: true });
+  const metadata = await image.metadata();
+  expect([metadata.width, metadata.pageHeight ?? metadata.height, metadata.pages ?? 1])
+   .toEqual([PACK_STICKER_DIMENSION, PACK_STICKER_DIMENSION, pages]);
+  if (filename === 'e2e.webp') {
+   const { channels } = await image.stats();
+   expect(channels[3]).toMatchObject({ min: 128, max: 128 });
+  }
+  if (keepBytes) expect(stored.equals(input)).toBe(true);
  });
  it('does not persist empty or failed uploads',async()=>{
   const db=database();await expect(storeOperatorAttachment(db as never,'runtime-a',Readable.from([]),'empty','text/plain')).rejects.toThrow('non-empty');

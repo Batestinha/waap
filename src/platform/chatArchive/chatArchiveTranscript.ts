@@ -97,6 +97,7 @@ export interface ChatArchiveTranscriptMessage {
 }
 
 export interface ChatArchiveTranscriptIdentity {
+  avatarIdentityId?: string | undefined;
   name: string;
   reference?: string | undefined;
   avatarDataUrl?: string | undefined;
@@ -596,6 +597,7 @@ export function transcriptIdentity(
   return {
     name,
     ...(reference && reference !== name ? { reference } : {}),
+    ...(identity?.identityId ? { avatarIdentityId: identity.identityId } : {}),
     ...(avatar ? { avatarDataUrl: avatar } : {})
   };
 }

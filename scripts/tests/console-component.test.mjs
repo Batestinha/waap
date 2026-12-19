@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -65,6 +65,26 @@ function commit(repo, message) {
   git(repo, 'commit', '-q', '-m', message);
   return git(repo, 'rev-parse', 'HEAD');
 }
+
+test('ownership with --repo checks imports in the working files', async (t) => {
+  const repo = await mkdtemp(path.join(tmpdir(), 'wabp-console-ownership-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await write(repo, { ...files, 'src/runtime/main.ts': "import '../console/page';\n" });
+  const check = async () => {
+    const logPath = path.join(repo, 'ownership.log');
+    const log = await open(logPath, 'w');
+    try {
+      const { status } = spawnSync(process.execPath, [tool, 'ownership', '--repo', repo], { stdio: ['ignore', log.fd, log.fd] });
+      return { status, output: await readFile(logPath, 'utf8') };
+    } finally { await log.close(); }
+  };
+  const invalid = await check();
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.output, /src\/runtime\/main\.ts -> src\/console\/page\.tsx/);
+  await write(repo, { 'src/runtime/main.ts': files['src/runtime/main.ts'] });
+  const valid = await check();
+  assert.equal(valid.status, 0, valid.output);
+});
 
 async function changeOf(t, changes) {
   const { repo, base } = await repository(t);
