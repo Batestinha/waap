@@ -264,6 +264,7 @@ const shots = [
     [`${113 + index * 2}-pending-${state}-desktop`, composerChat + '&pending=' + state, 1440, 1000],
     [`${114 + index * 2}-pending-${state}-phone`, composerChat + '&pending=' + state, 412, 915]
   ]),
+  ['119-composer-stickers-waiting-desktop', composerChat + '&composer=stickers-waiting', 1440, 1000],
 ];
 
 async function waitForState(page, description, read, matches) {
@@ -775,7 +776,14 @@ async function checkComposerAddition(page, name) {
       await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
       await clickTarget(page, '::-p-aria([name="Stickers"][role="radio"])');
       await page.waitForSelector('button[aria-label="Choose recent sticker 1"] img', { visible: true });
-      await page.waitForSelector('button[aria-label="Choose favourite sticker 1"] img', { visible: true });
+      const firstFavourite = 'button[aria-label="Choose favourite sticker 1"] img';
+      await page.waitForSelector(firstFavourite, { visible: true });
+      await page.waitForFunction(selector => document.querySelector(selector)?.naturalWidth > 0, {}, firstFavourite);
+      if (name.includes('-stickers-waiting-')) {
+        await page.waitForFunction(() => window.fixtureStickerRateLimited === true);
+        await page.waitForSelector('button[aria-label="Choose favourite sticker 2"] [data-ui="spin"]', { visible: true });
+        await page.waitForSelector('button[aria-label="Choose favourite sticker 3"] svg.lucide-image-off', { visible: true });
+      }
     }
     if (name.includes('-stickers-')) return;
     const checkPreview = async () => {

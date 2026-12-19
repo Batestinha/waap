@@ -283,6 +283,7 @@ declare global {
     fixtureTheme?: 'light' | 'dark';
     fixtureTranscripts?: Record<string, { html: string; total: number }>;
     fixtureWebStatus: WhatsAppWebStatus;
+    fixtureStickerRateLimited?: boolean;
     emitFixtureTyping?: () => Promise<boolean>;
     advanceFixtureSend?: (stage: 'sent' | 'archived') => void;
   }
@@ -449,6 +450,17 @@ if (composerShot?.startsWith('recorder-')) {
   if (path === '/api/v1/whatsapp/stickers/favorites') return ok({
     items: ['a', 'b', 'c'].map(value => ({ id: value.repeat(64) })), hasMore: false, nextOffset: 3, total: 3,
   });
+  const favoriteImage = /^\/api\/v1\/whatsapp\/stickers\/favorites\/([a-f0-9]+)\/image$/.exec(path);
+  if (favoriteImage) {
+    if (composerShot === 'stickers-waiting') {
+      if (favoriteImage[1] === 'b'.repeat(64)) {
+        window.fixtureStickerRateLimited = true;
+        return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+      }
+      if (favoriteImage[1] === 'c'.repeat(64)) return new Response(null, { status: 404 });
+    }
+    return localFetch(path + u.search, opts);
+  }
   if (path.endsWith('/attachment') && path.startsWith('/api/v1/whatsapp/stickers/favorites/')) return ok({
     id: '9254bb68-c553-4276-9ada-268be0d9bd01', filename: 'Trail.webp', mimeType: 'image/webp', sizeBytes: 1200,
   });
