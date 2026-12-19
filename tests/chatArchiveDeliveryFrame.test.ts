@@ -31,4 +31,35 @@ describe('operator archive delivery frame', () => {
     expect(window.getSelection()).toBe(selection);
     expect(window.scrollY).toBe(72);
   });
+
+  it('updates and removes a mounted avatar in place after an authenticated frame patch', () => {
+    const parent = { postMessage: vi.fn() };
+    const tokens = new Set(['avatar', 'avatar-image', 'archive-avatar-old']);
+    const avatar = {
+      dataset: { archiveAvatarKey: 'person', archiveAvatarInitial: 'A' },
+      classList: {
+        [Symbol.iterator]: () => tokens.values(),
+        remove: (name: string) => tokens.delete(name),
+        toggle: (name: string, active: boolean) => active ? tokens.add(name) : tokens.delete(name)
+      },
+      textContent: '',
+      closest: () => ({ dataset: { archiveMessageId: 'message' } }),
+      append: vi.fn()
+    };
+    const document = { documentElement: { lang: 'en' }, querySelectorAll: () => [avatar], createElement: () => ({}) };
+    let dispatch: (event: { source: object; data: object }) => void = () => undefined;
+    const window = { parent, addEventListener: (_event: string, handler: typeof dispatch) => { dispatch = handler; } };
+    runInNewContext(ARCHIVE_DELIVERY_FRAME_SCRIPT, { document, window });
+    const envelope = { channel: 'wabp.archive-delivery', requestId: 7 };
+    dispatch({ source: parent, data: { ...envelope, type: 'request-avatars' } });
+    expect(parent.postMessage).toHaveBeenCalledWith({ ...envelope, type: 'avatar-messages', ids: ['message'] }, '*');
+    dispatch({ source: parent, data: { ...envelope, type: 'patch-avatars', avatars: { person: 'data:image/svg+xml,<svg>' } } });
+    expect(avatar.append).not.toHaveBeenCalled();
+    dispatch({ source: parent, data: { ...envelope, type: 'patch-avatars', avatars: { person: 'data:image/png;base64,QQ==' } } });
+    expect(avatar.append).toHaveBeenCalledWith(expect.objectContaining({ src: 'data:image/png;base64,QQ==' }));
+    expect(tokens.has('archive-avatar-old')).toBe(false);
+    dispatch({ source: parent, data: { ...envelope, type: 'patch-avatars', avatars: { person: null } } });
+    expect(avatar.textContent).toBe('A');
+    expect(tokens.has('avatar-fallback')).toBe(true);
+  });
 });

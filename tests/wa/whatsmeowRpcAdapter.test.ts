@@ -3155,6 +3155,20 @@ describe('WhatsmeowRpcAdapter', () => {
     })).rejects.toThrow(expectedField);
   });
 
+  it('passes person and group picture changes to the archive queue without downloading', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const onPictureChanged = vi.fn(async () => {});
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, onPictureChanged });
+    const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent.bind(adapter);
+    await handle({ type: 'picture', chatId: '123@lid', at: '2026-12-18T23:53:00Z' });
+    await handle({ type: 'picture', chatId: '123@g.us', pictureRemoved: true, at: '2026-12-18T23:53:00Z' });
+    await handle({ type: 'picture', chatId: 'status@broadcast' });
+    expect(onPictureChanged.mock.calls).toEqual([
+      ['123@lid', undefined], ['123@g.us', new Date('2026-12-18T23:53:00Z')]
+    ]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('passes accepted group send totals through to the account observer', async () => {
     const onGroupMessageSent = vi.fn(async () => {});
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>(),

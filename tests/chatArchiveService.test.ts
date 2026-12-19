@@ -1955,7 +1955,7 @@ describe('ChatArchiveService', () => {
       buffer: Buffer.from(`avatar:${wid}`),
       mimeType: 'image/jpeg'
     }));
-    const avatarUpsert = vi.fn(async () => ({ id: 'avatar-row' }));
+    const createAvatars = vi.fn(async () => ({ count: 1 }));
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupCommunityMetadata: { findFirst: vi.fn(async () => ({ linkedParentChatId: 'community@g.us' })) },
       waMessage: {
@@ -1973,7 +1973,7 @@ describe('ChatArchiveService', () => {
       },
       waArchiveAvatar: {
         findUnique: vi.fn(async () => null),
-        upsert: avatarUpsert
+        createMany: createAvatars
       }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -2014,13 +2014,14 @@ describe('ChatArchiveService', () => {
       'carol@lid',
       'david@c.us'
     ]);
-    expect(avatarUpsert).toHaveBeenCalledTimes(6);
+    expect(createAvatars).toHaveBeenCalledTimes(6);
   });
 
-  it('indexes retained avatars by stable identity id without probing sibling addresses', async () => {
+  it('indexes retained avatars by stable identity ID and probes only verified sibling addresses', async () => {
     const avatarFindMany = vi.fn(async () => [{
       wid: 'alice@c.us',
       mimeType: 'image/jpeg',
+      refreshedAt: new Date(1), binding: { account: { wid: null, identityId: null } },
       storageKey: 'test-bot/avatar-alice.bin'
     }]);
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
@@ -2060,7 +2061,7 @@ describe('ChatArchiveService', () => {
       ['identity-alice', `data:image/jpeg;base64,${Buffer.from('alice-avatar').toString('base64')}`]
     ]));
     expect(avatarFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ wid: { in: ['alice@c.us'] } })
+      where: expect.objectContaining({ wid: { in: ['alice@c.us', 'alice@s.whatsapp.net', 'alice-device@lid'] } })
     }));
   });
 
@@ -2075,10 +2076,12 @@ describe('ChatArchiveService', () => {
         findMany: vi.fn(async () => [{
           wid: 'alice@c.us',
           mimeType: 'image/jpeg',
+          refreshedAt: new Date(1), binding: { account: { wid: null, identityId: null } },
           storageKey: 'test-bot/avatar-alice.bin'
         }, {
           wid: 'bob@c.us',
           mimeType: 'image/jpeg',
+          refreshedAt: new Date(1), binding: { account: { wid: null, identityId: null } },
           storageKey: 'test-bot/avatar-bob.bin'
         }])
       }

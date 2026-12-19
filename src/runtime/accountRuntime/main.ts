@@ -1,3 +1,4 @@
+import { archiveAvatarHintId } from '../../platform/chatEvents/chatEventContract';
 import { canEditArchivedMessage, canForwardArchivedMessage, editCaptionTypes, isPairedMessageAction, messageActionPair, pairedMessageAction, readMessageActionState } from '../../platform/chatState/messageActionState';
 import { chatAddresses } from '../../platform/chatState/chatStateReads';
 import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from '../../platform/transport/groupSnapshotCache';
@@ -384,12 +385,16 @@ async function main(): Promise<void> {
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
   const chatEvents = createRedisChatEventPublisher(config.REDIS_URL, config.RUNTIME_BINDING_ID);
+  const avatarChanged = () => chatEvents.publish(archiveAvatarHintId, 'state');
   const chatState = new ChatStateStore(prisma, config.RUNTIME_BINDING_ID, chatEvents);
   const groupSnapshots = createRedisGroupSnapshotCache(config.REDIS_URL);
   const runtimeTransport = createRuntimeTransport(config, {
     restrictionDb: prisma,
     groupSnapshots,
     chatStateObserver: chatState,
+    onPictureChanged: async (wid, removedAt) => {
+      if (await chatArchive.requestChangedAvatar(wid, currentBotWid, removedAt)) avatarChanged();
+    },
     companion: await reserveCompanion(prisma, config.WHATSAPP_ACCOUNT_ID, config.WHATSAPP_SESSION_ID),
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
@@ -1863,22 +1868,26 @@ async function main(): Promise<void> {
   let outboxWorker: Awaited<ReturnType<typeof createOutboxDeliveryWorker>> | undefined;
   let runtimeDraining = false;
   let refreshingConversationAvatars = false;
-  const canRefreshConversationAvatars = () => !runtimeDraining && runtimeStatus.whatsappReady;
+  const canRefreshConversationAvatars = () => !runtimeDraining && !presentationInFlight && runtimeStatus.whatsappReady;
   const conversationAvatarTimer = setInterval(() => {
     const read = runtimeTransport.readProfilePicture?.bind(runtimeTransport);
     if (!read || refreshingConversationAvatars || !canRefreshConversationAvatars()) return;
     refreshingConversationAvatars = true;
-    void chatArchive.refreshRequestedAvatars(read, canRefreshConversationAvatars)
+    void chatArchive.refreshRequestedAvatars(read, canRefreshConversationAvatars, avatarChanged)
       .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Conversation avatar refresh deferred'))
       .finally(() => { refreshingConversationAvatars = false; });
   }, 30_000).unref();
   let presentationTimer: ReturnType<typeof setInterval> | undefined;
   let presentationInFlight = false;
-  const syncPresentation = () => {
+  const syncPresentation = (repairPicture = false) => {
     const ready = () => !runtimeDraining && runtimeStatus.whatsappReady && currentBotIdentityId !== undefined;
     if (!ready() || presentationInFlight) return;
     presentationInFlight = true;
-    void syncBotPresentation({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, transport, ready })
+    return syncBotPresentation({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, transport, ready, repairPicture,
+      storePicture: async (picture, syncedAt) => {
+        if (currentBotWid && await chatArchive.storeAccountAvatar(currentBotWid, picture, syncedAt)) avatarChanged();
+      }
+    })
       .catch(error => logger.warn({ error: describeRuntimeError(error) }, 'WhatsApp profile sync failed'))
       .finally(() => { presentationInFlight = false; });
   };
@@ -2067,10 +2076,6 @@ async function main(): Promise<void> {
       }
       currentBotWid = normalizedBotWid;
       currentBotIdentityId = (await identityAddresses.resolveStableIdentity(normalizedBotWid)).identityId;
-      if (runtimeTransport.downloadProfilePicture) {
-        void chatArchive.refreshAccountProfilePicture(normalizedBotWid, wid => runtimeTransport.downloadProfilePicture!(wid))
-          .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Account profile picture refresh unavailable'));
-      }
       runtimeStatus.whatsappReady = true;
       runtimeStatus.state = 'ready';
       chatOrganizationSeed.ready(normalizedBotWid);
@@ -2080,8 +2085,9 @@ async function main(): Promise<void> {
       delete runtimeStatus.qrCode;
       delete runtimeStatus.lastError;
       flowEngine.markTransportReady();
-      syncPresentation();
-      presentationTimer ??= setInterval(syncPresentation, 30_000).unref();
+      void syncPresentation(true)?.then(() => chatArchive.queueAccountAvatar(normalizedBotWid))
+        .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Account profile picture refresh unavailable'));
+      presentationTimer ??= setInterval(() => { void syncPresentation(); }, 30_000).unref();
       const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
       if (runReadyHooks || source === 'ready-event') {
         void checkArchiveAfterReady(runtimeStatus.lastDisconnectedAt ? Date.parse(runtimeStatus.lastDisconnectedAt) : interruptedAt)

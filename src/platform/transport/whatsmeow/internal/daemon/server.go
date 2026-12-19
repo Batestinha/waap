@@ -3361,6 +3361,10 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
 		s.observeWhatsAppMessage(event)
+	case *events.Picture:
+		if picture := pictureChangedEvent(event); picture != nil {
+			s.publish(*picture)
+		}
 	case *events.ChatPresence:
 		if event.IsFromMe || event.Chat.IsEmpty() || event.Sender.IsEmpty() {
 			return
@@ -3520,7 +3524,9 @@ func (s *Server) currentBotAliasStrings() []string {
 }
 
 func (s *Server) publish(event rpc.Event) bool {
-	event.At = time.Now().UTC().Format(time.RFC3339Nano)
+	if event.Type != "picture" || event.At == "" {
+		event.At = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	return s.broker.Publish(event)
 }
 
@@ -7622,6 +7628,16 @@ func jidAliases(jid types.JID) []types.JID {
 		aliases = appendUniqueJID(aliases, types.NewJID(jid.User, types.DefaultUserServer))
 	}
 	return aliases
+}
+
+func pictureChangedEvent(event *events.Picture) *rpc.Event {
+	switch event.JID.Server {
+	case types.DefaultUserServer, types.LegacyUserServer, types.HiddenUserServer, types.GroupServer:
+		if event.JID.User != "" {
+			return &rpc.Event{Type: "picture", ChatID: platformUserWid(event.JID), PictureRemoved: event.Remove, At: event.Timestamp.UTC().Format(time.RFC3339Nano)}
+		}
+	}
+	return nil
 }
 
 func platformUserWid(jid types.JID) string {

@@ -255,6 +255,10 @@ const shots = [
   ['110-composer-message-menu-active-desktop', composerChat + '&composer=message-menu-active', 1440, 1000],
   ['111-composer-message-menu-inactive-phone', composerChat + '&composer=message-menu-inactive', 412, 915],
   ['112-composer-message-menu-active-phone', composerChat + '&composer=message-menu-active', 412, 915],
+  ...['sending', 'restarting', 'failed'].flatMap((state, index) => [
+    [`${113 + index * 2}-pending-${state}-desktop`, composerChat + '&pending=' + state, 1440, 1000],
+    [`${114 + index * 2}-pending-${state}-phone`, composerChat + '&pending=' + state, 412, 915]
+  ]),
 ];
 
 async function waitForState(page, description, read, matches) {
@@ -575,11 +579,10 @@ async function checkMediaShot(page, name) {
   assert.equal((await page.$$('.composer-tray-thumbnail')).length, three ? 3 : retry ? 2 : 1);
   if (retry) {
     await clickTarget(page, 'button[aria-label="Send 2 items"]');
-    await page.waitForSelector('::-p-text(The document could not be delivered.)', { visible: true });
-    assert.equal((await page.$$('.composer-tray-thumbnail')).length, 1);
-    const retryButton = 'button[aria-label="Retry (1)"]';
-    await page.waitForSelector(retryButton, { visible: true });
-    await page.hover(retryButton);
+    const frame = await archiveFrame(page);
+    const failed = '[data-archive-pending-status="failed"]';
+    await frame.waitForSelector(failed + ' .archive-pending-actions button', { visible: true });
+    assert.match(await frame.$eval(failed, node => node.textContent), /The document could not be delivered/);
   }
   if (name.includes('-editor-')) {
     await clickTarget(page, 'button[aria-label="Edit photo"]');
@@ -836,11 +839,9 @@ async function checkComposerShot(page, name) {
       await clickTarget(page, viewOnce);
       assert.equal(await page.$eval(viewOnce, node => node.getAttribute('aria-pressed')), 'true');
       await clickTarget(page, 'button[aria-label="Send voice message"]');
-      const retry = '.voice-recorder button[aria-label="Retry"]';
-      await page.waitForSelector(retry, { visible: true });
-      assert.ok(await page.$eval(retry, node => !node.disabled && node.offsetWidth <= 48 && node.offsetHeight <= 48));
-      await page.waitForSelector('.voice-recorder button[aria-label="Play recording"]', { visible: true });
-      assert.match(await page.$eval('.voice-recorder', node => node.textContent), /could not be delivered/);
+      const failed = '[data-archive-pending-status="failed"]';
+      await frame.waitForSelector(failed + ' .archive-pending-actions button', { visible: true });
+      assert.match(await frame.$eval(failed, node => node.textContent), /The voice message could not be delivered/);
     }
     return;
   }
@@ -952,6 +953,25 @@ async function checkShot(page, name, click) {
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
   if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
   if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
+  if (name.includes('-pending-')) {
+    await page.waitForSelector(composerInput, { visible: true });
+    await page.click(composerInput);
+    await page.keyboard.type('I will bring the *spare map*.');
+    await page.keyboard.press('Enter');
+    const frame = await archiveFrame(page);
+    const state = name.includes('-failed-') ? 'failed' : 'pending';
+    const bubble = `[data-archive-pending-status="${state}"]`;
+    await frame.waitForSelector(bubble, { visible: true });
+    assert.match(await frame.$eval(bubble + ' .body', node => node.textContent), /I will bring the spare map/);
+    if (state === 'failed') {
+      assert.match(await frame.$eval(bubble, node => node.textContent), /WhatsApp refused the message/);
+      assert.deepEqual(await frame.$$eval(bubble + ' .archive-pending-actions button', nodes => nodes.map(node => node.textContent)), ['Retry', 'Dismiss']);
+    } else {
+      await frame.waitForSelector(bubble + ' .archive-pending-clock', { visible: true });
+      if (name.includes('-restarting-')) await frame.waitForFunction(selector =>
+        document.querySelector(selector)?.textContent === 'Waiting for the bot to restart', {}, bubble + ' .archive-pending-wait');
+    }
+  }
   if (composerStates.some(state => name.includes(`-composer-${state}-`)) || /-composer-(poll|location)-form-/.test(name)) {
     await checkComposerShot(page, name);
   }

@@ -1,3 +1,7 @@
+import { operatorEchoRequests } from '../outbox/operatorMessageEcho';
+import { archiveMessageKey } from '../chatArchive/chatArchiveMessageKey';
+import { previewOperatorMessage, type OperatorPendingMessage } from './operatorPendingMessage';
+import { archiveAvatarToken } from '../chatArchive/archiveAvatarChoice';
 import { canEditArchivedMessage, canForwardArchivedMessage, isArchivedMessageRevoked, pairedMessageAction, readMessageActionState } from '../chatState/messageActionState';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey } from '../transport/messageIds';
 import { chatEventId } from '../chatEvents/chatEvents';
@@ -100,7 +104,7 @@ import {
 } from '../governance/scopes/scopeDuplicationService';
 import { AuditService } from '../audit';
 import { OpsService } from '../operations';
-import { OutboxService } from '../outbox/outboxService';
+import { OutboxService, type OutboxPayload } from '../outbox/outboxService';
 import {
   createOutboxDeliveryQueue,
   createOutboxWakeCallback
@@ -303,6 +307,7 @@ const chatArchiveDeliveryInputSchema = z.object({
   viewerBindingId: requiredRuntimeBindingIdSchema.optional(),
   perspective: z.literal('account').optional(),
   chatId: requiredArchiveQueryParam,
+  avatars: z.literal(true).optional(),
   messageIds: z.array(z.string().min(1).max(160)).min(1).max(200)
 }).strict();
 const chatArchiveLocationInputSchema = z.object({
@@ -1631,7 +1636,7 @@ export class OperatorConsoleOperationsService {
     if (body.retryFailedVoice || body.retryFailedMedia) {
       const unavailable = body.retryFailedVoice ? 'This voice note is unavailable.' : 'This media message is unavailable.';
       if (!existing || existing.operatorPrincipalId !== operatorPrincipalId) throw httpError(404, unavailable);
-      const result = await this.retryOutboxForRuntime(context, { id: existing.id });
+      const result = await this.retryOutboxForRuntime(context, { id: existing.id, requireSafeOperatorRetry: true });
       if (result.kind === 'not-found') throw httpError(404, unavailable);
       if (result.kind === 'updated') await this.auditOperatorConsoleSystemAction('operator_console.message.queued', {
         runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, outboxId: existing.id,
@@ -1672,15 +1677,60 @@ export class OperatorConsoleOperationsService {
     return { accepted };
   }
 
-  async operatorDelivery(input:unknown) {
-    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid().optional() }).parse(input);
+  async operatorDelivery(input: unknown, operatorPrincipalId?: string) {
+    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid().optional(), transcript: z.literal('true').optional() }).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return this.db.outboxMessage.findMany({
-      where: { runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, operatorPrincipalId: { not: null },
-        ...(body.outboxId ? { id: body.outboxId } : {}) },
-      orderBy: { createdAt: 'desc' }, take: 20,
-      select: { id: true, status: true, createdAt: true, sentAt: true, lastError: true, providerMessageId: true },
+    const aliases = body.transcript && !body.chatId.endsWith('@g.us')
+      ? await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [] : [];
+    const addresses = chatAddresses({ chatId: body.chatId, bindingId: context.runtimeBindingId, aliases });
+    const where = { runtimeBindingId: context.runtimeBindingId, chatId: body.transcript ? { in: addresses } : body.chatId,
+      operatorPrincipalId: { not: null },
+      ...(body.outboxId ? { id: body.outboxId } : {}) };
+    const orderBy = [{ createdAt: 'desc' }, { id: 'desc' }] satisfies Prisma.OutboxMessageOrderByWithRelationInput[];
+    if (!body.transcript) return this.db.outboxMessage.findMany({
+      where, orderBy, take: 20,
+      select: { id: true, status: true, createdAt: true, sentAt: true, lastError: true, providerMessageId: true, operatorRetrySafe: true }
     });
+    const [active, failed, completed] = await Promise.all([
+      this.db.outboxMessage.findMany({ where: { ...where, status: { in: ['PENDING', 'RETRYING'] } }, orderBy, take: 50 }),
+      this.db.outboxMessage.findMany({ where: { ...where, status: 'FAILED' }, orderBy, take: 20 }),
+      this.db.outboxMessage.findMany({ where: { ...where, status: 'SENT', sentAt: { gte: new Date(Date.now() - 3 * 60_000) } }, orderBy, take: 20 })
+    ]);
+    const archive = this.chatArchiveForRuntime(context, 'account');
+    return Promise.all([...active, ...failed, ...completed].flatMap(row => {
+      const payload = row.payloadJson as OutboxPayload | null;
+      if (payload?.kind !== 'operator-message') return [];
+      return [(async (): Promise<OperatorPendingMessage> => {
+        const { content } = payload;
+        const quoted = 'quotedMessageId' in content && content.quotedMessageId;
+        // A quote from another conversation can carry private context.
+        const quote = quoted && (!content.quotedChatId || addresses.includes(content.quotedChatId)) && row.status !== 'SENT'
+          ? await archive.getMessageDetail({ chatId: body.chatId, waMsgId: quoted }).catch(() => null) : null;
+        return {
+          ...previewOperatorMessage(content, quote ? { author: quote.authorIdentity?.displayName, text: quote.bodyText.slice(0, 280) } : undefined),
+          requestId: payload.requestId, outboxId: row.id, createdAt: row.createdAt.getTime(),
+          status: row.status === 'SENT' ? 'sent' : row.status === 'FAILED' ? 'failed' : 'pending',
+          ...(row.providerMessageId ? { providerMessageId: row.providerMessageId } : {}),
+          ...(row.status === 'FAILED' && row.lastError ? { reason: row.lastError } : {}),
+          canRetry: row.status === 'FAILED' && row.operatorRetrySafe && row.operatorPrincipalId === operatorPrincipalId
+        };
+      })()];
+    }));
+  }
+
+  async operatorRetryDelivery(input: unknown, operatorPrincipalId: string) {
+    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid() }).strict().parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const aliases = body.chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [];
+    const addresses = chatAddresses({ chatId: body.chatId, bindingId: context.runtimeBindingId, aliases });
+    const row = await this.db.outboxMessage.findFirst({ where: {
+      id: body.outboxId, chatId: { in: addresses }, runtimeBindingId: context.runtimeBindingId,
+      operatorPrincipalId, status: 'FAILED', operatorRetrySafe: true
+    }, select: { id: true } });
+    if (!row) throw httpError(409, 'This send cannot be safely retried.');
+    const result = await this.retryOutboxForRuntime(context, { id: row.id, requireSafeOperatorRetry: true });
+    if (result.kind === 'not-found') throw httpError(409, 'This send cannot be safely retried.');
+    return { outboxId: row.id };
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {
@@ -3118,7 +3168,7 @@ export class OperatorConsoleOperationsService {
 
   private async retryOutboxForRuntime(
     context: SelectedRuntimeContext,
-    input: { id: string; actorIdentityId?: string }
+    input: { id: string; actorIdentityId?: string; requireSafeOperatorRetry?: boolean }
   ) {
     const outboxQueue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {
@@ -3870,6 +3920,13 @@ export class OperatorConsoleOperationsService {
     const perspective = conversationPerspective(parsed);
     const archive = perspective === 'account' ? this.chatArchiveForRuntime(context, perspective)
       : (await this.crewArchiveReader(context, crewRoleOf(await readCrews(this.db), context.runtimeBindingId)?.crew)).service;
+    if (parsed.avatars) {
+      const crew = parsed.viewerBindingId ? crewRoleOf(await readCrews(this.db), context.runtimeBindingId)?.crew : undefined;
+      const avatarReader = crew ? await this.crewInboxAvatarArchive(context, crew) : archive;
+      const avatars = await archive.avatarDataUrlUpdates(parsed.chatId, parsed.messageIds.slice(0, 100), avatarReader,
+        MAX_EMBEDDED_AVATAR_DATA_URL_CHARS);
+      return Object.fromEntries([...avatars].map(([identity, data]) => [archiveAvatarToken(identity), data]));
+    }
     const messages = await archive.operatorDeliveryMessages(parsed.chatId, parsed.messageIds);
     const owned = await archiveOwnedMessages(this.db, viewer, messages);
     return Object.fromEntries(await transcriptDelivery(this.db, viewer, messages.filter(message => owned.has(message.searchDocumentId))));
@@ -3910,17 +3967,45 @@ export class OperatorConsoleOperationsService {
     });
     const exporter = new ChatArchiveExportService(archive, this.chatArchiveAccessForRuntime(context));
     const [chat] = await archive.listChats({ chatIds: [parsed.chatId], includeExpired: false });
-    const avatarDataUrls = await archive.avatarDataUrlsForMessages(renderedDetails, {
+    const crew = parsed.viewerBindingId ? crewRoleOf(await readCrews(this.db), context.runtimeBindingId)?.crew : undefined;
+    const avatarReader = crew ? await this.crewInboxAvatarArchive(context, crew) : archive;
+    const avatarDataUrls = await avatarReader.avatarDataUrlsForMessages(renderedDetails, {
       maxDataUrlCharacters: MAX_EMBEDDED_AVATAR_DATA_URL_CHARS, prioritizeMessageOrder: true
     });
     const embeddedOwnMessageIds = await archiveOwnedMessages(this.db, viewerBindingId, renderedDetails);
     const operatorDelivery = parsed.mediaOnly ? undefined
       : await transcriptDelivery(this.db, viewerBindingId, renderedDetails.filter(message => embeddedOwnMessageIds.has(message.searchDocumentId)));
+    const outboxAddresses = new Set([parsed.chatId, ...renderedDetails.map(detail => detail.chatId)]);
+    if (parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size && !parsed.chatId.endsWith('@g.us')) {
+      const aliases = await new IdentityAddressService(this.db).savedPrivateAddresses(parsed.chatId) ?? [];
+      for (const id of chatAddresses({ chatId: parsed.chatId, bindingId: viewerBindingId, aliases })) outboxAddresses.add(id);
+    }
+    const outbox = parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size ? await this.db.outboxMessage.findMany({
+      where: { runtimeBindingId: viewerBindingId, chatId: { in: [...outboxAddresses] }, operatorPrincipalId: { not: null },
+        OR: [{ status: { in: ['PENDING', 'RETRYING', 'FAILED'] } }, { createdAt: { gte: new Date(Date.now() - 3 * 60_000) } }] },
+      select: { runtimeBindingId: true, chatId: true, payloadJson: true, providerMessageId: true },
+      orderBy: { createdAt: 'desc' }, take: 70
+    }) : [];
+    const requestsByChat = new Map<string, Map<string, string>>();
+    const operatorMessageContexts = new Map(renderedDetails.map(detail => {
+      const fromMe = embeddedOwnMessageIds.has(detail.searchDocumentId);
+      const providerKey = archiveMessageKey(detail.chatId, detail.waMsgId);
+      let requests = requestsByChat.get(detail.chatId);
+      if (fromMe && !requests) {
+        requests = operatorEchoRequests(outbox, detail.chatId);
+        requestsByChat.set(detail.chatId, requests);
+      }
+      return [detail.searchDocumentId, {
+        providerMessageId: detail.waMsgId, providerKey, requestId: fromMe ? requests?.get(providerKey) : undefined, fromMe,
+        senderName: detail.authorIdentity?.displayName || (detail.fromMe ? 'This account' : 'Unknown participant'),
+        sender: detail.authorIdentity?.referenceWid || detail.authorWid || undefined
+      }] as const;
+    }));
     const document = await exporter.exportAuthorizedMessages({
       avatarDataUrls, embeddedOwnMessageIds, operatorDelivery,
       chatId: parsed.chatId, chatTitle: chat?.chatDisplayName || chat?.groupDisplayName || parsed.chatId,
       format: 'html', messages: renderedDetails,
-      operatorMessageContexts: new Map(renderedDetails.map(detail=>[detail.searchDocumentId,{providerMessageId:detail.waMsgId,fromMe:embeddedOwnMessageIds.has(detail.searchDocumentId),senderName:detail.authorIdentity?.displayName || (detail.fromMe?'This account':'Unknown participant'),...((detail.authorIdentity?.referenceWid || detail.authorWid)?{sender:(detail.authorIdentity?.referenceWid || detail.authorWid)!}:{})}])),
+      operatorMessageContexts,
       presentation: 'embedded', order: parsed.order ?? 'desc', locale, maxBytes: 50 * 1024 * 1024,
       mediaBrowser: parsed.mediaOnly, deferredMedia: parsed.deferredMedia, offerStickerSend: false, generatedAt: new Date(page.pageInfo.asOf),
       ...(parsed.includeTimelineEvents && criteria.since ? {

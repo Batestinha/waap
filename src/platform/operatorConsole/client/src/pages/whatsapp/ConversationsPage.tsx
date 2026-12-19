@@ -1,3 +1,5 @@
+import { usePendingSends } from './usePendingSends';
+import { archiveAvatarHintId } from '../../../../../chatEvents/chatEventContract';
 import { useChatOpening } from './openingUnread';
 import { useChatPresence } from './useChatPresence';
 import { Section, ComboRow } from '../../components/modern';
@@ -132,11 +134,13 @@ export function ConversationsPage(props: RoutedPageProps) {
   const page = useCrewInbox(listKey, props.refreshKey, props.onAuthLost);
   const inboxItems = page.data?.items ?? [];
   const [refreshedAvatars, setRefreshedAvatars] = useState<{ listKey: string; photos: Map<string, ChatAvatarUpdate> }>();
+  const avatarGeneration = useRef(0);
   useChatAvatarRefresh(crewId, inboxChats(inboxItems).map(item => item.chat.id), crewId ? async (chatIds, signal) => {
+    const generation = avatarGeneration.current;
     const response = await api<{ result: ChatAvatarUpdate[] }>('/api/v1/operator-console/actions/crew.inbox.avatars', {
       method: 'POST', bodyJson: { crewId, chatIds }, signal
     });
-    return Array.isArray(response.result) ? response.result : [];
+    return avatarGeneration.current === generation && Array.isArray(response.result) ? response.result : [];
   } : undefined, avatars => setRefreshedAvatars(previous => {
     const photos = new Map(previous?.listKey === listKey ? previous.photos : undefined);
     for (const avatar of avatars) photos.set(avatar.id, avatar);
@@ -199,8 +203,19 @@ export function ConversationsPage(props: RoutedPageProps) {
   const chatSurface = useRef<HTMLElement>(null);
   const archiveHost = useRef<HTMLDivElement>(null);
   const arrivals = useMemo(createArrivalSignal, []);
+  const sendingRuntime = props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === sendAs);
+  const sendingState = sendingRuntime?.whatsAppSessionState === 'STARTING' ? 'restarting'
+    : sendingRuntime && (!sendingRuntime.running || sendingRuntime.whatsAppSessionState === 'DISCONNECTED') ? 'offline' : 'ready';
+  const pending = usePendingSends({ runtimeBindingId: sendAs, chatId }, sendingState, arrivals.notify, props.onAuthLost);
   const selectedChat = useRef({ crewId, chatId, sendAs });
   selectedChat.current = { crewId, chatId, sendAs };
+  const followComposerSend = () => {
+    const current = selectedChat.current;
+    if (current.crewId !== crewId || current.chatId !== chatId || current.sendAs !== sendAs) return;
+    archiveHost.current?.querySelector('iframe')?.contentWindow?.postMessage({
+      channel: 'topomare.archive', version: 1, type: 'composer-queued'
+    }, '*');
+  };
   const refreshInbox = useRef(() => { page.reload(); focus.reload(); });
   refreshInbox.current = () => { page.reload(); focus.reload(); };
   const eventRefresh = useMemo(() => throttleInboxRefresh(() => refreshInbox.current()), [crewId]);
@@ -213,6 +228,11 @@ export function ConversationsPage(props: RoutedPageProps) {
       return;
     }
     eventRefresh.request();
+    if (hint.kind === 'resync' || hint.kind === 'state' && hint.chatId === archiveAvatarHintId) {
+      avatarGeneration.current++;
+      setRefreshedAvatars(undefined);
+      arrivals.notifyAvatars();
+    }
     if (!chatId || hint.kind === 'state') return;
     if (hint.kind === 'resync') {
       arrivals.notify();
@@ -481,7 +501,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader && (opening || (!found && (page.error || focus.error || focus.data))) ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
-                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} viewerBindingId={viewerBindingId} openingUnread={opening?.unread} conversation={entryOf(selected)} arrivalSignal={arrivals}/> : null}</div>
+                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} viewerBindingId={viewerBindingId} openingUnread={opening?.unread} conversation={entryOf(selected)} arrivalSignal={arrivals} pendingTranscript={sendAs ? pending.transcript : undefined}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
@@ -492,10 +512,12 @@ export function ConversationsPage(props: RoutedPageProps) {
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}
+                    trackSend={(id, content, retry, quote) => {
+                      followComposerSend();
+                      return pending.track(id, content, retry, quote ?? reply ?? undefined);
+                    }}
                     onQueued={() => {
-                      archiveHost.current?.querySelector('iframe')?.contentWindow?.postMessage({
-                        channel: 'topomare.archive', version: 1, type: 'composer-queued'
-                      }, '*');
+                      if (selectedChat.current.chatId !== chatId || selectedChat.current.sendAs !== sendAs) return;
                       page.reload();
                       arrivals.notify();
                     }}/>}

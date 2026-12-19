@@ -86,6 +86,7 @@ type MessageStar struct {
 }
 
 type Event struct {
+	PictureRemoved   bool                     `json:"pictureRemoved,omitempty"`
 	MessageStar      *MessageStar             `json:"messageStar,omitempty"`
 	ChatOrganization []ChatOrganizationAction `json:"chatOrganization,omitempty"`
 	GroupMessageSent *GroupMessageSent        `json:"groupMessageSent,omitempty"`

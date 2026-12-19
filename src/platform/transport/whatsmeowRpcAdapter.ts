@@ -196,6 +196,7 @@ interface WhatsmeowRpcAdapterOptions {
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
   /** WhatsApp's notice that it time-locked (or released) messaging people who never wrote; the pace gate holds them. */
   chatStateObserver?: ChatStateObserver | undefined;
+  onPictureChanged?: ((wid: string, removedAt?: Date) => Promise<void>) | undefined;
   onReachoutTimelock?: ((lock: { active: boolean; endsAt?: number | undefined; enforcementType?: string | undefined; temporary?: boolean }) => void | Promise<void>) | undefined;
 }
 
@@ -368,6 +369,8 @@ interface RpcEvent {
   messageStar?: unknown;
   chatPresence?: unknown;
   chatOrganization?: unknown;
+  pictureRemoved?: unknown;
+  chatId?: string;
   participantChange?: RpcParticipantChangeEvent | undefined;
   reachoutTimelock?: { active?: unknown; endsAt?: unknown; enforcementType?: unknown } | undefined;
 }
@@ -519,6 +522,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   private readonly community: CommunityOperations;
   private readonly groupHistoryMutations: NativeGroupMutationPacer;
   private readonly readArchivedGroupHistory: ReadArchivedGroupHistory | undefined;
+  private readonly onPictureChanged: WhatsmeowRpcAdapterOptions['onPictureChanged'];
   private readonly chatStateObserver: ChatStateObserver | undefined;
   private readonly expectedAccountPhoneNumber: string | undefined;
   private readonly createNewDevice: boolean;
@@ -531,6 +535,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     this.companion = options.companion;
     this.resolveSendQuote = options.resolveSendQuote;
     this.chatStateObserver = options.chatStateObserver;
+    this.onPictureChanged = options.onPictureChanged;
     this.baseUrl = trimTrailingSlash(options.baseUrl ?? config.WA_WHATSMEOW_DAEMON_URL);
     this.command = options.command ?? config.WA_WHATSMEOW_DAEMON_COMMAND;
     this.spawnDaemon = options.spawnDaemon ?? true;
@@ -3016,6 +3021,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     if (event.type === 'group_message_sent' && this.chatStateObserver) {
       await this.chatStateObserver.onGroupMessageSent(groupMessageSentSchema.parse(event.groupMessageSent));
+      return;
+    }
+    if (event.type === 'picture' && this.onPictureChanged && typeof event.chatId === 'string' &&
+        /^[0-9]+(?:-[0-9]+)?@(?:c\.us|s\.whatsapp\.net|lid|g\.us)$/u.test(event.chatId)) {
+      const timestamp = Date.parse(event.at ?? '');
+      await this.onPictureChanged(event.chatId, event.pictureRemoved === true
+        ? new Date(Number.isFinite(timestamp) && timestamp > 0 ? Math.min(timestamp, Date.now()) : Date.now()) : undefined);
       return;
     }
     if (event.type === 'receipt' && this.chatStateObserver) {

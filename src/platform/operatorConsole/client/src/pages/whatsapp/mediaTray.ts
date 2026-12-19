@@ -1,3 +1,4 @@
+import type { TrackSend } from './usePendingSends';
 import { api, withQueryParams } from '../../api/client';
 import type { OperatorContent } from '../../../../whatsappOperations';
 import { mentionedWids, type ComposerValue } from './composerDocument';
@@ -132,28 +133,19 @@ export async function prepareTrayItems(items: TrayItem[], signal: AbortSignal) {
   }
 }
 
-export async function sendTrayMessage(target: Target, message: TrayMessage, pt: boolean, signal: AbortSignal, queued: () => void) {
-  for (const item of message.items) {
-    signal.throwIfAborted();
-    if (item.attachmentId) continue;
-    const file = item.prepared ?? item.file;
-    const stored = await api<{ id: string }>(withQueryParams('/api/v1/whatsapp/attachments', {
-      runtimeBindingId: target.runtimeBindingId, filename: file.name,
-      mimeType: file.type.split(';')[0] || 'application/octet-stream'
-    }), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file, signal });
-    item.attachmentId = stored.id;
+export async function sendTrayMessage(target: Target, message: TrayMessage, pt: boolean, signal: AbortSignal, queued: () => void, trackSend?: TrackSend) {
+  if (trackSend) {
+    const send = async () => {
+      const tracking = trackSend(message.requestId, trayContent(message), send);
+      try {
+        const outboxId = await queueTrayMessage(target, message, pt);
+        tracking.queued(outboxId);
+        queued();
+      } catch (error) { tracking.failed(error); }
+    };
+    return send();
   }
-  if (!message.outboxId || message.failed) {
-    const result = await api<{ outboxId: string }>('/api/v1/whatsapp/messages', {
-      method: 'POST', bodyJson: {
-        ...target, requestId: message.requestId, content: trayContent(message),
-        ...(message.failed ? { retryFailedMedia: true } : {})
-      }, signal
-    });
-    if (!result.outboxId) throw new Error(pt ? 'Não foi possível confirmar o envio.' : 'Could not confirm the send.');
-    message.outboxId = result.outboxId;
-    message.failed = false;
-  }
+  await queueTrayMessage(target, message, pt, signal);
   signal.throwIfAborted();
   queued();
   const path = withQueryParams('/api/v1/whatsapp/delivery', { ...target, outboxId: message.outboxId });
@@ -168,4 +160,29 @@ export async function sendTrayMessage(target: Target, message: TrayMessage, pt: 
     }
     await waitForDeliveryCheck(signal);
   }
+}
+
+async function queueTrayMessage(target: Target, message: TrayMessage, pt: boolean, signal?: AbortSignal): Promise<string> {
+  for (const item of message.items) {
+    signal?.throwIfAborted();
+    if (item.attachmentId) continue;
+    const file = item.prepared ?? item.file;
+    const stored = await api<{ id: string }>(withQueryParams('/api/v1/whatsapp/attachments', {
+      runtimeBindingId: target.runtimeBindingId, filename: file.name,
+      mimeType: file.type.split(';')[0] || 'application/octet-stream'
+    }), { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file, ...(signal ? { signal } : {}) });
+    item.attachmentId = stored.id;
+  }
+  if (!message.outboxId || message.failed) {
+    const result = await api<{ outboxId: string }>('/api/v1/whatsapp/messages', {
+      method: 'POST', bodyJson: {
+        ...target, requestId: message.requestId, content: trayContent(message),
+        ...(message.failed ? { retryFailedMedia: true } : {})
+      }, ...(signal ? { signal } : {})
+    });
+    if (!result.outboxId) throw new Error(pt ? 'Não foi possível confirmar o envio.' : 'Could not confirm the send.');
+    message.outboxId = result.outboxId;
+    message.failed = false;
+  }
+  return message.outboxId;
 }

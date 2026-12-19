@@ -1,3 +1,4 @@
+import type { TrackSend } from './usePendingSends';
 import { useComposerPresence } from './composerPresence';
 import { ComposerEditor, ComposerFormatBar, type ComposerEditorHandle } from './ComposerEditor';
 import { mentionedWids, restoreMentionTokens, type ComposerValue } from './composerDocument';
@@ -67,7 +68,7 @@ function persistedDraft(value: { text: string; mentions: string[]; mentionTokens
   };
 }
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; chatSurface?: RefObject<HTMLElement | null>; onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;edit?:EditSelection|null;onEditDone?:()=>void;loadLastEdit?:()=>Promise<MessageMenuAction['run'] | undefined>;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; chatSurface?: RefObject<HTMLElement | null>; onQueued?:()=>void;trackSend?: TrackSend | undefined;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;edit?:EditSelection|null;onEditDone?:()=>void;loadLastEdit?:()=>Promise<MessageMenuAction['run'] | undefined>;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
   const {toast} = useFeedback();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
@@ -326,12 +327,12 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       setCapabilityError('');
       window.clearInterval(timer);
       if (value.refreshIntervalMs > 0) timer = window.setInterval(() => {
-        if (document.visibilityState === 'visible') void load();
+        if (!props.trackSend && document.visibilityState === 'visible') void load();
       }, value.refreshIntervalMs);
     }, error => setCapabilityError(errorMessage(error)));
     void api<{items:unknown[]}>(withQueryParams('/api/v1/chat/archive/messages',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,pageSize:100}),{signal:controller.signal}).then(data => setMessageOptions(asArray(data.items).map(asRecord).map(row => ({value:stringValue(row.waMsgId),label:`${whatsAppPlainText(stringValue(row.bodyPreview,stringValue(row.messageType,'Message')))} · ${stringValue(row.timestamp)}`})))).catch(() => {});
     const load = () => api<Delivery[]>(withQueryParams('/api/v1/whatsapp/delivery',{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId}),{signal:controller.signal}).then(rows => {if(!controller.signal.aborted)setDelivery(rows);}).catch(() => {});
-    void load();
+    if (!props.trackSend) void load();
     return () => {
       window.removeEventListener('pagehide', flushOnHide);
       local.flush();
@@ -489,12 +490,15 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     quotedMessageId: replyTo,
     ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {})
   } : {};
+  const trackOutgoing = props.trackSend;
+  const trackSend: TrackSend | undefined = trackOutgoing && ((requestId, content, retry) =>
+    trackOutgoing(requestId, content, retry, replyContext ?? undefined));
   const record = () => {
     if (!capability?.canSend || busy || activeEdit.current || props.presenceActive === false) return;
     presence.stop();
     setPicker(false);
     const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
-    void voiceRecorder.start(prepareVoiceSend(target, quote, pt), replyTo);
+    void voiceRecorder.start(prepareVoiceSend(target, quote, pt, trackSend), replyTo);
   };
   const recorderBar = recording && <VoiceRecorderBar recorder={voiceRecorder} state={voiceState} stream={recordingStream}
     canSend={Boolean(capability?.canSend)} onDismiss={focusComposer}/>;
@@ -531,33 +535,72 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     const local = draftSession.current;
     const draftUpdatedAt = local?.updatedAt || undefined;
     const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
-    presence.stop();
-    setBusy(true);setFailure('');
-    try {
-      const result = await api<{ draftCleanupFailed?: boolean }>('/api/v1/whatsapp/messages', {
-        method: 'POST', bodyJson: { ...target, requestId: request.current.id, content, draftUpdatedAt }
-      });
-      if (result?.draftCleanupFailed && draftUpdatedAt !== undefined && local?.generation === sessionDrafts.generation()) {
-        // The sent draft's timestamp lets the retry clear that version without overwriting a newer edit.
-        void api(draftPath, { method: 'PUT', keepalive: true,
-          bodyJson: { ...target, updatedAt: draftUpdatedAt, draft: null } }).catch(() => {});
-      }
-      if (local && local.generation === sessionDrafts.generation() && (local.updatedAt || undefined) === draftUpdatedAt &&
-          (sessionDrafts.composerMark(startedKey)?.updatedAt ?? 0) <= local.updatedAt) {
-        window.clearTimeout(local.timer);
-        local.pending = undefined;
-        local.baseline = 'null';
-        sessionDrafts.save(startedKey, undefined, local.generation);
-        sessionDrafts.set(startedKey, '');
-        sessionDrafts.markComposer(startedKey, '', local.updatedAt);
-      }
-      if(activeKey.current === startedKey){
-        if ((local?.updatedAt || undefined) === draftUpdatedAt) {
-          updateText({ text: '', tokens: [], mentionAll: false });setKind('text');setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setEventCall('none');setSharedContacts([]);setReplyTo(undefined);setReplyContext(null);setAttachment(null);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setOptions([]);setDismissedPreviews(noDismissedPreviews);setPreviewResult(null);
+    const requestId = request.current.id;
+    const clearSentDraft = () => {
+      if (activeKey.current !== startedKey || (local?.updatedAt || undefined) !== draftUpdatedAt) return;
+      updateText({ text: '', tokens: [], mentionAll: false });
+      setKind('text');
+      setEventStarts('');
+      setEventEnds('');
+      setEventDescription('');
+      setEventLocation('');
+      setEventCall('none');
+      setSharedContacts([]);
+      setReplyTo(undefined);
+      setReplyContext(null);
+      setAttachment(null);
+      setPackAttachments([]);
+      setMentions([]);
+      setVoice(false);
+      setViewOnce(false);
+      setGif(false);
+      setOptions([]);
+      setDismissedPreviews(noDismissedPreviews);
+      setPreviewResult(null);
+    };
+    const send = async () => {
+      const tracking = trackSend?.(requestId, content, send);
+      presence.stop();
+      setBusy(true);setFailure('');
+      try {
+        const result = await api<{ outboxId: string; draftCleanupFailed?: boolean }>('/api/v1/whatsapp/messages', {
+          method: 'POST', bodyJson: { ...target, requestId, content, draftUpdatedAt }
+        });
+        if (result?.outboxId) tracking?.queued(result.outboxId);
+        if (result?.draftCleanupFailed && draftUpdatedAt !== undefined && local?.generation === sessionDrafts.generation()) {
+          // The sent draft's timestamp lets the retry clear that version without overwriting a newer edit.
+          void api(draftPath, { method: 'PUT', keepalive: true,
+            bodyJson: { ...target, updatedAt: draftUpdatedAt, draft: null } }).catch(() => {});
         }
-        request.current=null;props.onQueued?.();toast.success('Message queued. Delivery status appears below.');
-      }
-    } catch(error) {if(activeKey.current === startedKey){setFailure(errorMessage(error));setRetrySend(true);}} finally {setBusy(false);}
+        if (local && local.generation === sessionDrafts.generation() && (local.updatedAt || undefined) === draftUpdatedAt &&
+            (sessionDrafts.composerMark(startedKey)?.updatedAt ?? 0) <= local.updatedAt) {
+          window.clearTimeout(local.timer);
+          local.pending = undefined;
+          local.baseline = 'null';
+          sessionDrafts.save(startedKey, undefined, local.generation);
+          sessionDrafts.set(startedKey, '');
+          sessionDrafts.markComposer(startedKey, '', local.updatedAt);
+        }
+        if(activeKey.current === startedKey){
+          clearSentDraft();
+          if (request.current?.id === requestId) request.current = null;
+          props.onQueued?.();
+          if (!tracking) toast.success('Message queued. Delivery status appears below.');
+        }
+      } catch (error) {
+        tracking?.failed(error);
+        if (activeKey.current === startedKey) {
+          if (tracking) {
+            clearSentDraft();
+            if (request.current?.id === requestId) request.current = null;
+          } else {
+            setFailure(errorMessage(error));
+            setRetrySend(true);
+          }
+        }
+      } finally { setBusy(false); }
+    };
+    await send();
   };
   const capabilityAlert = capabilityError && <Alert withIcon tone="warning"
     title={`Could not load sending options. ${capabilityError}`}
@@ -731,7 +774,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       <ComposerMediaTray key={key} runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} pt={pt} draft={tray}
         quote={quote} reply={replyPreview} members={members} dragging={fileDrop} canSend={Boolean(capability?.canSend)}
         albums={Boolean(capability?.nativeMethods?.includes('sendNativeAlbumPart'))}
-        onChange={setTray} onAdd={addFiles} onQueued={() => props.onQueued?.()}
+        onChange={setTray} onAdd={addFiles} onQueued={() => props.onQueued?.()} trackSend={trackSend}
         onBusy={value => { trayBusy.current = value; }}
         onQuoteSent={id => { if (draftSnapshot.current.replyTo === id) clearReply(); }}
         onClose={discarded => {
@@ -827,7 +870,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {capabilityAlert}
       {failureAlert}
       {voiceNotice}
-      {!failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
+      {!props.trackSend && !failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
         <Alert withIcon tone="error" title={delivery[0].lastError} />}
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
       {stickerPreview || (kind !== 'text' && <div className="composer-content-editor">

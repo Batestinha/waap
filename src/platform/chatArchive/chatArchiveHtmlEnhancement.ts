@@ -1,3 +1,4 @@
+import { CHAT_ARCHIVE_PENDING_FRAME_SCRIPT } from './chatArchivePendingFrame';
 import { createHash } from 'node:crypto';
 
 export const ARCHIVE_AVATAR_DATA_URL = /^data:image\/(?:avif|bmp|gif|jpeg|png|webp);base64,[a-z0-9+/]*={0,2}$/i;
@@ -426,12 +427,37 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (state.start === 'newest') adjacent.after(openingDivider); else adjacent.before(openingDivider);
   };
 
+  const kindOrder = { message: 0, 'reaction-event': 1, 'object-state-event': 2 };
+  const stateEventOrder = (a, b) => {
+    const left = a.dataset.archiveStateSource;
+    const right = b.dataset.archiveStateSource;
+    if (!left || !right) return 0;
+    if (a.dataset.archiveStateKind !== 'POLL_VOTE' || b.dataset.archiveStateKind !== 'POLL_VOTE') return left.localeCompare(right);
+    const received = Number(a.dataset.archiveStateReceived || -Infinity) - Number(b.dataset.archiveStateReceived || -Infinity);
+    return received || (left === right ? 0 : left < right ? -1 : 1);
+  };
+  const entryOrder = (a, b) => Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
+    || (embedded && a.dataset.archiveMessageId && b.dataset.archiveMessageId
+      ? (kindOrder[a.dataset.archiveMessageKind] ?? 2) - (kindOrder[b.dataset.archiveMessageKind] ?? 2)
+        || stateEventOrder(a, b)
+        || (a.dataset.archiveSortId || a.dataset.archiveMessageId).localeCompare(b.dataset.archiveSortId || b.dataset.archiveMessageId)
+      : Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex));
+  const orderDirection = () => state.start === 'newest' ? -1 : 1;
+  const insertTimelineEntry = (container, entry) => {
+    const direction = orderDirection();
+    const next = [...container.children].find(row => row.matches('.archive-timeline-entry[data-archive-message-id]')
+      && direction * entryOrder(row, entry) > 0);
+    if (next) {
+      // A divider immediately before a row belongs to that row.
+      const previous = next.previousElementSibling;
+      container.insertBefore(entry, previous?.matches('.archive-live-divider') ? previous : next);
+    } else container.append(entry);
+  };
   const render = () => {
     if (renderedOrder !== state.start) {
       renderedOrder = state.start;
       const direction = state.start === 'newest' ? -1 : 1;
-      entries.sort((a, b) => direction * (Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
-        || Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex)));
+      entries.sort((a, b) => direction * entryOrder(a, b));
       const size = embedded ? Math.max(1, entries.length) : Number(pageRoot.dataset.pageSize) || 50;
       pages.forEach((page, pageIndex) => {
         const container = page.querySelector('.archive-message-page-entries');
@@ -811,6 +837,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       avatarSelectors.add(rule[1]);
     }
   };
+  ${CHAT_ARCHIVE_PENDING_FRAME_SCRIPT}
   const appendLive = message => {
     const reply = (count, error) => window.parent.postMessage({ channel:archiveChannel, version:1,
       type:'live-appended', requestId:message.requestId, count, unread:liveUnread, ...(error ? {error} : {}) }, '*');
@@ -881,7 +908,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (!added.length && !replaced.length && !removed.length) { reply(0); return; }
     // Measure against the old edge. Even refreshing the last bubble can change its height.
     const followLatest = latestScroll.shouldFollow();
-    const anchor = Array.from(container.querySelectorAll('.archive-timeline-entry')).find(entry => {
+    const anchor = Array.from(container.querySelectorAll('.archive-timeline-entry[data-archive-message-id]')).find(entry => {
       const box = entry.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight;
     });
     const anchorKey = anchor ? entryKey(anchor) : '';
@@ -894,7 +921,9 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     for (const item of replaced) {
       const entry = adopt(item.source);
       entry.dataset.archiveIndex = item.existing.dataset.archiveIndex || entry.dataset.archiveIndex;
+      matchPending(entry);
       item.existing.replaceWith(entry);
+      if (latestLiveEntry === item.existing) latestLiveEntry = entry;
       const index = entries.indexOf(item.existing);
       if (index >= 0) entries[index] = entry;
       knownEntries.add(entryKey(entry));
@@ -908,13 +937,15 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
     let incoming = [];
     if (added.length) {
-      const direction = state.start === 'newest' ? -1 : 1;
-      added.sort((a, b) => direction * (Number(a.dataset.archiveTimestamp) - Number(b.dataset.archiveTimestamp)
-        || Number(a.dataset.archiveIndex) - Number(b.dataset.archiveIndex)));
-      const fragment = document.createDocumentFragment();
-      for (const entry of added) fragment.append(entry);
-      if (direction < 0) container.prepend(fragment); else container.append(fragment);
+      const direction = orderDirection();
+      added.sort((a, b) => direction * entryOrder(a, b));
+      for (const entry of added) {
+        matchPending(entry);
+        insertTimelineEntry(container, entry);
+      }
+      positionPending(container);
       entries.push(...added);
+      entries.sort((a, b) => direction * entryOrder(a, b));
       incoming = added.filter(entry => entry.querySelector('.message-row.incoming'));
       if (incoming.length) {
         if (!liveDivider) {
@@ -929,6 +960,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     const refreshed = mounted.concat(added);
     importAvatarRules(parsed, refreshed);
     enhanceEntries(refreshed);
+    placeOpeningDivider();
     groupConversation(container);
     for (const entry of refreshed) watchImages(entry);
     if (followLatest) {
@@ -950,17 +982,24 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (followChat) latestScroll.release();
     state = stateFromHash();
     render();
+    const container = pages[state.page - 1]?.querySelector('.archive-message-page-entries');
+    if (container && pendingNodes.size) {
+      positionPending(container);
+      groupConversation(container);
+    }
     positionCurrentView(true);
   });
   window.addEventListener('message', event => {
     if (event.source === window && event.data === 'topomare.archive.opening-positioned') openingScroll = false;
     if (!embedded || event.source !== window.parent || !event.data || typeof event.data !== 'object') return;
     const message = event.data;
+    if (message.channel === pendingChannel && message.type === 'pending') { syncPending(message); return; }
     if (message.channel !== archiveChannel || message.version !== 1) return;
     if (message.type === 'host-ready') {
       // The host queues its optional opening restore immediately after host-ready.
       if (!hostedControls && openingScroll) window.postMessage('topomare.archive.opening-positioned', '*');
       hostedControls = true;
+      if (followChat) postPending('ready');
       root.classList.add('archive-hosted-controls');
       render();
       watchImages();

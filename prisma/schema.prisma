@@ -2231,6 +2231,7 @@ model WaMessageMedia {
 }
 
 model WaArchiveAvatar {
+  confirmedAbsent    Boolean         @default(false)
   id                 String          @id @default(cuid())
   runtimeBindingId   String
   wid                String
@@ -2429,6 +2430,7 @@ model ActionRateLimit {
 }
 
 model OutboxMessage {
+  operatorRetrySafe   Boolean             @default(false)
   operatorPrincipalId String?
   providerMessageId   String?
   id                  String              @id @default(cuid())
@@ -2447,6 +2449,7 @@ model OutboxMessage {
   @@index([runtimeBindingId, deliveryClass, status, nextAttemptAt, createdAt], map: "OutboxMessage_runtimeBindingId_deliveryClass_status_nextAttempt")
   @@index([runtimeBindingId, status, createdAt])
   @@index([status, createdAt])
+  @@index([runtimeBindingId, chatId, status, createdAt], map: "OutboxMessage_transcript_delivery_idx")
   @@index([chatId, createdAt])
 }
 

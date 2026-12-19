@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
-import {matchesOperatorMessageEcho} from '../src/platform/outbox/operatorMessageEcho';
+import {matchesOperatorMessageEcho, operatorEchoRequestId} from '../src/platform/outbox/operatorMessageEcho';
 const row={runtimeBindingId:'account-a',chatId:'351900000001@c.us',providerMessageId:null,payloadJson:{kind:'operator-message',requestId:'request-1',content:{kind:'text',text:'!danger'}}};
 const id=(key:string,chat='351900000001@s.whatsapp.net')=>`3EB0${createHash('sha256').update(`${chat}\0${key}`).digest('hex').slice(0,18).toUpperCase()}`;
 describe('manual send echo provenance',()=>{
@@ -12,6 +12,14 @@ describe('manual send echo provenance',()=>{
  it('matches each split message using its transport chunk key',()=>{
   const long={...row,payloadJson:{...row.payloadJson,content:{kind:'text',text:'x'.repeat(8000)}}};
   expect(matchesOperatorMessageEcho({chatId:row.chatId,messageId:id('console:account-a:request-1:chunk:1')},[long])).toBe(true);
+ });
+ it('distinguishes identical text and matches album parents before the request answers', () => {
+  const second = { ...row, payloadJson: { ...row.payloadJson, requestId: 'request-2' } };
+  const message = { chatId: row.chatId, messageId: id('console:account-a:request-2') };
+  expect(operatorEchoRequestId(message, row)).toBeUndefined();
+  expect(operatorEchoRequestId(message, second)).toBe('request-2');
+  const album = { ...row, payloadJson: { ...row.payloadJson, content: { kind: 'album', attachmentIds: ['a', 'b'] } } };
+  expect(operatorEchoRequestId({ ...message, messageId: id('request-1/album') }, album)).toBe('request-1');
  });
  it('recognizes receipts from feature providers but never matches only message text',()=>{
   expect(matchesOperatorMessageEcho({chatId:row.chatId,messageId:'WEB123'},[{...row,providerMessageId:'WEB123'}])).toBe(true);

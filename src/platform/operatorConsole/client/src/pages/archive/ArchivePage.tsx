@@ -1,3 +1,5 @@
+import { usePendingTranscript } from './usePendingTranscript';
+import type { PendingTranscript } from '../whatsapp/usePendingSends';
 import { enableComposerFileBridge } from '../whatsapp/composerFiles';
 import { decorateOpeningUnread, type OpeningUnread } from '../whatsapp/openingUnread';
 import { Field } from "#ui";
@@ -38,7 +40,7 @@ const archiveUpdatePageSchema = z.object({
   activity: z.object({ at: z.string().datetime(), key: z.string().min(1).max(200) }).optional()
 });
 
-export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; openingUnread?: OpeningUnread | null | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
+export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; openingUnread?: OpeningUnread | null | undefined; pendingTranscript?: PendingTranscript | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme } = useAppearance();
@@ -58,6 +60,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   });
   useArchiveDelivery(frameHost, arrivals, runtimeBindingId, props.viewerBindingId, conversationId,
     Boolean(props.conversation && !conversationId.endsWith('@g.us')), props.onAuthLost);
+  usePendingTranscript(frameHost, props.pendingTranscript);
   const [chatLabels,setChatLabels]=useState<Record<string,string>>({});
   const [language] = useState<ArchiveLanguage>(() => navigator.language.startsWith('pt') ? 'pt' : 'en');
   const options = asRecord(props.page.rendererOptions);

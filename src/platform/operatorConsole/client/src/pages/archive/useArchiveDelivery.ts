@@ -5,6 +5,7 @@ import type { ArrivalSignal } from '../whatsapp/arrivalSignal';
 
 const channel = 'wabp.archive-delivery';
 const messageIds = z.array(z.string().min(1).max(160)).min(1).max(200);
+const avatarPatchSchema = z.record(z.string().nullable());
 const patchSchema = z.record(z.enum(['sent', 'delivered', 'read']));
 
 /** Keep the archive-ui frame mounted and patch only the ticks on its current messages. */
@@ -15,6 +16,8 @@ export function useArchiveDelivery(
   useEffect(() => {
     if (!runtimeBindingId || !chatId) return;
     let requestId = 0;
+    let avatarRequestId = 0;
+    let avatarController: AbortController | undefined;
     let requestedFrame: Window | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
@@ -30,6 +33,11 @@ export function useArchiveDelivery(
     };
     const schedule = () => { timer ??= setTimeout(refresh, 150); };
     const unsubscribe = arrivals.subscribeDelivery(schedule);
+    const unsubscribeAvatars = arrivals.subscribeAvatars(() => {
+      avatarController?.abort();
+      avatarController = new AbortController();
+      frame()?.postMessage({ channel, type: 'request-avatars', requestId: ++avatarRequestId }, '*');
+    });
     const container = host.current;
     const onFrameLoad = (event: Event) => {
       if (event.target instanceof HTMLIFrameElement) schedule();
@@ -42,6 +50,26 @@ export function useArchiveDelivery(
       // A receipt can arrive between rendering a live page and mounting its rows.
       if (message?.channel === 'topomare.archive' && message.version === 1 && message.type === 'live-appended' && !message.error) {
         schedule();
+        return;
+      }
+      if (message?.channel === channel && message.type === 'avatar-messages' &&
+          message.requestId === avatarRequestId && avatarController && !avatarController.signal.aborted) {
+        const batch = messageIds.safeParse(message.ids);
+        if (!batch.success || batch.data.length > 100) return;
+        const { signal } = avatarController;
+        const id = avatarRequestId;
+        void api('/api/v1/chat/archive/delivery', {
+          method: 'POST', signal, bodyJson: {
+            chatId, runtimeBindingId, viewerBindingId, messageIds: batch.data, avatars: true,
+            ...(accountPerspective ? { perspective: 'account' } : {})
+          }
+        }).then(value => {
+          if (!signal.aborted && current === frame()) current.postMessage({
+            channel, type: 'patch-avatars', requestId: id, avatars: avatarPatchSchema.parse(value)
+          }, '*');
+        }).catch(error => {
+          if (!signal.aborted && error instanceof ApiError && error.status === 401) onAuthLost();
+        });
         return;
       }
       if (!requestedFrame || event.source !== requestedFrame || message?.channel !== channel
@@ -69,6 +97,8 @@ export function useArchiveDelivery(
     window.addEventListener('message', onMessage);
     return () => {
       unsubscribe();
+      unsubscribeAvatars();
+      avatarController?.abort();
       clearTimeout(timer);
       controller?.abort();
       window.removeEventListener('message', onMessage);

@@ -94,6 +94,91 @@ describe('ChatArchiveExportService', () => {
     });
   });
 
+  it.each(['asc', 'desc'] as const)('inserts late messages chronologically in %s order without losing the reading anchor', async order => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const start = Date.UTC(2026, 11, 18, 23, 55);
+    const rows = (items: Array<[string, number]>) => items.map(([id, minute]) => message(`${id}\n`.repeat(24), {
+      searchDocumentId: id, waMsgId: id, authorWid: '9001@lid',
+      timestamp: new Date(start + minute * 60_000)
+    }));
+    const render = async (items: Array<[string, number]>) => (await exporter.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Late archive rows', format: 'html', presentation: 'embedded',
+      order, deferredMedia: true, messages: rows(items)
+    })).buffer.toString('utf8');
+    const initial = (await render([['a', 0], ['c', 2], ['e', 5], ['g', 6], ['i', 7]]))
+      .replace('<html ', `<html data-archive-follow-latest="true" data-archive-unread-marker="${start + 5 * 60_000}" data-archive-unread-count="2" `);
+    const arrivals = await render([['b', 1], ['d', 2], ['f', 5], ['j', 8]]);
+    await withArchiveHtmlPage(initial, async page => {
+      await page.setViewport({ width: 900, height: 600 });
+      const readAnchor = await page.evaluate(async () => {
+        window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const entry = document.querySelector('[data-archive-message-id="e"]')!;
+        window.scrollTo(0, window.scrollY + entry.getBoundingClientRect().top + 8);
+        return entry.getBoundingClientRect().top;
+      });
+      await page.evaluate(html => window.postMessage({
+        channel: 'topomare.archive', version: 1, type: 'append-live', requestId: 1, html, previousHeadId: 'i'
+      }, '*'), arrivals);
+      await page.waitForSelector('[data-archive-message-id="j"]');
+      const observed = await page.evaluate(() => ({
+        ids: [...document.querySelectorAll<HTMLElement>('.archive-message-page-entries [data-archive-message-id]')]
+          .map(node => node.dataset.archiveMessageId),
+        anchor: document.querySelector('[data-archive-message-id="e"]')!.getBoundingClientRect().top,
+        days: [...document.querySelectorAll('.archive-timeline-entry .day:not([hidden])')].length,
+        grouped: !document.querySelector('[data-archive-message-id="d"] .archive-message-row')?.hasAttribute('data-run-first')
+          || !document.querySelector('[data-archive-message-id="c"] .archive-message-row')?.hasAttribute('data-run-first'),
+        unread: document.querySelector('[role="separator"]')?.textContent,
+        live: [...document.querySelectorAll('.archive-live-divider')].some(node => node.textContent === 'New messages')
+      }));
+      const expected = 'abcdefghij'.replace('h', '').split('');
+      expect(observed.ids).toEqual(order === 'asc' ? expected : expected.reverse());
+      expect(Math.abs(observed.anchor - readAnchor)).toBeLessThan(2);
+      expect(observed.days).toBe(2);
+      expect(observed.grouped).toBe(true);
+      expect(observed.unread).toBe('New messages (2)');
+      expect(observed.live).toBe(true);
+    });
+  });
+
+  it('replaces an optimistic bubble by its exact request ID as the archive arrives', async () => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const render = async (id: string, requestId?: string) => (await exporter.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Pending message', format: 'html', presentation: 'embedded', order: 'asc', deferredMedia: true,
+      messages: [message('*Same* <text>', { searchDocumentId: id, waMsgId: 'provider-' + id, fromMe: true })],
+      embeddedOwnMessageIds: new Set([id]),
+      operatorMessageContexts: new Map([[id, { fromMe: true, senderName: 'Bot', providerMessageId: 'provider-' + id, requestId }]])
+    })).buffer.toString('utf8');
+    const initial = (await render('old')).replace('<html ', '<html data-archive-follow-latest="true" ');
+    const archived = await render('real', 'first');
+    await withArchiveHtmlPage(initial, async page => {
+      const row = { status: 'pending', kind: 'text', createdAt: Date.now() - 3100, textHtml: '<strong>Same</strong> &lt;text&gt;',
+        quote: { author: 'Ana', textHtml: 'Quoted message content' } };
+      await page.evaluate(row => {
+        window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
+        window.postMessage({ channel: 'wabp.archive-pending', type: 'pending', bot: 'restarting',
+          rows: [{ ...row, requestId: 'first' }, { ...row, requestId: 'second' }] }, '*');
+      }, row);
+      const pending = '[data-archive-pending="first"]';
+      await page.waitForSelector(pending);
+      expect(await page.$eval(pending + ' .archive-pending-wait', node => node.textContent)).toBe('Waiting for the bot to restart');
+      expect(await page.$eval(pending + ' .body', node => node.textContent)).toBe('Same <text>');
+      expect(await page.$eval(pending + ' .quote-text', node => node.textContent)).toBe('Quoted message content');
+      await page.evaluate(html => window.postMessage({
+        channel: 'topomare.archive', version: 1, type: 'append-live', html, requestId: 1, previousHeadId: 'old'
+      }, '*'), archived);
+      await page.waitForSelector('[data-archive-message-id="real"]');
+      expect(await page.$(pending)).toBeNull();
+      expect(await page.$$eval('[data-archive-pending]', nodes => nodes.map(node => node.getAttribute('data-archive-pending')))).toEqual(['second']);
+      await page.evaluate(row => window.postMessage({ channel: 'wabp.archive-pending', type: 'pending', bot: 'ready',
+        rows: [{ ...row, requestId: 'first' }, { ...row, requestId: 'second', status: 'failed', reason: 'WhatsApp refused the message' }]
+      }, '*'), row);
+      await page.waitForSelector('[data-archive-pending-status="failed"]');
+      expect(await page.$(pending)).toBeNull();
+      expect(await page.$$eval('.archive-pending-actions button', nodes => nodes.map(node => node.textContent))).toEqual(['Dismiss']);
+    });
+  });
+
   it.each([
     ['asc', false], ['asc', true], ['desc', false], ['desc', true]
   ] as const)('opens at unread and jumps to latest in %s order (host restore: %s)', async (order, restore) => {

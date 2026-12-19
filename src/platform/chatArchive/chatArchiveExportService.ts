@@ -1,3 +1,4 @@
+import { archiveAvatarToken } from './archiveAvatarChoice';
 import type { DeliveryTick } from '../chatState/chatStateStore';
 import { archiveDeliveryLabels, ARCHIVE_DELIVERY_FRAME_HASH, ARCHIVE_DELIVERY_FRAME_SCRIPT } from './chatArchiveDeliveryFrame';
 import { createHash } from 'node:crypto';
@@ -260,7 +261,7 @@ export function isChatArchiveExportPartLimitError(error: unknown): error is Chat
 
 /** Owner-console extension; never supplied to public archive exports. */
 type OperatorDeliveryTicks = ReadonlyMap<string, { documentId: string; status: DeliveryTick | undefined }>;
-export interface OperatorArchiveMessageContext { providerMessageId:string; sender?:string; senderName:string; fromMe:boolean }
+export interface OperatorArchiveMessageContext { providerMessageId:string; providerKey?: string | undefined; requestId?: string | undefined; sender?:string | undefined; senderName:string; fromMe:boolean }
 export class ChatArchiveExportService {
   constructor(
     private readonly archive: ChatArchiveService,
@@ -1602,6 +1603,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .system .message { max-width: min(100%, 340px); background: #1c2e25; border: 1px solid var(--line); }
     .avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; object-fit: cover; background: #294737; }
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
+    .archive-live-avatar { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
     .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
     .archive-icon-tooltip { position:fixed; z-index:200; max-width:calc(100vw - 8px); padding:4px 8px; border-radius:4px; background:var(--text); color:var(--app); font:13px/20px Inter,system-ui,sans-serif; pointer-events:none; }
@@ -1789,6 +1791,12 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .archive-delivery[data-status="sent"]::before { content: "✓"; letter-spacing: normal; padding-inline-end: 0; }
     .archive-delivery[data-status="read"] { color: #51c7f0; }
     .message > .archive-delivery:not([hidden]) { display: block; margin-inline-start: auto; }
+    .archive-pending-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem; margin-block-start: .2rem; color: var(--muted); font-size: .75rem; }
+    .archive-pending-clock { box-sizing: border-box; position: relative; display: inline-block; inline-size: .8rem; block-size: .8rem; border: 1px solid currentColor; border-radius: 50%; }
+    .archive-pending-clock::after { content: ""; position: absolute; inset: 20% 20% 45% 45%; border-inline-start: 1px solid currentColor; border-block-end: 1px solid currentColor; }
+    [data-archive-pending-status="failed"] .archive-pending-status { justify-content: flex-start; }
+    .archive-pending-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+    .archive-pending-actions button { padding: .2rem .45rem; border: 1px solid currentColor; border-radius: .35rem; font: inherit; color: inherit; background: transparent; cursor: pointer; }
   </style>` : ''}<style id="archive-avatar-assets">${renderAvatarAssetCss(avatarAssets)}</style>
 </head>
 <body>
@@ -1956,13 +1964,17 @@ function renderHtmlTimelineEntry(input: {
     ? input.message.reactionEvent.lineKey
     : input.message.id;
   const reactionTarget = input.message.reactionEvent?.lineTargetId;
+  const objectEvent = input.message.objectStateEvent?.event;
+  const stateOrder = objectEvent ? ` data-archive-state-kind="${objectEvent.eventKind}" data-archive-state-source="${escapeHtml(objectEvent.sourceWaMsgId)}"${
+    objectEvent.receivedAt ? ` data-archive-state-received="${objectEvent.receivedAt.getTime()}"` : ''
+  }` : '';
   const liveTarget = input.message.liveArrival ? 'arrival' : input.message.liveRefresh ? 'refresh' : undefined;
   const liveAttrs = `${liveTarget ? ` data-archive-live-target="${liveTarget}"` : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
   const speakerKey = input.message.speakerIdentityId ?? input.message.author.reference
     ?? (input.message.author.name || input.message.id);
   const speaker = !input.linkedMediaUrlForId || input.message.direction === 'system' ? '' : createHash('sha256')
     .update(speakerKey).digest('hex').slice(0, 12);
-  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${domId !== input.message.id ? ` data-archive-sort-id="${escapeHtml(input.message.id)}"` : ''}${stateOrder}${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,
@@ -2718,11 +2730,12 @@ function renderBubbleRow(
 
 function renderAvatar(identity: ChatArchiveTranscriptIdentity, avatarAssets: Map<string, string>): string {
   const avatarClass = identity.avatarDataUrl ? avatarAssets.get(identity.avatarDataUrl) : undefined;
-  if (avatarClass) {
-    return `<span class="avatar avatar-image ${avatarClass}" role="img" aria-label="${escapeHtml(`${identity.name} profile picture`)}"></span>`;
-  }
   const initial = Array.from(identity.name.trim())[0]?.toLocaleUpperCase() ?? '?';
-  return `<span class="avatar avatar-fallback" aria-label="${escapeHtml(identity.name)}">${escapeHtml(initial)}</span>`;
+  const live = identity.avatarIdentityId ? ` data-archive-avatar-key="${archiveAvatarToken(identity.avatarIdentityId)}" data-archive-avatar-initial="${escapeHtml(initial)}"` : '';
+  if (avatarClass) {
+    return `<span class="avatar avatar-image ${avatarClass}"${live} role="img" aria-label="${escapeHtml(`${identity.name} profile picture`)}"></span>`;
+  }
+  return `<span class="avatar avatar-fallback"${live} aria-label="${escapeHtml(identity.name)}">${escapeHtml(initial)}</span>`;
 }
 
 function collectAvatarAssets(messages: ChatArchiveTranscriptMessage[]): Map<string, string> {

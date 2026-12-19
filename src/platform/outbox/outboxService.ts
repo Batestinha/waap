@@ -2,7 +2,8 @@ import { formatPrivateDeliveryFallbackText, normalizePrivateDeliveryFallback } f
 import { statisticsOrigin, type StatisticsTraffic } from '../statistics/context';
 import { isDeepStrictEqual } from 'node:util';
 import { crewReservedPrivateSend, isPrivateMessageHeldError, type PrivateMessageHeldError } from '../transport/privateMessageSafety';
-import { isTransportGroupNotFoundError } from '../transport/transportErrors';
+import { splitTemplateTransportText } from '../templates/resolvedMessage';
+import { isDefinitelyNotSentTransportError, isTransportGroupNotFoundError } from '../transport/transportErrors';
 import { runWithPaceTier } from '../transport/paceGate';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import { executeNativeOnce } from '../operatorConsole/nativeOperationReceipt';
@@ -283,6 +284,7 @@ export class OutboxService {
       return { kind: 'empty' };
     }
 
+    const operator = readOutboxPayload(row);
     const claimedAttempts = row.attempts + 1;
     const claimed = await this.db.outboxMessage.updateMany({
       where: {
@@ -298,6 +300,7 @@ export class OutboxService {
       data: {
         status: OutboxStatus.RETRYING,
         attempts: { increment: 1 },
+        ...(operator.kind === 'operator-message' ? { operatorRetrySafe: false } : {}),
         nextAttemptAt: new Date(selectedAt.getTime() + OUTBOX_RETRY_DELAY_MS)
       }
     });
@@ -379,7 +382,7 @@ export class OutboxService {
       // exists (12-04: the daemon now says so, and that nothing was sent) never takes the message: no retries, each of
       // which would read the group again against the account's human-pace budget.
       const exhausted = error instanceof IneligiblePrivateDelivery || isTransportGroupNotFoundError(error)
-        || claimedAttempts >= MAX_OUTBOX_ATTEMPTS || readOutboxPayload(row).kind === 'operator-message';
+        || claimedAttempts >= MAX_OUTBOX_ATTEMPTS || operator.kind === 'operator-message';
       const nextAttemptAt = exhausted
         ? undefined
         : new Date(failedAt.getTime() + OUTBOX_RETRY_DELAY_MS);
@@ -388,7 +391,8 @@ export class OutboxService {
         data: {
           status: exhausted ? OutboxStatus.FAILED : OutboxStatus.RETRYING,
           nextAttemptAt: nextAttemptAt ?? null,
-          lastError: errorMessage
+          lastError: errorMessage,
+          ...(operator.kind === 'operator-message' ? { operatorRetrySafe: mayRetryOperatorSend(operator.content, error) } : {})
         }
       });
       if(exhausted && readOutboxPayload(row).kind === 'operator-message')await this.audit.record({
@@ -512,11 +516,15 @@ export class OutboxService {
       dwellMs: Math.max(0, sentAt.getTime() - row.createdAt.getTime()) };
   }
 
-  async retryOutboxMessage(input: { id: string; actorIdentityId?: string | undefined }): Promise<OutboxRetryResult> {
+  async retryOutboxMessage(input: { id: string; actorIdentityId?: string | undefined; requireSafeOperatorRetry?: boolean }): Promise<OutboxRetryResult> {
     const row = await this.db.outboxMessage.findUnique({
       where: { id: input.id }
     });
     if (!row) {
+      return { kind: 'not-found', id: input.id };
+    }
+
+    if (input.requireSafeOperatorRetry && row.status === OutboxStatus.FAILED && !row.operatorRetrySafe) {
       return { kind: 'not-found', id: input.id };
     }
 
@@ -554,7 +562,8 @@ export class OutboxService {
     const updated = await this.db.outboxMessage.updateMany({
       where: {
         id: row.id,
-        status: OutboxStatus.FAILED
+        status: OutboxStatus.FAILED,
+        ...(input.requireSafeOperatorRetry ? { operatorRetrySafe: true } : {})
       },
       data: {
         status: OutboxStatus.PENDING,
@@ -565,7 +574,7 @@ export class OutboxService {
       const current = await this.db.outboxMessage.findUnique({
         where: { id: input.id }
       });
-      if (!current) {
+      if (!current || input.requireSafeOperatorRetry && current.status === OutboxStatus.FAILED) {
         return { kind: 'not-found', id: input.id };
       }
       return current.status === OutboxStatus.SENT
@@ -766,7 +775,8 @@ export class OutboxService {
       if (content.kind === 'location' || content.kind === 'contacts') {
         if(!transport.operateChat) throw new Error('The linked providers do not support this message type.');
         const operation = { ...content,
-          ...(options.quotePolicy ? { idempotencyKey: options.idempotencyKey, quoteRequired: true } : {}) };
+          idempotencyKey: options.idempotencyKey,
+          ...(options.quotePolicy ? { quoteRequired: true } : {}) };
         const result = await transport.operateChat(row.chatId,operation) as {providerMessageId?:string};
         return result.providerMessageId ? {messageId:result.providerMessageId} : {};
       }
@@ -891,4 +901,14 @@ function deserializeScheduledEvent(event: SerializedScheduledEvent): ScheduledEv
     ...(event.endsAt ? { endsAt: new Date(event.endsAt) } : {}),
     timezone: event.timezone
   };
+}
+
+export function mayRetryOperatorSend(content: OperatorContent, error: unknown): boolean {
+  if (!isDefinitelyNotSentTransportError(error)) return false;
+  switch (content.kind) {
+    case 'text': return splitTemplateTransportText(content.text).length === 1;
+    case 'media': case 'document': case 'sticker': case 'poll': case 'event': case 'location': case 'contacts':
+      return true;
+    default: return false;
+  }
 }
