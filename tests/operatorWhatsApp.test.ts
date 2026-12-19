@@ -38,6 +38,39 @@ describe('operator WhatsApp boundaries',() => {
     Object.assign(service,{operatorCapabilities:vi.fn(async()=>({canSend:false,chatActions:false,messageActions:[]}))});
     expect((await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'123@lid',messageId:'doc'})).actions).toEqual([]);
   });
+  it('only offers message pins in groups and rejects direct private pin requests', async () => {
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const bridge = vi.fn();
+    Object.assign(service, {
+      operatorArchivedMessage: vi.fn(async () => ({ waMsgId: 'message', fromMe: true })),
+      operatorCapabilities: vi.fn(async () => ({ messageActions: ['message:pin-message', 'message:unpin-message'] })),
+      executeRuntimeBridgeActionForBinding: bridge
+    });
+    const target = { runtimeBindingId: 'runtime', chatId: '123@lid', messageId: 'doc' };
+    expect((await service.operatorMessageMenu(target)).actions).toEqual([]);
+    expect((await service.operatorMessageMenu({ ...target, chatId: 'group@g.us' })).actions.map(action => action.id))
+      .toEqual(['pin-message', 'unpin-message']);
+    for (const action of ['pin-message', 'unpin-message']) {
+      await expect(service.operatorChatAction({ runtimeBindingId: target.runtimeBindingId, chatId: target.chatId, operation: {
+        kind: 'message', action, messageId: target.messageId
+      } }, 'local:owner')).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(bridge).not.toHaveBeenCalled();
+  });
+  it('filters group-only pin controls from private provider capabilities', async () => {
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const messageActions = ['message:pin-message', 'message:unpin-message', 'message:react'];
+    const chatControls = messageActions.map(id => ({ id }));
+    Object.assign(service, {
+      runtimeContextFromBody: vi.fn(async () => ({ runtimeBindingId: 'runtime' })),
+      executeRuntimeBridgeActionForBinding: vi.fn(async () => ({ canSend: true, messageActions, chatControls }))
+    });
+    await expect(service.operatorCapabilities({ runtimeBindingId: 'runtime', chatId: '123@lid' })).resolves.toMatchObject({
+      messageActions: ['message:react'], chatControls: [{ id: 'message:react' }]
+    });
+    await expect(service.operatorCapabilities({ runtimeBindingId: 'runtime', chatId: 'group@g.us' })).resolves
+      .toMatchObject({ messageActions, chatControls });
+  });
   it('offers group actions against the selected account’s observed copy of a shared message', async () => {
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     const chatId = 'group@g.us';

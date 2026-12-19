@@ -404,7 +404,7 @@ export class ChatArchiveExportService {
       return this.exportChat({ ...input, query: undefined, fullTranscript: true });
     }
     const rows = await this.archive.getMessageDetails({
-      chatId: input.chatId, searchDocumentIds: selection.searchDocumentIds, stateAsOf: input.snapshotAt
+      chatId: input.chatId, searchDocumentIds: selection.searchDocumentIds, stateAsOf: input.snapshotAt, snapshotAt: input.snapshotAt
     });
     const byId = new Map(rows.map(row => [row.searchDocumentId, row]));
     const messages = selection.searchDocumentIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
@@ -2276,8 +2276,9 @@ function renderReply(message: ChatArchiveTranscriptMessage, hosted = false): str
     return '';
   }
   const author = message.reply.author?.name ?? 'Original message';
-  const tag = hosted ? 'button' : 'div';
-  const attributes = hosted
+  const linked = hosted && !message.reply.unavailable;
+  const tag = linked ? 'button' : 'div';
+  const attributes = linked
     ? ` type="button" class="quote quote-link" data-archive-host-action="show-message" data-archive-message-id="${escapeHtml(message.reply.messageId)}"`
     : ' class="quote"';
   return `<${tag}${attributes}>
