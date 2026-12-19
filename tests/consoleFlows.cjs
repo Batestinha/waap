@@ -201,7 +201,7 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(process.env.HIG_NAVIGATION || process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -325,6 +325,44 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if (process.env.HIG_NAVIGATION) {
+    const sections = ['Access', 'Creation', 'Delivery', 'Closing', 'Results', 'Automation', 'Messages', 'Advanced'];
+    const settings = manifest.modules[1].pages.find(item => item.id === 'sample-settings');
+    settings.rendererOptions.settingsSections = sections.map((title, i) => ({
+      title, id: title.toLowerCase(), controlIds: ['plugin.sample0.option' + i]
+    }));
+    fixtures.controls = { controls: sections.map((section, i) => ({
+      effectiveValue: false, validationWarnings: [], descriptor: {
+        id: 'plugin.sample0.option' + i, label: 'Allow option ' + i, section, order: i, configurable: true,
+        sensitivity: { sensitive: false }, storage: { kind: 'plugin-scope-config', pluginId: 'sample0', path: 'option' + i },
+        schema: { type: 'boolean' }, ui: { widget: 'toggle' }, restartRequirement: 'NO_RESTART'
+      }
+    })) };
+    await go('/chats');
+    const trigger = 'button[aria-label="New chat"]';
+    await page.waitForSelector(trigger, { visible: true, timeout: 5000 });
+    if (touch) await page.tap(trigger);
+    else { await page.focus(trigger); await page.keyboard.press('Enter'); }
+    await page.waitForSelector('input[aria-label="Search people and groups"]:focus', { timeout: 3000 });
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(trigger + ':focus', { timeout: 3000 });
+    await go('/sample-settings?scopeId=club&runtimeBindingId=b0');
+    const picker = '.plugin-config-editor [aria-label="Settings section"]';
+    const tabs = '.plugin-config-editor [role=tablist]';
+    await page.waitForSelector(touch ? picker : tabs, { visible: true, timeout: 4000 });
+    assert.equal(await page.$(touch ? tabs : picker), null);
+    if (touch) {
+      await page.tap(picker);
+      await page.waitForSelector('[role=option]', { visible: true, timeout: 3000 });
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+    } else await page.click(tabs + ' [role=tab]:last-child');
+    await page.waitForFunction(() => document.body.innerText.includes('Allow option 7'), { timeout: 3000 });
+    assert.equal(new URL(page.url()).searchParams.get('section'), 'advanced');
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    return;
+  }
   if (process.env.WAAPS_STORE) {
     page.setDefaultTimeout(7500);
     const see = selector => page.waitForSelector(selector, { visible: true });

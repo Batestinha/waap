@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Input, DialogPanel, Segmented } from '#ui';
 import { conversationAddress } from './conversationDirectory';
 
@@ -18,6 +18,7 @@ export function NewConversationDialog(props: {
   onClose: () => void;
   onOpen: (id: string) => void;
 }) {
+  const searchInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [number, setNumber] = useState('');
   const [byNumber, setByNumber] = useState(false);
@@ -40,19 +41,22 @@ export function NewConversationDialog(props: {
   const target = byNumber ? address : matches.find(choice => choice.id.toLowerCase() === search)?.id || address;
   const submit = () => { if (target) props.onOpen(target); };
 
-  return <DialogPanel className="conversation-dialog new-chat-picker" open={props.open} unmountOnClose title="New chat" onDismiss={props.onClose}
+  return <DialogPanel className="conversation-dialog new-chat-picker" open={props.open} unmountOnClose initialFocus={searchInput} title="New chat" onDismiss={props.onClose}
     onClosed={() => { setQuery(''); setNumber(''); setByNumber(false); }}
     actions={byNumber || target ? <Button variant="primary" disabled={!target} onClick={submit}>Open chat</Button> : null}>
     <Segmented block aria-label="Choose a recipient" value={byNumber ? 'number' : 'directory'}
       options={[{ value: 'directory', label: 'Chats' }, { value: 'number', label: 'Phone number' }]}
-      onChange={mode => setByNumber(mode === 'number')} />
+      onChange={mode => {
+        setByNumber(mode === 'number');
+        if (mode === 'directory') requestAnimationFrame(() => searchInput.current?.focus());
+      }} />
     {byNumber ? <>
       <label htmlFor="chat-number">WhatsApp number with country code</label>
       <Input key="number" id="chat-number" autoFocus type="tel" inputMode="tel" autoComplete="off"
         placeholder="+…" value={number} onChange={event => setNumber(event.target.value)} onEnter={submit} />
       {value && !target && <span role="status">Enter 6 to 15 digits, starting with the country code.</span>}
     </> : <>
-      <Input key="search" autoFocus aria-label="Search people and groups" placeholder="Name or number"
+      <Input key="search" ref={searchInput} aria-label="Search people and groups" placeholder="Name or number"
         value={query} onChange={event => setQuery(event.target.value)} onEnter={submit} />
       {props.error && <span role="alert">{props.error}</span>}
       {matches.length ? <ul aria-label="Matching conversations" className="conversation-suggestions">

@@ -55,6 +55,7 @@ import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginCo
 import { readPluginStoredMedia } from '../pluginRuntime/runtime/pluginMediaStore';
 import { stagedPluginInlineImage } from './pluginInlineImage';
 import { FavoriteStickerImages, favoriteStickerId, readArchivedSticker } from './favoriteStickerImages';
+import { consoleScopeExists } from './pluginConsoleScopeDirectory';
 import { UnitResolver } from '../governance/units/unitResolver';
 import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
@@ -4414,15 +4415,22 @@ export class OperatorConsoleOperationsService {
       ? await resolvePluginExtensionInvocation(this.db, runtime, pluginId, operationId.slice(pluginId.length + 1), fields, profileId => loaded.manager.isEnabled(pluginId, profileId))
       : null;
     const tool = toolContext ?? invocation?.toolContext;
+    // A settings URL carries a profile, while a data operation can carry a unit.
+    // Never reinterpret a valid profile as a unit or add fields to strict plugin inputs.
+    const scope = typeof fields?.scopeId === 'string' ? fields.scopeId : undefined;
+    const explicitUnit = typeof fields?.unitId === 'string' ? fields.unitId : undefined;
+    const profileScope = !tool && !explicitUnit && scope && await consoleScopeExists(this.db, runtime.whatsAppAccountId, scope)
+      ? scope : undefined;
     const unitId = tool
       ? tool.unitId ?? (['group', 'community', 'person'].includes(tool.target) ? tool.domainId : undefined)
-      : (typeof fields?.unitId === 'string' ? fields.unitId : typeof fields?.scopeId === 'string' ? fields.scopeId : undefined);
-    const profileId = tool?.profileId ?? (unitId
+      : explicitUnit ?? (profileScope ? undefined : scope);
+    const profileId = tool?.profileId ?? profileScope ?? (unitId
       ? await new UnitResolver(this.db, runtime.runtimeBindingId).profileForUnit(unitId) ?? undefined : undefined);
     const bound = { unitId, profileId };
+    const operationPayload = invocation?.payload ?? (fields && !tool && explicitUnit
+      ? { ...fields, scopeId: explicitUnit } : payload);
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
-      operationId, authorization, access, payload: fields && unitId
-        ? { ...(invocation?.payload ?? fields), unitId, scopeId: unitId } : invocation?.payload ?? payload,
+      operationId, authorization, access, payload: operationPayload,
       createContext: async declaration => createPluginConsoleContext({
         tool, ...bound,
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,

@@ -310,8 +310,9 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
       {!props.profileReplies && (phone ? searchOpen && <div ref={searchField}>{searchControl}</div>
         : props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}
       <PluginRelatedActions actions={relatedActions} scopeId={props.scopeId} runAction={props.runAction} />
-      {tabItems.length > 1 ? <ViewTabs className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
-        orientation={phone ? "horizontal" : "vertical"} views={tabItems} value={activeTab} onValueChange={selectTab} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
+      {tabItems.length > 1 && !phone
+        ? <ViewTabs className="plugin-config-tabs" orientation="vertical" views={tabItems} value={activeTab} onValueChange={selectTab} />
+        : <div className="plugin-config-single" key={activeTab}>{tabItems.find(item => item.key === activeTab)?.children}</div>}
     </Space>
   </ConfiguredTextContext.Provider>;
 }
