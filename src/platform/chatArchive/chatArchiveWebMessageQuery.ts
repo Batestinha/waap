@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { archiveLiveOverlap } from './chatArchiveLiveWindow';
 
 export interface ArchiveBindingWindow {
   chatId: string;
@@ -16,6 +17,7 @@ export interface CanonicalArchiveFilters {
   query?: string | undefined;
   titleMatches?: readonly string[] | undefined;
   timelineTargetKeys?: readonly string[] | undefined;
+  includeLiveArrivals?: boolean | undefined;
   targetKeys?: readonly string[] | undefined;
   mediaOnly?: boolean | undefined;
   seek?: { at: Date; id: string; direction: 'lt' | 'gt' } | undefined;
@@ -135,9 +137,16 @@ export class CanonicalArchiveQuery {
     if (filters.since) dates.push(Prisma.sql`timestamp >= ${utcTimestamp(new Date(filters.since))}`);
     if (filters.until) dates.push(Prisma.sql`timestamp < ${utcTimestamp(new Date(filters.until))}`);
     if (dates.length) {
-      const window = Prisma.join(dates, ' AND ');
-      conditions.push(filters.timelineTargetKeys?.length
-        ? Prisma.sql`(${window} OR "messageKey" = ANY(${filters.timelineTargetKeys}::text[]))` : window);
+      const windows = [Prisma.join(dates, ' AND ')];
+      if (filters.timelineTargetKeys?.length) {
+        windows.push(Prisma.sql`"messageKey" = ANY(${filters.timelineTargetKeys}::text[])`);
+      }
+      if (filters.includeLiveArrivals && filters.since) {
+        const { timestamp, firstArchivedAt } = archiveLiveOverlap(new Date(filters.since));
+        windows.push(Prisma.sql`timestamp BETWEEN ${utcTimestamp(timestamp.gte)} AND ${utcTimestamp(timestamp.lte)}
+          AND "firstArchivedAt" BETWEEN ${utcTimestamp(firstArchivedAt.gte)} AND ${utcTimestamp(firstArchivedAt.lte)}`);
+      }
+      conditions.push(Prisma.sql`(${Prisma.join(windows, ' OR ')})`);
     }
     if (filters.query) {
       const matches = Prisma.sql`"searchText" ILIKE ${'%' + filters.query + '%'}`;

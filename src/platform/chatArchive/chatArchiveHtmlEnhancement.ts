@@ -852,7 +852,8 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
         const refresh = source.dataset.archiveLiveTarget === 'refresh';
         const sync = source.dataset.archiveContentSync === '1' || source.dataset.archiveReactionSync === '1';
         if (existing && (refresh || sync)) replaced.push({ existing, source });
-        if (refresh || existing || source.dataset.archiveMessageId === message.previousHeadId || knownEntries.has(key)) continue;
+        const previousHead = source.dataset.archiveMessageId === message.previousHeadId;
+        if (refresh || existing || knownEntries.has(key) || (previousHead && source.dataset.archiveLiveTarget !== 'arrival')) continue;
       } else if (kind === 'reaction-event') {
         if (existing) { replaced.push({ existing, source }); continue; }
         if (knownEntries.has(key) || (Number.isFinite(edge) && stamp <= edge)) continue;

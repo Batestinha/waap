@@ -3075,6 +3075,29 @@ describe('ChatArchiveService', () => {
     expect(hashed?.at).toBe('2026-06-12T12:00:00.000Z');
   });
 
+  it('uses the same persisted private aliases for console reactions and edits as for the message page', async () => {
+    const phone = '351900000001@c.us';
+    const lid = '123@lid';
+    const reactionAt = new Date('2026-06-12T10:01:00Z');
+    const editAt = new Date('2026-06-12T10:02:00Z');
+    const findReaction = vi.fn(async ({ where }: { where: { message: { chatId: { in: string[] } } } }) =>
+      where.message.chatId.in?.includes(lid) ? { id: 'reaction', reactedAt: reactionAt } : null);
+    const findState = vi.fn(async ({ where }: { where: { targetMessage: { chatId: { in: string[] } } } }) =>
+      where.targetMessage.chatId.in?.includes(lid) ? { sourceWaMsgId: 'edit', occurredAt: editAt } : null);
+    const service = new ChatArchiveService({
+      waMessageReaction: { findFirst: findReaction },
+      waObjectStateEvent: { findFirst: findState }
+    } as never, 'runtime', { runtimeBindingId: 'runtime',
+      identityAddresses: new IdentityAddressTestDouble([{ wid: phone, aliases: [phone, lid] }]) });
+
+    findState.mockResolvedValueOnce(null);
+    const input = { chatId: phone, resolveChatAliases: true };
+    await expect(service.latestChatActivity(input)).resolves.toEqual({ at: reactionAt.toISOString(), key: 'reaction:reaction' });
+    await expect(service.latestChatActivity(input)).resolves.toEqual({ at: editAt.toISOString(), key: 'state:edit' });
+    expect(findReaction.mock.calls[0]?.[0].where.message.chatId).toEqual({ in: [phone, lid] });
+    await expect(service.latestChatActivity({ chatId: phone })).resolves.toBeNull();
+  });
+
   it('counts archived messages without loading rows or identities', async () => {
     const count = vi.fn(async (_args: unknown) => 7);
     const findMany = vi.fn();

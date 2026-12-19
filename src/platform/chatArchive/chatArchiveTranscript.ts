@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isOverlappingArchiveArrival, isRecentArchiveArrival } from './chatArchiveLiveWindow';
 import {
   chatArchiveMessageTypeLabel,
   formatChatArchiveAuthor,
@@ -53,6 +54,7 @@ export interface ChatArchiveTranscriptMessage {
   }>;
   /** Bubble is already on an earlier page. The live edge must not insert a second copy. */
   liveRefresh?: boolean | undefined;
+  liveArrival?: boolean | undefined;
   /** Replace the bubble already on screen. Chips and edited text come from this copy. */
   contentSync?: boolean | undefined;
   /** The reaction lines in this delta are the full current set for this message. */
@@ -130,8 +132,13 @@ export function buildChatArchiveTranscript(
       options.privateViewerPerspective,
       options.embeddedOwnMessageIds
     );
-    const live = options.liveEventTargets === true && options.since !== undefined;
-    const messageInWindow = timestampInTranscriptWindow(message.timestamp, options);
+    const liveSince = options.liveEventTargets === true ? options.since : undefined;
+    const live = liveSince !== undefined;
+    const arrival = message.firstArchivedAt && { timestamp: message.timestamp, firstArchivedAt: message.firstArchivedAt };
+    const liveArrival = liveSince && arrival && isOverlappingArchiveArrival(arrival, liveSince)
+      && (!options.until || message.timestamp < options.until);
+    const messageInWindow = timestampInTranscriptWindow(message.timestamp, options)
+      && (!live || !arrival || isRecentArchiveArrival(arrival));
     const reactionsInWindow = message.reactions
       .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options));
     const stateInWindow = (message.objectStateEvents ?? [])
@@ -230,11 +237,12 @@ export function buildChatArchiveTranscript(
           media: []
         }];
       });
-    const includeBubble = live ? messageInWindow || touched : messageInWindow;
+    const includeBubble = messageInWindow || liveArrival || (live && touched);
     return [
       ...(includeBubble ? [{
         ...archivedMessage,
-        ...(live && touched && !messageInWindow ? { liveRefresh: true } : {}),
+        ...(liveArrival ? { liveArrival: true } : {}),
+        ...(live && touched && !messageInWindow && !liveArrival ? { liveRefresh: true } : {}),
         ...(live && touched ? { contentSync: true } : {}),
         ...(live && reactionsInWindow.length > 0 ? { reactionSync: true } : {})
       }] : []),

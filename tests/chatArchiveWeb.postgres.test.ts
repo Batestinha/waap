@@ -258,6 +258,60 @@ database('archive scope and read isolation with PostgreSQL', () => {
     expect(deletionPage.items[0]?.reply).toBeUndefined();
   });
 
+  it('resolves a live reply before since but inside the member access window', async () => {
+    const f = await fixture();
+    const validFrom = new Date('2039-01-02T00:00:00Z');
+    await db.waChatArchiveScopeLink.updateMany({ where: { scopeId: f.scope.id, chatId: f.chat.chatId }, data: { validFrom } });
+    await f.message({ waMsgId: 'allowed-original', timestamp: validFrom, text: 'Original inside access' });
+    await f.message({ waMsgId: 'denied-original', timestamp: new Date('2039-01-01'), text: 'Original outside access' });
+    const since = new Date('2039-01-03T00:00:00Z');
+    const allowed = await f.message({ timestamp: since, text: 'Reply to allowed original', reply: 'allowed-original' });
+    const denied = await f.message({ timestamp: since, text: 'Reply to denied original', reply: 'denied-original' });
+    await db.waMessageSearchDocument.updateMany({ where: { id: { in: [allowed.id, denied.id] } }, data: { firstArchivedAt: since } });
+    const response = await f.service.read(f.request({ op: 'view', presentation: 'embedded', deferredMedia: true,
+      since: since.toISOString(), includeTimelineEvents: true }));
+    const body = chatArchiveWebViewSchema.parse((response as { body: unknown }).body);
+    if (!('html' in body)) throw new Error('Expected the live transcript.');
+    expect(body.html).toContain('Original inside access');
+    expect(body.html).not.toContain('Original outside access');
+    expect(body.html).not.toContain('UNAUTHORIZED QUOTE SNAPSHOT');
+  });
+
+  it('detects a photo resolving behind the member head and keeps historic imports out of the delta', async () => {
+    const f = await fixture();
+    const photoAt = new Date('2039-01-01T10:00:00Z');
+    const headAt = new Date('2039-01-01T10:00:01Z');
+    const photo = await f.message({ timestamp: photoAt, text: '' });
+    const head = await f.message({ timestamp: headAt, text: 'Newer head' });
+    const history = await f.message({ timestamp: new Date('2039-01-01T09:00:00Z'), text: 'Old repair' });
+    await db.waMessage.update({ where: { id: photo.waMessageId }, data: { messageType: 'media' } });
+    for (const document of [head, photo, history]) {
+      await db.waMessageSearchDocument.update({ where: { id: document.id },
+        data: { paginationTimestamp: document.timestamp, firstArchivedAt: headAt, storedAt: headAt } });
+    }
+    const poll = async () => {
+      const response = await f.service.read(f.request({ op: 'messages', order: 'desc', pageSize: 1 }));
+      return chatArchiveWebMessagesSchema.parse((response as { body: unknown }).body);
+    };
+    const pending = await poll();
+    await db.waMessage.update({ where: { id: photo.waMessageId }, data: { messageType: 'image', hasMedia: true } });
+    await db.waMessageSearchDocument.update({ where: { id: photo.id },
+      data: { messageType: 'image', storedAt: new Date('2039-01-01T10:00:02Z') } });
+    const ready = await poll();
+    expect(pending.items[0]?.id).toBe(head.id);
+    expect(ready.items[0]?.id).toBe(head.id);
+    expect(ready.activity?.key).not.toBe(pending.activity?.key);
+    expect((await poll()).activity).toEqual(ready.activity);
+
+    const response = await f.service.read(f.request({ op: 'view', order: 'asc', presentation: 'embedded',
+      since: headAt.toISOString(), includeTimelineEvents: true, deferredMedia: true }));
+    const body = chatArchiveWebViewSchema.parse((response as { body: unknown }).body);
+    if (!('html' in body)) throw new Error('Expected the live transcript.');
+    expect(body.html).toContain(`data-archive-message-id="${photo.id}"`);
+    expect(body.html).toContain('data-archive-live-target="arrival"');
+    expect(body.html).not.toContain('Old repair');
+  });
+
   it('requires local chat membership evidence for centrally authorized reads and preserves identity and scope boundaries', async () => {
     const f = await fixture();
     const other = await fixture();
