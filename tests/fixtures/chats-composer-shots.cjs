@@ -503,13 +503,34 @@ async function checkComposerShot(page, name) {
       await page.keyboard.press('ArrowRight');
       const selected = await page.evaluate(() => document.activeElement.textContent);
       await page.keyboard.press('Enter');
+      await page.waitForSelector('.composer-picker-popup', { hidden: true });
       await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
       assert.equal(await page.$eval(composerInput, node => node.textContent), selected);
+      assert.equal(await page.$eval(composerInput, node => {
+        const selection = getSelection();
+        if (!selection?.isCollapsed || !node.contains(selection.anchorNode)) return null;
+        const prefix = document.createRange();
+        prefix.selectNodeContents(node);
+        prefix.setEnd(selection.anchorNode, selection.anchorOffset);
+        return prefix.toString();
+      }), selected);
       await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
       await page.waitForSelector(choices, { visible: true });
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, search);
       await page.keyboard.press('Escape');
+      await page.waitForSelector('.composer-picker-popup', { hidden: true });
       await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
       assert.equal(await page.$eval(composerInput, node => node.textContent), selected);
+      const outside = 'input[aria-label="Search in chats"]';
+      const chatSearch = 'button[data-ui="directory-search-trigger"]';
+      await clickTarget(page, chatSearch);
+      await page.waitForSelector(outside, { visible: true });
+      await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, search);
+      await clickTarget(page, outside);
+      await page.waitForSelector('.composer-picker-popup', { hidden: true });
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, outside);
+      await clickTarget(page, chatSearch);
       await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
       await clickTarget(page, '.emoji-picker button[aria-label^="Insert "]');
       await page.waitForSelector(search, { visible: true });
@@ -538,16 +559,22 @@ async function checkComposerShot(page, name) {
   }
   if (name.includes('-recorder-')) {
     await clickTarget(page, 'button[aria-label="Record voice message"]');
-    await page.waitForSelector('.voice-recorder meter', { visible: true });
+    await page.waitForSelector('.voice-recorder .voice-level[aria-hidden="true"] span:last-child', { visible: true });
+    assert.equal((await page.$$('.voice-level span')).length, 24);
     await page.waitForFunction(() => document.querySelector('.voice-recorder-time')?.textContent === '0:01');
     if (name.includes('-recorder-paused-')) {
       await clickTarget(page, 'button[aria-label="Pause recording"]');
       await clickTarget(page, 'button[aria-label="Play recording"]');
-      await page.waitForFunction(() => document.querySelector('.voice-playback progress')?.value > 0);
+      await page.waitForFunction(() => document.querySelector('.voice-playback input[type="range"]')?.valueAsNumber > 0);
       await page.waitForSelector('button[aria-label="Resume recording"]', { visible: true });
     } else if (name.includes('-recorder-failed-')) {
+      const viewOnce = '.voice-recorder button[aria-label="View once"]';
+      await clickTarget(page, viewOnce);
+      assert.equal(await page.$eval(viewOnce, node => node.getAttribute('aria-pressed')), 'true');
       await clickTarget(page, 'button[aria-label="Send voice message"]');
-      await page.waitForSelector('.voice-recorder button[aria-label="Retry"]', { visible: true });
+      const retry = '.voice-recorder button[aria-label="Retry"]';
+      await page.waitForSelector(retry, { visible: true });
+      assert.ok(await page.$eval(retry, node => !node.disabled && node.offsetWidth <= 48 && node.offsetHeight <= 48));
       await page.waitForSelector('.voice-recorder button[aria-label="Play recording"]', { visible: true });
       assert.match(await page.$eval('.voice-recorder', node => node.textContent), /could not be delivered/);
     }

@@ -128,6 +128,8 @@ export const operatorContentSchema = z.discriminatedUnion('kind',[
   (content.mentionedWids === undefined && content.mentionAll === undefined) ||
   (content.kind !== 'sticker' && Boolean(content.caption?.trim())),
 { path: ['caption'], message: 'Mentions require a media or document caption.' })
+.refine(content => !('attachmentId' in content) || content.kind === 'media' || (!content.voice && !content.viewOnce),
+  { path: ['kind'], message: 'Voice and view once require a media message.' })
 .refine(content => content.kind !== 'text' || !content.urlPreview || [...messagePreviewUrls(content.text)].includes(content.urlPreview.url),
   { path: ['urlPreview', 'url'], message: 'The preview URL must appear in the message.' });
 export type OperatorContent = z.infer<typeof operatorContentSchema>;

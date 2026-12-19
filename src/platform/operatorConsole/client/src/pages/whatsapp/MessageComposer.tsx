@@ -5,8 +5,9 @@ import { composerFileKind, useComposerFiles } from './composerFiles';
 import { MAX_POLL_OPTIONS, PollOptions } from './PollOptions';
 import {
   Field, useFeedback, Alert, Button, Card, DialogPanel, ConfirmationDialog, Checkbox, Accordion, Form, Input, InputNumber, Popover,
-  Segmented, ComboBox, Space, Tag, BodyText, TextArea,
+  Segmented, ComboBox, Space, Tag, BodyText, TextArea, PortalTargetContext, usePopupZ,
 } from "#ui";
+import { Popover as BasePopover } from '@base-ui/react/popover';
 
 import { ActionIcon } from '../../components/ActionIcon';
 import { PluginAttribution } from '../../components/PluginContribution';
@@ -15,7 +16,7 @@ import { loadComposerCapabilities, type ConversationCapabilities as Capability }
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { EditSelection, ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 
 import { Mic, Send, Upload, Smile, Reply } from "../../components/ActionSymbols";
 import { Pencil, X } from "#ui/icons";
@@ -42,6 +43,28 @@ import { messagePreviewUrls, parsePreviewUrl } from '../../../../../whatsappCont
 
 const draftPath = '/api/v1/whatsapp/composer-draft';
 type LinkPreview = { url: string; title: string; description: string };
+
+function ComposerPickerPopover({ open, onOpenChange, onEscape, trigger, children }: {
+  open: boolean; onOpenChange(open: boolean): void; onEscape(): void; trigger: ReactElement; children: ReactNode;
+}) {
+  const { container } = useContext(PortalTargetContext);
+  const zIndex = usePopupZ(50);
+  return <BasePopover.Root open={open} onOpenChange={(next, event) => {
+    if (event.reason === 'escape-key') onEscape();
+    else onOpenChange(next);
+  }}>
+    <BasePopover.Trigger render={trigger} />
+    <BasePopover.Portal container={container?.()}>
+      <BasePopover.Positioner side="top" align="start" sideOffset={8} style={{ zIndex }}>
+        {/* The picker restores the editor on keyboard close. Outside presses keep their own focus. */}
+        <BasePopover.Popup finalFocus={false} data-ui="popover"
+          className="ui-popup max-w-[min(420px,calc(100vw-16px))] rounded-md text-body outline-none composer-picker-popup">
+          {children}
+        </BasePopover.Popup>
+      </BasePopover.Positioner>
+    </BasePopover.Portal>
+  </BasePopover.Root>;
+}
 const noDismissedPreviews: string[] = [];
 
 function persistedDraft(value: { text: string; mentions: string[]; mentionTokens?: ComposerValue['tokens'] | undefined; mentionAll: boolean;
@@ -562,13 +585,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     const attachments = <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
         plugins={availableTools.length ? {tools:availableTools.filter(tool => tool.placement !== 'event'),choose:tool => setPluginToolKey(identifyTool(tool))} : undefined}/>;
     const closePicker = () => { setPicker(false); focusComposer(); };
-    const emoji = <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft"
-      overlayClassName="composer-picker-popup" content={picker && <div className="composer-picker" onKeyDown={event => {
-        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
-        event.preventDefault();
-        event.stopPropagation();
-        closePicker();
-      }}>
+    const emoji = <ComposerPickerPopover open={picker} onOpenChange={setPicker} onEscape={closePicker}
+      trigger={<Button variant="text" aria-label={pt ? 'Emojis, GIFs e autocolantes' : 'Emoji, GIFs and stickers'} icon={<Smile size={22}/>}/>}>
+      {picker && <div className="composer-picker">
         <Segmented value={pickerTab} onChange={setPickerTab} options={[
           { value: 'emoji', label: 'Emoji' }, { value: 'gif', label: 'GIF' }, { value: 'stickers', label: pt ? 'Autocolantes' : 'Stickers' }
         ]}/>
@@ -584,8 +603,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
               compactEditor.current?.insert(value, trusted, !keyboard);
               if (keyboard) closePicker();
             }}/>}
-      </div>
-    }><Button variant="text" aria-label={pt ? 'Emojis, GIFs e autocolantes' : 'Emoji, GIFs and stickers'} icon={<Smile size={22}/>}/></Popover>;
+      </div>}
+    </ComposerPickerPopover>;
     const members = !edit && props.chatId.endsWith('@g.us') && formattable && capability
       ? capability.mentionOptions ?? [] : undefined;
     const entry = <ComposerEditor key={edit ? `edit:${edit.messageId}` : 'draft'} handleRef={compactEditor}
@@ -713,7 +732,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       <ComboBox aria-label="Message type" value={kind} onChange={value => {setKind(value);setAttachment(null);setPackAttachments([]);setOptions([]);setVoice(false);setViewOnce(false);setGif(false);}} options={(capability?.messageKinds ?? ['text']).map(value => ({value,label:LABELS[value] ?? value}))} style={{minWidth:220}} />
       {kind === 'text' && capability?.mentionOptions?.length ? <><StringListInput value={mentions} options={capability.mentionOptions} optionsOnly placeholder="Mention group members" onChange={next=>{const added=next.filter(id=>!mentions.includes(id));setMentions(next);if(added.length)updateText(`${text}${text ? ' ' : ''}${added.map(id=>`@${id.split('@')[0]}`).join(' ')}`);}}/><Checkbox checked={mentionAll} onChange={({ target: { checked } }) => setComposerValue(current => ({ ...current, mentionAll: checked }))}>Mention all group members</Checkbox></> : null}
       </Space>}]} />
-      <Space wrap>{typeof MediaRecorder !== 'undefined' ? <Button icon={<Mic size={16}/>} disabled={!canRecord} onClick={record}>{micLabel}</Button> : null}<Button variant="primary" icon={<Send size={16} />} busy={busy} disabled={!capability?.canSend || (fileKind && (kind === 'sticker-pack' ? !packAttachments.length : !attachment)) || (kind === 'text' && !text.trim())} onClick={() => void submit()}>Send</Button></Space>
+      <Space wrap>{typeof MediaRecorder !== 'undefined' ? <Button icon={<Mic size={16}/>} disabled={!canRecord} onClick={record}>{micLabel}</Button> : null}<Button className="composer-send" variant="primary" icon={<Send size={16} />} busy={busy} disabled={!capability?.canSend || (fileKind && (kind === 'sticker-pack' ? !packAttachments.length : !attachment)) || (kind === 'text' && !text.trim())} onClick={() => void submit()}>Send</Button></Space>
       {delivery.length ? <section aria-label="Recent message delivery">{delivery.slice(0,5).map(row => <div key={row.id}><Tag color={row.status === 'FAILED' ? 'red' : row.status === 'SENT' ? 'green' : 'blue'}>{row.status === 'SENT' ? 'Accepted by WhatsApp' : row.status === 'FAILED' ? 'Send failed · inspect before retrying' : 'Queued / sending'}</Tag>{row.lastError ? <BodyText type="danger">{row.lastError}</BodyText> : null}</div>)}</section> : null}
     </Space>
   </Card>;

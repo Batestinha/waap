@@ -19,8 +19,8 @@ it('uploads as voice, retries a rejected send with one request ID, and waits for
   const signal = new AbortController().signal;
   const queued = vi.fn();
   const send = prepareVoiceSend(target, { quotedMessageId: 'quote' }, false);
-  await expect(send(audio, signal, queued)).rejects.toThrow('Send API failed');
-  await send(audio, signal, queued);
+  await expect(send(audio, signal, queued, true)).rejects.toThrow('Send API failed');
+  await send(audio, signal, queued, true);
   expect(queued).toHaveBeenCalledOnce();
   expect(apiMock).toHaveBeenLastCalledWith(expect.stringContaining('outboxId=outbox'), { signal });
   expect(uploadRequests()).toHaveLength(1);
@@ -29,7 +29,7 @@ it('uploads as voice, retries a rejected send with one request ID, and waits for
   ]);
   const [first, retry] = sendRequests();
   expect(first?.[1]?.bodyJson).toMatchObject({
-    ...target, content: { kind: 'media', attachmentId: 'attachment', voice: true, quotedMessageId: 'quote' }
+    ...target, content: { kind: 'media', attachmentId: 'attachment', voice: true, viewOnce: true, quotedMessageId: 'quote' }
   });
   expect(retry?.[1]?.bodyJson).toEqual(first?.[1]?.bodyJson);
 });
@@ -41,11 +41,12 @@ it('resumes checking a queued send after a status error and retries the same out
   const signal = new AbortController().signal;
   const queued = vi.fn();
   const send = prepareVoiceSend(target, {}, false);
-  await expect(send(audio, signal, queued)).rejects.toThrow('Status unavailable');
-  await expect(send(audio, signal, queued)).rejects.toThrow('The send failed.');
+  await expect(send(audio, signal, queued, false)).rejects.toThrow('Status unavailable');
+  await expect(send(audio, signal, queued, false)).rejects.toThrow('The send failed.');
   expect(sendRequests()).toHaveLength(1);
-  await send(audio, signal, queued);
+  await send(audio, signal, queued, false);
   expect(uploadRequests()).toHaveLength(1);
   expect(sendRequests()).toHaveLength(2);
+  expect(sendRequests()[0]?.[1]?.bodyJson).not.toHaveProperty('content.viewOnce');
   expect(sendRequests()[1]?.[1]?.bodyJson).toEqual({ ...(sendRequests()[0]?.[1]?.bodyJson as object), retryFailedVoice: true });
 });

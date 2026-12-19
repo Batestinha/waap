@@ -184,8 +184,8 @@ class ChatArchiveTransportCapture {
       type,
       body: delivery.body,
       hasMedia: true,
-      // The send itself says whether it was view-once. Archived photos without this record never reach a history share.
-      privacy: { viewOnce: !!sendOptions && 'viewOnce' in sendOptions && sendOptions.viewOnce === true },
+      // Record view-once for history sharing. The daemon ignores this option on non-PTT audio.
+      privacy: { viewOnce: type !== 'audio' && !!sendOptions && 'viewOnce' in sendOptions && sendOptions.viewOnce === true },
       media: {
         filename: file.filename,
         mimeType: file.mimeType,

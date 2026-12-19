@@ -1437,7 +1437,18 @@ export class OperatorConsoleOperationsService {
         { chatId: body.chatId }, context.runtimeBindingId, { requireWhatsappReady: true }) as { supportsRequiredQuotes?: boolean } | undefined;
       supportsRequiredQuotes = admission?.supportsRequiredQuotes === true;
     }
-    if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
+    if ('attachmentId' in body.content) {
+      const attachment = await this.db.operatorConsoleAttachment.findFirst({
+        where: { id: body.content.attachmentId, runtimeBindingId: context.runtimeBindingId, sizeBytes: { gt: 0 }, expiresAt: { gt: new Date() } },
+        select: { mimeType: true }
+      });
+      if (!attachment) throw httpError(404, 'Attachment expired or belongs to another account.');
+      if (body.content.viewOnce && !(body.content.voice
+        ? attachment.mimeType === 'audio/ogg'
+        : /^(image|video)\//.test(attachment.mimeType))) {
+        throw httpError(400, 'View once requires a photo, video or Ogg voice note.');
+      }
+    }
     if ('quotedMessageId' in body.content && body.content.quotedMessageId) {
       const { chatId } = body;
       const { runtimeBindingId } = context;

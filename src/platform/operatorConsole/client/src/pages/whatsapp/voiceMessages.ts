@@ -22,7 +22,7 @@ export function prepareVoiceSend(target: { runtimeBindingId: string; chatId: str
   const requestId = crypto.randomUUID();
   let outboxId: string | undefined;
   let retryFailedVoice = false;
-  return async (audio, signal, queued) => {
+  return async (audio, signal, queued, viewOnce) => {
     if (!attachmentId) {
       const { id } = await api<{ id: string }>(withQueryParams('/api/v1/whatsapp/attachments', {
         runtimeBindingId: target.runtimeBindingId, filename: 'voice-recording', mimeType: audio.type.split(';')[0]!, voice: 'true'
@@ -32,7 +32,7 @@ export function prepareVoiceSend(target: { runtimeBindingId: string; chatId: str
     if (!outboxId || retryFailedVoice) {
       const result = await api<{ outboxId: string }>('/api/v1/whatsapp/messages', {
         method: 'POST', bodyJson: {
-          ...target, requestId, content: { kind: 'media', attachmentId, voice: true, ...quote },
+          ...target, requestId, content: { kind: 'media', attachmentId, voice: true, ...(viewOnce ? { viewOnce } : {}), ...quote },
           ...(retryFailedVoice ? { retryFailedVoice: true } : {})
         }, signal
       });

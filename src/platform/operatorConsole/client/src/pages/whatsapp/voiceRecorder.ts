@@ -13,9 +13,11 @@ export interface VoiceRecorderState {
   audio?: Blob;
   notice?: Notice;
   failure?: string;
+  viewOnce?: boolean;
+  sendAttempted?: boolean;
 }
 
-export type SendVoice = (audio: Blob, signal: AbortSignal, queued: () => void) => Promise<void>;
+export type SendVoice = (audio: Blob, signal: AbortSignal, queued: () => void, viewOnce: boolean) => Promise<void>;
 export interface VoiceDraft {
   state: VoiceRecorderState & { audio: Blob };
   send: SendVoice;
@@ -34,6 +36,8 @@ type Capture = {
   send: SendVoice;
   replyTo?: string | undefined;
   submit: boolean;
+  viewOnce: boolean;
+  sendAttempted: boolean;
 };
 
 const idle: VoiceRecorderState = { phase: 'idle', elapsed: 0 };
@@ -49,8 +53,8 @@ export function createVoiceRecorder(options: {
   let capture: Capture | undefined;
   let state = idle;
   function show(next: VoiceRecorderState) {
-    state = next;
-    options.update(next);
+    state = capture ? { ...next, viewOnce: capture.viewOnce, sendAttempted: capture.sendAttempted } : next;
+    options.update(state);
   }
   function time(current: Capture) {
     return Math.min(MAX_DURATION, current.elapsed + (current.started === undefined ? 0 : now() - current.started));
@@ -91,11 +95,12 @@ export function createVoiceRecorder(options: {
     stopTracks(current);
   }
   async function submit(current: Capture, audio: Blob) {
+    current.sendAttempted = true;
     show({ phase: 'sending', elapsed: current.elapsed, audio, ...(current.notice ? { notice: current.notice } : {}) });
     try {
       await current.send(audio, current.controller.signal, () => {
         if (capture === current) show({ ...state, phase: 'queued' });
-      });
+      }, current.viewOnce);
       if (capture !== current) return;
       reset();
       options.sent(current.replyTo);
@@ -125,7 +130,8 @@ export function createVoiceRecorder(options: {
   return {
     async start(send: SendVoice, replyTo?: string) {
       if (state.phase !== 'idle') return;
-      const current: Capture = { controller: new AbortController(), parts: [], size: 0, elapsed: 0, submit: false, send, replyTo };
+      const current: Capture = { controller: new AbortController(), parts: [], size: 0, elapsed: 0,
+        submit: false, viewOnce: false, sendAttempted: false, send, replyTo };
       capture = current;
       show({ phase: 'opening', elapsed: 0 });
       try {
@@ -212,6 +218,11 @@ export function createVoiceRecorder(options: {
       if (state.phase === 'recording' || state.phase === 'paused') finish(current, true);
       else if (state.phase === 'ready' && state.audio) void submit(current, state.audio);
     },
+    toggleViewOnce() {
+      if (!capture || capture.sendAttempted || !['recording', 'paused', 'ready'].includes(state.phase)) return;
+      capture.viewOnce = !capture.viewOnce;
+      show(state);
+    },
     discard: reset,
     stopCapture() {
       if (capture) finish(capture, false);
@@ -227,6 +238,7 @@ export function createVoiceRecorder(options: {
       capture = {
         controller: new AbortController(), parts: [], size: draft.state.audio.size,
         elapsed: draft.state.elapsed, submit: false, send: draft.send, replyTo: draft.replyTo,
+        viewOnce: draft.state.viewOnce === true, sendAttempted: draft.state.sendAttempted === true,
         ...(draft.state.notice ? { notice: draft.state.notice } : {}),
       };
       show({ ...draft.state, phase: 'ready' });

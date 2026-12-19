@@ -43,7 +43,7 @@ describe('operator WhatsApp boundaries',() => {
 
   it('retries only the existing voice message owned by the operator', async () => {
     const target = { runtimeBindingId: 'runtime', chatId: 'group@g.us' };
-    const content = { kind: 'media', attachmentId: requestId, voice: true };
+    const content = { kind: 'media', attachmentId: requestId, voice: true, viewOnce: true };
     const body = { ...target, requestId, content, retryFailedVoice: true };
     const existing = { id: 'existing-id', chatId: target.chatId, operatorPrincipalId: 'owner',
       payloadJson: { kind: 'operator-message', content, operatorPrincipalId: 'owner', requestId } };
@@ -51,8 +51,9 @@ describe('operator WhatsApp boundaries',() => {
     const retry = vi.fn().mockResolvedValue({ kind: 'updated' });
     const audit = vi.fn();
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const findAttachment = vi.fn().mockResolvedValue({ mimeType: 'audio/ogg' });
     Object.assign(service, {
-      db: { outboxMessage: { findUnique }, operatorConsoleAttachment: { findFirst: vi.fn().mockResolvedValue({ id: requestId }) } },
+      db: { outboxMessage: { findUnique }, operatorConsoleAttachment: { findFirst: findAttachment } },
       runtimeContextFromBody: vi.fn().mockResolvedValue(target),
       executeRuntimeBridgeActionForBinding: vi.fn().mockResolvedValue({ allowed: true }),
       retryOutboxForRuntime: retry,
@@ -66,6 +67,11 @@ describe('operator WhatsApp boundaries',() => {
     await expect(service.operatorSend(body, 'owner')).rejects.toMatchObject({ statusCode: 404 });
     expect(retry).toHaveBeenCalledOnce();
     expect(operatorSendSchema.safeParse({ ...body, content: { ...content, voice: false } }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...content, kind: 'document' }).success).toBe(false);
+    const send = { ...target, requestId, content: { ...content, voice: false } };
+    await expect(service.operatorSend(send, 'owner')).rejects.toMatchObject({ statusCode: 400 });
+    findAttachment.mockResolvedValueOnce({ mimeType: 'audio/mpeg' });
+    await expect(service.operatorSend(body, 'owner')).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('backs out one chat level at a time without losing the account or list filter', () => {
