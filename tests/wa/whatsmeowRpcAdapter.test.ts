@@ -2296,6 +2296,18 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it.each(['media', 'document'])('includes caption mentions in the %s RPC context', async kind => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'sent' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const file = { filename: 'trail.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('image') };
+    const options = { caption: 'Hello @123', mentionedWids: ['123@lid'], mentionAll: true };
+    if (kind === 'media') await adapter.sendMedia('group@g.us', file, options);
+    else await adapter.sendDocument('group@g.us', file, options);
+
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(`http://127.0.0.1:32145/v1/send/${kind}`);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject(options);
+  });
+
   it('sends WebP stickers through the media RPC with the sticker flag', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
       messageId: 'sticker-1',

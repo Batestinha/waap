@@ -83,6 +83,7 @@ export interface InboxChat {
   parentName?: string | undefined;
   aliases?: string[] | undefined;
   annotations?: InboxAnnotation[] | undefined;
+  drafts?: Array<{ runtimeBindingId: string; chatId: string; text: string; updatedAt: number }>;
 }
 
 export interface InboxCommunity {

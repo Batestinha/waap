@@ -26,9 +26,16 @@ export function chatListEntry(chat: InboxChat, typing?: string): ChatListEntry {
     ...(state ? [{ label: state, tone: 'former' as const }] : []),
     ...(chat.annotations ?? []).map(note => ({ label: note.label, tone: 'plugin' as const, title: `From ${note.pluginId}` }))
   ];
-  const draft = chat.actionBindingId
-    ? [chat.id, ...(chat.aliases ?? [])].map(id => sessionDrafts.get(`${chat.actionBindingId}:${id}`).trim()).find(Boolean)
-    : undefined;
+  const bindings = new Set([chat.actionBindingId, chat.defaultSender, ...chat.bots.map(bot => bot.bindingId),
+    ...(chat.drafts ?? []).map(draft => draft.runtimeBindingId)]);
+  const stored = new Map((chat.drafts ?? []).map(draft => [`${draft.runtimeBindingId}:${draft.chatId}`, draft]));
+  const draft = [...bindings].filter(Boolean).flatMap(binding => [chat.id, ...(chat.aliases ?? [])].map(id => {
+    const key = `${binding}:${id}`;
+    const local = sessionDrafts.composerMark(key);
+    const remote = stored.get(key);
+    if (remote && (!local || remote.updatedAt > local.updatedAt)) return { ...remote, text: remote.text.trim() || '…' };
+    return local ?? { text: sessionDrafts.get(key).trim(), updatedAt: 0 };
+  })).sort((a, b) => b.updatedAt - a.updatedAt).find(entry => entry.text)?.text;
   const markedUnread = chat.unreadCount == null && chat.markedUnread !== true ? undefined : chat.markedUnread;
   return {
     id: chat.id, kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',

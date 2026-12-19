@@ -12,27 +12,28 @@ import { asArray, asRecord, formatCell } from '../../components/value';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
+export interface EditSelection { messageId:string; chatId:string; runtimeBindingId:string; text:string; save(text:string):Promise<unknown> }
 interface Menu { nativeContent?:NativeContent;text:string; actions:Array<{id:string;label:string;danger?:boolean}>; message:{providerMessageId:string;chatId:string;sender?:string;senderName:string;text:string} }
-export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;changed:()=>void}):MessageMenuLoader {
+export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:string;entries:ConversationEntry[];open:(chatId:string,label?:string)=>void;reply:(reply:ReplySelection)=>void;edit?:((edit:EditSelection)=>void)|undefined;changed:()=>void}) {
   const {dialogs,toast}=useFeedback();
   const current=useRef(props);current.current=props;
-  return useCallback(async(chatId,id,context)=>{
+  return useCallback(async(chatId:string,id:string|undefined,context?:Parameters<MessageMenuLoader>[2]):Promise<Awaited<ReturnType<MessageMenuLoader>>>=>{
     const props=current.current;
     let data: Menu;
     try {
       data = await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu', {
-        runtimeBindingId: props.runtimeBindingId, chatId, messageId: id
+        runtimeBindingId: props.runtimeBindingId, chatId, ...(id === undefined ? { latestOwn: 'true' } : { messageId: id })
       }));
     } catch (error) {
       // A crew transcript can include messages the sending account never observed.
-      if (context && error instanceof ApiError && error.status === 404) {
-        return { text: context.text, actions: [] };
+      if ((context || id === undefined) && error instanceof ApiError && error.status === 404) {
+        return { text: context?.text ?? '', actions: [] };
       }
       throw error;
     }
     const host = props.panelHost;
     const matches = new Map<string, () => void>();
-    if (host && host.chatId === chatId && host.runtimeBindingId === props.runtimeBindingId && data.message.providerMessageId) {
+    if (id !== undefined && host && host.chatId === chatId && host.runtimeBindingId === props.runtimeBindingId && data.message.providerMessageId) {
       await Promise.all(host.panels.filter(slot => slot.messageLookup && slot.contexts.length === 1).map(async slot => {
         const match = await api<{rowId: string | null}>(withQueryParams('/api/v1/operator-console/chat-surfaces/detail', {
           runtimeBindingId: host.runtimeBindingId, chatId, pluginId: slot.pluginId, sectionId: slot.id,
@@ -47,7 +48,7 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
       }));
     }
     const names:Record<string,string>={'fill-form':formLabel('Fill in form','Preencher formulário'),'event.rsvp':formLabel('Respond to event','Responder ao evento'),'event.edit':formLabel('Edit event','Editar evento'),'event.cancel':formLabel('Cancel event','Cancelar evento')};
-    const run=async(action:string,value:Record<string,unknown>={})=>{
+    const run=async(action:string,value:Record<string,unknown>={},reportError=true)=>{
       try {
         const result = await api('/api/v1/whatsapp/chat-actions', { method: 'POST', bodyJson: {
           runtimeBindingId: props.runtimeBindingId, chatId, confirm: action.startsWith('delete-'),
@@ -56,7 +57,7 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
         if (action !== 'info' && action !== 'reactions') props.changed();
         return result;
       }
-      catch(error){toast.error(errorMessage(error));throw error;}
+      catch(error){if(reportError)toast.error(errorMessage(error));throw error;}
     };
     return {text:data.text,actions:data.actions.map(action=>({...action,label:names[action.id]??action.label,run:()=>{
       if (matches.has(action.id)) return matches.get(action.id)!();
@@ -91,6 +92,11 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
       }
       if(action.id==='pin-message'){let durationSeconds=86400;dialogs.confirm({title:'Pin message',content:<ComboBox aria-label="Pin duration" defaultValue={86400} options={[{value:86400,label:'24 hours'},{value:604800,label:'7 days'},{value:2592000,label:'30 days'}]} onChange={value=>{durationSeconds=value;}}/>,confirm: { onPress: ()=>run('pin-message',{durationSeconds}) }});return;}
       if (action.id === 'edit') {
+        if (props.edit) {
+          props.edit({ messageId: data.message.providerMessageId, chatId, runtimeBindingId: props.runtimeBindingId,
+            text: data.text, save: text => run('edit', { text }, false) });
+          return;
+        }
         let text = data.text;
         dialogs.confirm({ title: 'Edit message', confirm: { label: 'Save', onPress: async () => {
             if (!text.trim()) throw new Error('Enter a message.');

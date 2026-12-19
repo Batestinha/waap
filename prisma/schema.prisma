@@ -774,6 +774,18 @@ model ArchiveMemberSession {
   @@index([expiresAt])
 }
 
+model OperatorComposerDraft {
+  operatorId        String
+  whatsAppAccountId String
+  chatId            String
+  /// Null is a cleared draft. Its timestamp prevents a delayed save from recreating it.
+  contentJson       Json?
+  updatedAt         DateTime
+
+  @@id([operatorId, whatsAppAccountId, chatId])
+  @@index([updatedAt])
+}
+
 model OperatorConsoleAttachment {
   id               String   @id
   runtimeBindingId String

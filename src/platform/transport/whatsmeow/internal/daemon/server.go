@@ -1372,10 +1372,13 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 			sender = messageID.sender
 		}
 	}
-	if _, err := client.SendMessage(r.Context(), messageID.chat, client.BuildRevoke(messageID.chat, sender, types.MessageID(messageID.stanzaID))); err != nil {
+	message := client.BuildRevoke(messageID.chat, sender, types.MessageID(messageID.stanzaID))
+	receipt, err := s.mutateTextSend(r.Context(), client, messageID.chat, message, whatsmeow.SendRequestExtra{})
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
+	s.observeAcceptedMessageMutation(messageID, receipt, message)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted"})
 }
 
@@ -3196,11 +3199,20 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 }
 
 func (s *Server) observeWhatsAppMessage(event *events.Message) {
+	s.observeMessage(event, messageObservationLive)
+}
+
+func (s *Server) observeMessage(event *events.Message, origin messageObservationOrigin) {
 	if s.sensitiveObservationExcluded(event) {
 		return
 	}
 	// A copy the primary device resent for a forward or a carousel card is not a new message.
 	if s.takePrimaryFetch(event) {
+		return
+	}
+	event, err := s.withDecryptedReaction(event)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Unable to decrypt incoming reaction")
 		return
 	}
 	s.observeConversationPreferenceMessage(event)
@@ -3216,7 +3228,7 @@ func (s *Server) observeWhatsAppMessage(event *events.Message) {
 			return
 		}
 	}
-	ingested := s.ingestMessageObservation(event, messageObservationLive)
+	ingested := s.ingestMessageObservation(event, origin)
 	if ingested.action != messageIngestEmit {
 		return
 	}
@@ -3274,7 +3286,7 @@ func (s *Server) observeWhatsAppMessage(event *events.Message) {
 		MessageKind:       ingested.messageKind,
 		NormalizedMessage: &normalized,
 	}
-	if !normalized.FromPrimaryPhone && normalized.FromMe {
+	if origin == messageObservationLive && !normalized.FromPrimaryPhone && normalized.FromMe {
 		lids, _ := s.chatStateIdentity()
 		if state := primaryPhonePrivateChatState(event, ingested, lids, s.currentBotAliasJIDs); state != nil {
 			messageEvent.ChatStates = []rpc.ChatState{*state}
@@ -4272,7 +4284,12 @@ func (s *Server) storeParsedHistoryMessages(messages []*events.Message) {
 		if mutableObjectStateMessage(parsed) {
 			continue
 		}
-		s.ingestMessageObservation(parsed, messageObservationHistory)
+		decoded, err := s.withDecryptedReaction(parsed)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Unable to decrypt history reaction")
+			continue
+		}
+		s.ingestMessageObservation(decoded, messageObservationHistory)
 	}
 	for _, parsed := range messages {
 		if !mutableObjectStateMessage(parsed) {
@@ -5100,6 +5117,11 @@ func normalizeMessageWithTargetResolver(
 				payload = normalizedMessagePayloadForMessage(edited)
 				contextInfo = messageContextInfo(edited)
 				messageID = targetID
+				if isPrivateMessageKeyChat(event.Info.Chat) {
+					if target, err := parseSerializedMessageID(targetID); err == nil {
+						chatID = target.chat.String()
+					}
+				}
 			}
 		case waE2E.ProtocolMessage_REVOKE:
 			payload = nil
@@ -5226,17 +5248,52 @@ func protocolMessage(message *waE2E.Message) *waE2E.ProtocolMessage {
 }
 
 func (s *Server) resolveMessageKeyTargetID(event *events.Message, key *waCommon.MessageKey, fallbackChatID string) string {
-	if key == nil || strings.TrimSpace(key.GetID()) == "" {
+	if event == nil || key == nil || strings.TrimSpace(key.GetID()) == "" {
 		return ""
 	}
-	chatID := firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
-	if canonicalID := s.journalCanonicalMessageID(chatID, key.GetID()); canonicalID != "" {
-		return canonicalID
+	chatID := messageKeyTargetChat(event, key, fallbackChatID)
+	if !event.Info.IsGroup && isPrivateMessageKeyChat(event.Info.Chat) {
+		var fromMe *bool
+		if key.FromMe != nil {
+			relative := event.Info.IsFromMe == key.GetFromMe()
+			fromMe = &relative
+		}
+		if id := s.journalMessageID(chatID, key.GetID(), fromMe); id != "" {
+			return id
+		}
+		alternate := event.Info.SenderAlt
+		if event.Info.IsFromMe {
+			alternate = event.Info.RecipientAlt
+		}
+		if isPrivateMessageKeyChat(alternate) && alternate.Server != event.Info.Chat.Server {
+			if id := s.journalMessageID(alternate.ToNonAD().String(), key.GetID(), fromMe); id != "" {
+				return id
+			}
+		}
+	} else if id := s.journalCanonicalMessageID(chatID, key.GetID()); id != "" {
+		return id
 	}
 	return resolveMessageKeyTargetID(event, key, fallbackChatID, s.currentBotWid(), s.currentBotAliasStrings())
 }
 
+func isPrivateMessageKeyChat(chat types.JID) bool {
+	return chat.Server == types.DefaultUserServer || chat.Server == types.LegacyUserServer || chat.Server == types.HiddenUserServer
+}
+
+func messageKeyTargetChat(event *events.Message, key *waCommon.MessageKey, fallbackChatID string) string {
+	// In private chats the key's remote address is the peer from the actor's perspective.
+	// The message envelope already names the conversation from this account's perspective.
+	if !event.Info.IsGroup && isPrivateMessageKeyChat(event.Info.Chat) {
+		return event.Info.Chat.ToNonAD().String()
+	}
+	return firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
+}
+
 func (s *Server) journalCanonicalMessageID(chatID string, stanzaID string) string {
+	return s.journalMessageID(chatID, stanzaID, nil)
+}
+
+func (s *Server) journalMessageID(chatID string, stanzaID string, fromMe *bool) string {
 	chatID = strings.TrimSpace(chatID)
 	stanzaID = strings.TrimSpace(stanzaID)
 	if chatID == "" || stanzaID == "" {
@@ -5247,6 +5304,9 @@ func (s *Server) journalCanonicalMessageID(chatID string, stanzaID string) strin
 	entries := s.messages[chatID]
 	for idx := len(entries) - 1; idx >= 0; idx-- {
 		entry := entries[idx]
+		if fromMe != nil && entry.message.FromMe != *fromMe {
+			continue
+		}
 		if strings.TrimSpace(string(entry.info.ID)) == stanzaID {
 			return entry.message.ID
 		}
@@ -5268,7 +5328,7 @@ func resolveMessageKeyTargetID(
 	if event == nil || key == nil || strings.TrimSpace(key.GetID()) == "" {
 		return ""
 	}
-	chatID := firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
+	chatID := messageKeyTargetChat(event, key, fallbackChatID)
 	if chatID == "" {
 		return ""
 	}
@@ -6148,6 +6208,44 @@ func normalizedMessageReply(
 		Media:     media,
 	}
 	return reply
+}
+
+func encryptedReactionMessage(message *waE2E.Message) *waE2E.EncReactionMessage {
+	if encrypted := message.GetEncReactionMessage(); encrypted != nil {
+		return encrypted
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if encrypted := encryptedReactionMessage(wrapped); encrypted != nil {
+			return encrypted
+		}
+	}
+	return nil
+}
+
+func (s *Server) withDecryptedReaction(event *events.Message) (*events.Message, error) {
+	if event == nil || !isPrivateMessageKeyChat(event.Info.Chat) || event.Message.GetReactionMessage() != nil {
+		return event, nil
+	}
+	for _, candidate := range eventMessageCandidates(event) {
+		encrypted := encryptedReactionMessage(candidate)
+		if encrypted == nil {
+			continue
+		}
+		client, err := s.requireClient()
+		if err != nil {
+			return nil, err
+		}
+		copy := *event
+		copy.Message = &waE2E.Message{EncReactionMessage: encrypted}
+		reaction, err := client.DecryptReaction(context.Background(), &copy)
+		if err != nil {
+			return nil, err
+		}
+		reaction.Key = encrypted.GetTargetMessageKey()
+		copy.Message = &waE2E.Message{ReactionMessage: reaction}
+		return &copy, nil
+	}
+	return event, nil
 }
 
 func normalizedMessageReaction(event *events.Message, chatID string, targetResolver messageKeyTargetResolver) *rpc.NormalizedMessageReaction {

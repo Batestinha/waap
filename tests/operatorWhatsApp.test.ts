@@ -1,14 +1,46 @@
 import {OperatorConsoleOperationsService} from '../src/platform/operatorConsole/operationsService';
 import {notificationSourceFromAudit} from '../src/platform/operatorConsole/notificationCenterService';
 import { describe,expect,it,vi } from 'vitest';
-import { operatorChatIdSchema,operatorSendSchema,chatOperationSchema,operatorGroupJoinSchema } from '../src/platform/operatorConsole/whatsappOperations';
+import { operatorChatIdSchema,operatorContentSchema,operatorSendSchema,chatOperationSchema,operatorGroupJoinSchema } from '../src/platform/operatorConsole/whatsappOperations';
 import { OutboxService } from '../src/platform/outbox/outboxService';
+import { logger } from '../src/platform/logging/logger';
 import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { conversationBackSearch } from '../src/platform/operatorConsole/client/src/app/paths';
 
 const requestId='57958ee1-7f68-4406-94e9-9e4166d793ab';
 describe('operator WhatsApp boundaries',() => {
+  it('accepts a queued send and logs only its outbox ID when clearing the draft fails', async () => {
+    const target = { runtimeBindingId: 'runtime', chatId: 'group@g.us' };
+    const text = 'Private draft text';
+    const clearDraft = vi.fn().mockRejectedValue(new Error(text));
+    const audit = vi.fn();
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service, {
+      db: { outboxMessage: { findUnique: vi.fn().mockResolvedValue(null) }, $executeRaw: clearDraft },
+      runtimeContextFromBody: vi.fn().mockResolvedValue({ runtimeBindingId: target.runtimeBindingId, whatsAppAccountId: 'account' }),
+      executeRuntimeBridgeActionForBinding: vi.fn().mockResolvedValue({ allowed: true }),
+      configForRuntime: () => ({ RUNTIME_BINDING_ID: target.runtimeBindingId }),
+      auditOperatorConsoleSystemAction: audit
+    });
+    const enqueue = vi.spyOn(OutboxService.prototype, 'enqueue').mockResolvedValue('queued-id');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await expect(service.operatorSend({ ...target, requestId, draftUpdatedAt: Date.now(),
+        content: { kind: 'text', text }
+      }, 'owner')).resolves.toEqual({ outboxId: 'queued-id', status: 'queued', draftCleanupFailed: true });
+      expect(enqueue).toHaveBeenCalledOnce();
+      expect(clearDraft).toHaveBeenCalledOnce();
+      expect(enqueue.mock.invocationCallOrder[0]).toBeLessThan(clearDraft.mock.invocationCallOrder[0]!);
+      expect(warn).toHaveBeenCalledExactlyOnceWith({ outboxId: 'queued-id' },
+        'Could not clear the composer draft after queueing an operator message');
+      expect(audit).toHaveBeenCalledWith('operator_console.message.queued', expect.objectContaining({ outboxId: 'queued-id' }));
+    } finally {
+      enqueue.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it('backs out one chat level at a time without losing the account or list filter', () => {
     const context = 'account=a&runtimeBindingId=b&filter=people';
     const detail = new URLSearchParams(context + '&chatId=c&panel=settings&info=bots&linkedPlugin=p');
@@ -37,6 +69,31 @@ describe('operator WhatsApp boundaries',() => {
     expect(menu.message).toMatchObject({providerMessageId:'provider-id',sender:'123@lid',senderName:'Ana'});
     Object.assign(service,{operatorCapabilities:vi.fn(async()=>({canSend:false,chatActions:false,messageActions:[]}))});
     expect((await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'123@lid',messageId:'doc'})).actions).toEqual([]);
+  });
+  it('uses the account archive and the same Edit permission for the latest own message', async () => {
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const target = { runtimeBindingId: 'account-a', chatId: 'group@g.us' };
+    const context = { runtimeBindingId: target.runtimeBindingId };
+    const listMessagePage = vi.fn(async () => ({ items: [{ searchDocumentId: 'latest-own' }] }));
+    const getMessageDetail = vi.fn(async () => ({ waMsgId: 'provider-id', bodyText: 'Hello', fromMe: true }));
+    const archive = vi.fn(() => ({ listMessagePage, getMessageDetail }));
+    const operatorCapabilities = vi.fn(async () => ({ messageActions: ['message:edit'] }));
+    Object.assign(service, {
+      resolveRuntimeContext: vi.fn(async () => context), databaseStatus: vi.fn(async () => ({ ok: true })),
+      chatArchiveForRuntime: archive, operatorCapabilities
+    });
+
+    await expect(service.operatorMessageMenu({ ...target, latestOwn: 'true' })).resolves.toMatchObject({
+      text: 'Hello', message: { providerMessageId: 'provider-id' }, actions: [{ id: 'edit' }]
+    });
+    expect(archive).toHaveBeenCalledWith(context, 'account');
+    expect(listMessagePage).toHaveBeenCalledWith({ chatId: target.chatId, fromMe: true, order: 'desc', pageSize: 1 });
+    expect(getMessageDetail).toHaveBeenCalledWith({ chatId: target.chatId, searchDocumentId: 'latest-own' });
+
+    operatorCapabilities.mockResolvedValueOnce({ messageActions: [] });
+    await expect(service.operatorMessageMenu({ ...target, latestOwn: 'true' })).resolves.toMatchObject({ actions: [] });
+    listMessagePage.mockResolvedValueOnce({ items: [] });
+    await expect(service.operatorMessageMenu({ ...target, latestOwn: 'true' })).rejects.toMatchObject({ statusCode: 404 });
   });
   it('only offers message pins in groups and rejects direct private pin requests', async () => {
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
@@ -319,6 +376,34 @@ describe('operator WhatsApp boundaries',() => {
     expect(operatorSendSchema.safeParse({...base,content:{kind:'poll',question:'Choose',options:['Only one']}}).success).toBe(false);
     expect(operatorSendSchema.safeParse({...base,content:{kind:'location',latitude:95,longitude:0}}).success).toBe(false);
   });
+  it.each(['media', 'document'])('validates mentions for %s captions', kind => {
+    const attachment = { kind, attachmentId: requestId };
+    const mentions = { mentionedWids: ['123@lid'], mentionAll: true };
+    expect(operatorContentSchema.safeParse(attachment).success).toBe(true);
+    expect(operatorContentSchema.safeParse({ ...attachment, caption: 'Hello @123', ...mentions }).success).toBe(true);
+    expect(operatorContentSchema.safeParse({ ...attachment, ...mentions }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...attachment, caption: ' ', mentionAll: false }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...attachment, caption: '', mentionedWids: [] }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...attachment, caption: 'Hello', mentionedWids: [''] }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...attachment, caption: 'Hello', mentionedWids: Array(1025).fill('123@lid') }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...attachment, caption: 'Hello', mentionAll: 'true' }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...attachment, kind: 'sticker', caption: 'Hello', ...mentions }).success).toBe(false);
+  });
+  it.each([{ kind: 'text', text: 'Hello' }, { kind: 'media', caption: 'Hello' }, { kind: 'document', caption: 'Hello' }])(
+    'restricts all-members mentions in $kind to groups', async content => {
+      const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+      const admission = vi.fn(async () => { throw new Error('Checked group admission'); });
+      Object.assign(service, { runtimeContextFromBody: admission });
+      const body = { runtimeBindingId: 'account-a', requestId, content: {
+        ...content, ...('caption' in content ? { attachmentId: requestId } : {}), mentionAll: true
+      } };
+      await expect(service.operatorSend({ ...body, chatId: '123@lid' }, 'owner')).rejects.toMatchObject({
+        statusCode: 400, message: 'All-members mentions require a group.'
+      });
+      expect(admission).not.toHaveBeenCalled();
+      await expect(service.operatorSend({ ...body, chatId: 'group@g.us' }, 'owner')).rejects.toThrow('Checked group admission');
+    }
+  );
   it('rejects a reused manual send key with another destination or payload before waking delivery',async () => {
     const payload={kind:'operator-message' as const,operatorPrincipalId:'owner',requestId,content:{kind:'text' as const,text:'First'}};
     const wake=vi.fn();

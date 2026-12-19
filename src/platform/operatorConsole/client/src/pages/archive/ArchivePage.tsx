@@ -1,3 +1,4 @@
+import { enableComposerFileBridge } from '../whatsapp/composerFiles';
 import { decorateOpeningUnread, type OpeningUnread } from '../whatsapp/openingUnread';
 import { Field } from "#ui";
 import { MessageComposer } from '../whatsapp/MessageComposer';
@@ -113,7 +114,10 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
             && !criteria.since && !criteria.until && !criteria.query;
           const html = decorateOpeningUnread(parsed.html, props.openingUnread, onOpeningPage, unreadPage?.messageId);
           return Response.json({ ...parsed, html: conversation.current
-            ? html.replace('<html ', '<html data-archive-follow-latest="true" ') : html });
+            ? enableComposerFileBridge(html.replace('<html ', '<html data-archive-follow-latest="true" ')) : html });
+        }
+        if (op === 'media-view' && conversation.current && 'html' in parsed) {
+          return Response.json({ ...parsed, html: enableComposerFileBridge(parsed.html) });
         }
         return Response.json(parsed);
       } catch (cause) {

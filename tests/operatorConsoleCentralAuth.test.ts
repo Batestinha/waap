@@ -290,6 +290,45 @@ describe('operator-console central authorization boundary', () => {
     });
   });
 
+  it('uses the signed-in operator for composer drafts and requires CSRF for preview requests', async () => {
+    const config = testConfig();
+    const read = vi.fn(async () => ({ stored: null }));
+    const save = vi.fn(async () => ({ accepted: true }));
+    const inbox = vi.fn(async () => ({ items: [] }));
+    const server = createOperatorConsoleServer({
+      config, auth: new OperatorConsoleAuth(config, async () => projectionResponse(canonicalOrigin)),
+      registry: { registerRoutes: vi.fn() } as never,
+      controlCatalog: { getActionDescriptor: vi.fn() } as never,
+      accountRuntimes: {} as never,
+      operations: { operatorComposerDraft: read, saveOperatorComposerDraft: save, executeOperatorConsoleAction: inbox } as never
+    });
+    try {
+      const draftPath = '/api/v1/whatsapp/composer-draft';
+      const previewPath = '/api/v1/whatsapp/link-preview';
+      const headers = authenticatedHeaders(canonicalOrigin);
+      const { 'x-topomare-csrf': _csrf, ...withoutCsrf } = headers;
+      const target = { runtimeBindingId: 'binding', chatId: 'group@g.us' };
+      const query = new URLSearchParams(target).toString();
+      const payload = { ...target, updatedAt: Date.now(), draft: null };
+      expect((await server.inject({ url: draftPath + '?' + query, headers: { host: headers.host } })).statusCode).toBe(401);
+      expect((await server.inject({ method: 'PUT', url: draftPath, headers: withoutCsrf, payload })).statusCode).toBe(403);
+      expect(read).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      const result = await server.inject({ url: draftPath + '?' + query, headers });
+      expect(result.headers['cache-control']).toBe('no-store');
+      expect(result.json()).toEqual({ stored: null });
+      expect(read).toHaveBeenCalledWith(target, ownerUserId);
+      expect((await server.inject({ method: 'PUT', url: draftPath, headers, payload })).statusCode).toBe(200);
+      expect(save).toHaveBeenCalledWith(payload, ownerUserId);
+      const inboxPayload = { crewId: 'crew' };
+      await server.inject({ method: 'POST', url: '/api/v1/operator-console/actions/crew.inbox', headers, payload: inboxPayload });
+      expect(inbox).toHaveBeenCalledWith('crew.inbox', inboxPayload, ownerUserId);
+      const preview = { url: 'https://127.0.0.1/' };
+      expect((await server.inject({ method: 'POST', url: previewPath, headers: withoutCsrf, payload: preview })).statusCode).toBe(403);
+      expect((await server.inject({ method: 'POST', url: previewPath, headers, payload: preview })).json()).toEqual({ preview: null });
+    } finally { await server.close(); }
+  });
+
   it('requires an operator session and CSRF token to change scope personality', async () => {
     const config = testConfig();
     const state = vi.fn(async () => ({ groups: [] }));

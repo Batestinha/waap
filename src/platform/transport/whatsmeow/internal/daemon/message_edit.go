@@ -54,15 +54,19 @@ func (s *Server) handleEditMessage(w http.ResponseWriter, r *http.Request) {
 	// The sending device does not receive its own edit as an inbound event.
 	// Feed the acknowledged edit through the same durable observation path so
 	// its archive projection and later history readback retain the new text.
-	fallbackSender, _ := parseJID(s.currentBotWid())
-	s.handleWhatsmeowEvent(acceptedEditObservation(target, response, edit, fallbackSender))
+	s.observeAcceptedMessageMutation(target, response, edit)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func acceptedEditObservation(target parsedSerializedMessageID, response whatsmeow.SendResponse, edit *waE2E.Message, fallbackSender types.JID) *events.Message {
-	sender := target.sender
-	if sender.IsEmpty() {
-		sender = response.Sender
+func (s *Server) observeAcceptedMessageMutation(target parsedSerializedMessageID, response whatsmeow.SendResponse, message *waE2E.Message) {
+	fallbackSender, _ := parseJID(s.currentBotWid())
+	s.observeMessage(acceptedMessageMutation(target, response, message, fallbackSender), messageObservationAccepted)
+}
+
+func acceptedMessageMutation(target parsedSerializedMessageID, response whatsmeow.SendResponse, message *waE2E.Message, fallbackSender types.JID) *events.Message {
+	sender := response.Sender
+	if target.fromMe && !target.sender.IsEmpty() {
+		sender = target.sender
 	}
 	if sender.IsEmpty() {
 		sender = fallbackSender
@@ -76,6 +80,6 @@ func acceptedEditObservation(target parsedSerializedMessageID, response whatsmeo
 			MessageSource: types.MessageSource{Chat: target.chat, Sender: sender, IsFromMe: true, IsGroup: target.chat.Server == types.GroupServer},
 			ID:            response.ID, Timestamp: timestamp,
 		},
-		Message: edit, RawMessage: edit,
+		Message: message, RawMessage: message,
 	}
 }
