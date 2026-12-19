@@ -59,7 +59,7 @@ import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
 import { readPluginStoredMedia } from '../pluginRuntime/runtime/pluginMediaStore';
 import { stagedPluginInlineImage } from './pluginInlineImage';
-import { FavoriteStickerImages, favoriteStickerId } from './favoriteStickerImages';
+import { FavoriteStickerImages, favoriteStickerId, readArchivedSticker } from './favoriteStickerImages';
 import { UnitResolver } from '../governance/units/unitResolver';
 import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
@@ -1255,7 +1255,8 @@ export class OperatorConsoleOperationsService {
   async operatorFavoriteStickerImage(input: unknown) {
     const body = z.object({ runtimeBindingId: z.string().min(1), stickerId: favoriteStickerId }).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return this.favoriteStickerImages.get(context, body.stickerId, () =>
+    const archive = new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR);
+    return this.favoriteStickerImages.get(context, body.stickerId, () => readArchivedSticker(this.db, archive, body.stickerId), () =>
       this.executeRuntimeBridgeActionForBinding('operator.favoriteStickerImage', { id: body.stickerId },
         context.runtimeBindingId, { requireWhatsappReady: true }));
   }
