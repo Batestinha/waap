@@ -2,27 +2,30 @@ package daemon
 
 import (
 	"encoding/base64"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
-	"net/http"
-	"strconv"
+
 	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
 
 func (s *Server) handleNativeAlbumPart(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 12<<20)
 	var op struct {
-		ChatID    string `json:"chatId"`
+		rpc.SendMediaRequest
 		RequestID string `json:"requestId"`
 		Kind      string `json:"kind"`
 		Images    int    `json:"images"`
 		Videos    int    `json:"videos"`
 		Index     int    `json:"index"`
-		Filename  string `json:"filename"`
-		MimeType  string `json:"mimeType"`
-		Data      string `json:"dataBase64"`
 	}
 	if decodeRequiredJSON(r, &op) != nil || len(op.RequestID) < 1 || len(op.RequestID) > 100 {
 		writeError(w, 400, "Invalid album request")
@@ -43,19 +46,30 @@ func (s *Server) handleNativeAlbumPart(w http.ResponseWriter, r *http.Request) {
 	}
 	extra := parent
 	var message *waE2E.Message
+	var quote *waE2E.ContextInfo
 	switch op.Kind {
 	case "parent":
-		if op.Images < 0 || op.Videos < 0 || op.Images+op.Videos < 2 || op.Images+op.Videos > 10 {
+		if op.Images < 0 || op.Images > 10 || op.Videos < 0 || op.Videos > 10 || op.Images+op.Videos < 2 || op.Images+op.Videos > 10 {
 			writeError(w, 400, "Invalid album size")
 			return
 		}
-		message = &waE2E.Message{AlbumMessage: &waE2E.AlbumMessage{ExpectedImageCount: proto.Uint32(uint32(op.Images)), ExpectedVideoCount: proto.Uint32(uint32(op.Videos))}}
+		quote, err = sendContextInfo(op.QuotedMessageID, op.QuoteRequired, nil, false, nil)
+		if err == nil {
+			quote, err = s.hydrateSendQuote(r.Context(), chat, quote, op.QuotedMessageID, op.QuoteRequired, nil)
+		}
+		if err != nil {
+			writeCodedError(w, 400, "quote_unavailable", err.Error())
+			return
+		}
+		message = &waE2E.Message{AlbumMessage: &waE2E.AlbumMessage{
+			ExpectedImageCount: proto.Uint32(uint32(op.Images)), ExpectedVideoCount: proto.Uint32(uint32(op.Videos)), ContextInfo: quote,
+		}}
 	case "item":
 		if op.Index < 0 || op.Index >= 10 || (op.MimeType != "image/jpeg" && op.MimeType != "image/png" && op.MimeType != "video/mp4") {
 			writeError(w, 400, "Invalid album member")
 			return
 		}
-		data, decodeErr := base64.StdEncoding.DecodeString(op.Data)
+		data, decodeErr := base64.StdEncoding.DecodeString(op.DataBase64)
 		if decodeErr != nil || len(data) == 0 || len(data) > 8<<20 {
 			writeError(w, 400, "Invalid album media")
 			return
@@ -65,7 +79,13 @@ func (s *Server) handleNativeAlbumPart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "Invalid album member request ID")
 			return
 		}
-		message, err = buildMediaMessage(r.Context(), client, rpc.SendMediaRequest{Filename: op.Filename, MimeType: op.MimeType}, data, false, nil)
+		contextInfo, err := albumCaptionContext(chat, op.SendMediaRequest)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		request := rpc.SendMediaRequest{Filename: op.Filename, MimeType: op.MimeType, Caption: op.Caption}
+		message, err = buildMediaMessage(r.Context(), client, request, data, false, contextInfo)
 		if err != nil {
 			writeSendError(w, err)
 			return
@@ -80,5 +100,27 @@ func (s *Server) handleNativeAlbumPart(w http.ResponseWriter, r *http.Request) {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, 200, s.outboundSendResponse(chat, receipt))
+	s.observeMessage(acceptedAlbumPart(chat, receipt, message, s.currentBotWid()), messageObservationAccepted)
+	writeJSON(w, 200, s.quotedSendResponse(chat, receipt, op.QuotedMessageID, quote))
+}
+
+func albumCaptionContext(chat types.JID, request rpc.SendMediaRequest) (*waE2E.ContextInfo, error) {
+	// UTF-8 needs at most three bytes per UTF-16 code unit in the console.
+	if len(request.Caption) > 12000 || len(request.MentionedWIDs) > 1024 ||
+		((len(request.MentionedWIDs) > 0 || request.MentionAll) && strings.TrimSpace(request.Caption) == "") ||
+		(request.MentionAll && chat.Server != types.GroupServer) {
+		return nil, errors.New("invalid album caption or mentions")
+	}
+	return sendContextInfo("", false, request.MentionedWIDs, request.MentionAll, nil)
+}
+
+func acceptedAlbumPart(chat types.JID, receipt whatsmeow.SendResponse, message *waE2E.Message, fallbackSender string) *events.Message {
+	sender := receipt.Sender
+	if sender.IsEmpty() {
+		sender, _ = parseJID(fallbackSender)
+	}
+	return &events.Message{Info: types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsFromMe: true, IsGroup: chat.Server == types.GroupServer},
+		ID:            receipt.ID, Timestamp: receipt.Timestamp,
+	}, Message: message}
 }

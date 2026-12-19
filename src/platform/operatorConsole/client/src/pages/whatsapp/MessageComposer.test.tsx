@@ -3,8 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { ComposerEditor } from './ComposerEditor';
+import { ComposerContactPicker } from './ComposerContactPicker';
+import { NativeActionsPanel } from './NativeActionsPanel';
+import { ComposerMediaTray } from './ComposerMediaTray';
 import { MessageComposer } from './MessageComposer';
-import { useMessageMenu, type EditSelection } from './useMessageMenu';
+import { VoiceRecorderBar } from './VoiceRecorderBar';
+import { useMessageMenu, type EditSelection, type ReplySelection } from './useMessageMenu';
 import type { ComposerValue } from './composerDocument';
 import type { StoredComposerDraft } from '../../../../operatorComposerDrafts';
 
@@ -19,7 +23,7 @@ vi.mock('#ui', async importOriginal => ({
 }));
 vi.mock('../../api/client', async importOriginal => ({ ...await importOriginal<object>(), api: vi.fn() }));
 vi.mock('../../app/editActivity', () => ({ useOperatorDraftActivity: () => {} }));
-vi.mock('./composerPresence', () => ({ useComposerPresence: () => ({ edit: vi.fn(), stop: vi.fn() }) }));
+vi.mock('./composerPresence', () => ({ useComposerPresence: () => ({ edit: vi.fn(), stop: vi.fn(), record: vi.fn() }) }));
 
 type Element = React.ReactElement<Record<string, unknown>>;
 function elements(node: React.ReactNode): Element[] {
@@ -36,7 +40,7 @@ const empty = (text: string): ComposerValue => ({ text, tokens: [], mentionAll: 
 const advance = () => new Promise<void>(resolve => setImmediate(resolve));
 
 // Render the component and run its effects without requiring a browser DOM.
-function mount(chat = chatId, compact = true) {
+function mount(chat = chatId, compact = true, reply?: ReplySelection) {
   const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: void | (() => void) }[] = [];
   const effects: (() => void)[] = [];
   let index = 0;
@@ -68,7 +72,7 @@ function mount(chat = chatId, compact = true) {
     loadMenu = useMessageMenu({ runtimeBindingId, entries: [], open: () => {}, reply: () => {}, changed,
       edit: compact ? edit => { selection = edit; } : undefined });
     const result = MessageComposer({
-      chatId: chat, runtimeBindingId, compact, edit: selection, onEditDone: () => { selection = null; },
+      chatId: chat, runtimeBindingId, compact, ...(reply ? { reply } : {}), edit: selection, onEditDone: () => { selection = null; },
       loadLastEdit: async () => (await loadMenu(chat, undefined)).actions.find(action => action.id === 'edit')?.run,
     });
     effects.splice(0).forEach(effect => effect());
@@ -78,6 +82,7 @@ function mount(chat = chatId, compact = true) {
   const named = (label: string) => elements(render()).find(node => node.props['aria-label'] === label);
   return {
     render, editor, named, changed,
+    switchChat: (next: string) => { chat = next; render(); },
     press: (label: string) => (named(label)?.props.onClick as () => unknown)(),
     chooseEdit: async () => {
       render();
@@ -115,6 +120,31 @@ afterEach(() => {
   sessionDrafts.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('shares the selected contact as a reply with its WhatsApp number', async () => {
+  const { request } = fixture();
+  const box = mount(chatId, true, { messageId, sourceChatId: chatId, targetChatId: chatId, author: 'Rita', text: original });
+  box.render();
+  await advance();
+  const tools = elements(box.render()).find(node => node.type === NativeActionsPanel);
+  const attachments = tools?.props.attachments as { choose(kind: string): void };
+  attachments.choose('contacts');
+  const picker = elements(box.render()).find(node => node.type === ComposerContactPicker);
+  const { onPreview } = picker!.props as unknown as React.ComponentProps<typeof ComposerContactPicker>;
+  onPreview([{ id: '351910000201', phone: '351910000201', name: 'João Alves' }]);
+
+  expect(box.named('Reply preview')).toBeDefined();
+  expect(box.named('Contact preview')).toBeDefined();
+  box.press('Send');
+  await advance();
+  expect(request).toHaveBeenCalledWith('/api/v1/whatsapp/messages', expect.objectContaining({
+    bodyJson: expect.objectContaining({ content: {
+      kind: 'contacts', quotedMessageId: messageId,
+      vcards: [expect.stringContaining('TEL;TYPE=CELL;waid=351910000201:+351910000201')],
+    } }),
+  }));
+  box.unmount();
 });
 
 it.each([false, true])('shows a debounced preview and sends only the card still shown (dismissed: %s)', async dismissed => {
@@ -365,5 +395,63 @@ it('keeps the edit dialog on a surface without the compact composer', async () =
   const box = mount(chatId, false);
   await box.chooseEdit();
   expect(dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Edit message' }));
+  box.unmount();
+});
+
+it('stops microphone capture when the composer switches chat', async () => {
+  fixture();
+  const track = { stop: vi.fn() };
+  const stream = { getTracks: () => [track] };
+  vi.stubGlobal('navigator', { language: 'en', mediaDevices: { getUserMedia: vi.fn(async () => stream) } });
+  vi.stubGlobal('MediaRecorder', class {
+    static isTypeSupported = () => true;
+    state: RecordingState = 'inactive';
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; }
+  });
+  const composer = mount();
+  composer.render();
+  await advance();
+  composer.press('Record voice message');
+  await advance();
+  const bar = elements(composer.render()).find(node => node.type === VoiceRecorderBar);
+  expect(bar?.props.state).toMatchObject({ phase: 'recording' });
+  composer.switchChat('next@g.us');
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(elements(composer.render()).find(node => node.type === VoiceRecorderBar)).toBeUndefined();
+  composer.unmount();
+});
+
+
+it('routes a multi-file picker to the tray and returns the original caption and reply across chats', async () => {
+  fixture();
+  const box = mount();
+  sessionDrafts.save(`${runtimeBindingId}:${chatId}`, {
+    kind: 'text', text: 'Original caption', mentionTokens: [], mentions: [],
+    replyTo: 'first-message', replyContext: { messageId: 'first-message', sourceChatId: chatId, targetChatId: chatId,
+      author: 'Rita', text: 'Original message' },
+    packAttachments: [], options: []
+  }, sessionDrafts.generation());
+  box.render();
+  await advance();
+  const fileInput = elements(box.render()).find(node => node.type === 'input' && node.props.type === 'file')!;
+  const files = [new File(['photo'], 'trail.jpg', { type: 'image/jpeg' }), new File(['other'], 'map.pdf', { type: 'application/pdf' })];
+  (fileInput.props.onChange as (event: unknown) => void)({ currentTarget: { files, value: 'files' } });
+
+  const tray = () => elements(box.render()).find(node => node.type === ComposerMediaTray)?.props as
+    React.ComponentProps<typeof ComposerMediaTray> | undefined;
+  expect(tray()?.draft.items.map(item => item.file)).toEqual(files);
+  expect(tray()?.draft.items[0]?.caption.text).toBe('Original caption');
+  expect(tray()?.quote).toEqual({ quotedMessageId: 'first-message' });
+  box.switchChat('other@g.us');
+  expect(tray()).toBeUndefined();
+  expect(box.editor().value.text).toBe('');
+  box.switchChat(chatId);
+  expect(tray()?.draft.items.map(item => item.file)).toEqual(files);
+  expect(tray()?.quote).toEqual({ quotedMessageId: 'first-message' });
+  tray()?.onClose(true);
+  expect(tray()).toBeUndefined();
+  expect(box.editor().value.text).toBe('Original caption');
+  expect(box.named('Reply preview')).toBeDefined();
   box.unmount();
 });

@@ -413,6 +413,8 @@ func (s *Server) inspectChat(ctx context.Context, w http.ResponseWriter, client 
 	writeJSON(w, http.StatusOK, result)
 }
 
+var vCardNameEscapes = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\N`, "\n", `\,`, ",", `\;`, ";")
+
 // vCardDisplayName reads the formatted name from a vCard, as WhatsApp shows it on the card.
 func vCardDisplayName(card string) string {
 	for _, line := range strings.Split(strings.ReplaceAll(card, "\r\n", "\n"), "\n") {
@@ -422,7 +424,7 @@ func vCardDisplayName(card string) string {
 		}
 		field := strings.ToUpper(strings.TrimSpace(strings.SplitN(name, ";", 2)[0]))
 		if field == "FN" {
-			return strings.TrimSpace(value)
+			return vCardNameEscapes.Replace(strings.TrimSpace(value))
 		}
 	}
 	return ""

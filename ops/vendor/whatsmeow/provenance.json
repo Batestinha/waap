@@ -96,9 +96,14 @@
       "path": "patches/0017-group-send-recipient-count.patch",
       "sha256": "7ea0ece1d4f2ab2fc2bf7ce8a539dc9c579828abe4b0db85112a06094f5c2e77",
       "reason": "Observe the distinct group recipients in the encrypted send and report the total after provider acceptance."
+    },
+    {
+      "path": "patches/0018-quick-reply-removals.patch",
+      "sha256": "d38d578f5a21159f037338dcaac4db0cd1d90a8f7c43acf092a4bd96209645cf",
+      "reason": "Emit signed quick-reply removals alongside the existing app-state set events for a local read-only business reply cache."
     }
   ],
-  "vendoredTreeSha256": "5ef407f9f717eb0ff4cfc630166ebe296cf9b9f456aea7d6194f543cd38ff773",
+  "vendoredTreeSha256": "4c63b9c940db92c7083b6cdb3f276bb80e5354ab8d1bcba4c73827c2f9dcf44f",
   "license": {
     "path": "LICENSE",
     "sha256": "32ee9dbf6196874fc9d406c54a888a6c4cbb9aa4a7f35b46befeaff43a78fe85"

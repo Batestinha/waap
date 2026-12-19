@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lib/pq"
@@ -113,7 +114,8 @@ type sqlPollQueryer interface {
 }
 
 type sqlPollRegistry struct {
-	db *sql.DB
+	db                      *sql.DB
+	quickReplyWriteFailures atomic.Uint64
 }
 
 func openSQLPollRegistry(ctx context.Context, dialect string, dsn string) (*sqlPollRegistry, error) {
@@ -443,6 +445,21 @@ func (s *sqlPollRegistry) migrate(ctx context.Context) error {
 			chat_id TEXT NOT NULL,
 			event_proto BYTEA NOT NULL,
 			updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+			PRIMARY KEY (account_id, stanza_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS wabp_quick_replies (
+			device_id TEXT NOT NULL,
+			reply_id TEXT NOT NULL,
+			shortcut TEXT NOT NULL,
+			message TEXT NOT NULL,
+			PRIMARY KEY (device_id, reply_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS wabp_event_call_links (
+			account_id TEXT NOT NULL,
+			stanza_id TEXT NOT NULL,
+			media TEXT NOT NULL,
+			start_time BIGINT NOT NULL,
+			link TEXT,
 			PRIMARY KEY (account_id, stanza_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS wabp_sent_images (

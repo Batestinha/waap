@@ -4262,7 +4262,13 @@ function createRuntimeAdminActions(input: {
           const chatControls=operatorChatControlsForStatus(status,supports);
           const messageKinds=['text','media','document','sticker','poll',...(supports('sendScheduledEvent')?['event']:[]),...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])];
           const nativeProviders = (status?.components ?? []).filter(component => component.state !== 'unavailable' && (component.ready || component.state === 'idle')).map(component => ({providerId:component.providerId,ready:component.ready,methods:component.capabilities ?? []}));
-          return {nativeProviders,mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds,attachmentControls:operatorAttachmentControls.filter(control=>messageKinds.includes(control.messageKind))};
+          const quickReplies = supports('listQuickReplies') && status?.components.some(component =>
+            component.accountFeatures?.quickReplies === true);
+          return {nativeProviders,mentionOptions,quickReplies,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds,attachmentControls:operatorAttachmentControls.filter(control=>messageKinds.includes(control.messageKind))};
+        }
+        case 'operator.quickReplies': {
+          if (!input.transport.listQuickReplies) throw httpError(501, 'Quick replies are unavailable.');
+          return input.transport.listQuickReplies();
         }
         case 'operator.favoriteStickers': {
           const {offset}=z.object({offset:z.number().int().min(0).default(0)}).parse(body);

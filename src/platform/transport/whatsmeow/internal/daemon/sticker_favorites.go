@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
@@ -154,7 +155,7 @@ func (s *Server) handleFavoriteStickers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	for _, mutation := range patch.Mutations {
-		s.noteFavoriteSticker(mutation.Index, mutation.Value.GetStickerAction())
+		s.noteFavoriteSticker(mutation.Index, mutation.Value.GetStickerAction(), time.Now().UnixMilli())
 	}
 	writeJSON(w, http.StatusOK, rpc.FavoriteStickersResponse{Count: len(patch.Mutations), Favorite: request.Favorite})
 }

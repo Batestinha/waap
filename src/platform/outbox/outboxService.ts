@@ -6,6 +6,7 @@ import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 import { runWithPaceTier } from '../transport/paceGate';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import { executeNativeOnce } from '../operatorConsole/nativeOperationReceipt';
+import { retainRecentComposerSticker } from '../operatorConsole/recentComposerStickers';
 import { readFormParent } from '../whatsappControls/formReply';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
@@ -314,7 +315,7 @@ export class OutboxService {
       const receipt = await this.deliver(row, transport);
       if (isCrewHandoff(receipt)) return this.recordCrewHandoff(row, receipt, claimedAttempts);
       const sentAt = this.now();
-      await this.db.outboxMessage.update({
+      const markSent = (db: Prisma.TransactionClient) => db.outboxMessage.update({
         where: { id: row.id },
         data: {
           status: OutboxStatus.SENT,
@@ -324,6 +325,26 @@ export class OutboxService {
           lastError: null
         }
       });
+      const payload = readOutboxPayload(row);
+      if (payload.kind === 'operator-message' && payload.content.kind === 'sticker' && row.operatorPrincipalId) {
+        const { attachmentId } = payload.content;
+        const operatorPrincipalId = row.operatorPrincipalId;
+        try {
+          await this.db.$transaction(async tx => {
+            await retainRecentComposerSticker(tx, row.runtimeBindingId, operatorPrincipalId, attachmentId, sentAt);
+            await markSent(tx);
+          });
+        } catch {
+          // A recent-list error after provider acceptance must not make the message eligible for resending.
+          await markSent(this.db);
+          await this.audit.record({
+            action: 'operator_console.recent_sticker.retention_failed',
+            targetJson: { runtimeBindingId: row.runtimeBindingId, outboxId: row.id },
+          }).catch(() => undefined);
+        }
+      } else {
+        await markSent(this.db);
+      }
       if (row.lastError) {
         await this.audit.record({
           action: 'outbox.sent_after_retry',
@@ -700,9 +721,15 @@ export class OutboxService {
           return saved.result;
         };
         const videos=files.filter(f=>f.mimeType==='video/mp4').length;
-        const parent=await part('parent',content.attachmentIds,()=>send(row.chatId,payload.requestId,{kind:'parent',images:files.length-videos,videos}));
-        for(const [index,file] of files.entries()) {
-          await part(String(index),file.sha256,async()=>send(row.chatId,payload.requestId,{kind:'item',index,filename:file.filename,mimeType:file.mimeType,buffer:await read(file)}));
+        const quote = options.quotePolicy ? { quotedMessageId: options.quotedMessageId, quotePolicy: options.quotePolicy } : undefined;
+        const parent = await part('parent', quote ? { attachmentIds: content.attachmentIds, quote } : content.attachmentIds,
+          () => send(row.chatId, payload.requestId, { kind: 'parent', images: files.length - videos, videos, ...quote }));
+        for (const [index, file] of files.entries()) {
+          const caption = content.itemCaptions?.[index];
+          const identity = caption && Object.keys(caption).length ? { sha256: file.sha256, ...caption } : file.sha256;
+          await part(String(index), identity, async () => send(row.chatId, payload.requestId, {
+            kind: 'item', index, filename: file.filename, mimeType: file.mimeType, buffer: await read(file), ...caption
+          }));
         }
         return parent;
       }
@@ -727,7 +754,14 @@ export class OutboxService {
         if(!transport.sendNativePrompt) throw new Error('Native prompts are unavailable on this account.');
         return transport.sendNativePrompt(row.chatId,content.prompt,options.idempotencyKey);
       }
-      if(content.kind==='event')return (await transport.sendScheduledEvent(row.chatId,{title:content.title,description:content.description,location:content.location,startsAt:new Date(content.startsAt),endsAt:content.endsAt?new Date(content.endsAt):undefined,timezone:content.timezone}))??undefined;
+      if (content.kind === 'event') {
+        return (await transport.sendScheduledEvent(row.chatId, {
+          title: content.title, description: content.description, location: content.location,
+          startsAt: new Date(content.startsAt), endsAt: content.endsAt ? new Date(content.endsAt) : undefined,
+          timezone: content.timezone,
+          ...(content.call && content.call !== 'none' ? { call: content.call } : {}),
+        }, options.idempotencyKey)) ?? undefined;
+      }
       if (content.kind === 'poll') return transport.sendPoll(row.chatId,content.question,content.options,{...options,...(content.allowMultipleAnswers !== undefined ? {allowMultipleAnswers:content.allowMultipleAnswers} : {})});
       if (content.kind === 'location' || content.kind === 'contacts') {
         if(!transport.operateChat) throw new Error('The linked providers do not support this message type.');

@@ -41,6 +41,54 @@ describe('operator WhatsApp boundaries',() => {
     }
   });
 
+  it('retries only the existing voice message owned by the operator', async () => {
+    const target = { runtimeBindingId: 'runtime', chatId: 'group@g.us' };
+    const content = { kind: 'media', attachmentId: requestId, voice: true, viewOnce: true };
+    const body = { ...target, requestId, content, retryFailedVoice: true };
+    const existing = { id: 'existing-id', chatId: target.chatId, operatorPrincipalId: 'owner',
+      payloadJson: { kind: 'operator-message', content, operatorPrincipalId: 'owner', requestId } };
+    const findUnique = vi.fn().mockResolvedValue(existing);
+    const retry = vi.fn().mockResolvedValue({ kind: 'updated' });
+    const audit = vi.fn();
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const findAttachment = vi.fn().mockResolvedValue({ mimeType: 'audio/ogg' });
+    Object.assign(service, {
+      db: { outboxMessage: { findUnique }, operatorConsoleAttachment: { findFirst: findAttachment } },
+      runtimeContextFromBody: vi.fn().mockResolvedValue(target),
+      executeRuntimeBridgeActionForBinding: vi.fn().mockResolvedValue({ allowed: true }),
+      retryOutboxForRuntime: retry,
+      auditOperatorConsoleSystemAction: audit,
+    });
+    await expect(service.operatorSend(body, 'owner')).resolves.toEqual({ outboxId: 'existing-id', status: 'queued' });
+    expect(retry).toHaveBeenCalledExactlyOnceWith(target, { id: 'existing-id' });
+    expect(audit).toHaveBeenCalledWith('operator_console.message.queued', expect.objectContaining({ retry: true }));
+    await expect(service.operatorSend(body, 'another-operator')).rejects.toMatchObject({ statusCode: 409 });
+    findUnique.mockResolvedValueOnce(null);
+    await expect(service.operatorSend(body, 'owner')).rejects.toMatchObject({ statusCode: 404 });
+    expect(retry).toHaveBeenCalledOnce();
+    expect(operatorSendSchema.safeParse({ ...body, content: { ...content, voice: false } }).success).toBe(false);
+    expect(operatorContentSchema.safeParse({ ...content, kind: 'document' }).success).toBe(false);
+    const send = { ...target, requestId, content: { ...content, voice: false } };
+    await expect(service.operatorSend(send, 'owner')).rejects.toMatchObject({ statusCode: 400 });
+    findAttachment.mockResolvedValueOnce({ mimeType: 'audio/mpeg' });
+    await expect(service.operatorSend(body, 'owner')).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('validates ordered album captions and accepts queued albums from before captions', () => {
+    const album = { kind: 'album', attachmentIds: [requestId, 'cab5cea3-59c4-4f52-ab29-4bf200499330'] };
+    const first = { caption: 'Hello @123', mentionedWids: ['123@lid'], mentionAll: true };
+    expect(operatorContentSchema.parse(album)).toEqual(album);
+    expect(operatorContentSchema.parse({ ...album, itemCaptions: [first, {}] }))
+      .toEqual({ ...album, itemCaptions: [first, {}] });
+    for (const itemCaptions of [[first], [{ ...first, caption: '' }, {}],
+      [{ caption: 'x'.repeat(4001) }, {}], [{ ...first, mentionedWids: Array(1025).fill('123@lid') }, {}]]) {
+      expect(operatorContentSchema.safeParse({ ...album, itemCaptions }).success).toBe(false);
+    }
+    const retry = { runtimeBindingId: 'runtime', chatId: 'group@g.us', requestId, retryFailedMedia: true };
+    expect(operatorSendSchema.safeParse({ ...retry, content: album }).success).toBe(true);
+    expect(operatorSendSchema.safeParse({ ...retry, content: { kind: 'text', text: 'Draft' } }).success).toBe(false);
+  });
+
   it('backs out one chat level at a time without losing the account or list filter', () => {
     const context = 'account=a&runtimeBindingId=b&filter=people';
     const detail = new URLSearchParams(context + '&chatId=c&panel=settings&info=bots&linkedPlugin=p');

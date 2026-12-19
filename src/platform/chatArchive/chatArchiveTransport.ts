@@ -150,11 +150,9 @@ class ChatArchiveTransportCapture {
     return result;
   }
 
-  async sendScheduledEvent(
-    chatId: string,
-    event: ScheduledEventInput
-  ): Promise<OutboundSendResult | null> {
-    const result = await this.transport.sendScheduledEvent(chatId, event);
+  async sendScheduledEvent(...input: Parameters<TransportAdapter['sendScheduledEvent']>): Promise<OutboundSendResult | null> {
+    const [chatId, event] = input;
+    const result = await this.transport.sendScheduledEvent(...input);
     if (result) {
       await this.capture(result, {
         chatId: outboundChatId(result, chatId),
@@ -184,8 +182,8 @@ class ChatArchiveTransportCapture {
       type,
       body: delivery.body,
       hasMedia: true,
-      // The send itself says whether it was view-once. Archived photos without this record never reach a history share.
-      privacy: { viewOnce: !!sendOptions && 'viewOnce' in sendOptions && sendOptions.viewOnce === true },
+      // Record view-once for history sharing. The daemon ignores this option on non-PTT audio.
+      privacy: { viewOnce: type !== 'audio' && !!sendOptions && 'viewOnce' in sendOptions && sendOptions.viewOnce === true },
       media: {
         filename: file.filename,
         mimeType: file.mimeType,

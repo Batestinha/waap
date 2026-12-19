@@ -170,6 +170,10 @@ describe('chat archive transport capture', () => {
     const photo = { filename: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') };
     await transport.sendMedia('group@g.us', photo, { caption: 'once', viewOnce: true });
     await transport.sendMedia('group@g.us', photo, { caption: 'kept' });
+    const audio = { filename: 'voice.ogg', mimeType: 'audio/ogg', buffer: Buffer.from('audio') };
+    await transport.sendMedia('group@g.us', audio, { voice: true, viewOnce: true });
+    await transport.sendMedia('group@g.us', audio, { voice: true });
+    await transport.sendMedia('group@g.us', audio, { viewOnce: true });
     await transport.sendDocument('group@g.us', { filename: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf') });
     await transport.sendText('group@g.us', 'hello');
     await transport.sendPoll('group@g.us', 'When?', ['Today', 'Tomorrow']);
@@ -177,7 +181,9 @@ describe('chat archive transport capture', () => {
       .map(([message]) => [message.type, message.privacy]);
     // Disappearing stays unknown: the send does not say whether the chat had it on.
     expect(recorded).toEqual([
-      ['image', { viewOnce: true }], ['image', { viewOnce: false }], ['document', { viewOnce: false }],
+      ['image', { viewOnce: true }], ['image', { viewOnce: false }],
+      ['ptt', { viewOnce: true }], ['ptt', { viewOnce: false }], ['audio', { viewOnce: false }],
+      ['document', { viewOnce: false }],
       ['chat', { viewOnce: false }], ['poll_creation', { viewOnce: false }]
     ]);
   });
@@ -189,7 +195,8 @@ describe('chat archive transport capture', () => {
       chatId: 'group@g.us',
       scopeIds: []
     }));
-    const transport = createChatArchiveTransport(transportMock(), {
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, {
       archive: { archiveMessageIfEligible } as never,
     });
 
@@ -200,7 +207,11 @@ describe('chat archive transport capture', () => {
       startsAt: new Date('2026-08-03T09:30:00.000Z'),
       endsAt: new Date('2026-08-03T10:30:00.000Z'),
       timezone: 'Europe/Lisbon'
-    });
+    }, 'console:walk');
+
+    expect(base.sendScheduledEvent).toHaveBeenCalledWith(
+      'group@g.us', expect.objectContaining({ title: 'Morning walk' }), 'console:walk',
+    );
 
     expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
       type: 'scheduled_event_creation',

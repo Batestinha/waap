@@ -59,6 +59,17 @@ const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
 describe('WhatsmeowRpcAdapter', () => {
   const profileName = 'Perfil de ensaio';
 
+  it('surfaces quick-reply app-state rate limits on the paced lookup', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({ code: 'rate_overlimit', outcome: 'rejected', message: 'provider rate limit' }), { status: 429 }
+    ));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.listQuickReplies()).rejects.toMatchObject({ method: 'listQuickReplies', source: 'provider' });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      'http://127.0.0.1:32145/v1/business/quick-replies', expect.objectContaining({ method: 'GET' })
+    );
+  });
+
   it('uses the membership error code without interpreting arbitrary forbidden responses', async () => {
     for (const code of ['group_not_member', undefined]) {
       const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
@@ -71,6 +82,25 @@ describe('WhatsmeowRpcAdapter', () => {
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     }
   });
+  it('serializes album member caption mentions and the parent reply', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'sent' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const chatId = 'fixture@g.us';
+    const requestId = 'request';
+    const quotedMessageId = 'false_fixture@g.us_original_123@lid';
+    await adapter.sendNativeAlbumPart(chatId, requestId,
+      { kind: 'parent', images: 2, videos: 0, quotePolicy: requiredQuotePolicy(quotedMessageId, chatId) });
+    await adapter.sendNativeAlbumPart(chatId, requestId, { kind: 'item', index: 0, caption: 'Hi @123',
+      mentionedWids: ['123@lid', '123@lid'], mentionAll: true, filename: 'trail.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fake') });
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body))])).toEqual([
+      ['http://127.0.0.1:32145/v1/send/album-part', { chatId, requestId, kind: 'parent', images: 2, videos: 0,
+        quotedMessageId, quoteRequired: true }],
+      ['http://127.0.0.1:32145/v1/send/album-part', { chatId, requestId, kind: 'item', index: 0, caption: 'Hi @123',
+        mentionedWids: ['123@lid'], mentionAll: true, filename: 'trail.jpg', mimeType: 'image/jpeg', dataBase64: 'ZmFrZQ==' }]
+    ]);
+  });
+
   it('deletes a conversation through the native app-state RPC', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -86,10 +116,10 @@ describe('WhatsmeowRpcAdapter', () => {
     const startsAt = new Date('2026-12-20T09:00:00Z');
     const body = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call]![1]!.body)) as Record<string, unknown>;
     await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon' });
-    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true });
+    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true }, 'console:event-1');
     expect(fetchImpl.mock.calls[0]![0]).toBe('http://127.0.0.1:32145/v1/send/event');
     expect(body(0)).toEqual({ chatId: 'fixture@g.us', title: 'Climb', startsAt: startsAt.toISOString(), call: 'none' });
-    expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true });
+    expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true, idempotencyKey: 'console:event-1' });
 
     await adapter.sendNativeWebMessage('fixture@g.us', { kind: 'event.edit', messageId: 'true_fixture@g.us_EVENT1', title: 'Climb', startsAt: startsAt.toISOString() });
     await adapter.sendNativeWebMessage('fixture@g.us', {

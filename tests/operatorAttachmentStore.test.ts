@@ -27,6 +27,22 @@ describe('operator attachment lifecycle',()=>{
   await cleanupOperatorAttachments(db as never);
   expect(db.operatorConsoleAttachment.delete).not.toHaveBeenCalled();expect(await readFile(String(row.path),'utf8')).toBe('pending');expect(result.id).toBeTruthy();
  });
+ it('rechecks expiry before removing an attachment that a send may have retained', async () => {
+  const db = database();
+  const stored = await storeOperatorAttachment(db as never, 'runtime-a', Readable.from('sticker'), 'trail.webp', 'image/webp');
+  const row = db.operatorConsoleAttachment.create.mock.calls[0]![0].data;
+  db.operatorConsoleAttachment.findMany.mockResolvedValue([{ ...row, expiresAt: new Date(0) }] as never);
+  const tx = { operatorConsoleAttachment: { deleteMany: vi.fn().mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 }) } };
+  const cleanupDb = { ...db, $transaction: async (run: (client: typeof tx) => Promise<void>) => run(tx) };
+
+  await cleanupOperatorAttachments(cleanupDb as never);
+  expect(tx.operatorConsoleAttachment.deleteMany).toHaveBeenCalledWith({
+    where: { id: stored.id, expiresAt: { lt: expect.any(Date) } },
+  });
+  expect(await readFile(String(row.path), 'utf8')).toBe('sticker');
+  await cleanupOperatorAttachments(cleanupDb as never);
+  await expect(readFile(String(row.path))).rejects.toMatchObject({ code: 'ENOENT' });
+ });
  it('opens only the owning account file inside the upload directory', async () => {
   const db = database();
   const bytes = Buffer.from('webp');

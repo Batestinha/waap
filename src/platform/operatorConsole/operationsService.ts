@@ -26,6 +26,7 @@ import { PLUGIN_CORE_API_VERSION } from '../pluginRuntime/coreApiVersion';
 import { deploymentBindingRoles } from '../integrations/deploymentIntegrations';
 import { archiveLineage, archiveView, lineageBindings } from '../chatArchive/chatArchiveLineage';
 import { pluginDeploymentConfig } from '../pluginRuntime/runtime/pluginDeploymentConfig';
+import { recentComposerStickers } from './recentComposerStickers';
 import { cleanupOperatorAttachments } from './operatorAttachmentStore';
 import { operatorGroupJoinSchema } from './whatsappOperations';
 import { isDeepStrictEqual } from 'node:util';
@@ -1099,6 +1100,16 @@ export class OperatorConsoleOperationsService {
     return parsed;
   }
 
+  async operatorQuickReplies(input: unknown) {
+    const context = await this.runtimeContextFromBody(input);
+    return this.executeRuntimeBridgeActionForBinding('operator.quickReplies', {}, context.runtimeBindingId);
+  }
+
+  async operatorRecentStickers(input: unknown, operatorPrincipalId: string) {
+    const context = await this.runtimeContextFromBody(input);
+    return recentComposerStickers(this.db, context, operatorPrincipalId);
+  }
+
   async operatorFavoriteStickers(input:unknown) {
     const body=z.object({runtimeBindingId:z.string().min(1),offset:z.coerce.number().int().min(0).default(0)}).parse(input);
     const context=await this.runtimeContextFromBody(body);
@@ -1410,7 +1421,8 @@ export class OperatorConsoleOperationsService {
 
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
-    if ('mentionAll' in body.content && body.content.mentionAll && !body.chatId.endsWith('@g.us')) {
+    if (!body.chatId.endsWith('@g.us') && (('mentionAll' in body.content && body.content.mentionAll) ||
+      (body.content.kind === 'album' && body.content.itemCaptions?.some(item => item.mentionAll)))) {
       throw httpError(400, 'All-members mentions require a group.');
     }
     if(body.content.kind==='album') {
@@ -1432,12 +1444,25 @@ export class OperatorConsoleOperationsService {
       const caps = await this.operatorCapabilities({runtimeBindingId:context.runtimeBindingId,chatId:body.chatId});
       if (!caps.canSend || !caps.nativeMethods.includes(composerMethod(body.content.kind === 'native-web-message' ? 'web':'message',native)))
         throw httpError(409,'This conversation has no available provider for this message.');
-    } else {
+    }
+    if (!['native-prompt','native-form-response','native-web-message','album'].includes(body.content.kind) ||
+        ('quotedMessageId' in body.content && body.content.quotedMessageId)) {
       const admission = await this.executeRuntimeBridgeActionForBinding('operator.canSend',
         { chatId: body.chatId }, context.runtimeBindingId, { requireWhatsappReady: true }) as { supportsRequiredQuotes?: boolean } | undefined;
       supportsRequiredQuotes = admission?.supportsRequiredQuotes === true;
     }
-    if('attachmentId' in body.content && !await this.db.operatorConsoleAttachment.findFirst({where:{id:body.content.attachmentId,runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},expiresAt:{gt:new Date()}}})) throw httpError(404,'Attachment expired or belongs to another account.');
+    if ('attachmentId' in body.content) {
+      const attachment = await this.db.operatorConsoleAttachment.findFirst({
+        where: { id: body.content.attachmentId, runtimeBindingId: context.runtimeBindingId, sizeBytes: { gt: 0 }, expiresAt: { gt: new Date() } },
+        select: { mimeType: true }
+      });
+      if (!attachment) throw httpError(404, 'Attachment expired or belongs to another account.');
+      if (body.content.viewOnce && !(body.content.voice
+        ? attachment.mimeType === 'audio/ogg'
+        : /^(image|video)\//.test(attachment.mimeType))) {
+        throw httpError(400, 'View once requires a photo, video or Ogg voice note.');
+      }
+    }
     if ('quotedMessageId' in body.content && body.content.quotedMessageId) {
       const { chatId } = body;
       const { runtimeBindingId } = context;
@@ -1491,6 +1516,17 @@ export class OperatorConsoleOperationsService {
       const prior = existing.payloadJson as {content?:unknown;operatorPrincipalId?:string};
       if(existing.chatId !== body.chatId || prior.operatorPrincipalId !== operatorPrincipalId || !isDeepStrictEqual(prior.content,payload.content)) throw httpError(409,'This send request ID was already used for different content.');
     }
+    if (body.retryFailedVoice || body.retryFailedMedia) {
+      const unavailable = body.retryFailedVoice ? 'This voice note is unavailable.' : 'This media message is unavailable.';
+      if (!existing || existing.operatorPrincipalId !== operatorPrincipalId) throw httpError(404, unavailable);
+      const result = await this.retryOutboxForRuntime(context, { id: existing.id });
+      if (result.kind === 'not-found') throw httpError(404, unavailable);
+      if (result.kind === 'updated') await this.auditOperatorConsoleSystemAction('operator_console.message.queued', {
+        runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, outboxId: existing.id,
+        operatorPrincipalId, kind: body.content.kind, retry: true,
+      });
+      return { outboxId: existing.id, status: 'queued' };
+    }
     const queue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {
       const outboxId = await new OutboxService(this.db,new PrismaAuditLogger(this.db),context.runtimeBindingId,{wake:createOutboxWakeCallback(queue)}).enqueue({dedupeKey,chatId:body.chatId,payload,deliveryClass:'INTERACTIVE'});
@@ -1525,9 +1561,14 @@ export class OperatorConsoleOperationsService {
   }
 
   async operatorDelivery(input:unknown) {
-    const body = operatorTargetSchema.parse(input);
+    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid().optional() }).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return this.db.outboxMessage.findMany({where:{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,operatorPrincipalId:{not:null}},orderBy:{createdAt:'desc'},take:20,select:{id:true,status:true,createdAt:true,sentAt:true,lastError:true,providerMessageId:true}});
+    return this.db.outboxMessage.findMany({
+      where: { runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, operatorPrincipalId: { not: null },
+        ...(body.outboxId ? { id: body.outboxId } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 20,
+      select: { id: true, status: true, createdAt: true, sentAt: true, lastError: true, providerMessageId: true },
+    });
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {
@@ -2965,7 +3006,7 @@ export class OperatorConsoleOperationsService {
 
   private async retryOutboxForRuntime(
     context: SelectedRuntimeContext,
-    input: { id: string; actorIdentityId: string }
+    input: { id: string; actorIdentityId?: string }
   ) {
     const outboxQueue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {

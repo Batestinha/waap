@@ -312,6 +312,9 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));
   server.get('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSendOffer(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.post('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSend(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.get('/api/v1/whatsapp/quick-replies', request => deps.operations.operatorQuickReplies(request.query));
+  server.get('/api/v1/whatsapp/stickers/recent', request =>
+    deps.operations.operatorRecentStickers(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.get('/api/v1/whatsapp/stickers/favorites',request=>deps.operations.operatorFavoriteStickers(request.query));
   server.get('/api/v1/whatsapp/stickers/favorites/:stickerId/image',async(request,reply)=>{
     const image=await deps.operations.operatorFavoriteStickerImage({...request.query as object,...request.params as object});

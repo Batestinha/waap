@@ -178,7 +178,8 @@ type LabelAssociationMessage struct {
 // AppState is emitted directly for new data received from app state syncing.
 // You should generally use the higher-level events like events.Contact and events.Mute.
 type AppState struct {
-	Index []string
+	Index   []string
+	Removed bool // True for a signed quick-reply removal.
 	*waSyncAction.SyncActionValue
 }
 

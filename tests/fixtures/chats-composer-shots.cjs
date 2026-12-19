@@ -86,8 +86,10 @@ async function prepareAssets(root) {
     resolveExtensions: ['.ts', '.tsx', '.jsx', '.js', '.css', '.json'], outfile: path.join(root, 'client.js'), logLevel: 'error',
     loader: { '.svg': 'dataurl', '.png': 'dataurl' },
     plugins: [{
-      name: 'raw-css',
+      name: 'fixture-assets',
       setup(build) {
+        build.onResolve({ filter: /emojiData\.json\?url$/ }, () => ({ path: '/emojiData.json', namespace: 'emoji-url' }));
+        build.onLoad({ filter: /.*/, namespace: 'emoji-url' }, () => ({ contents: 'export default "/emojiData.json";' }));
         // Archive UI embeds these palette strings in transcript iframes, as Vite does with ?raw imports.
         build.onResolve({ filter: /\.css\?raw$/ }, async args => {
           const result = await build.resolve(args.path.slice(0, -4), { resolveDir: args.resolveDir, kind: args.kind });
@@ -139,6 +141,12 @@ async function serveAssets(root) {
   const assets = new Map(Object.entries({ '/client.js': 'text/javascript', '/client-fixture.js': 'text/javascript',
     '/client.css': 'text/css', '/index.html': 'text/html' }).map(([name, type]) =>
     [name, { type, body: fs.readFileSync(path.join(root, name)) }]));
+  assets.set('/emojiData.json', {
+    type: 'application/json',
+    body: fs.readFileSync('src/platform/operatorConsole/client/src/pages/whatsapp/emoji/emojiData.json')
+  });
+  const stickers = ['still-lossy-alpha.webp', 'still-lossless.webp', 'animated.webp'].map(file =>
+    fs.readFileSync(path.join('src/platform/transport/whatsmeow/internal/daemon/testdata/stickerpack', file)));
   const crewStreams = new Set();
   const event = (response, data, name) => response.write(`${name ? `event: ${name}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
   const server = createServer((request, response) => {
@@ -163,6 +171,12 @@ async function serveAssets(root) {
       response.writeHead(crewStreams.size ? 204 : 202).end();
       return;
     }
+    if (/^\/api\/v1\/whatsapp\/(attachments\/[0-9a-f-]+|stickers\/favorites\/[a-f0-9]+\/image)$/.test(pathname)) {
+      const index = pathname.includes('/attachments/') ? Number(pathname.endsWith('02')) :
+        Math.max(0, pathname.split('/').at(-2).charCodeAt(0) - 97);
+      response.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store' }).end(stickers[index] ?? stickers[0]);
+      return;
+    }
     if (pathname === '/favicon.ico') { response.writeHead(204).end(); return; }
     const asset = assets.get(pathname) ?? (request.headers['sec-fetch-dest'] === 'document' ? assets.get('/index.html') : undefined);
     if (!asset) { response.writeHead(404).end(); return; }
@@ -176,7 +190,11 @@ async function serveAssets(root) {
 }
 
 const composerChat = '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us');
-const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview'];
+const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview',
+  'picker-open', 'picker-search', 'picker-tone', 'shortcode', 'recorder-recording', 'recorder-paused', 'recorder-failed',
+  'tray-three', 'tray-document', 'editor-crop', 'editor-draw', 'camera-preview', 'camera-refused', 'tray-retry',
+  'contacts-picker', 'contacts-manual', 'contacts-preview', 'event-call', 'stickers',
+  'sticker-crop', 'sticker-preview', 'sticker-attached', 'quick-replies'];
 const composerInput = '.composer-editor-input[role="textbox"]';
 
 const shots = [
@@ -222,9 +240,17 @@ const shots = [
   ['39-live-list-phone', list, 412, 915],
   ['40-private-chat-phone', ana + '&live=online', 412, 915],
   ...composerStates.flatMap((state, index) => [
-    [`${41 + index * 2}-composer-${state}-desktop`, composerChat, 1440, 1000],
-    [`${42 + index * 2}-composer-${state}-phone`, composerChat, 412, 915]
-  ])
+    [`${41 + index * 2}-composer-${state}-desktop`, composerChat + '&composer=' + state, 1440, 1000],
+    [`${42 + index * 2}-composer-${state}-phone`, composerChat + '&composer=' + state, 412, 915]
+  ]),
+  ['101-composer-event-call-short-desktop', composerChat + '&composer=event-call', 1440, 700],
+  ['102-composer-event-call-short-phone', composerChat + '&composer=event-call', 412, 700],
+  ['103-composer-poll-form-short-desktop', composerChat + '&composer=poll-form', 1440, 700],
+  ['104-composer-poll-form-short-phone', composerChat + '&composer=poll-form', 412, 700],
+  ['105-composer-location-form-short-desktop', composerChat + '&composer=location-form', 1440, 700],
+  ['106-composer-location-form-short-phone', composerChat + '&composer=location-form', 412, 700],
+  ['107-composer-sticker-attached-recent', composerChat + '&composer=sticker-attached', 1440, 1000],
+  ['108-composer-sticker-attached-favourite', composerChat + '&composer=sticker-attached', 1440, 1000],
 ];
 
 async function waitForState(page, description, read, matches) {
@@ -471,10 +497,343 @@ async function clickTarget(page, target) {
   }
 }
 
+async function trayFiles(page, kind, entry) {
+  await page.evaluate(async (kind, entry) => {
+    const transfer = new DataTransfer();
+    const colors = [['#99cedd', '#387f6b'], ['#eead76', '#a6544d'], ['#b6b9eb', '#615395']];
+    const names = ['Trail.png', 'Lookout.png', 'Valley.png'];
+    for (let index = 0; index < (kind === 'three' ? 3 : kind === 'document' ? 0 : 1); index++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 280;
+      const ctx = canvas.getContext('2d');
+      if (kind !== 'sticker') {
+        ctx.fillStyle = colors[index][0];
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.translate(95, 10);
+        ctx.scale(0.58, 0.9);
+      }
+      ctx.fillStyle = '#fff2bd';
+      ctx.beginPath(); ctx.arc(360, 65, 28, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = colors[index][1];
+      ctx.beginPath(); ctx.moveTo(0, 255); ctx.lineTo(150, 70 + 15 * index);
+      ctx.lineTo(280, 190); ctx.lineTo(385, 115); ctx.lineTo(480, 200);
+      ctx.lineTo(480, 280); ctx.lineTo(0, 280); ctx.fill();
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      transfer.items.add(new File([blob], names[index], { type: blob.type }));
+    }
+    if (kind === 'document' || kind === 'mixed') {
+      transfer.items.add(new File(['Saturday trail\nMeet at the station at 09:00.'], 'Walking route.txt', { type: 'text/plain' }));
+    }
+    const input = document.querySelector('.message-composer input[type="file"]');
+    const composer = document.querySelector('.message-composer .composer-editor-input');
+    if (entry === 'picker' || entry === 'sticker-picker') {
+      if (entry === 'picker' && !input.multiple) throw new Error('The picker must accept multiple files');
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (entry === 'paste') {
+      composer.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }));
+    } else {
+      composer.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    }
+  }, kind, entry);
+}
+
+async function checkMediaShot(page, name) {
+  if (name.includes('-camera-')) {
+    await clickTarget(page, 'button[aria-label="Attachments and tools"]');
+    await clickTarget(page, '::-p-aria([name="Camera"][role="menuitem"])');
+    if (name.includes('-refused-')) {
+      await page.waitForSelector('::-p-text(Allow camera access in your browser settings, then try again.)', { visible: true });
+      assert.equal(await page.$('::-p-aria([name="Take photo"][role="button"])'), null);
+    } else {
+      await page.waitForFunction(() => document.querySelector('video[aria-label="Camera preview"]')?.videoWidth > 0 &&
+        [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Take photo' && !button.disabled));
+    }
+    return;
+  }
+  await page.keyboard.type('Saturday on the ridge');
+  const three = name.includes('tray-three');
+  const documentShot = name.includes('tray-document');
+  const retry = name.includes('tray-retry');
+  if (three) {
+    await page.evaluate(() => {
+      const input = document.querySelector('.message-composer input[type="file"]');
+      input.click = () => {};
+    });
+    await clickTarget(page, 'button[aria-label="Attachments and tools"]');
+    await clickTarget(page, '::-p-aria([name="Photo or video"][role="menuitem"])');
+  }
+  await trayFiles(page, three ? 'three' : documentShot ? 'document' : retry ? 'mixed' : 'photo', three ? 'picker' : documentShot ? 'paste' : 'drop');
+  await page.waitForSelector('.composer-media-tray', { visible: true });
+  assert.equal(await page.$eval('.composer-media-tray [aria-label="Caption"]', input => input.textContent), 'Saturday on the ridge');
+  assert.equal((await page.$$('.composer-tray-thumbnail')).length, three ? 3 : retry ? 2 : 1);
+  if (retry) {
+    await clickTarget(page, 'button[aria-label="Send 2 items"]');
+    await page.waitForSelector('::-p-text(The document could not be delivered.)', { visible: true });
+    assert.equal((await page.$$('.composer-tray-thumbnail')).length, 1);
+    const retryButton = 'button[aria-label="Retry (1)"]';
+    await page.waitForSelector(retryButton, { visible: true });
+    await page.hover(retryButton);
+  }
+  if (name.includes('-editor-')) {
+    await clickTarget(page, 'button[aria-label="Edit photo"]');
+    const selector = 'canvas[aria-label="Photo to edit"]';
+    await page.waitForSelector(selector, { visible: true });
+    if (name.includes('-draw-')) {
+      await clickTarget(page, '::-p-aria([name="Draw"][role="radio"])');
+    }
+    const handle = await page.$(selector);
+    const box = await handle.boundingBox();
+    if (name.includes('-crop-') && name.endsWith('-phone')) {
+      await handle.focus();
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.up('Shift');
+      await page.keyboard.press('ArrowDown');
+    } else {
+      await page.mouse.move(box.x + box.width * 0.18, box.y + box.height * 0.27);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.72, { steps: 15 });
+      await page.mouse.up();
+    }
+    if (name.includes('-crop-')) await page.waitForSelector('.composer-photo-crop', { visible: true });
+    else assert.equal(await page.$eval('::-p-aria([name="Undo"][role="button"])', button => button.disabled), false);
+  }
+}
+
+async function checkComposerForm(page, label, expectOverflow = false) {
+  const heading = '.composer-content-heading [data-ui="tag"]';
+  const fields = '.composer-content-fields';
+  const send = 'button[aria-label="Send"].composer-send';
+  assert.match(await page.$eval(heading, node => node.textContent), new RegExp(label, 'u'));
+  const checkVisible = () => page.evaluate(selectors => selectors.map(selector => {
+    const node = document.querySelector(selector);
+    if (!node) return false;
+    const box = node.getBoundingClientRect();
+    const center = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return box.width > 0 && box.height > 0 &&
+      box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth &&
+      node.contains(center);
+  }), [heading, composerInput, send]);
+  assert.deepEqual(await checkVisible(), [true, true, true], `${label} header, message box and Send are visible`);
+  const { scrollHeight, clientHeight, scrollTop, initialScrollTop } = await page.$eval(fields, node => {
+    const initialScrollTop = node.scrollTop;
+    node.scrollTop = node.scrollHeight;
+    return { scrollHeight: node.scrollHeight, clientHeight: node.clientHeight, scrollTop: node.scrollTop, initialScrollTop };
+  });
+  if (expectOverflow) assert.ok(scrollHeight > clientHeight, `${label} fields overflow their area`);
+  if (scrollHeight > clientHeight) assert.ok(scrollTop > 0, `${label} fields can scroll`);
+  assert.deepEqual(await checkVisible(), [true, true, true], `${label} header, message box and Send stay visible after scrolling`);
+  await page.$eval(fields, (node, top) => { node.scrollTop = top; }, initialScrollTop);
+}
+
+async function checkComposerAddition(page, name) {
+  const attachment = async label => {
+    await clickTarget(page, 'button[aria-label="Attachments and tools"]');
+    await clickTarget(page, `::-p-aria([name="${label}"][role="menuitem"])`);
+  };
+  if (name.includes('-contacts-')) {
+    if (name.includes('-contacts-preview-')) {
+      const frame = await archiveFrame(page);
+      const message = await frame.waitForFunction(() => [...document.querySelectorAll('.archive-timeline-entry .message')]
+        .find(node => node.textContent.includes('I have one from last time')));
+      await message.asElement().click({ button: 'right' });
+      await message.dispose();
+      await clickTarget(page, '::-p-aria([name="Reply"][role="menuitem"])');
+      await page.waitForSelector('.composer-reply[aria-label="Reply preview"]', { visible: true });
+    }
+    await attachment('Contact');
+    const contacts = '.composer-contact-row';
+    const search = 'input[aria-label="Search contacts"]';
+    await page.waitForSelector(contacts, { visible: true });
+    assert.ok((await page.$$(contacts)).length < 20);
+    await clickTarget(page, `${contacts}:first-child`);
+    if (name.includes('-contacts-manual-')) {
+      await clickTarget(page, 'text/Enter a number');
+      await page.type('input[aria-label="Contact name"]', 'Rui Costa');
+      await page.type('input[aria-label="Contact number"]', '+351 910 000 733');
+      return;
+    }
+    await page.type(search, 'tomas');
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('Tomás'), {}, contacts);
+    await clickTarget(page, `${contacts}:first-child`);
+    if (name.includes('-contacts-preview-')) {
+      await clickTarget(page, 'text/Preview (2)');
+      await page.waitForSelector('.composer-contact-preview', { visible: true });
+      assert.match(await page.$eval('.composer-contact-preview', node => node.textContent), /Rita.*Tomás/u);
+    }
+    return;
+  }
+  if (name.includes('-event-call-')) {
+    await attachment('Event');
+    await page.click(composerInput);
+    await page.keyboard.type('Saturday trail briefing');
+    await page.$eval('input[aria-label="Event start"]', input => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '2026-12-19T09:00');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await clickTarget(page, '::-p-aria([name="Video"][role="radio"])');
+    await checkComposerForm(page, 'Event', name.includes('-short-'));
+    return;
+  }
+  if (/-composer-(poll|location)-form-/.test(name)) {
+    const label = name.includes('-poll-form-') ? 'Poll' : 'Location';
+    await attachment(label);
+    await page.waitForSelector('.composer-content-fields input', { visible: true });
+    if (label === 'Poll') {
+      for (let index = 1; index <= 6; index++) {
+        await page.type(`input[aria-label="Poll option ${index}"]`, `Option ${index}`);
+      }
+    }
+    await checkComposerForm(page, label, label === 'Poll');
+    return;
+  }
+  if (name.includes('-quick-replies-')) {
+    await page.keyboard.type('/');
+    await page.waitForSelector('[role="listbox"][aria-label="Quick replies"] [role="option"]', { visible: true });
+    return;
+  }
+  if (/-composer-(stickers|sticker-)/.test(name)) {
+    await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+    await clickTarget(page, '::-p-aria([name="Stickers"][role="radio"])');
+    await page.waitForSelector('button[aria-label="Choose recent sticker 1"] img', { visible: true });
+    await page.waitForSelector('button[aria-label="Choose favourite sticker 1"] img', { visible: true });
+    if (name.includes('-stickers-')) return;
+    const checkPreview = async () => {
+      await page.waitForSelector('.composer-sticker-preview img', { visible: true });
+      assert.equal((await page.$$('.composer-sticker-preview button[aria-label="Remove sticker"]')).length, 1);
+      assert.equal((await page.$$('.composer-content-editor')).length, 0);
+    };
+    if (name.endsWith('-recent') || name.endsWith('-favourite')) {
+      const source = name.endsWith('-recent') ? 'recent' : 'favourite';
+      await clickTarget(page, `button[aria-label="Choose ${source} sticker 1"]`);
+      await checkPreview();
+      return;
+    }
+    await page.evaluate(() => {
+      document.querySelector('.message-composer input[type="file"]').click = () => {};
+    });
+    await clickTarget(page, 'text/New sticker');
+    await trayFiles(page, 'sticker', 'sticker-picker');
+    await page.waitForSelector('.composer-photo-crop', { visible: true });
+    if (name.includes('-sticker-crop-')) return;
+    await clickTarget(page, 'text/Preview');
+    await page.waitForSelector('canvas[aria-label="Sticker preview"]', { visible: true });
+    await clickTarget(page, '::-p-aria([name="White outline"][role="checkbox"])');
+    if (name.includes('-sticker-attached-')) {
+      await clickTarget(page, 'text/Attach');
+      await checkPreview();
+    }
+  }
+}
+
 async function checkComposerShot(page, name) {
   const frame = await archiveFrame(page);
   await page.waitForSelector(composerInput, { visible: true });
   await page.click(composerInput);
+  if (/-composer-(contacts-|event-call-|poll-form-|location-form-|stickers-|sticker-|quick-replies-)/.test(name)) return checkComposerAddition(page, name);
+  if (/-composer-(tray-|editor-|camera-)/.test(name)) return checkMediaShot(page, name);
+  if (name.includes('-picker-')) {
+    const search = 'input[aria-label="Search emoji"]';
+    const choices = '.emoji-picker button[aria-label^="Insert "]';
+    await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+    await page.waitForSelector(choices, { visible: true });
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, search);
+    const count = (await page.$$(choices)).length;
+    assert.ok(count > 0 && count < 150, `Unexpected number of rendered emojis: ${count}`);
+    if (name.includes('-phone')) {
+      const bounds = await page.$eval('.composer-picker-popup', node => {
+        const rect = node.getBoundingClientRect();
+        return { width: rect.width, left: rect.left, right: rect.right, viewport: innerWidth };
+      });
+      assert.ok(bounds.width >= bounds.viewport - 20 && bounds.left >= 0 && bounds.right <= bounds.viewport + 1);
+    }
+    if (name.includes('-picker-open-') && name.endsWith('-desktop')) {
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, choices);
+      await page.keyboard.press('ArrowRight');
+      const selected = await page.evaluate(() => document.activeElement.textContent);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.composer-picker-popup', { hidden: true });
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+      assert.equal(await page.$eval(composerInput, node => node.textContent), selected);
+      assert.equal(await page.$eval(composerInput, node => {
+        const selection = getSelection();
+        if (!selection?.isCollapsed || !node.contains(selection.anchorNode)) return null;
+        const prefix = document.createRange();
+        prefix.selectNodeContents(node);
+        prefix.setEnd(selection.anchorNode, selection.anchorOffset);
+        return prefix.toString();
+      }), selected);
+      await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+      await page.waitForSelector(choices, { visible: true });
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, search);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.composer-picker-popup', { hidden: true });
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+      assert.equal(await page.$eval(composerInput, node => node.textContent), selected);
+      const outside = 'input[aria-label="Search in chats"]';
+      const chatSearch = 'button[data-ui="directory-search-trigger"]';
+      await clickTarget(page, chatSearch);
+      await page.waitForSelector(outside, { visible: true });
+      await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, search);
+      await clickTarget(page, outside);
+      await page.waitForSelector('.composer-picker-popup', { hidden: true });
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, outside);
+      await clickTarget(page, chatSearch);
+      await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+      await clickTarget(page, '.emoji-picker button[aria-label^="Insert "]');
+      await page.waitForSelector(search, { visible: true });
+      assert.ok((await page.$eval(composerInput, node => node.textContent)).startsWith(selected));
+    }
+    if (name.includes('-picker-search-')) {
+      await page.type(search, 'polegar para cima');
+      await page.waitForSelector('.emoji-picker button[title="thumbs up"]', { visible: true });
+      assert.equal(await page.$eval(choices, node => node.title), 'thumbs up');
+    }
+    if (name.includes('-picker-tone-')) {
+      await clickTarget(page, 'button[aria-label="Skin tone"]');
+      await clickTarget(page, 'button[aria-label="Medium dark"]');
+      await page.type(search, 'thumbs up');
+      await page.waitForSelector('button[aria-label="Insert 👍🏾"]', { visible: true });
+      await clickTarget(page, 'button[aria-label="Skin tone"]');
+      await page.waitForSelector('button[aria-label="Medium dark"][aria-pressed="true"]', { visible: true });
+    }
+    return;
+  }
+  if (name.includes('-shortcode-')) {
+    await page.keyboard.type('See you :smil');
+    await page.waitForSelector('.composer-emoji-menu [role="option"][aria-selected="true"]', { visible: true });
+    assert.match(await page.$eval('.composer-emoji-menu [role="option"][aria-selected="true"]', node => node.textContent), /😄/u);
+    return;
+  }
+  if (name.includes('-recorder-')) {
+    await clickTarget(page, 'button[aria-label="Record voice message"]');
+    await page.waitForSelector('.voice-recorder .voice-level[aria-hidden="true"] span:last-child', { visible: true });
+    assert.equal((await page.$$('.voice-level span')).length, 24);
+    await page.waitForFunction(() => document.querySelector('.voice-recorder-time')?.textContent === '0:01');
+    if (name.includes('-recorder-paused-')) {
+      await clickTarget(page, 'button[aria-label="Pause recording"]');
+      await clickTarget(page, 'button[aria-label="Play recording"]');
+      await page.waitForFunction(() => document.querySelector('.voice-playback input[type="range"]')?.valueAsNumber > 0);
+      await page.waitForSelector('button[aria-label="Resume recording"]', { visible: true });
+    } else if (name.includes('-recorder-failed-')) {
+      const viewOnce = '.voice-recorder button[aria-label="View once"]';
+      await clickTarget(page, viewOnce);
+      assert.equal(await page.$eval(viewOnce, node => node.getAttribute('aria-pressed')), 'true');
+      await clickTarget(page, 'button[aria-label="Send voice message"]');
+      const retry = '.voice-recorder button[aria-label="Retry"]';
+      await page.waitForSelector(retry, { visible: true });
+      assert.ok(await page.$eval(retry, node => !node.disabled && node.offsetWidth <= 48 && node.offsetHeight <= 48));
+      await page.waitForSelector('.voice-recorder button[aria-label="Play recording"]', { visible: true });
+      assert.match(await page.$eval('.voice-recorder', node => node.textContent), /could not be delivered/);
+    }
+    return;
+  }
   if (name.includes('link-preview')) {
     await page.keyboard.type('Here is the route https://walks.example/trail-map');
     const preview = '.composer-link-preview[aria-label="Link preview"]';
@@ -494,12 +853,18 @@ async function checkComposerShot(page, name) {
   }
   if (name.includes('caption-mention')) {
     await page.waitForSelector(composerInput + '[aria-autocomplete="list"]', { visible: true });
-    await frame.evaluate(() => {
+    await frame.evaluate(async () => {
       const transfer = new DataTransfer();
-      transfer.items.add(new File(['fixture'], 'trail.jpg', { type: 'image/jpeg' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = 180; canvas.height = 100;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#57816c';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const photo = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+      transfer.items.add(new File([photo], 'trail.jpg', { type: 'image/jpeg' }));
       document.querySelector('#messages-panel').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
     });
-    await page.waitForSelector('.composer-content-editor ::-p-text(trail.jpg)', { visible: true });
+    await page.waitForSelector('.composer-tray-header ::-p-text(trail.jpg)', { visible: true });
     await page.click(composerInput);
   }
   if (name.includes('drop-overlay')) {
@@ -562,7 +927,9 @@ async function checkShot(page, name, click) {
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
   if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
   if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
-  if (composerStates.some(state => name.includes(`-composer-${state}-`))) await checkComposerShot(page, name);
+  if (composerStates.some(state => name.includes(`-composer-${state}-`)) || /-composer-(poll|location)-form-/.test(name)) {
+    await checkComposerShot(page, name);
+  }
 }
 
 async function runShot(browser, origin, [name, url, width, height, click]) {
@@ -633,7 +1000,7 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
   try {
     await prepareAssets(root);
     fs.mkdirSync(out, { recursive: true });
-    browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox', '--lang=en-US'], userDataDir: path.join(root, 'profile'),
+    browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox', '--lang=en-US', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], userDataDir: path.join(root, 'profile'),
       ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
     server = await serveAssets(root);
     const origin = `http://127.0.0.1:${server.address().port}`;

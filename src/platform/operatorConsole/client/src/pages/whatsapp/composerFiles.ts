@@ -12,9 +12,14 @@ function fileTransfer(transfer: FileTransfer | null) {
 
 export function composerFile(transfer: FileTransfer | null) {
   if (!transfer) return null;
-  const items = Array.from(transfer.items).filter(item => item.kind === 'file');
-  const first = transfer.files[0] ?? items[0]?.getAsFile();
-  return first ? { file: first, count: transfer.files.length || items.length } : null;
+  const files = Array.from(transfer.files);
+  if (!files.length) {
+    for (const item of Array.from(transfer.items)) {
+      const file = item.kind === 'file' ? item.getAsFile() : null;
+      if (file) files.push(file);
+    }
+  }
+  return files.length ? files : null;
 }
 
 export function composerFileKind(file: Pick<File, 'type'>) {
@@ -33,9 +38,15 @@ const frameScript = `(() => {
     dragging = next;
   }
   function relay(transfer) {
-    const items = Array.from(transfer.items).filter(item => item.kind === 'file');
-    const file = transfer.files[0] || items[0]?.getAsFile();
-    if (file) post('file', { file, count: transfer.files.length || items.length });
+    const files = Array.from(transfer.files);
+    if (!files.length) {
+      for (const item of Array.from(transfer.items)) {
+        const file = item.kind === 'file' ? item.getAsFile() : null;
+        if (file) files.push(file);
+      }
+    }
+    if (files.length) post('file', { files });
+    return files.length > 0;
   }
   window.addEventListener('dragover', event => {
     event.preventDefault();
@@ -50,12 +61,12 @@ const frameScript = `(() => {
     if (event.dataTransfer) relay(event.dataTransfer);
   }, true);
   window.addEventListener('paste', event => {
-    if (event.clipboardData) relay(event.clipboardData);
+    if (event.clipboardData && relay(event.clipboardData)) event.preventDefault();
   }, true);
 })();`;
 
 // The archive's hash-based CSP also authorizes the exact bytes of this script.
-const frameScriptHash = 'Fg9nWj8nLgRTeF4mcMbxgHmiWBdGbaX+hvi5E5Eqaew=';
+const frameScriptHash = 'QZaaomyNZlCFZuuM9zH5/j8lgH4LrDj3nFzCX98AdvY=';
 
 export function enableComposerFileBridge(html: string): string {
   const csp = /(<meta http-equiv="Content-Security-Policy" content="[^"]*?\bscript-src)(\s)/iu;
@@ -109,10 +120,9 @@ export function useComposerFiles(surface: RefObject<HTMLElement | null> | undefi
       if (!source || event.source !== source || event.origin !== 'null' || event.data?.channel !== channel) return;
       if (event.data.type === 'enter' || event.data.type === 'leave') {
         setDragging(event.data.type === 'enter' && latest.current.enabled);
-      } else if (event.data.type === 'file' && event.data.file instanceof File) {
+      } else if (event.data.type === 'file' && Array.isArray(event.data.files) && event.data.files.every((file: unknown) => file instanceof File)) {
         setDragging(false);
-        const count = Number.isSafeInteger(event.data.count) && event.data.count > 0 ? event.data.count : 1;
-        attach({ file: event.data.file, count });
+        attach(event.data.files);
       }
     }
     window.addEventListener('dragenter', hover, true);

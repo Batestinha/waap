@@ -199,8 +199,9 @@ export const TRANSPORT_PACE_RULES = {
   prepareChatHistoryForArchive: FLOW('lookup'),
   getQuotedMessageChain: FLOW('lookup'),
   canRenderNativeCarousel: FLOW('lookup'),
-  // May fetch the stickers' app state from WhatsApp.
+  // May fetch app state from WhatsApp.
   listFavoriteStickers: FLOW('lookup'),
+  listQuickReplies: FLOW('lookup'),
   start: FLOW('session'),
   requestPairingCode: FLOW('session'),
   unpair: FLOW('session'),

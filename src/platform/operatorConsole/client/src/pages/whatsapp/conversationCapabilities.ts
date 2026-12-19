@@ -5,6 +5,7 @@ export interface ConversationCapabilities {
   mentionOptions: Array<{ value: string; label: string }>;
   refreshIntervalMs: number;
   canSend: boolean;
+  quickReplies?: boolean;
   messageKinds: string[];
   attachmentControls?: Array<{ key: string; label: string }>;
   chatActions: boolean;

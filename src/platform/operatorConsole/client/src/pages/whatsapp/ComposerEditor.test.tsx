@@ -5,7 +5,7 @@ import { createEmptyHistoryState, registerHistory } from '@lexical/history';
 import { registerPlainText } from '@lexical/plain-text';
 import {
   $getRoot, $getSelection, $isRangeSelection, createEditor, COMMAND_PRIORITY_HIGH, DELETE_CHARACTER_COMMAND, HISTORY_PUSH_TAG,
-  KEY_ARROW_UP_COMMAND, KEY_ENTER_COMMAND, PASTE_COMMAND, REDO_COMMAND, RootNode, UNDO_COMMAND,
+  KEY_ARROW_UP_COMMAND, KEY_ENTER_COMMAND, KEY_ESCAPE_COMMAND, KEY_TAB_COMMAND, PASTE_COMMAND, REDO_COMMAND, RootNode, UNDO_COMMAND,
 } from 'lexical';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sessionDrafts } from '../../app/sessionDrafts';
@@ -14,11 +14,13 @@ import {
   $composerOffset, $deleteComposerMention, $formatComposer, $insertComposerText, $readComposer, $selectComposer, $styleComposer, $writeComposer,
   ComposerMentionNode, mentionedWids, restoreMentionTokens, type ComposerValue,
 } from './composerDocument';
-import { composerFile, composerFileKind, enableComposerFileBridge } from './composerFiles';
+import { composerFile, composerFileKind, enableComposerFileBridge, useComposerFiles } from './composerFiles';
 import {
   $chooseComposerMention, $composerMentionQuery, composerMentionQuery, matchComposerMembers, registerComposerEnter, registerComposerPaste,
 } from './composerInteractions';
 import { composerPreview } from './composerPreview';
+import { matchQuickReplies, quickReplyQuery, type QuickReply } from './quickReplies';
+import { loadEmojiCatalog } from './emoji/emojiCatalog';
 
 const rita = { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' };
 const tomas = { value: '351910000202@lid', label: 'Tomás Pereira' };
@@ -59,7 +61,7 @@ describe('composer value synchronization', () => {
     vi.unstubAllGlobals();
   });
 
-  function mount(text = '') {
+  function mount(text = '', loadQuickReplies?: () => Promise<QuickReply[]>) {
     // Run the component's effects with real Lexical state and no browser DOM.
     const { editor, edit } = setup(text);
     const onChange = vi.fn<(value: ComposerValue) => void>();
@@ -86,7 +88,7 @@ describe('composer value synchronization', () => {
       refIndex = effectIndex = 0;
       const { props: { children } } = ComposerEditor({
         label: 'Message', placeholder: '', disabled: false, formattable: true, sendOnEnter: true,
-        value, handleRef, onChange, onSend: () => {}, onEditLast,
+        value, handleRef, onChange, onSend: () => {}, onEditLast, loadQuickReplies,
       });
       children.type(children.props);
       renderEffects.splice(0).forEach(effect => effect());
@@ -98,6 +100,12 @@ describe('composer value synchronization', () => {
     return {
       edit,
       onEditLast,
+      editor,
+      press: (command: typeof KEY_ENTER_COMMAND | typeof KEY_ESCAPE_COMMAND | typeof KEY_TAB_COMMAND, options: Partial<KeyboardEvent> = {}) => {
+        const event = { preventDefault: vi.fn(), stopPropagation: vi.fn(), ...options };
+        edit(() => editor.dispatchCommand(command, event as KeyboardEvent));
+        return event;
+      },
       up: (options: Partial<KeyboardEvent> = {}) => {
         const event = { preventDefault: vi.fn(), ...options };
         edit(() => editor.dispatchCommand(KEY_ARROW_UP_COMMAND, event as KeyboardEvent));
@@ -115,6 +123,72 @@ describe('composer value synchronization', () => {
       }),
     };
   }
+
+  it('inserts a saved quick reply through the slash menu and keeps it dismissed after Escape', async () => {
+    const load = vi.fn(async () => [{ shortcut: 'horário', text: 'Open daily\n9am to 5pm.' }]);
+    const { editor, edit, insert, press, read } = mount('', load);
+    const activeElement = {};
+    vi.stubGlobal('document', { activeElement });
+    editor._headless = true;
+    vi.spyOn(editor, 'getRootElement').mockReturnValue({
+      contains: (node: unknown) => node === activeElement,
+      ownerDocument: { getSelection: () => ({
+        rangeCount: 1, anchorNode: activeElement,
+        getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 0, left: 0 }) }),
+      }) },
+    } as unknown as HTMLElement);
+    edit(() => $selectComposer(0));
+    insert('/ho');
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(press(KEY_ESCAPE_COMMAND).stopPropagation).toHaveBeenCalledOnce();
+    expect(press(KEY_TAB_COMMAND).preventDefault).not.toHaveBeenCalled();
+    expect(read().text).toBe('/ho');
+    insert('r');
+    expect(press(KEY_TAB_COMMAND).preventDefault).toHaveBeenCalledOnce();
+    expect(read().text).toBe('Open daily\n9am to 5pm.');
+  });
+
+  it('recognises only a shortcut at the start of the message, outside URLs and paths', () => {
+    expect(quickReplyQuery('/', 1)).toEqual({ start: 0, end: 1, query: '' });
+    expect(matchQuickReplies([{ shortcut: 'horário', text: 'Open daily' }], 'HORARIO')).toHaveLength(1);
+    for (const text of ['Say /hours', 'https://example.test/help', '/usr/bin', '//example.test', '/hours\n', ' /hours', '/a.txt']) {
+      expect(quickReplyQuery(text, text.length)).toBeNull();
+    }
+    expect(quickReplyQuery('/hours', 2)).toBeNull();
+  });
+
+  it('completes at the caret, handles exact shortcodes, and dismisses or defers to the IME', async () => {
+    const { editor, edit, insert, press, read } = mount('Hi  there');
+    const activeElement = {};
+    const nativeSelection = {
+      rangeCount: 1, anchorNode: activeElement,
+      getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 0, left: 0 }) }),
+    };
+    vi.stubGlobal('document', { activeElement });
+    editor._headless = true;
+    vi.spyOn(editor, 'getRootElement').mockReturnValue({
+      contains: (node: unknown) => node === activeElement,
+      ownerDocument: { getSelection: () => nativeSelection },
+    } as unknown as HTMLElement);
+    edit(() => $selectComposer(3));
+    insert(':smil');
+    await loadEmojiCatalog();
+    await Promise.resolve();
+    expect(press(KEY_TAB_COMMAND, { isComposing: true }).preventDefault).not.toHaveBeenCalled();
+    expect(read().text).toBe('Hi :smil there');
+    expect(press(KEY_ESCAPE_COMMAND).stopPropagation).toHaveBeenCalledOnce();
+    expect(press(KEY_TAB_COMMAND).preventDefault).not.toHaveBeenCalled();
+    insert('e');
+    expect(press(KEY_TAB_COMMAND).preventDefault).toHaveBeenCalledOnce();
+    expect(read()).toEqual({ text: 'Hi 😄 there', caret: 5 });
+    edit(() => $selectComposer(0));
+    insert(':smile:');
+    expect(read()).toEqual({ text: '😄Hi 😄 there', caret: 2 });
+    edit(() => $selectComposer(0));
+    insert(':smile');
+    expect(press(KEY_ENTER_COMMAND).preventDefault).toHaveBeenCalledOnce();
+    expect(read()).toEqual({ text: '😄😄Hi 😄 there', caret: 2 });
+  });
 
   it('only invokes edit last for an unmodified Arrow Up in an empty editor', () => {
     const { up, onEditLast, insert } = mount();
@@ -265,6 +339,10 @@ describe('compact chat editor', () => {
   it('filters at a word start and lets Enter choose instead of sending', () => {
     expect(composerMentionQuery('email@example', 13)).toBeNull();
     expect(composerMentionQuery('hi (@Tom', 8)).toEqual({ start: 4, end: 8, query: 'Tom' });
+    expect(matchComposerMembers([], 'Everyone', '')).toEqual([null]);
+    expect(matchComposerMembers([rita, tomas], 'Everyone', 'every')).toEqual([null]);
+    expect(matchComposerMembers([rita, tomas], 'Everyone', 'all')).toEqual([null]);
+    expect(matchComposerMembers([], 'Todos', 'tod')).toEqual([null]);
     expect(matchComposerMembers([rita, tomas], 'All', 'tomas p')).toEqual([tomas]);
     expect(matchComposerMembers([rita, tomas], 'All', '000202')).toEqual([tomas]);
     const { editor, edit, read } = setup('Hi @Rit');
@@ -329,14 +407,46 @@ describe('composer pasted and dropped files', () => {
   const image = new File(['image'], 'trail.jpg', { type: 'image/jpeg' });
   const document = new File(['document'], 'map.pdf', { type: 'application/pdf' });
 
-  it('takes the first file, reports the count, and routes by MIME type', () => {
+  it('takes all files in order and routes by MIME type', () => {
     const transfer = { files: [image, document], items: [], types: ['Files'] } as unknown as DataTransfer;
-    const clipboard = { files: [], items: [{ kind: 'file', getAsFile: () => document }], types: ['Files'] } as unknown as DataTransfer;
-    expect(composerFile(transfer)).toEqual({ file: image, count: 2 });
-    expect(composerFile(clipboard)).toEqual({ file: document, count: 1 });
+    const clipboard = { files: [], items: [{ kind: 'file', getAsFile: () => document }, { kind: 'file', getAsFile: () => image }], types: ['Files'] } as unknown as DataTransfer;
+    expect(composerFile(transfer)).toEqual([image, document]);
+    expect(composerFile(clipboard)).toEqual([document, image]);
     expect(composerFile({ files: [], items: [], types: ['text/plain'] } as unknown as DataTransfer)).toBeNull();
     expect([image, { type: 'video/mp4' }, document, { type: 'audio/ogg' }, { type: '' }].map(composerFileKind))
       .toEqual(['media', 'media', 'document', 'document', 'document']);
+  });
+
+  it('hands all files on the chat surface and in the verified frame to the same attachment handler', () => {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const frame = {};
+    class NodeStub {}
+    const target = new NodeStub();
+    const receive = vi.fn();
+    let cleanup: void | (() => void) = undefined;
+    vi.stubGlobal('Node', NodeStub);
+    vi.stubGlobal('window', {
+      addEventListener: (type: string, callback: (event: unknown) => void) => listeners.set(type, callback),
+      removeEventListener: (type: string) => listeners.delete(type)
+    });
+    hooks.ref.mockImplementation(initial => ({ current: initial }));
+    hooks.effect.mockImplementation(effect => { cleanup = effect(); });
+    const surface = { current: { contains: (node: unknown) => node === target, querySelector: () => ({ contentWindow: frame }) } };
+    try {
+      useComposerFiles(surface as unknown as React.RefObject<HTMLElement>, true, receive);
+      const event = { target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      const transfer = { files: [image, document], items: [], types: ['Files'] };
+      listeners.get('drop')!({ ...event, dataTransfer: transfer });
+      listeners.get('paste')!({ ...event, clipboardData: { ...transfer, files: [document, image] } });
+      const data = { channel: 'waap.composer-files', type: 'file', files: [image, document] };
+      listeners.get('message')!({ source: {}, origin: 'null', data });
+      listeners.get('message')!({ source: frame, origin: 'null', data });
+      expect(receive.mock.calls).toEqual([[[image, document]], [[document, image]], [[image, document]]]);
+      expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    } finally {
+      (cleanup as (() => void) | undefined)?.();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('relays a drop and a clipboard image from the sandbox with a matching CSP hash', () => {
@@ -350,9 +460,9 @@ describe('composer pasted and dropped files', () => {
     const transfer = { types: ['Files'], files: [image, document], items: [] };
     callbacks.get('dragover')!({ dataTransfer: transfer, preventDefault });
     callbacks.get('drop')!({ dataTransfer: transfer, preventDefault });
-    callbacks.get('paste')!({ clipboardData: { files: [image], items: [] } });
-    expect(preventDefault).toHaveBeenCalledTimes(2);
+    callbacks.get('paste')!({ clipboardData: { files: [document, image], items: [] }, preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(3);
     expect(postMessage.mock.calls.map(([message]) => message.type)).toEqual(['enter', 'leave', 'file', 'file']);
-    expect(postMessage.mock.calls.slice(2).map(([message]) => [message.file, message.count])).toEqual([[image, 2], [image, 1]]);
+    expect(postMessage.mock.calls.slice(2).map(([message]) => message.files)).toEqual([[image, document], [document, image]]);
   });
 });

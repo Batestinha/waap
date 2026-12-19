@@ -96,7 +96,7 @@ var supportedMethods = []string{
 	"operateNativeContact",
 	"operateNativeChatSettings",
 	"operateNativeGroupSettings",
-	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker",
+	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker", "listQuickReplies",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
@@ -170,8 +170,9 @@ type Server struct {
 	inboundPrunedAt        atomic.Int64 // when settled inbound rows were last pruned (unix nanoseconds)
 	favoriteStickerMu      sync.Mutex
 	favoriteStickerLoadMu  sync.Mutex
-	favoriteStickers       map[string]*waSyncAction.StickerAction
+	favoriteStickers       map[string]favoriteSticker
 	favoriteStickersLoaded bool
+	quickReplyLoad         quickReplyLoader
 
 	connectionContext context.Context
 	cancelConnections context.CancelFunc
@@ -337,6 +338,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/stickers/favorites/{stickerId}", s.handleFavoriteStickerImage)
 	mux.HandleFunc("POST /v1/app-state/recover", s.handleAppStateRecover)
 	mux.HandleFunc("GET /v1/app-state/status", s.handleAppStateStatus)
+	mux.HandleFunc("GET /v1/business/quick-replies", s.handleQuickReplies)
 	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
@@ -2889,7 +2891,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	client.EmitAppStateEventsOnFullSync = true
 	s.favoriteStickerLoadMu.Lock()
 	s.favoriteStickerMu.Lock()
-	s.favoriteStickers = make(map[string]*waSyncAction.StickerAction)
+	s.favoriteStickers = make(map[string]favoriteSticker)
 	s.favoriteStickersLoaded = false
 	s.favoriteStickerMu.Unlock()
 	s.favoriteStickerLoadMu.Unlock()
@@ -2897,6 +2899,9 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	client.AddEventHandler(func(evt any) {
 		if contact, ok := evt.(*events.Contact); ok {
 			s.observeContactSyncFlag(client, contact)
+		}
+		if state, ok := evt.(*events.AppState); ok {
+			s.observeQuickReply(client, polls, state)
 		}
 		catalog.observe(evt)
 		s.handleWhatsmeowEvent(evt)
@@ -3343,7 +3348,7 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.ClientOutdated:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "WhatsApp rejected the client version (405); restart the runtime to refresh it"})
 	case *events.AppState:
-		s.noteFavoriteSticker(event.Index, event.GetStickerAction())
+		s.noteFavoriteSticker(event.Index, event.GetStickerAction(), event.GetTimestamp())
 		if organization := mapChatOrganizationAction(event); organization != nil && organization.At > 0 {
 			s.queueChatOrganization(*organization)
 		}
@@ -7264,11 +7269,13 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 		return buildAudioMessage(ctx, client.Upload, request, data, contextInfo)
 	}
 	if !forceDocument && strings.HasPrefix(request.MimeType, "image/") {
+		width, height, thumbnail := photoMetadata(data, request.MimeType, request.ViewOnce)
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaImage)
 		if err != nil {
 			return nil, err
 		}
 		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+			Width: width, Height: height, JPEGThumbnail: thumbnail,
 			ViewOnce:      proto.Bool(request.ViewOnce),
 			URL:           proto.String(upload.URL),
 			Mimetype:      proto.String(request.MimeType),
@@ -7282,11 +7289,16 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 		}}, nil
 	}
 	if !forceDocument && strings.HasPrefix(request.MimeType, "video/") {
+		var width, height, seconds *uint32
+		if request.MimeType == "video/mp4" && !request.Gif {
+			width, height, seconds = mp4Metadata(data)
+		}
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaVideo)
 		if err != nil {
 			return nil, err
 		}
 		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+			Width: width, Height: height, Seconds: seconds,
 			ViewOnce:      proto.Bool(request.ViewOnce),
 			GifPlayback:   proto.Bool(request.Gif),
 			URL:           proto.String(upload.URL),

@@ -285,8 +285,8 @@ declare global {
   }
 }
 
+const localFetch = window.fetch.bind(window);
 if (livePreview === 'list') {
-  const localFetch = window.fetch.bind(window);
   window.emitFixtureTyping = async () => (await localFetch('/fixture/typing', { method: 'POST' })).status === 204;
 }
 let notificationPreferences = { enabled: true, sound: true, hidePreview: true };
@@ -295,9 +295,77 @@ if (livePreview === 'preferences') {
   Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'denied' } });
 }
 
+const composerShot = params.get('composer');
+const voiceOutboxId = 'fixture-voice-delivery';
+let voiceQueued = false;
+const mediaDelivery = new Map<string, { id: string; status: string; lastError: string | null }>();
+if (composerShot === 'camera-refused') {
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    getUserMedia: async () => { throw new DOMException('Fixture camera permission denied', 'NotAllowedError'); }
+  } });
+}
+
+if (composerShot?.startsWith('recorder-')) {
+  // A local tone makes the microphone meter and playback deterministic without microphone permission.
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    async getUserMedia() {
+      const context = new AudioContext();
+      const tone = context.createOscillator();
+      const destination = context.createMediaStreamDestination();
+      tone.connect(destination);
+      tone.start();
+      for (const track of destination.stream.getTracks()) {
+        const stop = track.stop.bind(track);
+        track.stop = () => { stop(); tone.stop(); void context.close(); };
+      }
+      return destination.stream;
+    },
+  } });
+  class FixtureRecorder {
+    static isTypeSupported = () => false;
+    readonly mimeType = 'audio/wav';
+    state: RecordingState = 'inactive';
+    ondataavailable: ((event: { data: Blob }) => void) | null = null;
+    onpause: (() => void) | null = null;
+    onresume: (() => void) | null = null;
+    onstop: (() => void) | null = null;
+    private emitted = false;
+    start() { this.state = 'recording'; }
+    requestData() {
+      if (this.emitted) return;
+      this.emitted = true;
+      const frameCount = 8_000 * 3;
+      const bytes = new ArrayBuffer(44 + frameCount * 2);
+      const wav = new DataView(bytes);
+      const mark = (offset: number, tag: string) => {
+        for (let index = 0; index < tag.length; index += 1) wav.setUint8(offset + index, tag.charCodeAt(index));
+      };
+      mark(0, 'RIFF'); wav.setUint32(4, bytes.byteLength - 8, true);
+      mark(8, 'WAVE'); mark(12, 'fmt '); wav.setUint32(16, 16, true);
+      wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+      wav.setUint32(24, 8_000, true); wav.setUint32(28, 16_000, true);
+      wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+      mark(36, 'data'); wav.setUint32(40, frameCount * 2, true);
+      for (let sample = 0; sample < frameCount; sample += 1) {
+        wav.setInt16(44 + sample * 2, Math.sin(sample * 2 * Math.PI * 220 / 8_000) * 2400, true);
+      }
+      queueMicrotask(() => this.ondataavailable?.({ data: new Blob([bytes], { type: this.mimeType }) }));
+    }
+    pause() { this.state = 'paused'; queueMicrotask(() => this.onpause?.()); }
+    resume() { this.state = 'recording'; queueMicrotask(() => this.onresume?.()); }
+    stop() {
+      this.state = 'inactive';
+      this.requestData();
+      queueMicrotask(() => this.onstop?.());
+    }
+  }
+  Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: FixtureRecorder });
+}
+
 (window as any).fetch = async (url: string, opts: any = {}) => {
   const u = new URL(String(url), location.origin), path = u.pathname, body = typeof opts.body === 'string' ? JSON.parse(opts.body) : {};
   const ok = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
+  if (path === '/emojiData.json') return localFetch(url, opts);
   if (path === '/api/v1/accounts') return ok(accountsData);
   if (path === '/api/v1/bots') return ok(directory);
   if (path === '/api/v1/operator-console/overview') return ok(overview);
@@ -359,12 +427,57 @@ if (livePreview === 'preferences') {
   if (path.startsWith('/api/v1/groups/') && path.endsWith('/live')) return ok({ status: null, metadata: { displayName: 'Saturday walks', raw: { description: 'Walks every Saturday. Meeting points in the pinned message.' } },
     participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, identityId: `member-${i}`, isAdmin: i < 3 })),
     nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
-  if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [] });
-  if (path === '/api/v1/whatsapp/delivery') return ok([]);
-  if (path === '/api/v1/whatsapp/attachments' && opts.method === 'POST') return ok({
-    id: '57958ee1-7f68-4406-94e9-9e4166d793ab', filename: u.searchParams.get('filename'),
-    mimeType: u.searchParams.get('mimeType'), sizeBytes: opts.body.size
+  if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [
+    { wid: '351910000201@s.whatsapp.net', displayName: 'Rita Alves' },
+    { wid: '351910000202@lid', displayName: 'Tomás Pereira', aliases: ['351910000202@s.whatsapp.net'] },
+    { wid: '351910000203@s.whatsapp.net', displayName: 'Íris Rocha' },
+    { wid: '351910000204@lid', displayName: 'Inês Dias' },
+    ...Array.from({ length: 420 }, (_, index) => ({
+      wid: `35192000${String(index).padStart(4, '0')}@s.whatsapp.net`,
+      displayName: `Walks contact ${index + 1}`,
+    })),
+  ] });
+  if (path === '/api/v1/whatsapp/quick-replies') return ok([
+    { shortcut: 'thanks', text: 'Thanks for getting in touch. See you at the station!' },
+    { shortcut: 'trail', text: 'The walk starts at 09:00. Bring water and a warm layer.' },
+  ]);
+  if (path === '/api/v1/whatsapp/stickers/recent') return ok([
+    { id: '9254bb68-c553-4276-9ada-268be0d9bd01', filename: 'Trail.webp', mimeType: 'image/webp', sizeBytes: 1200 },
+    { id: '9254bb68-c553-4276-9ada-268be0d9bd02', filename: 'Hill.webp', mimeType: 'image/webp', sizeBytes: 1400 },
+  ]);
+  if (path === '/api/v1/whatsapp/stickers/favorites') return ok({
+    items: ['a', 'b', 'c'].map(value => ({ id: value.repeat(64) })), hasMore: false, nextOffset: 3, total: 3,
   });
+  if (path.endsWith('/attachment') && path.startsWith('/api/v1/whatsapp/stickers/favorites/')) return ok({
+    id: '9254bb68-c553-4276-9ada-268be0d9bd01', filename: 'Trail.webp', mimeType: 'image/webp', sizeBytes: 1200,
+  });
+  if (path === '/api/v1/whatsapp/messages' && composerShot === 'recorder-failed') {
+    voiceQueued = true;
+    return ok({ outboxId: voiceOutboxId, status: 'queued' });
+  }
+  if (path === '/api/v1/whatsapp/messages' && composerShot === 'tray-retry') {
+    const id = body.requestId as string;
+    const failed = body.content.kind === 'document' && !body.retryFailedMedia;
+    mediaDelivery.set(id, { id, status: failed ? 'FAILED' : 'SENT', lastError: failed ? 'The document could not be delivered.' : null });
+    return ok({ outboxId: id, status: 'queued' });
+  }
+  if (path === '/api/v1/whatsapp/delivery' && mediaDelivery.size) {
+    const id = u.searchParams.get('outboxId');
+    return ok([...mediaDelivery.values()].filter(row => !id || row.id === id));
+  }
+  if (path === '/api/v1/whatsapp/delivery') return ok(voiceQueued ? [
+    { id: voiceOutboxId, status: 'FAILED', lastError: 'The voice message could not be delivered.', providerMessageId: null }
+  ] : []);
+  if (path === '/api/v1/whatsapp/attachments' && opts.method === 'POST') return ok({
+    id: crypto.randomUUID(), filename: u.searchParams.get('filename'),
+    mimeType: u.searchParams.get('sticker') === 'true' ? 'image/webp' : u.searchParams.get('mimeType'), sizeBytes: opts.body.size
+  });
+  if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
+    u.searchParams.get('messageId')?.includes('fixture-walk-2')) {
+    const text = 'I have one from last time 🗺️';
+    return ok({ text, actions: [{ id: 'reply', label: 'Reply' }],
+      message: { providerMessageId: 'message-fixture-walk-2', chatId, senderName: 'Tomás', text } });
+  }
   if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
     (u.searchParams.get('latestOwn') === 'true' || u.searchParams.get('messageId') === 'fixture-walk-3')) {
     const text = 'Saturday: meet at 9:00 at the station. Forecast: sun, 14 °C.';
@@ -376,8 +489,8 @@ if (livePreview === 'preferences') {
     { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
     { value: '351910000202@s.whatsapp.net', label: 'Tomás Pereira' },
     { value: '351910000203@s.whatsapp.net', label: 'Mara Lopes' }
-  ] : [], refreshIntervalMs: 60000, canSend: true, messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
-    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
+  ] : [], refreshIntervalMs: 60000, canSend: true, quickReplies: true, nativeMethods: ['sendNativeAlbumPart'], messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
+    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'camera', label: 'Camera' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
   if (path === '/api/v1/whatsapp-web/status') return ok(window.fixtureWebStatus);

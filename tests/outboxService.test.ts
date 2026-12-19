@@ -32,6 +32,62 @@ describe('OutboxService delivery selection', () => {
     expect(transport.sendText).toHaveBeenCalledExactlyOnceWith(row.chatId, text, expect.objectContaining({ urlPreview }));
   });
 
+  it('passes the same operator event call and request key across delivery attempts', async () => {
+    const startsAt = '2026-09-02T18:00:00.000Z';
+    const row = outboxRow({ chatId: 'group@g.us', deliveryClass: OutboxDeliveryClass.INTERACTIVE, payloadJson: {
+      kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'event', title: 'Town hall', startsAt, timezone: 'Europe/Lisbon', call: 'voice' },
+    } });
+    const transport = transportMock();
+    await outboxService(sendDb(row)).sendNext(transport);
+    await outboxService(sendDb(row)).sendNext(transport);
+    expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(2);
+    expect(transport.sendScheduledEvent).toHaveBeenCalledWith(row.chatId, expect.objectContaining({
+      startsAt: new Date(startsAt), title: 'Town hall', call: 'voice',
+    }), 'console:runtime-1:request');
+    expect(transport.sendScheduledEvent.mock.calls[0]).toEqual(transport.sendScheduledEvent.mock.calls[1]);
+  });
+
+  it.each(['accepted', 'rejected', 'retention failure'])('records the outcome of an operator sticker send with %s', async outcome => {
+    const path = resolve('tests/outboxService.test.ts');
+    const buffer = await readFile(path);
+    const attachment = { id: 'sticker', path, sha256: createHash('sha256').update(buffer).digest('hex'),
+      filename: 'sticker.webp', mimeType: 'image/webp' };
+    const row = outboxRow({ operatorPrincipalId: 'owner', deliveryClass: OutboxDeliveryClass.INTERACTIVE, payloadJson: {
+      kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'sticker', attachmentId: attachment.id },
+    } });
+    const transport = transportMock();
+    transport.sendMedia = vi.fn(async () => {
+      if (outcome === 'rejected') throw new Error('Rejected');
+      return { messageId: 'sticker-message' };
+    });
+    const base = {
+      ...sendDb(row),
+      $queryRaw: vi.fn(),
+      runtimeBinding: { findUnique: vi.fn(async () => ({ whatsAppAccountId: 'account' })) },
+      runtimeSetting: { findUnique: vi.fn(async () => null), upsert: vi.fn() },
+      operatorConsoleAttachment: { findFirst: vi.fn(async () => attachment), updateMany: vi.fn() },
+    };
+    const db = { ...base, $transaction: vi.fn(async (run: (tx: typeof base) => unknown) => {
+      if (outcome === 'retention failure') throw new Error('Retention store unavailable');
+      return run(base);
+    }) };
+    const result = await outboxService(db).sendNext(transport);
+    if (outcome === 'rejected') {
+      expect(result.kind).toBe('failed');
+      expect(db.$transaction).not.toHaveBeenCalled();
+    } else {
+      expect(result.kind).toBe('sent');
+      expect(db.$transaction).toHaveBeenCalledOnce();
+      expect(db.outboxMessage.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'SENT', providerMessageId: 'sticker-message' }),
+      }));
+    }
+    if (outcome === 'accepted') expect(db.runtimeSetting.upsert).toHaveBeenCalledOnce();
+    else expect(db.runtimeSetting.upsert).not.toHaveBeenCalled();
+  });
+
   it.each(['media', 'document'])('passes operator caption mentions to the %s transport', async kind => {
     const path = resolve('tests/outboxService.test.ts');
     const buffer = await readFile(path);
@@ -55,6 +111,53 @@ describe('OutboxService delivery selection', () => {
 
     await expect(outboxService(db).sendNext(transport)).resolves.toMatchObject({ kind: 'sent' });
     expect(send).toHaveBeenCalledExactlyOnceWith(row.chatId, file, expect.objectContaining({ caption, mentionedWids, mentionAll: true }));
+  });
+
+  it('keeps captions on their album members and puts a required quote on the parent', async () => {
+    const path = resolve('tests/outboxService.test.ts');
+    const buffer = await readFile(path);
+    const files = [
+      { id: 'video', mimeType: 'video/mp4', filename: 'trail.mp4' },
+      { id: 'photo', mimeType: 'image/jpeg', filename: 'trail.jpg' }
+    ].map(file => ({ ...file, path, sizeBytes: buffer.length, sha256: createHash('sha256').update(buffer).digest('hex') }));
+    const first = { caption: 'Meet @123', mentionedWids: ['123@lid'], mentionAll: true };
+    const quotedMessageId = 'false_group@g.us_original_123@lid';
+    const row = outboxRow({ chatId: 'group@g.us', payloadJson: {
+      kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'album', attachmentIds: ['photo', 'video'], itemCaptions: [first, { caption: 'Trail' }], quotedMessageId }
+    } });
+    type Receipt = { status: string; payloadJson: unknown };
+    const receipts = new Map<string, Receipt>();
+    const whereId = (id: string) => receipts.get(id)!;
+    const db = { ...sendDb(row), operatorConsoleAttachment: { findMany: vi.fn(async () => files) }, jobRecord: {
+      createMany: vi.fn(async ({ data: [intent] }) => {
+        if (receipts.has(intent.id)) return { count: 0 };
+        receipts.set(intent.id, intent);
+        return { count: 1 };
+      }),
+      findUniqueOrThrow: vi.fn(async ({ where }) => whereId(where.id)),
+      update: vi.fn(async ({ where, data }) => Object.assign(whereId(where.id), data)),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const receipt = whereId(where.id);
+        if (receipt.status !== where.status) return { count: 0 };
+        receipt.status = data.status;
+        return { count: 1 };
+      })
+    } };
+    const send = vi.fn(async () => ({ messageId: 'sent' }))
+      .mockResolvedValueOnce({ messageId: 'parent' }).mockResolvedValueOnce({ messageId: 'first' })
+      .mockRejectedValueOnce(new TransportGroupNotFoundError());
+    const transport = Object.assign(transportMock(), { sendNativeAlbumPart: send });
+    const service = outboxService(db);
+    await expect(service.sendNext(transport)).resolves.toMatchObject({ kind: 'failed' });
+    await expect(service.sendNext(transport)).resolves.toMatchObject({ kind: 'sent' });
+    const last = [row.chatId, 'request', { kind: 'item', index: 1, filename: 'trail.mp4', mimeType: 'video/mp4', buffer, caption: 'Trail' }];
+    expect(send.mock.calls).toEqual([
+      [row.chatId, 'request', { kind: 'parent', images: 1, videos: 1, quotedMessageId,
+        quotePolicy: { mode: 'required', messageId: quotedMessageId, sourceChatId: row.chatId } }],
+      [row.chatId, 'request', { kind: 'item', index: 0, filename: 'trail.jpg', mimeType: 'image/jpeg', buffer, ...first }],
+      last, last
+    ]);
   });
 
   it('passes a required quote for an existing operator outbox payload and surfaces the send failure', async () => {

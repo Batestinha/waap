@@ -723,7 +723,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
             } } : {}),
             ...(userWid ? { userWid } : {}),
             // Conversation labels exist only on WhatsApp Business accounts.
-            accountFeatures: { chatLabels: health.businessAccount === true },
+            accountFeatures: { chatLabels: health.businessAccount === true, quickReplies: health.businessAccount === true },
             ...(message ? { message } : {})
           }
         ]
@@ -1496,8 +1496,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   sendNativeAlbumPart(chatId:string,requestId:string,part:Parameters<NonNullable<TransportAdapter['sendNativeAlbumPart']>>[2]):Promise<OutboundSendResult> {
-    const data=part.kind==='parent'?part:{kind:part.kind,index:part.index,filename:part.filename,mimeType:part.mimeType,dataBase64:part.buffer.toString('base64')};
-    return this.request('POST','/v1/send/album-part',{chatId,requestId,...data},90_000,true);
+    if (part.kind === 'parent') {
+      return this.request('POST', '/v1/send/album-part', {
+        chatId, requestId, kind: part.kind, images: part.images, videos: part.videos, ...rpcSendContext(part)
+      }, 90_000, true);
+    }
+    const { buffer, caption, index, filename, mimeType } = part;
+    return this.request('POST', '/v1/send/album-part', {
+      chatId, requestId, kind: part.kind, index, filename, mimeType, caption,
+      dataBase64: buffer.toString('base64'), ...rpcSendContext(part)
+    }, 90_000, true);
   }
 
   sendNativePrompt(chatId: string, prompt: NativePrompt | PreparedFormReply, requestId: string): Promise<OutboundSendResult> {
@@ -1596,6 +1604,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     syncToAddressBook?: boolean | undefined;
   }): Promise<void> {
     await this.postOk('/v1/contacts/save', { wid, contactName, ...profile });
+  }
+
+  listQuickReplies() {
+    return this.request<Array<{ shortcut: string; text: string }>>('GET', '/v1/business/quick-replies', undefined, 90_000, false, 'listQuickReplies');
   }
 
   async listFavoriteStickers(offset=0) {
@@ -2350,7 +2362,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return true;
   }
 
-  sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+  sendScheduledEvent(chatId: string, event: ScheduledEventInput, idempotencyKey?: string): Promise<OutboundSendResult | null> {
     return this.request('POST', '/v1/send/event', {
       chatId,
       title: event.title,
@@ -2360,6 +2372,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       ...(event.location ? { location: event.location } : {}),
       // Absent call: an event without a call link, as on WhatsApp Web.
       call: event.call ?? 'none',
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       ...(event.extraGuestsAllowed !== undefined ? { extraGuestsAllowed: event.extraGuestsAllowed } : {})
     }, 60_000, true, 'sendScheduledEvent');
   }

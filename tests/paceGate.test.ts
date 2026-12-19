@@ -102,6 +102,8 @@ describe('pace gate: every call has a lane', () => {
       'getKnownChats', 'getKnownContacts', 'getPendingObjectStateUpdates', 'getPollSendReceipt', 'getPollVotes', 'getPrivateProbeStatuses',
       'isKnownContact', 'pruneArchiveShadows', 'reactivatePollSendHistoryOwner', 'releasePollSendReceipt', 'releasePollSendReceiptsByOwner', 'stop']);
     for (const [, rule] of local) expect((rule as { reads: string }).reads.length).toBeGreaterThan(3);
+    expect(TRANSPORT_PACE_RULES.listQuickReplies).toEqual(TRANSPORT_PACE_RULES.listFavoriteStickers);
+    expect(TRANSPORT_PACE_RULES.listQuickReplies).toEqual({ lane: 'flow', paceClass: 'lookup' });
   });
 
   it('decides chat operations by what they do', () => {

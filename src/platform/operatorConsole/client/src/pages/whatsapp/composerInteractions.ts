@@ -22,7 +22,7 @@ export function matchComposerMembers(members: ComposerMember[], all: string, que
   const digits = /^[\d+ .()-]+$/u.test(search) ? search.replace(/\D/gu, '') : '';
   const matches = members.filter(member => /^\d+@/u.test(member.value) &&
     (normalize(member.label).includes(search) || (digits && member.value.split('@')[0]!.includes(digits))));
-  const allMatches = !search || normalize(all).includes(search);
+  const allMatches = normalize(all).includes(search) || (all === 'Everyone' && 'all'.startsWith(search));
   return [...(allMatches ? [null] : []), ...matches];
 }
 
