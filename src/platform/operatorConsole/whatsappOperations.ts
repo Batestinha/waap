@@ -132,7 +132,11 @@ export const operatorContentSchema = z.discriminatedUnion('kind',[
   { path: ['urlPreview', 'url'], message: 'The preview URL must appear in the message.' });
 export type OperatorContent = z.infer<typeof operatorContentSchema>;
 export const draftUpdatedAtSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-export const operatorSendSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,requestId:z.string().uuid(),content:operatorContentSchema,draftUpdatedAt:draftUpdatedAtSchema.optional()}).strict();
+export const operatorSendSchema = z.object({
+  runtimeBindingId: z.string().min(1), chatId: operatorChatIdSchema, requestId: z.string().uuid(),
+  content: operatorContentSchema, draftUpdatedAt: draftUpdatedAtSchema.optional(), retryFailedVoice: z.literal(true).optional()
+}).strict().refine(body => !body.retryFailedVoice || (body.content.kind === 'media' && body.content.voice === true),
+  { path: ['retryFailedVoice'], message: 'Only voice notes can be retried from the composer.' });
 export const operatorTargetSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema});
 
 export const operatorAttachmentControls = [

@@ -6,7 +6,7 @@ import { Bold, Italic, Strikethrough, CodeXml, Code, TextQuote, List, ListOrdere
 import {
   $addUpdateTag, $getNodeByKey, $getRoot, $getSelection, $isRangeSelection, $setSelection, $setState,
   CLEAR_HISTORY_COMMAND, COMMAND_PRIORITY_HIGH, COPY_COMMAND, CUT_COMMAND, DELETE_CHARACTER_COMMAND, HISTORY_PUSH_TAG,
-  KEY_ARROW_DOWN_COMMAND, KEY_ARROW_UP_COMMAND, KEY_DOWN_COMMAND, KEY_ESCAPE_COMMAND, KEY_TAB_COMMAND, RootNode, type RangeSelection,
+  KEY_ARROW_DOWN_COMMAND, KEY_ARROW_UP_COMMAND, KEY_DOWN_COMMAND, KEY_ESCAPE_COMMAND, KEY_TAB_COMMAND, RootNode, SKIP_DOM_SELECTION_TAG, type RangeSelection,
 } from 'lexical';
 import { LexicalComposer } from '@lexical/react/LexicalComposer';
 import { useLexicalComposerContext } from '@lexical/react/LexicalComposerContext';
@@ -15,10 +15,11 @@ import { ContentEditable } from '@lexical/react/LexicalContentEditable';
 import { HistoryPlugin } from '@lexical/react/LexicalHistoryPlugin';
 import { LexicalErrorBoundary } from '@lexical/react/LexicalErrorBoundary';
 import {
-  $composerOffset, $deleteComposerMention, $formatComposer, $insertComposerText, $readComposer, $styleComposer, $writeComposer,
+  $composerOffset, $deleteComposerMention, $formatComposer, $insertComposerText, $readComposer, $selectComposer, $styleComposer, $writeComposer,
   ComposerMentionNode, composerMentionAll, type ComposerMember, type ComposerValue,
 } from './composerDocument';
 import { $chooseComposerMention, $composerMentionQuery, matchComposerMembers, registerComposerEnter, registerComposerPaste, type MentionQuery } from './composerInteractions';
+import { emojiCompletionQuery, loadEmojiCatalog, readEmojiTone, rememberEmoji, tonedEmoji, type EmojiCatalog, type EmojiEntry } from './emoji/emojiCatalog';
 import { composerShortcut, type ComposerFormat } from './composerFormatting';
 
 const FORMATS = [
@@ -59,7 +60,7 @@ interface ComposerEditorProps {
 
 export interface ComposerEditorHandle {
   focus(): void;
-  insert(text: string, trusted: boolean): void;
+  insert(text: string, trusted: boolean, keepFocus?: boolean): void;
   format(format: ComposerFormat, trusted: boolean): void;
   mentionAll(checked: boolean, trusted: boolean): void;
 }
@@ -92,6 +93,31 @@ function queryKey(match: MentionQuery) {
   return `${match.start}:${match.query}`;
 }
 
+type EmojiQuery = NonNullable<ReturnType<typeof emojiCompletionQuery>>;
+type Completion =
+  | { kind: 'mention'; match: MentionQuery; choices: Array<ComposerMember | null> }
+  | { kind: 'emoji'; match: EmojiQuery; choices: EmojiEntry[]; failed: boolean; loading: boolean };
+
+function completionKey(open: Completion) {
+  return open.kind === 'emoji' ? emojiQueryKey(open.match) : `mention:${queryKey(open.match)}`;
+}
+
+function emojiQueryKey(match: EmojiQuery) {
+  return `emoji:${queryKey(match)}${match.closed ? ':' : ''}`;
+}
+
+function $emojiQuery() {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) return null;
+  return emojiCompletionQuery($readComposer(true).text, $composerOffset(selection.anchor, true));
+}
+
+function $chooseEmoji(match: EmojiQuery, entry: EmojiEntry) {
+  $addUpdateTag(HISTORY_PUSH_TAG);
+  $selectComposer(match.start, match.end).insertText(tonedEmoji(entry, readEmojiTone()));
+  rememberEmoji(entry);
+}
+
 function popupStyle(rect: DOMRect, width: number) {
   return { left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), top: rect.top - 5 };
 }
@@ -113,13 +139,14 @@ function ComposerEditorContent(props: ComposerEditorProps) {
   const dismissedQuery = useRef<string | null>(null);
   const highlighted = useRef(0);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const [menu, setMenu] = useState<{ key: string; choices: Array<ComposerMember | null>; rect: DOMRect } | null>(null);
+  const [menu, setMenu] = useState<(Completion & { rect: DOMRect }) | null>(null);
+  const retryEmoji = useRef<() => void>(() => {});
   const [selectionRect, setSelectionRect] = useState<DOMRect | null>(null);
   const listbox = useRef<HTMLDivElement>(null);
   const trustedInput = useRef(false);
   const pt = navigator.language.startsWith('pt');
   const all = pt ? 'Todos' : 'All';
-  const listId = 'chat-composer-mentions';
+  const listId = menu?.kind === 'emoji' ? 'chat-composer-emoji' : 'chat-composer-mentions';
 
   useEffect(() => {
     editor.setEditable(!props.disabled);
@@ -175,20 +202,54 @@ function ComposerEditorContent(props: ComposerEditorProps) {
   }), [editor]);
 
   useEffect(() => {
-    const currentQuery = (): MentionQuery | null => {
+    let catalog: EmojiCatalog | undefined;
+    let loadState: 'idle' | 'loading' | 'failed' = 'idle';
+    let mounted = true;
+    let lastQuery: string | null = null;
+    const startLoading = () => {
+      if (loadState === 'loading') return;
+      loadState = 'loading';
+      void loadEmojiCatalog().then(data => {
+        if (!mounted) return;
+        catalog = data;
+        const root = editor.getRootElement();
+        if (root?.contains(document.activeElement)) {
+          editor.update(replaceExactEmoji, { discrete: true, tag: operatorEdit });
+          editor.getEditorState().read(updatePopup);
+        }
+      }, () => {
+        if (!mounted) return;
+        loadState = 'failed';
+        editor.getEditorState().read(updatePopup);
+      });
+    };
+    retryEmoji.current = startLoading;
+
+    function replaceExactEmoji() {
+      if (latest.current.disabled || editor.isComposing()) return;
+      const match = $emojiQuery();
+      const entry = match?.closed && catalog?.exact(match.query);
+      if (match && entry && emojiQueryKey(match) !== dismissedQuery.current) $chooseEmoji(match, entry);
+    }
+
+    function openQuery(): Completion | null {
       const { members, disabled } = latest.current;
-      if (!members || disabled || editor.isComposing()) return null;
-      const match = $composerMentionQuery();
-      return match && queryKey(match) !== dismissedQuery.current ? match : null;
-    };
-    const choicesFor = (match: MentionQuery) => matchComposerMembers(latest.current.members ?? [], all, match.query);
-    const openQuery = () => {
-      const match = currentQuery();
+      if (disabled || editor.isComposing()) return null;
+      const emoji = $emojiQuery();
+      if (emoji) {
+        const choices = !emoji.closed ? catalog?.search(emoji.query, 8) ?? [] : [];
+        const open = {
+          kind: 'emoji' as const, match: emoji, choices, failed: loadState === 'failed', loading: !catalog && loadState === 'loading',
+        };
+        return (choices.length || open.failed || open.loading) && completionKey(open) !== dismissedQuery.current ? open : null;
+      }
+      const match = members && $composerMentionQuery();
       if (!match) return null;
-      const choices = choicesFor(match);
+      const choices = matchComposerMembers(members, all, match.query);
+      const open = { kind: 'mention' as const, match, choices };
       // A space after an unmatched query ends the mention instead of keeping the menu over normal prose.
-      return choices.length || !/\s/u.test(match.query) ? { match, choices } : null;
-    };
+      return completionKey(open) !== dismissedQuery.current && (choices.length || !/\s/u.test(match.query)) ? open : null;
+    }
     function highlight(index: number) {
       highlighted.current = index;
       setHighlightedIndex(index);
@@ -196,22 +257,31 @@ function ComposerEditorContent(props: ComposerEditorProps) {
     function choose(index: number) {
       const open = openQuery();
       if (!open) return false;
-      const choice = open.choices[index];
-      if (choice !== undefined) {
+      if (open.kind === 'emoji') {
+        const choice = open.choices[index];
+        if (!choice) {
+          if (open.failed) startLoading();
+          return open.failed || open.loading;
+        }
+        $chooseEmoji(open.match, choice);
+      } else {
+        const choice = open.choices[index];
+        if (choice === undefined) return true;
         $chooseComposerMention(open.match, choice);
-        highlight(0);
-        setMenu(null);
       }
+      highlight(0);
+      setMenu(null);
       return true;
     }
     function move(event: KeyboardEvent, step: number) {
+      if (event.isComposing || event.keyCode === 229) return false;
       const open = openQuery();
       if (!open?.choices.length) return false;
       event.preventDefault();
       highlight((highlighted.current + step + open.choices.length) % open.choices.length);
       return true;
     }
-    function mutate(action: () => void, trusted: boolean) {
+    function mutate(action: () => void, trusted: boolean, keepFocus = false) {
       if (latest.current.disabled) return;
       editor.update(() => {
         const previous = cachedSelection.current;
@@ -220,16 +290,44 @@ function ComposerEditorContent(props: ComposerEditorProps) {
           $setSelection(previous.clone());
         }
         if (trusted) $addUpdateTag(operatorEdit);
+        if (keepFocus) $addUpdateTag(SKIP_DOM_SELECTION_TAG);
         action();
       }, { tag: HISTORY_PUSH_TAG, discrete: true });
-      editor.focus();
+      if (!keepFocus) editor.focus();
     }
     props.handleRef.current = {
       focus: () => editor.focus(),
-      insert: (text, trusted) => mutate(() => $insertComposerText(text), trusted),
+      insert: (text, trusted, keepFocus) => mutate(() => $insertComposerText(text), trusted, keepFocus),
       format: (format, trusted) => mutate(() => $formatComposer(format), trusted),
       mentionAll: (checked, trusted) => mutate(() => $setState($getRoot(), composerMentionAll, checked), trusted),
     };
+
+    function updatePopup() {
+      if (typeof document === 'undefined' || toolbar.current?.contains(document.activeElement)) return;
+      const root = editor.getRootElement();
+      const native = root?.ownerDocument.getSelection();
+      const selection = $getSelection();
+      if (latest.current.disabled || !root?.contains(document.activeElement) ||
+        !$isRangeSelection(selection) || !native?.rangeCount || !root.contains(native.anchorNode)) {
+        setMenu(null);
+        setSelectionRect(null);
+        return;
+      }
+      const rect = native.getRangeAt(0).getBoundingClientRect();
+      if (!editor.isComposing()) {
+        const emoji = $emojiQuery();
+        if (emoji && loadState === 'idle') startLoading();
+        const mention = emoji ? null : $composerMentionQuery();
+        const current = emoji ? emojiQueryKey(emoji) : mention ? `mention:${queryKey(mention)}` : null;
+        if (current !== dismissedQuery.current) dismissedQuery.current = null;
+      }
+      const open = openQuery();
+      const key = open ? completionKey(open) : null;
+      if (key !== lastQuery || (open && highlighted.current >= open.choices.length && highlighted.current !== 0)) highlight(0);
+      lastQuery = key;
+      setMenu(open ? { ...open, rect } : null);
+      setSelectionRect(!selection.isCollapsed() && latest.current.formattable ? rect : null);
+    }
 
     const unregister = [
       editor.registerUpdateListener(({ editorState, tags, dirtyElements, dirtyLeaves }) => editorState.read(() => {
@@ -243,28 +341,9 @@ function ComposerEditorContent(props: ComposerEditorProps) {
             latest.current.onChange(value, trustedInput.current || tags.has(operatorEdit));
           }
         }
-        if (toolbar.current?.contains(document.activeElement)) return;
-        const root = editor.getRootElement();
-        const native = root?.ownerDocument.getSelection();
-        if (latest.current.disabled || !root?.contains(document.activeElement) ||
-          !$isRangeSelection(selection) || !native?.rangeCount || !root.contains(native.anchorNode)) {
-          setMenu(null);
-          setSelectionRect(null);
-          return;
-        }
-        const rect = native.getRangeAt(0).getBoundingClientRect();
-        const open = openQuery();
-        if (dismissedQuery.current) {
-          const match = $composerMentionQuery();
-          if (!match || queryKey(match) !== dismissedQuery.current) dismissedQuery.current = null;
-        }
-        if (open) {
-          const key = queryKey(open.match);
-          if (highlighted.current >= open.choices.length) highlight(0);
-          setMenu({ key, rect, choices: open.choices });
-        } else setMenu(null);
-        setSelectionRect(!selection.isCollapsed() && latest.current.formattable ? rect : null);
+        updatePopup();
       })),
+      editor.registerNodeTransform(RootNode, replaceExactEmoji),
       registerComposerEnter(editor, {
         chooseMention: () => choose(highlighted.current),
         sendOnEnter: () => latest.current.sendOnEnter,
@@ -272,7 +351,7 @@ function ComposerEditorContent(props: ComposerEditorProps) {
       }),
       editor.registerCommand(DELETE_CHARACTER_COMMAND, $deleteComposerMention, COMMAND_PRIORITY_HIGH),
       editor.registerCommand(KEY_TAB_COMMAND, event => {
-        if (event.shiftKey || !openQuery()?.choices.length || !choose(highlighted.current)) return false;
+        if (event.shiftKey || event.isComposing || event.keyCode === 229 || !openQuery()?.choices.length || !choose(highlighted.current)) return false;
         event.preventDefault();
         return true;
       }, COMMAND_PRIORITY_HIGH),
@@ -286,9 +365,10 @@ function ComposerEditorContent(props: ComposerEditorProps) {
       }, COMMAND_PRIORITY_HIGH),
       editor.registerCommand(KEY_ARROW_DOWN_COMMAND, event => move(event, 1), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(KEY_ESCAPE_COMMAND, event => {
+        if (event.isComposing || event.keyCode === 229) return false;
         const open = openQuery();
         if (!open) return false;
-        dismissedQuery.current = queryKey(open.match);
+        dismissedQuery.current = completionKey(open);
         setMenu(null);
         highlight(0);
         event.preventDefault();
@@ -328,6 +408,7 @@ function ComposerEditorContent(props: ComposerEditorProps) {
     // Pointer selection uses the same range replacement as the keyboard commands.
     chooseByPointer.current = (index, trusted) => mutate(() => choose(index), trusted);
     return () => {
+      mounted = false;
       unregister.forEach(remove => remove());
       props.handleRef.current = null;
     };
@@ -335,7 +416,7 @@ function ComposerEditorContent(props: ComposerEditorProps) {
 
   useEffect(() => {
     listbox.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [menu?.key, highlightedIndex]);
+  }, [menu && completionKey(menu), highlightedIndex]);
 
   const chooseMention = (event: MouseEvent, index: number) => chooseByPointer.current(index, event.nativeEvent.isTrusted);
   return <div className="composer-editor" onBlur={event => {
@@ -345,13 +426,13 @@ function ComposerEditorContent(props: ComposerEditorProps) {
   }}>
     <PlainTextPlugin contentEditable={<ContentEditable className="composer-editor-input" role="textbox"
       aria-label={props.label} enterKeyHint={props.sendOnEnter ? 'send' : 'enter'} aria-multiline aria-disabled={props.disabled} aria-placeholder={props.placeholder}
-      aria-autocomplete={props.members ? 'list' : undefined} aria-controls={menu ? listId : undefined}
+      aria-autocomplete="list" aria-controls={menu ? listId : undefined}
       aria-activedescendant={menu?.choices.length ? `${listId}-${highlightedIndex}` : undefined}
       aria-keyshortcuts={props.formattable ? 'Shift+F10' : undefined}
       placeholder={<div className="composer-editor-placeholder">{props.placeholder}</div>}/>}
       ErrorBoundary={LexicalErrorBoundary}/>
     <HistoryPlugin externalHistoryState={history}/>
-    {menu && createPortal(<div className="composer-floating composer-mention-menu" style={popupStyle(menu.rect, 244)}>
+    {menu?.kind === 'mention' && createPortal(<div className="composer-floating composer-mention-menu" style={popupStyle(menu.rect, 244)}>
       <div id={listId} ref={listbox} role="listbox" aria-label={pt ? 'Sugestões de menções' : 'Mention suggestions'}>
         {menu.choices.map((choice, index) => <Button key={choice?.value ?? 'all'} id={`${listId}-${index}`} role="option" tabIndex={-1}
           variant={index === highlightedIndex ? 'primary' : 'text'} aria-selected={index === highlightedIndex}
@@ -360,6 +441,26 @@ function ComposerEditorContent(props: ComposerEditorProps) {
         </Button>)}
       </div>
       {!menu.choices.length && <span role="status">{pt ? 'Nenhum membro encontrado' : 'No matching members'}</span>}
+    </div>, document.body)}
+    {menu?.kind === 'emoji' && createPortal(<div className="composer-floating composer-mention-menu composer-emoji-menu"
+      style={popupStyle(menu.rect, 244)}>
+      <div id={listId} ref={listbox} role="listbox" aria-label={pt ? 'Sugestões de emojis' : 'Emoji suggestions'}>
+        {menu.choices.map((choice, index) => {
+          const emoji = tonedEmoji(choice, readEmojiTone());
+          return <Button key={choice[0]} id={`${listId}-${index}`} role="option" tabIndex={-1}
+            variant={index === highlightedIndex ? 'primary' : 'text'} aria-selected={index === highlightedIndex}
+            onMouseDown={event => event.preventDefault()} onClick={event => chooseMention(event, index)}>
+            <span>{emoji} {choice[pt ? 2 : 1]}</span>
+          </Button>;
+        })}
+      </div>
+      {menu.loading && <span role="status">{pt ? 'A carregar emojis…' : 'Loading emoji…'}</span>}
+      {menu.failed && <div className="emoji-picker-status" role="status">
+        <span>{pt ? 'Não foi possível carregar os emojis.' : 'Could not load emoji.'}</span>
+        <Button size="small" aria-keyshortcuts="Enter" onMouseDown={event => event.preventDefault()} onClick={() => retryEmoji.current()}>
+          {pt ? 'Tentar novamente' : 'Retry'}
+        </Button>
+      </div>}
     </div>, document.body)}
     {selectionRect && createPortal(<div ref={toolbar} className="composer-floating composer-selection-toolbar"
       style={popupStyle(selectionRect, window.matchMedia('(pointer: coarse)').matches ? 382 : 286)}

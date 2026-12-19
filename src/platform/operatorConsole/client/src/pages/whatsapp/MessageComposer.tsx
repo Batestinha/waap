@@ -17,7 +17,7 @@ import type { EditSelection, ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 
-import { Mic, Square, Send, Upload, Smile, Reply } from "../../components/ActionSymbols";
+import { Mic, Send, Upload, Smile, Reply } from "../../components/ActionSymbols";
 import { Pencil, X } from "#ui/icons";
 import { WhatsAppText, whatsAppPlainText, type MessageMenuAction } from '@topomare/archive-ui';
 import { applyComposerFormat, composerShortcut, type ComposerFormat } from './composerFormatting';
@@ -25,6 +25,10 @@ import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
 import { StringListInput } from '../../components/SchemaForm';
 import { useOperatorDraftActivity } from '../../app/editActivity';
+import { EmojiPicker } from './emoji/EmojiPicker';
+import { createVoiceRecorder, type VoiceDraft, type VoiceRecorderState } from './voiceRecorder';
+import { VoiceRecorderBar, voiceRecorderNotice } from './VoiceRecorderBar';
+import { prepareVoiceSend } from './voiceMessages';
 
 interface Attachment {id:string;filename:string;mimeType:string;sizeBytes:number}
 interface Delivery {id:string;status:string;lastError:string|null;providerMessageId:string|null}
@@ -94,8 +98,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [capabilityError,setCapabilityError] = useState('');
   const retryCapabilities = useRef<() => void>(() => {});
   const [delivery,setDelivery] = useState<Delivery[]>([]);
-  const [recording,setRecording] = useState(false);
-  const recorder = useRef<MediaRecorder|null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceRecorderState>({ phase: 'idle', elapsed: 0 });
+  const [recordingStream, setRecordingStream] = useState<MediaStream>();
+  const recording = voiceState.phase !== 'idle';
   const fileInput = useRef<HTMLInputElement>(null);
   const textArea = useRef<HTMLTextAreaElement|null>(null);
   const compactEditor = useRef<ComposerEditorHandle>(null);
@@ -105,6 +110,50 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const edit = props.compact && props.edit?.chatId === props.chatId &&
     props.edit.runtimeBindingId === props.runtimeBindingId ? props.edit : null;
   const activeEdit = useRef(edit);activeEdit.current = edit;
+  const recorderContext = useRef({ presence, onQueued: props.onQueued, focusComposer });
+  recorderContext.current = { presence, onQueued: props.onQueued, focusComposer };
+  const stopRecordingPresence = useRef<(() => void) | undefined>(undefined);
+  const recorder = useRef<ReturnType<typeof createVoiceRecorder> | null>(null);
+  const pt = navigator.language.startsWith('pt');
+  recorder.current ??= createVoiceRecorder({
+    update: setVoiceState, errorMessage,
+    activity: (active, stream) => {
+      setRecordingStream(stream);
+      if (active) {
+        const { presence } = recorderContext.current;
+        stopRecordingPresence.current = presence.stop;
+        presence.record();
+      } else {
+        stopRecordingPresence.current?.();
+        stopRecordingPresence.current = undefined;
+      }
+    },
+    sent: quotedMessageId => {
+      if (quotedMessageId && draftSnapshot.current.replyTo === quotedMessageId) {
+        setReplyTo(undefined);
+        setReplyContext(null);
+      }
+      const current = recorderContext.current;
+      current.onQueued?.();
+      current.focusComposer();
+    },
+  });
+  const voiceRecorder = recorder.current;
+  useEffect(() => {
+    const draftId = `voice:${key}`;
+    const generation = sessionDrafts.generation();
+    const draft = sessionDrafts.read<VoiceDraft>(draftId);
+    if (!edit && props.presenceActive !== false && draft) {
+      voiceRecorder.restore(draft);
+      sessionDrafts.save(draftId, undefined, generation);
+    }
+    window.addEventListener('pagehide', voiceRecorder.stopCapture);
+    return () => {
+      window.removeEventListener('pagehide', voiceRecorder.stopCapture);
+      const saved = voiceRecorder.takeDraft();
+      if (saved) sessionDrafts.save(draftId, saved, generation);
+    };
+  }, [voiceRecorder, key, props.presenceActive, edit]);
   // The pending edit belongs to the selected message, while the chat draft stays in composerValue.
   const [editDraft,setEditDraft] = useState<{target:EditSelection;value:ComposerValue;saving?:boolean;error?:string}|null>(null);
   const editingDraft = editDraft?.target === edit ? editDraft : null;
@@ -138,10 +187,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     }, 600);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [key, previewUrl, text, busy, retrySend, activePreview]);
-  useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment || (edit && editValue.text !== edit.text)),saving:busy || Boolean(editingDraft?.saving)});
+  useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment || recording || (edit && editValue.text !== edit.text)),saving:busy || voiceState.phase === 'sending' || Boolean(editingDraft?.saving)});
   useEffect(() => {
     if (!edit) return;
-    if (recorder.current?.state === 'recording') recorder.current.stop();
     presence.stop();
     focusComposer();
   }, [edit]);
@@ -179,7 +227,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     return true;
   };
   useEffect(() => {
-    setRecording(false);if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track=>track.stop());setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
+    setPicker(false);setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
     const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
     const initial = saved
       ? { text: saved.text, tokens: saved.mentionTokens ?? restoreMentionTokens(saved.text, saved.mentions), mentionAll: saved.mentionAll }
@@ -260,11 +308,6 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       activeKey.current = '';
       controller.abort();
       window.clearInterval(timer);
-      if (recorder.current) {
-        recorder.current.onstop = null;
-        if (recorder.current.state === 'recording') recorder.current.stop();
-        recorder.current.stream.getTracks().forEach(track => track.stop());
-      }
     };
   },[key]);
   const draft = useMemo(() => persistedDraft(draftSnapshot.current),
@@ -381,14 +424,13 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   }, [props.sharedContact, props.onSharedContactConsumed]);
 
 
-  const upload = async (file:File,recorded=false,uploadKind=kind) => {
+  const upload = async (file:File,uploadKind=kind) => {
     const startedKey=key;setBusy(true);setFailure('');setRetrySend(false);if(uploadKind !== 'sticker-pack')setAttachment(null);
     try {
-      const stored=await api<Attachment>(withQueryParams('/api/v1/whatsapp/attachments',{runtimeBindingId:props.runtimeBindingId,filename:file.name,mimeType:(file.type || 'application/octet-stream').split(';')[0] ?? 'application/octet-stream',...(recorded ? {voice:'true'} : {}),...(['sticker','sticker-pack'].includes(uploadKind) ? {sticker:'true'} : {})}),{method:'POST',headers:{'content-type':'application/octet-stream'},body:file});
-      if(activeKey.current === startedKey){if(uploadKind === 'sticker-pack')setPackAttachments(current=>[...current,stored]);else setAttachment(stored);setVoice(recorded);}
+      const stored=await api<Attachment>(withQueryParams('/api/v1/whatsapp/attachments',{runtimeBindingId:props.runtimeBindingId,filename:file.name,mimeType:(file.type || 'application/octet-stream').split(';')[0] ?? 'application/octet-stream',...(['sticker','sticker-pack'].includes(uploadKind) ? {sticker:'true'} : {})}),{method:'POST',headers:{'content-type':'application/octet-stream'},body:file});
+      if(activeKey.current === startedKey){if(uploadKind === 'sticker-pack')setPackAttachments(current=>[...current,stored]);else setAttachment(stored);setVoice(false);}
     } catch(error) {if(activeKey.current === startedKey)setFailure(errorMessage(error));} finally {if(activeKey.current === startedKey)setBusy(false);}
   };
-  const pt = navigator.language.startsWith('pt');
   const fileDrop = useComposerFiles(props.chatSurface, Boolean(!edit && props.presenceActive !== false && capability?.canSend && !busy && !recording), ({ file, count }) => {
     const next = composerFileKind(file);
     setKind(next);
@@ -397,23 +439,26 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setViewOnce(false);
     setCamera(false);
     setFileAccept(next === 'media' ? 'image/*,video/*' : undefined);
-    void upload(file, false, next);
+    void upload(file, next);
     if (count > 1) toast.warning(pt ? 'Os ficheiros adicionais não foram adicionados.' : 'The additional files were not added.');
   });
-  useEffect(() => () => { activeKey.current='';if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track => track.stop()); },[]);
-  const record = async () => {
-    if(recording){presence.stop();recorder.current?.stop();return;}
-    try {
-      const startedKey=key;
-      const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-      if(activeKey.current !== startedKey || activeEdit.current){stream.getTracks().forEach(track=>track.stop());return;}
-      const capture=new MediaRecorder(stream);recorder.current=capture;
-      const chunks:BlobPart[]=[];
-      capture.ondataavailable=event => {if(event.data.size)chunks.push(event.data);};
-      capture.onstop=() => {presence.stop();stream.getTracks().forEach(track => track.stop());setRecording(false);if(activeKey.current === startedKey)void upload(new File(chunks,'voice-recording',{type:capture.mimeType}),true,'media');};
-      capture.start();presence.record();setRecording(true);setKind('media');
-    } catch(error) {setFailure(errorMessage(error));}
+  const record = () => {
+    if (!capability?.canSend || busy || activeEdit.current || props.presenceActive === false) return;
+    presence.stop();
+    setPicker(false);
+    const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
+    const quote = replyTo ? {
+      quotedMessageId: replyTo,
+      ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {})
+    } : {};
+    void voiceRecorder.start(prepareVoiceSend(target, quote, pt), replyTo);
   };
+  const recorderBar = recording && <VoiceRecorderBar recorder={voiceRecorder} state={voiceState} stream={recordingStream}
+    canSend={Boolean(capability?.canSend)} onDismiss={focusComposer}/>;
+  const voiceNotice = voiceState.phase === 'idle' && voiceState.notice
+    ? <Alert withIcon tone="error" title={voiceRecorderNotice(voiceState.notice, pt)}/> : null;
+  const micLabel = pt ? 'Gravar mensagem de voz' : 'Record voice message';
+  const canRecord = typeof MediaRecorder !== 'undefined' && Boolean(capability?.canSend) && !busy;
   const pollOptions = kind === 'poll' ? options.map(option => option.trim()).filter(Boolean) : [];
   const duplicatePollOptions = new Set(pollOptions).size !== pollOptions.length;
   const validPoll = Boolean(text.trim()) && pollOptions.length >= 2 && pollOptions.length <= MAX_POLL_OPTIONS && !duplicatePollOptions;
@@ -510,34 +555,42 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       disabled={busy} onClick={() => setDismissedPreviews(values => [...values, linkPreview.url])}/>
   </aside>;
   if (props.compact) {
+    if (!edit && recorderBar) return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer">
+      <div className="composer-controls">{props.senderControl}</div>
+      {recorderBar}
+    </section>;
     const attachments = <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
         plugins={availableTools.length ? {tools:availableTools.filter(tool => tool.placement !== 'event'),choose:tool => setPluginToolKey(identifyTool(tool))} : undefined}/>;
-    const emoji = <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft" content={
-      <div className="composer-picker">
+    const closePicker = () => { setPicker(false); focusComposer(); };
+    const emoji = <Popover open={picker} onOpenChange={setPicker} trigger="click" placement="topLeft"
+      overlayClassName="composer-picker-popup" content={picker && <div className="composer-picker" onKeyDown={event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closePicker();
+      }}>
         <Segmented value={pickerTab} onChange={setPickerTab} options={[
-          { value: 'emoji', label: 'Emoji' }, { value: 'gif', label: 'GIF' }, { value: 'stickers', label: 'Stickers' }
+          { value: 'emoji', label: 'Emoji' }, { value: 'gif', label: 'GIF' }, { value: 'stickers', label: pt ? 'Autocolantes' : 'Stickers' }
         ]}/>
         {pickerTab === 'stickers' ? <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>
           : pickerTab === 'gif' ? <div className="composer-gif-upload">
-            <p>Choose a GIF or short video.</p>
-            <Button onClick={() => { chooseAttachment('media'); setGif(true); setPicker(false); }}>Upload GIF or video</Button>
+            <p>{pt ? 'Escolhe um GIF ou um vídeo curto.' : 'Choose a GIF or short video.'}</p>
+            <Button onClick={() => { chooseAttachment('media'); setGif(true); setPicker(false); }}>
+              {pt ? 'Carregar GIF ou vídeo' : 'Upload GIF or video'}
+            </Button>
           </div>
-          : <div className="composer-emoji-grid">
-            {['😀','😃','😄','😁','😂','🤣','😊','😍','🥰','😘','😎','🤔','😮','😢','😭','😡',
-              '👍','👎','👏','🙏','💪','❤️','🔥','🎉','✅','🤝','👀','🙌','🧗','🏔️','☀️','🌧️'].map(emoji =>
-              <button type="button" aria-label={`Insert ${emoji}`} key={emoji} disabled={busy || recording || kind === 'sticker' || kind === 'contacts'} onClick={event => {
-                compactEditor.current?.insert(emoji, event.nativeEvent.isTrusted);
-                setPicker(false);
-                focusComposer();
-              }}>{emoji}</button>)}
-          </div>}
+          : <EmojiPicker disabled={busy || kind === 'sticker' || kind === 'contacts'} onClose={closePicker}
+            onPick={(value, { keyboard, trusted }) => {
+              compactEditor.current?.insert(value, trusted, !keyboard);
+              if (keyboard) closePicker();
+            }}/>}
       </div>
-    }><Button variant="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>;
+    }><Button variant="text" aria-label={pt ? 'Emojis, GIFs e autocolantes' : 'Emoji, GIFs and stickers'} icon={<Smile size={22}/>}/></Popover>;
     const members = !edit && props.chatId.endsWith('@g.us') && formattable && capability
       ? capability.mentionOptions ?? [] : undefined;
     const entry = <ComposerEditor key={edit ? `edit:${edit.messageId}` : 'draft'} handleRef={compactEditor}
       label={edit ? 'Message' : kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
-      placeholder={edit ? 'Type a message' : recording ? 'Recording…' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
+      placeholder={edit ? 'Type a message' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
         : kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'event' ? 'Event title' : 'Type a message'}
       disabled={edit ? Boolean(editingDraft?.saving) : busy || recording || kind === 'sticker' || kind === 'contacts'}
       formattable={Boolean(edit) || formattable} sendOnEnter={Boolean(edit) || kind === 'text'} members={members}
@@ -558,9 +611,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         {delivery.slice(0, 5).map(row => <span key={row.id}>{row.status}{row.lastError ? ` · ${row.lastError}` : ''}</span>)}
       </Space>
     }><Button variant="text" aria-label="Message options" icon={<ActionIcon name="overflow" />}/></Popover>;
-    const voiceControl = (recording || (kind === 'text' && !text.trim() && typeof MediaRecorder !== 'undefined'))
-      && <Button variant="text" destructive={recording} aria-label={navigator.language.startsWith('pt') ? (recording ? 'Parar gravação' : 'Gravar mensagem de voz') : (recording ? 'Stop recording' : 'Record voice message')}
-        icon={recording ? <Square size={18}/> : <Mic size={18}/>} disabled={busy} onClick={() => void record()}/>;
+    const voiceControl = kind === 'text' && !text.trim() && typeof MediaRecorder !== 'undefined'
+      ? <Button className="composer-mic" variant="text" circular aria-label={micLabel} title={micLabel}
+        icon={<Mic size={20}/>} disabled={!canRecord || props.presenceActive === false} onClick={record}/> : null;
     const send = <Button className="composer-send" variant="primary"
       circular aria-label="Send" aria-keyshortcuts="Control+Enter"
       icon={<Send size={18}/>} busy={edit ? Boolean(editingDraft?.saving) : busy}
@@ -588,6 +641,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       </div>}
       {capabilityAlert}
       {failureAlert}
+      {voiceNotice}
       {!failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
         <Alert withIcon tone="error" title={delivery[0].lastError} />}
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
@@ -616,7 +670,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       <div className="composer-controls">
         {props.senderControl}
         {props.senderReason && <span className="sender-reason" role="status">{props.senderReason}</span>}
-        <div className="composer-secondary-actions">{voiceControl}{optionsMenu}</div>
+        <div className="composer-secondary-actions">{optionsMenu}</div>
       </div>
       {replyTo && <aside className="composer-reply" aria-label="Reply preview">
         <Reply className="composer-reply-icon" size={16} aria-hidden />
@@ -633,16 +687,18 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       </>}
       <div className="whatsapp-composer-bar">
         {!edit && attachments}<div className="composer-entry">{entry}{!edit && emoji}</div>
-        {send}
+        {edit ? send : voiceControl ?? send}
       </div>
     </section>;
   }
+  if (recorderBar) return <Card className="message-composer" title={`Message ${props.label ?? props.chatId}`}>{recorderBar}</Card>;
   return <Card className="message-composer" title={`Message ${props.label ?? props.chatId}`}>
     <Space direction="vertical" className="full-width" size="middle">
       <BodyText type="secondary">Send as the selected WhatsApp account.</BodyText>
       <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()}/>
       {capabilityAlert}
       {failureAlert}
+      {voiceNotice}
       {capability && !capability.canSend ? <Alert withIcon tone="warning" title="This account cannot send to this conversation." /> : null}
       {formattable ? <ComposerFormatBar onFormat={format}/> : null}
       {previewCard}
@@ -657,7 +713,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       <ComboBox aria-label="Message type" value={kind} onChange={value => {setKind(value);setAttachment(null);setPackAttachments([]);setOptions([]);setVoice(false);setViewOnce(false);setGif(false);}} options={(capability?.messageKinds ?? ['text']).map(value => ({value,label:LABELS[value] ?? value}))} style={{minWidth:220}} />
       {kind === 'text' && capability?.mentionOptions?.length ? <><StringListInput value={mentions} options={capability.mentionOptions} optionsOnly placeholder="Mention group members" onChange={next=>{const added=next.filter(id=>!mentions.includes(id));setMentions(next);if(added.length)updateText(`${text}${text ? ' ' : ''}${added.map(id=>`@${id.split('@')[0]}`).join(' ')}`);}}/><Checkbox checked={mentionAll} onChange={({ target: { checked } }) => setComposerValue(current => ({ ...current, mentionAll: checked }))}>Mention all group members</Checkbox></> : null}
       </Space>}]} />
-      <Space wrap>{typeof MediaRecorder !== 'undefined' ? <Button icon={recording ? <Square size={16}/> : <Mic size={16}/>} disabled={busy} onClick={() => void record()}>{recording ? 'Stop recording' : 'Record voice note'}</Button> : null}<Button variant="primary" icon={<Send size={16} />} busy={busy} disabled={!capability?.canSend || (fileKind && (kind === 'sticker-pack' ? !packAttachments.length : !attachment)) || (kind === 'text' && !text.trim())} onClick={() => void submit()}>Send</Button></Space>
+      <Space wrap>{typeof MediaRecorder !== 'undefined' ? <Button icon={<Mic size={16}/>} disabled={!canRecord} onClick={record}>{micLabel}</Button> : null}<Button variant="primary" icon={<Send size={16} />} busy={busy} disabled={!capability?.canSend || (fileKind && (kind === 'sticker-pack' ? !packAttachments.length : !attachment)) || (kind === 'text' && !text.trim())} onClick={() => void submit()}>Send</Button></Space>
       {delivery.length ? <section aria-label="Recent message delivery">{delivery.slice(0,5).map(row => <div key={row.id}><Tag color={row.status === 'FAILED' ? 'red' : row.status === 'SENT' ? 'green' : 'blue'}>{row.status === 'SENT' ? 'Accepted by WhatsApp' : row.status === 'FAILED' ? 'Send failed · inspect before retrying' : 'Queued / sending'}</Tag>{row.lastError ? <BodyText type="danger">{row.lastError}</BodyText> : null}</div>)}</section> : null}
     </Space>
   </Card>;

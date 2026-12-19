@@ -5,7 +5,7 @@ import { createEmptyHistoryState, registerHistory } from '@lexical/history';
 import { registerPlainText } from '@lexical/plain-text';
 import {
   $getRoot, $getSelection, $isRangeSelection, createEditor, COMMAND_PRIORITY_HIGH, DELETE_CHARACTER_COMMAND, HISTORY_PUSH_TAG,
-  KEY_ARROW_UP_COMMAND, KEY_ENTER_COMMAND, PASTE_COMMAND, REDO_COMMAND, RootNode, UNDO_COMMAND,
+  KEY_ARROW_UP_COMMAND, KEY_ENTER_COMMAND, KEY_ESCAPE_COMMAND, KEY_TAB_COMMAND, PASTE_COMMAND, REDO_COMMAND, RootNode, UNDO_COMMAND,
 } from 'lexical';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sessionDrafts } from '../../app/sessionDrafts';
@@ -19,6 +19,7 @@ import {
   $chooseComposerMention, $composerMentionQuery, composerMentionQuery, matchComposerMembers, registerComposerEnter, registerComposerPaste,
 } from './composerInteractions';
 import { composerPreview } from './composerPreview';
+import { loadEmojiCatalog } from './emoji/emojiCatalog';
 
 const rita = { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' };
 const tomas = { value: '351910000202@lid', label: 'Tomás Pereira' };
@@ -98,6 +99,12 @@ describe('composer value synchronization', () => {
     return {
       edit,
       onEditLast,
+      editor,
+      press: (command: typeof KEY_ENTER_COMMAND | typeof KEY_ESCAPE_COMMAND | typeof KEY_TAB_COMMAND, options: Partial<KeyboardEvent> = {}) => {
+        const event = { preventDefault: vi.fn(), stopPropagation: vi.fn(), ...options };
+        edit(() => editor.dispatchCommand(command, event as KeyboardEvent));
+        return event;
+      },
       up: (options: Partial<KeyboardEvent> = {}) => {
         const event = { preventDefault: vi.fn(), ...options };
         edit(() => editor.dispatchCommand(KEY_ARROW_UP_COMMAND, event as KeyboardEvent));
@@ -115,6 +122,39 @@ describe('composer value synchronization', () => {
       }),
     };
   }
+
+  it('completes at the caret, handles exact shortcodes, and dismisses or defers to the IME', async () => {
+    const { editor, edit, insert, press, read } = mount('Hi  there');
+    const activeElement = {};
+    const nativeSelection = {
+      rangeCount: 1, anchorNode: activeElement,
+      getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 0, left: 0 }) }),
+    };
+    vi.stubGlobal('document', { activeElement });
+    editor._headless = true;
+    vi.spyOn(editor, 'getRootElement').mockReturnValue({
+      contains: (node: unknown) => node === activeElement,
+      ownerDocument: { getSelection: () => nativeSelection },
+    } as unknown as HTMLElement);
+    edit(() => $selectComposer(3));
+    insert(':smil');
+    await loadEmojiCatalog();
+    await Promise.resolve();
+    expect(press(KEY_TAB_COMMAND, { isComposing: true }).preventDefault).not.toHaveBeenCalled();
+    expect(read().text).toBe('Hi :smil there');
+    expect(press(KEY_ESCAPE_COMMAND).stopPropagation).toHaveBeenCalledOnce();
+    expect(press(KEY_TAB_COMMAND).preventDefault).not.toHaveBeenCalled();
+    insert('e');
+    expect(press(KEY_TAB_COMMAND).preventDefault).toHaveBeenCalledOnce();
+    expect(read()).toEqual({ text: 'Hi 😄 there', caret: 5 });
+    edit(() => $selectComposer(0));
+    insert(':smile:');
+    expect(read()).toEqual({ text: '😄Hi 😄 there', caret: 2 });
+    edit(() => $selectComposer(0));
+    insert(':smile');
+    expect(press(KEY_ENTER_COMMAND).preventDefault).toHaveBeenCalledOnce();
+    expect(read()).toEqual({ text: '😄😄Hi 😄 there', caret: 2 });
+  });
 
   it('only invokes edit last for an unmodified Arrow Up in an empty editor', () => {
     const { up, onEditLast, insert } = mount();

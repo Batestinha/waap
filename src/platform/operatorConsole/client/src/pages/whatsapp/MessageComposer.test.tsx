@@ -4,6 +4,7 @@ import { api, ApiError } from '../../api/client';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { ComposerEditor } from './ComposerEditor';
 import { MessageComposer } from './MessageComposer';
+import { VoiceRecorderBar } from './VoiceRecorderBar';
 import { useMessageMenu, type EditSelection } from './useMessageMenu';
 import type { ComposerValue } from './composerDocument';
 import type { StoredComposerDraft } from '../../../../operatorComposerDrafts';
@@ -19,7 +20,7 @@ vi.mock('#ui', async importOriginal => ({
 }));
 vi.mock('../../api/client', async importOriginal => ({ ...await importOriginal<object>(), api: vi.fn() }));
 vi.mock('../../app/editActivity', () => ({ useOperatorDraftActivity: () => {} }));
-vi.mock('./composerPresence', () => ({ useComposerPresence: () => ({ edit: vi.fn(), stop: vi.fn() }) }));
+vi.mock('./composerPresence', () => ({ useComposerPresence: () => ({ edit: vi.fn(), stop: vi.fn(), record: vi.fn() }) }));
 
 type Element = React.ReactElement<Record<string, unknown>>;
 function elements(node: React.ReactNode): Element[] {
@@ -78,6 +79,7 @@ function mount(chat = chatId, compact = true) {
   const named = (label: string) => elements(render()).find(node => node.props['aria-label'] === label);
   return {
     render, editor, named, changed,
+    switchChat: (next: string) => { chat = next; render(); },
     press: (label: string) => (named(label)?.props.onClick as () => unknown)(),
     chooseEdit: async () => {
       render();
@@ -366,4 +368,28 @@ it('keeps the edit dialog on a surface without the compact composer', async () =
   await box.chooseEdit();
   expect(dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Edit message' }));
   box.unmount();
+});
+
+it('stops microphone capture when the composer switches chat', async () => {
+  fixture();
+  const track = { stop: vi.fn() };
+  const stream = { getTracks: () => [track] };
+  vi.stubGlobal('navigator', { language: 'en', mediaDevices: { getUserMedia: vi.fn(async () => stream) } });
+  vi.stubGlobal('MediaRecorder', class {
+    static isTypeSupported = () => true;
+    state: RecordingState = 'inactive';
+    start() { this.state = 'recording'; }
+    stop() { this.state = 'inactive'; }
+  });
+  const composer = mount();
+  composer.render();
+  await advance();
+  composer.press('Record voice message');
+  await advance();
+  const bar = elements(composer.render()).find(node => node.type === VoiceRecorderBar);
+  expect(bar?.props.state).toMatchObject({ phase: 'recording' });
+  composer.switchChat('next@g.us');
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(elements(composer.render()).find(node => node.type === VoiceRecorderBar)).toBeUndefined();
+  composer.unmount();
 });

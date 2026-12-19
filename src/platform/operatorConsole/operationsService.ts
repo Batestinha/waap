@@ -1491,6 +1491,16 @@ export class OperatorConsoleOperationsService {
       const prior = existing.payloadJson as {content?:unknown;operatorPrincipalId?:string};
       if(existing.chatId !== body.chatId || prior.operatorPrincipalId !== operatorPrincipalId || !isDeepStrictEqual(prior.content,payload.content)) throw httpError(409,'This send request ID was already used for different content.');
     }
+    if (body.retryFailedVoice) {
+      if (!existing || existing.operatorPrincipalId !== operatorPrincipalId) throw httpError(404, 'This voice note is unavailable.');
+      const result = await this.retryOutboxForRuntime(context, { id: existing.id });
+      if (result.kind === 'not-found') throw httpError(404, 'This voice note is unavailable.');
+      if (result.kind === 'updated') await this.auditOperatorConsoleSystemAction('operator_console.message.queued', {
+        runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, outboxId: existing.id,
+        operatorPrincipalId, kind: body.content.kind, retry: true,
+      });
+      return { outboxId: existing.id, status: 'queued' };
+    }
     const queue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {
       const outboxId = await new OutboxService(this.db,new PrismaAuditLogger(this.db),context.runtimeBindingId,{wake:createOutboxWakeCallback(queue)}).enqueue({dedupeKey,chatId:body.chatId,payload,deliveryClass:'INTERACTIVE'});
@@ -1525,9 +1535,14 @@ export class OperatorConsoleOperationsService {
   }
 
   async operatorDelivery(input:unknown) {
-    const body = operatorTargetSchema.parse(input);
+    const body = operatorTargetSchema.extend({ outboxId: z.string().cuid().optional() }).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    return this.db.outboxMessage.findMany({where:{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,operatorPrincipalId:{not:null}},orderBy:{createdAt:'desc'},take:20,select:{id:true,status:true,createdAt:true,sentAt:true,lastError:true,providerMessageId:true}});
+    return this.db.outboxMessage.findMany({
+      where: { runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, operatorPrincipalId: { not: null },
+        ...(body.outboxId ? { id: body.outboxId } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 20,
+      select: { id: true, status: true, createdAt: true, sentAt: true, lastError: true, providerMessageId: true },
+    });
   }
 
   async databaseStatus(): Promise<OperatorConsoleDatabaseStatus> {
@@ -2965,7 +2980,7 @@ export class OperatorConsoleOperationsService {
 
   private async retryOutboxForRuntime(
     context: SelectedRuntimeContext,
-    input: { id: string; actorIdentityId: string }
+    input: { id: string; actorIdentityId?: string }
   ) {
     const outboxQueue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {

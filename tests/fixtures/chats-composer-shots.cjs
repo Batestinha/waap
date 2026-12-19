@@ -86,8 +86,10 @@ async function prepareAssets(root) {
     resolveExtensions: ['.ts', '.tsx', '.jsx', '.js', '.css', '.json'], outfile: path.join(root, 'client.js'), logLevel: 'error',
     loader: { '.svg': 'dataurl', '.png': 'dataurl' },
     plugins: [{
-      name: 'raw-css',
+      name: 'fixture-assets',
       setup(build) {
+        build.onResolve({ filter: /emojiData\.json\?url$/ }, () => ({ path: '/emojiData.json', namespace: 'emoji-url' }));
+        build.onLoad({ filter: /.*/, namespace: 'emoji-url' }, () => ({ contents: 'export default "/emojiData.json";' }));
         // Archive UI embeds these palette strings in transcript iframes, as Vite does with ?raw imports.
         build.onResolve({ filter: /\.css\?raw$/ }, async args => {
           const result = await build.resolve(args.path.slice(0, -4), { resolveDir: args.resolveDir, kind: args.kind });
@@ -139,6 +141,10 @@ async function serveAssets(root) {
   const assets = new Map(Object.entries({ '/client.js': 'text/javascript', '/client-fixture.js': 'text/javascript',
     '/client.css': 'text/css', '/index.html': 'text/html' }).map(([name, type]) =>
     [name, { type, body: fs.readFileSync(path.join(root, name)) }]));
+  assets.set('/emojiData.json', {
+    type: 'application/json',
+    body: fs.readFileSync('src/platform/operatorConsole/client/src/pages/whatsapp/emoji/emojiData.json')
+  });
   const crewStreams = new Set();
   const event = (response, data, name) => response.write(`${name ? `event: ${name}\n` : ''}data: ${JSON.stringify(data)}\n\n`);
   const server = createServer((request, response) => {
@@ -176,7 +182,8 @@ async function serveAssets(root) {
 }
 
 const composerChat = '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us');
-const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview'];
+const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview',
+  'picker-open', 'picker-search', 'picker-tone', 'shortcode', 'recorder-recording', 'recorder-paused', 'recorder-failed'];
 const composerInput = '.composer-editor-input[role="textbox"]';
 
 const shots = [
@@ -222,8 +229,8 @@ const shots = [
   ['39-live-list-phone', list, 412, 915],
   ['40-private-chat-phone', ana + '&live=online', 412, 915],
   ...composerStates.flatMap((state, index) => [
-    [`${41 + index * 2}-composer-${state}-desktop`, composerChat, 1440, 1000],
-    [`${42 + index * 2}-composer-${state}-phone`, composerChat, 412, 915]
+    [`${41 + index * 2}-composer-${state}-desktop`, composerChat + '&composer=' + state, 1440, 1000],
+    [`${42 + index * 2}-composer-${state}-phone`, composerChat + '&composer=' + state, 412, 915]
   ])
 ];
 
@@ -475,6 +482,77 @@ async function checkComposerShot(page, name) {
   const frame = await archiveFrame(page);
   await page.waitForSelector(composerInput, { visible: true });
   await page.click(composerInput);
+  if (name.includes('-picker-')) {
+    const search = 'input[aria-label="Search emoji"]';
+    const choices = '.emoji-picker button[aria-label^="Insert "]';
+    await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+    await page.waitForSelector(choices, { visible: true });
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, search);
+    const count = (await page.$$(choices)).length;
+    assert.ok(count > 0 && count < 150, `Unexpected number of rendered emojis: ${count}`);
+    if (name.includes('-phone')) {
+      const bounds = await page.$eval('.composer-picker-popup', node => {
+        const rect = node.getBoundingClientRect();
+        return { width: rect.width, left: rect.left, right: rect.right, viewport: innerWidth };
+      });
+      assert.ok(bounds.width >= bounds.viewport - 20 && bounds.left >= 0 && bounds.right <= bounds.viewport + 1);
+    }
+    if (name.includes('-picker-open-') && name.endsWith('-desktop')) {
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, choices);
+      await page.keyboard.press('ArrowRight');
+      const selected = await page.evaluate(() => document.activeElement.textContent);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+      assert.equal(await page.$eval(composerInput, node => node.textContent), selected);
+      await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+      await page.waitForSelector(choices, { visible: true });
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+      assert.equal(await page.$eval(composerInput, node => node.textContent), selected);
+      await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+      await clickTarget(page, '.emoji-picker button[aria-label^="Insert "]');
+      await page.waitForSelector(search, { visible: true });
+      assert.ok((await page.$eval(composerInput, node => node.textContent)).startsWith(selected));
+    }
+    if (name.includes('-picker-search-')) {
+      await page.type(search, 'polegar para cima');
+      await page.waitForSelector('.emoji-picker button[title="thumbs up"]', { visible: true });
+      assert.equal(await page.$eval(choices, node => node.title), 'thumbs up');
+    }
+    if (name.includes('-picker-tone-')) {
+      await clickTarget(page, 'button[aria-label="Skin tone"]');
+      await clickTarget(page, 'button[aria-label="Medium dark"]');
+      await page.type(search, 'thumbs up');
+      await page.waitForSelector('button[aria-label="Insert 👍🏾"]', { visible: true });
+      await clickTarget(page, 'button[aria-label="Skin tone"]');
+      await page.waitForSelector('button[aria-label="Medium dark"][aria-pressed="true"]', { visible: true });
+    }
+    return;
+  }
+  if (name.includes('-shortcode-')) {
+    await page.keyboard.type('See you :smil');
+    await page.waitForSelector('.composer-emoji-menu [role="option"][aria-selected="true"]', { visible: true });
+    assert.match(await page.$eval('.composer-emoji-menu [role="option"][aria-selected="true"]', node => node.textContent), /😄/u);
+    return;
+  }
+  if (name.includes('-recorder-')) {
+    await clickTarget(page, 'button[aria-label="Record voice message"]');
+    await page.waitForSelector('.voice-recorder meter', { visible: true });
+    await page.waitForFunction(() => document.querySelector('.voice-recorder-time')?.textContent === '0:01');
+    if (name.includes('-recorder-paused-')) {
+      await clickTarget(page, 'button[aria-label="Pause recording"]');
+      await clickTarget(page, 'button[aria-label="Play recording"]');
+      await page.waitForFunction(() => document.querySelector('.voice-playback progress')?.value > 0);
+      await page.waitForSelector('button[aria-label="Resume recording"]', { visible: true });
+    } else if (name.includes('-recorder-failed-')) {
+      await clickTarget(page, 'button[aria-label="Send voice message"]');
+      await page.waitForSelector('.voice-recorder button[aria-label="Retry"]', { visible: true });
+      await page.waitForSelector('.voice-recorder button[aria-label="Play recording"]', { visible: true });
+      assert.match(await page.$eval('.voice-recorder', node => node.textContent), /could not be delivered/);
+    }
+    return;
+  }
   if (name.includes('link-preview')) {
     await page.keyboard.type('Here is the route https://walks.example/trail-map');
     const preview = '.composer-link-preview[aria-label="Link preview"]';

@@ -41,6 +41,33 @@ describe('operator WhatsApp boundaries',() => {
     }
   });
 
+  it('retries only the existing voice message owned by the operator', async () => {
+    const target = { runtimeBindingId: 'runtime', chatId: 'group@g.us' };
+    const content = { kind: 'media', attachmentId: requestId, voice: true };
+    const body = { ...target, requestId, content, retryFailedVoice: true };
+    const existing = { id: 'existing-id', chatId: target.chatId, operatorPrincipalId: 'owner',
+      payloadJson: { kind: 'operator-message', content, operatorPrincipalId: 'owner', requestId } };
+    const findUnique = vi.fn().mockResolvedValue(existing);
+    const retry = vi.fn().mockResolvedValue({ kind: 'updated' });
+    const audit = vi.fn();
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service, {
+      db: { outboxMessage: { findUnique }, operatorConsoleAttachment: { findFirst: vi.fn().mockResolvedValue({ id: requestId }) } },
+      runtimeContextFromBody: vi.fn().mockResolvedValue(target),
+      executeRuntimeBridgeActionForBinding: vi.fn().mockResolvedValue({ allowed: true }),
+      retryOutboxForRuntime: retry,
+      auditOperatorConsoleSystemAction: audit,
+    });
+    await expect(service.operatorSend(body, 'owner')).resolves.toEqual({ outboxId: 'existing-id', status: 'queued' });
+    expect(retry).toHaveBeenCalledExactlyOnceWith(target, { id: 'existing-id' });
+    expect(audit).toHaveBeenCalledWith('operator_console.message.queued', expect.objectContaining({ retry: true }));
+    await expect(service.operatorSend(body, 'another-operator')).rejects.toMatchObject({ statusCode: 409 });
+    findUnique.mockResolvedValueOnce(null);
+    await expect(service.operatorSend(body, 'owner')).rejects.toMatchObject({ statusCode: 404 });
+    expect(retry).toHaveBeenCalledOnce();
+    expect(operatorSendSchema.safeParse({ ...body, content: { ...content, voice: false } }).success).toBe(false);
+  });
+
   it('backs out one chat level at a time without losing the account or list filter', () => {
     const context = 'account=a&runtimeBindingId=b&filter=people';
     const detail = new URLSearchParams(context + '&chatId=c&panel=settings&info=bots&linkedPlugin=p');

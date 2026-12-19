@@ -285,8 +285,8 @@ declare global {
   }
 }
 
+const localFetch = window.fetch.bind(window);
 if (livePreview === 'list') {
-  const localFetch = window.fetch.bind(window);
   window.emitFixtureTyping = async () => (await localFetch('/fixture/typing', { method: 'POST' })).status === 204;
 }
 let notificationPreferences = { enabled: true, sound: true, hidePreview: true };
@@ -295,9 +295,70 @@ if (livePreview === 'preferences') {
   Object.defineProperty(window, 'Notification', { configurable: true, value: { permission: 'denied' } });
 }
 
+const composerShot = params.get('composer');
+const voiceOutboxId = 'fixture-voice-delivery';
+let voiceQueued = false;
+if (composerShot?.startsWith('recorder-')) {
+  // A local tone makes the microphone meter and playback deterministic without microphone permission.
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    async getUserMedia() {
+      const context = new AudioContext();
+      const tone = context.createOscillator();
+      const destination = context.createMediaStreamDestination();
+      tone.connect(destination);
+      tone.start();
+      for (const track of destination.stream.getTracks()) {
+        const stop = track.stop.bind(track);
+        track.stop = () => { stop(); tone.stop(); void context.close(); };
+      }
+      return destination.stream;
+    },
+  } });
+  class FixtureRecorder {
+    static isTypeSupported = () => false;
+    readonly mimeType = 'audio/wav';
+    state: RecordingState = 'inactive';
+    ondataavailable: ((event: { data: Blob }) => void) | null = null;
+    onpause: (() => void) | null = null;
+    onresume: (() => void) | null = null;
+    onstop: (() => void) | null = null;
+    private emitted = false;
+    start() { this.state = 'recording'; }
+    requestData() {
+      if (this.emitted) return;
+      this.emitted = true;
+      const frameCount = 8_000 * 3;
+      const bytes = new ArrayBuffer(44 + frameCount * 2);
+      const wav = new DataView(bytes);
+      const mark = (offset: number, tag: string) => {
+        for (let index = 0; index < tag.length; index += 1) wav.setUint8(offset + index, tag.charCodeAt(index));
+      };
+      mark(0, 'RIFF'); wav.setUint32(4, bytes.byteLength - 8, true);
+      mark(8, 'WAVE'); mark(12, 'fmt '); wav.setUint32(16, 16, true);
+      wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+      wav.setUint32(24, 8_000, true); wav.setUint32(28, 16_000, true);
+      wav.setUint16(32, 2, true); wav.setUint16(34, 16, true);
+      mark(36, 'data'); wav.setUint32(40, frameCount * 2, true);
+      for (let sample = 0; sample < frameCount; sample += 1) {
+        wav.setInt16(44 + sample * 2, Math.sin(sample * 2 * Math.PI * 220 / 8_000) * 2400, true);
+      }
+      queueMicrotask(() => this.ondataavailable?.({ data: new Blob([bytes], { type: this.mimeType }) }));
+    }
+    pause() { this.state = 'paused'; queueMicrotask(() => this.onpause?.()); }
+    resume() { this.state = 'recording'; queueMicrotask(() => this.onresume?.()); }
+    stop() {
+      this.state = 'inactive';
+      this.requestData();
+      queueMicrotask(() => this.onstop?.());
+    }
+  }
+  Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: FixtureRecorder });
+}
+
 (window as any).fetch = async (url: string, opts: any = {}) => {
   const u = new URL(String(url), location.origin), path = u.pathname, body = typeof opts.body === 'string' ? JSON.parse(opts.body) : {};
   const ok = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
+  if (path === '/emojiData.json') return localFetch(url, opts);
   if (path === '/api/v1/accounts') return ok(accountsData);
   if (path === '/api/v1/bots') return ok(directory);
   if (path === '/api/v1/operator-console/overview') return ok(overview);
@@ -360,7 +421,13 @@ if (livePreview === 'preferences') {
     participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, identityId: `member-${i}`, isAdmin: i < 3 })),
     nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [] });
-  if (path === '/api/v1/whatsapp/delivery') return ok([]);
+  if (path === '/api/v1/whatsapp/messages' && composerShot === 'recorder-failed') {
+    voiceQueued = true;
+    return ok({ outboxId: voiceOutboxId, status: 'queued' });
+  }
+  if (path === '/api/v1/whatsapp/delivery') return ok(voiceQueued ? [
+    { id: voiceOutboxId, status: 'FAILED', lastError: 'The voice message could not be delivered.', providerMessageId: null }
+  ] : []);
   if (path === '/api/v1/whatsapp/attachments' && opts.method === 'POST') return ok({
     id: '57958ee1-7f68-4406-94e9-9e4166d793ab', filename: u.searchParams.get('filename'),
     mimeType: u.searchParams.get('mimeType'), sizeBytes: opts.body.size
