@@ -35,6 +35,7 @@ export interface InboxMessagePreview {
 export interface InboxBotPresence {
   bindingId: string;
   present: boolean;
+  canSend?: boolean | undefined;
   /** It answers there: it has a profile in the chat and does not stand aside. */
   acts: boolean;
   departure?: InboxDeparture | undefined;

@@ -1,3 +1,4 @@
+import { starredTitle } from './MessageActionDialogs';
 import { useFeedback, Alert, Button, ComboBox, Space, BodyText } from "#ui";
 import { useEffect, useState } from 'react';
 
@@ -27,10 +28,10 @@ export function ConversationSettings(props: {
   runtimeBindingId: string;
   chatId: string;
   isDirect: boolean;
+  onStarred?: (() => void) | undefined;
   onOrganizationChanged?: (() => void) | undefined;
 }) {
   const { toast, dialogs } = useFeedback();
-  const [pinnedMessages, setPinnedMessages] = useState<{ id: string; body: string }[]>();
   const [detail, setDetail] = useState<ConversationDetails>();
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -82,12 +83,13 @@ export function ConversationSettings(props: {
   const nativeLink = (panel: string) => withQueryParams('/native-ui', { runtimeBindingId, chatId, nativePanel: panel });
   const panels = [
     ['search', 'Search this chat'], ['media', 'Media, links and documents'],
-    ['starred', 'Starred messages'], ['security', 'Encryption'],
+    ['security', 'Encryption'],
     ['lock', 'Chat lock'], ['report', 'Report to WhatsApp']
   ];
 
   return <Section title="Notifications and chat settings">
-    <Space wrap>{panels.map(([panel, label]) => <Button key={panel} href={nativeLink(panel!)}>{label}</Button>)}</Space>
+    <Space wrap>{panels.map(([panel, label]) => <Button key={panel} href={nativeLink(panel!)}>{label}</Button>)}
+      {props.onStarred && <Button onClick={props.onStarred}>{starredTitle()}</Button>}</Space>
     {error ? <Alert tone="error" withIcon title={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
     <div className="m-setting-rows">
       <SettingRow label="Mute notifications" help={muteLabel}>
@@ -116,17 +118,6 @@ export function ConversationSettings(props: {
         </Space>
       </SettingRow>
     </div>
-    <Space direction="vertical" className="full-width">
-      <Button disabled={busy} onClick={() => {
-        setBusy(true);
-        setError('');
-        void api<{ id: string; body: string }[]>('/api/v1/whatsapp/chat-actions', {
-          method: 'POST', bodyJson: { runtimeBindingId, chatId, operation: { kind: 'pinned-messages' } }
-        }).then(setPinnedMessages).catch(error => setError(errorMessage(error))).finally(() => setBusy(false));
-      }}>View pinned messages</Button>
-      {pinnedMessages?.length === 0 ? <BodyText type="secondary">No pinned messages</BodyText> : null}
-      {pinnedMessages?.map(item => <div key={item.id} className="m-row">{item.body || 'Pinned media'}</div>)}
-    </Space>
     <ChatOrganizationSection runtimeBindingId={runtimeBindingId} chatId={chatId} onChanged={props.onOrganizationChanged} />
     {canLabel ? <Button disabled={busy} onClick={() => {
       let labelIds: string[] = [];

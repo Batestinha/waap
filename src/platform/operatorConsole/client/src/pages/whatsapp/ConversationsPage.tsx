@@ -1,4 +1,9 @@
 import { usePendingSends } from './usePendingSends';
+import { useChatMessageActions } from './useChatMessageActions';
+import { readMessageMenu, sendMessageAction } from './chatMessageActions';
+import { PinnedMessageBanner } from './PinnedMessageBanner';
+import { StarredMessages, starredTitle, type StarredItem } from './MessageActionDialogs';
+import { formLabel as t } from './InlineFormEditor';
 import { archiveAvatarHintId } from '../../../../../chatEvents/chatEventContract';
 import { useChatOpening } from './openingUnread';
 import { useChatPresence } from './useChatPresence';
@@ -17,7 +22,6 @@ import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilter
 import { resolveChatSender } from './chatSender';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type EditSelection, type ReplySelection } from "./useMessageMenu";
-import { archiveCopy, ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useConversationSplit, type ChatAvatarUpdate } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 
@@ -39,7 +43,10 @@ import { ConversationSettings } from './ConversationSettings';
 import { MessageComposer } from './MessageComposer';
 import { NewConversationDialog } from './NewConversationDialog';
 import { SyncChatsAndContacts } from './SyncChatsAndContacts';
-import { groupDeparture, readableChatTitle, type ConversationEntry } from './conversationDirectory';
+import {
+  archiveCopy, ConversationAvatar, ConversationSplitPane, groupDeparture, readableChatTitle, useChatAvatarRefresh,
+  useConversationSplit, type ChatAvatarUpdate, type ConversationEntry
+} from './conversationDirectory';
 import { ChatList, type ChatListFilters } from './ChatList';
 import { pluginSettingsPages, wabpSettingsPages, type ServingPaths } from './ChatServing';
 import type { ChatSurfaces } from '../../../../chatSurfacesContract';
@@ -47,6 +54,7 @@ import { pagePath, useCrew } from '../crew/crewModel';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxItem, InboxSort } from '../../../../crewInboxContract';
 import type { ChatServing } from '../../../../chatServingContract';
 
+const archiveChannel = 'topomare.archive';
 const SORT_KEY = 'wabp-chat-list-sort';
 const SORTS: InboxSort[] = ['recent', 'az', 'za', 'messages', 'size', 'oldest'];
 /** Old links: the chat's "WhatsApp settings" and "Bot Profile" panels are its Settings now (USER 12-11). */
@@ -196,7 +204,6 @@ export function ConversationsPage(props: RoutedPageProps) {
 
   const [reply, setReply] = useState<ReplySelection | null>(null);
   const [edit, setEdit] = useState<EditSelection | null>(null);
-  const [messageRevision, setMessageRevision] = useState(0);
   const [sharedContact, setSharedContact] = useState<{ chatId: string; name: string; phone: string }>();
   const [dialog, setDialog] = useState<{ kind: string; bindingId: string } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -215,7 +222,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     const current = selectedChat.current;
     if (current.crewId !== crewId || current.chatId !== chatId || current.sendAs !== sendAs) return;
     archiveHost.current?.querySelector('iframe')?.contentWindow?.postMessage({
-      channel: 'topomare.archive', version: 1, type: 'composer-queued'
+      channel: archiveChannel, version: 1, type: 'composer-queued'
     }, '*');
   };
   const refreshInbox = useRef(() => { page.reload(); focus.reload(); });
@@ -239,6 +246,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     if (hint.kind === 'resync') {
       arrivals.notify();
       arrivals.notifyDelivery();
+      messageActions.refreshPins();
     } else {
       const addresses = [chatId, selected?.id ?? chatId, ...(selected?.aliases ?? [])];
       const aliases = [...new Set(addresses.flatMap(id => [
@@ -248,6 +256,7 @@ export function ConversationsPage(props: RoutedPageProps) {
         if (!matches || selectedChat.current.crewId !== crewId || selectedChat.current.chatId !== chatId) return;
         if (hint.kind === 'receipt' || hint.kind === 'message-state') {
           if (hint.bindingId === viewerBindingId) arrivals.notifyDelivery();
+          if (hint.kind === 'message-state') messageActions.refreshPins();
         } else arrivals.notify();
       }).catch(() => undefined);
     }
@@ -331,18 +340,59 @@ export function ConversationsPage(props: RoutedPageProps) {
   const chatMenu = panelHost.panels.filter(slot => slot.placement === 'chat-menu');
   const hasCompactComposer = sendAs && selected && !selected.former && selected.kind !== 'community' &&
     (found || !(page.loading || focus.loading || page.error || focus.error));
-  const loadMessageMenu = useMessageMenu({ panelHost, runtimeBindingId: reader, entries, open: id => select(id), reply: setReply,
+  // A bot that cannot send here can still star, copy, forward or delete. The server decides per message.
+  const acting = found && hasCompactComposer ? sendAs : '';
+  const shownChatId = selected?.id ?? chatId;
+  const messageActions = useChatMessageActions({
+    target: { crewId, chatId: shownChatId, binding: acting, archiveBinding: historyReader },
+    host: archiveHost, arrivals, archiveChannel, onAuthLost: props.onAuthLost, activity: eventRefresh.request
+  });
+  const loadMessageMenu = useMessageMenu({ panelHost, runtimeBindingId: acting, conversationId: shownChatId, entries,
+    open: id => select(id), reply: setReply, react: messageActions.fromMenu, forward: messageActions.forward,
+    deleteMessages: messageActions.deleteMessages,
     edit: hasCompactComposer ? selection => {
       const current = selectedChat.current;
-      if (current.crewId === crewId && current.chatId === selection.chatId && current.sendAs === selection.runtimeBindingId) setEdit(selection);
+      if (current.crewId === crewId && (selection.chatId === chatId || selection.chatId === shownChatId) &&
+        current.sendAs === selection.runtimeBindingId) setEdit({ ...selection, chatId });
     } : undefined,
-    changed: () => { setMessageRevision(value => value + 1); page.reload(); } });
+    changed: messageActions.changed });
+  const showStars = (inChat: boolean) => {
+    const bindings = inChat ? bots.filter(bot => bot.bindingId === acting) : bots;
+    if (!bindings.length) return;
+    const open = async (item: StarredItem, binding: string) => {
+      if (selectedChat.current.crewId !== crewId) return;
+      if (inChat && panel === 'chat' && acting === binding && [shownChatId, chatId].includes(item.chatId)) {
+        starDialog.destroy();
+        messageActions.jump(item.id);
+        return;
+      }
+      const located = await api<{ messageId: string; cursor: string | null; page: number; snapshot: string }>(
+        withQueryParams('/api/v1/chat/archive/message-location', { chatId: item.chatId, messageId: item.id,
+          runtimeBindingId: item.chatId.endsWith('@g.us') ? employer : binding,
+          viewerBindingId: item.chatId.endsWith('@g.us') ? binding : undefined, perspective: item.chatId.endsWith('@g.us') ? undefined : 'account', order: 'desc', pageSize: 50 }));
+      if (selectedChat.current.crewId !== crewId) return;
+      starDialog.destroy();
+      update({ chatId: item.chatId, as: binding, order: 'desc', cursor: located.cursor ?? '',
+        page: String(located.page), messageSnapshot: located.snapshot, focusMessage: located.messageId }, false,
+      ['inbox', 'panel', 'section', 'query', 'since', 'until', 'mediaCursor', 'mediaPage', 'mediaSnapshot', 'info', 'unit']);
+    };
+    const starDialog = dialogs.show({ title: starredTitle(), width: 580, closable: true, actions: null,
+      content: <StarredMessages bindings={bindings} {...(inChat ? { chatId: shownChatId } : {})} openMessage={open}
+        unstar={async (item, binding) => {
+          const menu = await readMessageMenu(binding, item.chatId, item.id);
+          const unstar = menu.actions.find(action => action.id === 'unstar');
+          if (!unstar) throw new Error(t('This message is no longer starred.', 'Esta mensagem já não está marcada com estrela.'));
+          await sendMessageAction(binding, item.chatId, menu.message.providerMessageId, 'unstar',
+            { expectedState: unstar.expectedState }, undefined, () => selectedChat.current.crewId === crewId);
+          if (binding === acting && [shownChatId, chatId].includes(item.chatId)) messageActions.changed('unstar', item.id);
+        }} /> });
+  };
   useEffect(() => {
     let active = true;
     const openForm = (event: MessageEvent) => {
       const frame = archiveHost.current?.querySelector('iframe');
       const data = event.data;
-      if (!frame || frame.contentWindow !== event.source || data?.channel !== 'wabp.forms' || data.version !== 1 || data.type !== 'open-form' ||
+      if (!acting || !frame || frame.contentWindow !== event.source || data?.channel !== 'wabp.forms' || data.version !== 1 || data.type !== 'open-form' ||
         typeof data.messageId !== 'string' || !data.messageId || data.messageId.length > 160) return;
       void Promise.resolve(loadMessageMenu(chatId, data.messageId)).then(menu => {
         if (!active) return;
@@ -353,7 +403,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     };
     window.addEventListener('message', openForm);
     return () => { active = false; window.removeEventListener('message', openForm); };
-  }, [chatId, reader, loadMessageMenu, toast]);
+  }, [chatId, acting, loadMessageMenu, toast]);
 
   const previousTitle = useRef<{ crew: string; id: string; label: string } | null>(null);
   const knownTitle = found?.chat ? readableChatTitle(found.chat.title, found.chat.id) : '';
@@ -390,7 +440,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       records={current} renderRow={child => renderChild(child, linked !== undefined)} />;
   };
   const chatSettings = selected && selected.kind !== 'community' && reader
-    ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} onOrganizationChanged={eventRefresh.request} /> : null;
+    ? <ConversationSettings runtimeBindingId={reader} chatId={chatId} isDirect={selected.kind === 'personal'} onOrganizationChanged={eventRefresh.request} onStarred={acting ? () => showStars(true) : undefined} /> : null;
   const tabs = asArray(options.conversationPanels).map(asRecord).filter(item => asArray(item.targets).includes(selected?.kind));
   const filterChips = asArray(options.conversationFilters).map(asRecord).map(item => ({ id: stringValue(item.id), label: stringValue(item.label) }));
   const extraPages = selected ? [...wabpSettingsPages({ page: props, chatId, person: selected.kind === 'personal', serving, paths }), ...pluginSettingsPages(surfaces.data?.settingsSections ?? [], {
@@ -434,8 +484,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   </Space>;
   const chatToolItems = chatMenu.map((slot, i) => ({
     key: 'chat-tool-' + i, label: <span className="plugin-menu-label">{slot.title}<PluginAttribution name={slot.pluginName} /></span>,
-    onClick: () => dialogs.show({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }),
+    onClick: () => { dialogs.show({ title: slot.title, width: 680, closable: true, content: <InlinePanel host={panelHost} slot={slot} /> }); },
   }));
+  if (acting) chatToolItems.unshift({
+    key: 'starred', label: <span>{starredTitle()}</span>, onClick: () => showStars(true)
+  });
   const chatTools = chatToolItems.length > 0 && <ActionMenu actions={chatToolItems}>
     <Button variant="text" aria-label="Chat tools" icon={<ActionIcon name="overflow" />} />
   </ActionMenu>;
@@ -479,7 +532,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
-      onMore={page.more} moreBusy={page.moreBusy}
+      onMore={page.more} moreBusy={page.moreBusy} onStarred={bots.length ? () => showStars(false) : undefined}
       />
     <main ref={chatSurface} className="conversation-main" aria-label={selected ? `Conversation with ${title}` : 'Conversation'}>
       {selected ? <>
@@ -500,17 +553,25 @@ export function ConversationsPage(props: RoutedPageProps) {
               {!liveChildren && !communityDirectory.loading ? <BodyText type="secondary">Showing groups from the last sync</BodyText> : null}
               {renderGroupDirectory(liveChildren)}
             </div> : null) : <>
+              {acting && isGroup && <PinnedMessageBanner key={conversationKey} chatId={shownChatId} binding={acting}
+                revision={messageActions.pinsRevision} jump={messageActions.jump}
+                menu={id => loadMessageMenu(shownChatId, id)}
+                unpin={async id => {
+                  const action = (await loadMessageMenu(shownChatId, id)).actions.find(item => item.id === 'unpin-message');
+                  if (action) await action.run();
+                }} />}
               <div ref={archiveHost} className={`conversation-history${historyOpen ? ' history-expanded' : ''}`}>
                 <Button size="small" className="history-toggle" aria-expanded={historyOpen}
                   onClick={() => setHistoryOpen(open => !open)}>{navigator.language.startsWith('pt') ? 'Histórico' : 'History'}</Button>{historyReader && (opening || (!found && (page.error || focus.error || focus.data))) ? <ArchivePage {...props} runtimeContext={{ ...props.runtimeContext, selectedRuntimeBindingId: historyReader }}
-                key={`${conversationKey}:${reader}:${messageRevision}`} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined} loadMessageMenu={loadMessageMenu} viewerBindingId={viewerBindingId} openingUnread={opening?.unread} conversation={entryOf(selected)} arrivalSignal={arrivals} pendingTranscript={sendAs ? pending.transcript : undefined}/> : null}</div>
+                key={conversationKey} historyHeaderTarget={panel === 'chat' ? historyHeaderTarget : undefined}
+                loadMessageMenu={acting ? loadMessageMenu : undefined} transcriptActions={messageActions.transcript} viewerBindingId={viewerBindingId} openingUnread={opening?.unread} conversation={entryOf(selected)} arrivalSignal={arrivals} pendingTranscript={sendAs ? pending.transcript : undefined}/> : null}</div>
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
                 ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
-                : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact chatSurface={chatSurface} presenceActive={panel === 'chat'} reply={reply} onReplyConsumed={() => setReply(null)}
+                : <><div className="conversation-composer-slot" hidden={Boolean(messageActions.bar)}><MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact chatSurface={chatSurface} presenceActive={panel === 'chat'} reply={reply} onReplyConsumed={() => setReply(null)}
                     edit={edit} onEditDone={() => setEdit(null)}
-                    loadLastEdit={async () => (await loadMessageMenu(chatId, undefined)).actions.find(action => action.id === 'edit')?.run}
+                    {...(acting ? { loadLastEdit: async () => (await loadMessageMenu(shownChatId, undefined)).actions.find(action => action.id === 'edit')?.run } : {})}
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}
@@ -522,7 +583,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                       if (selectedChat.current.chatId !== chatId || selectedChat.current.sendAs !== sendAs) return;
                       page.reload();
                       arrivals.notify();
-                    }}/>}
+                    }}/></div>{messageActions.bar}</>}
             </>}
           </section>
           <section hidden={!settingsOpen} id="panel-settings"
@@ -553,6 +614,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     <CreateCommunityDrawer open={dialog?.kind === 'community'} runtimeBindingId={dialog?.bindingId ?? employer} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
     <CreateCommunityChildGroupDrawer open={dialog?.kind === 'child'} parentCommunity={selectedGroup?.kind === 'community' ? selectedGroup.group : undefined} runtimeBindingId={dialog?.bindingId ?? reader} scopes={profileOptions} onClose={() => setDialog(null)} onCreated={() => { setDialog(null); reload(); }}/>
   </ConversationSplitPane>
+    {panel === 'chat' && messageActions.overlay}
     {selected && historyReader && exportKey === conversationKey && <ArchiveExportDialog initialFormat="html"
       close={() => setExportKey('')} chatId={chatId} filters={DEFAULT_ARCHIVE_FILTERS}
       runtimeBindingId={historyReader} exportApiPath="/api/v1/chat/archive-export" />}

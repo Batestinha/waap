@@ -306,6 +306,7 @@ const chatArchiveViewInputSchema = z.object({
   mediaOnly: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   includeMediaTotal: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   deferredMedia: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
+  messageId: z.string().regex(/^[A-Za-z0-9_-]{1,160}$/u).optional(),
   includeTimelineEvents: z.preprocess(value => value === 'true' ? true : value, z.literal(true).optional()),
   knownRevision: z.string().regex(/^[a-f0-9]{64}$/u).optional(), snapshot: z.string().datetime().optional()
 }).strict();
@@ -331,6 +332,12 @@ const starCursorSchema = z.object({
   fromMe: z.boolean()
 }).strict();
 
+function operatorArchiveDeleteId(binding: string, chatId: string, waMsgId: string) {
+  const stanza = parseSerializedWhatsAppMessageId(waMsgId)?.stanzaId ?? waMsgId;
+  const chat = chatId.replace(/@c\.us$/u, '@s.whatsapp.net');
+  return 'operator-archive-delete-' + createHash('sha256').update(JSON.stringify([binding, chat, stanza])).digest('hex');
+}
+
 function decodeStarCursor(value: string | undefined): StarCursor | undefined {
   if (!value) return;
   try {
@@ -342,6 +349,7 @@ function decodeStarCursor(value: string | undefined): StarCursor | undefined {
 
 const chatArchiveLocationInputSchema = z.object({
   perspective: z.literal('account').optional(),
+  viewerBindingId: requiredRuntimeBindingIdSchema.optional(),
   runtimeBindingId: requiredRuntimeBindingIdSchema,
   chatId: requiredArchiveQueryParam, messageId: z.string().min(1).max(160),
   order: z.enum(['asc', 'desc']).optional(), pageSize: z.coerce.number().int().min(1).max(100).optional() }).strict();
@@ -1396,7 +1404,10 @@ export class OperatorConsoleOperationsService {
   }
 
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
-    const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
+    const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional(),requestId:z.string().uuid().optional()}).strict().parse(input);
+    if (body.requestId && (body.operation.kind !== 'message' || ['info', 'reactions'].includes(body.operation.action))) {
+      throw httpError(400, 'Request IDs are for message changes.');
+    }
     if (body.operation.kind === 'message' && ['pin-message', 'unpin-message'].includes(body.operation.action) && !body.chatId.endsWith('@g.us')) {
       throw httpError(400, 'Message pinning is available only in group chats.');
     }
@@ -1424,6 +1435,7 @@ export class OperatorConsoleOperationsService {
       }
     }
     if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    const intent = body.requestId ? { operatorPrincipalId, chatId: body.chatId, operation: { ...body.operation } } : undefined;
     let chatId = body.chatId;
     if (body.operation.kind === 'message') {
       const { runtimeBindingId } = context;
@@ -1435,18 +1447,69 @@ export class OperatorConsoleOperationsService {
       body.operation.messageId = source.waMsgId;
     }
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    const run = () => this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId, operation: body.operation },
-      context.runtimeBindingId, { requireWhatsappReady: true });
+    const run = async () => {
+      const result = await this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId, operation: body.operation },
+        context.runtimeBindingId, { requireWhatsappReady: true });
+      if (body.operation.kind === 'message' && body.operation.action.startsWith('delete-') && result !== false &&
+          !(result && typeof result === 'object' && 'completed' in result && result.completed === false)) {
+        await this.db.jobRecord.createMany({
+          data: [{ id: operatorArchiveDeleteId(context.runtimeBindingId, body.chatId, body.operation.messageId),
+            type: 'operator.archive.deleted-message.v1', status: 'COMPLETED', payloadJson: {} }], skipDuplicates: true
+        });
+      }
+      return body.requestId && typeof result === 'boolean' ? { completed: result } : result;
+    };
     if (body.operation.kind === 'inspect-settings') {
       const [detail, facts] = await Promise.all([run(), this.operatorChatSettingsFacts(context.runtimeBindingId, chatId)]);
       return { ...facts, ...(detail && typeof detail === 'object' ? detail : {}), unreadCount: facts.unreadCount, markedUnread: facts.markedUnread };
     }
+    const verifyDestination = body.operation.kind === 'message' && body.operation.action === 'forward'
+      ? this.forwardDestinationCheck(context, body.operation.destinationChatId!) : undefined;
+    if (body.requestId) {
+      return executeNativeOnce(this.db, context.runtimeBindingId, 'chat-action:' + body.requestId, intent,
+        run, result => ({ completed: result !== false && !(result && typeof result === 'object' && 'completed' in result && result.completed === false), ...(result && typeof result === 'object' && 'state' in result && result.state === 'unknown'
+          ? { state: 'unknown' } : {}) }), verifyDestination);
+    }
+    await verifyDestination?.();
     if (body.operation.kind === 'message' && body.operation.action === 'unfavorite-sticker') {
       const result = await run();
       this.favoriteStickerImages.observePage(context, 0, { items: [] });
       return result;
     }
     return run();
+  }
+
+  private forwardDestinationCheck(context: SelectedRuntimeContext, chatId: string) {
+    return async () => {
+      const { runtimeBindingId } = context;
+      const forbidden = () => httpError(403, 'Choose a conversation this account can send to in its crew.');
+      if (chatId.endsWith('@g.us')) {
+        // GroupRegistry_runtimeBindingId_chatId_key and GroupCapabilitySnapshot_groupId_checkedAt_idx.
+        const group = await this.db.groupRegistry.findUnique({
+          where: { runtimeBindingId_chatId: { runtimeBindingId, chatId } },
+          select: { whatsAppDeparture: true, enrollmentStatus: true, communityMetadata: { select: { isCommunity: true } },
+            capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true, canSend: true } } }
+        });
+        if (!group || group.whatsAppDeparture || group.enrollmentStatus !== 'ENROLLED' || group.communityMetadata?.isCommunity ||
+            group.capabilitySnapshots.some(snapshot => !snapshot.botIsMember || !snapshot.canSend)) throw forbidden();
+      } else {
+        const crew = crewRoleOf(await readCrews(this.db), runtimeBindingId)?.crew;
+        const bindings = crew ? [crew.employerBindingId, ...crew.workers.map(worker => worker.bindingId)] : [runtimeBindingId];
+        const addresses = chatAddresses({ chatId, aliases: await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [] });
+        if (this.inboxContactBlocks.blocked(runtimeBindingId, addresses)) throw forbidden();
+        // WaChat_runtimeBindingId_chatId_key and WhatsAppAccountContact_whatsAppAccountId_wid_key.
+        const seen = await this.db.waChat.findFirst({ where: { runtimeBindingId: { in: bindings }, chatId: { in: addresses }, context: 'PRIVATE' }, select: { id: true } });
+        if (!seen) {
+          const accounts = await this.db.runtimeBinding.findMany({ where: { id: { in: bindings } }, select: { whatsAppAccountId: true } });
+          const saved = await this.db.whatsAppAccountContact.findFirst({
+            where: { whatsAppAccountId: { in: accounts.map(account => account.whatsAppAccountId) }, wid: { in: addresses }, active: true },
+            select: { id: true }
+          });
+          if (!saved) throw forbidden();
+        }
+      }
+      await this.executeRuntimeBridgeActionForBinding('operator.canSend', { chatId }, runtimeBindingId, { requireWhatsappReady: true });
+    };
   }
 
   async operatorAttachmentContent(input: unknown) {
@@ -4024,7 +4087,12 @@ export class OperatorConsoleOperationsService {
     }
     const own = await readRuntimeAccountIdentityMatcher(this.db, [viewer]);
     const groups = await actorArchive.operatorReactionPeople(viewer, addresses, source.waMsgId, own);
-    return { groups };
+    const avatars = groups.some(group => group.people.some(person => person.avatarRef))
+      ? await archive.avatarDataUrlUpdates(parsed.chatId, [parsed.messageId], actorArchive, 128 * 1024) : new Map<string, string>();
+    const byToken = new Map([...avatars].map(([identity, data]) => [archiveAvatarToken(identity), data]));
+    return { groups: groups.map(group => ({ emoji: group.emoji, people: group.people.map(person => ({
+      ...person, avatarDataUrl: person.avatarRef ? byToken.get(person.avatarRef) ?? undefined : undefined
+    })) })) };
   }
 
   async chatArchiveDelivery(input: unknown) {
@@ -4073,7 +4141,11 @@ export class OperatorConsoleOperationsService {
     const criteria = { chatId: parsed.chatId, query: parsed.query,
       since: parsed.since ? parseIsoDate(parsed.since, 'since') : undefined,
       until: parsed.until ? parseIsoDate(parsed.until, 'until') : undefined };
-    const page = await archive.listMessagePage({ ...criteria, mediaOnly: parsed.mediaOnly,
+    if (parsed.messageId && (!parsed.viewerBindingId || parsed.mediaOnly)) throw httpError(400, 'Choose an operator transcript viewer.');
+    const page = parsed.messageId ? {
+      items: [{ searchDocumentId: parsed.messageId }],
+      pageInfo: { asOf: new Date(), nextCursor: null, hasNextPage: false, previousCursor: null, hasPreviousPage: false }
+    } : await archive.listMessagePage({ ...criteria, mediaOnly: parsed.mediaOnly,
       order: parsed.order ?? 'desc', pageSize: parsed.pageSize, cursor: parsed.cursor,
       snapshotAt: parsed.snapshot ? new Date(parsed.snapshot) : undefined, includeAuthorIdentities: false,
       bodyPreviewCharacters: 420,
@@ -4085,7 +4157,23 @@ export class OperatorConsoleOperationsService {
       stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
     });
     const byId = new Map(loaded.map(detail => [detail.searchDocumentId, detail]));
-    const details = page.items.flatMap(item => { const detail = byId.get(item.searchDocumentId); return detail ? [detail] : []; });
+    const projected = page.items.flatMap(item => { const detail = byId.get(item.searchDocumentId); return detail ? [detail] : []; });
+    // Operator-only deletion receipts are looked up by JobRecord_pkey for this bounded page.
+    const deletionId = (id: string) => operatorArchiveDeleteId(viewerBindingId, parsed.chatId, id);
+    const deleted = new Set(parsed.viewerBindingId && projected.length ? (await this.db.jobRecord.findMany({
+      where: { id: { in: projected.map(row => deletionId(row.waMsgId)) }, status: 'COMPLETED' }, select: { id: true }
+    })).map(job => job.id) : []);
+    const details = projected.flatMap(row => {
+      if (!deleted.has(deletionId(row.waMsgId))) return [row];
+      if (parsed.mediaOnly) return [];
+      const tombstone = { ...row, messageType: 'message_deleted', bodyText: locale === 'pt-PT' ? 'Mensagem eliminada' : 'Message deleted',
+        hasMedia: false, media: [], mentions: [], reactions: [], objectStateEvents: [], replyTo: undefined,
+        archiveContent: undefined, objectView: undefined, payload: undefined };
+      delete tombstone.nativeContent;
+      delete tombstone.formState;
+      return [tombstone];
+    });
+    if (parsed.messageId && !details.length) throw httpError(404, 'Archived message was not found.');
     const replyDocumentIds = await archive.resolveMessageDocumentIds({
       chatId: parsed.chatId,
       waMsgIds: details.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []),
@@ -4165,7 +4253,7 @@ export class OperatorConsoleOperationsService {
       } : {})
     });
     const [total, mediaTotal] = await Promise.all([
-      archive.countMessages({ ...criteria, mediaOnly: parsed.mediaOnly, snapshotAt: page.pageInfo.asOf }),
+      parsed.messageId ? 1 : archive.countMessages({ ...criteria, mediaOnly: parsed.mediaOnly, snapshotAt: page.pageInfo.asOf }),
       parsed.includeMediaTotal ? archive.countMessages({ ...criteria, mediaOnly: true, snapshotAt: page.pageInfo.asOf }) : undefined,
     ]);
     const body = { schemaVersion: 1 as const, html: document.buffer.toString('utf8'), total,
@@ -4202,16 +4290,32 @@ export class OperatorConsoleOperationsService {
           && accountMatcher?.(reaction.reactorIdentity?.identityId, [reaction.reactorWid]))
         .reduce<typeof message.reactions[number] | undefined>((latest, reaction) =>
           !latest || reaction.timestamp > latest.timestamp ? reaction : latest, undefined)?.emoji;
-      return [documentId, { documentId, marks: marks.get(documentId) ?? { starred: false, pinExpiresAt: null }, poll, ownReaction }] as const;
+      const deleted = ['message_deleted', 'revoked'].includes(message.messageType);
+      return [documentId, { documentId, marks: !deleted && marks.get(documentId) || { starred: false, pinExpiresAt: null }, poll, ownReaction }] as const;
     }));
   }
 
   async chatArchiveMessageLocation(input: unknown) {
     const parsed = chatArchiveLocationInputSchema.parse(input);
     const context = await this.resolveRuntimeContext(parsed);
-    const result = await this.chatArchiveForRuntime(context, conversationPerspective(parsed)).locateMessagePage({ chatId: parsed.chatId,
-      messageId: parsed.messageId, ...(parsed.order ? { order: parsed.order } : {}),
-      ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}) });
+    const archive = this.chatArchiveForRuntime(context, conversationPerspective(parsed));
+    const viewer = parsed.viewerBindingId ? await this.resolveArchiveViewer(context, parsed.viewerBindingId) : undefined;
+    const locate = (messageId: string) => archive.locateMessagePage({ chatId: parsed.chatId, messageId,
+      ...(parsed.order ? { order: parsed.order } : {}), ...(parsed.pageSize ? { pageSize: parsed.pageSize } : {}) });
+    let result = await locate(parsed.messageId);
+    if (!result && viewer && parsed.chatId.endsWith('@g.us')) {
+      const actor = viewer === context.runtimeBindingId ? context : await this.resolveRuntimeContext({ runtimeBindingId: viewer });
+      const detail = await this.chatArchiveForRuntime(actor, 'account').getMessageDetail({
+        chatId: parsed.chatId, searchDocumentId: parsed.messageId, includeActivity: false
+      });
+      if (detail) {
+        const stanza = parseSerializedWhatsAppMessageId(detail.waMsgId)?.stanzaId ?? detail.waMsgId;
+        const copies = [detail.waMsgId, `true_${parsed.chatId}_${stanza}`, `false_${parsed.chatId}_${stanza}`];
+        const ids = await archive.resolveMessageDocumentIds({ chatId: parsed.chatId, waMsgIds: copies });
+        const id = copies.map(copy => ids.get(copy)).find(Boolean);
+        if (id) result = await locate(id);
+      }
+    }
     if (!result) throw httpError(404, 'Archived message is unavailable.');
     return result;
   }

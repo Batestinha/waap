@@ -418,6 +418,7 @@ it.each(['Enter', 'Send', 'Escape', 'Cancel edit'])('%s leaves edit mode and res
   await advance();
   if (action === 'Enter' || action === 'Send') {
     expect(save).toHaveBeenCalledExactlyOnceWith({ runtimeBindingId, chatId, confirm: false,
+      requestId: expect.stringMatching(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
       operation: { kind: 'message', action: 'edit', messageId, text: 'Changed text' } });
     expect(box.changed).toHaveBeenCalledOnce();
   } else expect(save).not.toHaveBeenCalled();

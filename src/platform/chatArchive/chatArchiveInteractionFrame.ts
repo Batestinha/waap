@@ -10,6 +10,9 @@ export const CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT = `
     const voting = new Set();
     const reactionChips = new WeakMap();
     const pollControls = new WeakMap();
+    const optimisticReactions = new Map();
+    const acceptedPolls = new Map();
+    const hiddenMessages = new Set();
     let selecting = false;
     let selectionAnchor;
     let selectionPointer;
@@ -159,12 +162,57 @@ export const CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT = `
         if (!controls.reactors || !emoji) continue;
         const open = button(chip.textContent, 'reaction' + (own ? ' archive-own-reaction' : ''));
         open.title = chip.title;
+        if (own) open.dataset.archiveOwnReaction = 'true';
         open.setAttribute('aria-label', label('Show reactions', 'Mostrar reações') + ': ' + chip.textContent
           + (own ? label(' (your reaction)', ' (a tua reação)') : ''));
         open.addEventListener('click', () => post('show-reactions', { messageId: entry.dataset.archiveMessageId, emoji }));
         reactionChips.set(open, chip);
         chip.replaceWith(open);
       }
+    };
+    const setReaction = (entry, emoji) => {
+      const article = entry.querySelector('.message');
+      if (!article) return;
+      const previous = article.querySelector('.reactions');
+      const choices = new Map();
+      for (const chip of previous?.children ?? []) {
+        const original = reactionChips.get(chip) || chip;
+        const key = original.querySelector('.reaction-emoji')?.textContent;
+        const count = Number(original.lastChild?.textContent?.trim());
+        if (!key || !Number.isInteger(count)) continue;
+        choices.set(key, count - Number(original.dataset.archiveOwnReaction === 'true'));
+      }
+      if (emoji) choices.set(emoji, (choices.get(emoji) || 0) + 1);
+      const group = document.createElement('div');
+      group.className = 'reactions';
+      group.dataset.archiveOptimistic = '';
+      for (const [key, count] of choices) {
+        if (count < 1) continue;
+        const chip = document.createElement('span');
+        chip.className = 'reaction';
+        if (key === emoji) chip.dataset.archiveOwnReaction = 'true';
+        const glyph = document.createElement('span');
+        glyph.className = 'reaction-emoji';
+        glyph.textContent = key;
+        chip.append(glyph, ' ' + count);
+        group.append(chip);
+      }
+      if (previous) previous.remove();
+      article.insertBefore(group, article.querySelector('[data-archive-delivery]'));
+      enhanceReactions(entry);
+    };
+    const hideMessage = entry => {
+      entry.dataset.archiveDeleted = '';
+      entry.dataset.archiveMessageType = 'message_deleted';
+      delete entry.dataset.archiveCopyText;
+      const article = entry.querySelector('.message');
+      const body = article?.querySelector('.body');
+      if (body) body.textContent = label('Message deleted', 'Mensagem eliminada');
+      for (const node of [...(article?.children ?? [])]) {
+        if (node !== body && !node.classList.contains('message-head')) node.remove();
+      }
+      entry.querySelector('[data-archive-marks]')?.remove();
+      if (selecting) enhanceSelection(entry);
     };
     const enhancePoll = entry => {
       const card = entry.querySelector('.object-card[data-archive-poll-closed="false"]');
@@ -398,8 +446,27 @@ export const CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT = `
       },
       enhance(entry) {
         if (entry.dataset.archiveMessageKind !== 'message') return;
+        const id = entry.dataset.archiveMessageId;
+        if (hiddenMessages.has(id)) hideMessage(entry);
+        if (optimisticReactions.has(id)) {
+          const emoji = optimisticReactions.get(id);
+          const own = entry.querySelector('[data-archive-own-reaction="true"] .reaction-emoji')?.textContent ?? '';
+          if (own === emoji && !entry.querySelector('.reactions[data-archive-optimistic]')) optimisticReactions.delete(id);
+          else setReaction(entry, emoji);
+        }
         if (controls.react || controls.reactors) enhanceReactions(entry);
-        if (controls.poll) enhancePoll(entry);
+        if (controls.poll) {
+          const accepted = acceptedPolls.get(id);
+          if (accepted) {
+            const options = [...entry.querySelectorAll('[data-archive-poll-option-key]')];
+            if (options.every(option => (option.dataset.archivePollSelected === 'true') === accepted.has(option.dataset.archivePollOptionKey))) {
+              acceptedPolls.delete(id);
+            } else {
+              for (const option of options) option.dataset.archivePollSelected = String(accepted.has(option.dataset.archivePollOptionKey));
+            }
+          }
+          enhancePoll(entry);
+        }
         if (selecting) enhanceSelection(entry);
         enhanceMedia(entry);
       },
@@ -422,6 +489,36 @@ export const CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT = `
           target?.focus({ preventScroll: true });
           mediaTrigger = undefined;
           mediaTriggerId = undefined;
+        } else if (message.type === 'operator-reaction' && controls.react && validId(message.messageId)
+          && (message.emoji === null || typeof message.emoji === 'string' && message.emoji.length <= 32)) {
+          const entry = entries.find(item => item.dataset.archiveMessageId === message.messageId);
+          if (!entry || !selectable(entry)) return true;
+          if (message.emoji === null) optimisticReactions.delete(message.messageId);
+          else {
+            optimisticReactions.set(message.messageId, message.emoji);
+            setReaction(entry, message.emoji);
+          }
+        } else if (message.type === 'operator-message-deleted' && controls.selection && validId(message.messageId)) {
+          hiddenMessages.add(message.messageId);
+          const entry = entries.find(item => item.dataset.archiveMessageId === message.messageId);
+          if (entry) {
+            hideMessage(entry);
+            if (selecting) reportSelection();
+          }
+        } else if (message.type === 'operator-refresh-row' && controls.selection && validId(message.messageId)) {
+          refresh(message);
+        } else if (message.type === 'operator-jump-message' && controls.selection && validId(message.messageId)) {
+          const entry = entries.find(item => item.dataset.archiveMessageId === message.messageId);
+          if (!entry?.isConnected || !entry.getClientRects().length) post('show-message', { messageId: message.messageId, scrollTop: window.scrollY });
+          else {
+            this.suspendEarlier();
+            entry.focus({ preventScroll: true });
+            entry.scrollIntoView({ block: 'center' });
+          }
+        } else if (message.type === 'operator-poll-accepted' && controls.poll && validId(message.messageId) &&
+          voting.has(message.messageId) && Array.isArray(message.optionIds) && message.optionIds.length <= 32 &&
+          message.optionIds.every(value => typeof value === 'string' && value.length <= 160)) {
+          acceptedPolls.set(message.messageId, new Set(message.optionIds));
         } else if (message.type === 'poll-vote-result' && controls.poll && validId(message.messageId) && voting.delete(message.messageId)) {
           if (typeof message.html === 'string' && message.html.length <= 8 * 1024 * 1024 && refresh(message)) return;
           const row = entries.find(item => item.dataset.archiveMessageId === message.messageId && item.dataset.archiveMessageKind === 'message');

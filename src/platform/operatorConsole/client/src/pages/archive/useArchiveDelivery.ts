@@ -26,6 +26,9 @@ export function useArchiveDelivery(
     let requestedFrame: Window | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
+    let refreshAll = false;
+    let inFlight: string[] | null | undefined;
+    const touched = new Set<string>();
     const frame = () => host.current?.querySelector('iframe')?.contentWindow ?? null;
     const refresh = () => {
       timer = undefined;
@@ -34,9 +37,18 @@ export function useArchiveDelivery(
       controller?.abort();
       controller = new AbortController();
       requestedFrame = current;
-      current.postMessage({ channel, type: 'request', requestId: ++requestId }, '*');
+      for (const id of inFlight ?? []) touched.add(id);
+      inFlight = refreshAll ? null : [...touched];
+      current.postMessage({ channel, type: 'request', requestId: ++requestId,
+        ...(inFlight ? { ids: inFlight } : {}) }, '*');
+      refreshAll = false;
+      touched.clear();
     };
-    const schedule = () => { timer ??= setTimeout(refresh, 150); };
+    const schedule = (messageId?: string) => {
+      if (messageId) touched.add(messageId);
+      else refreshAll = true;
+      timer ??= setTimeout(refresh, 150);
+    };
     const unsubscribe = arrivals.subscribeDelivery(schedule);
     const unsubscribeAvatars = arrivals.subscribeAvatars(() => {
       avatarController?.abort();
@@ -96,6 +108,7 @@ export function useArchiveDelivery(
       }).then(value => {
         if (!signal.aborted && id === requestId && target === frame()) {
           const patch = includeMarks ? markedPatchSchema.parse(value) : { delivery: patchSchema.parse(value) };
+          inFlight = undefined;
           target.postMessage({ channel, type: 'patch', requestId: id, ...patch }, '*');
         }
       }).catch(error => {

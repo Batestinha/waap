@@ -198,6 +198,7 @@ describe('shared operator archive browser', () => {
       photo('phone', true, 'PHONE-PARENT'), { ...photo('quote', true), replyTo: { messageId: parent } }];
     const db = {
       $queryRaw: vi.fn(async () => []),
+      jobRecord: { findMany: vi.fn(async () => []) },
       botSetting: { findUnique: vi.fn(async () => null) },
       runtimeBinding: { findMany: vi.fn(async () => [{ account: { wid: ownWid, identityId: null, identity: null }, whatsAppSession: { wid: ownWid } }]) },
       waMessage: { findMany: vi.fn(async () => details.filter(row => row.fromMe).map(row => ({ id: row.waMessageId,

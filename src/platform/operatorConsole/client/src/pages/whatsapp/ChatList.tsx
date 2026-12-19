@@ -1,10 +1,12 @@
+import { Ellipsis, Star } from '../../components/ActionSymbols';
+import { starredTitle } from './MessageActionDialogs';
 import { useMemo, useSyncExternalStore, type ReactElement } from 'react';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, clearPeopleFilters } from '../../components/PeopleFilters';
 import { ComboRow, Section, useIsPhone } from '../../components/modern';
 import type { AsyncState } from '../../components/AsyncState';
-import { Button, DrawerPanel, Popover, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
+import { ActionMenu, Button, DrawerPanel, Popover, Segmented, ComboBox, Space, useAppearance, BodyText } from '#ui';
 import { SlidersHorizontal } from '../../components/ActionSymbols';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxSort } from '../../../../crewInboxContract';
 import { readableChatTitle, SharedChatList, type ChatListBlock, type ChatListEntry, type ChatListRowAction, type ChatListTag } from './conversationDirectory';
@@ -83,6 +85,7 @@ export function ChatList(props: {
   rowActions: (chat: InboxChat) => readonly ChatListRowAction[];
   onMore: () => void;
   moreBusy: boolean;
+  onStarred?: (() => void) | undefined;
 }): ReactElement {
   const phone = useIsPhone();
   const draftRevision = useSyncExternalStore(sessionDrafts.subscribe, sessionDrafts.revision, sessionDrafts.revision);
@@ -180,8 +183,11 @@ export function ChatList(props: {
       header={false}
 
       sort={{ value: filters.sort, onChange: sort => props.onFilters({ sort }) }}
-      toolbar={phone ? trigger : <Popover trigger="click" title="Filters" open={props.filtersOpen}
+      toolbar={<Space size={4}>{phone ? trigger : <Popover trigger="click" title="Filters" open={props.filtersOpen}
         onOpenChange={props.onFiltersOpen} content={filterPanel}>{trigger}</Popover>}
+        {props.onStarred && <ActionMenu actions={[{ key: 'starred', label: starredTitle(), icon: <Star size={16} />, onClick: props.onStarred }]}>
+          <Button size="small" variant="text" aria-label={pt ? 'Opções da lista de conversas' : 'Chat list menu'} icon={<Ellipsis size={18} />} />
+        </ActionMenu>}</Space>}
 
       rowAside={presence}
       rowActions={shown => { const chat = chats.get(shown.id); return chat ? props.rowActions(chat) : []; }}

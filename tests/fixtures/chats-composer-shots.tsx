@@ -284,6 +284,7 @@ declare global {
     fixtureTranscripts?: Record<string, { html: string; total: number }>;
     fixtureWebStatus: WhatsAppWebStatus;
     fixtureStickerRateLimited?: boolean;
+    fixtureMessageActions?: typeof phaseEvents;
     emitFixtureTyping?: () => Promise<boolean>;
     advanceFixtureSend?: (stage: 'sent' | 'archived') => void;
   }
@@ -300,6 +301,33 @@ if (livePreview === 'preferences') {
 }
 
 const composerShot = params.get('composer');
+const phase = params.get('messageActions');
+const phaseChat = 'walk-sat@g.us';
+const phaseTimes = new Map([['phase-starred', 40], ['phase-react', 41], ['phase-media', 42], ['phase-poll', 43],
+  ['phase-pin', 44], ['phase-delete', 45], ['phase-edit', 46]]);
+const phaseText = new Map([['phase-starred', 'Bring a spare map.'], ['phase-react', 'Meet by the north entrance.'],
+  ['phase-media', 'Route map'], ['phase-poll', 'Which path should we take?'], ['phase-pin', 'Wear walking shoes.'],
+  ['phase-delete', 'Old meeting point'], ['phase-edit', 'Meet at nine.']]);
+const phaseStars = new Set(['phase-starred', ...(phase === 'starred-crew' || phase === 'starred-chat' ? ['phase-edit'] : [])]);
+const phaseExpiry = () => new Date(Date.now() + 86400000).toISOString();
+const phasePins = new Map<string, string>(phase === 'pinned' ? [['phase-pin', phaseExpiry()], ['phase-starred', phaseExpiry()]] : []);
+const phaseEvents: Array<{ action: string; messageId: string; requestId: string; destinationChatId?: string; options?: string[] }> = [];
+window.fixtureMessageActions = phaseEvents;
+const phaseReceipts = new Set<string>();
+let phaseReaction = '👍';
+let phaseVote: string[] = [];
+let phaseForwardFailed = false;
+function phaseDetail(id: string) {
+  return {
+    timestamp: new Date(Date.UTC(2026, 11, 11, 11, phaseTimes.get(id) ?? 0)).toISOString(),
+    bodyText: phaseText.get(id) ?? '', authorIdentity: { displayName: ['phase-poll', 'phase-delete', 'phase-edit'].includes(id) ? 'Mara' : 'Rita Alves' },
+    media: id === 'phase-media' ? [{ id: 'phase-map', filename: 'route-map.pdf', hasBinary: true, availability: 'retained' }] : [],
+    ...(id === 'phase-poll' ? { payload: { kind: 'poll', poll: { options: [
+      { id: 'north', name: 'North trail' }, { id: 'south', name: 'South trail' }
+    ] } } } : {})
+  };
+}
+
 const pendingDelivery = new Map<string, OperatorPendingMessage & { chatId: string; runtimeBindingId: string }>();
 if (composerShot === 'camera-refused') {
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
@@ -404,6 +432,10 @@ if (composerShot?.startsWith('recorder-')) {
   if (path === '/api/v1/whatsapp/link-preview') return ok({
     preview: body.url === 'https://walks.example/trail-map' ? { title: 'Saturday trail map', description: 'Route, meeting point and water stops' } : null
   });
+  if (phase === 'unread-actions' && path === '/api/v1/whatsapp/opening-unread') return ok({
+    members: [], unread: { marker: '2026-12-11T11:15:00Z', count: 15, archiveBindingId: 'mara',
+      page: { page: 2, cursor: 'fixture-unread', snapshot: at(0), messageId: 'phase-earlier-16' } }
+  });
   if (path === '/api/v1/whatsapp/opening-unread') return ok({
     members: chatId === neighbourId && livePreview ? ['Bernardo Lima', 'Eva Lopes', 'Rui Costa'] : [],
     unread: livePreview && chatId === anaId ? {
@@ -417,6 +449,88 @@ if (composerShot?.startsWith('recorder-')) {
     if (chatId === anaId) return ok([{ kind: livePreview === 'typing' ? 'typing' : 'online', expiresAt }]);
     if (chatId === neighbourId) return ok([{ kind: 'typing', name: 'Bernardo Lima', expiresAt }]);
     return ok([]);
+  }
+  if (phase && path === '/api/v1/chat/archive/view') {
+    const source = phase === 'read-only' ? window.fixtureTranscripts?.phaseReadOnly : window.fixtureTranscripts?.phaseMessages;
+    if (!source) return ok({});
+    let html = source.html.replaceAll('Meet at nine.', phaseText.get('phase-edit') ?? 'Meet at nine.');
+    for (const [key, name] of [['north', 'North trail'], ['south', 'South trail']] as const) {
+      html = html.replace(`data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="false"`,
+        `data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="${phaseVote.includes(name)}"`);
+    }
+    return ok({ schemaVersion: 1, html, total: source.total,
+      pageInfo: { nextCursor: null, hasNextPage: false, snapshot: at(0) } });
+  }
+  if (phase && path.startsWith('/api/v1/chat/archive/messages/')) return ok(phaseDetail(decodeURIComponent(path.split('/').at(-1) ?? '')));
+  if (phase && path === '/api/v1/chat/archive/message-location') return ok({ schemaVersion: 1,
+    messageId: u.searchParams.get('messageId'), cursor: null, page: 1, snapshot: at(0) });
+  if (phase && path === '/api/v1/chat/archive/pinned') return ok({
+    items: [...phasePins].map(([id, expiresAt]) => ({ id, text: phaseText.get(id), senderName: 'Rita Alves', expiresAt }))
+  });
+  if (phase && path === '/api/v1/chat/archive/starred') {
+    const cursor = u.searchParams.get('cursor');
+    const bot = u.searchParams.get('runtimeBindingId');
+    return ok({ items: cursor ? [{ id: 'phase-media', chatId: phaseChat, chatTitle: 'Saturday walks', time: phaseDetail('phase-media').timestamp,
+      text: 'Document', senderName: 'Tomás' }] : bot === 'mara' ? [...phaseStars].map(id => ({
+      id, chatId: phaseChat, chatTitle: 'Saturday walks', time: phaseDetail(id).timestamp, text: phaseText.get(id),
+      senderName: phaseDetail(id).authorIdentity.displayName
+    })) : [], nextCursor: !cursor && bot === 'mara' ? 'phase-next' : null });
+  }
+  if (phase && path === '/api/v1/chat/archive/reactions') return ok({ groups: [
+    { emoji: '👍', people: [{ name: 'Rita Alves', own: false }, ...(phaseReaction === '👍' ? [{ name: 'Mara', own: true }] : [])] },
+    ...(phaseReaction && phaseReaction !== '👍' ? [{ emoji: phaseReaction, people: [{ name: 'Mara', own: true }] }] : [])
+  ] });
+  if (phase && path === '/api/v1/chat/archive/delivery') {
+    if (!body.includeMarks) return ok({});
+    return ok({ delivery: {}, marks: Object.fromEntries([...phaseTimes.keys()].map(id => [id, {
+      starred: phaseStars.has(id), pinExpiresAt: phasePins.get(id) ?? null
+    }])), pollSelections: {} });
+  }
+  if (phase && path === '/api/v1/chat/archive/media/phase-map/download') return new Response('PDF fixture', {
+    headers: { 'content-type': 'application/pdf' }
+  });
+  if (phase && path === '/api/v1/whatsapp/message-menu') {
+    const id = u.searchParams.get('latestOwn') ? 'phase-edit' : u.searchParams.get('messageId') ?? '';
+    const detail = phaseDetail(id);
+    return ok({ text: detail.bodyText, message: { id, providerMessageId: 'message-' + id, chatId, senderName: detail.authorIdentity.displayName }, actions: [
+      { id: 'react', label: 'React' }, { id: 'forward', label: 'Forward' },
+      { id: phaseStars.has(id) ? 'unstar' : 'star', label: phaseStars.has(id) ? 'Unstar' : 'Star' },
+      { id: phasePins.has(id) ? 'unpin-message' : 'pin-message', label: phasePins.has(id) ? 'Unpin' : 'Pin' },
+      { id: 'delete-local', label: 'Delete for me', danger: true },
+      ...(['phase-edit', 'phase-delete'].includes(id) ? [{ id: 'delete-everyone', label: 'Delete for everyone', danger: true }] : []),
+      ...(id === 'phase-edit' ? [{ id: 'edit', label: 'Edit message' }] : [])
+    ] });
+  }
+  if (phase && path === '/api/v1/whatsapp/chat-actions' && body.operation?.kind === 'message') {
+    const { operation, requestId } = body;
+    const id = operation.messageId.replace(/^message-/, '');
+    if (phaseReceipts.has(requestId)) return ok({ completed: true });
+    phaseEvents.push({ ...operation, requestId });
+    if (operation.action === 'forward') {
+      await new Promise(resolve => setTimeout(resolve, phase === 'forward-progress' || phase === 'forward-stop' ? 1200 : 140));
+      if (phase === 'forward-result' && !phaseForwardFailed) {
+        phaseForwardFailed = true;
+        return new Response(JSON.stringify({ error: 'Destination unavailable.' }), { status: 409 });
+      }
+    }
+    if (operation.action === 'react') {
+      if (phase === 'reaction-rollback') {
+        await new Promise(resolve => setTimeout(resolve, 750));
+        return new Response(JSON.stringify({ error: 'Reaction refused.' }), { status: 409 });
+      }
+      phaseReaction = operation.emoji;
+    }
+    if (operation.action === 'edit') phaseText.set(id, operation.text);
+    if (operation.action === 'vote') {
+      if (phase === 'vote-failed') return new Response(JSON.stringify({ error: 'Vote refused.' }), { status: 409 });
+      phaseVote = operation.options;
+    }
+    if (operation.action === 'star') phaseStars.add(id);
+    if (operation.action === 'unstar') phaseStars.delete(id);
+    if (operation.action === 'pin-message') phasePins.set(id, phaseExpiry());
+    if (operation.action === 'unpin-message') phasePins.delete(id);
+    phaseReceipts.add(requestId);
+    return ok({ completed: true });
   }
   if (path === '/api/v1/chat/archive/view') {
     return ok({ schemaVersion: 1, ...(window.fixtureTranscripts?.[chatId ?? ''] ?? window.fixtureTranscripts?.empty),

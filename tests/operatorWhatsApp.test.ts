@@ -434,8 +434,11 @@ describe('operator WhatsApp boundaries',() => {
             findFirst: async ({ where }: { where: Where }) => select(where)[0] ?? null,
             findMany: async ({ where, take }: { where: Where; take: number }) => select(where).slice(0, take)
           },
-          waIdentity: { findMany: async () => [{ id: 'peer', wid: phone, aliases: [{ wid: lid }] }] }
+          waIdentity: { findMany: async () => [{ id: 'peer', wid: phone, aliases: [{ wid: lid }] }] },
+          botSetting: { findUnique: async () => null },
+          waChat: { findFirst: async () => ({ id: 'known-destination' }) }
         },
+        inboxContactBlocks: { blocked: () => false },
         runtimeContextFromBody: async () => ({ runtimeBindingId: 'runtime' }),
         executeRuntimeBridgeActionForBinding: bridge,
         auditOperatorConsoleSystemAction: vi.fn()
@@ -444,9 +447,11 @@ describe('operator WhatsApp boundaries',() => {
       const result = service.operatorChatAction({ runtimeBindingId: 'runtime', chatId, operation }, 'owner');
       if (source) {
         await expect(result).resolves.toEqual({ completed: true });
-        expect(bridge).toHaveBeenCalledExactlyOnceWith('operator.chat', {
-          chatId: source.chatId, operation: { ...operation, messageId: source.waMsgId }
-        }, 'runtime', { requireWhatsappReady: true });
+        expect(bridge.mock.calls).toEqual([
+          ['operator.canSend', { chatId: operation.destinationChatId }, 'runtime', { requireWhatsappReady: true }],
+          ['operator.chat', { chatId: source.chatId, operation: { ...operation, messageId: source.waMsgId } },
+            'runtime', { requireWhatsappReady: true }]
+        ]);
       } else {
         await expect(result).rejects.toMatchObject({ statusCode: 404 });
         expect(bridge).not.toHaveBeenCalled();

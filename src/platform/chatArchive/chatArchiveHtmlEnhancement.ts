@@ -62,6 +62,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const pages = Array.from(pageRoot.querySelectorAll('.archive-message-page'));
   const pageCount = Math.max(1, pages.length);
   const archiveChannel = 'topomare.archive';
+  const openingPositioned = archiveChannel + '.opening-positioned';
   const embedded = root.dataset.archiveEmbedded === 'true';
   const followChat = embedded && root.dataset.archiveFollowLatest === 'true';
   const mediaBrowser = root.dataset.archiveMediaBrowser === 'true';
@@ -731,7 +732,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     } else dismissMessageMenu();
   });
   function messageMenu(entry, x, y) {
-    if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
+    if (!embedded || !hostedControls || !entry.dataset.archiveMessageId || entry.hasAttribute('data-archive-deleted')) return;
     const messageType = entry.dataset.archiveMessageType;
     const copyText = document.documentElement.dataset.archiveLiveMessageMenu === 'true' ? undefined : entry.dataset.archiveCopyText;
     window.parent.postMessage({
@@ -763,7 +764,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     messageMenu(entry, rect.right, rect.bottom);
   });
   const enhanceEntries = items => { for (const entry of items) {
-    if (entry.dataset.archiveMessageKind !== 'message' || !entry.dataset.archiveMessageId) continue;
+    if (entry.dataset.archiveMessageKind !== 'message' || !entry.dataset.archiveMessageId || entry.hasAttribute('data-archive-deleted')) continue;
     const bubble = entry.querySelector('.message');
     if (!(bubble instanceof HTMLElement) || entry.querySelector('.message-menu-button')) continue;
     const button = document.createElement('button'); button.type='button'; button.className='message-menu-button'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -930,7 +931,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     }
     if (!added.length && !replaced.length && !removed.length) { reply(0); return !refresh; }
     // Measure against the old edge. Even refreshing the last bubble can change its height.
-    const followLatest = !earlier && latestScroll.shouldFollow();
+    const followLatest = !earlier && added.some(entry => entry.dataset.archiveMessageKind === 'message') && latestScroll.shouldFollow();
     const anchor = Array.from(container.querySelectorAll('.archive-timeline-entry[data-archive-message-id]')).find(entry => {
       const box = entry.getBoundingClientRect(); return box.bottom > 0 && box.top < innerHeight;
     });
@@ -942,9 +943,39 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     root.style.overflowAnchor = 'none';
     initialPositionPending = false;
     const mounted = [];
+    const updateReactions = (article, source) => {
+      article.querySelector('.reactions')?.remove();
+      const chips = source.querySelector('.reactions');
+      if (chips) article.insertBefore(document.importNode(chips, true), article.querySelector('[data-archive-delivery]'));
+    };
     let focusReplacement;
     for (const item of replaced) {
+      const oldArticle = item.existing.querySelector('.message');
+      if (oldArticle && message.type === 'operator-refresh-row' && message.action === 'react') {
+        updateReactions(oldArticle, item.source);
+        interaction.enhance(item.existing);
+        continue;
+      }
       const entry = adopt(item.source);
+      const oldBody = item.existing.querySelector('.message > .body');
+      const newBody = entry.querySelector('.message > .body');
+      // Keep a playing media element connected while patching its caption and metadata.
+      const mediaKeys = node => [...node.querySelectorAll('[data-archive-media-id]')].map(media => media.dataset.archiveMediaId).join(',');
+      if (oldBody && newBody && oldBody.querySelector('audio,video') && mediaKeys(oldBody) === mediaKeys(newBody)) {
+        const oldBlocks = [...oldBody.childNodes];
+        const newBlocks = [...newBody.childNodes];
+        const oldPlayer = oldBlocks.find(block => block instanceof Element && block.querySelector('audio,video'));
+        const newPlayer = newBlocks.find(block => block instanceof Element && block.querySelector('audio,video'));
+        if (oldPlayer && newPlayer && mediaKeys(oldPlayer) === mediaKeys(newPlayer)) {
+          for (const block of oldBlocks) if (block !== oldPlayer) block.remove();
+          for (const block of newBlocks.slice(0, newBlocks.indexOf(newPlayer))) oldPlayer.before(block);
+          oldPlayer.after(...newBlocks.slice(newBlocks.indexOf(newPlayer) + 1));
+          updateReactions(oldArticle, entry);
+          item.existing.dataset.archiveCopyText = entry.dataset.archiveCopyText;
+          interaction.enhance(item.existing);
+          continue;
+        }
+      }
       entry.dataset.archiveIndex = item.existing.dataset.archiveIndex || entry.dataset.archiveIndex;
       matchPending(entry);
       const hadFocus = item.existing.contains(document.activeElement);
@@ -1028,7 +1059,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     positionCurrentView(true);
   });
   window.addEventListener('message', event => {
-    if (event.source === window && event.data === 'topomare.archive.opening-positioned') openingScroll = false;
+    if (event.source === window && event.data === openingPositioned) openingScroll = false;
     if (!embedded || event.source !== window.parent || !event.data || typeof event.data !== 'object') return;
     const message = event.data;
     if (message.channel === pendingChannel && message.type === 'pending') { syncPending(message); return; }
@@ -1036,7 +1067,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     if (message.type === 'host-ready') {
       // The host queues its optional opening restore immediately after host-ready.
       if (!hostedControls) {
-        if (openingScroll) window.postMessage('topomare.archive.opening-positioned', '*');
+        if (openingScroll) window.postMessage(openingPositioned, '*');
         window.parent.postMessage({ channel: archiveChannel, version: 1, type: 'earlier-ready' }, '*');
       }
       hostedControls = true;

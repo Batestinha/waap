@@ -1662,7 +1662,9 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .archive-hosted-controls .message-menu-button { display:block; }
     .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
     .archive-hosted-controls .message { padding: 6px; }
-    .archive-react-button { position:absolute; inset-inline-end:30px; inset-block-start:2px; min-width:24px; min-height:24px; padding:0; border:0; border-radius:6px; color:var(--text); background:var(--incoming); font:18px system-ui; cursor:pointer; opacity:0; }
+    .archive-react-button { position:absolute; inset-inline-start:calc(100% + 4px); inset-block-start:4px; min-width:24px; min-height:24px; padding:0; border:0; border-radius:6px; color:var(--text); background:var(--incoming); font:18px system-ui; cursor:pointer; opacity:0; }
+    .outgoing .archive-react-button { inset-inline:auto calc(100% + 4px); }
+    .archive-selecting :is(.archive-react-button, .message-menu-button) { display:none; }
     .message-row:hover .archive-react-button, .message-row:focus-within .archive-react-button { opacity:1; }
     button.reaction, .archive-visual [role="button"] { cursor:pointer; }
     .reaction.archive-own-reaction { outline:1px solid var(--accent); outline-offset:-1px; }
@@ -1676,7 +1678,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .object-option input { accent-color:var(--accent); }
     .archive-poll-submit, .archive-poll-clear { margin:4px 4px 0 0; padding:4px 8px; border:1px solid var(--line); border-radius:6px; color:var(--text); background:var(--incoming); cursor:pointer; }
     :is(.archive-react-button, button.reaction, .archive-select-message, .archive-poll-submit, .archive-poll-clear, .archive-visual [role="button"]):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-    @media(hover:none) { .archive-react-button { opacity:1; } }
+    @media(hover:none) { .archive-react-button { display:none; } }
+    @media(max-width:480px) { .archive-react-button, .outgoing .archive-react-button { inset-inline:auto 30px; inset-block-start:2px; } }
     @media(hover:none) { .message-menu-button { opacity:1; } }
     .archive-forwarded { color: currentColor; opacity: .8; font-size: .85em; font-style: italic; margin-bottom: 4px; }
     a.archive-link-preview { display: flex; align-items: center; gap: 8px; max-width: 24rem; width: 100%; padding: 6px; margin-bottom: 5px; background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 6px; color: inherit; text-decoration: none; white-space: normal; }
@@ -1704,7 +1707,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .reaction-event-emoji { margin-top: 7px; text-align: center; font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif; font-size: 22px; }
     .object-event-transition { margin-top: 7px; color: #a1b8ab; font-size: 12px; }
     .object-event-value { margin-top: 7px; text-align: center; font-weight: 600; }
-    .object-card { margin-top: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: #162b21; }
+    .object-card { margin-top: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: #162b21; white-space: normal; }
+    .object-card > div:not([class]) { white-space: pre-wrap; }
     .quote .object-card { width: 100%; margin-top: 7px; white-space: normal; }
     .object-title { font-weight: 700; margin-bottom: 5px; }
     .object-option { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; border-top: 1px solid var(--line); }
@@ -2017,8 +2021,8 @@ function renderHtmlTimelineEntry(input: {
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
   const operatorContext = input.message.kind === 'message' ? input.operatorMessageContexts?.get(input.message.id) : undefined;
-  const deletedMessage = input.operatorRowState?.has(input.message.id) && ['message_deleted', 'revoked'].includes(input.message.type)
-    ? input.message.reply?.messageId : undefined;
+  const deletion = input.operatorRowState?.has(input.message.id) && ['message_deleted', 'revoked'].includes(input.message.type);
+  const deletedMessage = deletion ? input.message.reply?.messageId : undefined;
   const domId = input.message.kind === 'reaction-event' && input.message.reactionEvent?.lineKey
     ? input.message.reactionEvent.lineKey
     : input.message.id;
@@ -2034,7 +2038,7 @@ function renderHtmlTimelineEntry(input: {
   const speaker = !input.linkedMediaUrlForId || input.message.direction === 'system' ? ''
     : operatorContext?.fromMe ? 'own' : createHash('sha256')
     .update(speakerKey).digest('hex').slice(0, 12);
-  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${domId !== input.message.id ? ` data-archive-sort-id="${escapeHtml(input.message.id)}"` : ''}${stateOrder}${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${deletedMessage ? ` data-archive-deleted-message="${escapeHtml(deletedMessage)}"` : ''}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${domId !== input.message.id ? ` data-archive-sort-id="${escapeHtml(input.message.id)}"` : ''}${stateOrder}${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${deletion && !deletedMessage ? ' data-archive-deleted=""' : ''}${deletedMessage ? ` data-archive-deleted-message="${escapeHtml(deletedMessage)}"` : ''}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,

@@ -379,8 +379,10 @@ describe('ChatArchiveExportService', () => {
       allowAddOption: false, hideParticipantName: true,
       options: [{ id: 'key-1', name: 'A & B', ordinal: 1, voteCount: 1, voters: [] }]
     } });
-    const base = { chatId: 'group@g.us', chatTitle: 'Chat', format: 'html' as const, messages: [link, text, poll] };
+    const removed = message('Message deleted', { searchDocumentId: 'removed', messageType: 'message_deleted' });
+    const base = { chatId: 'group@g.us', chatTitle: 'Chat', format: 'html' as const, messages: [link, text, poll, removed] };
     const operatorRowState = new Map([
+      ['removed', { documentId: 'removed', marks: { starred: false, pinExpiresAt: null } }],
       ['link', { documentId: 'link', ownReaction: '👍', marks: { starred: true, pinExpiresAt: '2027-01-01T00:00:00.000Z' } }],
       ['poll', { documentId: 'poll', marks: { starred: false, pinExpiresAt: null },
         poll: { maximum: 1, closed: true, options: new Map([['key-1', { name: 'A & B', selected: true }]]) } }]
@@ -391,6 +393,7 @@ describe('ChatArchiveExportService', () => {
         providerMessageId: row.waMsgId, fromMe: false, senderName: 'Alice'
       }])) })).buffer.toString();
     expect(operator).toContain('data-archive-own-reaction="true"');
+    expect(operator).toMatch(/data-archive-message-id="removed"[^>]+data-archive-deleted=""/u);
     expect(operator).toContain('data-archive-star><svg');
     expect(operator).toContain('data-archive-pin="2027-01-01T00:00:00.000Z"');
     expect(operator).toContain('data-archive-poll-max="1" data-archive-poll-multiple="false" data-archive-poll-closed="true"');
@@ -405,7 +408,7 @@ describe('ChatArchiveExportService', () => {
       expect(html).toContain('src="data:image/jpeg;base64,/9j/2Q=="');
       expect(html).toContain('rel="noreferrer"><span><strong>No picture</strong>');
       const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, '');
-      expect(markup).not.toMatch(/data-archive-(marks|star|pin|poll|menu-context|own-reaction|deleted-message)/u);
+      expect(markup).not.toMatch(/data-archive-(marks|star|pin|poll|menu-context|own-reaction|deleted)/u);
       expect(html).not.toContain('wabp.archive-delivery');
     }
     const portuguese = (await service.exportAuthorizedMessages({ ...base, locale: 'pt-PT' })).buffer.toString();

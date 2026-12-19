@@ -8,7 +8,7 @@ import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import { createArrivalSignal, type ArrivalSignal } from '../whatsapp/arrivalSignal';
 import { useChatEvents } from '../whatsapp/useChatEvents';
 import { useArchiveDelivery } from './useArchiveDelivery';
-import { ArchiveBrowser, type ArchiveAdapter, type ArchiveLanguage, type MessageMenuLoader } from '@topomare/archive-ui';
+import { ArchiveBrowser, type ArchiveAdapter, type ArchiveLanguage, type ArchiveTranscriptActions, type MessageMenuLoader } from '@topomare/archive-ui';
 import '@topomare/archive-ui/styles.css';
 import './archive-adwaita.css';
 import { z } from 'zod';
@@ -40,7 +40,7 @@ const archiveUpdatePageSchema = z.object({
   activity: z.object({ at: z.string().datetime(), key: z.string().min(1).max(200) }).optional()
 });
 
-export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: MessageMenuLoader; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; openingUnread?: OpeningUnread | null | undefined; pendingTranscript?: PendingTranscript | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
+export function ArchivePage(props: RoutedPageProps & { transcriptActions?: ArchiveTranscriptActions | undefined; loadMessageMenu?: MessageMenuLoader | undefined; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; openingUnread?: OpeningUnread | null | undefined; pendingTranscript?: PendingTranscript | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme } = useAppearance();
@@ -49,7 +49,9 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   const frameHost = useRef<HTMLDivElement>(null);
   const navigatedArchive = useRef(false);
   const openingSearch = useRef(location.search);
-  const unreadPage = props.openingUnread?.archiveBindingId === runtimeBindingId ? props.openingUnread?.page : undefined;
+  const openingUnread = useRef(props.openingUnread).current;
+  const unreadPage = openingUnread?.archiveBindingId === runtimeBindingId ? openingUnread?.page : undefined;
+  const openingDecorated = useRef(false);
   const conversation = useRef(props.conversation);
   conversation.current = props.conversation;
   // The WhatsApp page shares its composer's signal; this page's own composer uses its own.
@@ -78,7 +80,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
       if (body.op === 'chats' && conversation.current) return Response.json({ schemaVersion: 1, items: [{ ...conversation.current, kind: conversation.current.id.endsWith('@g.us') ? 'group' : 'personal', retired: false, firstMessageAt: null }], pageInfo: { nextCursor: null, hasNextPage: false } });
       const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
       const accountView = conversation.current && !conversation.current.id.endsWith('@g.us') ? { perspective: 'account' as const } : {};
-      const viewer = props.viewerBindingId && (op === 'view' || op === 'media-view')
+      const viewer = props.viewerBindingId && (op === 'view' || op === 'media-view' || op === 'locate-message' && conversation.current?.id.endsWith('@g.us'))
         ? { viewerBindingId: props.viewerBindingId } : {};
       const params = Object.fromEntries(Object.entries({ ...criteria, runtimeBindingId, ...accountView, ...viewer, ...(op === 'media-view' ? { mediaOnly: true } : {}) })
         .map(([key, value]) => [key, typeof value === 'boolean' ? String(value) : value])) as Record<string, string | number | undefined>;
@@ -114,9 +116,11 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
           });
         }
         if (op === 'view' && 'html' in parsed) {
-          const onOpeningPage = !navigatedArchive.current && (unreadPage?.cursor ?? undefined) === (criteria.cursor || undefined)
-            && !criteria.since && !criteria.until && !criteria.query;
-          let html = decorateOpeningUnread(parsed.html, props.openingUnread, onOpeningPage, unreadPage?.messageId);
+          const liveRead = criteria.includeTimelineEvents || criteria.since || criteria.until || criteria.query;
+          const onOpeningPage = !openingDecorated.current && !navigatedArchive.current && !liveRead &&
+            (unreadPage?.cursor ?? undefined) === (criteria.cursor || undefined);
+          if (onOpeningPage) openingDecorated.current = true;
+          let html = decorateOpeningUnread(parsed.html, openingUnread, onOpeningPage, unreadPage?.messageId);
           if (liveMessageMenu) html = html.replace('<html ', '<html data-archive-live-message-menu="true" ');
           return Response.json({ ...parsed, html: conversation.current
             ? enableComposerFileBridge(html.replace('<html ', '<html data-archive-follow-latest="true" ')) : html });
@@ -132,7 +136,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
     }
   // Arrival metadata updates the directory, not the reader's request identity.
   // Recreating the adapter here would reload its iframe and reset reading position.
-  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.conversation?.title, props.viewerBindingId, props.openingUnread, unreadPage, props.page.refreshIntervalMs, arrivals, liveMessageMenu]);
+  }), [runtimeBindingId, chatsPath, viewPath, locationPath, pageLocationPath, mediaPath, exportPath, props.onAuthLost, props.conversation?.id, props.viewerBindingId, openingUnread, unreadPage, props.page.refreshIntervalMs, arrivals, liveMessageMenu]);
   const onNavigate = useCallback((params: URLSearchParams, state?: Record<string, unknown>, replace = false) => {
     navigatedArchive.current = true;
     if (props.conversation) params.set('chatId', props.conversation.id);
@@ -157,7 +161,7 @@ export function ArchivePage(props: RoutedPageProps & { loadMessageMenu?: Message
   }
   if (!runtimeBindingId) return <Alert tone="info" withIcon title="Select a bot in the header to browse the archive." />;
   return <>
-    <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={initialSearch.toString()} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+    <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser {...props.transcriptActions} key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={initialSearch.toString()} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
     /></div>
     {!props.conversation && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
       <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} onQueued={arrivals.notify} />

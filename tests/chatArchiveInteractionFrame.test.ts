@@ -91,6 +91,12 @@ describe('archive interaction frame', () => {
     const { interaction, postMessage, click, key } = fixture([entry]);
     interaction.configure({});
     interaction.receive({ type: 'set-selection', active: true, messageId: 'a' });
+    const refresh = vi.fn();
+    for (const type of ['operator-reaction', 'operator-refresh-row', 'operator-message-deleted', 'operator-poll-accepted', 'operator-jump-message']) {
+      expect(interaction.receive({ type, messageId: 'a', emoji: '👍', optionIds: ['a'], html: '<div />' }, refresh)).toBe(false);
+    }
+    expect(refresh).not.toHaveBeenCalled();
+    expect(entry.dataset.archiveDeleted).toBeUndefined();
     click(entry);
     key('Escape');
     expect(entry.querySelector('.archive-select-message')).toBeUndefined();

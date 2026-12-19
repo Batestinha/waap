@@ -103,7 +103,7 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
   const groupEntry = (chat: ConsoleChat, extra: Partial<InboxChat> = {}): InboxChat => {
     const bots: InboxBotPresence[] = ids.map(bindingId => {
       const cell = chat.cells[bindingId];
-      return { bindingId, present: Boolean(cell?.present), acts: Boolean(cell?.acts), ...(cell?.departure ? { departure: cell.departure } : {}) };
+      return { bindingId, present: Boolean(cell?.present), canSend: cell?.canSend, acts: Boolean(cell?.acts), ...(cell?.departure ? { departure: cell.departure } : {}) };
     });
     const sender = [...bots].filter(bot => bot.present).sort((a, b) => Number(b.acts) - Number(a.acts) || crewOrder(a.bindingId) - crewOrder(b.bindingId))[0];
     const departure = departureOf(chat);
