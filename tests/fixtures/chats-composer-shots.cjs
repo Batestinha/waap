@@ -1400,7 +1400,16 @@ async function checkHeaderShot(page, state) {
     await click(item('Media and documents'));
     await page.waitForFunction(() => new URLSearchParams(location.search).get('section') === 'media');
     await page.waitForFunction(() => !document.querySelector('.conversation-history [aria-busy="true"]') && document.querySelector('.conversation-history iframe'));
-    await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'));
+    // The media view replaces the transcript's frame. A busy machine can still show the old one here.
+    const until = Date.now() + checkTimeout;
+    for (;;) {
+      try {
+        await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'), { timeout: 2000 });
+        break;
+      } catch (error) {
+        if (Date.now() > until) throw error;
+      }
+    }
     return;
   }
   await click(item('Search this chat'));
