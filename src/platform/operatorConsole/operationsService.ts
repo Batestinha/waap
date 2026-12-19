@@ -72,6 +72,8 @@ import {
   type PrismaClient
 } from '@prisma/client';
 import { createKeyedResultCache } from './keyedResultCache';
+import { composerDraftTargetSchema, composerDraftWriteSchema, expireComposerDrafts,
+  readComposerDraft, readComposerDraftMarks, writeComposerDraft } from './operatorComposerDrafts';
 import { loadVerifiedInstallation } from './consolePluginSource';
 import { z, ZodError } from 'zod';
 import { MessageAttachmentStore, messageSlotAttachmentSchema } from '../delivery/messageAttachmentStore';
@@ -203,7 +205,8 @@ const REQUIRED_OPERATOR_CONSOLE_TABLES = [
   'BotSetting',
   'LanguagePackInstallation',
   'WaMessageSearchDocument',
-  'WaMessageMedia'
+  'WaMessageMedia',
+  'OperatorComposerDraft'
 ] as const;
 
 const optionalRuntimeBindingIdSchema = z.preprocess(firstQueryValue, z.string().trim().min(1).optional())
@@ -908,6 +911,7 @@ export class OperatorConsoleOperationsService {
     this.statistics.start();
     const run = () => {
       void cleanupOperatorAttachments(this.db).catch(error => logger.warn({ error }, 'Operator attachment cleanup failed'));
+      void expireComposerDrafts(this.db).catch(() => logger.warn('Operator composer draft cleanup failed'));
       void this.runAutomaticPluginUpdates().catch(error => logger.warn({ error }, 'Automatic plugin update check failed'));
     };
     run();
@@ -1477,10 +1481,30 @@ export class OperatorConsoleOperationsService {
     const queue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {
       const outboxId = await new OutboxService(this.db,new PrismaAuditLogger(this.db),context.runtimeBindingId,{wake:createOutboxWakeCallback(queue)}).enqueue({dedupeKey,chatId:body.chatId,payload,deliveryClass:'INTERACTIVE'});
+      if (body.draftUpdatedAt !== undefined) {
+        await writeComposerDraft(this.db, { operatorId: operatorPrincipalId, whatsAppAccountId: context.whatsAppAccountId, chatId: body.chatId },
+          { updatedAt: body.draftUpdatedAt, draft: null })
+          .catch(() => { throw httpError(503, 'The message was queued, but its draft could not be cleared.'); });
+      }
       // enqueue records the operator atomically with the message.
       await this.auditOperatorConsoleSystemAction('operator_console.message.queued',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,outboxId,operatorPrincipalId,kind:body.content.kind});
       return {outboxId,status:'queued'};
     } finally { await queue.close(); }
+  }
+
+  async operatorComposerDraft(input: unknown, operatorId: string) {
+    const body = composerDraftTargetSchema.parse(input);
+    const { whatsAppAccountId } = await this.runtimeContextFromBody(body);
+    return { stored: await readComposerDraft(this.db, { operatorId, whatsAppAccountId, chatId: body.chatId })
+      .catch(() => { throw httpError(503, 'The draft could not be read.'); }) };
+  }
+
+  async saveOperatorComposerDraft(input: unknown, operatorId: string) {
+    const body = composerDraftWriteSchema.parse(input);
+    const { whatsAppAccountId } = await this.runtimeContextFromBody(body);
+    const accepted = await writeComposerDraft(this.db, { operatorId, whatsAppAccountId, chatId: body.chatId }, body)
+      .catch(() => { throw httpError(503, 'The draft could not be saved.'); });
+    return { accepted };
   }
 
   async operatorDelivery(input:unknown) {
@@ -2308,7 +2332,7 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  async executeOperatorConsoleAction(actionId: string, body: unknown) {
+  async executeOperatorConsoleAction(actionId: string, body: unknown, operatorId?: string) {
     const action = OPERATOR_CONSOLE_ACTIONS.find((entry) => entry.id === actionId);
     if (!action) {
       throw httpError(404, `Unknown operator-console action: ${actionId}`);
@@ -2336,7 +2360,7 @@ export class OperatorConsoleOperationsService {
       : actionBody;
     const result = action.runtime === 'bot'
       ? await this.executeRuntimeBridgeActionForBinding(actionId, runtimeBody, (await this.resolveRuntimeContext(envelope)).runtimeBindingId)
-      : await this.executeImplementedOperatorConsoleAction(actionId, actionBody);
+      : await this.executeImplementedOperatorConsoleAction(actionId, actionBody, operatorId);
     if (action.mutation !== 'none') {
       await this.auditOperatorConsoleAction(actionId, actionBody);
     }
@@ -2388,7 +2412,7 @@ export class OperatorConsoleOperationsService {
     return { chatArchiveScopeIds, registrationSender };
   }
 
-  private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown): Promise<unknown> {
+  private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown, operatorId?: string): Promise<unknown> {
     switch (actionId) {
       case 'crew.overview':
         return this.crews.overview();
@@ -2439,7 +2463,7 @@ export class OperatorConsoleOperationsService {
       case 'crew.chats':
         return crewChats(this.db, actionSchemas.crewChats.parse(body));
       case 'crew.inbox':
-        return this.crewInbox(actionSchemas.crewInbox.parse(body));
+        return this.crewInbox(actionSchemas.crewInbox.parse(body), operatorId);
       case 'crew.inbox.avatars':
         return this.crewInboxAvatars(actionSchemas.crewInboxAvatars.parse(body));
       case 'chat.serving':
@@ -3606,7 +3630,7 @@ export class OperatorConsoleOperationsService {
   }
 
   /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
-  private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>) {
+  private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>, operatorId?: string) {
     const { crew, employer, context, archiveCrew } = await this.resolveCrewInbox(input.crewId);
     const { key, service } = await this.crewArchiveReader(context, archiveCrew);
     const counts = this.crewInboxCounts.get(key, async () => {
@@ -3631,9 +3655,27 @@ export class OperatorConsoleOperationsService {
       listState: (chats, includeUnread) => readInboxListState(this.db, chats, includeUnread),
       accountFacts: (chats, includeUnread) => readInboxAccountFacts(this.db, chats, includeUnread)
     };
-    return crewInbox(this.db, input, { archive, organization: (ids, listKey) => readInboxOrganization(this.db, this.inboxContactBlocks, ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
+    const page = await crewInbox(this.db, input, { archive, organization: (ids, listKey) => readInboxOrganization(this.db, this.inboxContactBlocks, ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
         { runtimeBindingId: employer }, 'operator', 'read')) });
+    if (!operatorId) return page;
+    const chats = page.items.flatMap(item => item.type === 'chat' ? [item.chat] :
+      [item.community.root, ...item.community.children, ...item.community.former.flatMap(group => group.chats)])
+      .filter(chat => chat.openable !== false);
+    if (page.focus?.chat) chats.push(page.focus.chat);
+    const ids = [...new Set(chats.flatMap(chat => [chat.id, ...(chat.aliases ?? [])]))];
+    const marks = await readComposerDraftMarks(this.db, operatorId, page.bots.map(bot => bot.bindingId), ids);
+    const byChat = new Map<string, NonNullable<(typeof chats)[number]['drafts']>>();
+    for (const mark of marks) {
+      const entries = byChat.get(mark.chatId) ?? [];
+      entries.push({ ...mark, updatedAt: mark.updatedAt.getTime() });
+      byChat.set(mark.chatId, entries);
+    }
+    for (const chat of chats) {
+      const drafts = [chat.id, ...(chat.aliases ?? [])].flatMap(id => byChat.get(id) ?? []);
+      if (drafts.length) chat.drafts = drafts;
+    }
+    return page;
   }
 
   private async resolveArchiveViewer(context: SelectedRuntimeContext, requested?: string): Promise<string> {

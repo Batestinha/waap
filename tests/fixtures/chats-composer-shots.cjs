@@ -176,7 +176,7 @@ async function serveAssets(root) {
 }
 
 const composerChat = '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us');
-const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode'];
+const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview'];
 const composerInput = '.composer-editor-input[role="textbox"]';
 
 const shots = [
@@ -475,6 +475,13 @@ async function checkComposerShot(page, name) {
   const frame = await archiveFrame(page);
   await page.waitForSelector(composerInput, { visible: true });
   await page.click(composerInput);
+  if (name.includes('link-preview')) {
+    await page.keyboard.type('Here is the route https://walks.example/trail-map');
+    const preview = '.composer-link-preview[aria-label="Link preview"]';
+    await page.waitForSelector(preview + ' button[aria-label="Dismiss link preview"]', { visible: true });
+    assert.match(await page.$eval(preview, node => node.textContent), /Saturday trail map.*water stops.*walks\.example/);
+    return;
+  }
   if (name.includes('edit-mode')) {
     await page.keyboard.press('ArrowUp');
     await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });

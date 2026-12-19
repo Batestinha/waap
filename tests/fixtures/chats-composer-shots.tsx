@@ -7,7 +7,6 @@ import { WhatsAppWebOverlayProvider } from '../../src/platform/operatorConsole/c
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AccountContextProvider } from '../../src/platform/operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../../src/platform/operatorConsole/client/src/layout/OperatorLayout';
-import { sessionDrafts } from '../../src/platform/operatorConsole/client/src/app/sessionDrafts';
 import { ChatNotificationOwner } from '../../src/platform/operatorConsole/client/src/pages/notifications/chatNotifications';
 import { PageRouter } from '../../src/platform/operatorConsole/client/src/app/routes';
 import { workspacePresentation } from '../../src/platform/operatorConsole/workspacePresentation';
@@ -23,6 +22,9 @@ const livePreview = params.get('live');
 const anaId = '351910000412@s.whatsapp.net';
 const neighbourId = 'neigh@g.us';
 const liveMarker = '2026-12-11T11:54:00.000Z';
+const draftChatId = '351910000158@s.whatsapp.net';
+const storedDraft = { updatedAt: Date.now() - 15000,
+  draft: { text: 'Can you bring a water bottle?', mentions: [], mentionAll: false, reply: null } };
 
 const raw = [
   { id: 'chat-archive', path: '/whatsapp/archive', title: 'Conversations', navLabel: 'Conversations', renderer: 'chatArchive', runtimeContext: 'single-required' },
@@ -114,7 +116,8 @@ const liveChats: InboxChat[] = [
     unreadCount: null, mutedUntil: '2099-01-01T00:00:00Z',
     lastMessage: { ...msg(0.02, 'Mara', 'Your place is confirmed.'), delivery: 'delivered' }
   }),
-  livePerson('351910000158', 'Eva Lopes', 0.03, { unreadCount: 0 }),
+  livePerson('351910000158', 'Eva Lopes', 0.03, { unreadCount: 0,
+    drafts: [{ runtimeBindingId: 'mara', chatId: draftChatId, text: storedDraft.draft.text, updatedAt: storedDraft.updatedAt }] }),
   livePerson('351910000222', 'Carla Dias', 0.04, {
     unreadCount: 0, favourite: true, listKeys: ['gil:climb'],
     lastMessage: { ...msg(0.04, 'Mara', 'Here is the route.'), delivery: 'sent' }
@@ -132,7 +135,6 @@ const liveChats: InboxChat[] = [
   livePerson('351910000555', 'Inês Rocha', 0.08, { archived: true, unreadCount: 0 })
 ];
 const liveItems = liveChats.map(chat => ({ type: 'chat' as const, chat }));
-if (livePreview) sessionDrafts.set('mara:351910000158@s.whatsapp.net', 'Can you bring a water bottle?');
 
 function inbox(body: any): CrewInbox {
   if (livePreview) {
@@ -325,6 +327,13 @@ if (livePreview === 'preferences') {
   if (path === '/api/v1/operator-console/chat-surfaces') return ok(surfaces(u.searchParams.get('chatId') ?? ''));
   if (path === '/api/v1/operator-console/chat-surfaces/draft') return ok(draft(body));
   const chatId = u.searchParams.get('chatId');
+  if (path === '/api/v1/whatsapp/composer-draft') {
+    if (opts.method === 'PUT') return ok({ accepted: true });
+    return ok({ stored: livePreview && chatId === draftChatId && u.searchParams.get('runtimeBindingId') === 'mara' ? storedDraft : null });
+  }
+  if (path === '/api/v1/whatsapp/link-preview') return ok({
+    preview: body.url === 'https://walks.example/trail-map' ? { title: 'Saturday trail map', description: 'Route, meeting point and water stops' } : null
+  });
   if (path === '/api/v1/whatsapp/opening-unread') return ok({
     members: chatId === neighbourId && livePreview ? ['Bernardo Lima', 'Eva Lopes', 'Rui Costa'] : [],
     unread: livePreview && chatId === anaId ? {

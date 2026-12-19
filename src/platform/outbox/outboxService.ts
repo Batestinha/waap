@@ -672,7 +672,8 @@ export class OutboxService {
           quotePolicy: requiredQuotePolicy(content.quotedMessageId, content.quotedChatId ?? row.chatId)
         } : {})
       };
-      if (content.kind === 'text') return transport.sendText(row.chatId, content.text, {...options,mentionedWids:content.mentionedWids,mentionAll:content.mentionAll});
+      if (content.kind === 'text') return transport.sendText(row.chatId, content.text, {...options,mentionedWids:content.mentionedWids,mentionAll:content.mentionAll,
+        ...(content.urlPreview ? { urlPreview: content.urlPreview } : {})});
       if(content.kind==='album') {
         const send=transport.sendNativeAlbumPart?.bind(transport);
         if(!send) throw new Error('Album sending is unavailable.');

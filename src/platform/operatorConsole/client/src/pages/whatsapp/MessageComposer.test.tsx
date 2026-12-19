@@ -90,6 +90,8 @@ function fixture(menuResponse: unknown = menu, save: (body: unknown) => Promise<
   vi.stubGlobal('React', React);
   vi.stubGlobal('navigator', { language: 'en' });
   vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('addEventListener', vi.fn());
+  vi.stubGlobal('removeEventListener', vi.fn());
   vi.stubGlobal('requestAnimationFrame', vi.fn());
   const request = vi.mocked(api);
   request.mockImplementation(async (path, options) => {
@@ -99,6 +101,8 @@ function fixture(menuResponse: unknown = menu, save: (body: unknown) => Promise<
     }
     if (path === '/api/v1/whatsapp/chat-actions') return await save(options?.bodyJson) as never;
     if (path === '/api/v1/whatsapp/messages') return {} as never;
+    if (path === '/api/v1/whatsapp/link-preview') return { preview: { title: 'Trail map', description: 'Route and stops' } } as never;
+    if (path.includes('/api/v1/whatsapp/composer-draft')) return { stored: null } as never;
     if (path.includes('/capabilities')) return { canSend: true, refreshIntervalMs: 0, messageKinds: ['text', 'media'] } as never;
     return (path.includes('/archive/messages') ? { items: [] } : []) as never;
   });
@@ -106,9 +110,104 @@ function fixture(menuResponse: unknown = menu, save: (body: unknown) => Promise<
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   sessionDrafts.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it.each([false, true])('shows a debounced preview and sends only the card still shown (dismissed: %s)', async dismissed => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { request } = fixture();
+  const box = mount();
+  const url = 'https://example.test/guide';
+  const path = '/api/v1/whatsapp/link-preview';
+  box.editor().onChange(empty(url), true);
+  box.render();
+  await vi.advanceTimersByTimeAsync(500);
+  box.editor().onChange(empty(`See ${url}, then https://other.test`), true);
+  box.render();
+  await vi.advanceTimersByTimeAsync(599);
+  expect(request.mock.calls.some(([target]) => target === path)).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(request).toHaveBeenCalledWith(path, expect.objectContaining({ bodyJson: { url } }));
+  const card = box.named('Link preview');
+  expect(card).toBeDefined();
+  expect(elements(card?.props.children as React.ReactNode).map(item => item.props.children)).toEqual(expect.arrayContaining([
+    'Trail map', 'Route and stops', 'example.test'
+  ]));
+  if (dismissed) {
+    box.press('Dismiss link preview');
+    expect(box.named('Link preview')).toBeUndefined();
+    box.editor().onChange(empty('Edited lead-in'), true);
+    box.render();
+    box.editor().onChange(empty(`New lead-in ${url}`), true);
+    box.render();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(box.named('Link preview')).toBeUndefined();
+    expect(request.mock.calls.filter(([target]) => target === path)).toHaveLength(1);
+  }
+  box.press('Send');
+  await advance();
+  const send = request.mock.calls.find(([target]) => target === '/api/v1/whatsapp/messages')?.[1]?.bodyJson;
+  expect(send).toEqual(expect.objectContaining({ content: expect.objectContaining({ kind: 'text' }) }));
+  const content = (send as { content: { urlPreview?: unknown } }).content;
+  expect(content.urlPreview).toEqual(dismissed ? undefined : { url, title: 'Trail map', description: 'Route and stops' });
+  box.unmount();
+});
+
+it('sends immediately while a preview is pending and clears the stored draft version', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { request } = fixture();
+  const box = mount();
+  box.render();
+  await advance();
+  const text = 'https://example.test/guide';
+  box.editor().onChange(empty(text), true);
+  box.press('Send');
+  await advance();
+  expect(request).toHaveBeenCalledWith('/api/v1/whatsapp/messages', expect.objectContaining({
+    bodyJson: expect.objectContaining({ draftUpdatedAt: expect.any(Number), content: { kind: 'text', text, mentionedWids: [], mentionAll: false } })
+  }));
+  expect(box.editor().value.text).toBe('');
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(request.mock.calls.some(([path, options]) => path.endsWith('link-preview') || options?.method === 'PUT')).toBe(false);
+  box.unmount();
+});
+
+it('restores text, mention tokens and reply, and saves after two seconds, on clear, and on leaving', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { request } = fixture();
+  const token = { offset: 3, value: '123@lid', label: 'Rita' };
+  const restored = { text: 'Hi @123', mentions: [token.value], mentionTokens: [token], mentionAll: true,
+    reply: { messageId: 'message', sourceChatId: chatId, author: 'Rita', text: 'Quoted text' } };
+  const updatedAt = Date.now() - 15000;
+  const original = request.getMockImplementation()!;
+  request.mockImplementation((path, options) => path.startsWith('/api/v1/whatsapp/composer-draft?')
+    ? Promise.resolve({ stored: { updatedAt, draft: restored } } as never) : original(path, options));
+  const saves = () => request.mock.calls.filter(([path, options]) => path.endsWith('composer-draft') && options?.method === 'PUT');
+  const box = mount();
+  box.render();
+  await advance();
+  expect(box.editor().value).toEqual({ text: restored.text, tokens: [token], mentionAll: true });
+  expect(box.named('Reply preview')).toBeDefined();
+  expect(saves()).toHaveLength(0);
+  box.editor().onChange({ ...box.editor().value, text: 'Hi @123 again' }, true);
+  box.render();
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(saves()).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(saves()[0]?.[1]?.bodyJson).toEqual({ runtimeBindingId, chatId, updatedAt: expect.any(Number),
+    draft: { ...restored, text: 'Hi @123 again' } });
+
+  box.press('Cancel reply');
+  box.editor().onChange(empty(''), true);
+  box.render();
+  expect(saves()[1]?.[1]?.bodyJson).toMatchObject({ draft: null });
+  box.editor().onChange(empty('Next draft'), true);
+  box.render();
+  box.unmount();
+  expect(saves()[2]?.[1]?.bodyJson).toMatchObject({ draft: { text: 'Next draft' } });
 });
 
 it.each(['Enter', 'Send', 'Escape', 'Cancel edit'])('%s leaves edit mode and restores the caption, mention, attachment and reply', async action => {

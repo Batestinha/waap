@@ -22,6 +22,16 @@ const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
 
 describe('OutboxService delivery selection', () => {
+  it('passes the operator text preview to the transport', async () => {
+    const urlPreview = { url: 'https://example.test/map', title: 'Trail map', description: 'Route and stops' };
+    const text = `See ${urlPreview.url}`;
+    const row = outboxRow({ payloadJson: { kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'text', text, urlPreview } } });
+    const transport = transportMock();
+    await expect(outboxService(sendDb(row)).sendNext(transport)).resolves.toMatchObject({ kind: 'sent' });
+    expect(transport.sendText).toHaveBeenCalledExactlyOnceWith(row.chatId, text, expect.objectContaining({ urlPreview }));
+  });
+
   it.each(['media', 'document'])('passes operator caption mentions to the %s transport', async kind => {
     const path = resolve('tests/outboxService.test.ts');
     const buffer = await readFile(path);
