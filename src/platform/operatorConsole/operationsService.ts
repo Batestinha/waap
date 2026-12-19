@@ -53,7 +53,8 @@ import { TemplateMentionDirectory } from './templateMentionDirectory';
 import type { PluginConsoleOperationDeclaration } from '../../../packages/plugin-sdk/src/console-operations';
 import { executePluginConsoleOperation } from '../pluginRuntime/runtime/pluginConsoleOperations';
 import { readPluginStoredMedia } from '../pluginRuntime/runtime/pluginMediaStore';
-import { parsePluginInlineImage, stagedPluginInlineImage } from './pluginInlineImage';
+import { stagedPluginInlineImage } from './pluginInlineImage';
+import { FavoriteStickerImages, favoriteStickerId } from './favoriteStickerImages';
 import { UnitResolver } from '../governance/units/unitResolver';
 import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
@@ -766,6 +767,7 @@ export class OperatorConsoleOperationsService {
   private readonly operatorConsoleActorWid: string;
   private readonly nativeControlOperations: NativeControlOperationService;
   private readonly inboxContactBlocks = new InboxContactBlocks();
+  private readonly favoriteStickerImages = new FavoriteStickerImages();
   private readonly crewInboxCounts = createKeyedResultCache<Map<string, number>>({
     ttlMs: 30_000, maxEntries: 32, staleWhileRevalidate: false
   });
@@ -1206,18 +1208,23 @@ export class OperatorConsoleOperationsService {
     return recentComposerStickers(this.db, context, operatorPrincipalId);
   }
 
-  async operatorFavoriteStickers(input:unknown) {
-    const body=z.object({runtimeBindingId:z.string().min(1),offset:z.coerce.number().int().min(0).default(0)}).parse(input);
-    const context=await this.runtimeContextFromBody(body);
-    return this.executeRuntimeBridgeActionForBinding('operator.favoriteStickers',{offset:body.offset},context.runtimeBindingId,{requireWhatsappReady:true});
+  async operatorFavoriteStickers(input: unknown) {
+    const body = z.object({ runtimeBindingId: z.string().min(1), offset: z.coerce.number().int().min(0).default(0) }).parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    const page = await this.executeRuntimeBridgeActionForBinding('operator.favoriteStickers', { offset: body.offset },
+      context.runtimeBindingId, { requireWhatsappReady: true });
+    this.favoriteStickerImages.observePage(context, body.offset, page);
+    return page;
   }
-  async operatorFavoriteStickerImage(input:unknown) {
-    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/)}).parse(input);
-    const context=await this.runtimeContextFromBody(body);
-    return parsePluginInlineImage(await this.executeRuntimeBridgeActionForBinding('operator.favoriteStickerImage',{id:body.stickerId},context.runtimeBindingId,{requireWhatsappReady:true}));
+  async operatorFavoriteStickerImage(input: unknown) {
+    const body = z.object({ runtimeBindingId: z.string().min(1), stickerId: favoriteStickerId }).parse(input);
+    const context = await this.runtimeContextFromBody(body);
+    return this.favoriteStickerImages.get(context, body.stickerId, () =>
+      this.executeRuntimeBridgeActionForBinding('operator.favoriteStickerImage', { id: body.stickerId },
+        context.runtimeBindingId, { requireWhatsappReady: true }));
   }
   async operatorFavoriteStickerAttachment(input:unknown) {
-    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:z.string().regex(/^[a-f0-9]{64}$/),durable:z.boolean().optional()}).parse(input);
+    const body=z.object({runtimeBindingId:z.string().min(1),stickerId:favoriteStickerId,durable:z.boolean().optional()}).parse(input);
     const image=await this.operatorFavoriteStickerImage(body);
     const {Readable}=await import('node:stream');
     return storeOperatorAttachment(this.db,body.runtimeBindingId,Readable.from(image.buffer),'favorite-sticker.webp',image.mimeType,false,true,body.durable === true);
@@ -1405,6 +1412,11 @@ export class OperatorConsoleOperationsService {
     if (body.operation.kind === 'inspect-settings') {
       const [detail, facts] = await Promise.all([run(), this.operatorChatSettingsFacts(context.runtimeBindingId, chatId)]);
       return { ...facts, ...(detail && typeof detail === 'object' ? detail : {}), unreadCount: facts.unreadCount, markedUnread: facts.markedUnread };
+    }
+    if (body.operation.kind === 'message' && body.operation.action === 'unfavorite-sticker') {
+      const result = await run();
+      this.favoriteStickerImages.observePage(context, 0, { items: [] });
+      return result;
     }
     return run();
   }

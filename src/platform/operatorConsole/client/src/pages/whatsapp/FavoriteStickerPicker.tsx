@@ -1,15 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, LoadingIndicator } from '#ui';
 import { Plus } from '#ui/icons';
+import { ImageOff } from 'lucide-react';
 import { api, errorMessage, withQueryParams } from '../../api/client';
+import { favoriteStickerImageQueue } from './favoriteStickerImageQueue';
 
 interface StickerPage { items: Array<{ id: string }>; hasMore: boolean; nextOffset: number }
 interface RecentSticker { id: string; filename: string; mimeType: string; sizeBytes: number }
 
-export function FavoriteStickerPicker({ runtimeBindingId, disabled, onPick, composer }: {
+interface FavoriteStickerPickerProps {
   runtimeBindingId: string; disabled?: boolean; onPick(id: string): Promise<void>;
   composer?: { onRecent(item: RecentSticker): void; onNew(): void };
-}) {
+}
+
+export function FavoriteStickerPicker(props: FavoriteStickerPickerProps) {
+  return <StickerPicker key={props.runtimeBindingId} {...props}/>;
+}
+
+function StickerPicker({ runtimeBindingId, disabled, onPick, composer }: FavoriteStickerPickerProps) {
   const pt = navigator.language.startsWith('pt');
   const showRecents = Boolean(composer);
   const [offset, setOffset] = useState(0);
@@ -21,6 +29,36 @@ export function FavoriteStickerPicker({ runtimeBindingId, disabled, onPick, comp
   const [error, setError] = useState('');
   const [recentError, setRecentError] = useState(false);
   const [selecting, setSelecting] = useState('');
+  const [previews, setPreviews] = useState<ReadonlyMap<string, string | null>>(() => new Map());
+  const imageQueue = useRef<ReturnType<typeof favoriteStickerImageQueue>>(null);
+  const favoriteGrid = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const queue = favoriteStickerImageQueue(runtimeBindingId, setPreviews);
+    imageQueue.current = queue;
+    return () => queue.close();
+  }, [runtimeBindingId]);
+  useEffect(() => {
+    const queue = imageQueue.current;
+    const grid = favoriteGrid.current;
+    if (!queue || !grid) return;
+    queue.update(items.map(item => item.id));
+    if (!items.length || typeof IntersectionObserver === 'undefined') return;
+
+    let observing = true;
+    const options = { rootMargin: '120px 0px', scrollMargin: '120px 0px' };
+    const observer = new IntersectionObserver(entries => {
+      if (!observing) return;
+      queue.setVisibility(entries.flatMap(entry => {
+        const id = (entry.target as HTMLElement).dataset.stickerId;
+        return id === undefined ? [] : [{ id, near: entry.isIntersecting }];
+      }));
+    }, options);
+    for (const tile of grid.querySelectorAll('[data-sticker-id]')) observer.observe(tile);
+    return () => {
+      observing = false;
+      observer.disconnect();
+    };
+  }, [items, runtimeBindingId]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -65,16 +103,25 @@ export function FavoriteStickerPicker({ runtimeBindingId, disabled, onPick, comp
     {error && <Alert tone="error" title={error} action={<Button size="small" onClick={reload}>{pt ? 'Tentar novamente' : 'Retry'}</Button>}/>}
     {loading && !items.length ? <LoadingIndicator/> : !items.length && !error
       ? <Empty compact description={pt ? 'Esta conta ainda não tem autocolantes favoritos' : 'No favourite stickers on this account'}/> : null}
-    <div className="favorite-sticker-grid">{items.map((sticker, index) => <Button key={sticker.id} variant="text"
-      aria-label={pt ? `Escolher autocolante favorito ${index + 1}` : `Choose favourite sticker ${index + 1}`}
-      disabled={disabled || Boolean(selecting)} onClick={() => {
-        setSelecting(sticker.id);
-        setError('');
-        void onPick(sticker.id).catch(cause => setError(errorMessage(cause))).finally(() => setSelecting(''));
-      }}>
-      <img loading="lazy" src={withQueryParams(`/api/v1/whatsapp/stickers/favorites/${sticker.id}/image`, { runtimeBindingId })} alt=""/>
-      {selecting === sticker.id && <LoadingIndicator size="small"/>}
-    </Button>)}</div>
+    <div className="favorite-sticker-grid" ref={favoriteGrid}>{items.map((sticker, index) => {
+      const preview = previews.get(sticker.id);
+      return <Button key={sticker.id} variant="text" data-sticker-id={sticker.id}
+        aria-label={pt ? `Escolher autocolante favorito ${index + 1}` : `Choose favourite sticker ${index + 1}`}
+        disabled={disabled || Boolean(selecting)} onFocus={event => {
+          if (preview !== undefined) return;
+          event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          imageQueue.current?.setVisibility([{ id: sticker.id, near: true }]);
+        }} onClick={() => {
+          setSelecting(sticker.id);
+          setError('');
+          void onPick(sticker.id).catch(cause => setError(errorMessage(cause))).finally(() => setSelecting(''));
+        }}>
+        {preview === undefined ? <LoadingIndicator size="small" aria-hidden="true"/>
+          : preview === null ? <ImageOff size={20} className="text-dim-fg" aria-hidden="true"/>
+          : <img src={preview} alt="" onError={() => imageQueue.current?.failed(sticker.id, preview)}/>}
+        {selecting === sticker.id && <LoadingIndicator size="small"/>}
+      </Button>;
+    })}</div>
     {page?.hasMore && <Button fullWidth busy={loading} onClick={() => setOffset(page.nextOffset)}>
       {pt ? 'Carregar mais autocolantes' : 'Load more stickers'}
     </Button>}
