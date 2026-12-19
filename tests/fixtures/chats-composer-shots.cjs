@@ -218,7 +218,7 @@ const shots = [
   ['36-private-chat-typing', ana + '&live=typing', 1440, 1000],
   ['37-group-chat-typing', '/chats?runtimeBindingId=mara&chatId=' + W(neighbourId) + '&live=typing', 1440, 1000],
   ['38-chat-notification-settings', '/operator-console/notifications?live=preferences', 1440, 1000,
-    ['button[aria-label="Attention options"]', '::-p-aria([name="Notification settings"][role="menuitem"])']],
+    ['button[aria-label="Attention options"]', '::-p-aria([name="Notification Settings"][role="menuitem"])']],
   ['39-live-list-phone', list, 412, 915],
   ['40-private-chat-phone', ana + '&live=online', 412, 915],
   ...composerStates.flatMap((state, index) => [
@@ -415,7 +415,7 @@ async function checkLiveShot(page, name) {
   if (name.startsWith('38-')) {
     await waitForState(page, 'Expected the chat notification settings drawer with all three switches checked',
       notificationState, state => state.switches.every(control => control.checked === 'true' && control.visible && !control.disabled) &&
-        state.dialogs.some(dialog => dialog.includes('Notification settings') && dialog.includes('Your browser blocked notifications')));
+        state.dialogs.some(dialog => dialog.includes('Notification Settings') && dialog.includes('Your browser blocked notifications')));
   }
   if (/^(39|40)-/.test(name)) {
     assert.equal(await page.evaluate(() => innerWidth), 412);

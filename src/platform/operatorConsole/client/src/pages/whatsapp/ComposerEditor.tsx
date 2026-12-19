@@ -104,6 +104,8 @@ function ComposerEditorContent(props: ComposerEditorProps) {
   const latest = useRef(props);
   latest.current = props;
   const emitted = useRef(props.value);
+  // The parent echoes the original objects. Weak references let skipped echoes be collected.
+  const editorValues = useRef(new WeakSet<ComposerValue>());
   const cachedSelection = useRef<RangeSelection | null>(null);
   const chooseByPointer = useRef<(index: number, trusted: boolean) => void>(() => {});
   const toolbar = useRef<HTMLDivElement>(null);
@@ -127,14 +129,14 @@ function ComposerEditorContent(props: ComposerEditorProps) {
   }, [editor, props.disabled]);
 
   useEffect(() => {
-    if (equalValue(props.value, emitted.current)) return;
+    if (props.value === emitted.current || editorValues.current.has(props.value)) return;
     emitted.current = props.value;
     cachedSelection.current = null;
     dismissedQuery.current = null;
     setMenu(null);
     setSelectionRect(null);
     editor.update(() => {
-      $writeComposer(latest.current.value);
+      $writeComposer(props.value);
       $setSelection(null);
     }, { tag: externalValue, discrete: true });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
@@ -236,6 +238,7 @@ function ComposerEditorContent(props: ComposerEditorProps) {
           const value = $readComposer();
           if (!equalValue(value, emitted.current)) {
             emitted.current = value;
+            editorValues.current.add(value);
             latest.current.onChange(value, trustedInput.current || tags.has(operatorEdit));
           }
         }

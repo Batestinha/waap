@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
+import * as React from 'react';
 import { createEmptyHistoryState, registerHistory } from '@lexical/history';
 import { registerPlainText } from '@lexical/plain-text';
 import {
   $getRoot, $getSelection, $isRangeSelection, createEditor, COMMAND_PRIORITY_HIGH, DELETE_CHARACTER_COMMAND, HISTORY_PUSH_TAG,
   KEY_ENTER_COMMAND, PASTE_COMMAND, REDO_COMMAND, RootNode, UNDO_COMMAND,
 } from 'lexical';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sessionDrafts } from '../../app/sessionDrafts';
+import { ComposerEditor } from './ComposerEditor';
 import {
   $composerOffset, $deleteComposerMention, $formatComposer, $insertComposerText, $readComposer, $selectComposer, $styleComposer, $writeComposer,
   ComposerMentionNode, mentionedWids, restoreMentionTokens, type ComposerValue,
@@ -21,6 +23,22 @@ import { composerPreview } from './composerPreview';
 const rita = { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' };
 const tomas = { value: '351910000202@lid', label: 'Tomás Pereira' };
 
+const hooks = vi.hoisted(() => ({
+  editor: vi.fn(),
+  effect: vi.fn(),
+  memo: vi.fn(),
+  ref: vi.fn(),
+}));
+vi.mock('react', async importOriginal => ({
+  ...await importOriginal<typeof React>(),
+  useEffect: hooks.effect,
+  useLayoutEffect: hooks.effect,
+  useMemo: hooks.memo,
+  useRef: hooks.ref,
+  useState: (initial: unknown) => [initial, () => {}],
+}));
+vi.mock('@lexical/react/LexicalComposerContext', () => ({ useLexicalComposerContext: hooks.editor }));
+
 function setup(text: string, value: Partial<ComposerValue> = {}) {
   const editor = createEditor({ nodes: [ComposerMentionNode], onError: error => { throw error; } });
   registerPlainText(editor);
@@ -33,6 +51,115 @@ function setup(text: string, value: Partial<ComposerValue> = {}) {
   const edit = (operation: () => void) => editor.update(operation, { discrete: true, tag: HISTORY_PUSH_TAG });
   return { editor, edit, read: () => editor.getEditorState().read(() => $readComposer()) };
 }
+
+describe('composer value synchronization', () => {
+  const cleanups: (() => void)[] = [];
+  afterEach(() => {
+    cleanups.splice(0).reverse().forEach(cleanup => cleanup());
+    vi.unstubAllGlobals();
+  });
+
+  function mount(text = '') {
+    // Run the component's effects with real Lexical state and no browser DOM.
+    const { editor, edit } = setup(text);
+    const onChange = vi.fn<(value: ComposerValue) => void>();
+    const renderEffects: (() => void)[] = [];
+    const refs: { current: unknown }[] = [];
+    const dependencies: (readonly unknown[])[] = [];
+    let refIndex = 0;
+    let effectIndex = 0;
+    hooks.editor.mockReturnValue([editor]);
+    hooks.ref.mockImplementation(initial => refs[refIndex++] ??= { current: initial });
+    hooks.memo.mockImplementation((create: () => unknown) => hooks.ref(create()).current);
+    hooks.effect.mockImplementation((effect: () => void | (() => void), deps: readonly unknown[]) => {
+      const previous = dependencies[effectIndex];
+      dependencies[effectIndex++] = deps;
+      if (!previous || deps.some((dep, index) => !Object.is(dep, previous[index]))) renderEffects.push(() => {
+        const cleanup = effect();
+        if (cleanup) cleanups.push(cleanup);
+      });
+    });
+    vi.stubGlobal('React', React);
+
+    function render(value: ComposerValue) {
+      refIndex = effectIndex = 0;
+      const { props: { children } } = ComposerEditor({
+        label: 'Message', placeholder: '', disabled: false, formattable: true, sendOnEnter: true,
+        value, handleRef, onChange, onSend: () => {},
+      });
+      children.type(children.props);
+      renderEffects.splice(0).forEach(effect => effect());
+    }
+
+    const handleRef = { current: null };
+    const outside = (next: string) => render({ text: next, tokens: [], mentionAll: false });
+    outside(text);
+    return {
+      edit,
+      outside,
+      insert: (input: string) => edit(() => $insertComposerText(input)),
+      echo: (index: number) => render(onChange.mock.calls[index]![0]),
+      read: () => editor.getEditorState().read(() => {
+        const selection = $getSelection();
+        return {
+          text: $readComposer().text,
+          caret: $isRangeSelection(selection) && selection.isCollapsed() ? $composerOffset(selection.anchor, false) : null,
+        };
+      }),
+    };
+  }
+
+  it('keeps fast edits and the caret as the parent echoes older edits in order', () => {
+    const { insert, echo, read } = mount();
+    insert('@');
+    insert('R');
+    echo(0);
+    expect(read()).toEqual({ text: '@R', caret: 2 });
+    insert('i');
+    echo(1);
+    expect(read()).toEqual({ text: '@Ri', caret: 3 });
+    insert('t');
+    echo(2);
+    echo(3);
+    expect(read()).toEqual({ text: '@Rit', caret: 4 });
+  });
+
+  it('keeps the text and caret when the parent skips intermediate edits', () => {
+    const { insert, echo, read } = mount();
+    insert('@');
+    insert('R');
+    insert('i');
+    echo(1);
+    expect(read()).toEqual({ text: '@Ri', caret: 3 });
+    insert('t');
+    echo(3);
+    expect(read()).toEqual({ text: '@Rit', caret: 4 });
+  });
+
+  it('clears after sending even when an empty edit and a newer edit are pending', () => {
+    const { edit, insert, echo, outside, read } = mount('Draft');
+    edit(() => $selectComposer(0, 5).removeText());
+    insert('@');
+    expect(read()).toEqual({ text: '@', caret: 1 });
+    outside('');
+    expect(read()).toEqual({ text: '', caret: null });
+    echo(1);
+    expect(read()).toEqual({ text: '', caret: null });
+  });
+
+  it('restores text that the parent already echoed while a newer edit is pending', () => {
+    const { insert, echo, outside, read } = mount();
+    insert('@');
+    echo(0);
+    expect(read()).toEqual({ text: '@', caret: 1 });
+    insert('R');
+    expect(read()).toEqual({ text: '@R', caret: 2 });
+    outside('@');
+    expect(read()).toEqual({ text: '@', caret: null });
+    echo(1);
+    expect(read()).toEqual({ text: '@', caret: null });
+  });
+});
 
 describe('composer preview', () => {
   function styles(text: string) {
