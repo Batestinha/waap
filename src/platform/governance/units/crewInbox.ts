@@ -180,13 +180,37 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
       ...(sender ? { defaultSender: sender.bindingId } : {}), fixture: false, former: false, dismantled: false, ignored: false,
       ...(person.aliases.length ? { aliases: person.aliases } : {}) };
   });
-  // Archived chats nobody above claims: a private chat with a stranger, a group the crew no longer tracks.
+  // Archived chats nobody above claims: a private chat with a stranger or a group outside the directory.
+  const archivedGroups = new Map<string, InboxChat>();
   for (const chat of archived) if (!used.has(chat.chatId) && !known.has(chat.chatId)) {
     const entry: InboxChat = { id: chat.chatId, kind: chat.private ? 'personal' : 'group', title: chat.title || chat.chatId,
       ...(chat.private && phoneOf(chat.chatId) ? { phone: phoneOf(chat.chatId) } : {}), lastMessageAt: chat.lastMessageAt, messageCount: chat.messageCount,
       bots: ids.map(bindingId => ({ bindingId, present: chat.private && Boolean(privateWith.get(chat.chatId)?.has(bindingId)), acts: false })),
       fixture: false, former: !chat.private && chat.retired, dismantled: false, ...(!chat.private && chat.retired ? { departure: 'unknown' as const } : {}), ignored: false };
+    if (!chat.private && !chat.retired) archivedGroups.set(entry.id, entry);
     (chat.private ? people : groups).push(entry);
+  }
+  if (ids.length && archivedGroups.size) {
+    const archivedGroupIds = [...archivedGroups.keys()];
+    const memberships = await db.$queryRaw<Array<{
+      runtimeBindingId: string; chatId: string; enrollmentStatus: EnrollmentStatus; whatsAppDeparture: string | null; botIsMember: boolean | null;
+    }>>`
+      SELECT g."runtimeBindingId", g."chatId", g."enrollmentStatus", g."whatsAppDeparture",
+        (SELECT s."botIsMember" FROM "GroupCapabilitySnapshot" s WHERE s."groupId" = g.id
+         ORDER BY s."checkedAt" DESC, s.id DESC LIMIT 1) AS "botIsMember"
+      FROM "GroupRegistry" g
+      WHERE g."runtimeBindingId" = ANY(${ids}::text[]) AND g."chatId" = ANY(${archivedGroupIds}::text[])
+    `;
+    for (const row of memberships) {
+      if ((row.enrollmentStatus !== EnrollmentStatus.DISCOVERED && row.enrollmentStatus !== EnrollmentStatus.ENROLLED) ||
+          row.whatsAppDeparture !== null || row.botIsMember === false) continue;
+      const bot = archivedGroups.get(row.chatId)?.bots.find(bot => bot.bindingId === row.runtimeBindingId);
+      if (bot) bot.present = true;
+    }
+    for (const chat of archivedGroups.values()) {
+      const sender = chat.bots.find(bot => bot.present);
+      if (sender) chat.defaultSender = sender.bindingId;
+    }
   }
 
   const items: InboxItem[] = [

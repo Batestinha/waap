@@ -16,7 +16,7 @@ export function archiveSendQuoteResolver(db: Pick<PrismaClient, '$queryRaw'>, ru
         SELECT id FROM "WaIdentity" WHERE wid IN (${chat}, ${phoneAlias})
         UNION SELECT "identityId" FROM "WaIdentityAlias" WHERE wid IN (${chat}, ${phoneAlias})
       )
-      SELECT unnest(ARRAY[${chat}, ${phoneAlias}]::text[])
+      SELECT unnest(ARRAY[${chat}, ${phoneAlias}]::text[]) AS wid
       UNION
       SELECT spelling.wid FROM matches
       JOIN "WaIdentity" identity ON identity.id = matches.id

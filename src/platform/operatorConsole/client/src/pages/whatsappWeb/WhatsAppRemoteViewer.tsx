@@ -464,6 +464,7 @@ export function WhatsAppRemoteViewer(props: {
       <div
         ref={frameBoxRef}
         className={`whatsapp-web-frame-shell ${canSendInput ? 'interactive' : ''}`}
+        data-display={onDevice ? 'primary-device' : 'web'}
         tabIndex={0}
         onContextMenu={(event) => { if (canSendInput) event.preventDefault(); }}
         onPointerDown={(event) => {
@@ -763,17 +764,20 @@ function imagePoint(event: MouseEvent<HTMLElement>): { x: number; y: number } | 
 }
 
 function imagePointFromElement(element: HTMLElement, clientX: number, clientY: number): { x: number; y: number } | null {
-  const video = element.querySelector<HTMLVideoElement>('video.whatsapp-web-media-video.decoded');
-  if (video?.videoWidth && video.videoHeight) {
-    return remotePoint(video.getBoundingClientRect(), { width: video.videoWidth, height: video.videoHeight }, { x: clientX, y: clientY });
-  }
   const image = element.querySelector<HTMLImageElement>('img.whatsapp-web-frame');
-  if (!image) return null;
-  const rect = image.getBoundingClientRect();
-  return remotePoint(rect, {
+  const previewViewport = image ? {
     width: Number(image.dataset.viewportWidth) || image.naturalWidth,
     height: Number(image.dataset.viewportHeight) || image.naturalHeight
-  }, {x:clientX, y:clientY});
+  } : null;
+  const client = { x: clientX, y: clientY };
+  const video = element.querySelector<HTMLVideoElement>('video.whatsapp-web-media-video.decoded');
+  if (video?.videoWidth && video.videoHeight) {
+    const raster = { width: video.videoWidth, height: video.videoHeight };
+    // Web reuses the CSS viewport reported in the JPEG preview. Primary's raw video tracks the device pixels.
+    const viewport = element.dataset.display === 'web' && previewViewport ? previewViewport : raster;
+    return remotePoint(video.getBoundingClientRect(), viewport, client, raster);
+  }
+  return image && previewViewport ? remotePoint(image.getBoundingClientRect(), previewViewport, client) : null;
 }
 
 function mouseButton(button: number): 'left' | 'middle' | 'right' {
