@@ -18,6 +18,7 @@ interface RelationshipProps {
   dependencies: unknown;
   integrations: unknown;
   names: Map<string, string>;
+  completeCatalog: boolean;
 }
 
 function relationships(value: unknown): Relationship[] {
@@ -38,9 +39,13 @@ function relationships(value: unknown): Relationship[] {
 
 function relationshipGroups(props: RelationshipProps) {
   const dependencies = relationships(props.dependencies);
+  // Published manifests can outlive a peer. Keep missing requirements visible and
+  // preserve optional peers when a source could not be checked.
+  const optional = [...relationships(props.integrations), ...dependencies.filter(row => row.optional)]
+    .filter(row => !props.completeCatalog || props.names.has(row.pluginId) || row.installedVersion || row.removing);
   return [
     { label: 'Requires', required: true, rows: dependencies.filter(row => !row.optional) },
-    { label: 'Supports', required: false, rows: [...relationships(props.integrations), ...dependencies.filter(row => row.optional)] }
+    { label: 'Supports', required: false, rows: optional }
   ].filter(group => group.rows.length);
 }
 
