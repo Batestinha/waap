@@ -1,6 +1,7 @@
 /** Tab-local drafts are discarded when the authenticated session ends. */
 const texts=new Map<string,string>();
 const records=new Map<string,unknown>();
+const composerMarks = new Map<string, { text: string; updatedAt: number }>();
 let generation=0;
 let revision = 0;
 const listeners = new Set<() => void>();
@@ -23,6 +24,11 @@ export const sessionDrafts={
   },
   read:<T,>(key:string)=>records.get(key) as T|undefined,
   save:(key:string,value:unknown,expectedGeneration:number)=>{if(generation === expectedGeneration)records.set(key,value);},
+  composerMark: (key: string) => composerMarks.get(key),
+  markComposer: (key: string, text: string, updatedAt: number) => {
+    composerMarks.set(key, { text, updatedAt });
+    notify();
+  },
   generation:()=>generation,
-  clear:()=>{generation++;texts.clear();records.clear();notify();}
+  clear:()=>{generation++;texts.clear();records.clear();composerMarks.clear();notify();}
 };

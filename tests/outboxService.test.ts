@@ -22,6 +22,41 @@ const SELECTED_AT = new Date('2026-09-01T10:00:00.000Z');
 const SENT_AT = new Date('2026-09-01T10:00:00.125Z');
 
 describe('OutboxService delivery selection', () => {
+  it('passes the operator text preview to the transport', async () => {
+    const urlPreview = { url: 'https://example.test/map', title: 'Trail map', description: 'Route and stops' };
+    const text = `See ${urlPreview.url}`;
+    const row = outboxRow({ payloadJson: { kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'text', text, urlPreview } } });
+    const transport = transportMock();
+    await expect(outboxService(sendDb(row)).sendNext(transport)).resolves.toMatchObject({ kind: 'sent' });
+    expect(transport.sendText).toHaveBeenCalledExactlyOnceWith(row.chatId, text, expect.objectContaining({ urlPreview }));
+  });
+
+  it.each(['media', 'document'])('passes operator caption mentions to the %s transport', async kind => {
+    const path = resolve('tests/outboxService.test.ts');
+    const buffer = await readFile(path);
+    const file = { filename: 'trail.jpg', mimeType: 'image/jpeg', buffer };
+    const caption = 'Hello @123';
+    const mentionedWids = ['123@lid'];
+    const row = outboxRow({ chatId: 'group@g.us', payloadJson: {
+      kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind, attachmentId: 'attachment', caption, mentionedWids, mentionAll: true }
+    } });
+    const db = {
+      ...sendDb(row),
+      operatorConsoleAttachment: { findFirst: vi.fn(async () => ({
+        path, sha256: createHash('sha256').update(buffer).digest('hex'), filename: file.filename, mimeType: file.mimeType
+      })) }
+    };
+    const transport = transportMock();
+    const send = vi.fn(async () => ({ messageId: 'sent' }));
+    if (kind === 'media') transport.sendMedia = send;
+    else transport.sendDocument = send;
+
+    await expect(outboxService(db).sendNext(transport)).resolves.toMatchObject({ kind: 'sent' });
+    expect(send).toHaveBeenCalledExactlyOnceWith(row.chatId, file, expect.objectContaining({ caption, mentionedWids, mentionAll: true }));
+  });
+
   it('passes a required quote for an existing operator outbox payload and surfaces the send failure', async () => {
     const quotedChatId = 'group@g.us';
     const quotedMessageId = 'false_group@g.us_original_123@lid';

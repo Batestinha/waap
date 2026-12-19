@@ -175,6 +175,10 @@ async function serveAssets(root) {
   return server;
 }
 
+const composerChat = '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us');
+const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview'];
+const composerInput = '.composer-editor-input[role="textbox"]';
+
 const shots = [
   ['01-chats-list', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000],
   ['02-group-open-send-as', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000],
@@ -214,9 +218,13 @@ const shots = [
   ['36-private-chat-typing', ana + '&live=typing', 1440, 1000],
   ['37-group-chat-typing', '/chats?runtimeBindingId=mara&chatId=' + W(neighbourId) + '&live=typing', 1440, 1000],
   ['38-chat-notification-settings', '/operator-console/notifications?live=preferences', 1440, 1000,
-    ['button[aria-label="Attention options"]', '::-p-aria([name="Notification settings"][role="menuitem"])']],
+    ['button[aria-label="Attention options"]', '::-p-aria([name="Notification Settings"][role="menuitem"])']],
   ['39-live-list-phone', list, 412, 915],
-  ['40-private-chat-phone', ana + '&live=online', 412, 915]
+  ['40-private-chat-phone', ana + '&live=online', 412, 915],
+  ...composerStates.flatMap((state, index) => [
+    [`${41 + index * 2}-composer-${state}-desktop`, composerChat, 1440, 1000],
+    [`${42 + index * 2}-composer-${state}-phone`, composerChat, 412, 915]
+  ])
 ];
 
 async function waitForState(page, description, read, matches) {
@@ -407,7 +415,7 @@ async function checkLiveShot(page, name) {
   if (name.startsWith('38-')) {
     await waitForState(page, 'Expected the chat notification settings drawer with all three switches checked',
       notificationState, state => state.switches.every(control => control.checked === 'true' && control.visible && !control.disabled) &&
-        state.dialogs.some(dialog => dialog.includes('Notification settings') && dialog.includes('Your browser blocked notifications')));
+        state.dialogs.some(dialog => dialog.includes('Notification Settings') && dialog.includes('Your browser blocked notifications')));
   }
   if (/^(39|40)-/.test(name)) {
     assert.equal(await page.evaluate(() => innerWidth), 412);
@@ -463,6 +471,66 @@ async function clickTarget(page, target) {
   }
 }
 
+async function checkComposerShot(page, name) {
+  const frame = await archiveFrame(page);
+  await page.waitForSelector(composerInput, { visible: true });
+  await page.click(composerInput);
+  if (name.includes('link-preview')) {
+    await page.keyboard.type('Here is the route https://walks.example/trail-map');
+    const preview = '.composer-link-preview[aria-label="Link preview"]';
+    await page.waitForSelector(preview + ' button[aria-label="Dismiss link preview"]', { visible: true });
+    assert.match(await page.$eval(preview, node => node.textContent), /Saturday trail map.*water stops.*walks\.example/);
+    return;
+  }
+  if (name.includes('edit-mode')) {
+    await page.keyboard.press('ArrowUp');
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Bring a map.');
+    assert.match(await page.$eval(composerInput, node => node.textContent), /Bring a map\.$/);
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"] button[aria-label="Cancel edit"]', { visible: true });
+    return;
+  }
+  if (name.includes('caption-mention')) {
+    await page.waitForSelector(composerInput + '[aria-autocomplete="list"]', { visible: true });
+    await frame.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['fixture'], 'trail.jpg', { type: 'image/jpeg' }));
+      document.querySelector('#messages-panel').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    });
+    await page.waitForSelector('.composer-content-editor ::-p-text(trail.jpg)', { visible: true });
+    await page.click(composerInput);
+  }
+  if (name.includes('drop-overlay')) {
+    await page.keyboard.type('Photo from the trail');
+    await frame.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['fixture'], 'trail.jpg', { type: 'image/jpeg' }));
+      document.querySelector('#messages-panel').dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    });
+    await page.waitForSelector('.composer-drop-overlay[role="status"]', { visible: true });
+    return;
+  }
+  await page.keyboard.type(name.includes('-mentions-') ? '@' : '@Rit');
+  await page.waitForSelector('.composer-mention-menu [role="option"][aria-selected="true"]', { visible: true });
+  if (name.includes('-mentions-')) {
+    assert.equal(await page.$eval(composerInput, node => node.getAttribute('aria-activedescendant')), 'chat-composer-mentions-0');
+    return;
+  }
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.composer-editor-input .composer-mention', { visible: true });
+  assert.equal(await page.$eval('.composer-mention', node => node.textContent), '@Rita Alves');
+  await page.keyboard.type('Meet at *nine* by the station');
+  await page.waitForSelector('.composer-editor-input [style*="font-weight"]', { visible: true });
+  if (name.includes('selection-toolbar')) {
+    await page.keyboard.down('Shift');
+    for (let i = 0; i < 'station'.length; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.up('Shift');
+    await page.waitForSelector('.composer-selection-toolbar [role="toolbar"]', { visible: true });
+  }
+}
+
 async function checkShot(page, name, click) {
   if (name === '04-settings-group' || name === '06-settings-community') {
     await page.waitForSelector('.whatsapp-info-row[data-info-page="bots"]', { visible: true });
@@ -491,9 +559,10 @@ async function checkShot(page, name, click) {
   if (/^(05|07)-/.test(name)) await page.waitForSelector('input[aria-label="Profile name"]', { visible: true });
   if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
   if (name.startsWith('17-')) await page.waitForSelector('.plugin-tool-result', { visible: true });
-  if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value.includes('Forecast for Sintra'));
+  if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
   if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
   if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
+  if (composerStates.some(state => name.includes(`-composer-${state}-`))) await checkComposerShot(page, name);
 }
 
 async function runShot(browser, origin, [name, url, width, height, click]) {

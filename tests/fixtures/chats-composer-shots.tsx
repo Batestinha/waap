@@ -7,7 +7,6 @@ import { WhatsAppWebOverlayProvider } from '../../src/platform/operatorConsole/c
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AccountContextProvider } from '../../src/platform/operatorConsole/client/src/app/AccountContext';
 import { OperatorLayout } from '../../src/platform/operatorConsole/client/src/layout/OperatorLayout';
-import { sessionDrafts } from '../../src/platform/operatorConsole/client/src/app/sessionDrafts';
 import { ChatNotificationOwner } from '../../src/platform/operatorConsole/client/src/pages/notifications/chatNotifications';
 import { PageRouter } from '../../src/platform/operatorConsole/client/src/app/routes';
 import { workspacePresentation } from '../../src/platform/operatorConsole/workspacePresentation';
@@ -23,6 +22,9 @@ const livePreview = params.get('live');
 const anaId = '351910000412@s.whatsapp.net';
 const neighbourId = 'neigh@g.us';
 const liveMarker = '2026-12-11T11:54:00.000Z';
+const draftChatId = '351910000158@s.whatsapp.net';
+const storedDraft = { updatedAt: Date.now() - 15000,
+  draft: { text: 'Can you bring a water bottle?', mentions: [], mentionAll: false, reply: null } };
 
 const raw = [
   { id: 'chat-archive', path: '/whatsapp/archive', title: 'Conversations', navLabel: 'Conversations', renderer: 'chatArchive', runtimeContext: 'single-required' },
@@ -114,7 +116,8 @@ const liveChats: InboxChat[] = [
     unreadCount: null, mutedUntil: '2099-01-01T00:00:00Z',
     lastMessage: { ...msg(0.02, 'Mara', 'Your place is confirmed.'), delivery: 'delivered' }
   }),
-  livePerson('351910000158', 'Eva Lopes', 0.03, { unreadCount: 0 }),
+  livePerson('351910000158', 'Eva Lopes', 0.03, { unreadCount: 0,
+    drafts: [{ runtimeBindingId: 'mara', chatId: draftChatId, text: storedDraft.draft.text, updatedAt: storedDraft.updatedAt }] }),
   livePerson('351910000222', 'Carla Dias', 0.04, {
     unreadCount: 0, favourite: true, listKeys: ['gil:climb'],
     lastMessage: { ...msg(0.04, 'Mara', 'Here is the route.'), delivery: 'sent' }
@@ -132,7 +135,6 @@ const liveChats: InboxChat[] = [
   livePerson('351910000555', 'Inês Rocha', 0.08, { archived: true, unreadCount: 0 })
 ];
 const liveItems = liveChats.map(chat => ({ type: 'chat' as const, chat }));
-if (livePreview) sessionDrafts.set('mara:351910000158@s.whatsapp.net', 'Can you bring a water bottle?');
 
 function inbox(body: any): CrewInbox {
   if (livePreview) {
@@ -294,7 +296,7 @@ if (livePreview === 'preferences') {
 }
 
 (window as any).fetch = async (url: string, opts: any = {}) => {
-  const u = new URL(String(url), location.origin), path = u.pathname, body = opts.body ? JSON.parse(opts.body) : {};
+  const u = new URL(String(url), location.origin), path = u.pathname, body = typeof opts.body === 'string' ? JSON.parse(opts.body) : {};
   const ok = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
   if (path === '/api/v1/accounts') return ok(accountsData);
   if (path === '/api/v1/bots') return ok(directory);
@@ -325,6 +327,13 @@ if (livePreview === 'preferences') {
   if (path === '/api/v1/operator-console/chat-surfaces') return ok(surfaces(u.searchParams.get('chatId') ?? ''));
   if (path === '/api/v1/operator-console/chat-surfaces/draft') return ok(draft(body));
   const chatId = u.searchParams.get('chatId');
+  if (path === '/api/v1/whatsapp/composer-draft') {
+    if (opts.method === 'PUT') return ok({ accepted: true });
+    return ok({ stored: livePreview && chatId === draftChatId && u.searchParams.get('runtimeBindingId') === 'mara' ? storedDraft : null });
+  }
+  if (path === '/api/v1/whatsapp/link-preview') return ok({
+    preview: body.url === 'https://walks.example/trail-map' ? { title: 'Saturday trail map', description: 'Route, meeting point and water stops' } : null
+  });
   if (path === '/api/v1/whatsapp/opening-unread') return ok({
     members: chatId === neighbourId && livePreview ? ['Bernardo Lima', 'Eva Lopes', 'Rui Costa'] : [],
     unread: livePreview && chatId === anaId ? {
@@ -352,8 +361,22 @@ if (livePreview === 'preferences') {
     nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [] });
   if (path === '/api/v1/whatsapp/delivery') return ok([]);
+  if (path === '/api/v1/whatsapp/attachments' && opts.method === 'POST') return ok({
+    id: '57958ee1-7f68-4406-94e9-9e4166d793ab', filename: u.searchParams.get('filename'),
+    mimeType: u.searchParams.get('mimeType'), sizeBytes: opts.body.size
+  });
+  if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
+    (u.searchParams.get('latestOwn') === 'true' || u.searchParams.get('messageId') === 'fixture-walk-3')) {
+    const text = 'Saturday: meet at 9:00 at the station. Forecast: sun, 14 °C.';
+    return ok({ text, actions: [{ id: 'edit', label: 'Edit message' }],
+      message: { providerMessageId: 'message-fixture-walk-3', chatId, senderName: 'Mara', text } });
+  }
   if (path === '/api/v1/whatsapp/native-capabilities') return ok({ controls: [] });
-  if (path === '/api/v1/whatsapp/capabilities') return ok({ mentionOptions: [], refreshIntervalMs: 60000, canSend: true, messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
+  if (path === '/api/v1/whatsapp/capabilities') return ok({ mentionOptions: u.searchParams.get('chatId') === 'walk-sat@g.us' ? [
+    { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
+    { value: '351910000202@s.whatsapp.net', label: 'Tomás Pereira' },
+    { value: '351910000203@s.whatsapp.net', label: 'Mara Lopes' }
+  ] : [], refreshIntervalMs: 60000, canSend: true, messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
     attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
@@ -361,7 +384,8 @@ if (livePreview === 'preferences') {
   if (path === '/api/v1/whatsapp-web/compatibility-target') return ok({ targets: [] });
   if (path === '/api/v1/whatsapp-web/compatibility') return ok({ installed: { revision: 'c3a4f1e09b2d7a55', consoleRevision: null } });
   if (path.startsWith('/api/v1/primary-device/workspace-link')) return ok({ link: null });
-  if (path === '/api/v1/whatsapp/chat-actions') return ok({ muted: false, archived: false, pinned: false, disappearingSeconds: 0 });
+  if (path === '/api/v1/whatsapp/chat-actions') return body.operation?.action === 'edit' ? ok({}) :
+    ok({ muted: false, archived: false, pinned: false, disappearingSeconds: 0 });
   return ok({});
 };
 

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { normalizedMessagePayloadSchema, type GroupCapabilities, type TransportAdapter, type TransportStatusSnapshot } from '../transport/transportTypes';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { isTransportGroupNotFoundError, isTransportGroupNotMemberError } from '../transport/transportErrors';
+import { messagePreviewLimits, messagePreviewUrls, parsePreviewUrl } from '../whatsappControls/messagePreviewUrl';
 
 // Discovered community children need not include this account as a member.
 // Absent/inaccessible groups can also retain local chats to clear or delete.
@@ -101,22 +102,37 @@ const operatorQuoteFields = {
   quotedMessageId: z.string().optional(),
   quotedChatId: operatorChatIdSchema.optional()
 };
+const operatorMentionFields = {
+  mentionedWids: z.array(z.string().min(1)).max(1024).optional(),
+  mentionAll: z.boolean().optional()
+};
+const operatorUrlPreviewSchema = z.object({
+  url: z.string().max(messagePreviewLimits.url).refine(value => Boolean(parsePreviewUrl(value))),
+  title: z.string().min(1).max(messagePreviewLimits.title).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.title),
+  description: z.string().max(messagePreviewLimits.description).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.description)
+}).strict();
 
 export const operatorContentSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('album'),attachmentIds:z.array(z.string().uuid()).min(2).max(10).refine(ids=>new Set(ids).size===ids.length)}).strict(),
   z.object({kind:z.literal('native-web-message'),operation:nativeWebMessageSchema}).strict(),
   z.object({kind:z.literal('native-form-response'),parentMessageId:z.string().min(1).max(250),answers:formAnswersSchema}).strict(),
   z.object({kind:z.literal('native-prompt'),prompt:nativePromptSchema}).strict(),
-  z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),...operatorQuoteFields,mentionedWids:z.array(z.string().min(1)).max(1024).optional(),mentionAll:z.boolean().optional()}).strict(),
-  z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),...operatorQuoteFields}).strict(),
+  z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),urlPreview:operatorUrlPreviewSchema.optional(),...operatorQuoteFields,...operatorMentionFields}).strict(),
+  z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),...operatorQuoteFields,...operatorMentionFields}).strict(),
   z.object({kind:z.literal('sticker-pack'),attachmentIds:z.array(z.string().uuid()).min(1).max(60),name:z.string().trim().min(1).max(128),...operatorQuoteFields}).strict(),
   z.object({kind:z.literal('poll'),question:z.string().min(1).max(1000),options:z.array(z.string().min(1)).min(2).max(12),allowMultipleAnswers:z.boolean().optional()}).strict(),
   z.object({kind:z.literal('event'),title:z.string().trim().min(1).max(1000),description:z.string().max(5000).optional(),location:z.string().max(1000).optional(),startsAt:z.string().datetime(),endsAt:z.string().datetime().optional(),timezone:z.string().min(1).max(100)}).strict(),
   z.object({kind:z.literal('location'),latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),name:z.string().optional(),address:z.string().optional(),...operatorQuoteFields}).strict(),
   z.object({kind:z.literal('contacts'),vcards:z.array(z.string().min(1).max(32000)).min(1).max(20),...operatorQuoteFields}).strict()
-]);
+]).refine(content => !('attachmentId' in content) ||
+  (content.mentionedWids === undefined && content.mentionAll === undefined) ||
+  (content.kind !== 'sticker' && Boolean(content.caption?.trim())),
+{ path: ['caption'], message: 'Mentions require a media or document caption.' })
+.refine(content => content.kind !== 'text' || !content.urlPreview || [...messagePreviewUrls(content.text)].includes(content.urlPreview.url),
+  { path: ['urlPreview', 'url'], message: 'The preview URL must appear in the message.' });
 export type OperatorContent = z.infer<typeof operatorContentSchema>;
-export const operatorSendSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,requestId:z.string().uuid(),content:operatorContentSchema}).strict();
+export const draftUpdatedAtSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+export const operatorSendSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,requestId:z.string().uuid(),content:operatorContentSchema,draftUpdatedAt:draftUpdatedAtSchema.optional()}).strict();
 export const operatorTargetSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema});
 
 export const operatorAttachmentControls = [
