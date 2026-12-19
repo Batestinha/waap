@@ -963,12 +963,21 @@ export class OperatorConsoleOperationsService {
   async operatorCapabilities(input:unknown) {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
-    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {nativeProviders?:Array<{providerId:string;ready:boolean;methods:string[]}>; canSend:boolean};
+    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {
+      nativeProviders?: Array<{ providerId: string; ready: boolean; methods: string[] }>;
+      canSend: boolean;
+      chatControls?: Array<{ id: string }>;
+      messageActions?: string[];
+    };
     // The bot's one WhatsApp connection is whatsmeow: links stored for any other provider are ignored.
     const idle=(snapshot.nativeProviders??[]).filter(p=>!p.ready && p.providerId===WHATSAPP_CONNECTION_PROVIDER_ID).map(p=>p.providerId);
     const linked=idle.length?await this.db.whatsAppProviderLink.findMany({where:{whatsAppAccountId:context.whatsAppAccountId,providerId:{in:idle},status:'LINKED'},select:{providerId:true}}):[];
     const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods))];
-    const value = {...snapshot,nativeMethods};
+    const groupPin = (id: string) => id === 'message:pin-message' || id === 'message:unpin-message';
+    const value = body.chatId.endsWith('@g.us') ? { ...snapshot, nativeMethods } : { ...snapshot, nativeMethods,
+      chatControls: snapshot.chatControls?.filter(control => !groupPin(control.id)),
+      messageActions: snapshot.messageActions?.filter(action => !groupPin(action))
+    };
     const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
     if(cache.size>128)cache.delete(cache.keys().next().value!);
     return value;
@@ -1014,14 +1023,15 @@ export class OperatorConsoleOperationsService {
     const capabilities=(cached?.value??await this.operatorCapabilities(body)) as {canSend:boolean;chatActions:boolean;nativeMethods?:string[];messageActions?:string[];group?:{canDeleteMessages?:boolean}};
     const sender=detail.authorIdentity?.referenceWid || detail.authorWid;
     const senderName=detail.authorIdentity?.displayName || 'Unknown participant';
+    const isGroup = body.chatId.endsWith('@g.us');
     const actions:Array<{id:string;label:string;danger?:boolean}>=[];
     if(capabilities.canSend)actions.push({id:'reply',label:'Reply'});
-    if(sender && !detail.fromMe && body.chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${senderName}`});
+    if(sender && !detail.fromMe && isGroup)actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${senderName}`});
     if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
-    if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
+    if(isGroup && capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
     if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
     const additionalActions = [
-      { id: 'unpin-message', label: 'Unpin message' },
+      ...(isGroup ? [{ id: 'unpin-message', label: 'Unpin message' }] : []),
       { id: 'unstar', label: 'Unstar message' },
       { id: 'keep', label: 'Keep disappearing message' },
       { id: 'unkeep', label: 'Stop keeping message' },
@@ -1245,6 +1255,9 @@ export class OperatorConsoleOperationsService {
 
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
     const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
+    if (body.operation.kind === 'message' && ['pin-message', 'unpin-message'].includes(body.operation.action) && !body.chatId.endsWith('@g.us')) {
+      throw httpError(400, 'Message pinning is available only in group chats.');
+    }
     if (['typing', 'recording', 'clear-presence'].includes(body.operation.kind)) {
       return this.operatorComposerPresence({ runtimeBindingId: body.runtimeBindingId, chatId: body.chatId, kind: body.operation.kind });
     }
@@ -3721,6 +3734,7 @@ export class OperatorConsoleOperationsService {
       ...(parsed.includeTimelineEvents ? { includeTimelineEventTargets: true } : {}) });
     const loaded = await archive.getMessageDetails({
       chatId: parsed.chatId, searchDocumentIds: page.items.map(item => item.searchDocumentId), includeExpired: false,
+      since: criteria.since, until: criteria.until, snapshotAt: new Date(page.pageInfo.asOf),
       stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
     });
     const byId = new Map(loaded.map(detail => [detail.searchDocumentId, detail]));
