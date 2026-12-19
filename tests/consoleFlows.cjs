@@ -325,6 +325,29 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if (process.env.HEADER_ALIGNMENT) {
+    fixtures.appearance.desktop = { theme: 'dark', density: 'comfortable' };
+    for (const hasTouch of [false, true]) {
+      await page.setViewport({ width, height: 900, hasTouch });
+      let previous;
+      for (const path of ['/whatsapp-web', '/operator-notifications', '/chats', '/crews', waapsPath,
+        '/whatsapp-accounts-providers', '/ai-routing', '/scopes', installedPluginsPath]) {
+        await go(path);
+        await page.evaluate(() => document.fonts.ready);
+        const [sidebar, main] = await page.evaluate(() =>
+          ['#operator-sidebar', '[data-workspace-area=main]'].map(parent =>
+            document.querySelector(parent + ' > [data-ui=adwaita-headerbar]').getBoundingClientRect().bottom));
+        assert.equal(main, sidebar, width + ' ' + path + ' header dividers should align');
+        if (previous !== undefined) assert.equal(main, previous, path + ' moved the header divider');
+        previous = main;
+        if (shots) await page.screenshot({path: shots + '/' + width + (hasTouch ? '-touch' : '') + path.replaceAll('/', '-') + '.png',
+          clip: { x: 0, y: 0, width, height: 85 }});
+      }
+    }
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    return;
+  }
   if (process.env.WAAPS_STORE) {
     page.setDefaultTimeout(7500);
     const see = selector => page.waitForSelector(selector, { visible: true });

@@ -50,6 +50,16 @@
 }
 [data-theme] .operator-content:has(.conversation-workspace) { padding: 0; }
 [data-theme] .operator-shell [data-ui="adwaita-headerbar"] { flex-shrink: 0; }
+/* Keep the split header level when a workspace has fewer actions. */
+.operator-shell[data-workspace-desktop] { --operator-action-height: 40px; }
+@media (pointer: coarse) {
+  .operator-shell[data-workspace-desktop] { --operator-action-height: 44px; }
+}
+[data-theme] .operator-shell[data-workspace-desktop] :is(#operator-sidebar, [data-workspace-area="main"]) > [data-ui="adwaita-headerbar"] {
+  /* Allow for both padding edges and the bottom border. */
+  min-block-size: calc(var(--operator-action-height) + 2 * 5px + 1px);
+  padding-block: 5px;
+}
 [data-theme] .operator-shell .top-context-workspace { display: none; }
 [data-theme] .operator-shell :is(.operator-phone-heading .workspace-title, [data-adwaita-header="title"]) {
   font-size: var(--operator-title-size);
