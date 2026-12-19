@@ -1,34 +1,113 @@
 import type { Page } from 'puppeteer';
+import { control } from '../webCompatibility/panelControls';
 
-/** These are the public interface controller and helpers shipped by the pinned client. */
+const INFO_DRAWER = '[data-testid="chat-info-drawer"]';
+const SEARCH_DRAWER = '[data-wabp-part="drawer"]:has(header):has(input[role="textbox"])';
+
+/** Resolve the exact native chat, then use its visible conversation controls. */
 export async function openWhatsAppWebChat(
   page: Page,
   chatId: string,
   panel: 'chat' | 'info' | 'search',
   check: () => void
 ): Promise<void> {
-  const hasHelpers = await page.evaluate(() => {
-    const helpers = (window as unknown as { WWebJS?: { getChat?: unknown } }).WWebJS;
-    return typeof helpers?.getChat === 'function';
-  });
-  check();
-  if (!hasHelpers) {
-    const { LoadUtils } = require('whatsapp-web.js/src/util/Injected/Utils') as { LoadUtils: () => void };
-    await page.evaluate(LoadUtils);
-    check();
-  }
-  const InterfaceController = require('whatsapp-web.js/src/util/InterfaceController') as new (options: { pupPage: Page }) => {
-    openChatWindow(chatId: string): Promise<unknown>;
-    openChatDrawer(chatId: string): Promise<unknown>;
-    openChatSearch(chatId: string): Promise<unknown>;
-  };
   const id = chatId.replace(/@s\.whatsapp\.net$/, '@c.us');
-  const controller = new InterfaceController({ pupPage: page });
-  await controller.openChatWindow(id);
-  check();
-  if (panel === 'info') await controller.openChatDrawer(id);
-  if (panel === 'search') await controller.openChatSearch(id);
-  check();
+  const target = await page.evaluateHandle(async (id) => {
+    type Chat = { id: { _serialized: string }; formattedTitle?: string };
+    type Wid = { _serialized: string };
+    type Modules = {
+      WAWebWidFactory: { createWid(id: string): Wid };
+      WAWebCollections: { Chat: { get(wid: Wid): Chat | undefined } };
+      WAWebApiContact: { getCurrentLid(wid: Wid): Wid | undefined; getPhoneNumber(wid: Wid): Wid | undefined };
+      WAWebFindChatAction: { findOrCreateLatestChat(wid: Wid): Promise<{ chat?: Chat }> };
+      WAWebCmd: { Cmd: { openChatBottom(args: { chat: Chat }): unknown } };
+    };
+    const { require: load } = window as unknown as { require<K extends keyof Modules>(name: K): Modules[K] };
+    const wid = load('WAWebWidFactory').createWid(id);
+    const { Chat: chats } = load('WAWebCollections');
+    const { Cmd } = load('WAWebCmd');
+    let alias: Wid | undefined;
+    let chat = chats.get(wid);
+    if (chat?.id._serialized !== id && (id.endsWith('@c.us') || id.endsWith('@lid'))) {
+      const contacts = load('WAWebApiContact');
+      alias = id.endsWith('@lid') ? contacts.getPhoneNumber(wid) : contacts.getCurrentLid(wid);
+      if (!chat && alias) chat = chats.get(alias);
+    }
+    chat ??= (await Promise.race([
+      load('WAWebFindChatAction').findOrCreateLatestChat(wid),
+      new Promise<undefined>(resolve => setTimeout(resolve, 4_000))
+    ]))?.chat;
+    if (!chat || (chat.id._serialized !== id && chat.id._serialized !== alias?._serialized)) {
+      throw new Error('WhatsApp Web could not find the requested chat.');
+    }
+    const targetChat = chat;
+    const title = chat.formattedTitle;
+    const header = '#main header [data-testid="conversation-info-header-chat-title"]';
+    const matchesHeader = () => Boolean(title && document.querySelector(header)?.textContent === title);
+    return {
+      matchesHeader,
+      async open() {
+        // The native command can keep waiting for history after the conversation is already open.
+        // Watch the header change while the command settles so the rest of the navigation can proceed.
+        const previous = document.querySelector(header)?.textContent;
+        const reached = Promise.resolve(Cmd.openChatBottom({ chat: targetChat }));
+        let observer: MutationObserver | undefined;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            timeout = setTimeout(() => reject(new Error('WhatsApp Web did not open the requested chat.')), 5_000);
+            const verify = () => { if (matchesHeader()) resolve(); };
+            if (title && title !== previous) {
+              observer = new MutationObserver(verify);
+              observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+              verify();
+            }
+            void reached.then(title ? verify : () => resolve(), reject);
+          });
+        } finally {
+          observer?.disconnect();
+          clearTimeout(timeout);
+        }
+      }
+    };
+  }, id);
+  try {
+    check();
+    // At phone widths an existing drawer covers the conversation header.
+    for (const drawer of [SEARCH_DRAWER, INFO_DRAWER]) {
+      const showing = await page.$eval(drawer, element => element.getClientRects().length > 0).catch(() => false);
+      if (!showing) continue;
+      const close = await control(page, drawer + ' header button', drawer === SEARCH_DRAWER ? 'ic-close' : undefined, 3_000);
+      try {
+        check();
+        await close.click();
+      } finally {
+        await close.dispose().catch(() => undefined);
+      }
+      await page.waitForSelector(drawer, { hidden: true, timeout: 3_000 });
+    }
+    check();
+    await target.evaluate(chat => chat.open());
+    check();
+    if (panel === 'chat') return;
+    const button = panel === 'info'
+      ? await control(page, '#main header [data-testid="conversation-info-header-button"]', undefined, 4_000)
+      : await control(page, '#main header button', 'ic-search', 4_000);
+    try {
+      if (!await target.evaluate(chat => chat.matchesHeader())) throw new Error('The active WhatsApp conversation changed.');
+      check();
+      await button.click();
+    } finally {
+      await button.dispose().catch(() => undefined);
+    }
+    check();
+    await page.waitForSelector(panel === 'info' ? INFO_DRAWER : SEARCH_DRAWER + ' input[role="textbox"]', {
+      visible: true, timeout: 4_000
+    }).catch(() => { throw new Error('WhatsApp Web did not show the requested panel.'); });
+    check();
+  } finally {
+    await target.dispose().catch(() => undefined);
+  }
 }
 
 export async function copyClipboardImage(page: Page, authorize: () => void) {

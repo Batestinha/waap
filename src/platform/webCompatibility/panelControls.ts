@@ -7,7 +7,7 @@ export const composer = '#main footer [contenteditable="true"][role="textbox"]';
 
 /** Select only controls whose center can receive a native pointer event. The SVG
  * title identifies an upstream icon independently of WhatsApp's UI language. */
-export async function control(page: Page, selector: string, icon?: string): Promise<ElementHandle<Element>> {
+export async function control(page: Page, selector: string, icon?: string, timeout?: number): Promise<ElementHandle<Element>> {
   const handle = await page.waitForFunction((selector, icon) => {
     for (const node of Array.from(document.querySelectorAll(selector))) {
       if (icon && node.querySelector('svg title')?.textContent !== icon) continue;
@@ -17,7 +17,7 @@ export async function control(page: Page, selector: string, icon?: string): Prom
           node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return node;
     }
     return false;
-  }, {}, selector, icon);
+  }, timeout === undefined ? {} : { timeout }, selector, icon);
   return handle.asElement() as ElementHandle<Element>;
 }
 

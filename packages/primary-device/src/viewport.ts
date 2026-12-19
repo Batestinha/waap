@@ -882,6 +882,7 @@ export class Viewport {
           (front.lock !== 'pinned' && front.lock !== 'locked')) {
         throw new ViewportError(409, 'not-shown', 'Switch to the verified WhatsApp screen first.');
       }
+      return front.component;
     };
     this.navigating = session;
     return this.enqueueInput(async () => {
