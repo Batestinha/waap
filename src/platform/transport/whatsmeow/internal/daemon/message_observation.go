@@ -167,6 +167,9 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		return messageIngestResult{action: messageIngestIgnore, sourceEventID: projection.sourceEventID}
 	}
 
+	if state.bestMessage.AlbumAssociation != nil && projection.message.AlbumAssociation == nil {
+		projection.message.AlbumAssociation = state.bestMessage.AlbumAssociation
+	}
 	revision := semanticMessageRevision(projection.message)
 	if ownImmutableMessageMutation(projection.message) {
 		// A receipt and its echo can use different account/device addresses and display names.
@@ -194,6 +197,12 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		if keepBest {
 			candidate = state.bestMessage
 			revision = state.bestRevision
+			if candidate.AlbumAssociation == nil && projection.message.AlbumAssociation != nil {
+				candidate.AlbumAssociation = projection.message.AlbumAssociation
+				revision = semanticMessageRevision(candidate)
+				state.bestMessage = candidate
+				state.bestRevision = revision
+			}
 			quality = state.bestQuality
 			mutation = state.bestMutation
 			mutationAt = state.bestMutationAt
@@ -781,6 +790,7 @@ func (s *Server) upsertJournalMessageLocked(
 
 func semanticMessageRevision(message rpc.NormalizedMessage) string {
 	semantic := struct {
+		AlbumAssociation  *rpc.AlbumAssociation `json:",omitempty"`
 		ID                string
 		ChatID            string
 		AuthorWID         string
@@ -798,6 +808,7 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 		Reaction          *rpc.NormalizedMessageReaction
 		Context           string
 	}{
+		AlbumAssociation:  message.AlbumAssociation,
 		ID:                message.ID,
 		ChatID:            message.ChatID,
 		AuthorWID:         message.AuthorWID,

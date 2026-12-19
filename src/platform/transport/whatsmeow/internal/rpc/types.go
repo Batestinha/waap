@@ -838,7 +838,13 @@ type NativeMessageContent struct {
 	Tables   [][]NativeTableRow `json:"tables,omitempty"`
 }
 
+type AlbumAssociation struct {
+	ParentStanzaID string `json:"parentStanzaId"`
+	ItemIndex      *int32 `json:"itemIndex,omitempty"`
+}
+
 type NormalizedMessage struct {
+	AlbumAssociation  *AlbumAssociation                 `json:"albumAssociation,omitempty"`
 	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
 	NativeContent     *NativeMessageContent             `json:"nativeContent,omitempty"`
 	ID                string                            `json:"id"`

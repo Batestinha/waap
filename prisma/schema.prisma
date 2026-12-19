@@ -1976,6 +1976,9 @@ model WaMessage {
   archiveViewOnce            Boolean?
   /// Whether the message was a disappearing one. Null: not recorded (archived before 2026-12-07).
   archiveDisappearing        Boolean?
+  /// Provider stanza from the item's MEDIA_ALBUM association, scoped to this binding and chat.
+  albumParentStanzaId        String?
+  albumItemIndex             Int?
   pollId                     String?
   processedAt                DateTime?
   binding                    RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)

@@ -3571,8 +3571,9 @@ async function delayWithAbort(ms: number, signal: AbortSignal): Promise<void> {
 
 function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: string): NormalizedMessage {
   const chatId = message.chatId || fallbackChatId;
-  const { reaction, payload, archive, nativeContent, fromPrimaryPhone, privacy, ...rpcFields } = message;
+  const { reaction, payload, archive, nativeContent, fromPrimaryPhone, privacy, albumAssociation, ...rpcFields } = message;
   const parsedNative = nativeContentSchema.safeParse(nativeContent);
+  const albumItemIndex = albumAssociation?.itemIndex;
   const messageWithoutReaction = rpcFields as Omit<
     NormalizedMessage,
     'timestamp' | 'reaction' | 'payload' | 'archive'
@@ -3585,6 +3586,12 @@ function normalizeRpcMessage(message: RpcNormalizedMessage, fallbackChatId: stri
       };
   const normalized: NormalizedMessage = {
     ...messageWithoutReaction,
+    ...(typeof albumAssociation?.parentStanzaId === 'string' && /^[^_\s]{1,128}$/u.test(albumAssociation.parentStanzaId)
+      ? { albumAssociation: {
+          parentStanzaId: albumAssociation.parentStanzaId,
+          ...(typeof albumItemIndex === 'number' && Number.isInteger(albumItemIndex) && albumItemIndex >= 0 && albumItemIndex <= 0x7fffffff
+            ? { itemIndex: albumItemIndex } : {})
+        } } : {}),
     ...(fromPrimaryPhone === true && message.fromMe && (chatId.endsWith('@g.us') || message.context === 'private') && { fromPrimaryPhone: true }),
     ...(parsedNative.success ? {nativeContent:parsedNative.data} : {}),
     ...(typeof privacy?.viewOnce === 'boolean' && typeof privacy.disappearing === 'boolean'

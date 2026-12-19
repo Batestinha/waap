@@ -9,9 +9,9 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import sharp from 'sharp';
 import type { PrismaClient } from '@prisma/client';
+import { OPERATOR_ATTACHMENT_TTL_MS } from './composerStickerRetention';
 
 export const OPERATOR_UPLOAD_LIMIT = 100 * 1024 * 1024;
-export const OPERATOR_ATTACHMENT_TTL_MS = 24 * 60 * 60 * 1000;
 export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:string, stream:Readable, filename:string, mimeType:string, convertVoice=false, asSticker=false, durable=false) {
   await cleanupOperatorAttachments(db);
   const id = randomUUID();

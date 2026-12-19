@@ -5,6 +5,7 @@ export * from '../../../packages/plugin-sdk/src/transport';
 export type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult, SendGroupHistoryBundleSkipReason } from './groupHistoryBundle';
 
 export interface NormalizedMessage extends PluginNormalizedMessage {
+  albumAssociation?: { parentStanzaId: string; itemIndex?: number | undefined } | undefined;
   nativeContent?: import('../whatsappControls/nativeContent').NativeContent | undefined;
   /** How WhatsApp delivered the message, from a provider that can tell. Absent: not known. Host-only. */
   privacy?: NormalizedMessagePrivacy | undefined;

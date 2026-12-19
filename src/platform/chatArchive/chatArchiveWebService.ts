@@ -865,7 +865,7 @@ export class ChatArchiveWebService {
     });
   }
 
-  private async loadDetails(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], now: Date, until?: string): Promise<Map<string, ChatArchiveSearchResult>> {
+  private async loadDetails(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], now: Date, until?: string, snapshotAt?: Date): Promise<Map<string, ChatArchiveSearchResult>> {
     const groups = new Map<number, { cutoff: Date; rows: typeof rows }>();
     for (const row of rows) {
       const cutoff = this.detailCutoff(row, chat, windows, now, until);
@@ -875,14 +875,14 @@ export class ChatArchiveWebService {
     const byId = new Map<string, ChatArchiveSearchResult>();
     for (const group of groups.values()) {
       for (const detail of await this.archiveFor(windows).getMessageDetails({ chatId: chat.chatId,
-        searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf: group.cutoff, resolveReplyCopies: false })) byId.set(detail.searchDocumentId, detail);
+        searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, snapshotAt, stateAsOf: group.cutoff, resolveReplyCopies: false, albumWindows: windows })) byId.set(detail.searchDocumentId, detail);
     }
     return byId;
   }
 
   private async details(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], documents: ChatDocuments, now: Date, until?: string, snapshot?: Date): Promise<ChatArchiveSearchResult[]> {
     const chatWindows = windows.filter(window => window.chatId === chat.chatId);
-    const byId = await this.loadDetails(rows, chat, chatWindows, now, until);
+    const byId = await this.loadDetails(rows, chat, chatWindows, now, until, snapshot);
     const ordered = rows.map(row => { const detail = byId.get(row.id); if (!detail) throw notFound(); return detail; });
     const targetIds = [...new Set(ordered.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []))];
     const targetKey = (id: string) => documents.canonical ? archiveMessageKey(chat.chatId, id) : id;
@@ -890,7 +890,7 @@ export class ChatArchiveWebService {
     const targetRows = !targetKeys.length ? [] : documents.canonical
       ? await documents.canonical.page({ targetKeys, snapshot }, 'asc', targetKeys.length)
       : await this.replyOriginalRows(chat, chatWindows, documents.base, targetKeys, snapshot);
-    const targetDetails = await this.loadDetails(targetRows, chat, chatWindows, now, until);
+    const targetDetails = await this.loadDetails(targetRows, chat, chatWindows, now, until, snapshot);
     const targetsById = new Map(targetRows.flatMap(target => {
       const detail = targetDetails.get(target.id);
       return detail ? [[target.messageKey, detail] as const] : [];

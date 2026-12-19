@@ -302,6 +302,26 @@ describe('ChatArchiveService', () => {
     expect(written().update).not.toHaveProperty('archiveDisappearing');
   });
 
+  it('persists an explicit album association and preserves it when replay omits it', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async callback => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const item = message({ type: 'image', body: 'Album photo', hasMedia: true });
+    const options = { groupId: 'group-1' };
+    const association = { albumParentStanzaId: 'album-parent', albumItemIndex: 0 };
+    await service.archiveMessage({ ...item, albumAssociation: { parentStanzaId: 'album-parent', itemIndex: 0 } }, options);
+    expect(tx.waMessage.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+      create: expect.objectContaining(association), update: expect.objectContaining(association)
+    }));
+    await service.archiveMessage(item, options);
+    const [replay] = tx.waMessage.upsert.mock.lastCall as unknown as [{ update: Record<string, unknown> }];
+    expect(replay.update).not.toHaveProperty('albumParentStanzaId');
+    expect(replay.update).not.toHaveProperty('albumItemIndex');
+  });
+
   it('enriches an empty archived observation when decoded content arrives later', async () => {
     const tx = transactionHarness();
     tx.waMessage.findUnique.mockResolvedValue({

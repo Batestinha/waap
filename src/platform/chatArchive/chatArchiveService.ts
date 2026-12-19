@@ -30,6 +30,7 @@ import {
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import { archiveMessageKey } from './chatArchiveMessageKey';
+import { archiveAlbumKey, archiveAlbumQuotes } from './chatArchiveAlbumQuotes';
 import { archiveLiveOverlap } from './chatArchiveLiveWindow';
 import type { ArchiveBindingWindow } from './chatArchiveWebMessageQuery';
 import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
@@ -261,19 +262,23 @@ export interface ChatArchiveMessageSelectionMetrics {
   bodyCharacterCount: number;
 }
 
-interface ChatArchiveMessageDetailFilter {
+interface ArchiveAlbumVisibility {
+  now?: Date | undefined;
+  includeExpired?: boolean | undefined;
+  snapshotAt?: Date | undefined;
+  albumWindows?: readonly ArchiveBindingWindow[] | undefined;
+}
+
+interface ChatArchiveMessageDetailFilter extends ArchiveAlbumVisibility {
   chatId: string;
   /** Time bounds on quoted originals when the caller has already selected the detail rows. */
   since?: Date | undefined;
   until?: Date | undefined;
-  snapshotAt?: Date | undefined;
   /** The member archive resolves its own originals with its windowed canonical reader. */
   resolveReplyCopies?: boolean | undefined;
   /** Maximum event-state time for a separately authorized historical selection. */
   stateAsOf?: Date | undefined;
-  includeExpired?: boolean | undefined;
   includeCommunityRootGroups?: boolean | undefined;
-  now?: Date | undefined;
 }
 
 export type ChatArchiveMessageDetailInput = ChatArchiveMessageDetailFilter & (
@@ -1041,6 +1046,7 @@ export class ChatArchiveService {
             hasMedia: true,
             archiveViewOnce: true,
             archiveDisappearing: true,
+            albumParentStanzaId: true,
             searchDocument: {
               select: {
                 bodyText: true,
@@ -1122,6 +1128,13 @@ export class ChatArchiveService {
           displayName: options.chatDisplayName
         });
 
+        const association = message.albumAssociation;
+        const albumFields = association && (!existingMessage?.albumParentStanzaId ||
+          existingMessage.albumParentStanzaId === association.parentStanzaId)
+          ? { albumParentStanzaId: association.parentStanzaId,
+              ...(association.itemIndex !== undefined ? { albumItemIndex: association.itemIndex } : {}) }
+          : {};
+
         const waMessage = await tx.waMessage.upsert({
           where: {
             runtimeBindingId_waMsgId: {
@@ -1148,6 +1161,7 @@ export class ChatArchiveService {
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
+            ...albumFields,
             processedAt: new Date()
           },
           update: {
@@ -1167,6 +1181,7 @@ export class ChatArchiveService {
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
+            ...albumFields,
             processedAt: new Date()
           },
           select: { id: true }
@@ -1619,7 +1634,7 @@ export class ChatArchiveService {
       take: clampLimit(input.limit)
     });
 
-    return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.searchWhere(input, true));
+    return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.searchWhere(input, true), input);
   }
 
   async searchHitCounts(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchHitCount[]> {
@@ -1788,7 +1803,7 @@ export class ChatArchiveService {
     return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.messageListWhere({
       chatId: input.chatId, chatIds: input.chatIds, includeCommunityRootGroups: input.includeCommunityRootGroups,
       includeExpired: input.includeExpired, now: input.now, since: input.since, until: input.until, snapshotAt: input.snapshotAt
-    }));
+    }), input);
   }
 
   /**
@@ -1947,7 +1962,7 @@ export class ChatArchiveService {
       return null;
     }
     const [result] = await this.withAuthorIdentities([row], input.stateAsOf ?? input.now ?? new Date(),
-      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input));
+      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input), input);
     return result ?? null;
   }
 
@@ -1987,7 +2002,7 @@ export class ChatArchiveService {
     if (!row) {
       return null;
     }
-    const [result] = await this.withAuthorIdentities([row], input.now ?? new Date(), async () => where);
+    const [result] = await this.withAuthorIdentities([row], input.now ?? new Date(), async () => where, input);
     return result ?? null;
   }
 
@@ -2126,7 +2141,7 @@ export class ChatArchiveService {
       where: { AND: [where, { id: { in: ids } }] }, include: archiveRowInclude()
     });
     const details = await this.withAuthorIdentities(rows, input.stateAsOf ?? input.now ?? new Date(),
-      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input),
+      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input), input,
       this.readBindings && this.readBindings.length > 1
         ? { chatId, bindingByTarget: new Map(rows.map(row => [row.message.waMsgId, row.runtimeBindingId])) }
         : undefined);
@@ -3745,13 +3760,36 @@ export class ChatArchiveService {
     }
   }
 
+  private async fillAlbumQuotes(rows: ArchiveRow[], results: ChatArchiveSearchResult[], visibility: ArchiveAlbumVisibility) {
+    const linkedItems = rows.flatMap(({ runtimeBindingId, chatId, message, waMessageId }, index) =>
+      message.albumParentStanzaId && !results[index]!.replyTo
+        ? [{ runtimeBindingId, chatId, parentStanzaId: message.albumParentStanzaId, waMessageId, waMsgId: message.waMsgId, index }]
+        : []);
+    if (!linkedItems.length) return;
+    const windows = visibility.albumWindows;
+    const quotes = await archiveAlbumQuotes(this.db, linkedItems, {
+      now: visibility.now ?? new Date(), includeExpired: visibility.includeExpired, snapshotAt: visibility.snapshotAt,
+      windows, owner: windows ? Prisma.empty : archiveOwnerSql(await this.messageOwnerWhere())
+    });
+    for (const item of linkedItems) {
+      const quote = quotes.get(archiveAlbumKey(item));
+      if (!quote || (windows
+        ? quote.firstItemStanzaId !== archiveMessageKey(item.chatId, item.waMsgId)
+        : quote.firstItemId !== item.waMessageId)) continue;
+      const { messageId, authorWid, messageType, bodyText, hasMedia } = quote;
+      results[item.index]!.replyTo = { messageId, authorWid, messageType, bodyText, hasMedia };
+    }
+  }
+
   private async withAuthorIdentities(
     rows: ArchiveRow[],
     objectStateAsOf: Date,
     replyVisibility: (() => Promise<Prisma.WaMessageSearchDocumentWhereInput | null>) | undefined,
+    albumVisibility: ArchiveAlbumVisibility,
     shared?: { chatId: string; bindingByTarget: ReadonlyMap<string, string> }
   ): Promise<ChatArchiveSearchResult[]> {
     const results = rows.map(toSearchResult);
+    await this.fillAlbumQuotes(rows, results, albumVisibility);
     if (replyVisibility) await this.fillReplyCopies(rows, results, replyVisibility);
     const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
     const targetByKey = new Map(targetMessageIds.map(id => [shared ? archiveMessageKey(shared.chatId, id) : id, id]));
@@ -4223,6 +4261,7 @@ function archiveRowInclude() {
     message: {
       select: {
         waMsgId: true,
+        albumParentStanzaId: true,
         messageType: true,
         archiveDisposition: true,
         archiveDiagnosticType: true,

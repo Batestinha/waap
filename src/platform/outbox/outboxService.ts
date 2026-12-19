@@ -6,7 +6,7 @@ import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 import { runWithPaceTier } from '../transport/paceGate';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import { executeNativeOnce } from '../operatorConsole/nativeOperationReceipt';
-import { retainRecentComposerSticker } from '../operatorConsole/recentComposerStickers';
+import { retainRecentComposerSticker } from '../operatorConsole/composerStickerRetention';
 import { readFormParent } from '../whatsappControls/formReply';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';

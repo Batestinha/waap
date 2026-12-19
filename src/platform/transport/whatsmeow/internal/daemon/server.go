@@ -5186,6 +5186,7 @@ func normalizeMessageWithTargetResolver(
 		IsHistoryMessage:  history,
 		MediaMimeType:     mediaMimeType,
 		ReplyTo:           firstNormalizedReply(protocolReply, normalizedMessageReply(contextInfo, chatID, currentBotWids)),
+		AlbumAssociation:  normalizedAlbumAssociation(event, messageType),
 		Mentions:          normalizedMessageMentions(body, contextInfo, currentBotWids, event.IsBotInvoke),
 		Reaction:          normalizedMessageReaction(event, chatID, targetResolver),
 		Context:           context,

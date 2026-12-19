@@ -124,3 +124,30 @@ func acceptedAlbumPart(chat types.JID, receipt whatsmeow.SendResponse, message *
 		ID:            receipt.ID, Timestamp: receipt.Timestamp,
 	}, Message: message}
 }
+
+// The parent stanza is scoped to the same conversation as the item.
+func normalizedAlbumAssociation(event *events.Message, messageType string) *rpc.AlbumAssociation {
+	if messageType != "image" && messageType != "video" {
+		return nil
+	}
+	for _, message := range eventMessageCandidates(event) {
+		association := message.GetMessageContextInfo().GetMessageAssociation()
+		if association.GetAssociationType() != waE2E.MessageAssociation_MEDIA_ALBUM {
+			continue
+		}
+		key := association.GetParentMessageKey()
+		id := key.GetID()
+		if id == "" || id == string(event.Info.ID) || strings.ContainsAny(id, "_ \t\n\r") {
+			continue
+		}
+		if remote := key.GetRemoteJID(); remote != "" && remote != event.Info.Chat.String() {
+			continue
+		}
+		result := &rpc.AlbumAssociation{ParentStanzaID: id}
+		if association.MessageIndex != nil && association.GetMessageIndex() >= 0 {
+			result.ItemIndex = association.MessageIndex
+		}
+		return result
+	}
+	return nil
+}

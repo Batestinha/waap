@@ -1056,3 +1056,49 @@ func (r *flakyPollRegistry) RegisterCreation(ctx context.Context, creation pollC
 	}
 	return r.pollRegistry.RegisterCreation(ctx, creation)
 }
+
+func TestAlbumObservationRetainsTheProviderAssociation(t *testing.T) {
+	photo := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("Album item")}}
+	association := &waE2E.MessageAssociation{
+		AssociationType:  waE2E.MessageAssociation_MEDIA_ALBUM.Enum(),
+		ParentMessageKey: &waCommon.MessageKey{ID: proto.String("album-parent")},
+		MessageIndex:     proto.Int32(0),
+	}
+
+	for _, own := range []bool{false, true} {
+		server := newMessageObservationTestServer()
+		event := groupObservationEvent("album-item", "media", photo)
+		event.Info.IsFromMe = own
+		origin := messageObservationLive
+		if own {
+			origin = messageObservationAccepted
+		}
+		first := server.ingestMessageObservation(event, origin)
+		if first.action != messageIngestEmit || first.message.AlbumAssociation != nil {
+			t.Fatalf("observation without association: %#v", first)
+		}
+		server.acknowledgeMessageEmission(first)
+
+		// The association can arrive in the raw envelope on a later observation.
+		event.RawMessage = &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{MessageAssociation: association}}
+		second := server.ingestMessageObservation(event, origin)
+		link := second.message.AlbumAssociation
+		if second.action != messageIngestEmit || link == nil || link.ParentStanzaID != "album-parent" ||
+			link.ItemIndex == nil || *link.ItemIndex != 0 {
+			t.Fatalf("observation with association: %#v", second)
+		}
+		server.acknowledgeMessageEmission(second)
+
+		event.RawMessage = nil
+		if third := server.ingestMessageObservation(event, messageObservationLive); third.action == messageIngestEmit {
+			t.Fatalf("echo without association should not erase it: %#v", third)
+		}
+	}
+
+	event := groupObservationEvent("album-item", "media", photo)
+	event.RawMessage = &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{MessageAssociation: association}}
+	association.ParentMessageKey.RemoteJID = proto.String("different@g.us")
+	if link := normalizedAlbumAssociation(event, "image"); link != nil {
+		t.Fatalf("association for a different chat: %#v", link)
+	}
+}

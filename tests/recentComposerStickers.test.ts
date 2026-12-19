@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { recentComposerStickers, retainRecentComposerSticker } from '../src/platform/operatorConsole/recentComposerStickers';
+import { recentComposerStickers } from '../src/platform/operatorConsole/recentComposerStickers';
+import { retainRecentComposerSticker } from '../src/platform/operatorConsole/composerStickerRetention';
 
 const day = 24 * 60 * 60 * 1000;
 const start = new Date('2026-12-19T10:00:00Z').getTime();
