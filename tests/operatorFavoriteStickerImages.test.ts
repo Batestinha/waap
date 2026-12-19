@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { expect, it, vi } from 'vitest';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
@@ -14,12 +17,13 @@ const stickerId = createHash('sha256').update(bytes).digest('hex');
 const image = { filename: 'sticker.webp', mimeType: 'image/webp', sha256: stickerId, bodyBase64: bytes.toString('base64') };
 const input = { runtimeBindingId: 'bot-a', stickerId };
 
-function fixture() {
-  const db = { runtimeBinding: {
+function fixture(archived?: { rootDir: string; storageKeys: string[] }) {
+  const findMedia = vi.fn(async (_query: { where: Record<string, unknown> }) => (archived?.storageKeys ?? []).map(storageKey => ({ storageKey })));
+  const db = { waMessageMedia: { findMany: findMedia }, runtimeBinding: {
     findUnique: async ({ where: { id } }: { where: { id: string } }) =>
       ({ id, whatsAppAccountId: id + '-account', whatsAppSessionId: id + '-session' })
   } };
-  const service = new OperatorConsoleOperationsService(db as never, {} as never);
+  const service = new OperatorConsoleOperationsService(db as never, { MEDIA_STORAGE_DIR: archived?.rootDir } as never);
   const download = vi.fn<() => Promise<unknown>>().mockResolvedValue(image);
   let items = [{ id: stickerId }];
   Object.assign(service, {
@@ -29,7 +33,7 @@ function fixture() {
       throw Object.assign(new Error('Favourite sticker unavailable'), { statusCode: 404 });
     }
   });
-  return { service, download, unfavorite: () => { items = []; } };
+  return { service, download, findMedia, unfavorite: () => { items = []; } };
 }
 
 it('reuses the verified download on a second picker open and when choosing the sticker', async () => {
@@ -94,3 +98,42 @@ it('keeps favourites scoped to their account and respects removal on a new listi
   await expect(service.operatorFavoriteStickerImage(input)).rejects.toMatchObject({ statusCode: 404 });
   expect(download).toHaveBeenCalledOnce();
 });
+
+async function withArchive(run: (rootDir: string) => Promise<void>) {
+  const rootDir = await mkdtemp(path.join(tmpdir(), 'favourite-stickers-'));
+  try {
+    await mkdir(path.join(rootDir, 'account'));
+    await writeFile(path.join(rootDir, 'account', 'good.bin'), bytes);
+    await writeFile(path.join(rootDir, 'account', 'damaged.bin'), 'damaged');
+    await run(rootDir);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+}
+
+it('serves a listed favourite from the archive without asking WhatsApp', () => withArchive(async rootDir => {
+  const { service, download, findMedia } = fixture({ rootDir, storageKeys: ['account/missing.bin', 'account/damaged.bin', 'account/good.bin'] });
+  await service.operatorFavoriteStickers(input);
+  await expect(service.operatorFavoriteStickerImage(input)).resolves.toMatchObject({ buffer: bytes, mimeType: 'image/webp', cacheHit: true });
+  expect(download).not.toHaveBeenCalled();
+  expect(findMedia.mock.calls[0]?.[0].where).toMatchObject({ sha256: stickerId, redactedAt: null, storageKey: { not: null } });
+}));
+
+it('downloads from WhatsApp when no archived copy has the right content', () => withArchive(async rootDir => {
+  const { service, download } = fixture({ rootDir, storageKeys: ['account/missing.bin', 'account/damaged.bin'] });
+  await service.operatorFavoriteStickers(input);
+  await expect(service.operatorFavoriteStickerImage(input)).resolves.toMatchObject({ buffer: bytes });
+  expect(download).toHaveBeenCalledOnce();
+}));
+
+it('never serves an archived sticker that the account does not list as a favourite', () => withArchive(async rootDir => {
+  const { service, findMedia, unfavorite } = fixture({ rootDir, storageKeys: ['account/good.bin'] });
+  const other = { ...input, runtimeBindingId: 'bot-b' };
+  await service.operatorFavoriteStickers(other);
+  await expect(service.operatorFavoriteStickerImage(other)).rejects.toMatchObject({ statusCode: 404 });
+  await service.operatorFavoriteStickers(input);
+  unfavorite();
+  await service.operatorFavoriteStickers(input);
+  await expect(service.operatorFavoriteStickerImage(input)).rejects.toMatchObject({ statusCode: 404 });
+  expect(findMedia).not.toHaveBeenCalled();
+}));
