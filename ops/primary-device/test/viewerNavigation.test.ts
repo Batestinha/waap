@@ -22,6 +22,7 @@ function fixture(screens: UiNode[][], clickResult = 'refused') {
   const taps: string[] = [];
   const keys: string[] = [];
   const swipes: number[][] = [];
+  const searchScopes: boolean[] = [];
   const next = () => {
     const nodes = screens.shift();
     assert.ok(nodes, 'unexpected Android screen read');
@@ -34,18 +35,22 @@ function fixture(screens: UiNode[][], clickResult = 'refused') {
     }
   } as unknown as Adb;
   const ui = {
-    snapshot: async () => next(),
+    snapshot: async (activeOnly = false) => { searchScopes.push(activeOnly); return next(); },
     key: async (key: string) => { keys.push(key); },
-    waitFor: async <T>(probe: (nodes: UiNode[]) => T | undefined | Promise<T | undefined>) => {
+    waitFor: async <T>(probe: (nodes: UiNode[]) => T | undefined | Promise<T | undefined>, _timeout: number, _what: string, activeOnly = false) => {
+      searchScopes.push(activeOnly);
       const match = await probe(next());
       if (match === undefined) throw new Error('Unverified Android screen');
       return match;
     },
-    act: async () => clickResult,
+    act: async (_pkg: string, _kind: string, _value: string, _action: string, _stdin: string | undefined, activeOnly = false) => {
+      searchScopes.push(activeOnly);
+      return clickResult;
+    },
     tap: async (target: UiNode) => { taps.push(target.id); },
     swipe: async (...points: number[]) => { swipes.push(points); }
   } as unknown as Ui;
-  return { navigation: new AndroidViewerNavigation(adb, ui), starts, taps, keys, swipes };
+  return { navigation: new AndroidViewerNavigation(adb, ui), starts, taps, keys, swipes, searchScopes };
 }
 
 test('a group shortcut opens the exact JID and only reveals the requested native control', async () => {
@@ -71,9 +76,12 @@ test('a group shortcut refuses an unrelated conversation before opening its info
 });
 
 test('a phone contact opens its native search without handing off to Web', async () => {
+  const header = node('conversation_contact_name', 'Fixture contact');
+  const search = node('menuitem_search', 'Pesquisar');
   const { navigation, starts, taps } = fixture([
-    [node('conversation_contact_name', 'Fixture contact')],
-    [node('menuitem_search', 'Pesquisar')],
+    [header],
+    [header, search],
+    [header, search],
     [node('search_src_text')]
   ]);
   const reached = await navigation.openPanel(10, pkg, { chatId: '491519999999@s.whatsapp.net', panel: 'search' },
@@ -127,9 +135,15 @@ test('an ambiguous Business group header is left alone if a later snapshot still
 });
 
 test('opening search from Business group information returns to the pinned conversation first', async () => {
-  const { navigation, keys, taps } = fixture([
-    [node('conversation_contact_name', 'Fixture group')],
-    [node('menuitem_search', 'Pesquisar')],
+  const header = node('conversation_contact_name', 'Fixture group');
+  const more = { ...node(''), id: '', desc: 'More options' };
+  const search = node('menuitem_search', 'Pesquisar');
+  const { navigation, keys, taps, searchScopes } = fixture([
+    [header],
+    [header, more],
+    [header, more],
+    [search],
+    [search],
     [node('search_src_text')]
   ]);
   const check = async () => keys.length
@@ -138,5 +152,16 @@ test('opening search from Business group information returns to the pinned conve
   const reached = await navigation.openPanel(10, pkg, { chatId, panel: 'search', title: 'Fixture group' }, display, check);
   assert.equal(reached, 'search');
   assert.deepEqual(keys, ['KEYCODE_BACK']);
-  assert.deepEqual(taps, [pkg + ':id/menuitem_search']);
+  assert.deepEqual(taps, ['', pkg + ':id/menuitem_search']);
+  assert.deepEqual(searchScopes, Array(8).fill(true));
+});
+
+test('opening search ignores the app menu when the active window has lost the conversation header', async () => {
+  const { navigation, taps } = fixture([
+    [node('conversation_contact_name', 'Fixture group')],
+    [{ ...node(''), id: '', desc: 'More options' }]
+  ]);
+  await assert.rejects(navigation.openPanel(10, pkg, { chatId, panel: 'search', title: 'Fixture group' }, display,
+    conversation), /Unverified Android screen/);
+  assert.deepEqual(taps, []);
 });

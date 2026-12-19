@@ -71,9 +71,9 @@ export class Ui {
     this.helperReady = false;
   }
 
-  async snapshot(): Promise<UiNode[]> {
+  async snapshot(activeOnly = false): Promise<UiNode[]> {
     const remote = await this.helper();
-    const result = await this.adb.shell([`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, 'snapshot'], { timeoutMs: 20_000 });
+    const result = await this.adb.shell([`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, activeOnly ? 'snapshot-active' : 'snapshot'], { timeoutMs: 20_000 });
     const parsed = parseHelperLine(result.stdout);
     if (!parsed.ok) {
       if (parsed.error === 'failed' && /ClassNotFound|No such file/.test(parsed.message ?? '')) this.helperReady = false;
@@ -87,14 +87,14 @@ export class Ui {
    * `done`: Android performed it. `refused`: the node exists but Android declined the action.
    * `no-match` / `ambiguous`: nothing, or more than one node, matched; nothing was done.
    */
-  async act(pkg: string, kind: SelectorKind, value: string, action: 'inspect' | 'click' | 'set', stdin?: string): Promise<ActResult> {
+  async act(pkg: string, kind: SelectorKind, value: string, action: 'inspect' | 'click' | 'set', stdin?: string, activeOnly = false): Promise<ActResult> {
     if (value.length > 200 || /[\n\r]/.test(value)) throw new UiError('Selector value is not usable.');
     if (!/^(\*|[a-z][a-z0-9_]*(\.[a-z0-9_]+)+)$/.test(pkg)) throw new UiError('Package is not usable.');
     if (stdin !== undefined && (stdin.length > 64 || /[\n\r]/.test(stdin))) throw new UiError('Text for a field must be one short line.');
     const remote = await this.helper();
     const result = await this.adb.shell(
       // adb runs this through the device's shell: quoted, '*' (any package) is not a file glob (12-06).
-      [`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, 'act', shellQuote(pkg), kind, shellQuote(value), action],
+      [`CLASSPATH=${remote}`, 'app_process', '/', HELPER_CLASS, activeOnly ? 'act-active' : 'act', shellQuote(pkg), kind, shellQuote(value), action],
       { input: stdin === undefined ? '' : `${stdin}\n`, timeoutMs: 20_000 }
     );
     const parsed = parseHelperLine(result.stdout);
@@ -165,13 +165,13 @@ export class Ui {
    * Re-reads the screen until `probe` returns a value or the deadline passes. Probes see the
    * whole snapshot; a snapshot that fails (screen changing) counts as "not yet".
    */
-  async waitFor<T>(probe: (nodes: UiNode[]) => T | null | undefined | Promise<T | null | undefined>, timeoutMs: number, what: string): Promise<T> {
+  async waitFor<T>(probe: (nodes: UiNode[]) => T | null | undefined | Promise<T | null | undefined>, timeoutMs: number, what: string, activeOnly = false): Promise<T> {
     const deadline = Date.now() + timeoutMs;
     let lastError: unknown = null;
     for (;;) {
       let nodes: UiNode[] | undefined;
       try {
-        nodes = await this.snapshot();
+        nodes = await this.snapshot(activeOnly);
       } catch (error) {
         if (error instanceof AdbError) throw error;
         lastError = error;

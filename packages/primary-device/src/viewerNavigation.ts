@@ -72,30 +72,33 @@ export class AndroidViewerNavigation {
     }
 
     const snapshot = (nodes: UiNode[]) => visible(nodes, app, display);
-    const header = await this.ui.waitFor(nodes => {
-      const title = findNode(snapshot(nodes), app, CHAT_TITLE);
+    const chatHeader = (nodes: UiNode[]) => {
+      const title = findNode(nodes, app, CHAT_TITLE);
       if (!title) return undefined;
       if (target.title && normalizedTitle(title.text || title.desc) !== normalizedTitle(target.title)) return undefined;
       return title;
-    }, 5_000, 'the requested WhatsApp conversation');
+    };
+    const search = target.panel === 'search';
+    const header = await this.ui.waitFor(nodes => chatHeader(snapshot(nodes)), 5_000, 'the requested WhatsApp conversation', search);
     await check();
     if (target.panel === 'chat') return 'chat';
 
     if (target.panel === 'search') {
       const control = await this.ui.waitFor(nodes => {
         const controls = snapshot(nodes);
+        if (!chatHeader(controls)) return undefined;
         const button = findNode(controls, app, ['menuitem_search'], SEARCH);
         if (button) return { button, overflow: false };
         const more = findNode(controls, app, [], OVERFLOW);
         return more ? { button: more, overflow: true } : undefined;
-      }, 3_000, 'the Android conversation search control');
+      }, 3_000, 'the Android conversation search control', true);
       let button = control.button;
       if (control.overflow) {
-        await this.click(app, button, display, check);
-        button = await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, ['menuitem_search'], SEARCH), 2_500, 'the conversation search control');
+        await this.click(app, button, display, check, true);
+        button = await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, ['menuitem_search'], SEARCH), 2_500, 'the conversation search control', true);
       }
-      await this.click(app, button, display, check);
-      await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, SEARCH_PANEL), 3_000, 'the Android conversation search panel');
+      await this.click(app, button, display, check, true);
+      await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, SEARCH_PANEL), 3_000, 'the Android conversation search panel', true);
       return 'search';
     }
 
@@ -122,15 +125,15 @@ export class AndroidViewerNavigation {
     return 'info';
   }
 
-  private async click(app: WhatsAppPackage, node: UiNode, display: Display, check: CheckControl): Promise<void> {
+  private async click(app: WhatsAppPackage, node: UiNode, display: Display, check: CheckControl, activeOnly = false): Promise<void> {
     await check();
-    const outcome = await this.ui.act(app, node.id ? 'id' : node.desc ? 'desc' : 'text', node.id || node.desc || node.text, 'click');
+    const outcome = await this.ui.act(app, node.id ? 'id' : node.desc ? 'desc' : 'text', node.id || node.desc || node.text, 'click', undefined, activeOnly);
     if (outcome === 'done') return;
     let target = node;
-    if (outcome !== 'refused') {
+    if (activeOnly || outcome !== 'refused') {
       // WhatsApp Business can expose the same resource ID in an off-screen accessibility node.
       // Only use coordinates when a fresh snapshot still contains one visible instance of the control.
-      const current = visible(await this.ui.snapshot(), app, display).filter(candidate =>
+      const current = visible(await this.ui.snapshot(activeOnly), app, display).filter(candidate =>
         candidate.id === node.id && candidate.text === node.text && candidate.desc === node.desc);
       if (current.length !== 1) throw new Error('The requested Android control changed.');
       target = current[0]!;
