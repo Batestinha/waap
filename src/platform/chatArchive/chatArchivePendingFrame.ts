@@ -54,7 +54,8 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     return node;
   };
   const appendPendingHtml = (target, html) => {
-    const parsed = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html');
+    // Open the body explicitly so the parser keeps leading whitespace.
+    const parsed = new DOMParser().parseFromString('<body>' + html, 'text/html');
     for (const node of parsed.body.childNodes) target.append(document.importNode(node, true));
   };
   const pendingSender = sender => {

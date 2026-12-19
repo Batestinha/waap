@@ -1,6 +1,7 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT } from '../src/platform/chatArchive/chatArchiveHtmlEnhancement';
+import { ARCHIVE_DELIVERY_FRAME_SCRIPT } from '../src/platform/chatArchive/chatArchiveDeliveryFrame';
+import { CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT, CHAT_ARCHIVE_LATEST_SCROLL_SCRIPT } from '../src/platform/chatArchive/chatArchiveHtmlEnhancement';
 import { CHAT_ARCHIVE_PENDING_FRAME_SCRIPT } from '../src/platform/chatArchive/chatArchivePendingFrame';
 import { pendingMessageRetentionMs, previewOperatorMessage } from '../src/platform/operatorConsole/operatorPendingMessage';
 import { createPendingSends } from '../src/platform/operatorConsole/client/src/pages/whatsapp/usePendingSends';
@@ -13,6 +14,15 @@ const preview = { kind: 'text', text: 'Same text' };
 const queued = { ...preview, requestId: 'a', createdAt: 100, status: 'pending' as const, outboxId: 'outbox-a' };
 
 describe('pending operator messages', () => {
+  it.each([
+    ['reader', CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT],
+    ['latest scroll', CHAT_ARCHIVE_LATEST_SCROLL_SCRIPT],
+    ['pending messages', CHAT_ARCHIVE_PENDING_FRAME_SCRIPT],
+    ['delivery updates', ARCHIVE_DELIVERY_FRAME_SCRIPT]
+  ])('keeps closing document and script tags out of the %s script', (_name, script) => {
+    expect(script.match(/<\/(?:body|head|html|script)/giu)).toBeNull();
+  });
+
   it('uses the same model for all composer placeholders and retains the quote', () => {
     expect(previewOperatorMessage({ kind: 'text', text: '*See* <you>', quotedMessageId: 'msg' }, { author: 'Ana', text: 'Hello' }))
       .toEqual({ kind: 'text', text: '*See* <you>', quote: { author: 'Ana', text: 'Hello' } });
@@ -170,7 +180,7 @@ describe('pending operator messages', () => {
     expect(bubble?.children[0]?.children[0]?.textContent).toBe('Mara');
     expect(renderedAvatar).toBe(avatar);
     expect(parseFromString.mock.calls).toEqual([
-      ['<body><em>Quoted text</em></body>', 'text/html'], ['<body><strong>Same text</strong></body>', 'text/html']
+      ['<body><em>Quoted text</em>', 'text/html'], ['<body><strong>Same text</strong>', 'text/html']
     ]);
     expect(importNode.mock.calls).toEqual([[quotedText, true], [bodyText, true]]);
     expect(bubble?.children[1]?.children[1]?.children).toEqual([quotedText]);

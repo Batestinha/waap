@@ -17,6 +17,7 @@ import {
   type ChatArchiveExportSummary,
   type ChatArchiveSearchResult
 } from '../src/platform/chatArchive';
+import { enableComposerFileBridge } from '../src/platform/operatorConsole/client/src/pages/whatsapp/composerFiles';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
@@ -152,8 +153,8 @@ describe('ChatArchiveExportService', () => {
     const initial = (await render('old')).replace('<html ', '<html data-archive-follow-latest="true" ');
     const archived = await render('real', 'first');
     await withArchiveHtmlPage(initial, async page => {
-      const row = { status: 'pending', kind: 'text', createdAt: Date.now() - 3100, textHtml: '<strong>Same</strong> &lt;text&gt;',
-        quote: { author: 'Ana', textHtml: 'Quoted message content' } };
+      const row = { status: 'pending', kind: 'text', createdAt: Date.now() - 3100, textHtml: ' <strong>Same</strong> &lt;text&gt;',
+        quote: { author: 'Ana', textHtml: '\nQuoted message content' } };
       await page.evaluate(row => {
         window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
         window.postMessage({ channel: 'wabp.archive-pending', type: 'pending', bot: 'restarting',
@@ -162,8 +163,8 @@ describe('ChatArchiveExportService', () => {
       const pending = '[data-archive-pending="first"]';
       await page.waitForSelector(pending);
       expect(await page.$eval(pending + ' .archive-pending-wait', node => node.textContent)).toBe('Waiting for the bot to restart');
-      expect(await page.$eval(pending + ' .body', node => node.textContent)).toBe('Same <text>');
-      expect(await page.$eval(pending + ' .quote-text', node => node.textContent)).toBe('Quoted message content');
+      expect(await page.$eval(pending + ' .body', node => node.textContent)).toBe(' Same <text>');
+      expect(await page.$eval(pending + ' .quote-text', node => node.textContent)).toBe('\nQuoted message content');
       await page.evaluate(html => window.postMessage({
         channel: 'topomare.archive', version: 1, type: 'append-live', html, requestId: 1, previousHeadId: 'old'
       }, '*'), archived);
@@ -360,6 +361,27 @@ describe('ChatArchiveExportService', () => {
     const pdfInput = { ...base, format: 'pdf' as const };
     await expect(service.exportAuthorizedMessages({ ...pdfInput, operatorDelivery: ticks, operatorMessageContexts: context }))
       .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(pdfInput)).buffer });
+  });
+
+  it('authorizes all three inline scripts after adding the composer bridge to an operator transcript', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const row = message('Own', { searchDocumentId: 'own', fromMe: true });
+    const transcript = await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Operator transcript', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [row],
+      operatorDelivery: new Map([['own', 'sent']]),
+      operatorMessageContexts: new Map([['own', { providerMessageId: row.waMsgId, fromMe: true, senderName: 'Own' }]])
+    });
+    const html = enableComposerFileBridge(transcript.buffer.toString('utf8'));
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/u.exec(html)?.[1];
+    const scriptSources = csp?.split(';').map(directive => directive.trim().split(/\s+/u))
+      .find(([name]) => name === 'script-src');
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/giu)];
+    expect(scripts).toHaveLength(3);
+    for (const [, script] of scripts) {
+      const hash = createHash('sha256').update(script!).digest('base64');
+      expect(scriptSources).toContain(`'sha256-${hash}'`);
+    }
   });
 
   it('uses embedded ownership and distinct speaker identities without changing downloaded direction', async () => {
