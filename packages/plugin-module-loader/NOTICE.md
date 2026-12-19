@@ -1,7 +1,7 @@
 # Material icons
 
 Material icon shapes from @mui/icons-material 9.6.0 (MIT, Copyright (c) Call-Em-All).
-Material Design icons by Google are licensed under Apache License 2.0.
+Material icons by Google are licensed under Apache License 2.0.
 The platform distributes the filled 24×24 SVG paths as data. Regenerate with
 `node build-icon-catalog.cjs /path/to/node_modules/@mui/icons-material`.
 
@@ -27,7 +27,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## Apache license for the Material Design icons
+## Apache license for the Material icons
 
                                  Apache License
                            Version 2.0, January 2004
