@@ -229,6 +229,23 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     props.onEditDone?.();
     focusComposer();
   };
+  const cancelEdit = useRef(finishEdit); cancelEdit.current = finishEdit;
+  useEffect(() => {
+    if (!edit || typeof document === 'undefined') return;
+    // The edit box takes the focus a moment after it opens. Until then Escape must not reach the page, which closes the chat.
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || savingEdit.current === edit) return;
+      if (event.target instanceof Element && event.target.closest('.message-composer')) return;
+      // Open menus and dialogs close first. Hidden ones stay in the page and don't count.
+      const layers = document.querySelectorAll('[aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]');
+      if ([...layers].some(layer => layer.getClientRects().length)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelEdit.current();
+    };
+    document.addEventListener('keydown', escape, true);
+    return () => document.removeEventListener('keydown', escape, true);
+  }, [edit]);
   const saveEdit = async () => {
     if (!edit || !editValue.text.trim() || savingEdit.current === edit) return;
     if (editValue.text === edit.text) { finishEdit(); return; }

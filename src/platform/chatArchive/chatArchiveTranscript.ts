@@ -140,12 +140,12 @@ export function buildChatArchiveTranscript(
     const liveArrival = liveSince && arrival && isOverlappingArchiveArrival(arrival, liveSince)
       && (!options.until || message.timestamp < options.until);
     const messageInWindow = timestampInTranscriptWindow(message.timestamp, options);
-    const reactionsInWindow = message.reactions
-      .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options));
+    const reactionsTouched = message.reactions.some((reaction) => timestampInTranscriptWindow(reaction.timestamp, options))
+      || (live && message.reactionsChangedAt !== undefined && timestampInTranscriptWindow(message.reactionsChangedAt, options));
     const stateInWindow = (message.objectStateEvents ?? [])
       .some((event) => timestampInTranscriptWindow(event.occurredAt, options));
-    const touched = reactionsInWindow.length > 0 || stateInWindow;
-    const reactionEvents = (live && reactionsInWindow.length > 0
+    const touched = reactionsTouched || stateInWindow;
+    const reactionEvents = (live && reactionsTouched
       ? message.reactions.filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
       : message.reactions
         .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
@@ -245,7 +245,7 @@ export function buildChatArchiveTranscript(
         ...(liveArrival ? { liveArrival: true } : {}),
         ...(live && touched && !messageInWindow && !liveArrival ? { liveRefresh: true } : {}),
         ...(live && touched ? { contentSync: true } : {}),
-        ...(live && reactionsInWindow.length > 0 ? { reactionSync: true } : {})
+        ...(live && reactionsTouched ? { reactionSync: true } : {})
       }] : []),
       ...reactionEvents,
       ...objectStateEvents

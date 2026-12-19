@@ -983,6 +983,15 @@ async function checkComposerShot(page, name) {
     await page.keyboard.press('ArrowUp');
     await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });
     await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+    // Escape cancels the edit even before the box has the focus. It must not close the chat.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { hidden: true });
+    assert.ok(new URL(page.url()).searchParams.get('chatId'));
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+    await page.keyboard.press('ArrowUp');
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
     await page.keyboard.press('End');
     await page.keyboard.type(' Bring a map.');
     assert.match(await page.$eval(composerInput, node => node.textContent), /Bring a map\.$/);
