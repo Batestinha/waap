@@ -106,6 +106,10 @@ const operatorMentionFields = {
   mentionedWids: z.array(z.string().min(1)).max(1024).optional(),
   mentionAll: z.boolean().optional()
 };
+const operatorAlbumCaption = z.object({ caption: z.string().max(4000).optional(), ...operatorMentionFields })
+  .strict()
+  .refine(value => (value.mentionedWids === undefined && value.mentionAll === undefined) || Boolean(value.caption?.trim()),
+    { path: ['caption'], message: 'Mentions require a media caption.' });
 const operatorUrlPreviewSchema = z.object({
   url: z.string().max(messagePreviewLimits.url).refine(value => Boolean(parsePreviewUrl(value))),
   title: z.string().min(1).max(messagePreviewLimits.title).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.title),
@@ -113,7 +117,8 @@ const operatorUrlPreviewSchema = z.object({
 }).strict();
 
 export const operatorContentSchema = z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('album'),attachmentIds:z.array(z.string().uuid()).min(2).max(10).refine(ids=>new Set(ids).size===ids.length)}).strict(),
+  z.object({kind:z.literal('album'),attachmentIds:z.array(z.string().uuid()).min(2).max(10).refine(ids=>new Set(ids).size===ids.length),
+    itemCaptions:z.array(operatorAlbumCaption).min(2).max(10).optional(),...operatorQuoteFields}).strict(),
   z.object({kind:z.literal('native-web-message'),operation:nativeWebMessageSchema}).strict(),
   z.object({kind:z.literal('native-form-response'),parentMessageId:z.string().min(1).max(250),answers:formAnswersSchema}).strict(),
   z.object({kind:z.literal('native-prompt'),prompt:nativePromptSchema}).strict(),
@@ -124,7 +129,9 @@ export const operatorContentSchema = z.discriminatedUnion('kind',[
   z.object({kind:z.literal('event'),title:z.string().trim().min(1).max(1000),description:z.string().max(5000).optional(),location:z.string().max(1000).optional(),startsAt:z.string().datetime(),endsAt:z.string().datetime().optional(),timezone:z.string().min(1).max(100)}).strict(),
   z.object({kind:z.literal('location'),latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),name:z.string().optional(),address:z.string().optional(),...operatorQuoteFields}).strict(),
   z.object({kind:z.literal('contacts'),vcards:z.array(z.string().min(1).max(32000)).min(1).max(20),...operatorQuoteFields}).strict()
-]).refine(content => !('attachmentId' in content) ||
+]).refine(content => content.kind !== 'album' || !content.itemCaptions || content.itemCaptions.length === content.attachmentIds.length,
+  { path: ['itemCaptions'], message: 'Provide one caption entry per album attachment.' })
+.refine(content => !('attachmentId' in content) ||
   (content.mentionedWids === undefined && content.mentionAll === undefined) ||
   (content.kind !== 'sticker' && Boolean(content.caption?.trim())),
 { path: ['caption'], message: 'Mentions require a media or document caption.' })
@@ -136,9 +143,12 @@ export type OperatorContent = z.infer<typeof operatorContentSchema>;
 export const draftUpdatedAtSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const operatorSendSchema = z.object({
   runtimeBindingId: z.string().min(1), chatId: operatorChatIdSchema, requestId: z.string().uuid(),
-  content: operatorContentSchema, draftUpdatedAt: draftUpdatedAtSchema.optional(), retryFailedVoice: z.literal(true).optional()
+  content: operatorContentSchema, draftUpdatedAt: draftUpdatedAtSchema.optional(), retryFailedVoice: z.literal(true).optional(), retryFailedMedia: z.literal(true).optional()
 }).strict().refine(body => !body.retryFailedVoice || (body.content.kind === 'media' && body.content.voice === true),
-  { path: ['retryFailedVoice'], message: 'Only voice notes can be retried from the composer.' });
+  { path: ['retryFailedVoice'], message: 'Only voice notes can be retried from the voice recorder.' })
+  .refine(body => !body.retryFailedMedia || body.content.kind === 'album' || body.content.kind === 'document' ||
+    (body.content.kind === 'media' && !body.content.voice),
+  { path: ['retryFailedMedia'], message: 'Choose a photo, video or document to retry.' });
 export const operatorTargetSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema});
 
 export const operatorAttachmentControls = [

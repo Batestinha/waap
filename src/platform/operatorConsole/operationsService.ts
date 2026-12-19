@@ -1410,7 +1410,8 @@ export class OperatorConsoleOperationsService {
 
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
-    if ('mentionAll' in body.content && body.content.mentionAll && !body.chatId.endsWith('@g.us')) {
+    if (!body.chatId.endsWith('@g.us') && (('mentionAll' in body.content && body.content.mentionAll) ||
+      (body.content.kind === 'album' && body.content.itemCaptions?.some(item => item.mentionAll)))) {
       throw httpError(400, 'All-members mentions require a group.');
     }
     if(body.content.kind==='album') {
@@ -1432,7 +1433,9 @@ export class OperatorConsoleOperationsService {
       const caps = await this.operatorCapabilities({runtimeBindingId:context.runtimeBindingId,chatId:body.chatId});
       if (!caps.canSend || !caps.nativeMethods.includes(composerMethod(body.content.kind === 'native-web-message' ? 'web':'message',native)))
         throw httpError(409,'This conversation has no available provider for this message.');
-    } else {
+    }
+    if (!['native-prompt','native-form-response','native-web-message','album'].includes(body.content.kind) ||
+        ('quotedMessageId' in body.content && body.content.quotedMessageId)) {
       const admission = await this.executeRuntimeBridgeActionForBinding('operator.canSend',
         { chatId: body.chatId }, context.runtimeBindingId, { requireWhatsappReady: true }) as { supportsRequiredQuotes?: boolean } | undefined;
       supportsRequiredQuotes = admission?.supportsRequiredQuotes === true;
@@ -1502,10 +1505,11 @@ export class OperatorConsoleOperationsService {
       const prior = existing.payloadJson as {content?:unknown;operatorPrincipalId?:string};
       if(existing.chatId !== body.chatId || prior.operatorPrincipalId !== operatorPrincipalId || !isDeepStrictEqual(prior.content,payload.content)) throw httpError(409,'This send request ID was already used for different content.');
     }
-    if (body.retryFailedVoice) {
-      if (!existing || existing.operatorPrincipalId !== operatorPrincipalId) throw httpError(404, 'This voice note is unavailable.');
+    if (body.retryFailedVoice || body.retryFailedMedia) {
+      const unavailable = body.retryFailedVoice ? 'This voice note is unavailable.' : 'This media message is unavailable.';
+      if (!existing || existing.operatorPrincipalId !== operatorPrincipalId) throw httpError(404, unavailable);
       const result = await this.retryOutboxForRuntime(context, { id: existing.id });
-      if (result.kind === 'not-found') throw httpError(404, 'This voice note is unavailable.');
+      if (result.kind === 'not-found') throw httpError(404, unavailable);
       if (result.kind === 'updated') await this.auditOperatorConsoleSystemAction('operator_console.message.queued', {
         runtimeBindingId: context.runtimeBindingId, chatId: body.chatId, outboxId: existing.id,
         operatorPrincipalId, kind: body.content.kind, retry: true,

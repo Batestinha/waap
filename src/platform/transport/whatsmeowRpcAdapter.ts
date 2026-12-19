@@ -1496,8 +1496,16 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   sendNativeAlbumPart(chatId:string,requestId:string,part:Parameters<NonNullable<TransportAdapter['sendNativeAlbumPart']>>[2]):Promise<OutboundSendResult> {
-    const data=part.kind==='parent'?part:{kind:part.kind,index:part.index,filename:part.filename,mimeType:part.mimeType,dataBase64:part.buffer.toString('base64')};
-    return this.request('POST','/v1/send/album-part',{chatId,requestId,...data},90_000,true);
+    if (part.kind === 'parent') {
+      return this.request('POST', '/v1/send/album-part', {
+        chatId, requestId, kind: part.kind, images: part.images, videos: part.videos, ...rpcSendContext(part)
+      }, 90_000, true);
+    }
+    const { buffer, caption, index, filename, mimeType } = part;
+    return this.request('POST', '/v1/send/album-part', {
+      chatId, requestId, kind: part.kind, index, filename, mimeType, caption,
+      dataBase64: buffer.toString('base64'), ...rpcSendContext(part)
+    }, 90_000, true);
   }
 
   sendNativePrompt(chatId: string, prompt: NativePrompt | PreparedFormReply, requestId: string): Promise<OutboundSendResult> {

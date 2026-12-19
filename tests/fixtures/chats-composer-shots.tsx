@@ -298,6 +298,13 @@ if (livePreview === 'preferences') {
 const composerShot = params.get('composer');
 const voiceOutboxId = 'fixture-voice-delivery';
 let voiceQueued = false;
+const mediaDelivery = new Map<string, { id: string; status: string; lastError: string | null }>();
+if (composerShot === 'camera-refused') {
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    getUserMedia: async () => { throw new DOMException('Fixture camera permission denied', 'NotAllowedError'); }
+  } });
+}
+
 if (composerShot?.startsWith('recorder-')) {
   // A local tone makes the microphone meter and playback deterministic without microphone permission.
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
@@ -425,11 +432,21 @@ if (composerShot?.startsWith('recorder-')) {
     voiceQueued = true;
     return ok({ outboxId: voiceOutboxId, status: 'queued' });
   }
+  if (path === '/api/v1/whatsapp/messages' && composerShot === 'tray-retry') {
+    const id = body.requestId as string;
+    const failed = body.content.kind === 'document' && !body.retryFailedMedia;
+    mediaDelivery.set(id, { id, status: failed ? 'FAILED' : 'SENT', lastError: failed ? 'The document could not be delivered.' : null });
+    return ok({ outboxId: id, status: 'queued' });
+  }
+  if (path === '/api/v1/whatsapp/delivery' && mediaDelivery.size) {
+    const id = u.searchParams.get('outboxId');
+    return ok([...mediaDelivery.values()].filter(row => !id || row.id === id));
+  }
   if (path === '/api/v1/whatsapp/delivery') return ok(voiceQueued ? [
     { id: voiceOutboxId, status: 'FAILED', lastError: 'The voice message could not be delivered.', providerMessageId: null }
   ] : []);
   if (path === '/api/v1/whatsapp/attachments' && opts.method === 'POST') return ok({
-    id: '57958ee1-7f68-4406-94e9-9e4166d793ab', filename: u.searchParams.get('filename'),
+    id: crypto.randomUUID(), filename: u.searchParams.get('filename'),
     mimeType: u.searchParams.get('mimeType'), sizeBytes: opts.body.size
   });
   if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
@@ -443,8 +460,8 @@ if (composerShot?.startsWith('recorder-')) {
     { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
     { value: '351910000202@s.whatsapp.net', label: 'Tomás Pereira' },
     { value: '351910000203@s.whatsapp.net', label: 'Mara Lopes' }
-  ] : [], refreshIntervalMs: 60000, canSend: true, messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
-    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
+  ] : [], refreshIntervalMs: 60000, canSend: true, nativeMethods: ['sendNativeAlbumPart'], messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
+    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'camera', label: 'Camera' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
   if (path === '/api/v1/whatsapp-web/status') return ok(window.fixtureWebStatus);

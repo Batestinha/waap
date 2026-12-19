@@ -1,7 +1,7 @@
 import { api, withQueryParams } from '../../api/client';
 import type { SendVoice } from './voiceRecorder';
 
-function waitForDeliveryCheck(signal: AbortSignal) {
+export function waitForDeliveryCheck(signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     signal.throwIfAborted();
     const timer = setTimeout(() => {

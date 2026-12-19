@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../../api/client';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { ComposerEditor } from './ComposerEditor';
+import { ComposerMediaTray } from './ComposerMediaTray';
 import { MessageComposer } from './MessageComposer';
 import { VoiceRecorderBar } from './VoiceRecorderBar';
 import { useMessageMenu, type EditSelection } from './useMessageMenu';
@@ -392,4 +393,38 @@ it('stops microphone capture when the composer switches chat', async () => {
   expect(track.stop).toHaveBeenCalledOnce();
   expect(elements(composer.render()).find(node => node.type === VoiceRecorderBar)).toBeUndefined();
   composer.unmount();
+});
+
+
+it('routes a multi-file picker to the tray and returns the original caption and reply across chats', async () => {
+  fixture();
+  const box = mount();
+  sessionDrafts.save(`${runtimeBindingId}:${chatId}`, {
+    kind: 'text', text: 'Original caption', mentionTokens: [], mentions: [],
+    replyTo: 'first-message', replyContext: { messageId: 'first-message', sourceChatId: chatId, targetChatId: chatId,
+      author: 'Rita', text: 'Original message' },
+    packAttachments: [], options: []
+  }, sessionDrafts.generation());
+  box.render();
+  await advance();
+  const fileInput = elements(box.render()).find(node => node.type === 'input' && node.props.type === 'file')!;
+  const files = [new File(['photo'], 'trail.jpg', { type: 'image/jpeg' }), new File(['other'], 'map.pdf', { type: 'application/pdf' })];
+  (fileInput.props.onChange as (event: unknown) => void)({ currentTarget: { files, value: 'files' } });
+
+  const tray = () => elements(box.render()).find(node => node.type === ComposerMediaTray)?.props as
+    React.ComponentProps<typeof ComposerMediaTray> | undefined;
+  expect(tray()?.draft.items.map(item => item.file)).toEqual(files);
+  expect(tray()?.draft.items[0]?.caption.text).toBe('Original caption');
+  expect(tray()?.quote).toEqual({ quotedMessageId: 'first-message' });
+  box.switchChat('other@g.us');
+  expect(tray()).toBeUndefined();
+  expect(box.editor().value.text).toBe('');
+  box.switchChat(chatId);
+  expect(tray()?.draft.items.map(item => item.file)).toEqual(files);
+  expect(tray()?.quote).toEqual({ quotedMessageId: 'first-message' });
+  tray()?.onClose(true);
+  expect(tray()).toBeUndefined();
+  expect(box.editor().value.text).toBe('Original caption');
+  expect(box.named('Reply preview')).toBeDefined();
+  box.unmount();
 });

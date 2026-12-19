@@ -38,6 +38,20 @@ select {
   font: inherit;
 }
 
+[data-theme] [data-ui="button"][data-variant="primary"] {
+  --primary-interaction-color: light-dark(black, white);
+}
+[data-theme] [data-ui="button"][data-variant="primary"][data-destructive] {
+  --primary-interaction-color: white;
+  background: color-mix(in srgb, var(--adw-destructive) 96%, white);
+}
+[data-theme] [data-ui="button"][data-variant="primary"]:is(:enabled, a[href]):hover {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--primary-interaction-color) 8%, transparent);
+}
+[data-theme] [data-ui="button"][data-variant="primary"]:is(:enabled, a[href]):active {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--primary-interaction-color) 14%, transparent);
+}
+
 .operator-shell {
   min-height: 100vh;
 }
@@ -3019,12 +3033,6 @@ dt {
   overflow-wrap: anywhere;
 }
 [data-theme] .whatsapp-composer .composer-send { border-radius: 50%; }
-.message-composer .composer-send:hover:enabled {
-  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 8%, transparent);
-}
-.message-composer .composer-send:active:enabled {
-  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 14%, transparent);
-}
 .whatsapp-composer .composer-send:disabled { opacity: 1; background: var(--console-hover); color: var(--console-text-muted); }
 
 @media (pointer: coarse) {

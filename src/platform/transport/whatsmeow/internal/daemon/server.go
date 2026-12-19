@@ -7264,11 +7264,13 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 		return buildAudioMessage(ctx, client.Upload, request, data, contextInfo)
 	}
 	if !forceDocument && strings.HasPrefix(request.MimeType, "image/") {
+		width, height, thumbnail := photoMetadata(data, request.MimeType, request.ViewOnce)
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaImage)
 		if err != nil {
 			return nil, err
 		}
 		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+			Width: width, Height: height, JPEGThumbnail: thumbnail,
 			ViewOnce:      proto.Bool(request.ViewOnce),
 			URL:           proto.String(upload.URL),
 			Mimetype:      proto.String(request.MimeType),
@@ -7282,11 +7284,16 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 		}}, nil
 	}
 	if !forceDocument && strings.HasPrefix(request.MimeType, "video/") {
+		var width, height, seconds *uint32
+		if request.MimeType == "video/mp4" && !request.Gif {
+			width, height, seconds = mp4Metadata(data)
+		}
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaVideo)
 		if err != nil {
 			return nil, err
 		}
 		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+			Width: width, Height: height, Seconds: seconds,
 			ViewOnce:      proto.Bool(request.ViewOnce),
 			GifPlayback:   proto.Bool(request.Gif),
 			URL:           proto.String(upload.URL),

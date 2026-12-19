@@ -183,7 +183,8 @@ async function serveAssets(root) {
 
 const composerChat = '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us');
 const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode', 'link-preview',
-  'picker-open', 'picker-search', 'picker-tone', 'shortcode', 'recorder-recording', 'recorder-paused', 'recorder-failed'];
+  'picker-open', 'picker-search', 'picker-tone', 'shortcode', 'recorder-recording', 'recorder-paused', 'recorder-failed',
+  'tray-three', 'tray-document', 'editor-crop', 'editor-draw', 'camera-preview', 'camera-refused', 'tray-retry'];
 const composerInput = '.composer-editor-input[role="textbox"]';
 
 const shots = [
@@ -478,10 +479,112 @@ async function clickTarget(page, target) {
   }
 }
 
+async function trayFiles(page, kind, entry) {
+  await page.evaluate(async (kind, entry) => {
+    const transfer = new DataTransfer();
+    const colors = [['#99cedd', '#387f6b'], ['#eead76', '#a6544d'], ['#b6b9eb', '#615395']];
+    const names = ['Trail.png', 'Lookout.png', 'Valley.png'];
+    for (let index = 0; index < (kind === 'three' ? 3 : kind === 'document' ? 0 : 1); index++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480;
+      canvas.height = 280;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = colors[index][0];
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fff2bd';
+      ctx.beginPath(); ctx.arc(360, 65, 28, 0, 2 * Math.PI); ctx.fill();
+      ctx.fillStyle = colors[index][1];
+      ctx.beginPath(); ctx.moveTo(0, 255); ctx.lineTo(150, 70 + 15 * index);
+      ctx.lineTo(280, 190); ctx.lineTo(385, 115); ctx.lineTo(480, 200);
+      ctx.lineTo(480, 280); ctx.lineTo(0, 280); ctx.fill();
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      transfer.items.add(new File([blob], names[index], { type: blob.type }));
+    }
+    if (kind === 'document' || kind === 'mixed') {
+      transfer.items.add(new File(['Saturday trail\nMeet at the station at 09:00.'], 'Walking route.txt', { type: 'text/plain' }));
+    }
+    const input = document.querySelector('.message-composer input[type="file"]');
+    const composer = document.querySelector('.message-composer .composer-editor-input');
+    if (entry === 'picker') {
+      if (!input.multiple) throw new Error('The picker must accept multiple files');
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (entry === 'paste') {
+      composer.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }));
+    } else {
+      composer.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    }
+  }, kind, entry);
+}
+
+async function checkMediaShot(page, name) {
+  if (name.includes('-camera-')) {
+    await clickTarget(page, 'button[aria-label="Attachments and tools"]');
+    await clickTarget(page, '::-p-aria([name="Camera"][role="menuitem"])');
+    if (name.includes('-refused-')) {
+      await page.waitForSelector('::-p-text(Allow camera access in your browser settings, then try again.)', { visible: true });
+      assert.equal(await page.$('::-p-aria([name="Take photo"][role="button"])'), null);
+    } else {
+      await page.waitForFunction(() => document.querySelector('video[aria-label="Camera preview"]')?.videoWidth > 0 &&
+        [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Take photo' && !button.disabled));
+    }
+    return;
+  }
+  await page.keyboard.type('Saturday on the ridge');
+  const three = name.includes('tray-three');
+  const documentShot = name.includes('tray-document');
+  const retry = name.includes('tray-retry');
+  if (three) {
+    await page.evaluate(() => {
+      const input = document.querySelector('.message-composer input[type="file"]');
+      input.click = () => {};
+    });
+    await clickTarget(page, 'button[aria-label="Attachments and tools"]');
+    await clickTarget(page, '::-p-aria([name="Photo or video"][role="menuitem"])');
+  }
+  await trayFiles(page, three ? 'three' : documentShot ? 'document' : retry ? 'mixed' : 'photo', three ? 'picker' : documentShot ? 'paste' : 'drop');
+  await page.waitForSelector('.composer-media-tray', { visible: true });
+  assert.equal(await page.$eval('.composer-media-tray [aria-label="Caption"]', input => input.textContent), 'Saturday on the ridge');
+  assert.equal((await page.$$('.composer-tray-thumbnail')).length, three ? 3 : retry ? 2 : 1);
+  if (retry) {
+    await clickTarget(page, 'button[aria-label="Send 2 items"]');
+    await page.waitForSelector('::-p-text(The document could not be delivered.)', { visible: true });
+    assert.equal((await page.$$('.composer-tray-thumbnail')).length, 1);
+    const retryButton = 'button[aria-label="Retry (1)"]';
+    await page.waitForSelector(retryButton, { visible: true });
+    await page.hover(retryButton);
+  }
+  if (name.includes('-editor-')) {
+    await clickTarget(page, 'button[aria-label="Edit photo"]');
+    const selector = 'canvas[aria-label="Photo to edit"]';
+    await page.waitForSelector(selector, { visible: true });
+    if (name.includes('-draw-')) {
+      await clickTarget(page, '::-p-aria([name="Draw"][role="radio"])');
+    }
+    const handle = await page.$(selector);
+    const box = await handle.boundingBox();
+    if (name.includes('-crop-') && name.endsWith('-phone')) {
+      await handle.focus();
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.up('Shift');
+      await page.keyboard.press('ArrowDown');
+    } else {
+      await page.mouse.move(box.x + box.width * 0.18, box.y + box.height * 0.27);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.72, { steps: 15 });
+      await page.mouse.up();
+    }
+    if (name.includes('-crop-')) await page.waitForSelector('.composer-photo-crop', { visible: true });
+    else assert.equal(await page.$eval('::-p-aria([name="Undo"][role="button"])', button => button.disabled), false);
+  }
+}
+
 async function checkComposerShot(page, name) {
   const frame = await archiveFrame(page);
   await page.waitForSelector(composerInput, { visible: true });
   await page.click(composerInput);
+  if (/-composer-(tray-|editor-|camera-)/.test(name)) return checkMediaShot(page, name);
   if (name.includes('-picker-')) {
     const search = 'input[aria-label="Search emoji"]';
     const choices = '.emoji-picker button[aria-label^="Insert "]';
@@ -599,12 +702,18 @@ async function checkComposerShot(page, name) {
   }
   if (name.includes('caption-mention')) {
     await page.waitForSelector(composerInput + '[aria-autocomplete="list"]', { visible: true });
-    await frame.evaluate(() => {
+    await frame.evaluate(async () => {
       const transfer = new DataTransfer();
-      transfer.items.add(new File(['fixture'], 'trail.jpg', { type: 'image/jpeg' }));
+      const canvas = document.createElement('canvas');
+      canvas.width = 180; canvas.height = 100;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#57816c';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const photo = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+      transfer.items.add(new File([photo], 'trail.jpg', { type: 'image/jpeg' }));
       document.querySelector('#messages-panel').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
     });
-    await page.waitForSelector('.composer-content-editor ::-p-text(trail.jpg)', { visible: true });
+    await page.waitForSelector('.composer-tray-header ::-p-text(trail.jpg)', { visible: true });
     await page.click(composerInput);
   }
   if (name.includes('drop-overlay')) {
@@ -738,7 +847,7 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
   try {
     await prepareAssets(root);
     fs.mkdirSync(out, { recursive: true });
-    browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox', '--lang=en-US'], userDataDir: path.join(root, 'profile'),
+    browser = await puppeteer.launch({ headless: true, protocolTimeout: 20000, args: ['--no-sandbox', '--lang=en-US', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], userDataDir: path.join(root, 'profile'),
       ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : {}) });
     server = await serveAssets(root);
     const origin = `http://127.0.0.1:${server.address().port}`;

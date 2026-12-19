@@ -700,9 +700,15 @@ export class OutboxService {
           return saved.result;
         };
         const videos=files.filter(f=>f.mimeType==='video/mp4').length;
-        const parent=await part('parent',content.attachmentIds,()=>send(row.chatId,payload.requestId,{kind:'parent',images:files.length-videos,videos}));
-        for(const [index,file] of files.entries()) {
-          await part(String(index),file.sha256,async()=>send(row.chatId,payload.requestId,{kind:'item',index,filename:file.filename,mimeType:file.mimeType,buffer:await read(file)}));
+        const quote = options.quotePolicy ? { quotedMessageId: options.quotedMessageId, quotePolicy: options.quotePolicy } : undefined;
+        const parent = await part('parent', quote ? { attachmentIds: content.attachmentIds, quote } : content.attachmentIds,
+          () => send(row.chatId, payload.requestId, { kind: 'parent', images: files.length - videos, videos, ...quote }));
+        for (const [index, file] of files.entries()) {
+          const caption = content.itemCaptions?.[index];
+          const identity = caption && Object.keys(caption).length ? { sha256: file.sha256, ...caption } : file.sha256;
+          await part(String(index), identity, async () => send(row.chatId, payload.requestId, {
+            kind: 'item', index, filename: file.filename, mimeType: file.mimeType, buffer: await read(file), ...caption
+          }));
         }
         return parent;
       }

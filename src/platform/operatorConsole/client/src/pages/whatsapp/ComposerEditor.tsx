@@ -145,7 +145,7 @@ function ComposerEditorContent(props: ComposerEditorProps) {
   const listbox = useRef<HTMLDivElement>(null);
   const trustedInput = useRef(false);
   const pt = navigator.language.startsWith('pt');
-  const all = pt ? 'Todos' : 'All';
+  const all = pt ? 'Todos' : 'Everyone';
   const listId = menu?.kind === 'emoji' ? 'chat-composer-emoji' : 'chat-composer-mentions';
 
   useEffect(() => {

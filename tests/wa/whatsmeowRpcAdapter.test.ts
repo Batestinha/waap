@@ -71,6 +71,25 @@ describe('WhatsmeowRpcAdapter', () => {
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     }
   });
+  it('serializes album member caption mentions and the parent reply', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'sent' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const chatId = 'fixture@g.us';
+    const requestId = 'request';
+    const quotedMessageId = 'false_fixture@g.us_original_123@lid';
+    await adapter.sendNativeAlbumPart(chatId, requestId,
+      { kind: 'parent', images: 2, videos: 0, quotePolicy: requiredQuotePolicy(quotedMessageId, chatId) });
+    await adapter.sendNativeAlbumPart(chatId, requestId, { kind: 'item', index: 0, caption: 'Hi @123',
+      mentionedWids: ['123@lid', '123@lid'], mentionAll: true, filename: 'trail.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fake') });
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body))])).toEqual([
+      ['http://127.0.0.1:32145/v1/send/album-part', { chatId, requestId, kind: 'parent', images: 2, videos: 0,
+        quotedMessageId, quoteRequired: true }],
+      ['http://127.0.0.1:32145/v1/send/album-part', { chatId, requestId, kind: 'item', index: 0, caption: 'Hi @123',
+        mentionedWids: ['123@lid'], mentionAll: true, filename: 'trail.jpg', mimeType: 'image/jpeg', dataBase64: 'ZmFrZQ==' }]
+    ]);
+  });
+
   it('deletes a conversation through the native app-state RPC', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });

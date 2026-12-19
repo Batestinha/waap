@@ -1,13 +1,16 @@
 import { useComposerPresence } from './composerPresence';
 import { ComposerEditor, ComposerFormatBar, type ComposerEditorHandle } from './ComposerEditor';
 import { mentionedWids, restoreMentionTokens, type ComposerValue } from './composerDocument';
-import { composerFileKind, useComposerFiles } from './composerFiles';
+import { useComposerFiles } from './composerFiles';
+import { ComposerMediaTray } from './ComposerMediaTray';
+import { ComposerCamera } from './ComposerCamera';
+import { addTrayFiles, emptyCaption, type MediaTrayDraft, type MediaQuote } from './mediaTray';
 import { MAX_POLL_OPTIONS, PollOptions } from './PollOptions';
 import {
   Field, useFeedback, Alert, Button, Card, DialogPanel, ConfirmationDialog, Checkbox, Accordion, Form, Input, InputNumber, Popover,
-  Segmented, ComboBox, Space, Tag, BodyText, TextArea, PortalTargetContext, usePopupZ,
+  Segmented, ComboBox, Space, Tag, BodyText, TextArea,
 } from "#ui";
-import { Popover as BasePopover } from '@base-ui/react/popover';
+import { ComposerPickerPopover } from './ComposerPickerPopover';
 
 import { ActionIcon } from '../../components/ActionIcon';
 import { PluginAttribution } from '../../components/PluginContribution';
@@ -16,7 +19,7 @@ import { loadComposerCapabilities, type ConversationCapabilities as Capability }
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
 import type { EditSelection, ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 
 import { Mic, Send, Upload, Smile, Reply } from "../../components/ActionSymbols";
 import { Pencil, X } from "#ui/icons";
@@ -44,27 +47,6 @@ import { messagePreviewUrls, parsePreviewUrl } from '../../../../../whatsappCont
 const draftPath = '/api/v1/whatsapp/composer-draft';
 type LinkPreview = { url: string; title: string; description: string };
 
-function ComposerPickerPopover({ open, onOpenChange, onEscape, trigger, children }: {
-  open: boolean; onOpenChange(open: boolean): void; onEscape(): void; trigger: ReactElement; children: ReactNode;
-}) {
-  const { container } = useContext(PortalTargetContext);
-  const zIndex = usePopupZ(50);
-  return <BasePopover.Root open={open} onOpenChange={(next, event) => {
-    if (event.reason === 'escape-key') onEscape();
-    else onOpenChange(next);
-  }}>
-    <BasePopover.Trigger render={trigger} />
-    <BasePopover.Portal container={container?.()}>
-      <BasePopover.Positioner side="top" align="start" sideOffset={8} style={{ zIndex }}>
-        {/* The picker restores the editor on keyboard close. Outside presses keep their own focus. */}
-        <BasePopover.Popup finalFocus={false} data-ui="popover"
-          className="ui-popup max-w-[min(420px,calc(100vw-16px))] rounded-md text-body outline-none composer-picker-popup">
-          {children}
-        </BasePopover.Popup>
-      </BasePopover.Positioner>
-    </BasePopover.Portal>
-  </BasePopover.Root>;
-}
 const noDismissedPreviews: string[] = [];
 
 function persistedDraft(value: { text: string; mentions: string[]; mentionTokens?: ComposerValue['tokens'] | undefined; mentionAll: boolean;
@@ -90,8 +72,19 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const [replyContext,setReplyContext]=useState<ReplySelection|null>(null);
   const [picker,setPicker]=useState(false);
   const [pickerTab,setPickerTab]=useState('emoji');
-  const [fileAccept,setFileAccept]=useState<string>();
-  const [camera,setCamera]=useState(false);
+  const [cameraKey, setCameraKey] = useState<string>();
+  const cameraOpen = cameraKey === key && props.presenceActive !== false;
+  useEffect(() => { if (props.presenceActive === false) setCameraKey(undefined); }, [props.presenceActive]);
+  const [trayState, setTrayState] = useState<{ key: string; draft?: MediaTrayDraft | undefined }>({ key });
+  const trayGeneration = useRef(sessionDrafts.generation());
+  const tray = trayState.key === key ? trayState.draft : undefined;
+  const trayDraftId = `media:${key}`;
+  const trayBusy = useRef(false);
+  const fileChoice = useRef<string | undefined>(undefined);
+  const setTray = (draft: MediaTrayDraft | undefined) => {
+    sessionDrafts.save(trayDraftId, draft, trayGeneration.current);
+    setTrayState({ key, draft });
+  };
   const [replyTo,setReplyTo] = useState<string|undefined>();
   const [messageOptions,setMessageOptions] = useState<Array<{value:string;label:string}>>([]);
   const [composerValue,setComposerValue] = useState<ComposerValue>({ text: '', tokens: [], mentionAll: false });
@@ -127,7 +120,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const fileInput = useRef<HTMLInputElement>(null);
   const textArea = useRef<HTMLTextAreaElement|null>(null);
   const compactEditor = useRef<ComposerEditorHandle>(null);
-  const focusComposer = () => requestAnimationFrame(() => (props.compact ? compactEditor.current : textArea.current)?.focus());
+  const focusComposerNow = () => (props.compact ? compactEditor.current : textArea.current)?.focus();
+  const focusComposer = () => requestAnimationFrame(focusComposerNow);
+  const closePicker = () => { focusComposerNow(); setPicker(false); };
   const request = useRef<{body:string;id:string}|null>(null);
   const activeKey = useRef(key);activeKey.current = key;
   const edit = props.compact && props.edit?.chatId === props.chatId &&
@@ -210,7 +205,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     }, 600);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [key, previewUrl, text, busy, retrySend, activePreview]);
-  useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment || recording || (edit && editValue.text !== edit.text)),saving:busy || voiceState.phase === 'sending' || Boolean(editingDraft?.saving)});
+  useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment || tray || recording || (edit && editValue.text !== edit.text)),saving:busy || voiceState.phase === 'sending' || Boolean(editingDraft?.saving)});
   useEffect(() => {
     if (!edit) return;
     presence.stop();
@@ -251,6 +246,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   };
   useEffect(() => {
     setPicker(false);setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
+    setCameraKey(undefined);
+    setTrayState({ key, draft: sessionDrafts.read<MediaTrayDraft>(trayDraftId) });
     const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
     const initial = saved
       ? { text: saved.text, tokens: saved.mentionTokens ?? restoreMentionTokens(saved.text, saved.mentions), mentionAll: saved.mentionAll }
@@ -454,26 +451,34 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       if(activeKey.current === startedKey){if(uploadKind === 'sticker-pack')setPackAttachments(current=>[...current,stored]);else setAttachment(stored);setVoice(false);}
     } catch(error) {if(activeKey.current === startedKey)setFailure(errorMessage(error));} finally {if(activeKey.current === startedKey)setBusy(false);}
   };
-  const fileDrop = useComposerFiles(props.chatSurface, Boolean(!edit && props.presenceActive !== false && capability?.canSend && !busy && !recording), ({ file, count }) => {
-    const next = composerFileKind(file);
-    setKind(next);
-    setPackAttachments([]);
-    setGif(false);
-    setViewOnce(false);
-    setCamera(false);
-    setFileAccept(next === 'media' ? 'image/*,video/*' : undefined);
-    void upload(file, next);
-    if (count > 1) toast.warning(pt ? 'Os ficheiros adicionais não foram adicionados.' : 'The additional files were not added.');
-  });
+  const addFiles = (files: File[], options?: { document?: boolean; gif?: boolean }) => {
+    if (!files.length || trayBusy.current || tray?.plan) return;
+    const caption = props.compact ? composerValue : { ...composerValue, tokens: restoreMentionTokens(text, mentions) };
+    const next = addTrayFiles(tray, files, caption, pt, options);
+    if (!next) {
+      toast.warning(pt ? 'Escolhe ficheiros não vazios até 100 MiB.' : 'Choose non-empty files up to 100 MiB.');
+      return;
+    }
+    if (!tray) {
+      updateText(emptyCaption);
+      setMentions([]);
+      setPicker(false);
+      presence.stop();
+    }
+    setTray(next);
+  };
+  const fileDrop = useComposerFiles(props.chatSurface,
+    Boolean(!edit && props.presenceActive !== false && capability?.canSend && !busy && !recording && !cameraOpen && !tray?.plan),
+    addFiles);
+  const quote: MediaQuote = replyTo ? {
+    quotedMessageId: replyTo,
+    ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {})
+  } : {};
   const record = () => {
     if (!capability?.canSend || busy || activeEdit.current || props.presenceActive === false) return;
     presence.stop();
     setPicker(false);
     const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
-    const quote = replyTo ? {
-      quotedMessageId: replyTo,
-      ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {})
-    } : {};
     void voiceRecorder.start(prepareVoiceSend(target, quote, pt), replyTo);
   };
   const recorderBar = recording && <VoiceRecorderBar recorder={voiceRecorder} state={voiceState} stream={recordingStream}
@@ -555,11 +560,47 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     event.preventDefault();
     if (!sendDisabled) void submit();
   };
-  const chooseAttachment=(type:string)=>{
-    const next=type==='camera'||type==='audio'?'media':type;setKind(next);setAttachment(null);setPackAttachments([]);setCamera(type==='camera');
-    setFileAccept(type==='camera'?'image/*':type==='audio'?'audio/*':next==='media'?'image/*,video/*':['sticker','sticker-pack'].includes(next)?'image/*':undefined);
-    if(['media','document','sticker','sticker-pack'].includes(next))requestAnimationFrame(()=>fileInput.current?.click());
+  const chooseAttachment = (type: string) => {
+    if (type === 'camera' && !/Android|iPhone|iPod|iPad/i.test(navigator.userAgent) &&
+        !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+      setCameraKey(key);
+      return;
+    }
+    const input = fileInput.current;
+    const media = type === 'media' || type === 'album';
+    const sticker = type === 'sticker' || type === 'sticker-pack';
+    if (input && (media || sticker || ['document', 'camera', 'audio', 'gif'].includes(type))) {
+      fileChoice.current = type;
+      input.accept = media ? 'image/*,video/*' : sticker || type === 'camera' ? 'image/*' :
+        type === 'audio' ? 'audio/*' : type === 'gif' ? 'image/gif,video/*' : '';
+      input.multiple = media || type === 'document' || type === 'sticker-pack';
+      if (type === 'camera') input.setAttribute('capture', 'environment');
+      else input.removeAttribute('capture');
+      input.click();
+    } else {
+      setKind(type);
+      setAttachment(null);
+      setPackAttachments([]);
+    }
   };
+  const pickFiles = <input hidden ref={fileInput} type="file" onChange={event => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    if (!files.length) return;
+    const type = fileChoice.current;
+    if (type === 'audio' || type === 'sticker' || type === 'sticker-pack') {
+      const next = type === 'audio' ? 'media' : type;
+      setKind(next);
+      setAttachment(null);
+      if (kind !== next) setPackAttachments([]);
+      setGif(false);
+      setViewOnce(false);
+      const limit = type === 'sticker-pack' ? 60 - (kind === next ? packAttachments.length : 0) : 1;
+      void (async () => { for (const file of files.slice(0, Math.max(0, limit))) await upload(file, next); })();
+    } else addFiles(files, { document: type === 'document', gif: type === 'gif' });
+  }}/>;
+  const cameraDialog = cameraOpen && <ComposerCamera pt={pt} onDismiss={() => { setCameraKey(undefined); focusComposer(); }}
+    onCapture={file => { setCameraKey(undefined); addFiles([file]); }}/>;
   const favorite=async(id:string)=>{
     const startedKey=key;setBusy(true);
     try{const item=await api<Attachment>(`/api/v1/whatsapp/stickers/favorites/${encodeURIComponent(id)}/attachment`,{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId}});if(activeKey.current===startedKey){setKind('sticker');setAttachment(item);setPicker(false);}}
@@ -577,6 +618,36 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     <Button variant="text" aria-label={pt ? 'Fechar pré-visualização' : 'Dismiss link preview'} icon={<X size={16}/>}
       disabled={busy} onClick={() => setDismissedPreviews(values => [...values, linkPreview.url])}/>
   </aside>;
+  const members = !edit && props.chatId.endsWith('@g.us') && capability ? capability.mentionOptions ?? [] : undefined;
+  const clearReply = () => { setReplyTo(undefined); setReplyContext(null); };
+  const replyPreview = replyTo && <aside className="composer-reply" aria-label="Reply preview">
+    <Reply className="composer-reply-icon" size={16} aria-hidden />
+    <div>
+      <strong>{replyContext?.author ?? 'Reply'}</strong>
+      <span>{replyContext?.text !== undefined
+        ? <WhatsAppText inline links={false} text={replyContext.text}/>
+        : messageOptions.find(item => item.value === replyTo)?.label ?? 'Selected message'}</span>
+    </div>
+    {!tray?.plan && <Button variant="text" aria-label="Cancel reply" icon={<X size={16}/>} onClick={clearReply}/>}
+  </aside>;
+  if (tray?.items.length && !edit && props.presenceActive !== false) {
+    return <div className={props.compact ? 'composer-tray-host' : 'composer-tray-host composer-tray-standalone'}>
+      <ComposerMediaTray key={key} runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} pt={pt} draft={tray}
+        quote={quote} reply={replyPreview} members={members} dragging={fileDrop} canSend={Boolean(capability?.canSend)}
+        albums={Boolean(capability?.nativeMethods?.includes('sendNativeAlbumPart'))}
+        onChange={setTray} onAdd={addFiles} onQueued={() => props.onQueued?.()}
+        onBusy={value => { trayBusy.current = value; }}
+        onQuoteSent={id => { if (draftSnapshot.current.replyTo === id) clearReply(); }}
+        onClose={discarded => {
+          if (discarded && tray.original) {
+            updateText(tray.original.caption);
+            if (!props.compact) setMentions(mentionedWids(tray.original.caption.tokens));
+          }
+          setTray(undefined);
+          focusComposer();
+        }}/>
+    </div>;
+  }
   if (props.compact) {
     if (!edit && recorderBar) return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer">
       <div className="composer-controls">{props.senderControl}</div>
@@ -584,7 +655,6 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     </section>;
     const attachments = <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()} attachments={{items:capability?.attachmentControls??[],choose:chooseAttachment,disabled:busy}}
         plugins={availableTools.length ? {tools:availableTools.filter(tool => tool.placement !== 'event'),choose:tool => setPluginToolKey(identifyTool(tool))} : undefined}/>;
-    const closePicker = () => { setPicker(false); focusComposer(); };
     const emoji = <ComposerPickerPopover open={picker} onOpenChange={setPicker} onEscape={closePicker}
       trigger={<Button variant="text" aria-label={pt ? 'Emojis, GIFs e autocolantes' : 'Emoji, GIFs and stickers'} icon={<Smile size={22}/>}/>}>
       {picker && <div className="composer-picker">
@@ -594,7 +664,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         {pickerTab === 'stickers' ? <FavoriteStickerPicker runtimeBindingId={props.runtimeBindingId} onPick={favorite}/>
           : pickerTab === 'gif' ? <div className="composer-gif-upload">
             <p>{pt ? 'Escolhe um GIF ou um vídeo curto.' : 'Choose a GIF or short video.'}</p>
-            <Button onClick={() => { chooseAttachment('media'); setGif(true); setPicker(false); }}>
+            <Button onClick={() => { chooseAttachment('gif'); setPicker(false); }}>
               {pt ? 'Carregar GIF ou vídeo' : 'Upload GIF or video'}
             </Button>
           </div>
@@ -605,14 +675,12 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
             }}/>}
       </div>}
     </ComposerPickerPopover>;
-    const members = !edit && props.chatId.endsWith('@g.us') && formattable && capability
-      ? capability.mentionOptions ?? [] : undefined;
     const entry = <ComposerEditor key={edit ? `edit:${edit.messageId}` : 'draft'} handleRef={compactEditor}
       label={edit ? 'Message' : kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
       placeholder={edit ? 'Type a message' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
         : kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'event' ? 'Event title' : 'Type a message'}
       disabled={edit ? Boolean(editingDraft?.saving) : busy || recording || kind === 'sticker' || kind === 'contacts'}
-      formattable={Boolean(edit) || formattable} sendOnEnter={Boolean(edit) || kind === 'text'} members={members}
+      formattable={Boolean(edit) || formattable} sendOnEnter={Boolean(edit) || kind === 'text'} members={formattable ? members : undefined}
       value={edit ? editValue : composerValue}
       onChange={edit ? value => setEditDraft({ target: edit, value, ...(editingDraft?.error ? { error: editingDraft.error } : {}) }) : changeComposer}
       onEditLast={edit ? undefined : editLast}
@@ -666,7 +734,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
       {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);}}>{LABELS[kind]}</Tag>
         {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
-        {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={()=>fileInput.current?.click()}>Choose file</Button>)}
+        {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={() => chooseAttachment(fileChoice.current ?? kind)}>Choose file</Button>)}
         {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
           <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
             {tool.label}<PluginAttribution name={tool.pluginName} /></Button>)}
@@ -681,7 +749,8 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         {kind==='location'&&<Space wrap><InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude}/><InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude}/></Space>}
         {kind==='contacts'&&<Space wrap><Input aria-label="Contact name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact number" placeholder="Number" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim()||!cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(old=>[...old,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact</Button>{options.map((card,index)=><Tag closable key={index} onClose={()=>setOptions(old=>old.filter((_,i)=>i!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3)??'Contact'}</Tag>)}</Space>}
       </div>}
-      <input hidden ref={fileInput} type="file" multiple={kind==='sticker-pack'} accept={fileAccept} capture={camera?'environment':undefined} onChange={event=>{const files=Array.from(event.target.files??[]);void (async()=>{for(const file of files.slice(0,kind==='sticker-pack'?Math.max(0,60-packAttachments.length):1))await upload(file);})();event.target.value='';}}/>
+      {pickFiles}
+      {cameraDialog}
       {pluginPanel}
       <ConfirmationDialog confirm={{ label: "Replace draft", onPress: () => { if (pluginTool && replacement?.toolKey === pluginToolKey) useDraft(replacement.draft); } }} title="Replace the current draft?" open={Boolean(pluginTool && replacement?.toolKey === pluginToolKey)} onDismiss={() => setReplacement(null)}>
         <p>The prepared draft will replace the text, reply and attachments in the message box.</p>
@@ -691,17 +760,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         {props.senderReason && <span className="sender-reason" role="status">{props.senderReason}</span>}
         <div className="composer-secondary-actions">{optionsMenu}</div>
       </div>
-      {replyTo && <aside className="composer-reply" aria-label="Reply preview">
-        <Reply className="composer-reply-icon" size={16} aria-hidden />
-        <div>
-          <strong>{replyContext?.author ?? 'Reply'}</strong>
-          <span>{replyContext?.text !== undefined
-            ? <WhatsAppText inline links={false} text={replyContext.text}/>
-            : messageOptions.find(item => item.value === replyTo)?.label ?? 'Selected message'}</span>
-        </div>
-        <Button variant="text" aria-label="Cancel reply" icon={<X size={16}/>}
-          onClick={() => { setReplyTo(undefined); setReplyContext(null); }}/>
-      </aside>}
+      {replyPreview}
       {previewCard}
       </>}
       <div className="whatsapp-composer-bar">
@@ -714,7 +773,10 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   return <Card className="message-composer" title={`Message ${props.label ?? props.chatId}`}>
     <Space direction="vertical" className="full-width" size="middle">
       <BodyText type="secondary">Send as the selected WhatsApp account.</BodyText>
-      <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()}/>
+      <NativeActionsPanel runtimeBindingId={props.runtimeBindingId} chatId={props.chatId} onQueued={()=>props.onQueued?.()}
+        attachments={{ items: capability?.attachmentControls ?? [], choose: chooseAttachment, disabled: busy }}/>
+      {pickFiles}
+      {cameraDialog}
       {capabilityAlert}
       {failureAlert}
       {voiceNotice}
@@ -722,7 +784,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {formattable ? <ComposerFormatBar onFormat={format}/> : null}
       {previewCard}
       {kind !== 'sticker' && kind !== 'contacts' ? <TextArea ref={textArea} onKeyDown={composerKeyDown} aria-label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'} placeholder={kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'poll' ? 'Ask a question' : kind === 'location' ? 'Location name' : 'Write a message or caption'} autoSize={{minRows:2,maxRows:8}} value={text} onChange={event => updateText(event.target.value, event.nativeEvent.isTrusted)} /> : null}
-      {fileKind ? <Space wrap><input hidden ref={fileInput} type="file" multiple={kind === 'sticker-pack'} accept={['sticker','sticker-pack'].includes(kind) ? 'image/*' : undefined} onChange={event => {const files=Array.from(event.target.files ?? []);void (async()=>{for(const file of files.slice(0,kind === 'sticker-pack' ? Math.max(0,60-packAttachments.length) : 1))await upload(file);})();event.target.value='';}} />{packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}<Button icon={<Upload size={16} />} busy={busy} onClick={() => fileInput.current?.click()}>Attach file</Button>{attachment ? <Tag closable onClose={() => setAttachment(null)}>{attachment.filename} · {Math.ceil(attachment.sizeBytes/1024)} KiB</Tag> : null}</Space> : null}
+      {fileKind ? <Space wrap>{packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}<Button icon={<Upload size={16} />} busy={busy} onClick={() => chooseAttachment(kind)}>Attach file</Button>{attachment ? <Tag closable onClose={() => setAttachment(null)}>{attachment.filename} · {Math.ceil(attachment.sizeBytes/1024)} KiB</Tag> : null}</Space> : null}
       {kind === 'media' && attachment ? <Space wrap>{attachment.mimeType.startsWith('video/') ? <Checkbox checked={gif} onChange={event=>setGif(event.target.checked)}>Send as GIF</Checkbox> : null}{attachment.mimeType === 'audio/ogg' ? <Checkbox checked={voice} onChange={event => setVoice(event.target.checked)}>Voice note (OGG/Opus)</Checkbox> : null}{/^(image|video)\//.test(attachment.mimeType) ? <Checkbox checked={viewOnce} onChange={event => setViewOnce(event.target.checked)}>View once</Checkbox> : null}</Space> : null}
       {kind === 'poll' && pollFields}
       {kind === 'contacts' ? <Space direction="vertical" className="full-width"><Input aria-label="Contact card name" placeholder="Contact name" value={cardName} onChange={event=>setCardName(event.target.value)}/><Input aria-label="Contact card number" placeholder="Number with country code" value={cardPhone} onChange={event=>setCardPhone(event.target.value)}/><Button disabled={!cardName.trim() || !cardPhone.replace(/\D/g,'')} onClick={()=>{setOptions(current=>[...current,`BEGIN:VCARD\nVERSION:3.0\nFN:${cardName.replace(/[\r\n;:\\]/g,' ')}\nTEL;TYPE=CELL:+${cardPhone.replace(/\D/g,'')}\nEND:VCARD`]);setCardName('');setCardPhone('');}}>Add contact card</Button>{options.map((card,index)=><Tag key={index} closable onClose={()=>setOptions(current=>current.filter((_,at)=>at!==index))}>{card.split('\n').find(line=>line.startsWith('FN:'))?.slice(3) ?? 'Contact'}</Tag>)}</Space> : null}

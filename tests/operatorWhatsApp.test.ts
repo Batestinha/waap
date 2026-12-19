@@ -74,6 +74,21 @@ describe('operator WhatsApp boundaries',() => {
     await expect(service.operatorSend(body, 'owner')).rejects.toMatchObject({ statusCode: 400 });
   });
 
+  it('validates ordered album captions and accepts queued albums from before captions', () => {
+    const album = { kind: 'album', attachmentIds: [requestId, 'cab5cea3-59c4-4f52-ab29-4bf200499330'] };
+    const first = { caption: 'Hello @123', mentionedWids: ['123@lid'], mentionAll: true };
+    expect(operatorContentSchema.parse(album)).toEqual(album);
+    expect(operatorContentSchema.parse({ ...album, itemCaptions: [first, {}] }))
+      .toEqual({ ...album, itemCaptions: [first, {}] });
+    for (const itemCaptions of [[first], [{ ...first, caption: '' }, {}],
+      [{ caption: 'x'.repeat(4001) }, {}], [{ ...first, mentionedWids: Array(1025).fill('123@lid') }, {}]]) {
+      expect(operatorContentSchema.safeParse({ ...album, itemCaptions }).success).toBe(false);
+    }
+    const retry = { runtimeBindingId: 'runtime', chatId: 'group@g.us', requestId, retryFailedMedia: true };
+    expect(operatorSendSchema.safeParse({ ...retry, content: album }).success).toBe(true);
+    expect(operatorSendSchema.safeParse({ ...retry, content: { kind: 'text', text: 'Draft' } }).success).toBe(false);
+  });
+
   it('backs out one chat level at a time without losing the account or list filter', () => {
     const context = 'account=a&runtimeBindingId=b&filter=people';
     const detail = new URLSearchParams(context + '&chatId=c&panel=settings&info=bots&linkedPlugin=p');

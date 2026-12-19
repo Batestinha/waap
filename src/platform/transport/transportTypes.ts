@@ -1,4 +1,4 @@
-import type { OutboundSendResult, ChatMessageFetchOptions, NormalizedMessage as PluginNormalizedMessage, TransportAdapter as PluginTransportAdapter, TransportProviderRuntimeId } from '../../../packages/plugin-sdk/src/transport';
+import type { SendTextOptions, OutboundSendResult, ChatMessageFetchOptions, NormalizedMessage as PluginNormalizedMessage, TransportAdapter as PluginTransportAdapter, TransportProviderRuntimeId } from '../../../packages/plugin-sdk/src/transport';
 import type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult } from './groupHistoryBundle';
 
 export * from '../../../packages/plugin-sdk/src/transport';
@@ -58,8 +58,9 @@ export interface TransportAdapter extends Omit<PluginTransportAdapter, RetiredPr
   canRenderNativeCarousel?(chatId: string, imageIds: string[]): Promise<boolean>;
   sendNativeWebMessage?(chatId: string, operation: import('../whatsappControls/nativeWebMessages').NativeWebMessage, stanzaId?: string): Promise<OutboundSendResult>;
   sendNativeAlbumPart?(chatId:string, requestId:string, part:
-    {kind:'parent'; images:number; videos:number} |
-    {kind:'item'; index:number; filename:string; mimeType:string; buffer:Buffer}):Promise<OutboundSendResult>;
+    ({kind:'parent'; images:number; videos:number} & Pick<SendTextOptions, 'quotedMessageId' | 'quotePolicy'>) |
+    ({kind:'item'; index:number; filename:string; mimeType:string; buffer:Buffer; caption?: string | undefined} &
+      Pick<SendTextOptions, 'mentionedWids' | 'mentionAll'>)):Promise<OutboundSendResult>;
   sendNativePrompt?(chatId: string, prompt: import('../whatsappControls/nativePrompts').NativePrompt | import('../whatsappControls/formReply').PreparedFormReply, requestId: string): Promise<OutboundSendResult>;
   operateNativeAccount?(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown>;
   operateNativeContact?(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>>;

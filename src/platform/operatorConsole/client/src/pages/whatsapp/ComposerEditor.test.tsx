@@ -14,7 +14,7 @@ import {
   $composerOffset, $deleteComposerMention, $formatComposer, $insertComposerText, $readComposer, $selectComposer, $styleComposer, $writeComposer,
   ComposerMentionNode, mentionedWids, restoreMentionTokens, type ComposerValue,
 } from './composerDocument';
-import { composerFile, composerFileKind, enableComposerFileBridge } from './composerFiles';
+import { composerFile, composerFileKind, enableComposerFileBridge, useComposerFiles } from './composerFiles';
 import {
   $chooseComposerMention, $composerMentionQuery, composerMentionQuery, matchComposerMembers, registerComposerEnter, registerComposerPaste,
 } from './composerInteractions';
@@ -305,6 +305,10 @@ describe('compact chat editor', () => {
   it('filters at a word start and lets Enter choose instead of sending', () => {
     expect(composerMentionQuery('email@example', 13)).toBeNull();
     expect(composerMentionQuery('hi (@Tom', 8)).toEqual({ start: 4, end: 8, query: 'Tom' });
+    expect(matchComposerMembers([], 'Everyone', '')).toEqual([null]);
+    expect(matchComposerMembers([rita, tomas], 'Everyone', 'every')).toEqual([null]);
+    expect(matchComposerMembers([rita, tomas], 'Everyone', 'all')).toEqual([null]);
+    expect(matchComposerMembers([], 'Todos', 'tod')).toEqual([null]);
     expect(matchComposerMembers([rita, tomas], 'All', 'tomas p')).toEqual([tomas]);
     expect(matchComposerMembers([rita, tomas], 'All', '000202')).toEqual([tomas]);
     const { editor, edit, read } = setup('Hi @Rit');
@@ -369,14 +373,46 @@ describe('composer pasted and dropped files', () => {
   const image = new File(['image'], 'trail.jpg', { type: 'image/jpeg' });
   const document = new File(['document'], 'map.pdf', { type: 'application/pdf' });
 
-  it('takes the first file, reports the count, and routes by MIME type', () => {
+  it('takes all files in order and routes by MIME type', () => {
     const transfer = { files: [image, document], items: [], types: ['Files'] } as unknown as DataTransfer;
-    const clipboard = { files: [], items: [{ kind: 'file', getAsFile: () => document }], types: ['Files'] } as unknown as DataTransfer;
-    expect(composerFile(transfer)).toEqual({ file: image, count: 2 });
-    expect(composerFile(clipboard)).toEqual({ file: document, count: 1 });
+    const clipboard = { files: [], items: [{ kind: 'file', getAsFile: () => document }, { kind: 'file', getAsFile: () => image }], types: ['Files'] } as unknown as DataTransfer;
+    expect(composerFile(transfer)).toEqual([image, document]);
+    expect(composerFile(clipboard)).toEqual([document, image]);
     expect(composerFile({ files: [], items: [], types: ['text/plain'] } as unknown as DataTransfer)).toBeNull();
     expect([image, { type: 'video/mp4' }, document, { type: 'audio/ogg' }, { type: '' }].map(composerFileKind))
       .toEqual(['media', 'media', 'document', 'document', 'document']);
+  });
+
+  it('hands all files on the chat surface and in the verified frame to the same attachment handler', () => {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const frame = {};
+    class NodeStub {}
+    const target = new NodeStub();
+    const receive = vi.fn();
+    let cleanup: void | (() => void) = undefined;
+    vi.stubGlobal('Node', NodeStub);
+    vi.stubGlobal('window', {
+      addEventListener: (type: string, callback: (event: unknown) => void) => listeners.set(type, callback),
+      removeEventListener: (type: string) => listeners.delete(type)
+    });
+    hooks.ref.mockImplementation(initial => ({ current: initial }));
+    hooks.effect.mockImplementation(effect => { cleanup = effect(); });
+    const surface = { current: { contains: (node: unknown) => node === target, querySelector: () => ({ contentWindow: frame }) } };
+    try {
+      useComposerFiles(surface as unknown as React.RefObject<HTMLElement>, true, receive);
+      const event = { target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      const transfer = { files: [image, document], items: [], types: ['Files'] };
+      listeners.get('drop')!({ ...event, dataTransfer: transfer });
+      listeners.get('paste')!({ ...event, clipboardData: { ...transfer, files: [document, image] } });
+      const data = { channel: 'waap.composer-files', type: 'file', files: [image, document] };
+      listeners.get('message')!({ source: {}, origin: 'null', data });
+      listeners.get('message')!({ source: frame, origin: 'null', data });
+      expect(receive.mock.calls).toEqual([[[image, document]], [[document, image]], [[image, document]]]);
+      expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    } finally {
+      (cleanup as (() => void) | undefined)?.();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('relays a drop and a clipboard image from the sandbox with a matching CSP hash', () => {
@@ -390,9 +426,9 @@ describe('composer pasted and dropped files', () => {
     const transfer = { types: ['Files'], files: [image, document], items: [] };
     callbacks.get('dragover')!({ dataTransfer: transfer, preventDefault });
     callbacks.get('drop')!({ dataTransfer: transfer, preventDefault });
-    callbacks.get('paste')!({ clipboardData: { files: [image], items: [] } });
-    expect(preventDefault).toHaveBeenCalledTimes(2);
+    callbacks.get('paste')!({ clipboardData: { files: [document, image], items: [] }, preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(3);
     expect(postMessage.mock.calls.map(([message]) => message.type)).toEqual(['enter', 'leave', 'file', 'file']);
-    expect(postMessage.mock.calls.slice(2).map(([message]) => [message.file, message.count])).toEqual([[image, 2], [image, 1]]);
+    expect(postMessage.mock.calls.slice(2).map(([message]) => message.files)).toEqual([[image, document], [document, image]]);
   });
 });
