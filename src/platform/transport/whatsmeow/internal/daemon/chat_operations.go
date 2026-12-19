@@ -583,6 +583,7 @@ func (s *Server) operateChatMessage(ctx context.Context, w http.ResponseWriter, 
 			writeSendError(w, err)
 			return
 		}
+		s.observeAcceptedMessageMutation(target, receipt, message)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"completed":         true,
 			"reactionMessageId": s.outboundSendResponse(target.chat, receipt).MessageID,
