@@ -156,6 +156,31 @@ export const savedFlowReply = z
   })
   .strict();
 
+// Some clients wrap inline answers in a JSON string under "response". Decode
+// once, before both unquoted prompt matching and selection. Preserve direct
+// answers, including a real field named "response", and leave the archive intact.
+export function inlineAnswers(raw: unknown, fields: readonly { id: string }[]): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const answers = raw as Record<string, unknown>;
+  if (!Object.hasOwn(answers, 'response') || fields.some(field => field.id === 'response')) return answers;
+  const encoded = answers.response;
+  if (Object.keys(answers).length !== 1 || typeof encoded !== 'string' || encoded.length > 131072) return;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(encoded);
+  } catch {
+    return;
+  }
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return;
+  const entries = Object.entries(decoded);
+  if (!entries.length || entries.length > fields.length) return;
+  for (const [key, value] of entries) {
+    if (!fields.some(field => field.id === key)) return;
+    if (typeof value !== 'string' && !(Array.isArray(value) && value.every(item => typeof item === 'string'))) return;
+  }
+  return decoded as Record<string, unknown>;
+}
+
 export function nativeReplySelection(content: NativeFlowContent, incoming: NormalizedMessage) {
   if (content.fields) {
     const response = incoming.nativeContent;
@@ -163,8 +188,8 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
     // Keep what was given for this form's fields; the engine checks each answer and asks for anything missing or
     // unreadable. WhatsApp Web may send a field left empty. Skip picked alone means the field was left out; picked
     // together with answers it stays, so the answer is unreadable and the question is asked again.
-    const raw: unknown = response.answers;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const raw = inlineAnswers(response.answers, content.fields);
+    if (!raw) return;
     const answers: FlowFormAnswers = {};
     for (const field of content.fields) {
       const value: unknown = Object.hasOwn(raw, field.id) ? (raw as Record<string, unknown>)[field.id] : undefined;
@@ -179,8 +204,9 @@ export function nativeReplySelection(content: NativeFlowContent, incoming: Norma
     const response = incoming.nativeContent;
     if (response?.kind !== 'form-response' || response.form !== 'form_message' || content.prompt.fields.length !== 1) return;
     const field = content.prompt.fields[0]!;
-    if (Object.keys(response.answers).length !== 1) return;
-    const raw = response.answers[field.id];
+    const answers = inlineAnswers(response.answers, content.prompt.fields);
+    if (!answers || Object.keys(answers).length !== 1 || !Object.hasOwn(answers, field.id)) return;
+    const raw = answers[field.id];
     const ids = typeof raw === 'string' ? [raw] : raw;
     if (!Array.isArray(ids) || !ids.length || (!field.multiple && ids.length !== 1) || new Set(ids).size !== ids.length) return;
     const selected = ids.map(id => field.choices.findIndex(choice => choice.id === id));

@@ -5,6 +5,7 @@ import { FlowEngine } from '../src/adminBot/flows/flowEngine';
 import { pluginFlowOwner } from '../src/adminBot/flows/pluginFlowOwner';
 import { encodeNativePrompt } from '../src/platform/whatsappControls/nativePrompts';
 import {
+  inlineAnswers,
   nativeFlowPrompt,
   nativeFlowStanza,
   nativeReplySelection
@@ -156,6 +157,31 @@ describe('native flow presentation and shared reducer', () => {
     expect(nativeReplySelection(form, reply(['w2', 'w3']))).toEqual({ optionId: 'second', additionalOptionIds: ['third'] });
     expect(nativeReplySelection(form, reply(['w2', 'w2']))).toBeUndefined();
     expect(nativeReplySelection(form, reply(['w9']))).toBeUndefined();
+  });
+  it('reads wrapped single and multiple choices without bypassing the offered options', () => {
+    for (const multiple of [false, true]) {
+      const menu = nativeFlowPrompt({
+        binding: 'lab', multiple, deliveryKey: 'menu-2', question: 'Choose', t,
+        options: ['first', 'second', 'third', 'fourth'].map((id, index) => ({ id, label: id, number: index + 1 }))
+      })!;
+      if (menu.prompt.kind !== 'inline-form') throw new Error('Expected an inline form');
+      const id = menu.prompt.fields[0]!.id;
+      const select = (choice: string | string[]) => nativeReplySelection(menu, {
+        ...typed('123@lid', ''),
+        nativeContent: { kind: 'form-response', form: 'form_message', answers: { response: JSON.stringify({ [id]: choice }) } }
+      });
+      expect(select(multiple ? ['w2', 'w3'] : 'w2')).toEqual(
+        multiple ? { optionId: 'second', additionalOptionIds: ['third'] } : { optionId: 'second' });
+      expect(select('w9')).toBeUndefined();
+      expect(select(['w1', 'w1'])).toBeUndefined();
+    }
+  });
+  it('rejects malformed or mixed wrappers and preserves real response fields', () => {
+    for (const response of ['{', 'null', '[]', '{}', '{"other":"a"}', '{"one":[1]}', '{"one":{}}', '{"__proto__":"a"}'])
+      expect(inlineAnswers({ response }, fields)).toBeUndefined();
+    const direct = { response: '{"one":"a"}' };
+    expect(inlineAnswers(direct, [{ id: 'response' }])).toBe(direct);
+    expect(inlineAnswers({ ...direct, one: 'b' }, fields)).toBeUndefined();
   });
   it('records the same complete form for native, conversational and preview branches', () => {
     const draft: FlowState = {
@@ -900,6 +926,19 @@ describe.skipIf(!url)('durable native flow routing in PostgreSQL', () => {
     expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['b'] } });
     // Answered: a second copy finds no open form.
     expect(await manager.observeNativeReply(unquoted({ f1: 'c2', f2: 'c1' }), transport)).toMatchObject({ handled: false });
+  });
+  it('routes a wrapped unquoted response once, checking the field IDs before matching', async () => {
+    const run = await startCapturing(bundled('-bundle-wrapped'));
+    const unquoted = (response: string) => {
+      const { replyTo: _replyTo, ...message } = formReply('', { response });
+      return { ...message, nativeContent: { kind: 'form-response', form: 'form_message', answers: { response } } } as NormalizedMessage;
+    };
+    for (const response of ['{', '{"f1":"c1","f9":"c1"}'])
+      expect(await manager.observeNativeReply(unquoted(response), transport)).toMatchObject({ handled: false });
+    const reply = unquoted('{"f2":"c1","f1":"c1"}');
+    await run.answer(reply);
+    expect(await run.state()).toMatchObject({ currentStepId: 'done', data: { span: ['day'], place: ['a'] } });
+    expect(await manager.observeNativeReply(reply, transport)).toMatchObject({ handled: false });
   });
   it('asks the rest of an engine form one question at a time when it comes back without its first answer', async () => {
     const run = await startCapturing(bundled('-bundle-partial'));
