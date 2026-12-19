@@ -1,0 +1,230 @@
+import * as React from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { api, ApiError } from '../../api/client';
+import { sessionDrafts } from '../../app/sessionDrafts';
+import { ComposerEditor } from './ComposerEditor';
+import { MessageComposer } from './MessageComposer';
+import { useMessageMenu, type EditSelection } from './useMessageMenu';
+import type { ComposerValue } from './composerDocument';
+
+const hooks = vi.hoisted(() => ({ ref: vi.fn(), state: vi.fn(), effect: vi.fn() }));
+const dialogs = vi.hoisted(() => ({ confirm: vi.fn() }));
+vi.mock('react', async importOriginal => ({
+  ...await importOriginal<typeof React>(), useRef: hooks.ref, useState: hooks.state, useEffect: hooks.effect,
+  useCallback: (fn: unknown) => fn, useMemo: (create: () => unknown) => create(),
+}));
+vi.mock('#ui', async importOriginal => ({
+  ...await importOriginal<object>(), useFeedback: () => ({ dialogs, toast: { success: vi.fn(), error: vi.fn() } }),
+}));
+vi.mock('../../api/client', async importOriginal => ({ ...await importOriginal<object>(), api: vi.fn() }));
+vi.mock('../../app/editActivity', () => ({ useOperatorDraftActivity: () => {} }));
+vi.mock('./composerPresence', () => ({ useComposerPresence: () => ({ edit: vi.fn(), stop: vi.fn() }) }));
+
+type Element = React.ReactElement<Record<string, unknown>>;
+function elements(node: React.ReactNode): Element[] {
+  return React.Children.toArray(node).flatMap(child => React.isValidElement<Record<string, unknown>>(child)
+    ? [child, ...elements(child.props.children as React.ReactNode)] : []);
+}
+
+const chatId = 'group@g.us';
+const runtimeBindingId = 'sender';
+const original = 'Original text';
+const messageId = 'provider-id';
+const menu = { text: original, message: { providerMessageId: messageId }, actions: [{ id: 'edit', label: 'Edit message' }] };
+const empty = (text: string): ComposerValue => ({ text, tokens: [], mentionAll: false });
+const advance = () => new Promise<void>(resolve => setImmediate(resolve));
+
+// Render the component and run its effects without requiring a browser DOM.
+function mount(chat = chatId, compact = true) {
+  const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: void | (() => void) }[] = [];
+  const effects: (() => void)[] = [];
+  let index = 0;
+  const slot = () => slots[index++] ??= {};
+  hooks.ref.mockImplementation(initial => {
+    const state = slot();
+    return state.value ??= { current: initial };
+  });
+  hooks.state.mockImplementation(initial => {
+    const state = slot();
+    if (!('value' in state)) state.value = initial;
+    return [state.value, (next: unknown) => {
+      state.value = typeof next === 'function' ? next(state.value) : next;
+    }];
+  });
+  hooks.effect.mockImplementation((effect: () => void | (() => void), deps?: readonly unknown[]) => {
+    const state = slot();
+    if (!deps || !state.deps || deps.some((dep, i) => !Object.is(dep, state.deps?.[i]))) {
+      state.deps = deps ?? [];
+      effects.push(() => { state.cleanup?.(); state.cleanup = effect(); });
+    }
+  });
+
+  let selection: EditSelection | null = null;
+  let loadMenu: ReturnType<typeof useMessageMenu>;
+  const changed = vi.fn();
+  function render() {
+    index = 0;
+    loadMenu = useMessageMenu({ runtimeBindingId, entries: [], open: () => {}, reply: () => {}, changed,
+      edit: compact ? edit => { selection = edit; } : undefined });
+    const result = MessageComposer({
+      chatId: chat, runtimeBindingId, compact, edit: selection, onEditDone: () => { selection = null; },
+      loadLastEdit: async () => (await loadMenu(chat, undefined)).actions.find(action => action.id === 'edit')?.run,
+    });
+    effects.splice(0).forEach(effect => effect());
+    return result;
+  }
+  const editor = () => elements(render()).find(node => node.type === ComposerEditor)!.props as unknown as React.ComponentProps<typeof ComposerEditor>;
+  const named = (label: string) => elements(render()).find(node => node.props['aria-label'] === label);
+  return {
+    render, editor, named, changed,
+    press: (label: string) => (named(label)?.props.onClick as () => unknown)(),
+    chooseEdit: async () => {
+      render();
+      await (await loadMenu(chat, 'archive-id')).actions.find(action => action.id === 'edit')?.run();
+    },
+    unmount: () => slots.reverse().forEach(state => state.cleanup?.()),
+  };
+}
+
+function fixture(menuResponse: unknown = menu, save: (body: unknown) => Promise<unknown> = vi.fn(async () => ({}))) {
+  vi.stubGlobal('React', React);
+  vi.stubGlobal('navigator', { language: 'en' });
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  const request = vi.mocked(api);
+  request.mockImplementation(async (path, options) => {
+    if (path.includes('/message-menu')) {
+      if (menuResponse instanceof Error) throw menuResponse;
+      return menuResponse as never;
+    }
+    if (path === '/api/v1/whatsapp/chat-actions') return await save(options?.bodyJson) as never;
+    if (path === '/api/v1/whatsapp/messages') return {} as never;
+    if (path.includes('/capabilities')) return { canSend: true, refreshIntervalMs: 0, messageKinds: ['text', 'media'] } as never;
+    return (path.includes('/archive/messages') ? { items: [] } : []) as never;
+  });
+  return { request, save };
+}
+
+afterEach(() => {
+  sessionDrafts.clear();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+it.each(['Enter', 'Send', 'Escape', 'Cancel edit'])('%s leaves edit mode and restores the caption, mention, attachment and reply', async action => {
+  const { save } = fixture();
+  const token = { offset: 3, value: '123@lid', label: 'Rita' };
+  const replyContext = { messageId: 'original-quote', sourceChatId: chatId, targetChatId: chatId, author: 'Rita', text: 'Quoted text' };
+  sessionDrafts.save(`${runtimeBindingId}:${chatId}`, {
+    kind: 'media', text: 'Hi @123', mentionTokens: [token], mentionAll: true, mentions: [token.value],
+    attachment: { id: 'attachment', filename: 'trail.jpg', mimeType: 'image/jpeg', sizeBytes: 7 }, replyTo: replyContext.messageId, replyContext,
+    packAttachments: [], options: [],
+  }, sessionDrafts.generation());
+  const box = mount();
+  await box.chooseEdit();
+  expect(box.editor().value.text).toBe(original);
+  expect(box.named('Edit message')).toBeDefined();
+  expect(box.named('Reply preview')).toBeUndefined();
+  expect(elements(box.render()).some(node => node.type === 'input' && node.props.type === 'file')).toBe(false);
+  box.editor().onChange(empty('Changed text'), true);
+
+  if (action === 'Enter') box.editor().onSend();
+  else if (action === 'Escape') {
+    const { onKeyDown } = box.render().props as { onKeyDown(event: unknown): void };
+    onKeyDown({
+      key: 'Escape', nativeEvent: {}, preventDefault: vi.fn(), stopPropagation: vi.fn()
+    });
+  } else box.press(action);
+  await advance();
+  if (action === 'Enter' || action === 'Send') {
+    expect(save).toHaveBeenCalledExactlyOnceWith({ runtimeBindingId, chatId, confirm: false,
+      operation: { kind: 'message', action: 'edit', messageId, text: 'Changed text' } });
+    expect(box.changed).toHaveBeenCalledOnce();
+  } else expect(save).not.toHaveBeenCalled();
+  expect(box.named('Edit message')).toBeUndefined();
+  expect(box.editor().value).toEqual({ text: 'Hi @123', tokens: [token], mentionAll: true });
+  expect(box.named('Reply preview')).toBeDefined();
+  expect(elements(box.render()).some(node => node.props.children === 'trail.jpg')).toBe(true);
+  box.unmount();
+});
+
+it('queues the caption with its selected mentions and quote from the compact composer', async () => {
+  const { request } = fixture();
+  const token = { offset: 3, value: '123@lid', label: 'Rita' };
+  sessionDrafts.save(`${runtimeBindingId}:${chatId}`, {
+    kind: 'media', text: 'Hi @123', mentionTokens: [token], mentionAll: true, mentions: [token.value],
+    attachment: { id: 'attachment', filename: 'trail.jpg', mimeType: 'image/jpeg', sizeBytes: 7 },
+    replyTo: 'quote', packAttachments: [], options: [], voice: false, viewOnce: false, gif: false,
+  }, sessionDrafts.generation());
+  const box = mount();
+  box.render();
+  await advance();
+  expect(box.editor().members).toBeDefined();
+  box.press('Send');
+  await advance();
+  expect(request).toHaveBeenCalledWith('/api/v1/whatsapp/messages', expect.objectContaining({
+    method: 'POST', bodyJson: expect.objectContaining({ content: expect.objectContaining({
+      kind: 'media', attachmentId: 'attachment', caption: 'Hi @123', mentionedWids: ['123@lid'],
+      mentionAll: true, quotedMessageId: 'quote'
+    }) })
+  }));
+  box.unmount();
+});
+
+it('keeps a failed edit in the box and preserves the drafts across a chat switch', async () => {
+  const { save } = fixture(menu, vi.fn(async () => { throw new Error('Edit failed'); }));
+  const firstKey = `${runtimeBindingId}:${chatId}`;
+  const secondChat = 'another@g.us';
+  sessionDrafts.set(firstKey, 'Draft in first chat');
+  sessionDrafts.set(`${runtimeBindingId}:${secondChat}`, 'Draft in second chat');
+  const first = mount();
+  await first.chooseEdit();
+  first.editor().onChange(empty('Changed text'), true);
+  first.editor().onSend();
+  await advance();
+  expect(save).toHaveBeenCalledOnce();
+  expect(first.editor().value.text).toBe('Changed text');
+  expect(elements(first.render()).some(node => node.props.title === 'Edit failed')).toBe(true);
+  first.unmount();
+  const second = mount(secondChat);
+  second.render();
+  expect(second.named('Edit message')).toBeUndefined();
+  expect(second.editor().value.text).toBe('Draft in second chat');
+  expect(sessionDrafts.read<ComposerValue>(firstKey)?.text).toBe('Draft in first chat');
+  expect(sessionDrafts.get(firstKey)).toBe('Draft in first chat');
+  second.unmount();
+});
+
+it('keeps an empty edit open and exits an unchanged edit without sending', async () => {
+  const { save } = fixture();
+  const box = mount();
+  await box.chooseEdit();
+  box.editor().onChange(empty('  '), true);
+  expect(box.named('Send')?.props.disabled).toBe(true);
+  box.editor().onSend();
+  expect(box.named('Edit message')).toBeDefined();
+  box.editor().onChange(empty(original), true);
+  box.editor().onSend();
+  expect(box.named('Edit message')).toBeUndefined();
+  expect(save).not.toHaveBeenCalled();
+  box.unmount();
+});
+
+it.each(['editable', 'no permission', 'no message'])('Arrow Up uses the latest own message menu when it is %s', async mode => {
+  const { request } = fixture(mode === 'editable' ? menu : mode === 'no permission' ? { ...menu, actions: [] } :
+    new ApiError('Archived message was not found.', 404, {}));
+  const box = mount();
+  expect(box.editor().onEditLast?.()).toBe(true);
+  await advance();
+  expect(request.mock.calls.some(([path]) => path.includes('/message-menu') && path.includes('latestOwn=true'))).toBe(true);
+  expect(Boolean(box.named('Edit message'))).toBe(mode === 'editable');
+  box.unmount();
+});
+
+it('keeps the edit dialog on a surface without the compact composer', async () => {
+  fixture();
+  const box = mount(chatId, false);
+  await box.chooseEdit();
+  expect(dialogs.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Edit message' }));
+  box.unmount();
+});

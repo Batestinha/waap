@@ -12,13 +12,13 @@ import { PluginAttribution } from '../../components/PluginContribution';
 import { InlinePanel, type PanelHost } from './ChatPanels';
 import { loadComposerCapabilities, type ConversationCapabilities as Capability } from "./conversationCapabilities";
 import { FavoriteStickerPicker } from "./FavoriteStickerPicker";
-import type { ReplySelection } from "./useMessageMenu";
+import type { EditSelection, ReplySelection } from "./useMessageMenu";
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 
 import { Mic, Square, Send, Upload, Smile, Reply } from "../../components/ActionSymbols";
-import { X } from "#ui/icons";
-import { WhatsAppText, whatsAppPlainText } from '@topomare/archive-ui';
+import { Pencil, X } from "#ui/icons";
+import { WhatsAppText, whatsAppPlainText, type MessageMenuAction } from '@topomare/archive-ui';
 import { applyComposerFormat, composerShortcut, type ComposerFormat } from './composerFormatting';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { asArray, asRecord, stringValue } from '../../components/value';
@@ -27,15 +27,13 @@ import { useOperatorDraftActivity } from '../../app/editActivity';
 
 interface Attachment {id:string;filename:string;mimeType:string;sizeBytes:number}
 interface Delivery {id:string;status:string;lastError:string|null;providerMessageId:string|null}
-// Caption operations do not accept mentionedWids yet.
-const CAPTION_MENTIONS = false;
 const LABELS:Record<string,string> = {text:'Text',media:'Photo, video or audio',document:'Document',sticker:'Sticker', 'sticker-pack':'Sticker pack',poll:'Poll',event:'Event',location:'Location',contacts:'Contact cards'};
 
 import { NativeActionsPanel } from './NativeActionsPanel';
 import { PluginComposerTool } from './PluginComposerTool';
 import type { ChatSurfaceComposerTool, ComposerDraft } from '../../../../chatSurfacesContract';
 
-export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; chatSurface?: RefObject<HTMLElement | null>; onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
+export function MessageComposer(props:{runtimeBindingId:string;chatId:string;label?:string; presenceActive?: boolean; chatSurface?: RefObject<HTMLElement | null>; onQueued?:()=>void;compact?:boolean;panelHost?:PanelHost;reply?:ReplySelection|null;onReplyConsumed?:()=>void;edit?:EditSelection|null;onEditDone?:()=>void;loadLastEdit?:()=>Promise<MessageMenuAction['run'] | undefined>;sharedContact?:{name:string;phone:string}|undefined;onSharedContactConsumed?:()=>void;pluginTools?:ChatSurfaceComposerTool[];senderName?:string;senderControl?:ReactNode;senderReason?:string;onAuthLost?:()=>void}):ReactElement {
   const {toast} = useFeedback();
   const key = `${props.runtimeBindingId}:${props.chatId}`;
   const [eventStarts,setEventStarts]=useState('');
@@ -80,11 +78,60 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const focusComposer = () => requestAnimationFrame(() => (props.compact ? compactEditor.current : textArea.current)?.focus());
   const request = useRef<{body:string;id:string}|null>(null);
   const activeKey = useRef(key);activeKey.current = key;
+  const edit = props.compact && props.edit?.chatId === props.chatId &&
+    props.edit.runtimeBindingId === props.runtimeBindingId ? props.edit : null;
+  const activeEdit = useRef(edit);activeEdit.current = edit;
+  // The pending edit belongs to the selected message, while the chat draft stays in composerValue.
+  const [editDraft,setEditDraft] = useState<{target:EditSelection;value:ComposerValue;saving?:boolean;error?:string}|null>(null);
+  const editingDraft = editDraft?.target === edit ? editDraft : null;
+  const initialEditValue = useMemo((): ComposerValue => ({ text: edit?.text ?? '', tokens: [], mentionAll: false }), [edit]);
+  const editValue = editingDraft?.value ?? initialEditValue;
+  const savingEdit = useRef<EditSelection|null>(null);
+  const lookingUpEdit = useRef(false);
 
   const draftSnapshot=useRef({kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment});
   draftSnapshot.current={kind,eventStarts,eventEnds,eventDescription,eventLocation,replyTo,replyContext,text,mentions: props.compact ? mentionedWids(mentionTokens) : mentions,mentionTokens: props.compact ? mentionTokens : undefined,mentionAll,multipleAnswers,packAttachments,options,latitude,longitude,voice,viewOnce,gif,attachment};
   useEffect(()=>{const generation=sessionDrafts.generation();return ()=>sessionDrafts.save(key,draftSnapshot.current,generation);},[key]);
-  useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment),saving:busy});
+  useOperatorDraftActivity({focused:false,dirty:Boolean(text || attachment || (edit && editValue.text !== edit.text)),saving:busy || Boolean(editingDraft?.saving)});
+  useEffect(() => {
+    if (!edit) return;
+    if (recorder.current?.state === 'recording') recorder.current.stop();
+    presence.stop();
+    focusComposer();
+  }, [edit]);
+  const finishEdit = () => {
+    setEditDraft(null);
+    props.onEditDone?.();
+    focusComposer();
+  };
+  const saveEdit = async () => {
+    if (!edit || !editValue.text.trim() || savingEdit.current === edit) return;
+    if (editValue.text === edit.text) { finishEdit(); return; }
+    savingEdit.current = edit;
+    setEditDraft({ target: edit, value: editValue, saving: true });
+    try {
+      await edit.save(editValue.text);
+      if (activeKey.current === key && activeEdit.current === edit) finishEdit();
+    } catch (error) {
+      if (activeKey.current === key && activeEdit.current === edit) {
+        setEditDraft({ target: edit, value: editValue, error: errorMessage(error) });
+      }
+    } finally {
+      if (savingEdit.current === edit) savingEdit.current = null;
+    }
+  };
+  const editLast = () => {
+    const canStart = () => {
+      const draft = draftSnapshot.current;
+      return activeKey.current === key && !activeEdit.current && draft.kind === 'text' &&
+        !draft.text && !draft.mentionAll && !draft.replyTo && !draft.attachment && !draft.packAttachments.length;
+    };
+    if (!props.loadLastEdit || lookingUpEdit.current || !canStart()) return false;
+    lookingUpEdit.current = true;
+    void props.loadLastEdit().then(run => { if (canStart()) return run?.(); })
+      .catch(() => undefined).finally(() => { lookingUpEdit.current = false; });
+    return true;
+  };
   useEffect(() => {
     setRecording(false);if(recorder.current?.state === 'recording')recorder.current.stop();recorder.current?.stream.getTracks().forEach(track=>track.stop());setEventStarts('');setEventEnds('');setEventDescription('');setEventLocation('');setLatitude(null);setLongitude(null);setMultipleAnswers(false);setPackAttachments([]);setMentions([]);setVoice(false);setViewOnce(false);setGif(false);setCardName('');setCardPhone('');setMessageOptions([]);setKind('text');setReplyTo(undefined);setReplyContext(null);setAttachment(null);setOptions([]);setFailure('');setCapability(null);setDelivery([]);request.current=null;
     const saved=sessionDrafts.read<typeof draftSnapshot.current>(key);
@@ -223,7 +270,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     } catch(error) {if(activeKey.current === startedKey)setFailure(errorMessage(error));} finally {if(activeKey.current === startedKey)setBusy(false);}
   };
   const pt = navigator.language.startsWith('pt');
-  const fileDrop = useComposerFiles(props.chatSurface, Boolean(props.presenceActive !== false && capability?.canSend && !busy && !recording), ({ file, count }) => {
+  const fileDrop = useComposerFiles(props.chatSurface, Boolean(!edit && props.presenceActive !== false && capability?.canSend && !busy && !recording), ({ file, count }) => {
     const next = composerFileKind(file);
     setKind(next);
     setPackAttachments([]);
@@ -240,7 +287,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     try {
       const startedKey=key;
       const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-      if(activeKey.current !== startedKey){stream.getTracks().forEach(track=>track.stop());return;}
+      if(activeKey.current !== startedKey || activeEdit.current){stream.getTracks().forEach(track=>track.stop());return;}
       const capture=new MediaRecorder(stream);recorder.current=capture;
       const chunks:BlobPart[]=[];
       capture.ondataavailable=event => {if(event.data.size)chunks.push(event.data);};
@@ -257,7 +304,10 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       setFailure('Remove the quote or choose a message type that supports replies.');
       return;
     }
-    const message = kind === 'text' ? {kind,text,mentionedWids:props.compact ? mentionedWids(mentionTokens) : mentions,mentionAll} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...(kind !== 'sticker' && text ? {caption:text} : {})}
+    const wids = props.compact ? mentionedWids(mentionTokens) : mentions;
+    const caption = kind !== 'sticker' && text ? { caption: text,
+      ...(props.compact && text.trim() && (wids.length || mentionAll) ? { mentionedWids: wids, mentionAll } : {}) } : {};
+    const message = kind === 'text' ? {kind,text,mentionedWids:wids,mentionAll} : ['media','document','sticker'].includes(kind) ? {kind,attachmentId:attachment?.id,voice,viewOnce,gif,...caption}
       : kind === 'sticker-pack' ? {kind,name:text,attachmentIds:packAttachments.map(item=>item.id)} : kind === 'poll' ? {kind,question:text,options,allowMultipleAnswers:multipleAnswers} : kind === 'event' ? {kind,title:text,startsAt:new Date(eventStarts).toISOString(),...(eventEnds?{endsAt:new Date(eventEnds).toISOString()}:{}),description:eventDescription,location:eventLocation,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone} : kind === 'location' ? {kind,latitude,longitude,name:text} : {kind,vcards:options};
     const content = replyTo ? { ...message, quotedMessageId: replyTo,
       ...(replyContext && replyContext.sourceChatId !== props.chatId ? { quotedChatId: replyContext.sourceChatId } : {}) } : message;
@@ -323,16 +373,18 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
           </div>}
       </div>
     }><Button variant="text" aria-label="Emoji, GIFs and stickers" icon={<Smile size={22}/>}/></Popover>;
-    const members = props.chatId.endsWith('@g.us') && (kind === 'text' || CAPTION_MENTIONS && formattable) && capability
+    const members = !edit && props.chatId.endsWith('@g.us') && formattable && capability
       ? capability.mentionOptions ?? [] : undefined;
-    const entry = <ComposerEditor handleRef={compactEditor}
-      label={kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
-      placeholder={recording ? 'Recording…' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
+    const entry = <ComposerEditor key={edit ? `edit:${edit.messageId}` : 'draft'} handleRef={compactEditor}
+      label={edit ? 'Message' : kind === 'poll' ? 'Poll question' : kind === 'sticker-pack' ? 'Sticker pack name' : 'Message'}
+      placeholder={edit ? 'Type a message' : recording ? 'Recording…' : kind === 'poll' ? 'Ask a question' : kind === 'sticker' ? 'Sticker selected'
         : kind === 'sticker-pack' ? 'Sticker pack name' : kind === 'event' ? 'Event title' : 'Type a message'}
-      disabled={busy || recording || kind === 'sticker' || kind === 'contacts'} formattable={formattable}
-      sendOnEnter={kind === 'text'} members={members}
-      value={composerValue} onChange={changeComposer}
-      onSend={() => { if (!sendDisabled) void submit(); }}/>;
+      disabled={edit ? Boolean(editingDraft?.saving) : busy || recording || kind === 'sticker' || kind === 'contacts'}
+      formattable={Boolean(edit) || formattable} sendOnEnter={Boolean(edit) || kind === 'text'} members={members}
+      value={edit ? editValue : composerValue}
+      onChange={edit ? value => setEditDraft({ target: edit, value, ...(editingDraft?.error ? { error: editingDraft.error } : {}) }) : changeComposer}
+      onEditLast={edit ? undefined : editLast}
+      onSend={() => { if (edit) void saveEdit(); else if (!sendDisabled) void submit(); }}/>;
     const optionsMenu = <Popover trigger="click" placement="topRight" content={
       <Space direction="vertical" style={{ maxWidth: 320 }}>
         {formattable && !recording && <ComposerFormatBar disabled={busy} onFormat={(choice, trusted) => compactEditor.current?.format(choice, trusted)}/>}
@@ -351,8 +403,26 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         icon={recording ? <Square size={18}/> : <Mic size={18}/>} disabled={busy} onClick={() => void record()}/>;
     const send = <Button className="composer-send" variant="primary"
       circular aria-label="Send" aria-keyshortcuts="Control+Enter"
-      icon={<Send size={18}/>} busy={busy} disabled={sendDisabled} onClick={() => void submit()} />;
-    return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer">
+      icon={<Send size={18}/>} busy={edit ? Boolean(editingDraft?.saving) : busy}
+      disabled={edit ? Boolean(editingDraft?.saving) || !editValue.text.trim() : sendDisabled}
+      onClick={() => void (edit ? saveEdit() : submit())} />;
+    const editLabel = pt ? 'Editar mensagem' : 'Edit message';
+    return <section className="message-composer compact-composer whatsapp-composer" aria-label="Message composer" onKeyDown={edit ? event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing && savingEdit.current !== edit) {
+        event.preventDefault();
+        event.stopPropagation();
+        finishEdit();
+      }
+    } : undefined}>
+      {edit ? <>
+        {editingDraft?.error && <Alert withIcon tone="error" title={editingDraft.error}/>}
+        <aside className="composer-reply" aria-label={editLabel}>
+          <Pencil className="composer-reply-icon" size={16} aria-hidden />
+          <div><strong>{editLabel}</strong><span><WhatsAppText inline links={false} text={edit.text}/></span></div>
+          <Button variant="text" aria-label={pt ? 'Cancelar edição' : 'Cancel edit'} icon={<X size={16}/>}
+            disabled={Boolean(editingDraft?.saving)} onClick={finishEdit}/>
+        </aside>
+      </> : <>
       {fileDrop && <div className="composer-drop-overlay" role="status"><Upload size={24} aria-hidden="true"/>
         {pt ? 'Larga aqui um ficheiro para o anexar' : 'Drop a file to attach it'}
       </div>}
@@ -399,8 +469,9 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
         <Button variant="text" aria-label="Cancel reply" icon={<X size={16}/>}
           onClick={() => { setReplyTo(undefined); setReplyContext(null); }}/>
       </aside>}
+      </>}
       <div className="whatsapp-composer-bar">
-        <>{attachments}<div className="composer-entry">{entry}{emoji}</div></>
+        {!edit && attachments}<div className="composer-entry">{entry}{!edit && emoji}</div>
         {send}
       </div>
     </section>;

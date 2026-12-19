@@ -752,8 +752,13 @@ export class OutboxService {
       const buffer = await readFile(attachment.path);
       if(createHash('sha256').update(buffer).digest('hex') !== attachment.sha256) throw new Error('Attachment content changed.');
       const file = {filename:attachment.filename,mimeType:attachment.mimeType,buffer};
-      if(content.kind === 'document') return transport.sendDocument(row.chatId,file,{...options,caption:content.caption});
-      return transport.sendMedia(row.chatId,file,{...options,caption:content.caption,sticker:content.kind === 'sticker',voice:content.voice,gif:content.gif,viewOnce:content.viewOnce});
+      const caption = {
+        caption: content.caption,
+        ...(content.mentionedWids === undefined ? {} : { mentionedWids: content.mentionedWids }),
+        ...(content.mentionAll === undefined ? {} : { mentionAll: content.mentionAll })
+      };
+      if(content.kind === 'document') return transport.sendDocument(row.chatId,file,{...options,...caption});
+      return transport.sendMedia(row.chatId,file,{...options,...caption,sticker:content.kind === 'sticker',voice:content.voice,gif:content.gif,viewOnce:content.viewOnce});
     }
     if (payload.kind === 'text') {
       // Worker bots: a crew-reserved send already counted against this binding's limits; otherwise the employer

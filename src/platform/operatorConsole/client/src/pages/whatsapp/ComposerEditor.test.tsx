@@ -5,7 +5,7 @@ import { createEmptyHistoryState, registerHistory } from '@lexical/history';
 import { registerPlainText } from '@lexical/plain-text';
 import {
   $getRoot, $getSelection, $isRangeSelection, createEditor, COMMAND_PRIORITY_HIGH, DELETE_CHARACTER_COMMAND, HISTORY_PUSH_TAG,
-  KEY_ENTER_COMMAND, PASTE_COMMAND, REDO_COMMAND, RootNode, UNDO_COMMAND,
+  KEY_ARROW_UP_COMMAND, KEY_ENTER_COMMAND, PASTE_COMMAND, REDO_COMMAND, RootNode, UNDO_COMMAND,
 } from 'lexical';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sessionDrafts } from '../../app/sessionDrafts';
@@ -63,6 +63,7 @@ describe('composer value synchronization', () => {
     // Run the component's effects with real Lexical state and no browser DOM.
     const { editor, edit } = setup(text);
     const onChange = vi.fn<(value: ComposerValue) => void>();
+    const onEditLast = vi.fn(() => true);
     const renderEffects: (() => void)[] = [];
     const refs: { current: unknown }[] = [];
     const dependencies: (readonly unknown[])[] = [];
@@ -85,7 +86,7 @@ describe('composer value synchronization', () => {
       refIndex = effectIndex = 0;
       const { props: { children } } = ComposerEditor({
         label: 'Message', placeholder: '', disabled: false, formattable: true, sendOnEnter: true,
-        value, handleRef, onChange, onSend: () => {},
+        value, handleRef, onChange, onSend: () => {}, onEditLast,
       });
       children.type(children.props);
       renderEffects.splice(0).forEach(effect => effect());
@@ -96,6 +97,12 @@ describe('composer value synchronization', () => {
     outside(text);
     return {
       edit,
+      onEditLast,
+      up: (options: Partial<KeyboardEvent> = {}) => {
+        const event = { preventDefault: vi.fn(), ...options };
+        edit(() => editor.dispatchCommand(KEY_ARROW_UP_COMMAND, event as KeyboardEvent));
+        return event.preventDefault;
+      },
       outside,
       insert: (input: string) => edit(() => $insertComposerText(input)),
       echo: (index: number) => render(onChange.mock.calls[index]![0]),
@@ -108,6 +115,16 @@ describe('composer value synchronization', () => {
       }),
     };
   }
+
+  it('only invokes edit last for an unmodified Arrow Up in an empty editor', () => {
+    const { up, onEditLast, insert } = mount();
+    expect(up({ shiftKey: true })).not.toHaveBeenCalled();
+    expect(up()).toHaveBeenCalledOnce();
+    expect(onEditLast).toHaveBeenCalledOnce();
+    insert('draft');
+    expect(up()).not.toHaveBeenCalled();
+    expect(onEditLast).toHaveBeenCalledOnce();
+  });
 
   it('keeps fast edits and the caret as the parent echoes older edits in order', () => {
     const { insert, echo, read } = mount();

@@ -970,13 +970,18 @@ export class OperatorConsoleOperationsService {
     return value;
   }
 
-  private async operatorArchivedMessage(runtimeBindingId: string, chatId: string, searchDocumentId: string) {
+  private async operatorArchivedMessage(runtimeBindingId: string, chatId: string, searchDocumentId?: string) {
     const context = await this.resolveRuntimeContext({ runtimeBindingId });
     if (!(await this.databaseStatus()).ok) {
       throw httpError(503, 'Chat archive storage is unavailable.');
     }
 
     const accountArchive = this.chatArchiveForRuntime(context, 'account');
+    if (!searchDocumentId) {
+      const { items } = await accountArchive.listMessagePage({ chatId, fromMe: true, order: 'desc', pageSize: 1 });
+      if (!items[0]) throw httpError(404, 'Archived message was not found.');
+      searchDocumentId = items[0].searchDocumentId;
+    }
     const exact = await accountArchive.getMessageDetail({ chatId, searchDocumentId });
     if (exact) return exact;
 
@@ -994,7 +999,10 @@ export class OperatorConsoleOperationsService {
   }
 
   async operatorMessageMenu(input:unknown) {
-    const body=operatorTargetSchema.extend({messageId:z.string().min(1).max(160)}).parse(input);
+    const body=operatorTargetSchema.extend({
+      messageId:z.string().min(1).max(160).optional(),
+      latestOwn:z.literal('true').optional()
+    }).refine(value => Boolean(value.messageId) !== Boolean(value.latestOwn)).parse(input);
     const detail = await this.operatorArchivedMessage(body.runtimeBindingId, body.chatId, body.messageId);
     const key=`${body.runtimeBindingId}:${body.chatId}`;
     const cached=this.menuCapabilities?.get(key);
@@ -1385,6 +1393,9 @@ export class OperatorConsoleOperationsService {
 
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
+    if ('mentionAll' in body.content && body.content.mentionAll && !body.chatId.endsWith('@g.us')) {
+      throw httpError(400, 'All-members mentions require a group.');
+    }
     if(body.content.kind==='album') {
       requireNativeOperation('message','album');
       const available=await this.db.operatorConsoleAttachment.count({where:{runtimeBindingId:body.runtimeBindingId,id:{in:body.content.attachmentIds},
@@ -1433,7 +1444,6 @@ export class OperatorConsoleOperationsService {
       if (!supportsRequiredQuotes) throw httpError(409, 'This account runtime needs an update to send quoted replies.');
       body.content.quotedMessageId = source.waMsgId;
     }
-    if(body.content.kind === 'text' && body.content.mentionAll && !body.chatId.endsWith('@g.us'))throw httpError(400,'All-members mentions require a group.');
     if(body.content.kind === 'sticker-pack') {
       const found=await this.db.operatorConsoleAttachment.count({where:{id:{in:body.content.attachmentIds},runtimeBindingId:context.runtimeBindingId,sizeBytes:{gt:0},mimeType:'image/webp',expiresAt:{gt:new Date()}}});
       if(found !== new Set(body.content.attachmentIds).size)throw httpError(404,'A sticker attachment expired or belongs to another account.');

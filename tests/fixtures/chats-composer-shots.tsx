@@ -294,7 +294,7 @@ if (livePreview === 'preferences') {
 }
 
 (window as any).fetch = async (url: string, opts: any = {}) => {
-  const u = new URL(String(url), location.origin), path = u.pathname, body = opts.body ? JSON.parse(opts.body) : {};
+  const u = new URL(String(url), location.origin), path = u.pathname, body = typeof opts.body === 'string' ? JSON.parse(opts.body) : {};
   const ok = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
   if (path === '/api/v1/accounts') return ok(accountsData);
   if (path === '/api/v1/bots') return ok(directory);
@@ -352,6 +352,16 @@ if (livePreview === 'preferences') {
     nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [] });
   if (path === '/api/v1/whatsapp/delivery') return ok([]);
+  if (path === '/api/v1/whatsapp/attachments' && opts.method === 'POST') return ok({
+    id: '57958ee1-7f68-4406-94e9-9e4166d793ab', filename: u.searchParams.get('filename'),
+    mimeType: u.searchParams.get('mimeType'), sizeBytes: opts.body.size
+  });
+  if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
+    (u.searchParams.get('latestOwn') === 'true' || u.searchParams.get('messageId') === 'fixture-walk-3')) {
+    const text = 'Saturday: meet at 9:00 at the station. Forecast: sun, 14 °C.';
+    return ok({ text, actions: [{ id: 'edit', label: 'Edit message' }],
+      message: { providerMessageId: 'message-fixture-walk-3', chatId, senderName: 'Mara', text } });
+  }
   if (path === '/api/v1/whatsapp/native-capabilities') return ok({ controls: [] });
   if (path === '/api/v1/whatsapp/capabilities') return ok({ mentionOptions: u.searchParams.get('chatId') === 'walk-sat@g.us' ? [
     { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
@@ -365,7 +375,8 @@ if (livePreview === 'preferences') {
   if (path === '/api/v1/whatsapp-web/compatibility-target') return ok({ targets: [] });
   if (path === '/api/v1/whatsapp-web/compatibility') return ok({ installed: { revision: 'c3a4f1e09b2d7a55', consoleRevision: null } });
   if (path.startsWith('/api/v1/primary-device/workspace-link')) return ok({ link: null });
-  if (path === '/api/v1/whatsapp/chat-actions') return ok({ muted: false, archived: false, pinned: false, disappearingSeconds: 0 });
+  if (path === '/api/v1/whatsapp/chat-actions') return body.operation?.action === 'edit' ? ok({}) :
+    ok({ muted: false, archived: false, pinned: false, disappearingSeconds: 0 });
   return ok({});
 };
 

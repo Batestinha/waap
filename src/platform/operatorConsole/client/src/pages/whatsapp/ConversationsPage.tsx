@@ -14,7 +14,7 @@ import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from 
 import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilters';
 import { resolveChatSender } from './chatSender';
 import { sessionDrafts } from '../../app/sessionDrafts';
-import { useMessageMenu, type ReplySelection } from "./useMessageMenu";
+import { useMessageMenu, type EditSelection, type ReplySelection } from "./useMessageMenu";
 import { archiveCopy, ConversationAvatar, ConversationSplitPane, useChatAvatarRefresh, useConversationSplit, type ChatAvatarUpdate } from "@topomare/archive-ui";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -190,6 +190,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const senderName = bots.find(bot => bot.bindingId === sendAs)?.name ?? '';
 
   const [reply, setReply] = useState<ReplySelection | null>(null);
+  const [edit, setEdit] = useState<EditSelection | null>(null);
   const [messageRevision, setMessageRevision] = useState(0);
   const [sharedContact, setSharedContact] = useState<{ chatId: string; name: string; phone: string }>();
   const [dialog, setDialog] = useState<{ kind: string; bindingId: string } | null>(null);
@@ -198,8 +199,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const chatSurface = useRef<HTMLElement>(null);
   const archiveHost = useRef<HTMLDivElement>(null);
   const arrivals = useMemo(createArrivalSignal, []);
-  const selectedChat = useRef({ crewId, chatId });
-  selectedChat.current = { crewId, chatId };
+  const selectedChat = useRef({ crewId, chatId, sendAs });
+  selectedChat.current = { crewId, chatId, sendAs };
   const refreshInbox = useRef(() => { page.reload(); focus.reload(); });
   refreshInbox.current = () => { page.reload(); focus.reload(); };
   const eventRefresh = useMemo(() => throttleInboxRefresh(() => refreshInbox.current()), [crewId]);
@@ -230,6 +231,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     }
   });
   useEffect(() => { setReply(null); }, [chatId, sendAs]);
+  useEffect(() => { setEdit(null); }, [crewId, chatId, sendAs]);
 
   const options = asRecord(props.page.rendererOptions);
   const paths: ServingPaths = {
@@ -305,7 +307,14 @@ export function ConversationsPage(props: RoutedPageProps) {
   const panelHost: PanelHost = { chatId, runtimeBindingId: surfaceBot, refreshKey: props.refreshKey, onAuthLost: props.onAuthLost,
     panels: surfaces.data?.chatId === chatId && surfaces.data.runtimeBindingId === surfaceBot ? surfaces.data.panels ?? [] : [] };
   const chatMenu = panelHost.panels.filter(slot => slot.placement === 'chat-menu');
-  const loadMessageMenu = useMessageMenu({ panelHost, runtimeBindingId: reader, entries, open: id => select(id), reply: setReply, changed: () => { setMessageRevision(value => value + 1); page.reload(); } });
+  const hasCompactComposer = sendAs && selected && !selected.former && selected.kind !== 'community' &&
+    (found || !(page.loading || focus.loading || page.error || focus.error));
+  const loadMessageMenu = useMessageMenu({ panelHost, runtimeBindingId: reader, entries, open: id => select(id), reply: setReply,
+    edit: hasCompactComposer ? selection => {
+      const current = selectedChat.current;
+      if (current.crewId === crewId && current.chatId === selection.chatId && current.sendAs === selection.runtimeBindingId) setEdit(selection);
+    } : undefined,
+    changed: () => { setMessageRevision(value => value + 1); page.reload(); } });
   useEffect(() => {
     let active = true;
     const openForm = (event: MessageEvent) => {
@@ -478,6 +487,8 @@ export function ConversationsPage(props: RoutedPageProps) {
                 : !sendAs || selected.former
                 ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
                 : <MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact chatSurface={chatSurface} presenceActive={panel === 'chat'} reply={reply} onReplyConsumed={() => setReply(null)}
+                    edit={edit} onEditDone={() => setEdit(null)}
+                    loadLastEdit={async () => (await loadMessageMenu(chatId, undefined)).actions.find(action => action.id === 'edit')?.run}
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}

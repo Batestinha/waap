@@ -54,6 +54,7 @@ interface ComposerEditorProps {
   handleRef: RefObject<ComposerEditorHandle | null>;
   onChange(value: ComposerValue, trusted: boolean): void;
   onSend(): void;
+  onEditLast?: (() => boolean) | undefined;
 }
 
 export interface ComposerEditorHandle {
@@ -275,7 +276,14 @@ function ComposerEditorContent(props: ComposerEditorProps) {
         event.preventDefault();
         return true;
       }, COMMAND_PRIORITY_HIGH),
-      editor.registerCommand(KEY_ARROW_UP_COMMAND, event => move(event, -1), COMMAND_PRIORITY_HIGH),
+      editor.registerCommand(KEY_ARROW_UP_COMMAND, event => {
+        if (move(event, -1)) return true;
+        if (latest.current.disabled || event.repeat || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey ||
+          event.isComposing || event.keyCode === 229 || editor.isComposing() || $readComposer().text ||
+          !latest.current.onEditLast?.()) return false;
+        event.preventDefault();
+        return true;
+      }, COMMAND_PRIORITY_HIGH),
       editor.registerCommand(KEY_ARROW_DOWN_COMMAND, event => move(event, 1), COMMAND_PRIORITY_HIGH),
       editor.registerCommand(KEY_ESCAPE_COMMAND, event => {
         const open = openQuery();

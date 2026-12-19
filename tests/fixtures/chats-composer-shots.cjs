@@ -176,7 +176,7 @@ async function serveAssets(root) {
 }
 
 const composerChat = '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us');
-const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay'];
+const composerStates = ['mentions', 'format-and-mention', 'selection-toolbar', 'drop-overlay', 'caption-mention', 'edit-mode'];
 const composerInput = '.composer-editor-input[role="textbox"]';
 
 const shots = [
@@ -475,6 +475,26 @@ async function checkComposerShot(page, name) {
   const frame = await archiveFrame(page);
   await page.waitForSelector(composerInput, { visible: true });
   await page.click(composerInput);
+  if (name.includes('edit-mode')) {
+    await page.keyboard.press('ArrowUp');
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Bring a map.');
+    assert.match(await page.$eval(composerInput, node => node.textContent), /Bring a map\.$/);
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"] button[aria-label="Cancel edit"]', { visible: true });
+    return;
+  }
+  if (name.includes('caption-mention')) {
+    await page.waitForSelector(composerInput + '[aria-autocomplete="list"]', { visible: true });
+    await frame.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['fixture'], 'trail.jpg', { type: 'image/jpeg' }));
+      document.querySelector('#messages-panel').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    });
+    await page.waitForSelector('.composer-content-editor ::-p-text(trail.jpg)', { visible: true });
+    await page.click(composerInput);
+  }
   if (name.includes('drop-overlay')) {
     await page.keyboard.type('Photo from the trail');
     await frame.evaluate(() => {
@@ -535,7 +555,7 @@ async function checkShot(page, name, click) {
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
   if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
   if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
-  if (/^4[1-8]-composer-/.test(name)) await checkComposerShot(page, name);
+  if (composerStates.some(state => name.includes(`-composer-${state}-`))) await checkComposerShot(page, name);
 }
 
 async function runShot(browser, origin, [name, url, width, height, click]) {
