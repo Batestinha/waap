@@ -62,7 +62,18 @@ export const chatPresenceSchema = z.object({
 
 export type ChatPresence = z.infer<typeof chatPresenceSchema>;
 
+export const messageStarSchema = z.object({
+  chatId: z.string().min(1).max(200),
+  stanzaId: z.string().min(1).max(160),
+  fromMe: z.boolean(),
+  starred: z.boolean(),
+  at: z.string().datetime({ offset: true })
+});
+
+export type MessageStar = z.infer<typeof messageStarSchema>;
+
 export interface ChatStateObserver {
+  onMessageStar?(observation: MessageStar): Promise<void>;
   onPresence?(presence: ChatPresence): void;
   onReceipts(receipts: ChatReceipt[]): Promise<void>;
   onGroupMessageSent(sent: GroupMessageSent): Promise<void>;

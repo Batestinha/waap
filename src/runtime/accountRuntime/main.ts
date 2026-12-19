@@ -1,3 +1,5 @@
+import { canEditArchivedMessage, canForwardArchivedMessage, editCaptionTypes, isPairedMessageAction, messageActionPair, pairedMessageAction, readMessageActionState } from '../../platform/chatState/messageActionState';
+import { chatAddresses } from '../../platform/chatState/chatStateReads';
 import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from '../../platform/transport/groupSnapshotCache';
 import { sendComposerPresence } from './composerPresence';
 import { missingChatOrganization } from '../../platform/chatState/chatOrganizationStore';
@@ -4250,6 +4252,7 @@ function createRuntimeAdminActions(input: {
   }): Promise<DismantleManagedGroupResult>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
+  const pendingMessages = new Set<string>();
   return {
     async execute(actionId, body, onProgress) {
       switch (actionId) {
@@ -4447,51 +4450,93 @@ function createRuntimeAdminActions(input: {
           if(operation.kind === 'pinned-messages') return input.chatArchive.getPinnedMessages(chatId);
           if(operation.kind === 'message') {
             const aliases = chatId.endsWith('@g.us') ? undefined : await input.identityAddresses.savedPrivateAddresses(chatId);
+            const { expectedState, ...messageOperation } = operation;
+            const addresses = chatAddresses({ chatId, bindingId: input.config.RUNTIME_BINDING_ID, aliases: aliases ?? [] });
             const archived = await input.db.waMessage.findFirst({ where: {
-              runtimeBindingId: input.config.RUNTIME_BINDING_ID,
-              chatId: aliases ? { in: [chatId, ...aliases] } : chatId,
-              waMsgId: operation.messageId
-            } });
-            if(!archived) throw new Error('Select a message recorded in this conversation.');
-            if(operation.action === 'reactions') return input.chatArchive.getMessageReactions(archived.chatId, operation.messageId);
-            if (operation.action === 'react') {
-              const result = await operateOperatorChat(input.transport, archived.chatId, operation as ChatOperation);
-              if (archived.fromMe && archived.chatId.endsWith('@g.us')) {
-                const receipt = z.object({ reactionMessageId: z.string().min(1) }).safeParse(result);
-                // Only an authenticated console operation with an exact new provider receipt
-                // can mark an observation from a companion as manually sent.
-                const reactionId = receipt.success ? receipt.data.reactionMessageId : null;
-                if (reactionId || !operation.emoji || !['😂', '🤣'].includes(operation.emoji.replace(/\uFE0F/gu, ''))) {
-                  await input.db.waMessage.update({ where: { id: archived.id }, data: { operatorReactionId: reactionId, processedAt: new Date() } });
-                }
+              runtimeBindingId: input.config.RUNTIME_BINDING_ID, chatId: { in: addresses }, waMsgId: operation.messageId
+            }, include: { searchDocument: { select: { bodyText: true, redactedAt: true } } } });
+            if (!archived) throw httpError(404, 'Select a message recorded in this conversation.');
+            if (pendingMessages.has(archived.id)) throw httpError(409, 'A message action is already in progress.');
+            pendingMessages.add(archived.id);
+            try {
+              const disappearing = archived.archiveDisappearing === true;
+              const target = { runtimeBindingId: input.config.RUNTIME_BINDING_ID, addresses, waMsgId: archived.waMsgId, fromMe: archived.fromMe, disappearing };
+              const state = await readMessageActionState(input.db, target);
+              if (operation.action !== 'delete-local' && (state.deleted || archived.archiveDisposition !== 'user_content' ||
+                  archived.searchDocument?.redactedAt)) {
+                throw httpError(409, 'The message content is unavailable.');
               }
-              return result;
+              if (isPairedMessageAction(operation.action)) {
+                const pair = messageActionPair[operation.action];
+                if (pair === 'pin' && !archived.chatId.endsWith('@g.us')) throw httpError(400, 'Message pinning is available only in group chats.');
+                if (pair === 'keep' && !disappearing) throw httpError(400, 'Only disappearing messages can be kept.');
+                if (expectedState !== undefined && (expectedState !== state.revisions[pair] ||
+                    pairedMessageAction(state, pair) !== operation.action)) {
+                  throw httpError(409, 'The message state changed. Open the message menu again.');
+                }
+                let result: unknown = { completed: true };
+                if (operation.action === 'pin-message') {
+                  await input.transport.pinMessage(operation.messageId, operation.durationSeconds ?? 86400);
+                } else if (operation.action === 'unpin-message') {
+                  await input.transport.unpinMessage(operation.messageId);
+                } else {
+                  result = await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
+                }
+                if (objectValue(result).completed !== false) {
+                  const recorded = await readMessageActionState(input.db, target);
+                  if (pairedMessageAction(recorded, pair) === operation.action || recorded.revisions[pair] === state.revisions[pair]) {
+                    throw httpError(409, 'WhatsApp handled the request, but the new message state could not be confirmed.');
+                  }
+                }
+                return result;
+              }
+              if (operation.action === 'forward' && !canForwardArchivedMessage(archived)) {
+                throw httpError(409, 'This kind of message cannot be forwarded.');
+              }
+              if(operation.action === 'reactions') return input.chatArchive.getMessageReactions(archived.chatId, operation.messageId);
+              if (operation.action === 'react') {
+                const result = await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
+                if (archived.fromMe && archived.chatId.endsWith('@g.us')) {
+                  const receipt = z.object({ reactionMessageId: z.string().min(1) }).safeParse(result);
+                  // Only an authenticated console operation with an exact new provider receipt
+                  // can mark an observation from a companion as manually sent.
+                  const reactionId = receipt.success ? receipt.data.reactionMessageId : null;
+                  if (reactionId || !operation.emoji || !['😂', '🤣'].includes(operation.emoji.replace(/\uFE0F/gu, ''))) {
+                    await input.db.waMessage.update({ where: { id: archived.id }, data: { operatorReactionId: reactionId, processedAt: new Date() } });
+                  }
+                }
+                return result;
+              }
+              if(operation.action === 'vote') return operateOperatorChat(input.transport, archived.chatId, {
+                kind: 'message', action: 'vote', messageId: operation.messageId, options: operation.options ?? []
+              }, archived.payloadJson);
+              if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
+                if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
+                if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
+                // The provider's in-memory message journal is empty after a restart.
+                // Retained archive media remains subject to its visibility/expiry checks.
+                const stored=await input.chatArchive.getVisibleStickerMessageDownload(archived.chatId,operation.messageId);
+                const media=stored ? {filename:stored.media.filename ?? 'sticker.webp',mimeType:stored.media.mimeType ?? 'image/webp',buffer:stored.buffer} : await input.transport.downloadMedia(operation.messageId);
+                if(!media)throw new Error('Sticker media is unavailable.');
+                return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
+              }
+              if(operation.action === 'edit') {
+                if (!canEditArchivedMessage(archived, archived.searchDocument?.bodyText ?? '')) {
+                  throw httpError(409, 'Only recent text or captions sent by this account can be edited.');
+                }
+                if(!input.transport.editMessage) throw new Error('Message editing is unavailable.');
+                await input.transport.editMessage(operation.messageId, operation.text!,
+                  editCaptionTypes.includes(archived.messageType) ? { editCaption: true } : undefined);
+                return { completed: true };
+              }
+              if(operation.action === 'delete-everyone') {
+                if(!archived.fromMe && (!archived.chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(archived.chatId)).canDeleteMessages)) throw new Error('This account cannot delete that message for everyone.');
+                return await input.transport.deleteMessage(operation.messageId);
+              }
+              return await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
+            } finally {
+              pendingMessages.delete(archived.id);
             }
-            if(operation.action === 'vote') return operateOperatorChat(input.transport, archived.chatId, {
-              kind: 'message', action: 'vote', messageId: operation.messageId, options: operation.options ?? []
-            }, archived.payloadJson);
-            if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
-              if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
-              if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
-              // The provider's in-memory message journal is empty after a restart.
-              // Retained archive media remains subject to its visibility/expiry checks.
-              const stored=await input.chatArchive.getVisibleStickerMessageDownload(archived.chatId,operation.messageId);
-              const media=stored ? {filename:stored.media.filename ?? 'sticker.webp',mimeType:stored.media.mimeType ?? 'image/webp',buffer:stored.buffer} : await input.transport.downloadMedia(operation.messageId);
-              if(!media)throw new Error('Sticker media is unavailable.');
-              return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
-            }
-            if(operation.action === 'edit') {
-              if(!archived.fromMe) throw new Error('Only messages sent by this account can be edited.');
-              if(!input.transport.editMessage) throw new Error('Message editing is unavailable.');
-              await input.transport.editMessage(operation.messageId,operation.text!);return {completed:true};
-            }
-            if(operation.action === 'pin-message') {await input.transport.pinMessage(operation.messageId,operation.durationSeconds ?? 86400);return {completed:true};}
-            if(operation.action === 'unpin-message') {await input.transport.unpinMessage(operation.messageId);return {completed:true};}
-            if(operation.action === 'delete-everyone') {
-              if(!archived.fromMe && (!archived.chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(archived.chatId)).canDeleteMessages)) throw new Error('This account cannot delete that message for everyone.');
-              return input.transport.deleteMessage(operation.messageId);
-            }
-            return operateOperatorChat(input.transport, archived.chatId, operation as ChatOperation);
           }
           const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
           if ((operation.kind === 'clear' || operation.kind === 'delete') && objectValue(result).completed === true) {

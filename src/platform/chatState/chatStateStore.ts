@@ -3,7 +3,7 @@ import type { ChatPresence } from '../transport/chatStateEvents';
 import { writeChatOrganization } from './chatOrganizationStore';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { ChatEventPublisher } from '../chatEvents/chatEvents';
-import type { ChatOrganizationAction, ChatOrganizationSnapshot, ChatReceipt, ChatStateObservation, GroupMessageSent } from '../transport/chatStateEvents';
+import type { ChatOrganizationAction, ChatOrganizationSnapshot, ChatReceipt, ChatStateObservation, GroupMessageSent, MessageStar } from '../transport/chatStateEvents';
 
 type Stage = ChatReceipt['type'];
 type Recipient = Partial<Record<Stage, string>> & { lid?: string };
@@ -168,6 +168,15 @@ export class ChatStateStore {
     private readonly bindingId: string,
     private readonly events: Pick<ChatEventPublisher, 'publish'>
   ) {}
+
+  async onMessageStar(star: MessageStar): Promise<void> {
+    await this.db.$executeRaw`INSERT INTO "WaMessageStar"
+      ("runtimeBindingId", "chatId", "stanzaId", "fromMe", "starred", "observedAt")
+      VALUES (${this.bindingId}, ${star.chatId}, ${star.stanzaId}, ${star.fromMe}, ${star.starred}, ${new Date(star.at)})
+      ON CONFLICT ("runtimeBindingId", "chatId", "stanzaId", "fromMe") DO UPDATE
+        SET "starred" = EXCLUDED."starred", "observedAt" = EXCLUDED."observedAt"
+        WHERE "WaMessageStar"."observedAt" < EXCLUDED."observedAt"`;
+  }
 
   async onReceipts(receipts: ChatReceipt[]): Promise<void> {
     const byId = new Map<string, ChatReceipt[]>();

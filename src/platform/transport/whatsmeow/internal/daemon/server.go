@@ -1380,8 +1380,7 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 		writeSendError(w, err)
 		return
 	}
-	s.observeAcceptedMessageMutation(messageID, receipt, message)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted", "notice": s.acceptedChatNotice(messageID, receipt, message)})
 }
 
 func (s *Server) handleMarkMessageRead(w http.ResponseWriter, r *http.Request) {
@@ -1480,11 +1479,12 @@ func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
+	receipt, err := client.SendMessage(r.Context(), target.chat, message)
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 }
 
 func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
@@ -1518,11 +1518,12 @@ func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
+	receipt, err := client.SendMessage(r.Context(), target.chat, message)
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 }
 
 func (s *Server) handleDownloadMedia(w http.ResponseWriter, r *http.Request) {
@@ -3401,6 +3402,10 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		}
 		if state != nil {
 			s.publish(rpc.Event{Type: "chat_state", ChatStates: []rpc.ChatState{*state}})
+		}
+	case *events.Star:
+		if star := s.mapMessageStar(event); star != nil {
+			s.publish(rpc.Event{Type: "message_star", MessageStar: star})
 		}
 	case *events.Pin, *events.Mute, *events.Archive, *events.MarkChatAsRead:
 		if state := s.mapChatAppState(evt); state != nil {

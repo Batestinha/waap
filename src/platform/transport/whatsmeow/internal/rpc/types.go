@@ -77,7 +77,16 @@ type ChatOrganizationAction struct {
 	Member *bool     `json:"member,omitempty"`
 }
 
+type MessageStar struct {
+	ChatID   string `json:"chatId"`
+	StanzaID string `json:"stanzaId"`
+	FromMe   bool   `json:"fromMe"`
+	Starred  bool   `json:"starred"`
+	At       string `json:"at"`
+}
+
 type Event struct {
+	MessageStar      *MessageStar             `json:"messageStar,omitempty"`
 	ChatOrganization []ChatOrganizationAction `json:"chatOrganization,omitempty"`
 	GroupMessageSent *GroupMessageSent        `json:"groupMessageSent,omitempty"`
 	Receipts         []ChatReceipt            `json:"receipts,omitempty"`
@@ -791,6 +800,7 @@ type NormalizedMessageReaction struct {
 }
 
 type NormalizedMessageArchiveMetadata struct {
+	PinExpiresAt        string                            `json:"pinExpiresAt,omitempty"`
 	Version             int                               `json:"version"`
 	Disposition         string                            `json:"disposition"`
 	Reason              string                            `json:"reason,omitempty"`

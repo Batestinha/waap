@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ChatArchiveService } from '../src/platform/chatArchive/chatArchiveService';
 import { inboxAccountFactsQuery, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../src/platform/chatState/chatStateReads';
 import { readChatOrganization } from '../src/platform/chatState/chatOrganizationStore';
+import { readMessageActionState } from '../src/platform/chatState/messageActionState';
 import { ChatStateStore } from '../src/platform/chatState/chatStateStore';
 
 const url = process.env.WABP_CHAT_STATE_TEST_DATABASE_URL;
@@ -131,4 +132,55 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       }
     }
   }, 30_000);
+  it('orders stars from phone and LID addresses separately for each sender and reads exact pin expiry', async () => {
+    const db = new PrismaClient({ datasourceUrl: url! });
+    const accounts = [randomUUID(), randomUUID()];
+    const [sender, other] = accounts as [string, string];
+    const phone = '351900000001@c.us';
+    const lid = '123@lid';
+    const group = '456@g.us';
+    const at = (second: number) => new Date(Date.UTC(2026, 11, 18, 12, 0, second));
+    try {
+      for (const id of accounts) await db.runtimeBinding.create({ data: {
+        id, account: { create: { id } }, whatsAppSession: { create: { id, localAuthPath: id } }
+      } });
+      const publish = vi.fn();
+      const store = new ChatStateStore(db, sender, { publish });
+      const star = { chatId: lid, fromMe: false, stanzaId: 'target', starred: true, at: at(1).toISOString() };
+      await store.onMessageStar(star);
+      const phoneTarget = { runtimeBindingId: sender, addresses: [phone, lid], waMsgId: `false_${phone}_target`,
+        fromMe: false, disappearing: true };
+      await expect(readMessageActionState(db, phoneTarget, at(2))).resolves.toMatchObject({ starred: true });
+      const otherState = await readMessageActionState(db, { ...phoneTarget, runtimeBindingId: other }, at(2));
+      expect(otherState.starred).toBeUndefined();
+
+      await store.onMessageStar({ ...star, chatId: phone, starred: false, at: at(3).toISOString() });
+      await store.onMessageStar(star);
+      const lidTarget = { ...phoneTarget, addresses: [lid, phone], waMsgId: `false_${lid}_target` };
+      await expect(readMessageActionState(db, lidTarget, at(4))).resolves.toMatchObject({ starred: false });
+
+      const target = { ...phoneTarget, addresses: [group], waMsgId: `false_${group}_target_123@lid` };
+      const notice = (messageType: string, timestamp: Date, archivePinExpiresAt?: Date) => db.waMessage.create({ data: {
+        runtimeBindingId: sender, chatId: group, waMsgId: messageType + timestamp.toISOString(), messageType,
+        timestamp, ...(archivePinExpiresAt ? { archivePinExpiresAt } : {}),
+        reply: { create: { targetWaMsgId: `false_${group}_target_351900000001@c.us` } }
+      } });
+      await notice('pin_in_chat', at(1), at(10));
+      await notice('keep_in_chat', at(2));
+      await expect(readMessageActionState(db, target, at(9))).resolves.toMatchObject({ pinned: true, kept: true, deleted: false });
+      await expect(readMessageActionState(db, target, at(10))).resolves.toMatchObject({ pinned: false, kept: true });
+      await notice('unkeep_in_chat', at(11));
+      await notice('message_deleted', at(12));
+      await expect(readMessageActionState(db, target, at(13))).resolves.toMatchObject({ pinned: false, kept: false, deleted: true });
+    } finally {
+      try {
+        await db.runtimeBinding.deleteMany({ where: { id: { in: accounts } } });
+        await db.whatsAppSession.deleteMany({ where: { id: { in: accounts } } });
+        await db.whatsAppAccount.deleteMany({ where: { id: { in: accounts } } });
+      } finally {
+        await db.$disconnect();
+      }
+    }
+  });
+
 });

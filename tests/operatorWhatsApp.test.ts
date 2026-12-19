@@ -1,3 +1,4 @@
+import { IdentityAddressService } from '../src/platform/identity/identityAddressService';
 import {OperatorConsoleOperationsService} from '../src/platform/operatorConsole/operationsService';
 import {notificationSourceFromAudit} from '../src/platform/operatorConsole/notificationCenterService';
 import { describe,expect,it,vi } from 'vitest';
@@ -99,75 +100,154 @@ describe('operator WhatsApp boundaries',() => {
     expect(conversationBackSearch(chat).toString()).toBe(context + '&inbox=list');
     expect(detail.get('info')).toBe('bots');
   });
-  it('uses already loaded account/chat capabilities for message menus',async()=>{
-    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
-    const bridge=vi.fn(async()=>({canSend:true,chatActions:true,messageActions:[]}));
-    Object.assign(service,{runtimeContextFromBody:vi.fn(async()=>({runtimeBindingId:'runtime'})),executeRuntimeBridgeActionForBinding:bridge,operatorArchivedMessage:vi.fn(async()=>({waMsgId:'msg',bodyText:'Hello',fromMe:false,authorWid:'123@lid'}))});
-    await service.operatorCapabilities({runtimeBindingId:'runtime',chatId:'group@g.us'});
-    await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
-    await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc2'});
-    expect(bridge).toHaveBeenCalledTimes(1);
+  const groupTarget = { runtimeBindingId: 'runtime', chatId: 'group@g.us', messageId: 'doc' };
+  const fullMessageActions = ['pin-message', 'unpin-message', 'keep', 'unkeep', 'edit', 'reactions', 'delete-everyone']
+    .map(action => `message:${action}`);
+  const menuDetail = (extra: Record<string, unknown> = {}) => ({
+    searchDocumentId: 'doc', chatId: groupTarget.chatId, waMsgId: 'false_group@g.us_stanza_123@lid',
+    timestamp: new Date(), messageType: 'chat', archiveDisposition: 'user_content',
+    bodyText: 'Hello', fromMe: false, authorWid: '123@lid', archiveDisappearing: true,
+    authorIdentity: { referenceWid: '123@lid', displayName: 'Ana' }, ...extra
   });
-  it('gates message actions by the provider and sender without changing WhatsApp',async()=>{
-    const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
-    const detail={searchDocumentId:'doc',waMsgId:'provider-id',bodyText:'Hello',authorWid:'123@lid',authorIdentity:{referenceWid:'123@lid',displayName:'Ana'},fromMe:false};
-    Object.assign(service,{operatorArchivedMessage:vi.fn(async()=>detail),operatorCapabilities:vi.fn(async()=>({canSend:true,chatActions:true,messageActions:['message:pin-message','message:delete-everyone'],group:{canDeleteMessages:false}}))});
-    const menu=await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'group@g.us',messageId:'doc'});
-    expect(menu.actions.map(action=>action.id)).toEqual(['reply','reply-private','message-user','react','forward','star','delete-local','pin-message']);
-    expect(menu.message).toMatchObject({providerMessageId:'provider-id',sender:'123@lid',senderName:'Ana'});
-    Object.assign(service,{operatorCapabilities:vi.fn(async()=>({canSend:false,chatActions:false,messageActions:[]}))});
-    expect((await service.operatorMessageMenu({runtimeBindingId:'runtime',chatId:'123@lid',messageId:'doc'})).actions).toEqual([]);
-  });
-  it('uses the account archive and the same Edit permission for the latest own message', async () => {
+  const menuService = (detail = menuDetail(), caps = { canSend: true, chatActions: true, messageActions: fullMessageActions }) => {
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
-    const target = { runtimeBindingId: 'account-a', chatId: 'group@g.us' };
-    const context = { runtimeBindingId: target.runtimeBindingId };
-    const listMessagePage = vi.fn(async () => ({ items: [{ searchDocumentId: 'latest-own' }] }));
-    const getMessageDetail = vi.fn(async () => ({ waMsgId: 'provider-id', bodyText: 'Hello', fromMe: true }));
-    const archive = vi.fn(() => ({ listMessagePage, getMessageDetail }));
-    const operatorCapabilities = vi.fn(async () => ({ messageActions: ['message:edit'] }));
+    const db = {
+      waMessageStar: { findFirst: vi.fn().mockResolvedValue(null) },
+      waMessageReaction: { findFirst: vi.fn().mockResolvedValue(null) },
+      $queryRaw: vi.fn().mockResolvedValue([])
+    };
     Object.assign(service, {
-      resolveRuntimeContext: vi.fn(async () => context), databaseStatus: vi.fn(async () => ({ ok: true })),
-      chatArchiveForRuntime: archive, operatorCapabilities
+      db, operatorArchivedMessage: vi.fn().mockResolvedValue(detail),
+      menuCapabilities: new Map([[`${groupTarget.runtimeBindingId}:${detail.chatId}`, { at: Date.now(), value: caps }]])
     });
+    return { service, db };
+  };
 
-    await expect(service.operatorMessageMenu({ ...target, latestOwn: 'true' })).resolves.toMatchObject({
-      text: 'Hello', message: { providerMessageId: 'provider-id' }, actions: [{ id: 'edit' }]
-    });
-    expect(archive).toHaveBeenCalledWith(context, 'account');
-    expect(listMessagePage).toHaveBeenCalledWith({ chatId: target.chatId, fromMe: true, order: 'desc', pageSize: 1 });
-    expect(getMessageDetail).toHaveBeenCalledWith({ chatId: target.chatId, searchDocumentId: 'latest-own' });
-
-    operatorCapabilities.mockResolvedValueOnce({ messageActions: [] });
-    await expect(service.operatorMessageMenu({ ...target, latestOwn: 'true' })).resolves.toMatchObject({ actions: [] });
-    listMessagePage.mockResolvedValueOnce({ items: [] });
-    await expect(service.operatorMessageMenu({ ...target, latestOwn: 'true' })).rejects.toMatchObject({ statusCode: 404 });
-  });
-  it('only offers message pins in groups and rejects direct private pin requests', async () => {
-    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+  it('keeps message menus off the runtime bridge, including a cold capability cache', async () => {
+    const { service } = menuService();
     const bridge = vi.fn();
-    Object.assign(service, {
-      operatorArchivedMessage: vi.fn(async () => ({ waMsgId: 'message', fromMe: true })),
-      operatorCapabilities: vi.fn(async () => ({ messageActions: ['message:pin-message', 'message:unpin-message'] })),
-      executeRuntimeBridgeActionForBinding: bridge
-    });
-    const target = { runtimeBindingId: 'runtime', chatId: '123@lid', messageId: 'doc' };
-    expect((await service.operatorMessageMenu(target)).actions).toEqual([]);
-    expect((await service.operatorMessageMenu({ ...target, chatId: 'group@g.us' })).actions.map(action => action.id))
-      .toEqual(['pin-message', 'unpin-message']);
-    for (const action of ['pin-message', 'unpin-message']) {
-      await expect(service.operatorChatAction({ runtimeBindingId: target.runtimeBindingId, chatId: target.chatId, operation: {
-        kind: 'message', action, messageId: target.messageId
-      } }, 'local:owner')).rejects.toMatchObject({ statusCode: 400 });
-    }
+    Object.assign(service, { executeRuntimeBridgeActionForBinding: bridge });
+    await expect(service.operatorMessageMenu(groupTarget)).resolves.toMatchObject({ actions: expect.arrayContaining([{ id: 'react', label: 'React' }]) });
+    Object.assign(service, { menuCapabilities: undefined });
+    const menu = await service.operatorMessageMenu(groupTarget);
+    expect(menu.actions.map(action => action.id)).toEqual(['message-user']);
     expect(bridge).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { name: 'unknown', star: null, notices: [], expected: ['star', 'pin-message', 'keep'] },
+    { name: 'off', star: false, notices: [
+      { id: 'unpin', messageType: 'pin_in_chat', bodyText: 'Unpinned a message' },
+      { id: 'unkeep', messageType: 'unkeep_in_chat' }
+    ], expected: ['star', 'pin-message', 'keep'] },
+    { name: 'on', star: true, notices: [
+      { id: 'pin', messageType: 'pin_in_chat', archivePinExpiresAt: new Date(Date.now() + 60_000) },
+      { id: 'keep', messageType: 'keep_in_chat' }
+    ], expected: ['unstar', 'unpin-message', 'unkeep'] },
+    { name: 'expired', star: true, notices: [
+      { id: 'pin', messageType: 'pin_in_chat', archivePinExpiresAt: new Date(Date.now() - 60_000) }
+    ], expected: ['unstar', 'pin-message', 'keep'] }
+  ])('uses one slot per pair when state is $name', async ({ star, notices, expected }) => {
+    const { service, db } = menuService();
+    if (star !== null) db.waMessageStar.findFirst.mockResolvedValueOnce({ starred: star, observedAt: new Date() });
+    db.$queryRaw.mockResolvedValueOnce(notices);
+    const menu = await service.operatorMessageMenu(groupTarget);
+    expect(menu.actions.map(action => action.id)).toEqual([
+      'reply', 'reply-private', 'message-user', 'react', 'forward', ...expected, 'delete-local'
+    ]);
+    expect(menu.message).toMatchObject({ sender: '123@lid', senderName: 'Ana' });
+    expect(menu.actions.slice(5, 8).every(action => 'expectedState' in action)).toBe(true);
+    expect(db.waMessageStar.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ runtimeBindingId: 'runtime', stanzaId: 'stanza', fromMe: false })
+    }));
+  });
+
+  it('uses the account archive and the same Edit permission for the latest own message', async () => {
+    const detail = menuDetail({ fromMe: true });
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    const { db } = menuService();
+    const context = { runtimeBindingId: groupTarget.runtimeBindingId };
+    const listMessagePage = vi.fn(async () => ({ items: [{ searchDocumentId: 'latest-own' }] }));
+    const getMessageDetail = vi.fn(async () => detail);
+    const archive = vi.fn(() => ({ listMessagePage, getMessageDetail }));
+    Object.assign(service, {
+      db, resolveRuntimeContext: vi.fn(async () => context), databaseStatus: vi.fn(async () => ({ ok: true })),
+      chatArchiveForRuntime: archive,
+      menuCapabilities: new Map([[`runtime:${groupTarget.chatId}`, { at: Date.now(), value: { messageActions: ['message:edit'] } }]])
+    });
+    const target = { ...context, chatId: groupTarget.chatId, latestOwn: 'true' };
+    await expect(service.operatorMessageMenu(target)).resolves.toMatchObject({ actions: [{ id: 'edit' }] });
+    expect(archive).toHaveBeenCalledWith(context, 'account');
+    expect(listMessagePage).toHaveBeenCalledWith({ chatId: target.chatId, fromMe: true, userContentOnly: true, order: 'desc', pageSize: 1 });
+    expect(getMessageDetail).toHaveBeenCalledWith({ chatId: target.chatId, searchDocumentId: 'latest-own', includeActivity: false });
+
+    getMessageDetail.mockResolvedValueOnce(menuDetail({ fromMe: true, timestamp: new Date(Date.now() - 16 * 60_000) }));
+    await expect(service.operatorMessageMenu(target)).resolves.toMatchObject({ actions: [] });
+    listMessagePage.mockResolvedValueOnce({ items: [] });
+    await expect(service.operatorMessageMenu(target)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('offers recent own captions and reactions, and suppresses content actions for a revoked message', async () => {
+    const { service, db } = menuService(menuDetail({
+      fromMe: true, messageType: 'image', archiveDisappearing: false
+    }));
+    db.waMessageReaction.findFirst.mockResolvedValueOnce({ id: 'reaction' });
+    const menu = await service.operatorMessageMenu(groupTarget);
+    expect(menu.actions.map(action => action.id)).toEqual([
+      'reply', 'react', 'forward', 'star', 'pin-message', 'reactions', 'edit', 'delete-local', 'delete-everyone'
+    ]);
+    db.$queryRaw.mockResolvedValueOnce([{ id: 'revoke', messageType: 'message_deleted' }]);
+    await expect(service.operatorMessageMenu(groupTarget)).resolves.toMatchObject({
+      text: '', actions: [{ id: 'delete-local' }], contentAvailable: false
+    });
+  });
+
+  it.each([
+    { messageType: 'poll_creation' },
+    { messageType: 'scheduled_event_creation' },
+    { messageType: 'image', archiveViewOnce: true }
+  ])('omits Forward when the archive identifies non-forwardable $messageType content', async facts => {
+    const { service } = menuService(menuDetail(facts));
+    const { actions } = await service.operatorMessageMenu(groupTarget);
+    expect(actions.map(action => action.id)).not.toContain('forward');
+  });
+
+  it('shares phone and LID star state within the sending account only and never offers private pins', async () => {
+    const phone = '351900000001@c.us';
+    const lid = '123@lid';
+    const detail = menuDetail({ chatId: lid, waMsgId: `false_${lid}_stanza`, archiveDisappearing: false });
+    const { service, db } = menuService(detail);
+    const aliases = vi.spyOn(IdentityAddressService.prototype, 'savedPrivateAddresses').mockResolvedValue([phone, lid]);
+    try {
+      await service.operatorMessageMenu({ ...groupTarget, chatId: phone });
+      for (const action of ['pin-message', 'unpin-message']) {
+        await expect(service.operatorChatAction({ runtimeBindingId: 'runtime', chatId: phone,
+          operation: { kind: 'message', action, messageId: 'doc' } }, 'local:owner')).rejects.toMatchObject({ statusCode: 400 });
+      }
+      const capabilities = { at: Date.now(), value: { chatActions: true, messageActions: fullMessageActions } };
+      Object.assign(service, { menuCapabilities: new Map([
+        [`runtime:${phone}`, capabilities], [`runtime:${lid}`, capabilities], [`other:${lid}`, capabilities]
+      ]) });
+      db.waMessageStar.findFirst.mockImplementation(async ({ where }) => where.runtimeBindingId === 'runtime' &&
+        where.chatId.in.includes(phone) ? { starred: true, observedAt: new Date() } : null);
+      for (const chatId of [phone, lid]) {
+        const { actions } = await service.operatorMessageMenu({ ...groupTarget, chatId });
+        expect(actions.map(action => action.id)).toEqual(['react', 'forward', 'unstar', 'delete-local']);
+      }
+      const other = await service.operatorMessageMenu({ ...groupTarget, chatId: lid, runtimeBindingId: 'other' });
+      expect(other.actions.map(action => action.id)).toContain('star');
+    } finally {
+      aliases.mockRestore();
+    }
+  });
+
   it('filters group-only pin controls from private provider capabilities', async () => {
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     const messageActions = ['message:pin-message', 'message:unpin-message', 'message:react'];
     const chatControls = messageActions.map(id => ({ id }));
     Object.assign(service, {
       runtimeContextFromBody: vi.fn(async () => ({ runtimeBindingId: 'runtime' })),
+      operatorChatSettingsFacts: vi.fn(async () => ({})),
       executeRuntimeBridgeActionForBinding: vi.fn(async () => ({ canSend: true, messageActions, chatControls }))
     });
     await expect(service.operatorCapabilities({ runtimeBindingId: 'runtime', chatId: '123@lid' })).resolves.toMatchObject({
@@ -176,34 +256,33 @@ describe('operator WhatsApp boundaries',() => {
     await expect(service.operatorCapabilities({ runtimeBindingId: 'runtime', chatId: 'group@g.us' })).resolves
       .toMatchObject({ messageActions, chatControls });
   });
+
   it('offers group actions against the selected account’s observed copy of a shared message', async () => {
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
-    const chatId = 'group@g.us';
-    const candidate = { searchDocumentId: 'crew-doc', waMsgId: 'crew-provider-id' };
-    const observed = { searchDocumentId: 'own-doc', waMsgId: 'own-provider-id', bodyText: 'Hello', fromMe: true };
-    const account = {
-      getMessageDetail: vi.fn(async () => null),
-      findMessageByStanzaId: vi.fn().mockResolvedValueOnce(observed).mockResolvedValue(null)
-    };
-    const crew = { getMessageDetail: vi.fn(async () => candidate) };
-    const chatArchiveForRuntime = vi.fn((_context, perspective) => perspective === 'account' ? account : crew);
+    const { db } = menuService();
+    const chatId = groupTarget.chatId;
+    const observed = menuDetail({ fromMe: true, waMsgId: 'own-provider-id' });
+    const getMessageDetail = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(observed).mockResolvedValue(null);
+    const findUnique = vi.fn(async () => ({ message: { waMsgId: 'crew-provider-id' } }));
+    const findOperatorMessage = vi.fn().mockResolvedValueOnce({ waMsgId: observed.waMsgId }).mockResolvedValue(null);
     Object.assign(service, {
-      resolveRuntimeContext: vi.fn(async () => ({ runtimeBindingId: 'sender' })),
+      db: { ...db, waMessageSearchDocument: { findUnique } },
+      findOperatorMessage, resolveRuntimeContext: vi.fn(async () => ({ runtimeBindingId: 'runtime' })),
       databaseStatus: vi.fn(async () => ({ ok: true })),
-      chatArchiveForRuntime,
-      operatorCapabilities: vi.fn(async () => ({ canSend: true, messageActions: ['message:edit', 'message:delete-everyone'] }))
+      chatArchiveForRuntime: vi.fn(() => ({ getMessageDetail })),
+      menuCapabilities: new Map([[`runtime:${chatId}`, { at: Date.now(),
+        value: { canSend: true, messageActions: ['message:edit', 'message:delete-everyone'] } }]])
     });
-    const target = { runtimeBindingId: 'sender', chatId, messageId: 'crew-doc' };
+    const target = { ...groupTarget, messageId: 'crew-doc' };
     const menu = await service.operatorMessageMenu(target);
     expect(menu.message).toMatchObject({ providerMessageId: 'own-provider-id', fromMe: true });
-    expect(menu.actions.map(action => action.id)).toEqual(['reply', 'delete-everyone', 'edit']);
-    expect(account.getMessageDetail).toHaveBeenCalledWith({ chatId, waMsgId: 'crew-provider-id' });
-    expect(account.findMessageByStanzaId).toHaveBeenCalledWith({ chatId, messageId: 'crew-provider-id' });
+    expect(menu.actions.map(action => action.id)).toEqual(['reply', 'edit', 'delete-everyone']);
+    expect(getMessageDetail).toHaveBeenCalledWith({ chatId, waMsgId: 'own-provider-id', includeActivity: false });
+    expect(findOperatorMessage).toHaveBeenCalledWith('runtime', chatId, 'crew-provider-id', [chatId]);
     await expect(service.operatorMessageMenu(target)).rejects.toMatchObject({ statusCode: 404 });
-
-    crew.getMessageDetail.mockClear();
+    findUnique.mockClear();
     await expect(service.operatorMessageMenu({ ...target, chatId: '123@lid' })).rejects.toMatchObject({ statusCode: 404 });
-    expect(crew.getMessageDetail).not.toHaveBeenCalled();
+    expect(findUnique).not.toHaveBeenCalled();
   });
   it('rejects private replies to anyone except the incoming group message sender before enqueue',async()=>{
     const service=Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
@@ -294,9 +373,11 @@ describe('operator WhatsApp boundaries',() => {
       return typeof where.chatId === 'object' && where.chatId.in.includes('123@lid') && ids.includes(storedId)
         ? { chatId: '123@lid', waMsgId: storedId, authorWid: '123@lid', fromMe: false } : null;
     });
+    const notices = vi.fn().mockResolvedValue([]);
     const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
     Object.assign(service, {
       db: {
+        $queryRaw: notices,
         waMessage: { findFirst, findMany: async (query: Parameters<typeof findFirst>[0]) => {
           const row = await findFirst(query);
           return row ? [row] : [];
@@ -318,6 +399,11 @@ describe('operator WhatsApp boundaries',() => {
         payload: expect.objectContaining({ content: { kind: 'text', text: 'Reply', quotedMessageId: storedId } })
       }));
       enqueue.mockClear();
+      notices.mockResolvedValueOnce([{ id: 'revoke', messageType: 'message_deleted' }]);
+      await expect(service.operatorSend({ runtimeBindingId: 'runtime', chatId, requestId,
+        content: { kind: 'text', text: 'Reply', quotedMessageId: storedId }
+      }, 'owner')).rejects.toMatchObject({ statusCode: 409, message: 'The quoted message was deleted.' });
+      expect(enqueue).not.toHaveBeenCalled();
       Object.assign(service, { executeRuntimeBridgeActionForBinding: vi.fn(async () => ({ allowed: true })) });
       await expect(service.operatorSend({ runtimeBindingId: 'runtime', chatId, requestId,
         content: { kind: 'text', text: 'Reply', quotedMessageId: storedId }
@@ -358,7 +444,8 @@ describe('operator WhatsApp boundaries',() => {
           : candidate.waMsgId.startsWith(waMsgId.startsWith.replace(/\\([\\%_])/g, '$1')))).slice(0, take));
       const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
       Object.assign(service, {
-        db: { waMessage: { findFirst, findMany }, outboxMessage: { findUnique: vi.fn(async () => null) } },
+        db: { waMessage: { findFirst, findMany }, outboxMessage: { findUnique: vi.fn(async () => null) },
+          $queryRaw: vi.fn().mockResolvedValue([]) },
         runtimeContextFromBody: vi.fn(async () => ({ runtimeBindingId: 'runtime' })),
         executeRuntimeBridgeActionForBinding: vi.fn(async () => ({ allowed: true, supportsRequiredQuotes: true })),
         configForRuntime: () => ({ RUNTIME_BINDING_ID: 'runtime' }),

@@ -469,6 +469,7 @@ model RuntimeBinding {
   waMessages                 WaMessage[]
   waMessageDeliveries        WaMessageDelivery[]
   waChatStates               WaChatState[]
+  waMessageStars             WaMessageStar[]
   waChatOrganization          WaChatOrganization[]
   waMessageMedia             WaMessageMedia[]
   waMessageReactions         WaMessageReaction[]
@@ -1976,6 +1977,7 @@ model WaMessage {
   archiveViewOnce            Boolean?
   /// Whether the message was a disappearing one. Null: not recorded (archived before 2026-12-07).
   archiveDisappearing        Boolean?
+  archivePinExpiresAt        DateTime?
   /// Provider stanza from the item's MEDIA_ALBUM association, scoped to this binding and chat.
   albumParentStanzaId        String?
   albumItemIndex             Int?
@@ -2034,6 +2036,18 @@ model WaChatState {
   binding           RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
 
   @@id([runtimeBindingId, chatId])
+}
+
+model WaMessageStar {
+  runtimeBindingId String
+  chatId           String
+  stanzaId         String
+  fromMe           Boolean
+  starred          Boolean
+  observedAt       DateTime
+  binding          RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+
+  @@id([runtimeBindingId, chatId, stanzaId, fromMe])
 }
 
 model WaChatOrganization {

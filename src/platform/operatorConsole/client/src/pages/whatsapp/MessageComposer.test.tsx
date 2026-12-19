@@ -84,6 +84,7 @@ function mount(chat = chatId, compact = true, reply?: ReplySelection) {
     render, editor, named, changed,
     switchChat: (next: string) => { chat = next; render(); },
     press: (label: string) => (named(label)?.props.onClick as () => unknown)(),
+    loadMenu: async () => { render(); return loadMenu(chat, 'archive-id'); },
     chooseEdit: async () => {
       render();
       await (await loadMenu(chat, 'archive-id')).actions.find(action => action.id === 'edit')?.run();
@@ -390,6 +391,19 @@ it.each(['editable', 'no permission', 'no message'])('Arrow Up uses the latest o
   await advance();
   expect(request.mock.calls.some(([path]) => path.includes('/message-menu') && path.includes('latestOwn=true'))).toBe(true);
   expect(Boolean(box.named('Edit message'))).toBe(mode === 'editable');
+  box.unmount();
+});
+
+it('passes the observed state and does not report a declined message action as complete', async () => {
+  const { save } = fixture({ ...menu, actions: [{ id: 'unstar', label: 'Unstar', expectedState: 'star-revision' }] },
+    vi.fn(async () => ({ completed: false })));
+  const box = mount();
+  const { actions } = await box.loadMenu();
+  await expect(actions[0]!.run()).rejects.toThrow('WhatsApp declined the change.');
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    operation: { kind: 'message', action: 'unstar', messageId, expectedState: 'star-revision' }
+  }));
+  expect(box.changed).not.toHaveBeenCalled();
   box.unmount();
 });
 

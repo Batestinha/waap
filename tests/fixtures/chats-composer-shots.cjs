@@ -251,6 +251,10 @@ const shots = [
   ['106-composer-location-form-short-phone', composerChat + '&composer=location-form', 412, 700],
   ['107-composer-sticker-attached-recent', composerChat + '&composer=sticker-attached', 1440, 1000],
   ['108-composer-sticker-attached-favourite', composerChat + '&composer=sticker-attached', 1440, 1000],
+  ['109-composer-message-menu-inactive-desktop', composerChat + '&composer=message-menu-inactive', 1440, 1000],
+  ['110-composer-message-menu-active-desktop', composerChat + '&composer=message-menu-active', 1440, 1000],
+  ['111-composer-message-menu-inactive-phone', composerChat + '&composer=message-menu-inactive', 412, 915],
+  ['112-composer-message-menu-active-phone', composerChat + '&composer=message-menu-active', 412, 915],
 ];
 
 async function waitForState(page, description, read, matches) {
@@ -845,6 +849,21 @@ async function checkComposerShot(page, name) {
     const preview = '.composer-link-preview[aria-label="Link preview"]';
     await page.waitForSelector(preview + ' button[aria-label="Dismiss link preview"]', { visible: true });
     assert.match(await page.$eval(preview, node => node.textContent), /Saturday trail map.*water stops.*walks\.example/);
+    return;
+  }
+  if (name.includes('-message-menu-')) {
+    const active = name.includes('-message-menu-active-');
+    const text = active ? 'Can someone bring the map?' : 'I have one from last time';
+    const message = await frame.waitForFunction(text => [...document.querySelectorAll('.archive-timeline-entry .message')]
+      .find(node => node.textContent.includes(text)), {}, text);
+    await message.asElement().click({ button: 'right' });
+    await message.dispose();
+    const shown = active ? ['Unstar', 'Unpin', 'Stop keeping'] : ['Star', 'Pin', 'Keep'];
+    const hidden = active ? ['Star', 'Pin', 'Keep'] : ['Unstar', 'Unpin', 'Stop keeping'];
+    await page.waitForSelector(`::-p-aria([name="${shown[0]}"][role="menuitem"])`, { visible: true });
+    const labels = await page.$$eval('[role="menuitem"]', nodes => nodes.map(node => node.textContent.trim()));
+    assert.deepEqual(labels.filter(label => shown.includes(label)), shown);
+    assert.ok(hidden.every(label => !labels.includes(label)));
     return;
   }
   if (name.includes('edit-mode')) {

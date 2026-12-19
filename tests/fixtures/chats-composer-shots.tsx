@@ -473,10 +473,16 @@ if (composerShot?.startsWith('recorder-')) {
     mimeType: u.searchParams.get('sticker') === 'true' ? 'image/webp' : u.searchParams.get('mimeType'), sizeBytes: opts.body.size
   });
   if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
-    u.searchParams.get('messageId')?.includes('fixture-walk-2')) {
-    const text = 'I have one from last time 🗺️';
-    return ok({ text, actions: [{ id: 'reply', label: 'Reply' }],
-      message: { providerMessageId: 'message-fixture-walk-2', chatId, senderName: 'Tomás', text } });
+    /fixture-walk-[12]/.test(u.searchParams.get('messageId') ?? '')) {
+    const active = u.searchParams.get('messageId')?.includes('fixture-walk-1');
+    const text = active ? 'Can someone bring the map?' : 'I have one from last time 🗺️';
+    return ok({ text, actions: [
+      { id: 'reply', label: 'Reply' },
+      active ? { id: 'unstar', label: 'Unstar' } : { id: 'star', label: 'Star' },
+      active ? { id: 'unpin-message', label: 'Unpin' } : { id: 'pin-message', label: 'Pin' },
+      active ? { id: 'unkeep', label: 'Stop keeping' } : { id: 'keep', label: 'Keep' }
+    ], message: { providerMessageId: active ? 'message-fixture-walk-1' : 'message-fixture-walk-2',
+      chatId, senderName: active ? 'Rita' : 'Tomás', text } });
   }
   if (path === '/api/v1/whatsapp/message-menu' && chatId === 'walk-sat@g.us' &&
     (u.searchParams.get('latestOwn') === 'true' || u.searchParams.get('messageId') === 'fixture-walk-3')) {

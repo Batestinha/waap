@@ -1,4 +1,4 @@
-import { chatPresenceSchema, chatOrganizationActionSchema, chatOrganizationSnapshotSchema, chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, type ChatStateObserver } from './chatStateEvents';
+import { chatPresenceSchema, chatOrganizationActionSchema, chatOrganizationSnapshotSchema, chatReceiptSchema, chatStateObservationSchema, groupMessageSentSchema, messageStarSchema, type ChatStateObserver } from './chatStateEvents';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { companionRoutingRequired, type CompanionBinding } from '../whatsapp/companion';
@@ -363,6 +363,7 @@ interface RpcEvent {
   receipts?: unknown;
   groupMessageSent?: unknown;
   chatStates?: unknown;
+  messageStar?: unknown;
   chatPresence?: unknown;
   chatOrganization?: unknown;
   participantChange?: RpcParticipantChangeEvent | undefined;
@@ -1386,7 +1387,8 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async deleteMessage(messageId: string): Promise<import('./transportTypes').MessageDeletionResult> {
-    await this.request<Record<string, unknown>>('POST', '/v1/messages/delete', { messageId });
+    const result = await this.request<{ notice?: RpcEvent }>('POST', '/v1/messages/delete', { messageId });
+    await this.recordAcceptedChatNotice(result.notice);
     return { status: 'submitted', provider: 'whatsmeow' };
   }
 
@@ -1395,17 +1397,19 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   async editMessage(messageId: string, text: string, options?: SendTextOptions): Promise<void> {
-    await this.postOk('/v1/messages/edit', { messageId, text,
+    await this.postOk('/v1/messages/edit', { messageId, text, editCaption: options?.editCaption,
       mentionedWids: options?.mentionedWids, mentionAll: options?.mentionAll,
       groupMentions: options?.groupMentions });
   }
 
   async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
-    await this.postOk('/v1/messages/pin', { messageId, durationSeconds });
+    const result = await this.request<{ notice?: RpcEvent }>('POST', '/v1/messages/pin', { messageId, durationSeconds });
+    await this.recordAcceptedChatNotice(result.notice);
   }
 
   async unpinMessage(messageId: string): Promise<void> {
-    await this.postOk('/v1/messages/unpin', { messageId });
+    const result = await this.request<{ notice?: RpcEvent }>('POST', '/v1/messages/unpin', { messageId });
+    await this.recordAcceptedChatNotice(result.notice);
   }
 
   getContactAliases(wid: string): Promise<string[]> {
@@ -1526,7 +1530,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.request('POST', '/v1/chats/presence-subscription', { chatId }, 3000, false, 'subscribeChatPresence');
   }
 
-  operateChat(chatId: string, operation: ChatOperation): Promise<unknown> {
+  async operateChat(chatId: string, operation: ChatOperation): Promise<unknown> {
     switch (operation.kind) {
       case 'typing':
       case 'recording':
@@ -1549,7 +1553,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         if (operation.action === 'vote') {
           return Promise.reject(new Error('Poll votes are cast with voteInPoll.'));
         }
-        return this.request('POST', '/v1/chats/operate', { chatId, ...operation });
+        const result = await this.request<{ notice?: RpcEvent; messageStar?: unknown }>('POST', '/v1/chats/operate', { chatId, ...operation });
+        if (result.messageStar) await this.chatStateObserver?.onMessageStar?.(messageStarSchema.parse(result.messageStar));
+        await this.recordAcceptedChatNotice(result.notice);
+        return result;
       default:
         return this.request('POST', '/v1/chats/operate', { chatId, ...operation });
     }
@@ -2924,6 +2931,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }, 10_000).catch((error) => logger.error({ error, kind }, 'Unable to persist whatsmeow watchdog incident'));
   }
 
+  private async recordAcceptedChatNotice(notice?: RpcEvent): Promise<void> {
+    if (notice) await this.handlers.onMessage?.(normalizeRpcMessageObservation(notice));
+  }
+
   private async handleEvent(event: RpcEvent): Promise<{ status: 'completed' | 'suppressed'; reason?: string | undefined } | void> {
     if (event.type === 'qr' && event.qr) {
       await this.handlers.onQrCode?.({
@@ -2984,6 +2995,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     }
     if (event.type === 'chat_organization' && this.chatStateObserver?.onOrganization) {
       await this.chatStateObserver.onOrganization(chatOrganizationActionSchema.array().parse(event.chatOrganization));
+      return;
+    }
+    if (event.type === 'message_star' && this.chatStateObserver?.onMessageStar) {
+      await this.chatStateObserver.onMessageStar(messageStarSchema.parse(event.messageStar));
       return;
     }
     if (event.type === 'chat_state' && this.chatStateObserver) {

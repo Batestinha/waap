@@ -696,7 +696,12 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   function messageMenu(entry, x, y) {
     if (!embedded || !hostedControls || !entry.dataset.archiveMessageId) return;
     const messageType = entry.dataset.archiveMessageType;
-    window.parent.postMessage({ channel:archiveChannel, version:1, type:'message-menu', messageId:entry.dataset.archiveMessageId, copyText:entry.dataset.archiveCopyText, context:entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y, ...(typeof messageType === 'string' && /^[a-z0-9_-]{1,64}$/.test(messageType) ? { messageType } : {}) }, '*');
+    const copyText = document.documentElement.dataset.archiveLiveMessageMenu === 'true' ? undefined : entry.dataset.archiveCopyText;
+    window.parent.postMessage({
+      channel: archiveChannel, version: 1, type: 'message-menu', messageId: entry.dataset.archiveMessageId, copyText,
+      context: entry.dataset.archiveMenuContext ? JSON.parse(entry.dataset.archiveMenuContext) : undefined, x, y,
+      ...(typeof messageType === 'string' && /^[a-z0-9_-]{1,64}$/.test(messageType) ? { messageType } : {})
+    }, '*');
   }
   const messageEntry = target =>
     target instanceof Element && target.closest('.message, .message-menu-button')

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -685,6 +686,7 @@ func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(
 					Type:              test.action.Enum(),
 					SenderTimestampMS: proto.Int64(1_754_000_000_000),
 				},
+				MessageContextInfo: &waE2E.MessageContextInfo{MessageAddOnDurationInSecs: proto.Uint32(86400)},
 			})
 
 			projection := server.projectMessageObservation(event, false)
@@ -700,10 +702,42 @@ func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(
 			if projection.message.Archive == nil || projection.message.Archive.Disposition != "semantic_system" {
 				t.Fatalf("pin action archive metadata = %#v", projection.message.Archive)
 			}
+			wantExpiry := ""
+			if test.action == waE2E.PinInChatMessage_PIN_FOR_ALL {
+				wantExpiry = stateTime(event.Info.Timestamp.Add(24 * time.Hour))
+			}
+			if got := projection.message.Archive.PinExpiresAt; got != wantExpiry {
+				t.Fatalf("pin expires at %q, want %q", got, wantExpiry)
+			}
+
 			if result := server.ingestMessageObservation(event, messageObservationLive); result.action != messageIngestEmit || result.messageKind != rpc.MessageKindSystem {
 				t.Fatalf("pin action ingest = %#v", result)
 			}
 		})
+	}
+}
+
+func TestKeepNoticesArchiveTheTargetAndAction(t *testing.T) {
+	s := newMessageObservationTestServer()
+	for kind, want := range map[waE2E.KeepType]string{
+		waE2E.KeepType_KEEP_FOR_ALL:      "keep_in_chat",
+		waE2E.KeepType_UNDO_KEEP_FOR_ALL: "unkeep_in_chat",
+	} {
+		event := groupObservationEvent(want, "protocol", &waE2E.Message{
+			KeepInChatMessage: &waE2E.KeepInChatMessage{
+				Key: &waCommon.MessageKey{
+					RemoteJID:   proto.String("120363000000000013@g.us"),
+					Participant: proto.String("10000000000026@lid"),
+					ID:          proto.String("original"),
+				},
+				KeepType: kind.Enum(),
+			},
+		})
+		got := s.projectMessageObservation(event, false)
+		if got.decodeClass != messageDecodeComplete || got.messageKind != rpc.MessageKindSystem ||
+			got.message.Type != want || got.message.ReplyTo == nil || !strings.Contains(got.message.ReplyTo.MessageID, "_original") {
+			t.Fatalf("keep notice projection = %#v", got)
+		}
 	}
 }
 

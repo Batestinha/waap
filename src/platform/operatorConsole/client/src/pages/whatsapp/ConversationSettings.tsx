@@ -3,19 +3,15 @@ import { useEffect, useState } from 'react';
 
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import {
-  chatActionSuccess, chatRemovalActions, confirmChatRemoval, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction,
-  requireCompleted, type ChatOperation
+  chatActionSuccess, chatRemovalActions, confirmChatRemoval, isChatMuted, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction,
+  requireCompleted, type ChatOperation, type ConversationState
 } from './conversationActions';
 import { ChatOrganizationSection } from './ChatOrganization';
 import { StringListInput } from '../../components/SchemaForm';
 import { conversationCapabilities } from './conversationCapabilities';
 import { Section, SettingRow } from '../../components/modern';
 
-interface ConversationDetails {
-  muted?: boolean;
-  mutedUntil?: number;
-  archived?: boolean;
-  pinned?: boolean;
+interface ConversationDetails extends ConversationState {
   disappearingSeconds?: number;
   advancedChatPrivacy?: boolean;
 }
@@ -77,9 +73,11 @@ export function ConversationSettings(props: {
     }
   }
 
-  const muteLabel = detail?.muted === true
-    ? detail.mutedUntil ? 'Muted until ' + new Date(detail.mutedUntil).toLocaleString() : 'Muted'
-    : detail?.muted === false ? 'Notifications on' : 'Mute status unknown';
+  const muted = isChatMuted(detail);
+  const muteLabel = muted
+    ? detail?.mutedUntil && detail.mutedUntil !== -1 ? 'Muted until ' + new Date(detail.mutedUntil).toLocaleString() : 'Muted'
+    : detail?.muted === false || detail?.mutedUntil !== undefined ? 'Notifications on' : 'Mute status unknown';
+  const { archive, pin, reading } = organizeChatActions(detail);
 
   const nativeLink = (panel: string) => withQueryParams('/native-ui', { runtimeBindingId, chatId, nativePanel: panel });
   const panels = [
@@ -93,9 +91,9 @@ export function ConversationSettings(props: {
     {error ? <Alert tone="error" withIcon title={error} action={<Button onClick={() => setRevision(value => value + 1)}>Retry</Button>} /> : null}
     <div className="m-setting-rows">
       <SettingRow label="Mute notifications" help={muteLabel}>
-        <ComboBox aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
-          options={MUTE_OPTIONS} onChange={(choice: string) => void apply(muteOperation(choice))} value={null} />
-        {detail?.muted !== false ? <Button disabled={busy} onClick={() => void apply({ kind: 'unmute' })}>Unmute</Button> : null}
+        {muted ? <Button disabled={busy} onClick={() => void apply({ kind: 'unmute' })}>Unmute</Button>
+          : <ComboBox aria-label="Mute notifications for" placeholder="Mute for…" loading={busy} disabled={busy}
+            options={MUTE_OPTIONS} onChange={(choice: string) => void apply(muteOperation(choice))} value={null} />}
       </SettingRow>
       {props.isDirect ? <SettingRow label="Disappearing messages"
         help={detail?.disappearingSeconds !== undefined ? 'Read from WhatsApp' : duration === undefined ? 'Current timer unknown' : 'Last change requested from WAAP'}>
@@ -111,7 +109,7 @@ export function ConversationSettings(props: {
       </SettingRow> : null}
       <SettingRow label="Organize chat">
         <Space wrap>
-          {organizeChatActions(detail).map(({ kind, label }) => <Button key={kind} disabled={busy}
+          {[archive, pin, ...reading].map(({ kind, label }) => <Button key={kind} disabled={busy}
             onClick={() => void apply({ kind })}>{label}</Button>)}
           {detail?.archived === undefined || detail?.pinned === undefined
             ? <BodyText type="secondary">Some chat settings are unknown</BodyText> : null}

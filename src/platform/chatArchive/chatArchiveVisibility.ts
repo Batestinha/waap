@@ -40,6 +40,8 @@ const SEMANTIC_SYSTEM_MESSAGE_TYPES = new Set([
   'ephemeral_setting_change',
   'message_deleted',
   'pin',
+  'keep_in_chat',
+  'unkeep_in_chat',
   'pin_in_chat',
   'pin_in_chat_message',
   'pin_message',

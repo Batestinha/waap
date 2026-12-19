@@ -187,6 +187,7 @@ export interface ChatArchiveListMessagesInput {
   chatIds?: string[] | undefined;
   authorWid?: string | undefined;
   mentionedWid?: string | undefined;
+  userContentOnly?: boolean;
   fromMe?: boolean | undefined;
   hasText?: boolean | undefined;
   mediaOnly?: boolean | undefined;
@@ -276,6 +277,7 @@ interface ChatArchiveMessageDetailFilter extends ArchiveAlbumVisibility {
   until?: Date | undefined;
   /** The member archive resolves its own originals with its windowed canonical reader. */
   resolveReplyCopies?: boolean | undefined;
+  includeActivity?: boolean | undefined;
   /** Maximum event-state time for a separately authorized historical selection. */
   stateAsOf?: Date | undefined;
   includeCommunityRootGroups?: boolean | undefined;
@@ -379,6 +381,8 @@ export interface ChatArchiveSearchResult {
   timestamp: Date;
   firstArchivedAt?: Date | undefined;
   messageType: string;
+  archiveViewOnce?: boolean | undefined;
+  archiveDisappearing?: boolean | undefined;
   archiveDisposition?: ChatArchiveDisposition | undefined;
   archiveDiagnosticType?: string | undefined;
   transportProviderId?: string | null | undefined;
@@ -1161,6 +1165,7 @@ export class ChatArchiveService {
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
+            ...(message.archive?.pinExpiresAt ? { archivePinExpiresAt: new Date(message.archive.pinExpiresAt) } : {}),
             ...albumFields,
             processedAt: new Date()
           },
@@ -1181,6 +1186,7 @@ export class ChatArchiveService {
             bodyHash: mergedBodyText ? hashBody(mergedBodyText) : null,
             hasMedia: mergedHasMedia,
             ...archivePrivacyFields(message.privacy, existingMessage),
+            ...(message.archive?.pinExpiresAt ? { archivePinExpiresAt: new Date(message.archive.pinExpiresAt) } : {}),
             ...albumFields,
             processedAt: new Date()
           },
@@ -1961,6 +1967,13 @@ export class ChatArchiveService {
     if (!row) {
       return null;
     }
+    if (input.includeActivity === false) {
+      const result = toSearchResult(row);
+      if (result.authorWid) {
+        result.authorIdentity = requiredAuthorIdentity(await this.authorIdentities([result.authorWid]), result.authorWid);
+      }
+      return result;
+    }
     const [result] = await this.withAuthorIdentities([row], input.stateAsOf ?? input.now ?? new Date(),
       input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input), input);
     return result ?? null;
@@ -2207,6 +2220,7 @@ export class ChatArchiveService {
         ...(authorWid ? [{ authorWid }] : []),
         ...(mentionedWid ? [{ mentions: { some: { mentionedWid } } }] : []),
         ...(input.fromMe !== undefined ? [{ fromMe: input.fromMe }] : []),
+        ...(input.userContentOnly ? [{ message: { is: { archiveDisposition: 'user_content' } } }] : []),
         ...(input.hasText === true ? [{ bodyText: { not: '' } }] : []),
         ...(input.mediaOnly ? [{ message: { is: { hasMedia: true } } }] : []),
         ...(input.snapshotAt ? [{ firstArchivedAt: { lte: input.snapshotAt } }] : []),
@@ -2967,24 +2981,24 @@ export class ChatArchiveService {
     return [...groups].map(([emoji, reactors]) => ({ emoji, count: reactors.size, reactors: [...reactors] }));
   }
 
-  /**
-   * The messages pinned in a chat, from the archived pin and unpin notices. A pin lasts at most 30 days; the notice
-   * does not say for how long, so a pin older than that is treated as expired.
-   */
+  /** The messages with an unexpired pin in the latest observed notice for each stanza. */
   async getPinnedMessages(chatId: string, now: Date = new Date()): Promise<Array<{ id: string; body: string; pinnedAt: string }>> {
     await this.lineage();
     const notices = await this.db.waMessage.findMany({
       where: { runtimeBindingId: this.readBindingFilter(), chatId, messageType: 'pin_in_chat', timestamp: { gte: new Date(now.getTime() - 30 * 86_400_000) } },
-      orderBy: [{ timestamp: 'asc' }, { id: 'asc' }],
-      select: { timestamp: true, reply: { select: { targetWaMsgId: true } }, searchDocument: { select: { bodyText: true } } },
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
+      select: { timestamp: true, archivePinExpiresAt: true, reply: { select: { targetWaMsgId: true } } },
       take: 2000
     });
     const pinned = new Map<string, Date>();
+    const seen = new Set<string>();
     for (const notice of notices) {
       const target = notice.reply?.targetWaMsgId;
       if (!target) continue;
-      if (notice.searchDocument?.bodyText === 'Unpinned a message') pinned.delete(target);
-      else pinned.set(target, notice.timestamp);
+      const stanza = archivedStanzaId(target, chatId);
+      if (seen.has(stanza)) continue;
+      seen.add(stanza);
+      if (notice.archivePinExpiresAt && notice.archivePinExpiresAt > now) pinned.set(target, notice.timestamp);
     }
     if (!pinned.size) return [];
     const targets = await this.db.waMessageSearchDocument.findMany({
@@ -4264,6 +4278,8 @@ function archiveRowInclude() {
         albumParentStanzaId: true,
         messageType: true,
         archiveDisposition: true,
+        archiveViewOnce: true,
+        archiveDisappearing: true,
         archiveDiagnosticType: true,
         transportProviderId: true,
         archiveObservationKind: true,
@@ -4388,6 +4404,8 @@ function toSearchResult(row: ArchiveRow): ChatArchiveSearchResult {
     authorWid: row.authorWid,
     fromMe: row.fromMe,
     timestamp: row.timestamp,
+    archiveViewOnce: row.message.archiveViewOnce ?? undefined,
+    archiveDisappearing: row.message.archiveDisappearing ?? undefined,
     messageType: row.message.messageType || row.messageType,
     ...(archiveDisposition !== 'user_content' ? { archiveDisposition } : {}),
     ...(row.message.archiveDiagnosticType
