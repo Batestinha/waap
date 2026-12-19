@@ -1359,8 +1359,8 @@ async function checkHeaderShot(page, state) {
     }
     await frame.click(message + ' .message-menu-button');
     await click(item('Report to admins'));
-    await visible('[role="dialog"]');
-    assert.match(await page.$eval('[role="dialog"]', node => node.textContent), /selected message for the group admins/);
+    await visible('[role="alertdialog"]');
+    assert.match(await page.$eval('[role="alertdialog"]', node => node.textContent), /selected message for the group admins/);
     return;
   }
   await menu();
@@ -1390,6 +1390,8 @@ async function checkHeaderShot(page, state) {
   if (state === 'media') {
     await click(item('Media and documents'));
     await page.waitForFunction(() => new URLSearchParams(location.search).get('section') === 'media');
+    await page.waitForFunction(() => !document.querySelector('.conversation-history [aria-busy="true"]') && document.querySelector('.conversation-history iframe'));
+    await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'));
     return;
   }
   await click(item('Search this chat'));

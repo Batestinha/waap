@@ -50,7 +50,7 @@ database('Chats message search with PostgreSQL', () => {
     const messageType = data.type ?? 'chat';
     return db.waMessage.create({ data: {
       waMsgId: `${binding === local ? 'true' : 'false'}_${chatId}_${stanza}`, chatId, runtimeBindingId: binding,
-      timestamp, messageType, archiveDisposition: data.type ? 'timeline_event' : 'user_content',
+      timestamp, messageType, archiveDisposition: data.type ? 'semantic_system' : 'user_content',
       ...(data.target ? { reply: { create: { targetWaMsgId: data.target } } } : {}),
       searchDocument: { create: { runtimeBindingId: binding, chatId, timestamp, messageType, bodyText: text,
         searchText: text, bodyLength: text.length, ...(data.expired ? { expiresAt: timestamp } : {}),

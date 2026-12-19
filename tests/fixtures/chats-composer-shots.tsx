@@ -332,10 +332,13 @@ const phaseReceipts = new Set<string>();
 let phaseReaction = '👍';
 let phaseVote: string[] = [];
 let phaseForwardFailed = false;
+// The app passes one function for its whole life; a new one per render would reload the transcript.
+const authLost = () => undefined;
+
 function phaseDetail(id: string) {
   return {
     timestamp: new Date(Date.UTC(2026, 11, 11, 11, phaseTimes.get(id) ?? 0)).toISOString(),
-    bodyText: phaseText.get(id) ?? '', authorIdentity: { displayName: ['phase-poll', 'phase-delete', 'phase-edit'].includes(id) ? 'Mara' : 'Rita Alves' },
+    bodyText: phaseText.get(id) ?? '', authorIdentity: { displayName: ['phase-poll', 'phase-delete', 'phase-edit'].includes(id) ? 'Mara' : id === 'phase-media' ? 'Tomás' : 'Rita Alves' },
     media: id === 'phase-media' ? [{ id: 'phase-map', filename: 'route-map.pdf', hasBinary: true, availability: 'retained' }] : [],
     ...(id === 'phase-poll' ? { payload: { kind: 'poll', poll: { options: [
       { id: 'north', name: 'North trail' }, { id: 'south', name: 'South trail' }
@@ -714,8 +717,8 @@ createRoot(document.getElementById('root')!).render(
 function FixtureRuntime() {
   const [selected, setSelected] = React.useState(new URLSearchParams(location.search).get('runtimeBindingId') ?? 'mara');
   const runtimeContext: any = { state: { bots, counts: { total: bots.length, running: bots.filter(bot => bot.running).length } }, selectedRuntimeBindingId: selected, setSelectedRuntimeBindingId: setSelected, reload: async () => { }, loading: false };
-  return <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={() => { }}>{selectedRuntime =>
+  return <AccountContextProvider pages={pages} runtimeContext={runtimeContext} refreshKey={0} onAuthLost={authLost}>{selectedRuntime =>
     <OperatorLayout manifest={manifest} pages={pages} runtimeContext={selectedRuntime} refresh={() => { }} logout={() => { }}><WhatsAppWebOverlayProvider runtimeContext={selectedRuntime} pages={pages}><ChatNotificationOwner.Provider value={livePreview === 'preferences' ? 'fixture:operator' : ''}><Routes>
-      <Route path="*" element={<PageRouter canAggregate={Boolean(livePreview || headerPhase)} manifest={manifest} pages={pages} refreshKey={0} runtimeContext={selectedRuntime} onAuthLost={() => { }} />} />
+      <Route path="*" element={<PageRouter canAggregate={Boolean(livePreview || headerPhase)} manifest={manifest} pages={pages} refreshKey={0} runtimeContext={selectedRuntime} onAuthLost={authLost} />} />
     </Routes></ChatNotificationOwner.Provider></WhatsAppWebOverlayProvider></OperatorLayout>}</AccountContextProvider>;
 }

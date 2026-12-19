@@ -547,7 +547,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       : selected?.kind === 'community' ? t('Community info', 'Informações da comunidade') : t('Group info', 'Informações do grupo'),
       onClick: () => selectPanel('settings') }] : []),
     ...(historyReader && selected?.kind !== 'community' ? [{
-      key: 'search', label: t('Search this chat', 'Pesquisar nesta conversa'), icon: <Search size={16} />,
+      key: 'search', label: t('Search this chat', 'Pesquisar nesta conversa'),
       onClick: () => update({ chatSearch: 'open', panel: sideSettings ? panel : '', section: '' }, false, sideSettings ? [] : SETTINGS_KEYS)
     }, {
       key: 'media', label: t('Media and documents', 'Multimédia e documentos'),
@@ -576,7 +576,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     }))
   ];
   const blockRead = useRef<string | null>(null);
-  const chatTools = chatToolItems.length > 0 && <ActionMenu actions={chatToolItems} onOpenChange={open => {
+  const chatTools = chatToolItems.length > 0 && <ActionMenu menuClassName="chat-tools-menu" actions={chatToolItems} onOpenChange={open => {
     if (!open || selected?.kind !== 'personal' || !rowBinding || !props.canAggregate ||
         blocked !== undefined || blockRead.current === rowKey ||
         !(caps?.contactActions || caps?.nativeMethods?.includes('operateNativeContact'))) return;

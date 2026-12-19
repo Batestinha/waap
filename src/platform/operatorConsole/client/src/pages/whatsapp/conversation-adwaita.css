@@ -379,20 +379,25 @@
   min-inline-size: 0;
   padding: 8px;
 }
+.conversation-rail .chat-search-none { display: block; padding: 8px 12px; }
+.ui-menu.chat-tools-menu { max-block-size: var(--available-height); }
 .chat-search-results { border-block-start: 1px solid var(--adw-border); }
 .chat-search-results ul { list-style: none; padding: 0; margin: 0; }
 .chat-search-results .chat-search-hit {
-  display: grid;
-  justify-items: start;
+  justify-content: flex-start;
   block-size: auto;
   min-block-size: 48px;
   padding: 8px;
+  color: var(--console-text);
+  font-weight: 400;
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.chat-search-hit > span { min-inline-size: 0; }
-.chat-search-hit time, .chat-search-results p, .search-this-chat p { color: var(--adw-dim); }
+.chat-search-hit > span { flex: 1 1 0; min-inline-size: 0; }
+.chat-search-results .chat-search-hit-text { color: var(--console-text); }
+.chat-search-hit-text { display: grid; gap: 2px; justify-items: start; }
+.chat-search-hit small, .chat-search-results p, .search-this-chat p { color: var(--adw-dim); }
 .chat-search-hit mark { background-color: var(--console-selected); color: var(--console-text); font-weight: 700; }
 .search-this-chat {
   border-block-end: 1px solid var(--adw-border);

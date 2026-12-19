@@ -172,7 +172,7 @@ export function ChatList(props: {
   const trigger = <Button size="small" variant="text"
     aria-expanded={props.filtersOpen} icon={<SlidersHorizontal size={16} />}
     onClick={phone ? () => props.onFiltersOpen(true) : undefined}>Filters{extraFilters ? ` · ${extraFilters}` : ''}</Button>;
-  const count = props.inbox ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
+  const count = props.inbox?.total ? `${props.inbox.total} ${props.inbox.total === 1 ? 'entry' : 'entries'}` : undefined;
   return <aside className="conversation-rail" aria-label="Chats">
     {headerSearch && <PageSearch query={props.query} onQuery={props.onQuery} label="Search in chats" />}
 
@@ -199,7 +199,7 @@ export function ChatList(props: {
         return <>{presence(shown)}{chat && <BusinessLabelChips labels={assignedBusinessLabels(chat, chat.actionBindingId ?? '', organization)} />}</>;
       }}
       rowActions={shown => { const chat = chats.get(shown.id); return chat ? props.rowActions(chat) : []; }}
-      empty={favouritesUnavailable}
+      empty={favouritesUnavailable ?? (props.query.trim() ? <BodyText type="secondary" role="status" className="chat-search-none">{pt ? 'Nenhuma conversa com este nome' : 'No chats with this name'}</BodyText> : undefined)}
       error={props.error ? <BodyText type="danger">{props.error}</BodyText> : undefined}
       loading={props.loading} onMore={props.inbox?.nextCursor ? props.onMore : undefined} moreBusy={props.moreBusy}
       listClassName="conversation-list" aria-label="Chats and people" />

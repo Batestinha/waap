@@ -102,9 +102,11 @@ export function CrewMessageResults(props: SearchScope & { query: string; open: (
     {search.page?.items.length ? <ul>
       {search.page.items.map(hit => <li key={hit.id}>
         <Button variant="text" fullWidth className="chat-search-hit" onClick={() => props.open(hit)}>
-          <strong>{hit.title}</strong>
-          <span>{hit.sender} · <time dateTime={hit.timestamp}>{new Date(hit.timestamp).toLocaleString()}</time></span>
-          <span>{hit.snippet.before}<mark>{hit.snippet.match}</mark>{hit.snippet.after}</span>
+          <span className="chat-search-hit-text">
+            <strong>{hit.title}</strong>
+            <small>{hit.sender} · <time dateTime={hit.timestamp}>{new Date(hit.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time></small>
+            <span>{hit.snippet.before}<mark>{hit.snippet.match}</mark>{hit.snippet.after}</span>
+          </span>
         </Button>
       </li>)}
     </ul> : null}
