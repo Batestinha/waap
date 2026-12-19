@@ -20,6 +20,7 @@ function node(id: string, text = ''): UiNode {
 function fixture(screens: UiNode[][], clickResult = 'refused') {
   const starts: string[] = [];
   const taps: string[] = [];
+  const keys: string[] = [];
   const swipes: number[][] = [];
   const next = () => {
     const nodes = screens.shift();
@@ -34,6 +35,7 @@ function fixture(screens: UiNode[][], clickResult = 'refused') {
   } as unknown as Adb;
   const ui = {
     snapshot: async () => next(),
+    key: async (key: string) => { keys.push(key); },
     waitFor: async <T>(probe: (nodes: UiNode[]) => T | undefined | Promise<T | undefined>) => {
       const match = await probe(next());
       if (match === undefined) throw new Error('Unverified Android screen');
@@ -43,7 +45,7 @@ function fixture(screens: UiNode[][], clickResult = 'refused') {
     tap: async (target: UiNode) => { taps.push(target.id); },
     swipe: async (...points: number[]) => { swipes.push(points); }
   } as unknown as Ui;
-  return { navigation: new AndroidViewerNavigation(adb, ui), starts, taps, swipes };
+  return { navigation: new AndroidViewerNavigation(adb, ui), starts, taps, keys, swipes };
 }
 
 test('a group shortcut opens the exact JID and only reveals the requested native control', async () => {
@@ -122,4 +124,19 @@ test('an ambiguous Business group header is left alone if a later snapshot still
   await assert.rejects(navigation.openPanel(10, pkg, { chatId, panel: 'info', title: 'Fixture group' }, display,
     conversation), /The requested Android control changed/);
   assert.deepEqual(taps, []);
+});
+
+test('opening search from Business group information returns to the pinned conversation first', async () => {
+  const { navigation, keys, taps } = fixture([
+    [node('conversation_contact_name', 'Fixture group')],
+    [node('menuitem_search', 'Pesquisar')],
+    [node('search_src_text')]
+  ]);
+  const check = async () => keys.length
+    ? conversation()
+    : pkg + '/com.whatsapp.chatinfo.group.GroupChatInfoActivity';
+  const reached = await navigation.openPanel(10, pkg, { chatId, panel: 'search', title: 'Fixture group' }, display, check);
+  assert.equal(reached, 'search');
+  assert.deepEqual(keys, ['KEYCODE_BACK']);
+  assert.deepEqual(taps, [pkg + ':id/menuitem_search']);
 });

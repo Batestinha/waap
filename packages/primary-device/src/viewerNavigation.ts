@@ -57,7 +57,12 @@ export class AndroidViewerNavigation {
     check: CheckControl): Promise<ViewportChatPanel> {
     const phone = /^([1-9]\d{6,14})@(s\.whatsapp\.net|c\.us)$/.exec(target.chatId)?.[1];
     if (!phone && !target.title) throw new Error('The requested Android chat could not be verified.');
-    await check();
+    const foreground = await check();
+    if (target.panel === 'search' && isChatInfoActivity(foreground, app)) {
+      // Reopening the same conversation can reuse its task while the information screen is still on top.
+      await this.ui.key('KEYCODE_BACK');
+      await check();
+    }
     if (phone) {
       await this.openChat(user, app, phone);
     } else {
@@ -77,12 +82,16 @@ export class AndroidViewerNavigation {
     if (target.panel === 'chat') return 'chat';
 
     if (target.panel === 'search') {
-      const nodes = snapshot(await this.ui.snapshot());
-      let button = findNode(nodes, app, ['menuitem_search'], SEARCH);
-      if (!button) {
-        const more = findNode(nodes, app, [], OVERFLOW);
-        if (!more) throw new Error('Search is unavailable in this Android conversation.');
-        await this.click(app, more, display, check);
+      const control = await this.ui.waitFor(nodes => {
+        const controls = snapshot(nodes);
+        const button = findNode(controls, app, ['menuitem_search'], SEARCH);
+        if (button) return { button, overflow: false };
+        const more = findNode(controls, app, [], OVERFLOW);
+        return more ? { button: more, overflow: true } : undefined;
+      }, 3_000, 'the Android conversation search control');
+      let button = control.button;
+      if (control.overflow) {
+        await this.click(app, button, display, check);
         button = await this.ui.waitFor(nodes => findNode(snapshot(nodes), app, ['menuitem_search'], SEARCH), 2_500, 'the conversation search control');
       }
       await this.click(app, button, display, check);
