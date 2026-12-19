@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -212,6 +213,100 @@ func (s *sqlPollRegistry) pruneSettledInbound(ctx context.Context, accountID str
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const archiveRecoveryPageSize = 100
+
+type archiveRecoveryMessage struct {
+	ChatID    string `json:"chatId"`
+	ID        string `json:"id"`
+	Timestamp string `json:"timestamp"`
+}
+
+type archiveRecoveryPage struct {
+	Messages   []archiveRecoveryMessage `json:"messages"`
+	NextCursor string                   `json:"nextCursor,omitempty"`
+}
+
+func (s *Server) handleArchiveRecoveryMessages(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	from, fromErr := time.Parse(time.RFC3339Nano, query.Get("from"))
+	until, untilErr := time.Parse(time.RFC3339Nano, query.Get("until"))
+	if fromErr != nil || untilErr != nil || from.After(until) {
+		writeError(w, http.StatusBadRequest, "invalid inbound record window")
+		return
+	}
+	received, arrival := from, int64(0)
+	if cursor := query.Get("cursor"); cursor != "" {
+		stamp, position, ok := strings.Cut(cursor, "/")
+		receivedAt, stampErr := time.Parse(time.RFC3339Nano, stamp)
+		order, orderErr := strconv.ParseInt(position, 10, 64)
+		if !ok || stampErr != nil || orderErr != nil || order <= 0 || receivedAt.Before(from) || receivedAt.After(until) {
+			writeError(w, http.StatusBadRequest, "invalid inbound record cursor")
+			return
+		}
+		received, arrival = receivedAt, order
+	}
+	store, accountID, err := s.inboundRegistry()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	rows, err := store.db.QueryContext(r.Context(), `
+		SELECT event_json->'normalizedMessage'->>'chatId',
+			event_json->'normalizedMessage'->>'id',
+			event_json->'normalizedMessage'->>'timestamp', received_at, arrival_order
+		FROM wabp_inbound_messages
+		WHERE account_id = $1 AND received_at >= $2 AND received_at <= $3
+			AND (received_at, arrival_order) > ($4, $5)
+			AND NOT (status = 'suppressed' AND coalesce(review_reason, '') IN (
+				'different-account', 'session-wid-owned-by-different-account', 'session-wid-mismatch'
+			))
+			AND event_json->>'type' = 'message' AND event_json->>'messageKind' = 'content'
+			AND event_json->'normalizedMessage'->>'context' IN ('group', 'private')
+			AND event_json->'normalizedMessage'->'privacy'->'viewOnce' IS DISTINCT FROM 'true'
+			AND event_json->'normalizedMessage'->'privacy'->'disappearing' IS DISTINCT FROM 'true'
+		ORDER BY received_at, arrival_order
+		LIMIT $6
+	`, accountID, from, until, received, arrival, archiveRecoveryPageSize+1)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	page := archiveRecoveryPage{Messages: []archiveRecoveryMessage{}}
+	for rows.Next() {
+		if len(page.Messages) == archiveRecoveryPageSize {
+			page.NextCursor = received.UTC().Format(time.RFC3339Nano) + "/" + strconv.FormatInt(arrival, 10)
+			break
+		}
+		var message archiveRecoveryMessage
+		if err := rows.Scan(&message.ChatID, &message.ID, &message.Timestamp, &received, &arrival); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		page.Messages = append(page.Messages, message)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Honor observed chat deletions without relying on a populated chat list.
+	s.mu.Lock()
+	catalog := s.knownChats
+	s.mu.Unlock()
+	if catalog != nil {
+		catalog.mu.Lock()
+		kept := page.Messages[:0]
+		for _, message := range page.Messages {
+			if _, deleted := catalog.deleted[message.ChatID]; !deleted {
+				kept = append(kept, message)
+			}
+		}
+		page.Messages = kept
+		catalog.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handlePendingMessages(w http.ResponseWriter, r *http.Request) {

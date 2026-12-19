@@ -34,6 +34,16 @@ export function operatorEchoRequests(rows: readonly EchoRow[], chatId: string): 
   return requests;
 }
 
+export function operatorAlbumEchoRequests(rows: readonly EchoRow[], chatId: string,
+  scope: { runtimeBindingId: string; chatIds: ReadonlySet<string> }): Map<string, string> {
+  if (!scope.chatIds.has(chatId)) return new Map();
+  return operatorEchoRequests(rows.filter(row => {
+    const payload = row.payloadJson as OutboxPayload | null;
+    return row.runtimeBindingId === scope.runtimeBindingId && scope.chatIds.has(row.chatId) &&
+      payload?.kind === 'operator-message' && payload.content.kind === 'album';
+  }), chatId);
+}
+
 export function operatorEchoRequestId(input: EchoTarget, row: EchoRow): string | undefined {
   return operatorEchoRequests([row], input.chatId).get(archiveMessageKey(input.chatId, input.messageId));
 }

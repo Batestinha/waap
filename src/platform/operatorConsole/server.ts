@@ -318,7 +318,9 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.get('/api/v1/whatsapp/stickers/favorites',request=>deps.operations.operatorFavoriteStickers(request.query));
   server.get('/api/v1/whatsapp/stickers/favorites/:stickerId/image',async(request,reply)=>{
     const image=await deps.operations.operatorFavoriteStickerImage({...request.query as object,...request.params as object});
-    return reply.header('cache-control','private, max-age=300').type(image.mimeType).send(image.buffer);
+    if (image.cacheHit) reply.header('x-favorite-sticker-cache', 'hit');
+    return reply.header('cache-control', 'private, max-age=31536000, immutable')
+      .header('vary', 'Cookie, Authorization').type(image.mimeType).send(image.buffer);
   });
   server.post('/api/v1/whatsapp/stickers/favorites/:stickerId/attachment',request=>deps.operations.operatorFavoriteStickerAttachment({...request.body as object,...request.params as object}));
   server.get('/api/v1/whatsapp/contact-access',request=>deps.operations.operatorContactAccessDetail(request.query));

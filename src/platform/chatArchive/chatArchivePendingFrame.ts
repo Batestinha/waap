@@ -26,12 +26,17 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
   let pendingTimer;
   let lastPendingSender;
   const postPending = (type, requestId) => window.parent.postMessage({ channel: pendingChannel, type, requestId }, '*');
+  const reportMatch = row => {
+    // The first album item hides the preview while the client keeps polling for the outcome.
+    if (row.kind !== 'album' || row.status === 'sent') postPending('match', row.requestId);
+  };
   const stanzaKey = id => typeof id === 'string' ? /^(?:true|false)_[^_]+_([^_]+)(?:_|$)/.exec(id)?.[1] || id : undefined;
   const matchPending = entry => {
     if (!pendingRows.size || !entry.dataset.archiveMenuContext) return;
     const context = JSON.parse(entry.dataset.archiveMenuContext);
     if (!context.fromMe) return;
     for (const [id, row] of pendingRows) {
+      if (row.kind === 'album' && row.status === 'failed') continue;
       if (id !== context.requestId && (!row.providerMessageId ||
           (row.providerMessageId !== context.providerMessageId && stanzaKey(row.providerMessageId) !== context.providerKey))) continue;
       const delivery = entry.querySelector('[data-archive-delivery][hidden]');
@@ -44,7 +49,7 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
       pendingNodes.get(id)?.remove();
       pendingNodes.delete(id);
       matchedRequests.add(id);
-      postPending('match', id);
+      reportMatch(row);
     }
   };
   const pendingElement = (tag, className, text) => {
@@ -167,7 +172,7 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     for (const row of message.rows) {
       if (row && typeof row.requestId === 'string' && Number.isFinite(row.createdAt) && Math.abs(row.createdAt) <= 8.64e15
           && typeof row.textHtml === 'string' && row.textHtml.length <= 100000 && ['pending', 'sent', 'failed'].includes(row.status)) {
-        if (matchedRequests.has(row.requestId)) postPending('match', row.requestId);
+        if (matchedRequests.has(row.requestId) && !(row.kind === 'album' && row.status === 'failed')) reportMatch(row);
         else pendingRows.set(row.requestId, row);
       }
     }

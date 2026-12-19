@@ -224,6 +224,7 @@ export const TRANSPORT_PACE_RULES = {
   getContactAliases: LOCAL('the session\'s contact store'),
   getKnownContacts: LOCAL('the session\'s contact store'),
   getKnownChats: LOCAL('the session\'s chat store'),
+  getArchiveRecoveryMessages: LOCAL('the session\'s durable inbound message record'),
   isKnownContact: LOCAL('the session\'s contact store'),
   getAppStateStatus: LOCAL('the session\'s app-state store'),
   canSendGroupHistoryBundle: LOCAL('a feature flag'),

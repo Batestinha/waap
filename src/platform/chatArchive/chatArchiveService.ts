@@ -2144,7 +2144,8 @@ export class ChatArchiveService {
   }
 
   /** Project one bounded page with the same visibility rules as individual details. */
-  async getMessageDetails(input: ChatArchiveMessageDetailFilter & { searchDocumentIds: string[] }): Promise<ChatArchiveSearchResult[]> {
+  async getMessageDetails(input: ChatArchiveMessageDetailFilter & { searchDocumentIds: string[]; includeAlbumParents?: boolean }):
+    Promise<Array<ChatArchiveSearchResult & { albumParentStanzaId?: string }>> {
     const chatId = input.chatId.trim();
     const ids = uniqueStrings(input.searchDocumentIds);
     if (!chatId || input.searchDocumentIds.length > 100) throw new TypeError('Archive detail pages require one chat and at most 100 message IDs.');
@@ -2160,7 +2161,10 @@ export class ChatArchiveService {
       this.readBindings && this.readBindings.length > 1
         ? { chatId, bindingByTarget: new Map(rows.map(row => [row.message.waMsgId, row.runtimeBindingId])) }
         : undefined);
-    return details.map((detail, index) => ({ ...detail, firstArchivedAt: rows[index]!.firstArchivedAt }));
+    return details.map((detail, index) => {
+      const { firstArchivedAt, message: { albumParentStanzaId } } = rows[index]!;
+      return { ...detail, firstArchivedAt, ...(input.includeAlbumParents && albumParentStanzaId ? { albumParentStanzaId } : {}) };
+    });
   }
 
   private async messageListWhere(

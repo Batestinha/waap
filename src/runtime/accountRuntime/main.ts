@@ -466,8 +466,7 @@ async function main(): Promise<void> {
   });
   const queue = createJobQueue(config);
   const checkArchiveAfterReady = async (since: number) => {
-    await scheduleRecovery(queue, { kind: 'discover', session: config.WHATSAPP_SESSION_ID,
-      from: since, until: Date.now() });
+    await scheduleRecovery(queue, { kind: 'discover', session: config.WHATSAPP_SESSION_ID, from: since });
   };
   const lastSession = await prisma.whatsAppSession.findUnique({
     where: { id: config.WHATSAPP_SESSION_ID }, select: { disconnectedAt: true, readyAt: true }

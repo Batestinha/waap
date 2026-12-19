@@ -13,6 +13,22 @@ const secondChat = { ...firstChat, chatId: '200@g.us' };
 const preview = { kind: 'text', text: 'Same text' };
 const queued = { ...preview, requestId: 'a', createdAt: 100, status: 'pending' as const, outboxId: 'outbox-a' };
 
+class FrameNode {
+  className = '';
+  textContent = '';
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  children: FrameNode[] = [];
+  remove = vi.fn();
+  append(...nodes: FrameNode[]) { this.children.push(...nodes); }
+  replaceChildren(...nodes: FrameNode[]) { this.children = nodes; }
+  setAttribute(key: string, value: string) { this.attributes[key] = value; }
+  cloneNode() { return this; }
+  isEqualNode(other: FrameNode | null) { return this === other; }
+  addEventListener() {}
+  querySelector() { return null; }
+}
+
 describe('pending operator messages', () => {
   it.each([
     ['reader', CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT],
@@ -148,30 +164,19 @@ describe('pending operator messages', () => {
   });
 
   it.each([['en', 'Sent'], ['pt-PT', 'Enviada']])('draws a single sent tick with the %s label after sending', (lang, label) => {
-    class Node {
-      className = '';
-      textContent = '';
-      dataset: Record<string, string> = {};
-      attributes: Record<string, string> = {};
-      children: Node[] = [];
-      append(...nodes: Node[]) { this.children.push(...nodes); }
-      replaceChildren(...nodes: Node[]) { this.children = nodes; }
-      setAttribute(key: string, value: string) { this.attributes[key] = value; }
-      cloneNode() { return this; }
-    }
-    const quotedText = Object.assign(new Node(), { textContent: 'Quoted text' });
-    const bodyText = Object.assign(new Node(), { textContent: 'Same text' });
+    const quotedText = Object.assign(new FrameNode(), { textContent: 'Quoted text' });
+    const bodyText = Object.assign(new FrameNode(), { textContent: 'Same text' });
     const parseFromString = vi.fn()
       .mockReturnValueOnce({ body: { childNodes: [quotedText] } })
       .mockReturnValueOnce({ body: { childNodes: [bodyText] } });
-    const importNode = vi.fn((node: Node) => node);
+    const importNode = vi.fn((node: FrameNode) => node);
     const paint = runInNewContext(`${CHAT_ARCHIVE_PENDING_FRAME_SCRIPT}\npaintPending`, {
-      root: { lang }, document: { createElement: () => new Node(), importNode }, clock: { format: () => '12:00' },
+      root: { lang }, document: { createElement: () => new FrameNode(), importNode }, clock: { format: () => '12:00' },
       DOMParser: class { parseFromString = parseFromString; },
       arrangeConversationRow: vi.fn()
     });
-    const entry = new Node();
-    const avatar = new Node();
+    const entry = new FrameNode();
+    const avatar = new FrameNode();
     avatar.className = 'avatar avatar-fallback';
     paint(entry, { ...queued, textHtml: '<strong>Same text</strong>', status: 'sent',
       quote: { author: 'Ana', textHtml: '<em>Quoted text</em>' } }, { name: 'Mara', avatar });
@@ -200,7 +205,7 @@ describe('pending operator messages', () => {
     const row = (context: object) => ({ dataset: { archiveMenuContext: JSON.stringify(context) },
       querySelector: () => tick.hidden ? tick : null });
     frame.rows.set('a', { ...queued, providerMessageId: 'true_100@g.us_FIRST' });
-    frame.rows.set('b', { ...queued, requestId: 'b' });
+    frame.rows.set('b', { ...queued, requestId: 'b', kind: 'album', status: 'sent', providerMessageId: 'PARENT' });
     frame.match(row({ fromMe: true, text: 'Same text', providerKey: 'OTHER' }));
     expect(frame.rows.size).toBe(2);
     frame.match(row({ fromMe: false, providerKey: 'FIRST' }));
@@ -209,9 +214,58 @@ describe('pending operator messages', () => {
     expect([...frame.rows.keys()]).toEqual(['b']);
     expect(tick).toMatchObject({ dataset: { status: 'sent' }, hidden: false });
     expect(tick.setAttribute).toHaveBeenCalledWith('aria-label', 'Sent');
-    frame.match(row({ fromMe: true, requestId: 'b' }));
+    frame.match(row({ fromMe: true, requestId: 'b', providerKey: 'PHOTO' }));
     expect(frame.rows.size).toBe(0);
     expect(postMessage.mock.calls.map(([event]) => event.requestId)).toEqual(['a', 'b']);
     expect(() => new Function(CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT)).not.toThrow();
+  });
+
+  it.each(['sent', 'failed'] as const)('hides an album on its first photo and handles eventual %s delivery', status => {
+    const store = createPendingSends(vi.fn());
+    const postMessage = vi.fn((event: { type: string; requestId: string }) => {
+      if (event.type === 'match') store.settle(firstChat, event.requestId);
+    });
+    const photo = { dataset: { archiveMenuContext: JSON.stringify({ fromMe: true, requestId: 'a', providerKey: 'PHOTO' }) },
+      querySelector: () => null };
+    const entries = [photo];
+    const frame = runInNewContext(`
+      ${CHAT_ARCHIVE_PENDING_FRAME_SCRIPT}
+      ({ rows: pendingRows, nodes: pendingNodes, match: matchPending, sync: syncPending })
+    `, {
+      root: { lang: 'en' }, window: { parent: { postMessage } }, followChat: true, entries,
+      pages: [{ querySelector: () => ({}) }], state: { page: 1 }, latestScroll: { shouldFollow: () => false },
+      document: { createElement: () => new FrameNode() }, clock: { format: () => '12:00' },
+      DOMParser: class { parseFromString() { return { body: { childNodes: [] } }; } },
+      arrangeConversationRow: vi.fn(), insertTimelineEntry: vi.fn(), groupConversation: vi.fn(), clearTimeout: vi.fn()
+    });
+    const album = { ...queued, kind: 'album', createdAt: Date.now() };
+    store.merge(firstChat, [album]);
+    frame.rows.set('a', album);
+    const placeholder = new FrameNode();
+    frame.nodes.set('a', placeholder);
+
+    frame.match(photo);
+    expect(placeholder.remove).toHaveBeenCalledOnce();
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(store.list(firstChat)).toMatchObject([{ requestId: 'a', status: 'pending' }]);
+    const sync = () => frame.sync({ rows: store.list(firstChat).map(row => ({ ...row, textHtml: row.text })) });
+    sync();
+    expect(frame.nodes.size).toBe(0);
+
+    const refused = new TransportDeliveryError('Second photo refused', 'not_sent', 'delivery_rejected');
+    const outcome = status === 'sent' ? { providerMessageId: 'PARENT' } : { reason: refused.message,
+      canRetry: mayRetryOperatorSend({ kind: 'album', attachmentIds: ['a', 'b'] }, refused) };
+    store.merge(firstChat, [{ ...album, status, ...outcome }]);
+    sync();
+    if (status === 'sent') {
+      expect(store.list(firstChat)).toEqual([]);
+      expect(frame.nodes.size).toBe(0);
+    } else {
+      expect(store.list(firstChat)).toMatchObject([{ status: 'failed', reason: refused.message, canRetry: false }]);
+      const failure = frame.nodes.get('a').children[1].children[0].children.at(-1);
+      expect(failure.children.slice(0, 2).map((node: FrameNode) => node.textContent)).toEqual(['Send failed', refused.message]);
+      expect(failure.children[2].children.map((node: FrameNode) => node.textContent)).toEqual(['Dismiss']);
+      expect(postMessage).not.toHaveBeenCalled();
+    }
   });
 });

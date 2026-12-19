@@ -82,6 +82,7 @@ var supportedMethods = []string{
 	"syncChatHistory",
 	"prepareChatHistoryForArchive",
 	"getChatMessages",
+	"getArchiveRecoveryMessages",
 	"getChatHistoryForArchive",
 	"getPendingObjectStateUpdates",
 	"acknowledgeObjectStateUpdates",
@@ -274,6 +275,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/chats/state", s.handleChatStateSnapshot)
 	mux.HandleFunc("GET /v1/messages/pending", s.handlePendingMessages)
 	mux.HandleFunc("GET /v1/messages/review", s.handleReviewMessages)
+	mux.HandleFunc("GET /v1/messages/archive-recovery", s.handleArchiveRecoveryMessages)
 	mux.HandleFunc("POST /v1/messages/start", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/messages/requeue", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/messages/ack", s.handleInboundReceipt)
