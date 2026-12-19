@@ -3051,7 +3051,10 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       && 'quotedMessageId' in body && typeof body.quotedMessageId === 'string' && body.quotedMessageId
       && !('quotedMessageText' in body && body.quotedMessageText)) {
       const { quotedMessageId, ...send } = body;
-      const quote = await this.resolveSendQuote(quotedMessageId).catch(() => ({ quoteUnavailable: true } as const));
+      const quote = await this.resolveSendQuote(quotedMessageId).catch(error => {
+        logger.warn({ error }, 'Could not resolve the archived send quote');
+        return { quoteUnavailable: true } as const;
+      });
       if (quote && 'quoteUnavailable' in quote) {
         if ('quoteRequired' in send && send.quoteRequired) throw new SendQuoteUnavailableError();
         logger.warn({ path }, 'Optional quoted message is unavailable. Sending without the quote.');

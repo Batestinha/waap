@@ -4,7 +4,7 @@ import { chatResync, type ChatEventHint } from '../chatEvents/chatEventContract'
 import type { ChatEventSubscriber } from '../chatEvents/chatEvents';
 
 export const CHAT_EVENT_STREAM_PATH = '/api/v1/whatsapp/chat-events';
-const STREAMS_PER_OPERATOR = 6;
+const STREAMS_PER_OPERATOR = 24;
 const HEARTBEAT_MS = 20_000;
 const querySchema = z.union([
   z.object({ crewId: z.string().trim().min(1) }).strict(),
@@ -17,6 +17,8 @@ export function createChatEventStream(subscriber: ChatEventSubscriber) {
 
   return {
     async open(request: FastifyRequest, reply: FastifyReply, operatorId: string, access: (crewId: string | undefined) => Promise<string[] | null>) {
+      const raw = reply.raw;
+      if (raw.destroyed || request.raw.aborted) return;
       const query = querySchema.parse(request.query);
       const crewId = 'crewId' in query ? query.crewId : undefined;
       const streamOwner = JSON.stringify([operatorId, crewId === undefined ? 'notifications' : 'inbox']);
@@ -24,9 +26,9 @@ export function createChatEventStream(subscriber: ChatEventSubscriber) {
       if (owned.size >= STREAMS_PER_OPERATOR) return reply.code(429).send({ error: 'Too many chat event streams.' });
       if (stopping) return reply.code(503).send({ error: 'Chat event stream is unavailable.' });
 
-      const raw = reply.raw;
       let closed = false;
       let blocked = false;
+      let blockedAtHeartbeat = false;
       let needsResync = false;
       let checking = false;
       let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -68,6 +70,7 @@ export function createChatEventStream(subscriber: ChatEventSubscriber) {
       }
       function drain() {
         blocked = false;
+        blockedAtHeartbeat = false;
         if (needsResync) send(chatResync);
       }
 
@@ -109,7 +112,9 @@ export function createChatEventStream(subscriber: ChatEventSubscriber) {
         if (closed) unsubscribe();
         else {
           heartbeat = setInterval(() => {
+            if (blockedAtHeartbeat) return stop();
             write(': heartbeat\n\n');
+            blockedAtHeartbeat = blocked;
             if (checking || closed) return;
             checking = true;
             void access(crewId).then(current => {
