@@ -150,11 +150,9 @@ class ChatArchiveTransportCapture {
     return result;
   }
 
-  async sendScheduledEvent(
-    chatId: string,
-    event: ScheduledEventInput
-  ): Promise<OutboundSendResult | null> {
-    const result = await this.transport.sendScheduledEvent(chatId, event);
+  async sendScheduledEvent(...input: Parameters<TransportAdapter['sendScheduledEvent']>): Promise<OutboundSendResult | null> {
+    const [chatId, event] = input;
+    const result = await this.transport.sendScheduledEvent(...input);
     if (result) {
       await this.capture(result, {
         chatId: outboundChatId(result, chatId),

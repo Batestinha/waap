@@ -59,6 +59,17 @@ const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
 describe('WhatsmeowRpcAdapter', () => {
   const profileName = 'Perfil de ensaio';
 
+  it('surfaces quick-reply app-state rate limits on the paced lookup', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({ code: 'rate_overlimit', outcome: 'rejected', message: 'provider rate limit' }), { status: 429 }
+    ));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.listQuickReplies()).rejects.toMatchObject({ method: 'listQuickReplies', source: 'provider' });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      'http://127.0.0.1:32145/v1/business/quick-replies', expect.objectContaining({ method: 'GET' })
+    );
+  });
+
   it('uses the membership error code without interpreting arbitrary forbidden responses', async () => {
     for (const code of ['group_not_member', undefined]) {
       const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
@@ -105,7 +116,7 @@ describe('WhatsmeowRpcAdapter', () => {
     const startsAt = new Date('2026-12-20T09:00:00Z');
     const body = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call]![1]!.body)) as Record<string, unknown>;
     await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon' });
-    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true, idempotencyKey: 'console:event-1' });
+    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true }, 'console:event-1');
     expect(fetchImpl.mock.calls[0]![0]).toBe('http://127.0.0.1:32145/v1/send/event');
     expect(body(0)).toEqual({ chatId: 'fixture@g.us', title: 'Climb', startsAt: startsAt.toISOString(), call: 'none' });
     expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true, idempotencyKey: 'console:event-1' });

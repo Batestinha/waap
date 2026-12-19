@@ -100,8 +100,10 @@ describe('pace gate: every call has a lane', () => {
     expect(local.map(([method]) => method).sort()).toEqual(['acknowledgeObjectStateUpdates', 'canSendGroupHistoryBundle', 'claimRequiredGroupCreatorAdd',
       'deleteArchiveShadows', 'getAppStateStatus', 'getChatHistoryForArchive', 'getChatMessages', 'getContactAliases', 'getCurrentBotWid',
       'getKnownChats', 'getKnownContacts', 'getPendingObjectStateUpdates', 'getPollSendReceipt', 'getPollVotes', 'getPrivateProbeStatuses',
-      'isKnownContact', 'listQuickReplies', 'pruneArchiveShadows', 'reactivatePollSendHistoryOwner', 'releasePollSendReceipt', 'releasePollSendReceiptsByOwner', 'stop']);
+      'isKnownContact', 'pruneArchiveShadows', 'reactivatePollSendHistoryOwner', 'releasePollSendReceipt', 'releasePollSendReceiptsByOwner', 'stop']);
     for (const [, rule] of local) expect((rule as { reads: string }).reads.length).toBeGreaterThan(3);
+    expect(TRANSPORT_PACE_RULES.listQuickReplies).toEqual(TRANSPORT_PACE_RULES.listFavoriteStickers);
+    expect(TRANSPORT_PACE_RULES.listQuickReplies).toEqual({ lane: 'flow', paceClass: 'lookup' });
   });
 
   it('decides chat operations by what they do', () => {

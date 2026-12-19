@@ -6,6 +6,7 @@ import { isTransportGroupNotFoundError } from '../transport/transportErrors';
 import { runWithPaceTier } from '../transport/paceGate';
 import { CrewPrivateDelivery, type CrewReservationMarker, type CrewRoute } from '../governance/crews/crewPrivateDelivery';
 import { executeNativeOnce } from '../operatorConsole/nativeOperationReceipt';
+import { retainRecentComposerSticker } from '../operatorConsole/recentComposerStickers';
 import { readFormParent } from '../whatsappControls/formReply';
 import type { OperatorContent } from '../operatorConsole/whatsappOperations';
 import { createHash } from 'node:crypto';
@@ -314,7 +315,7 @@ export class OutboxService {
       const receipt = await this.deliver(row, transport);
       if (isCrewHandoff(receipt)) return this.recordCrewHandoff(row, receipt, claimedAttempts);
       const sentAt = this.now();
-      await this.db.outboxMessage.update({
+      const markSent = (db: Prisma.TransactionClient) => db.outboxMessage.update({
         where: { id: row.id },
         data: {
           status: OutboxStatus.SENT,
@@ -324,6 +325,26 @@ export class OutboxService {
           lastError: null
         }
       });
+      const payload = readOutboxPayload(row);
+      if (payload.kind === 'operator-message' && payload.content.kind === 'sticker' && row.operatorPrincipalId) {
+        const { attachmentId } = payload.content;
+        const operatorPrincipalId = row.operatorPrincipalId;
+        try {
+          await this.db.$transaction(async tx => {
+            await retainRecentComposerSticker(tx, row.runtimeBindingId, operatorPrincipalId, attachmentId, sentAt);
+            await markSent(tx);
+          });
+        } catch {
+          // A recent-list error after provider acceptance must not make the message eligible for resending.
+          await markSent(this.db);
+          await this.audit.record({
+            action: 'operator_console.recent_sticker.retention_failed',
+            targetJson: { runtimeBindingId: row.runtimeBindingId, outboxId: row.id },
+          }).catch(() => undefined);
+        }
+      } else {
+        await markSent(this.db);
+      }
       if (row.lastError) {
         await this.audit.record({
           action: 'outbox.sent_after_retry',
@@ -737,9 +758,9 @@ export class OutboxService {
         return (await transport.sendScheduledEvent(row.chatId, {
           title: content.title, description: content.description, location: content.location,
           startsAt: new Date(content.startsAt), endsAt: content.endsAt ? new Date(content.endsAt) : undefined,
-          timezone: content.timezone, idempotencyKey: options.idempotencyKey,
+          timezone: content.timezone,
           ...(content.call && content.call !== 'none' ? { call: content.call } : {}),
-        })) ?? undefined;
+        }, options.idempotencyKey)) ?? undefined;
       }
       if (content.kind === 'poll') return transport.sendPoll(row.chatId,content.question,content.options,{...options,...(content.allowMultipleAnswers !== undefined ? {allowMultipleAnswers:content.allowMultipleAnswers} : {})});
       if (content.kind === 'location' || content.kind === 'contacts') {

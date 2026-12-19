@@ -1107,7 +1107,7 @@ export class OperatorConsoleOperationsService {
 
   async operatorRecentStickers(input: unknown, operatorPrincipalId: string) {
     const context = await this.runtimeContextFromBody(input);
-    return recentComposerStickers(this.db, context.runtimeBindingId, operatorPrincipalId);
+    return recentComposerStickers(this.db, context, operatorPrincipalId);
   }
 
   async operatorFavoriteStickers(input:unknown) {

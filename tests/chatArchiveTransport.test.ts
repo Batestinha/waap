@@ -195,7 +195,8 @@ describe('chat archive transport capture', () => {
       chatId: 'group@g.us',
       scopeIds: []
     }));
-    const transport = createChatArchiveTransport(transportMock(), {
+    const base = transportMock();
+    const transport = createChatArchiveTransport(base, {
       archive: { archiveMessageIfEligible } as never,
     });
 
@@ -206,7 +207,11 @@ describe('chat archive transport capture', () => {
       startsAt: new Date('2026-08-03T09:30:00.000Z'),
       endsAt: new Date('2026-08-03T10:30:00.000Z'),
       timezone: 'Europe/Lisbon'
-    });
+    }, 'console:walk');
+
+    expect(base.sendScheduledEvent).toHaveBeenCalledWith(
+      'group@g.us', expect.objectContaining({ title: 'Morning walk' }), 'console:walk',
+    );
 
     expect(archiveMessageIfEligible).toHaveBeenCalledWith(expect.objectContaining({
       type: 'scheduled_event_creation',

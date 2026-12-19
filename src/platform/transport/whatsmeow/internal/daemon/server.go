@@ -172,6 +172,7 @@ type Server struct {
 	favoriteStickerLoadMu  sync.Mutex
 	favoriteStickers       map[string]favoriteSticker
 	favoriteStickersLoaded bool
+	quickReplyLoad         quickReplyLoader
 
 	connectionContext context.Context
 	cancelConnections context.CancelFunc

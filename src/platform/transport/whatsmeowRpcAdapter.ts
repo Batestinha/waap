@@ -1607,7 +1607,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
   }
 
   listQuickReplies() {
-    return this.request<Array<{ shortcut: string; text: string }>>('GET', '/v1/business/quick-replies');
+    return this.request<Array<{ shortcut: string; text: string }>>('GET', '/v1/business/quick-replies', undefined, 90_000, false, 'listQuickReplies');
   }
 
   async listFavoriteStickers(offset=0) {
@@ -2362,7 +2362,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     return true;
   }
 
-  sendScheduledEvent(chatId: string, event: ScheduledEventInput): Promise<OutboundSendResult | null> {
+  sendScheduledEvent(chatId: string, event: ScheduledEventInput, idempotencyKey?: string): Promise<OutboundSendResult | null> {
     return this.request('POST', '/v1/send/event', {
       chatId,
       title: event.title,
@@ -2372,7 +2372,7 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       ...(event.location ? { location: event.location } : {}),
       // Absent call: an event without a call link, as on WhatsApp Web.
       call: event.call ?? 'none',
-      ...(event.idempotencyKey ? { idempotencyKey: event.idempotencyKey } : {}),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       ...(event.extraGuestsAllowed !== undefined ? { extraGuestsAllowed: event.extraGuestsAllowed } : {})
     }, 60_000, true, 'sendScheduledEvent');
   }

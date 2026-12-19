@@ -633,6 +633,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
   const attachSticker = (item: Attachment) => {
     setKind('sticker');
     setAttachment(item);
+    setPackAttachments([]);
     setGif(false);
     setVoice(false);
     setViewOnce(false);
@@ -640,6 +641,18 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     setRetrySend(false);
     setPicker(false);
   };
+  const clearAttachment = () => {
+    setKind('text');
+    setAttachment(null);
+    setPackAttachments([]);
+    setSharedContacts([]);
+  };
+  const stickerPreview = kind === 'sticker' && attachment && <div className="composer-sticker-preview">
+    <img src={withQueryParams(`/api/v1/whatsapp/attachments/${encodeURIComponent(attachment.id)}`, { runtimeBindingId: props.runtimeBindingId })}
+      alt={pt ? 'Autocolante para enviar' : 'Sticker to send'}/>
+    <Button circular aria-label={pt ? 'Remover autocolante' : 'Remove sticker'} icon={<X size={14}/>}
+      disabled={busy} onClick={() => { clearAttachment(); focusComposer(); }}/>
+  </div>;
   const stickerDialog = stickerPhoto?.key === key && props.presenceActive !== false &&
     <Suspense fallback={null}><StickerEditor file={stickerPhoto.file} pt={pt} sticker
       onDismiss={() => { setStickerPhoto(undefined); focusComposer(); }}
@@ -817,26 +830,33 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
       {!failure && delivery[0]?.status === 'FAILED' && delivery[0].lastError &&
         <Alert withIcon tone="error" title={delivery[0].lastError} />}
       {capability&&!capability.canSend&&<Alert withIcon tone="warning" title="This account cannot send to this conversation."/>}
-      {kind!=='text'&&<div className="composer-content-editor"><Tag closable onClose={()=>{setKind('text');setAttachment(null);setPackAttachments([]);setSharedContacts([]);}}>{kind === 'contacts' && pt ? 'Contactos' : LABELS[kind]}</Tag>
-        {packAttachments.map(item=><Tag key={item.id} closable onClose={()=>setPackAttachments(current=>current.filter(value=>value.id!==item.id))}>{item.filename}</Tag>)}
-        {fileKind&&(attachment?<Tag closable onClose={()=>setAttachment(null)}>{attachment.filename}</Tag>:<Button onClick={() => chooseAttachment(kind)}>Choose file</Button>)}
-        {kind === 'sticker' && attachment && <img className="composer-sticker-preview"
-          src={withQueryParams(`/api/v1/whatsapp/attachments/${encodeURIComponent(attachment.id)}`, { runtimeBindingId: props.runtimeBindingId })}
-          alt={pt ? 'Autocolante para enviar' : 'Sticker to send'}/>}
-        {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
-          <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
-            {tool.label}<PluginAttribution name={tool.pluginName} /></Button>)}
-        {kind === 'poll' && pollTool && props.panelHost && <>
-          <Button className="plugin-frame plugin-tool-button" onClick={() => setManaged(true)}>
-            Managed poll<PluginAttribution name={pollTool.pluginName} /></Button>
-          <DialogPanel open={managed} title={pollTool.title} unmountOnClose onDismiss={() => setManaged(false)}>
-            <InlinePanel host={props.panelHost} slot={pollTool} />
-          </DialogPanel></>}
-        {kind === 'poll' && pollFields}
-        {eventFields}
-        {kind==='location'&&<Space wrap><InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude}/><InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude}/></Space>}
-        {contactPreview}
-      </div>}
+      {stickerPreview || (kind !== 'text' && <div className="composer-content-editor">
+        <div className="composer-content-heading">
+          <Tag closable onClose={clearAttachment}>{kind === 'contacts' && pt ? 'Contactos' : LABELS[kind]}</Tag>
+        </div>
+        <div className="composer-content-fields">
+          {packAttachments.map(item => <Tag key={item.id} closable
+            onClose={() => setPackAttachments(current => current.filter(value => value.id !== item.id))}>{item.filename}</Tag>)}
+          {fileKind && (attachment ? <Tag closable onClose={() => setAttachment(null)}>{attachment.filename}</Tag>
+            : <Button onClick={() => chooseAttachment(kind)}>Choose file</Button>)}
+          {kind === 'event' && availableTools.filter(tool => tool.placement === 'event').map(tool =>
+            <Button className="plugin-frame plugin-tool-button" key={identifyTool(tool)} onClick={() => setPluginToolKey(identifyTool(tool))}>
+              {tool.label}<PluginAttribution name={tool.pluginName} /></Button>)}
+          {kind === 'poll' && pollTool && props.panelHost && <>
+            <Button className="plugin-frame plugin-tool-button" onClick={() => setManaged(true)}>
+              Managed poll<PluginAttribution name={pollTool.pluginName} /></Button>
+            <DialogPanel open={managed} title={pollTool.title} unmountOnClose onDismiss={() => setManaged(false)}>
+              <InlinePanel host={props.panelHost} slot={pollTool} />
+            </DialogPanel></>}
+          {kind === 'poll' && pollFields}
+          {eventFields}
+          {kind === 'location' && <Space wrap>
+            <InputNumber aria-label="Latitude" placeholder="Latitude" min={-90} max={90} value={latitude} onChange={setLatitude}/>
+            <InputNumber aria-label="Longitude" placeholder="Longitude" min={-180} max={180} value={longitude} onChange={setLongitude}/>
+          </Space>}
+          {contactPreview}
+        </div>
+      </div>)}
       {pickFiles}
       {cameraDialog}
       {contactPicker}

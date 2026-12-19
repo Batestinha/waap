@@ -3051,7 +3051,32 @@ dt {
   .composer-mention-menu [role="option"] { min-block-size: 44px; min-inline-size: 44px; }
 }
 .composer-format-bar { display:flex; flex-wrap:wrap; gap:2px; }
-.composer-content-editor { display:flex; flex-direction:column; gap:8px; margin-bottom:8px; max-height:36dvh; overflow:auto; }
+.conversation-chat:has(.composer-content-editor) > .conversation-history { min-block-size: 0; }
+.whatsapp-composer:has(> .composer-content-editor) {
+  display: flex;
+  flex-direction: column;
+  max-block-size: max(48%, min(100%, 20rem));
+  overflow: clip;
+}
+.whatsapp-composer:has(> .composer-content-editor) > :not(.composer-content-editor) { flex-shrink: 0; }
+.composer-content-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-end: 8px;
+  min-block-size: 0;
+  max-block-size: 36dvh;
+}
+.composer-content-heading { flex: none; }
+.composer-content-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.composer-content-fields > * { flex-shrink: 0; }
 .composer-picker-popup[data-ui="popover"] {
   inline-size: min(440px, calc(100vw - 16px));
   padding: 8px;

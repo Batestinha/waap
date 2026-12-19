@@ -1,4 +1,4 @@
-import type { SendTextOptions, OutboundSendResult, ChatMessageFetchOptions, NormalizedMessage as PluginNormalizedMessage, TransportAdapter as PluginTransportAdapter, TransportProviderRuntimeId } from '../../../packages/plugin-sdk/src/transport';
+import type { SendTextOptions, ScheduledEventInput, OutboundSendResult, ChatMessageFetchOptions, NormalizedMessage as PluginNormalizedMessage, TransportAdapter as PluginTransportAdapter, TransportProviderRuntimeId } from '../../../packages/plugin-sdk/src/transport';
 import type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult } from './groupHistoryBundle';
 
 export * from '../../../packages/plugin-sdk/src/transport';
@@ -62,6 +62,7 @@ export interface TransportAdapter extends Omit<PluginTransportAdapter, RetiredPr
     ({kind:'item'; index:number; filename:string; mimeType:string; buffer:Buffer; caption?: string | undefined} &
       Pick<SendTextOptions, 'mentionedWids' | 'mentionAll'>)):Promise<OutboundSendResult>;
   sendNativePrompt?(chatId: string, prompt: import('../whatsappControls/nativePrompts').NativePrompt | import('../whatsappControls/formReply').PreparedFormReply, requestId: string): Promise<OutboundSendResult>;
+  sendScheduledEvent(chatId: string, event: ScheduledEventInput, idempotencyKey?: string): Promise<OutboundSendResult | null>;
   operateNativeAccount?(operation: import('../whatsappControls/accountOperations').NativeAccountOperation): Promise<unknown>;
   operateNativeContact?(wid: string, kind: 'inspect' | 'block' | 'unblock' | 'remove'): Promise<Record<string, unknown>>;
   operateNativeChatSettings?(chatId: string, operation: NativeChatSettingsOperation): Promise<unknown>;

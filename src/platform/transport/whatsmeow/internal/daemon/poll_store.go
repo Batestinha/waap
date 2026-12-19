@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/lib/pq"
@@ -113,7 +114,8 @@ type sqlPollQueryer interface {
 }
 
 type sqlPollRegistry struct {
-	db *sql.DB
+	db                      *sql.DB
+	quickReplyWriteFailures atomic.Uint64
 }
 
 func openSQLPollRegistry(ctx context.Context, dialect string, dsn string) (*sqlPollRegistry, error) {

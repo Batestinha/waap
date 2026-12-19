@@ -1,9 +1,14 @@
 package daemon
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
@@ -13,6 +18,47 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestQuickReplyLoadOncePerDevice(t *testing.T) {
+	var loader quickReplyLoader
+	ctx := context.Background()
+	now := time.Now()
+	var loads atomic.Int32
+	load := func() error { loads.Add(1); return nil }
+	var requests sync.WaitGroup
+	for range 5 {
+		requests.Go(func() {
+			if err := loader.loadOnce(ctx, "first", now, load); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	requests.Wait()
+	if err := loader.loadOnce(ctx, "first", now.Add(time.Hour), load); err != nil || loads.Load() != 1 {
+		t.Fatalf("successful load repeated: loads=%d, err=%v", loads.Load(), err)
+	}
+	if err := loader.loadOnce(ctx, "second", now, load); err != nil || loads.Load() != 2 {
+		t.Fatalf("second device did not load: loads=%d, err=%v", loads.Load(), err)
+	}
+}
+
+func TestQuickReplyLoadFailureBacksOff(t *testing.T) {
+	var loader quickReplyLoader
+	ctx := context.Background()
+	now := time.Now()
+	loadErr := errors.New("fixture sync failure")
+	if err := loader.loadOnce(ctx, "device", now, func() error { return loadErr }); !errors.Is(err, loadErr) {
+		t.Fatalf("initial load error = %v", err)
+	}
+	loads := 0
+	load := func() error { loads++; return nil }
+	if err := loader.loadOnce(ctx, "device", now.Add(time.Second), load); err != nil || loads != 0 {
+		t.Fatalf("load repeated during cooldown: loads=%d, err=%v", loads, err)
+	}
+	if err := loader.loadOnce(ctx, "device", now.Add(appStateRecoveryMinInterval), load); err != nil || loads != 1 {
+		t.Fatalf("load did not retry after cooldown: loads=%d, err=%v", loads, err)
+	}
+}
 
 func TestQuickReplyMutationHandlesSetsAndBothFormsOfRemoval(t *testing.T) {
 	index := []string{appstate.IndexQuickReply, "fixture"}

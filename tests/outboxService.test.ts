@@ -43,9 +43,49 @@ describe('OutboxService delivery selection', () => {
     await outboxService(sendDb(row)).sendNext(transport);
     expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(2);
     expect(transport.sendScheduledEvent).toHaveBeenCalledWith(row.chatId, expect.objectContaining({
-      startsAt: new Date(startsAt), title: 'Town hall', call: 'voice', idempotencyKey: 'console:runtime-1:request',
-    }));
+      startsAt: new Date(startsAt), title: 'Town hall', call: 'voice',
+    }), 'console:runtime-1:request');
     expect(transport.sendScheduledEvent.mock.calls[0]).toEqual(transport.sendScheduledEvent.mock.calls[1]);
+  });
+
+  it.each(['accepted', 'rejected', 'retention failure'])('records the outcome of an operator sticker send with %s', async outcome => {
+    const path = resolve('tests/outboxService.test.ts');
+    const buffer = await readFile(path);
+    const attachment = { id: 'sticker', path, sha256: createHash('sha256').update(buffer).digest('hex'),
+      filename: 'sticker.webp', mimeType: 'image/webp' };
+    const row = outboxRow({ operatorPrincipalId: 'owner', deliveryClass: OutboxDeliveryClass.INTERACTIVE, payloadJson: {
+      kind: 'operator-message', operatorPrincipalId: 'owner', requestId: 'request',
+      content: { kind: 'sticker', attachmentId: attachment.id },
+    } });
+    const transport = transportMock();
+    transport.sendMedia = vi.fn(async () => {
+      if (outcome === 'rejected') throw new Error('Rejected');
+      return { messageId: 'sticker-message' };
+    });
+    const base = {
+      ...sendDb(row),
+      $queryRaw: vi.fn(),
+      runtimeBinding: { findUnique: vi.fn(async () => ({ whatsAppAccountId: 'account' })) },
+      runtimeSetting: { findUnique: vi.fn(async () => null), upsert: vi.fn() },
+      operatorConsoleAttachment: { findFirst: vi.fn(async () => attachment), updateMany: vi.fn() },
+    };
+    const db = { ...base, $transaction: vi.fn(async (run: (tx: typeof base) => unknown) => {
+      if (outcome === 'retention failure') throw new Error('Retention store unavailable');
+      return run(base);
+    }) };
+    const result = await outboxService(db).sendNext(transport);
+    if (outcome === 'rejected') {
+      expect(result.kind).toBe('failed');
+      expect(db.$transaction).not.toHaveBeenCalled();
+    } else {
+      expect(result.kind).toBe('sent');
+      expect(db.$transaction).toHaveBeenCalledOnce();
+      expect(db.outboxMessage.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'SENT', providerMessageId: 'sticker-message' }),
+      }));
+    }
+    if (outcome === 'accepted') expect(db.runtimeSetting.upsert).toHaveBeenCalledOnce();
+    else expect(db.runtimeSetting.upsert).not.toHaveBeenCalled();
   });
 
   it.each(['media', 'document'])('passes operator caption mentions to the %s transport', async kind => {

@@ -276,7 +276,14 @@
 .composer-contact-preview > ul { margin: 0; padding: 0; list-style: none; max-block-size: 120px; overflow: auto; }
 .composer-contact-preview li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 3px 0; }
 .composer-contact-preview li small { color: var(--console-text-muted); }
-.composer-sticker-preview { inline-size: 68px; block-size: 68px; object-fit: contain; }
+.composer-sticker-preview {
+  position: relative;
+  inline-size: max-content;
+  padding: 6px;
+  margin-block-end: 4px;
+}
+.composer-sticker-preview img { display: block; inline-size: 68px; block-size: 68px; object-fit: contain; }
+.composer-sticker-preview > button { position: absolute; inset-block-start: 0; inset-inline-end: 0; }
 .composer-sticker-stage canvas { max-inline-size: min(100%, 360px); block-size: auto; }
 .composer-sticker-stage {
   margin-block-start: 8px;
