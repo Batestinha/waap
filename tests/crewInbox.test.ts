@@ -58,6 +58,7 @@ function deps(relations = vi.fn(async () => [{ pluginId: 'gov', label: 'Retired'
 
 function dbFixtures() {
   return {
+    $queryRaw: vi.fn(async () => []),
     waChat: { findMany: vi.fn(async () => [{ runtimeBindingId: 'giz', chatId: '1234@lid' }, { runtimeBindingId: 'mag', chatId: '351910000002@s.whatsapp.net' }]) },
     groupCommunityMetadata: { findMany: vi.fn(async () => [{ group: { chatId: 'ann@g.us' } }]) },
     dismantledChat: { findMany: vi.fn(async () => [
@@ -143,6 +144,52 @@ describe('crew.inbox', () => {
     expect(second.items.map(item => item.type === 'chat' ? item.chat.title : '')).toEqual(['Stranger', 'Zé']);
     expect(second.nextCursor).toBeNull();
     expect(archive.archive.avatars).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the crew bots’ membership for archive-only groups before paging', async () => {
+    const archive = deps();
+    const chatIds = ['discovered', 'absent', 'left', 'departed', 'outside', 'retired', 'later', 'focused'].map(id => `${id}@g.us`);
+    archive.archive.chats.mockResolvedValue(chatIds.map((chatId, index) => ({
+      chatId, private: false, title: `Archived ${index}`, retired: chatId === 'retired@g.us',
+      lastMessageAt: '2026-12-10T11:00:00.000Z', messageCount: 1
+    })));
+    const member = { enrollmentStatus: 'DISCOVERED', whatsAppDeparture: null, botIsMember: true };
+    const $queryRaw = vi.fn(async () => [
+      { ...member, chatId: 'discovered@g.us', runtimeBindingId: 'giz' },
+      { ...member, chatId: 'absent@g.us', runtimeBindingId: 'mag', botIsMember: false },
+      { ...member, chatId: 'left@g.us', runtimeBindingId: 'mag', enrollmentStatus: 'LEFT' },
+      { ...member, chatId: 'departed@g.us', runtimeBindingId: 'mag', whatsAppDeparture: 'REMOVED' },
+      { ...member, chatId: 'outside@g.us', runtimeBindingId: 'other-crew' },
+      { ...member, chatId: 'later@g.us', runtimeBindingId: 'giz' },
+      { ...member, chatId: 'focused@g.us', runtimeBindingId: 'giz', enrollmentStatus: 'ENROLLED', botIsMember: null },
+      { ...member, chatId: 'focused@g.us', runtimeBindingId: 'mag' }
+    ]);
+    const listState = vi.fn(async () => new Map());
+    const accountFacts = vi.fn(async () => new Map());
+    const inbox = await crewInbox({ ...dbFixtures(), $queryRaw } as never, {
+      crewId: 'crew-1', query: 'Archived', when: 'both', sort: 'az', pageSize: 6, chatId: 'focused@g.us'
+    }, { ...archive, archive: { ...archive.archive, listState, accountFacts } });
+
+    const chats = inbox.items.flatMap(item => item.type === 'chat' ? [item.chat] : []);
+    const missing = { bindingId: 'mag', present: false, acts: false };
+    expect(chats[0]).toMatchObject({ id: 'discovered@g.us', defaultSender: 'giz', actionBindingId: 'giz' });
+    expect(chats[0]?.bots).toEqual([missing, { bindingId: 'giz', present: true, acts: false }]);
+    expect(chats[0]?.departure).toBeUndefined();
+    expect(chats.slice(1).map(chat => chat.id)).toEqual(chatIds.slice(1, 6));
+    for (const chat of chats.slice(1)) {
+      expect(chat.bots).toEqual([missing, { ...missing, bindingId: 'giz' }]);
+      expect(chat.defaultSender).toBeUndefined();
+    }
+    expect(chats[5]).toMatchObject({ former: true, departure: 'unknown' });
+    expect(inbox.focus?.chat).toMatchObject({ id: 'focused@g.us', defaultSender: 'mag' });
+    expect(inbox.focus?.chat.bots.map(bot => bot.present)).toEqual([true, true]);
+    expect($queryRaw).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['mag', 'giz'], chatIds.filter(id => id !== 'retired@g.us'));
+    expect(listState).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ chatId: 'later@g.us', bindingId: 'giz' })
+    ]), false);
+    expect(accountFacts).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ chatId: 'discovered@g.us', bindingId: 'giz' })
+    ]), true);
   });
 
   it('works without plugin relations: dismantled groups fold under "Former groups"', async () => {

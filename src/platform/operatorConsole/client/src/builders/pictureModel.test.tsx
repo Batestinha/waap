@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  ENCODINGS, MAX_IMAGE_BASE64, base64Length, centreSquare, iconLabel, iconPreviewUrl, parsePictureCatalog, pictureValue, searchIcons
+  iconLabel, iconPreviewUrl, parsePictureCatalog, pictureValue, searchIcons
 } from './pictureModel';
 
 const catalog = parsePictureCatalog({
@@ -48,16 +48,6 @@ describe('generic.picture.v1 (12-08)', () => {
     const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
     expect(svg).toContain('fill="#E4E4E4"');
     expect(svg).toContain('<g fill="#000"><path d="M1 1h2"/></g>');
-  });
-
-  it('crops photos to their centred square and keeps each try under the request limit', () => {
-    expect(centreSquare(900, 500)).toEqual({ sx: 200, sy: 0, side: 500 });
-    expect(centreSquare(500, 900)).toEqual({ sx: 0, sy: 200, side: 500 });
-    expect(centreSquare(640, 640)).toEqual({ sx: 0, sy: 0, side: 640 });
-    expect(ENCODINGS[0]).toEqual({ size: 640, quality: 0.9 });
-    expect(ENCODINGS.every((row, index) => index === 0 || row.size < ENCODINGS[index - 1]!.size || row.quality < ENCODINGS[index - 1]!.quality)).toBe(true);
-    expect(base64Length(45_000)).toBe(60_000);
-    expect(base64Length(45_001)).toBeGreaterThan(MAX_IMAGE_BASE64);
   });
 
   it('is registered, and a section holding only a picture shows the picture’s own title', () => {

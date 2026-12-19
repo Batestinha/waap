@@ -96,34 +96,64 @@ describe('Chats row actions', () => {
   });
 
   it.each(['clear', 'delete', 'leave'])('waits for confirmation before %s on the default sender', async kind => {
-    click(actions(group).find(action => action.key === kind));
+    const onSnapshotChanged = vi.fn();
+    click(actions(group, { onSnapshotChanged }).find(action => action.key === kind));
     expect(confirm).toHaveBeenCalledOnce();
     expect(request).not.toHaveBeenCalled();
+    expect(onSnapshotChanged).not.toHaveBeenCalled();
     await confirm.mock.calls[0]![0].confirm.onPress();
     const [url, options] = request.mock.calls[0]!;
     expect(options.bodyJson.runtimeBindingId).toBe('default');
     if (kind === 'leave') expect(url).toBe('/api/v1/groups/123%40g.us/leave');
     else expect(options.bodyJson).toMatchObject({ chatId: group.id, confirm: true, operation: { kind } });
+    expect(onSnapshotChanged).toHaveBeenCalledOnce();
+  });
+
+  it('refreshes after a failed exit and passes the error back to the confirmation dialog', async () => {
+    const onSnapshotChanged = vi.fn();
+    const failure = new Error('Exit failed.');
+    request.mockRejectedValueOnce(failure);
+    click(actions(group, { onSnapshotChanged }).find(action => action.key === 'leave'));
+    await expect(confirm.mock.calls[0]![0].confirm.onPress()).rejects.toBe(failure);
+    expect(error).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+    expect(onSnapshotChanged).toHaveBeenCalledOnce();
   });
 
   it('checks contact availability before confirming the existing block operation', async () => {
+    const onSnapshotChanged = vi.fn();
     request.mockResolvedValueOnce({ blocked: false, name: 'Ana' });
-    click(actions(direct).find(action => action.key === 'block'));
+    click(actions(direct, { onSnapshotChanged }).find(action => action.key === 'block'));
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     expect(request).toHaveBeenCalledExactlyOnceWith('/api/v1/whatsapp/contact-actions',
       expect.objectContaining({ bodyJson: expect.objectContaining({ operation: { kind: 'inspect' } }) }));
     expect(confirm.mock.calls[0]![0].title).toBe('Block Ana?');
+    expect(onSnapshotChanged).not.toHaveBeenCalled();
     await confirm.mock.calls[0]![0].confirm.onPress();
     expect(request.mock.lastCall?.[1].bodyJson).toMatchObject({ runtimeBindingId: 'default', confirm: true, operation: { kind: 'block' } });
+    expect(onSnapshotChanged).toHaveBeenCalledOnce();
+  });
+
+  it.each(['archive', 'pin', 'mute', 'read', 'unread', 'favourite'])('refreshes after a successful %s action', async kind => {
+    const onSnapshotChanged = vi.fn();
+    const action = actions({ ...direct, favourite: false }, { onSnapshotChanged }).find(action => action.key === kind);
+    click(kind === 'mute' ? action?.children?.[0] : action);
+    expect(request).toHaveBeenCalledOnce();
+    expect(onSnapshotChanged).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(success).toHaveBeenCalledOnce());
+    expect(onSnapshotChanged).toHaveBeenCalledOnce();
   });
 
   it('uses the observed row state after a failed mutation and sends read only when requested', async () => {
+    const onSnapshotChanged = vi.fn();
     const observed = { ...group, pinned: true, archived: true, unreadCount: 3, mutedUntil: '2099-01-01T00:00:00.000Z' };
-    const menu = actions(observed);
+    const menu = actions(observed, { onSnapshotChanged });
     expect(menu.map(action => action.key).slice(0, 4)).toEqual(['read', 'unpin', 'unmute', 'unarchive']);
     request.mockRejectedValueOnce(new Error('provider unavailable'));
     click(menu.find(action => action.key === 'unpin'));
+    click(menu.find(action => action.key === 'unpin'));
     await vi.waitFor(() => expect(error).toHaveBeenCalledWith('provider unavailable'));
+    expect(onSnapshotChanged).toHaveBeenCalledOnce();
     expect(actions(observed).map(action => action.key)).toContain('unpin');
     expect(request.mock.calls.map(([, options]) => options.bodyJson.operation.kind)).toEqual(['unpin']);
     click(actions(observed).find(action => action.key === 'read'));

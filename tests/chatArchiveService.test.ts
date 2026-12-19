@@ -10,6 +10,34 @@ import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, Po
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
+  it('fills missing reply copies in one batch before resolving author identities', async () => {
+    const chatId = '123@lid';
+    const target = `false_${chatId}_original`;
+    const makeReply = (id: string, copiedText: string | null) => {
+      const row = pageArchiveRow({ id, chatId, waMsgId: `true_${chatId}_${id}` });
+      return { ...row, runtimeBindingId: 'runtime', mentions: [], message: { ...row.message, reply: {
+        targetWaMsgId: target, targetBodyText: copiedText, targetAuthorWid: null, targetMessageType: null, targetHasMedia: null
+      } } };
+    };
+    const findOriginals = vi.fn(async () => [{
+      chatId, runtimeBindingId: 'runtime', waMsgId: target, authorWid: chatId, messageType: 'chat', hasMedia: false,
+      searchDocument: { bodyText: 'Archived original' }, reply: null
+    }]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany: vi.fn(async () => [makeReply('first', null), makeReply('second', 'Sent snapshot')]) },
+      waMessage: { findMany: findOriginals },
+      waMessageReaction: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findMany: vi.fn(async () => []) }
+    } as never, 'runtime', { runtimeBindingId: 'runtime',
+      identityAddresses: new IdentityAddressTestDouble([{ wid: chatId, displayName: 'Ana' }]) });
+    const details = await service.getMessageDetails({ chatId, searchDocumentIds: ['first', 'second'] });
+    expect(findOriginals).toHaveBeenCalledOnce();
+    expect(details.map(detail => detail.replyTo)).toMatchObject([
+      { messageId: target, bodyText: 'Archived original', messageType: 'chat', hasMedia: false, authorIdentity: { displayName: 'Ana' } },
+      { messageId: target, bodyText: 'Sent snapshot', messageType: 'chat', hasMedia: false }
+    ]);
+  });
+
   it('reads private history and quote targets across persisted phone/LID aliases within one runtime', async () => {
     const findMany = vi.fn(async () => [{ id: 'document', message: { waMsgId: 'message' } }]);
     const identities = new IdentityAddressTestDouble([{ wid: '351900000001@c.us',

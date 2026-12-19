@@ -239,7 +239,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     }
     return deps.operations.botDirectory.read();
   });
-  server.post('/api/v1/bots', async (request, reply) => {
+  // Profile edits carry up to 500,000 base64 characters plus the data URL and JSON fields.
+  server.post('/api/v1/bots', { bodyLimit: 512 * 1024 }, async (request, reply) => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
     if (!principal.permissions.full) return reply.code(403).send();
     const body = request.body as Record<string, unknown> | null;

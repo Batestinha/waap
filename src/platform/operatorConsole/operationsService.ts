@@ -959,12 +959,21 @@ export class OperatorConsoleOperationsService {
   async operatorCapabilities(input:unknown) {
     const body = operatorTargetSchema.parse(input);
     const context = await this.runtimeContextFromBody(body);
-    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {nativeProviders?:Array<{providerId:string;ready:boolean;methods:string[]}>; canSend:boolean};
+    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {
+      nativeProviders?: Array<{ providerId: string; ready: boolean; methods: string[] }>;
+      canSend: boolean;
+      chatControls?: Array<{ id: string }>;
+      messageActions?: string[];
+    };
     // The bot's one WhatsApp connection is whatsmeow: links stored for any other provider are ignored.
     const idle=(snapshot.nativeProviders??[]).filter(p=>!p.ready && p.providerId===WHATSAPP_CONNECTION_PROVIDER_ID).map(p=>p.providerId);
     const linked=idle.length?await this.db.whatsAppProviderLink.findMany({where:{whatsAppAccountId:context.whatsAppAccountId,providerId:{in:idle},status:'LINKED'},select:{providerId:true}}):[];
     const nativeMethods = [...new Set((snapshot.nativeProviders ?? []).filter(p=>p.ready || linked.some(l=>l.providerId===p.providerId)).flatMap(p=>p.methods))];
-    const value = {...snapshot,nativeMethods};
+    const groupPin = (id: string) => id === 'message:pin-message' || id === 'message:unpin-message';
+    const value = body.chatId.endsWith('@g.us') ? { ...snapshot, nativeMethods } : { ...snapshot, nativeMethods,
+      chatControls: snapshot.chatControls?.filter(control => !groupPin(control.id)),
+      messageActions: snapshot.messageActions?.filter(action => !groupPin(action))
+    };
     const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
     if(cache.size>128)cache.delete(cache.keys().next().value!);
     return value;
@@ -1002,14 +1011,15 @@ export class OperatorConsoleOperationsService {
     const capabilities=(cached?.value??await this.operatorCapabilities(body)) as {canSend:boolean;chatActions:boolean;nativeMethods?:string[];messageActions?:string[];group?:{canDeleteMessages?:boolean}};
     const sender=detail.authorIdentity?.referenceWid || detail.authorWid;
     const senderName=detail.authorIdentity?.displayName || 'Unknown participant';
+    const isGroup = body.chatId.endsWith('@g.us');
     const actions:Array<{id:string;label:string;danger?:boolean}>=[];
     if(capabilities.canSend)actions.push({id:'reply',label:'Reply'});
-    if(sender && !detail.fromMe && body.chatId.endsWith('@g.us'))actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${senderName}`});
+    if(sender && !detail.fromMe && isGroup)actions.push({id:'reply-private',label:'Reply privately'},{id:'message-user',label:`Message ${senderName}`});
     if(capabilities.chatActions)actions.push({id:'react',label:'React'},{id:'forward',label:'Forward'},{id:'star',label:'Star'},{id:'delete-local',label:'Delete for me',danger:true});
-    if(capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
+    if(isGroup && capabilities.messageActions?.includes('message:pin-message'))actions.push({id:'pin-message',label:'Pin'});
     if(capabilities.messageActions?.includes('message:delete-everyone')&&(detail.fromMe || capabilities.group?.canDeleteMessages))actions.push({id:'delete-everyone',label:'Delete for everyone',danger:true});
     const additionalActions = [
-      { id: 'unpin-message', label: 'Unpin message' },
+      ...(isGroup ? [{ id: 'unpin-message', label: 'Unpin message' }] : []),
       { id: 'unstar', label: 'Unstar message' },
       { id: 'keep', label: 'Keep disappearing message' },
       { id: 'unkeep', label: 'Stop keeping message' },
@@ -1233,6 +1243,9 @@ export class OperatorConsoleOperationsService {
 
   async operatorChatAction(input:unknown,operatorPrincipalId:string) {
     const body = operatorTargetSchema.extend({operation:chatOperationSchema,confirm:z.boolean().optional()}).strict().parse(input);
+    if (body.operation.kind === 'message' && ['pin-message', 'unpin-message'].includes(body.operation.action) && !body.chatId.endsWith('@g.us')) {
+      throw httpError(400, 'Message pinning is available only in group chats.');
+    }
     if (['typing', 'recording', 'clear-presence'].includes(body.operation.kind)) {
       return this.operatorComposerPresence({ runtimeBindingId: body.runtimeBindingId, chatId: body.chatId, kind: body.operation.kind });
     }
@@ -1257,8 +1270,18 @@ export class OperatorConsoleOperationsService {
       }
     }
     if((['clear','delete','reject-request','join-subgroup','approve-subgroup-suggestion','reject-subgroup-suggestion','suggest-existing-subgroup','suggest-new-subgroup','delete-chat-list'].includes(body.operation.kind) || body.operation.kind === 'message' && ['delete-local','delete-everyone'].includes(body.operation.action)) && body.confirm !== true)throw httpError(409,'Confirm this WhatsApp conversation operation.');
+    let chatId = body.chatId;
+    if (body.operation.kind === 'message') {
+      const { runtimeBindingId } = context;
+      const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
+      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.operation.messageId, addresses);
+      if (!source) throw httpError(404, 'The message is unavailable in this conversation.');
+      chatId = source.chatId;
+      body.operation.messageId = source.waMsgId;
+    }
     if (body.operation.kind !== 'inspect' && body.operation.kind !== 'inspect-settings' && body.operation.kind !== 'subgroup-suggestions' && body.operation.kind !== 'group-requests' && body.operation.kind !== 'past-members' && body.operation.kind !== 'chat-favorites' && body.operation.kind !== 'chat-lists') await this.auditOperatorConsoleSystemAction('operator_console.chat.requested',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,kind:body.operation.kind,operatorPrincipalId});
-    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId: body.chatId, operation: body.operation },
+    return this.executeRuntimeBridgeActionForBinding('operator.chat', { chatId, operation: body.operation },
       context.runtimeBindingId, { requireWhatsappReady: true });
   }
 
@@ -1346,6 +1369,33 @@ export class OperatorConsoleOperationsService {
     });
   }
 
+  private async findOperatorMessage(runtimeBindingId: string, chatId: string, messageId: string, addresses: string[]) {
+    const isGroup = chatId.endsWith('@g.us');
+    const where = { runtimeBindingId, chatId: isGroup ? chatId : { in: addresses } };
+    const select = { chatId: true, waMsgId: true, authorWid: true, fromMe: true } as const;
+    const exact = await this.db.waMessage.findFirst({ where: { ...where, waMsgId: messageId }, select });
+    if (exact) return exact;
+
+    const key = parseSerializedWhatsAppMessageId(messageId);
+    if (!key) return null;
+    if (isGroup) {
+      if (key.remoteChatId !== chatId) return null;
+      const ids = [`true_${chatId}_${key.stanzaId}`, `false_${chatId}_${key.stanzaId}`];
+      // Prisma's startsWith uses LIKE. Match the literal separator before the participant.
+      const matches = await this.db.waMessage.findMany({
+        where: { ...where, OR: [
+          { waMsgId: { in: ids } },
+          ...ids.map(id => ({ waMsgId: { startsWith: `${id}_`.replace(/[\\%_]/g, '\\$&') } }))
+        ] }, select, take: 2
+      });
+      return matches.length === 1 ? matches[0]! : null;
+    }
+    if (!addresses.includes(key.remoteChatId)) return null;
+    const ids = addresses.map(remoteChatId => serializeWhatsAppMessageKey({ ...key, remoteChatId })!);
+    const matches = await this.db.waMessage.findMany({ where: { ...where, waMsgId: { in: ids } }, select, take: 2 });
+    return matches.length === 1 ? matches[0]! : null;
+  }
+
   async operatorSend(input:unknown,operatorPrincipalId:string) {
     const body = operatorSendSchema.parse(input);
     if(body.content.kind==='album') {
@@ -1377,7 +1427,6 @@ export class OperatorConsoleOperationsService {
       const { chatId } = body;
       const { runtimeBindingId } = context;
       const sourceChatId = body.content.quotedChatId ?? chatId;
-      const quotedMessageId = body.content.quotedMessageId;
       const identities = new IdentityAddressService(this.db);
       const sourceIsGroup = sourceChatId.endsWith('@g.us');
       const privateReply = sourceIsGroup && sourceChatId !== chatId && !chatId.endsWith('@g.us');
@@ -1385,17 +1434,7 @@ export class OperatorConsoleOperationsService {
       const aliases = sourceIsGroup || chatId.endsWith('@g.us') ? [] : await identities.savedPrivateAddresses(chatId) ?? [];
       const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
       if (!privateReply && !addresses.includes(sourceChatId)) throw forbidden();
-      const select = { waMsgId: true, authorWid: true, fromMe: true } as const;
-      let source = await this.db.waMessage.findFirst({
-        where: { runtimeBindingId, chatId: sourceIsGroup ? sourceChatId : { in: addresses }, waMsgId: quotedMessageId }, select
-      });
-      const key = parseSerializedWhatsAppMessageId(quotedMessageId);
-      if (!source && !sourceIsGroup && key && addresses.includes(key.remoteChatId)) {
-        const ids = addresses.map(remoteChatId => serializeWhatsAppMessageKey({ ...key, remoteChatId })!);
-        source = await this.db.waMessage.findFirst({
-          where: { runtimeBindingId, chatId: { in: addresses }, waMsgId: { in: ids } }, select
-        });
-      }
+      const source = await this.findOperatorMessage(runtimeBindingId, sourceChatId, body.content.quotedMessageId, addresses);
       if (!source) throw httpError(404, 'The quoted message is unavailable.');
       if (privateReply) {
         if (source.fromMe || !source.authorWid) throw forbidden();
@@ -3639,6 +3678,7 @@ export class OperatorConsoleOperationsService {
       ...(parsed.includeTimelineEvents ? { includeTimelineEventTargets: true } : {}) });
     const loaded = await archive.getMessageDetails({
       chatId: parsed.chatId, searchDocumentIds: page.items.map(item => item.searchDocumentId), includeExpired: false,
+      since: criteria.since, until: criteria.until, snapshotAt: new Date(page.pageInfo.asOf),
       stateAsOf: new Date(Math.min(new Date(page.pageInfo.asOf).getTime(), parsed.until ? parseIsoDate(parsed.until, 'until').getTime() - 1 : Infinity))
     });
     const byId = new Map(loaded.map(detail => [detail.searchDocumentId, detail]));

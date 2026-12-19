@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { archiveSendQuoteResolver } from '../src/platform/chatArchive/archiveSendQuote';
 import { WhatsmeowRpcAdapter } from '../src/platform/transport/whatsmeowRpcAdapter';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
+import { logger } from '../src/platform/logging/logger';
 import { requiredQuotePolicy } from '../src/platform/transport/transportTypes';
 
 const config = { WA_WHATSMEOW_DAEMON_URL: 'http://127.0.0.1:32145' } as AppConfig;
@@ -48,6 +49,25 @@ describe('archive quote resolver', () => {
       .rejects.toMatchObject({ certainty: 'not_sent', message: expect.stringContaining('Nothing was sent') });
     expect(raw).toHaveBeenCalledTimes(1);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed lookup and still refuses to send a required quote', async () => {
+    const error = new Error('Archive query failed');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    const fetchImpl = vi.fn<typeof fetch>();
+    const adapter = new WhatsmeowRpcAdapter(config, {
+      spawnDaemon: false,
+      fetchImpl,
+      resolveSendQuote: vi.fn().mockRejectedValue(error)
+    });
+    try {
+      await expect(adapter.sendText(pn, 'Reply', { quotePolicy: requiredQuotePolicy(requestedId) }))
+        .rejects.toMatchObject({ certainty: 'not_sent' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledExactlyOnceWith({ error }, 'Could not resolve the archived send quote');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('omits a suppressed optional quote and reports the omission in the receipt', async () => {
