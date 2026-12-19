@@ -103,7 +103,7 @@ export class CanonicalArchiveQuery {
         })))}::jsonb) AS w(chat text, binding text, starts timestamp, ends timestamp)
       ), eligible AS (
         SELECT d.id, d."chatId", d."runtimeBindingId", d.timestamp, d."paginationTimestamp",
-               d."firstArchivedAt", d."searchText", m."hasMedia", m."fromMe",
+               d."firstArchivedAt", d."searchText", m."hasMedia", m."fromMe", m."messageType", m."archiveViewOnce",
                CASE WHEN split_part(btrim(m."waMsgId"), '_', 2) = d."chatId"
                       AND btrim(m."waMsgId") ~ '^(true|false)_[^_]+_[^_]+(_.+)?$'
                     THEN split_part(btrim(m."waMsgId"), '_', 3)
@@ -145,7 +145,20 @@ export class CanonicalArchiveQuery {
         ? Prisma.sql`(${matches} OR "chatId" = ANY(${filters.titleMatches}::text[]))` : matches);
     }
     if (filters.mediaOnly) conditions.push(Prisma.sql`"hasMedia"`);
-    if (filters.targetKeys) conditions.push(Prisma.sql`"messageKey" = ANY(${filters.targetKeys}::text[])`);
+    if (filters.targetKeys) conditions.push(Prisma.sql`
+      "messageKey" = ANY(${filters.targetKeys}::text[])
+      AND "archiveViewOnce" IS NOT TRUE AND "messageType" NOT IN ('message_deleted', 'revoked')
+      AND NOT EXISTS (
+        SELECT 1 FROM "WaMessage" notice
+        JOIN "WaMessageReply" reply ON reply."waMessageId" = notice.id
+        WHERE notice."chatId" = canonical."chatId"
+          AND notice."runtimeBindingId" IN (SELECT binding FROM windows WHERE chat = canonical."chatId")
+          AND notice."messageType" IN ('message_deleted', 'revoked')
+          AND (CASE WHEN split_part(reply."targetWaMsgId", '_', 2) = canonical."chatId"
+                     AND reply."targetWaMsgId" ~ '^(true|false)_[^_]+_[^_]+(_.+)?$'
+                    THEN split_part(reply."targetWaMsgId", '_', 3)
+                    ELSE reply."targetWaMsgId" END) = canonical."messageKey"
+      )`);
     if (filters.seek) {
       const { at, id, direction } = filters.seek;
       const comparison = direction === 'lt' ? Prisma.sql`<` : Prisma.sql`>`;

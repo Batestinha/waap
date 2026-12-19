@@ -525,10 +525,11 @@ describe('archive web service authorization', () => {
     const replyTimestamp = new Date('2026-08-03T10:01:00.000Z');
     const targetTimestamp = new Date('2026-08-03T10:00:00.000Z');
     db.waMessageSearchDocument.count.mockResolvedValue(1);
-    db.waMessageSearchDocument.findMany
-      .mockResolvedValueOnce([{ id: 'reply-document', timestamp: replyTimestamp, paginationTimestamp: replyTimestamp }] as never)
-      .mockResolvedValueOnce([{ id: 'target-document', timestamp: targetTimestamp,
-        message: { waMsgId: 'raw-target-message-id' } }] as never);
+    db.waMessageSearchDocument.findMany.mockResolvedValueOnce([
+      { id: 'reply-document', timestamp: replyTimestamp, paginationTimestamp: replyTimestamp }
+    ] as never);
+    db.waMessage.findMany.mockResolvedValueOnce([{ waMsgId: 'raw-target-message-id', messageType: 'document',
+      runtimeBindingId: 'runtime', reply: null, searchDocument: { id: 'target-document', timestamp: targetTimestamp } }] as never);
     archive.getMessageDetail.mockImplementation(async ({ searchDocumentId }) => searchDocumentId === 'reply-document'
       ? {
           searchDocumentId, waMessageId: 'reply-row', waMsgId: 'raw-reply-message-id', chatId: 'retired@g.us',

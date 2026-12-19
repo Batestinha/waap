@@ -870,7 +870,7 @@ export class ChatArchiveWebService {
     const byId = new Map<string, ChatArchiveSearchResult>();
     for (const group of groups.values()) {
       for (const detail of await this.archiveFor(windows).getMessageDetails({ chatId: chat.chatId,
-        searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf: group.cutoff })) byId.set(detail.searchDocumentId, detail);
+        searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf: group.cutoff, resolveReplyCopies: false })) byId.set(detail.searchDocumentId, detail);
     }
     return byId;
   }
@@ -882,12 +882,10 @@ export class ChatArchiveWebService {
     const targetIds = [...new Set(ordered.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []))];
     const targetKey = (id: string) => documents.canonical ? archiveMessageKey(chat.chatId, id) : id;
     const targetKeys = [...new Set(targetIds.map(targetKey))];
+    const targetTime = { since: documents.filters.since, until: documents.filters.until };
     const targetRows = !targetKeys.length ? [] : documents.canonical
-      ? await documents.canonical.page({ targetKeys, snapshot }, 'asc', targetKeys.length)
-      : (await this.options.db.waMessageSearchDocument.findMany({
-        where: { AND: [documents.base, { chatId: chat.chatId, message: { is: { waMsgId: { in: targetKeys } } } }] },
-        select: { id: true, timestamp: true, message: { select: { waMsgId: true } } }
-      })).map(row => ({ ...row, messageKey: row.message.waMsgId }));
+      ? await documents.canonical.page({ targetKeys, snapshot, ...targetTime }, 'asc', targetKeys.length)
+      : await this.replyOriginalRows(chat, chatWindows, documents.base, targetKeys, targetTime, snapshot);
     const targetDetails = await this.loadDetails(targetRows, chat, chatWindows, now, until);
     const targetsById = new Map(targetRows.flatMap(target => {
       const detail = targetDetails.get(target.id);
@@ -900,6 +898,24 @@ export class ChatArchiveWebService {
         bodyText: publicMessageText(target.bodyText, target.mentions), messageType: target.messageType,
         authorIdentity: target.authorIdentity ?? replyTo.authorIdentity, hasMedia: target.hasMedia } } : safe;
     });
+  }
+
+  private async replyOriginalRows(chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput,
+    keys: string[], time: CanonicalArchiveFilters, snapshot?: Date) {
+    const deletionTypes = ['message_deleted', 'revoked'];
+    const rows = await this.options.db.waMessage.findMany({
+      where: { chatId: chat.chatId, runtimeBindingId: { in: windowBindings(windows) }, OR: [
+        { waMsgId: { in: keys }, messageType: { notIn: deletionTypes },
+          OR: [{ archiveViewOnce: null }, { archiveViewOnce: false }],
+          searchDocument: { is: { AND: [base, ...filterPredicates(time), ...(snapshot ? [{ firstArchivedAt: { lte: snapshot } }] : [])] } } },
+        { messageType: { in: deletionTypes }, reply: { is: { targetWaMsgId: { in: keys } } } }
+      ] },
+      select: { waMsgId: true, messageType: true, runtimeBindingId: true, reply: { select: { targetWaMsgId: true } },
+        searchDocument: { select: { id: true, timestamp: true } } }
+    });
+    const deleted = new Set(rows.filter(row => deletionTypes.includes(row.messageType)).map(row => row.reply?.targetWaMsgId));
+    return rows.flatMap(row => row.searchDocument && !deletionTypes.includes(row.messageType) && !deleted.has(row.waMsgId)
+      ? [{ ...row.searchDocument, runtimeBindingId: row.runtimeBindingId, messageKey: row.waMsgId }] : []);
   }
 
   private detailCutoff(row: { timestamp: Date; runtimeBindingId?: string }, chat: SelectedChat, windows: Window[], now: Date, until?: string): Date {

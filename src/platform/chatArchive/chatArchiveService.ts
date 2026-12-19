@@ -4,7 +4,7 @@ import type { ArchivedStickerMessage } from './archivedStickerSend';
 import { ChatArchiveSkipReason, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 import { createHash, randomUUID } from 'node:crypto';
-import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
+import { isSuppressedArchiveMessageId, SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { ChatContext as PrismaChatContext, EnrollmentStatus, Prisma, BotProfileKind, type PrismaClient, type BotProfile } from '@prisma/client';
 import { lineageBindings, type ArchiveView } from './chatArchiveLineage';
 import { prisma } from '../db/prisma';
@@ -260,6 +260,12 @@ export interface ChatArchiveMessageSelectionMetrics {
 
 interface ChatArchiveMessageDetailFilter {
   chatId: string;
+  /** Time bounds on quoted originals when the caller has already selected the detail rows. */
+  since?: Date | undefined;
+  until?: Date | undefined;
+  snapshotAt?: Date | undefined;
+  /** The member archive resolves its own originals with its windowed canonical reader. */
+  resolveReplyCopies?: boolean | undefined;
   /** Maximum event-state time for a separately authorized historical selection. */
   stateAsOf?: Date | undefined;
   includeExpired?: boolean | undefined;
@@ -1609,7 +1615,7 @@ export class ChatArchiveService {
       take: clampLimit(input.limit)
     });
 
-    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+    return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.searchWhere(input, true));
   }
 
   async searchHitCounts(input: ChatArchiveSearchInput): Promise<ChatArchiveSearchHitCount[]> {
@@ -1727,7 +1733,8 @@ export class ChatArchiveService {
   }
 
   private async searchWhere(
-    input: ChatArchiveSearchInput
+    input: ChatArchiveSearchInput,
+    forReplyTargets = false
   ): Promise<Prisma.WaMessageSearchDocumentWhereInput | null> {
     const query = normalizeBodyText(input.query);
     if (!query) {
@@ -1745,13 +1752,13 @@ export class ChatArchiveService {
       redactedAt: null,
       AND: [
         ...owner.and,
-        searchPredicate(query, input.mode ?? 'literal'),
+        ...(!forReplyTargets ? [searchPredicate(query, input.mode ?? 'literal')] : []),
         communityRootExclusion,
         expirationPredicate(input),
         await this.sensitiveMessageExclusion(),
         ...(chatIdFilter.kind === 'some' ? [{ chatId: { in: chatIdFilter.chatIds } }] : []),
-        ...(input.authorWid ? [{ authorWid: input.authorWid }] : []),
-        ...(input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
+        ...(!forReplyTargets && input.authorWid ? [{ authorWid: input.authorWid }] : []),
+        ...(!forReplyTargets && input.mentionedWid ? [{ mentions: { some: { mentionedWid: input.mentionedWid } } }] : []),
         ...(input.since ? [{ timestamp: { gte: input.since } }] : []),
         ...(input.until ? [{ timestamp: { lt: input.until } }] : [])
       ]
@@ -1774,7 +1781,10 @@ export class ChatArchiveService {
       ...(input.limit !== undefined ? { take: clampMessageListLimit(input.limit) } : {})
     });
 
-    return this.withAuthorIdentities(rows.map(toSearchResult), stateAsOf(input.until, input.now));
+    return this.withAuthorIdentities(rows, stateAsOf(input.until, input.now), () => this.messageListWhere({
+      chatId: input.chatId, chatIds: input.chatIds, includeCommunityRootGroups: input.includeCommunityRootGroups,
+      includeExpired: input.includeExpired, now: input.now, since: input.since, until: input.until, snapshotAt: input.snapshotAt
+    }));
   }
 
   /**
@@ -1932,7 +1942,8 @@ export class ChatArchiveService {
     if (!row) {
       return null;
     }
-    const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.stateAsOf ?? input.now ?? new Date());
+    const [result] = await this.withAuthorIdentities([row], input.stateAsOf ?? input.now ?? new Date(),
+      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input));
     return result ?? null;
   }
 
@@ -1972,7 +1983,7 @@ export class ChatArchiveService {
     if (!row) {
       return null;
     }
-    const [result] = await this.withAuthorIdentities([toSearchResult(row)], input.now ?? new Date());
+    const [result] = await this.withAuthorIdentities([row], input.now ?? new Date(), async () => where);
     return result ?? null;
   }
 
@@ -2110,7 +2121,8 @@ export class ChatArchiveService {
     const rows = await this.db.waMessageSearchDocument.findMany({
       where: { AND: [where, { id: { in: ids } }] }, include: archiveRowInclude()
     });
-    return this.withAuthorIdentities(rows.map(toSearchResult), input.stateAsOf ?? input.now ?? new Date(),
+    return this.withAuthorIdentities(rows, input.stateAsOf ?? input.now ?? new Date(),
+      input.resolveReplyCopies === false ? undefined : () => this.messageListWhere(input),
       this.readBindings && this.readBindings.length > 1
         ? { chatId, bindingByTarget: new Map(rows.map(row => [row.message.waMsgId, row.runtimeBindingId])) }
         : undefined);
@@ -3586,11 +3598,120 @@ export class ChatArchiveService {
     };
   }
 
-  private async withAuthorIdentities(
+  private async fillReplyCopies(
+    rows: ArchiveRow[],
     results: ChatArchiveSearchResult[],
-    objectStateAsOf: Date = new Date(),
+    visibility: () => Promise<Prisma.WaMessageSearchDocumentWhereInput | null>
+  ): Promise<void> {
+    const pending = results.flatMap((result, index) => {
+      const reply = result.replyTo;
+      if (!reply || GROUP_HISTORY_DELETE_TYPES.includes(result.messageType)
+        || (reply.bodyText != null && reply.authorWid != null && reply.messageType != null && reply.hasMedia != null)) return [];
+      const { chatId, runtimeBindingId } = rows[index]!;
+      const parsed = parseSerializedWhatsAppMessageId(reply.messageId);
+      if (parsed && parsed.remoteChatId !== chatId) return [];
+      return [{ reply, chatId, runtimeBindingId, group: chatId.endsWith('@g.us'), key: archiveMessageKey(chatId, reply.messageId) }];
+    });
+    if (!pending.length) return;
+    const visible = await visibility();
+    if (!visible) return;
+
+    const matchesByChat = new Map<string, { chatId: string; runtimeBindingId?: string; ids: Set<string>; prefixes: Set<string> }>();
+    for (const { chatId, group, key, reply, runtimeBindingId } of pending) {
+      const scope = JSON.stringify([chatId, group ? undefined : runtimeBindingId]);
+      const matches = matchesByChat.get(scope) ?? {
+        chatId, ...(group ? {} : { runtimeBindingId }), ids: new Set<string>(), prefixes: new Set<string>()
+      };
+      matches.ids.add(reply.messageId);
+      if (group) {
+        matches.ids.add(key);
+        for (const direction of ['true', 'false']) {
+          const id = `${direction}_${chatId}_${key}`;
+          matches.ids.add(id);
+          matches.prefixes.add(`${id}_`);
+        }
+      }
+      matchesByChat.set(scope, matches);
+    }
+    const targetMatches = (field: 'waMsgId' | 'targetWaMsgId') => [...matchesByChat.values()].map(({ ids, prefixes, ...scope }) => {
+      const OR = [{ [field]: { in: [...ids] } }, ...[...prefixes].map(startsWith => ({ [field]: { startsWith } }))];
+      return field === 'waMsgId' ? { ...scope, OR } : { ...scope, reply: { is: { OR } } };
+    });
+    const bindingFilter = this.readBindingFilter();
+    const candidates = await this.db.waMessage.findMany({
+      where: { runtimeBindingId: bindingFilter, OR: [
+        { searchDocument: { is: visible }, AND: [{ OR: [{ archiveViewOnce: null }, { archiveViewOnce: false }] }],
+          archiveDisposition: { notIn: ['technical_hidden', 'unsupported_diagnostic'] },
+          messageType: { notIn: ['authentication-code', ...GROUP_HISTORY_DELETE_TYPES] },
+          OR: targetMatches('waMsgId') },
+        { messageType: { in: GROUP_HISTORY_DELETE_TYPES },
+          OR: targetMatches('targetWaMsgId') }
+      ] },
+      select: { runtimeBindingId: true, chatId: true, waMsgId: true, authorWid: true, messageType: true, hasMedia: true,
+        searchDocument: { select: { bodyText: true } }, reply: { select: { targetWaMsgId: true } } },
+      orderBy: [{ timestamp: 'desc' }, { waMsgId: 'asc' }, { runtimeBindingId: 'asc' }]
+    });
+
+    const sharedSuppressions = new Set<string>();
+    const suppressionsByBinding = new Map<string, Set<string>>();
+    if (typeof bindingFilter !== 'string' && candidates.length) {
+      const providerIds = uniqueStrings(candidates.flatMap(row => [row.waMsgId, row.reply?.targetWaMsgId ?? ''])
+        .map(id => parseSerializedWhatsAppMessageId(id)?.stanzaId ?? id));
+      const suppressions = await this.db.sensitiveMessageSuppression.findMany({
+        where: { runtimeBindingId: bindingFilter, providerMessageId: { in: providerIds } },
+        select: { runtimeBindingId: true, providerMessageId: true }
+      });
+      for (const { runtimeBindingId, providerMessageId } of suppressions) {
+        sharedSuppressions.add(providerMessageId);
+        const ids = suppressionsByBinding.get(runtimeBindingId) ?? new Set<string>();
+        ids.add(providerMessageId);
+        suppressionsByBinding.set(runtimeBindingId, ids);
+      }
+    }
+
+    const matchKey = (chatId: string, id: string, bindingId?: string) =>
+      JSON.stringify([chatId, bindingId, bindingId === undefined ? archiveMessageKey(chatId, id) : id]);
+    const originals = new Map<string, typeof candidates>();
+    const deleted = new Set<string>();
+    for (const row of candidates) {
+      const group = row.chatId.endsWith('@g.us');
+      const bindingId = group ? undefined : row.runtimeBindingId;
+      if (GROUP_HISTORY_DELETE_TYPES.includes(row.messageType)) {
+        if (row.reply) deleted.add(matchKey(row.chatId, row.reply.targetWaMsgId, bindingId));
+      } else {
+        const suppressed = group ? sharedSuppressions : suppressionsByBinding.get(row.runtimeBindingId);
+        if (suppressed && (isSuppressedArchiveMessageId(row.waMsgId, suppressed)
+          || (row.reply && isSuppressedArchiveMessageId(row.reply.targetWaMsgId, suppressed)))) continue;
+        const key = matchKey(row.chatId, row.waMsgId, bindingId);
+        const matches = originals.get(key) ?? [];
+        matches.push(row);
+        originals.set(key, matches);
+      }
+    }
+    for (const { reply, chatId, runtimeBindingId, group } of pending) {
+      const key = matchKey(chatId, reply.messageId, group ? undefined : runtimeBindingId);
+      if (deleted.has(key)) continue;
+      const matches = originals.get(key) ?? [];
+      const original = matches.find(row => row.runtimeBindingId === runtimeBindingId && row.waMsgId === reply.messageId)
+        ?? (group ? matches.find(row => row.runtimeBindingId === runtimeBindingId &&
+          parseSerializedWhatsAppMessageId(row.waMsgId)?.fromMe === parseSerializedWhatsAppMessageId(reply.messageId)?.fromMe)
+          ?? matches.find(row => row.runtimeBindingId !== runtimeBindingId) : undefined);
+      if (!original?.searchDocument) continue;
+      reply.bodyText ??= original.searchDocument.bodyText;
+      reply.authorWid ??= original.authorWid;
+      reply.messageType ??= original.messageType;
+      reply.hasMedia ??= original.hasMedia;
+    }
+  }
+
+  private async withAuthorIdentities(
+    rows: ArchiveRow[],
+    objectStateAsOf: Date,
+    replyVisibility: (() => Promise<Prisma.WaMessageSearchDocumentWhereInput | null>) | undefined,
     shared?: { chatId: string; bindingByTarget: ReadonlyMap<string, string> }
   ): Promise<ChatArchiveSearchResult[]> {
+    const results = rows.map(toSearchResult);
+    if (replyVisibility) await this.fillReplyCopies(rows, results, replyVisibility);
     const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
     const targetByKey = new Map(targetMessageIds.map(id => [shared ? archiveMessageKey(shared.chatId, id) : id, id]));
     const keys = [...targetByKey.keys()];

@@ -247,6 +247,15 @@ database('archive scope and read isolation with PostgreSQL', () => {
     expect(updatedTranscript.html).toContain(`data-archive-reaction-target="${outgoing.id}"`);
     const sendMarkup = updatedTranscript.html.split('data-archive-copy-text="Original bot send"')[1];
     expect(sendMarkup?.split('</article>')[0]).toContain('message-row incoming');
+
+    await db.waMessage.create({ data: {
+      runtimeBindingId: observer.id, chatId, waMsgId: 'DELETION-STANZA', timestamp: reactionAt, messageType: 'message_deleted',
+      reply: { create: { targetWaMsgId: outgoingId } }
+    } });
+    const afterDeletion = await read({ op: 'messages', query: 'Reply to bot send' });
+    const deletionPage = chatArchiveWebMessagesSchema.parse((afterDeletion as { body: unknown }).body);
+    expect(deletionPage.items).toHaveLength(1);
+    expect(deletionPage.items[0]?.reply).toBeUndefined();
   });
 
   it('requires local chat membership evidence for centrally authorized reads and preserves identity and scope boundaries', async () => {
