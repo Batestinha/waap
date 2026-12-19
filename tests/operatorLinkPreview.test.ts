@@ -15,6 +15,7 @@ vi.mock('node:https', () => ({ get: network.get }));
 
 const publicIp = { address: '93.184.216.34', family: 4 };
 const url = 'https://example.test/guide';
+const bodyLimit = 1024 * 1024;
 
 function respond(statusCode: number, headers: Response['headers'], ...body: Array<string | Buffer>) {
   return (_url: URL, _options: RequestOptions, receive: (response: Response) => void) => {
@@ -103,15 +104,45 @@ it('keeps Unicode titles sendable and declines metadata without a title', async 
   await expect(fetchOperatorLinkPreview(url)).resolves.toBeNull();
 });
 
-it('caps the streamed body and requires an HTML content type', async () => {
-  const body = Buffer.alloc(512 * 1024, 32);
+it('returns metadata from the first MiB despite a larger Content-Length', async () => {
+  const body = Buffer.alloc(bodyLimit + 10, 32);
+  body.write('<title>Trilho 🌍</title>');
+  body.write('🌍', bodyLimit - 1);
+  network.get.mockImplementationOnce(respond(200, {
+    'content-type': 'text/html', 'content-length': String(body.length)
+  }, body));
+  await expect(fetchOperatorLinkPreview(url)).resolves.toEqual({ title: 'Trilho 🌍', description: '' });
+});
+
+it.each([
+  ['', '<title>Late title</title>'],
+  ['<title>Cut title', '</title>'],
+  ['<meta property="og:title" content="Cut title"', '>'],
+  ['<div data-html=\'<meta property="og:title" content="Inside an unfinished attribute">', "'>"]
+])('ignores a title or a tag crossing the byte limit (%s)', async (beforeLimit, afterLimit) => {
+  network.get.mockImplementationOnce(html(' '.repeat(bodyLimit - Buffer.byteLength(beforeLimit)) + beforeLimit + afterLimit));
+  await expect(fetchOperatorLinkPreview(url)).resolves.toBeNull();
+});
+
+it('destroys a response at exactly the limit while the body is still open', async () => {
+  const body = Buffer.alloc(bodyLimit, 32);
   body.write('<title>Trail map</title>');
-  network.get.mockImplementationOnce(respond(200, { 'content-type': 'text/html' }, body))
-    .mockImplementationOnce(respond(200, { 'content-type': 'text/html' }, body, ' '))
-    .mockImplementationOnce(respond(200, { 'content-type': 'text/html', 'content-length': String(body.length + 1) }, body))
-    .mockImplementationOnce(respond(200, { 'content-type': 'text/plain' }, body));
-  await expect(fetchOperatorLinkPreview(url)).resolves.toMatchObject({ title: 'Trail map' });
-  for (let i = 0; i < 3; i++) await expect(fetchOperatorLinkPreview(url)).resolves.toBeNull();
+  const response = Object.assign(new Readable({ read() {} }), {
+    statusCode: 200, headers: { 'content-type': 'text/html' }
+  });
+  response.push(body);
+  network.get.mockImplementationOnce((_url, _options, receive) => {
+    queueMicrotask(() => receive(response));
+    return new EventEmitter();
+  });
+  await expect(fetchOperatorLinkPreview(url)).resolves.toEqual({ title: 'Trail map', description: '' });
+  expect(response.destroyed).toBe(true);
+  expect(response.readableEnded).toBe(false);
+});
+
+it('requires an HTML content type', async () => {
+  network.get.mockImplementationOnce(respond(200, { 'content-type': 'text/plain' }, '<title>Trail map</title>'));
+  await expect(fetchOperatorLinkPreview(url)).resolves.toBeNull();
 });
 
 it('includes DNS and redirect time in the same five-second budget', async () => {

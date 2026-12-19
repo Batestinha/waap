@@ -1481,14 +1481,18 @@ export class OperatorConsoleOperationsService {
     const queue = createOutboxDeliveryQueue(this.configForRuntime(context));
     try {
       const outboxId = await new OutboxService(this.db,new PrismaAuditLogger(this.db),context.runtimeBindingId,{wake:createOutboxWakeCallback(queue)}).enqueue({dedupeKey,chatId:body.chatId,payload,deliveryClass:'INTERACTIVE'});
+      let draftCleanupFailed = false;
       if (body.draftUpdatedAt !== undefined) {
         await writeComposerDraft(this.db, { operatorId: operatorPrincipalId, whatsAppAccountId: context.whatsAppAccountId, chatId: body.chatId },
           { updatedAt: body.draftUpdatedAt, draft: null })
-          .catch(() => { throw httpError(503, 'The message was queued, but its draft could not be cleared.'); });
+          .catch(() => {
+            draftCleanupFailed = true;
+            logger.warn({ outboxId }, 'Could not clear the composer draft after queueing an operator message');
+          });
       }
       // enqueue records the operator atomically with the message.
       await this.auditOperatorConsoleSystemAction('operator_console.message.queued',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,outboxId,operatorPrincipalId,kind:body.content.kind});
-      return {outboxId,status:'queued'};
+      return {outboxId,status:'queued',...(draftCleanupFailed ? { draftCleanupFailed: true } : {})};
     } finally { await queue.close(); }
   }
 

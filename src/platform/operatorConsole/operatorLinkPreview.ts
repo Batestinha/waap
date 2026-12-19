@@ -1,12 +1,13 @@
 import { lookup } from 'node:dns/promises';
 import { get } from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { StringDecoder } from 'node:string_decoder';
 import { z } from 'zod';
 import { messagePreviewLimits, parsePreviewUrl } from '../whatsappControls/messagePreviewUrl';
 import { createKeyedResultCache } from './keyedResultCache';
 
 const deadlineMs = 5_000;
-const maxBytes = 512 * 1024;
+const maxBytes = 1024 * 1024;
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const previewInput = z.object({ url: z.string().max(messagePreviewLimits.url) }).strict();
 type Metadata = { title: string; description: string };
@@ -54,12 +55,13 @@ function plainText(value: string, limit: number): string {
 function metadata(html: string): Metadata | null {
   const fields = new Map<string, string>();
   let title = '';
-  // Skip comments and raw-text elements. A quoted ">" is part of an attribute.
-  const tokens = /<!--[^]*?(?:-->|$)|<(script|style|template|textarea|title)\b(?:[^'"<>]|"[^"]*"|'[^']*')*>([^]*?)(?:<\/\1\s*>|$)|<\/?[a-z](?:[^'"<>]|"[^"]*"|'[^']*')*>/gi;
+  // Skip comments and raw-text elements. Consume an incomplete trailing tag, including quoted attributes.
+  const tokens = /<!--[^]*?(?:-->|$)|<(script|style|template|textarea|title)\b(?:[^'"<>]|"[^"]*"|'[^']*')*>([^]*?)(?:(<\/\1\s*>)|$)|<\/?[a-z](?:[^'"<>]|"[^"]*"|'[^']*')*>|(<\/?[a-z](?:[^'"<>]|"[^"]*"|'[^']*')*(?:"[^"]*|'[^']*)?$)/gi;
   for (const match of html.matchAll(tokens)) {
     const tag = match[0];
+    if (match[4]) break;
     if (/^<\/?body\b|^<\/head\b/i.test(tag)) break;
-    if (match[1]?.toLowerCase() === 'title' && !title) title = match[2] ?? '';
+    if (match[1]?.toLowerCase() === 'title' && match[3] && !title) title = match[2] ?? '';
     if (!/^<meta[\s/>]/i.test(tag)) continue;
     const attributes = new Map<string, string>();
     for (const attr of tag.slice(5, -1).matchAll(/([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
@@ -90,19 +92,21 @@ function requestPreview(url: URL, hostname: string, address: string, signal: Abo
           return;
         }
         if (response.statusCode !== 200 || response.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'text/html' ||
-          (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity') ||
-          Number(response.headers['content-length']) > maxBytes) {
+          (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) {
           resolve(null);
           return;
         }
-        const chunks: Buffer[] = [];
-        let size = 0;
-        for await (const chunk of response as AsyncIterable<Buffer>) {
-          size += chunk.length;
-          if (size > maxBytes) { resolve(null); return; }
-          chunks.push(chunk);
+        const decoder = new StringDecoder('utf8');
+        let html = '';
+        let remaining = maxBytes;
+        for await (const chunk of response.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+          const bytes = chunk.subarray(0, remaining);
+          html += decoder.write(bytes);
+          remaining -= bytes.length;
+          if (remaining === 0) break;
         }
-        resolve({ html: Buffer.concat(chunks, size).toString('utf8') });
+        if (remaining > 0) html += decoder.end();
+        resolve({ html });
       } catch (error) {
         reject(error);
       } finally {

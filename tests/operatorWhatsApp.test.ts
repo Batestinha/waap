@@ -3,12 +3,44 @@ import {notificationSourceFromAudit} from '../src/platform/operatorConsole/notif
 import { describe,expect,it,vi } from 'vitest';
 import { operatorChatIdSchema,operatorContentSchema,operatorSendSchema,chatOperationSchema,operatorGroupJoinSchema } from '../src/platform/operatorConsole/whatsappOperations';
 import { OutboxService } from '../src/platform/outbox/outboxService';
+import { logger } from '../src/platform/logging/logger';
 import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
 import { createDefaultOperatorConsoleModules } from '../src/platform/operatorConsole/defaultModules';
 import { conversationBackSearch } from '../src/platform/operatorConsole/client/src/app/paths';
 
 const requestId='57958ee1-7f68-4406-94e9-9e4166d793ab';
 describe('operator WhatsApp boundaries',() => {
+  it('accepts a queued send and logs only its outbox ID when clearing the draft fails', async () => {
+    const target = { runtimeBindingId: 'runtime', chatId: 'group@g.us' };
+    const text = 'Private draft text';
+    const clearDraft = vi.fn().mockRejectedValue(new Error(text));
+    const audit = vi.fn();
+    const service = Object.create(OperatorConsoleOperationsService.prototype) as OperatorConsoleOperationsService;
+    Object.assign(service, {
+      db: { outboxMessage: { findUnique: vi.fn().mockResolvedValue(null) }, $executeRaw: clearDraft },
+      runtimeContextFromBody: vi.fn().mockResolvedValue({ runtimeBindingId: target.runtimeBindingId, whatsAppAccountId: 'account' }),
+      executeRuntimeBridgeActionForBinding: vi.fn().mockResolvedValue({ allowed: true }),
+      configForRuntime: () => ({ RUNTIME_BINDING_ID: target.runtimeBindingId }),
+      auditOperatorConsoleSystemAction: audit
+    });
+    const enqueue = vi.spyOn(OutboxService.prototype, 'enqueue').mockResolvedValue('queued-id');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      await expect(service.operatorSend({ ...target, requestId, draftUpdatedAt: Date.now(),
+        content: { kind: 'text', text }
+      }, 'owner')).resolves.toEqual({ outboxId: 'queued-id', status: 'queued', draftCleanupFailed: true });
+      expect(enqueue).toHaveBeenCalledOnce();
+      expect(clearDraft).toHaveBeenCalledOnce();
+      expect(enqueue.mock.invocationCallOrder[0]).toBeLessThan(clearDraft.mock.invocationCallOrder[0]!);
+      expect(warn).toHaveBeenCalledExactlyOnceWith({ outboxId: 'queued-id' },
+        'Could not clear the composer draft after queueing an operator message');
+      expect(audit).toHaveBeenCalledWith('operator_console.message.queued', expect.objectContaining({ outboxId: 'queued-id' }));
+    } finally {
+      enqueue.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it('backs out one chat level at a time without losing the account or list filter', () => {
     const context = 'account=a&runtimeBindingId=b&filter=people';
     const detail = new URLSearchParams(context + '&chatId=c&panel=settings&info=bots&linkedPlugin=p');

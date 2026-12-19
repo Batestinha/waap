@@ -6,6 +6,7 @@ import { ComposerEditor } from './ComposerEditor';
 import { MessageComposer } from './MessageComposer';
 import { useMessageMenu, type EditSelection } from './useMessageMenu';
 import type { ComposerValue } from './composerDocument';
+import type { StoredComposerDraft } from '../../../../operatorComposerDrafts';
 
 const hooks = vi.hoisted(() => ({ ref: vi.fn(), state: vi.fn(), effect: vi.fn() }));
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -173,6 +174,45 @@ it('sends immediately while a preview is pending and clears the stored draft ver
   await vi.advanceTimersByTimeAsync(2000);
   expect(request.mock.calls.some(([path, options]) => path.endsWith('link-preview') || options?.method === 'PUT')).toBe(false);
   box.unmount();
+});
+
+it('retries the sent draft deletion once so the stored text stays cleared on reload', async () => {
+  const { request } = fixture();
+  const text = 'Saved draft';
+  const updatedAt = Date.now() - 15000;
+  const sendPath = '/api/v1/whatsapp/messages';
+  const draftPath = '/api/v1/whatsapp/composer-draft';
+  let stored: StoredComposerDraft = { updatedAt, draft: { text, mentions: [], mentionAll: false, reply: null } };
+  const original = request.getMockImplementation()!;
+  request.mockImplementation(async (path, options) => {
+    if (path === sendPath) return { status: 'queued', draftCleanupFailed: true } as never;
+    if (path === draftPath && options?.method === 'PUT') {
+      const { updatedAt, draft } = options.bodyJson as StoredComposerDraft;
+      stored = { updatedAt, draft };
+      return { accepted: true } as never;
+    }
+    if (path.startsWith(draftPath + '?')) return { stored } as never;
+    return original(path, options);
+  });
+  const box = mount();
+  box.render();
+  await advance();
+  expect(box.editor().value.text).toBe(text);
+  box.press('Send');
+  await advance();
+  expect(box.editor().value.text).toBe('');
+  box.unmount();
+  sessionDrafts.clear();
+
+  const reloaded = mount();
+  reloaded.render();
+  await advance();
+  expect(reloaded.editor().value.text).toBe('');
+  expect(request.mock.calls.filter(([path]) => path === sendPath)).toHaveLength(1);
+  expect(request.mock.calls.filter(([path]) => path === draftPath)).toEqual([[draftPath, {
+    method: 'PUT', keepalive: true, bodyJson: { runtimeBindingId, chatId, updatedAt, draft: null }
+  }]]);
+  reloaded.unmount();
 });
 
 it('restores text, mention tokens and reply, and saves after two seconds, on clear, and on leaving', async () => {

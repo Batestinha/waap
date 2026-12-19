@@ -433,10 +433,18 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     if(request.current?.body !== fingerprint)request.current={body:fingerprint,id:crypto.randomUUID()};
     const local = draftSession.current;
     const draftUpdatedAt = local?.updatedAt || undefined;
+    const target = { runtimeBindingId: props.runtimeBindingId, chatId: props.chatId };
     presence.stop();
     setBusy(true);setFailure('');
     try {
-      await api('/api/v1/whatsapp/messages',{method:'POST',bodyJson:{runtimeBindingId:props.runtimeBindingId,chatId:props.chatId,requestId:request.current.id,content,draftUpdatedAt}});
+      const result = await api<{ draftCleanupFailed?: boolean }>('/api/v1/whatsapp/messages', {
+        method: 'POST', bodyJson: { ...target, requestId: request.current.id, content, draftUpdatedAt }
+      });
+      if (result?.draftCleanupFailed && draftUpdatedAt !== undefined && local?.generation === sessionDrafts.generation()) {
+        // The sent draft's timestamp lets the retry clear that version without overwriting a newer edit.
+        void api(draftPath, { method: 'PUT', keepalive: true,
+          bodyJson: { ...target, updatedAt: draftUpdatedAt, draft: null } }).catch(() => {});
+      }
       if (local && local.generation === sessionDrafts.generation() && (local.updatedAt || undefined) === draftUpdatedAt &&
           (sessionDrafts.composerMark(startedKey)?.updatedAt ?? 0) <= local.updatedAt) {
         window.clearTimeout(local.timer);
