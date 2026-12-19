@@ -1,4 +1,5 @@
-import { ProfilePicturePicker } from '../../components/ProfilePicturePicker';
+import { accountPictureLimit } from '../../components/encodeProfilePicture';
+import { PicturePicker } from '../../components/PicturePicker';
 import { useState } from 'react';
 import { Alert, Button, Input, ConfirmAction, ComboBox, Space, Switch } from '#ui';
 import { Link } from 'react-router-dom';
@@ -77,7 +78,8 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
         <SettingRow label="Picture" help="Choose a JPEG, PNG or WebP. WAAP automatically sizes it for WhatsApp.">
           {bot.avatar && <><img src={bot.avatar} width={48} height={48} alt={bot.name} />
             <Button disabled={busy} onClick={() => change({ ...edit, avatar: null })}>Remove picture</Button></>}
-          <ProfilePicturePicker key={bot.id} disabled={busy} onApply={avatar => void change({ ...edit, avatar })} />
+          <PicturePicker key={bot.id} disabled={busy} maxBase64={accountPictureLimit}
+            onApply={({ url }) => void change({ ...edit, avatar: url })} />
         </SettingRow>
         <SettingRow label={account?.name ?? 'Account unavailable'} help="Stop both senders and transfer any managed communities first. The bot’s name and picture will carry over when the new account connects.">
           <ComboBox aria-label="Replacement account" placeholder="Choose a linked account" className="full-width" searchable searchField="label"
