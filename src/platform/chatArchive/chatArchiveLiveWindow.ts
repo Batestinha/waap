@@ -8,7 +8,7 @@ export function archiveLiveOverlap(since: Date) {
   };
 }
 
-export function isRecentArchiveArrival(row: { timestamp: Date; firstArchivedAt: Date }): boolean {
+function isRecentArchiveArrival(row: { timestamp: Date; firstArchivedAt: Date }): boolean {
   return row.firstArchivedAt.getTime() - row.timestamp.getTime() <= LIVE_ARRIVAL_MS;
 }
 

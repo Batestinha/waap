@@ -11,8 +11,16 @@ function row(id: string, timestamp = sent, messageType = 'media', firstArchivedA
     message: { messageType, hasMedia: messageType === 'image', archiveDisposition: 'user_content' } };
 }
 
+type TimeRange = { gte: Date; lte: Date };
+
 function fixture(...rows: ReturnType<typeof row>[]) {
-  const findMany = vi.fn(async () => rows);
+  const findMany = vi.fn(async ({ where }: {
+    where: { AND: [unknown, { timestamp: TimeRange; firstArchivedAt?: TimeRange }] };
+  }) => {
+    const [, { timestamp, firstArchivedAt }] = where.AND;
+    return rows.filter(row => row.timestamp >= timestamp.gte && row.timestamp <= timestamp.lte
+      && (!firstArchivedAt || (row.firstArchivedAt >= firstArchivedAt.gte && row.firstArchivedAt <= firstArchivedAt.lte)));
+  });
   const archive = new ChatArchiveService({
     waMessageSearchDocument: { findMany },
     sensitiveMessageSuppression: { findMany: vi.fn(async () => []) }
@@ -73,10 +81,43 @@ describe('chat archive live arrivals', () => {
     expect(live.bubbles(newer)).toContainEqual(expect.objectContaining({ id: photo.id, liveArrival: true }));
     expect(live.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ AND: expect.arrayContaining([{
-        timestamp: { gte: new Date('2026-12-19T09:58:01Z'), lte: newer },
-        firstArchivedAt: { gte: new Date('2026-12-19T09:58:01Z'), lte: new Date('2026-12-19T10:02:01Z') }
+        timestamp: { gte: new Date('2026-12-19T09:58:01Z'), lte: newer }
       }]) })
     }));
+  });
+
+  it('renders messages archived after an outage in the live window', () => {
+    const archivedAt = new Date('2026-12-19T10:50:00Z');
+    const head = row('head', sent, 'chat');
+    const first = row('first-missed', newer, 'chat', archivedAt);
+    const last = row('last-missed', new Date('2026-12-19T10:40:00Z'), 'chat', archivedAt);
+    const imported = row('old-import', new Date('2026-12-19T09:57:00Z'), 'chat', archivedAt);
+
+    expect(fixture(head, first, last, imported).bubbles().map(bubble => bubble.id))
+      .toEqual([head.id, first.id, last.id]);
+  });
+
+  it('changes the poll key for late rows at and behind the head and keeps it stable on idle polls', async () => {
+    const archivedAt = new Date('2026-12-19T10:50:00Z');
+    const head = row('head', sent, 'chat');
+    const lateHead = row('late-head', new Date('2026-12-19T10:40:00Z'), 'chat', archivedAt);
+    const behind = row('late-behind', new Date('2026-12-19T10:39:59Z'), 'chat', archivedAt);
+    const before = await fixture(head).poll();
+    const advanced = await fixture(lateHead, head).poll();
+    expect(advanced?.key).not.toBe(before?.key);
+
+    const live = fixture(lateHead, head, behind);
+    const changed = await live.poll();
+    expect(changed?.at).toBe(advanced?.at);
+    expect(changed?.key).not.toBe(advanced?.key);
+    expect(await live.poll()).toEqual(changed);
+
+    vi.setSystemTime(new Date('2026-12-19T11:50:00Z'));
+    try {
+      expect(await live.poll()).toEqual(changed);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('skips an old history image even when it is archived at the head timestamp', async () => {

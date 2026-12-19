@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isOverlappingArchiveArrival, isRecentArchiveArrival } from './chatArchiveLiveWindow';
+import { isOverlappingArchiveArrival } from './chatArchiveLiveWindow';
 import {
   chatArchiveMessageTypeLabel,
   formatChatArchiveAuthor,
@@ -137,8 +137,7 @@ export function buildChatArchiveTranscript(
     const arrival = message.firstArchivedAt && { timestamp: message.timestamp, firstArchivedAt: message.firstArchivedAt };
     const liveArrival = liveSince && arrival && isOverlappingArchiveArrival(arrival, liveSince)
       && (!options.until || message.timestamp < options.until);
-    const messageInWindow = timestampInTranscriptWindow(message.timestamp, options)
-      && (!live || !arrival || isRecentArchiveArrival(arrival));
+    const messageInWindow = timestampInTranscriptWindow(message.timestamp, options);
     const reactionsInWindow = message.reactions
       .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options));
     const stateInWindow = (message.objectStateEvents ?? [])

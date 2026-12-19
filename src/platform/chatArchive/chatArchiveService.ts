@@ -30,7 +30,7 @@ import {
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../tenancy/accountTenant';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey, whatsAppMessageIdLookup } from '../transport/messageIds';
 import { archiveMessageKey } from './chatArchiveMessageKey';
-import { archiveLiveOverlap, isRecentArchiveArrival } from './chatArchiveLiveWindow';
+import { archiveLiveOverlap } from './chatArchiveLiveWindow';
 import type { ArchiveBindingWindow } from './chatArchiveWebMessageQuery';
 import { comparePollVoteRevisions } from '../transport/pollVoteOrdering';
 import { LocalChatArchiveMediaStore, type ChatArchiveMediaStore } from './chatArchiveMediaStore';
@@ -2323,13 +2323,14 @@ export class ChatArchiveService {
     Promise<Prisma.WaMessageSearchDocumentWhereInput | null>) {
     const where = await visibility;
     if (!where) return [];
-    const rows = await this.db.waMessageSearchDocument.findMany({
-      where: { AND: [where, archiveLiveOverlap(edge)] },
+    const { timestamp } = archiveLiveOverlap(edge);
+    // Anchor the poll to message time so delayed writes count and idle keys stay stable.
+    return this.db.waMessageSearchDocument.findMany({
+      where: { AND: [where, { timestamp }] },
       orderBy: { id: 'asc' },
       select: { id: true, timestamp: true, firstArchivedAt: true, storedAt: true,
         message: { select: { messageType: true, hasMedia: true, archiveDisposition: true } } }
     });
-    return rows.filter(isRecentArchiveArrival);
   }
 
   async countMessages(input: ChatArchiveListMessagesInput = {}): Promise<number> {
