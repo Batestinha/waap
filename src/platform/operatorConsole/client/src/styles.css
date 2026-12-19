@@ -3215,7 +3215,7 @@ dt {
    headers, settings sections, plain status words, technical details folded away.
    --------------------------------------------------------------------------- */
 .m-page { display:flex; flex-direction:column; gap:18px; min-width:0; }
-.m-page-narrow { max-width:980px; }
+
 .m-status { display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:500; color:var(--console-text-soft); white-space:nowrap; }
 .m-status-dot { width:8px; height:8px; border-radius:50%; background:var(--console-text-faint); flex-shrink:0; }
 .m-status-ok .m-status-dot { background:var(--console-ok); box-shadow:0 0 0 3px color-mix(in srgb, var(--console-accent) 16%, transparent); }
@@ -3646,7 +3646,7 @@ button.m-row-main { cursor:pointer; }
 .whatsapp-web-mode-menu-item small { color:var(--console-text-muted); font-size:12px; font-weight:400; }
 /* The ways to open the native UI (Primary, Web), the recommended one first. */
 .native-ui-chooser { display: flex; flex: 1; min-height: 0; overflow: auto; padding: 16px; }
-.native-ui-chooser > div { width: min(100%, 760px); margin: auto; text-align: center; }
+.native-ui-chooser > div { width: min(100%, var(--operator-picker-width)); margin: auto; text-align: center; }
 .native-ui-chooser h2 { font-size: 22px; font-weight: 600; line-height: 1.25; }
 .native-ui-chooser .native-ui-open-choices { margin-block-start: 16px; }
 .native-ui-chooser p { color: var(--console-text-soft); overflow-wrap: anywhere; }
@@ -3705,7 +3705,7 @@ button.m-row-main { cursor:pointer; }
 
 .whatsapp-info {
   --info-line: var(--console-border);
-  max-width: 760px;
+  max-width: var(--operator-group-width);
   margin: 0 auto;
 }
 .whatsapp-info-profile {
@@ -4377,7 +4377,7 @@ button.conversation-preview-message {
 .language-pack-options[open] summary { margin-bottom: 8px; }
 
 .attention-health { margin-top: 24px; }
-.diagnostics-sections > :not(summary) { margin-top: 18px; }
+
 .diagnostics-disclosure summary, .work-queues summary { cursor: pointer; padding: 8px 0; color: var(--console-text-soft); }
 .diagnostics-list .m-row-heading strong, .work-queue-items .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
 .diagnostics-list .m-row-subtitle { display: block; overflow-wrap: anywhere; }
