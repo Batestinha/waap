@@ -697,10 +697,13 @@ async function checkComposerAddition(page, name) {
     return;
   }
   if (/-composer-(stickers|sticker-)/.test(name)) {
-    await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
-    await clickTarget(page, '::-p-aria([name="Stickers"][role="radio"])');
-    await page.waitForSelector('button[aria-label="Choose recent sticker 1"] img', { visible: true });
-    await page.waitForSelector('button[aria-label="Choose favourite sticker 1"] img', { visible: true });
+    const fromPaperclip = name.endsWith('-sticker-crop-desktop');
+    if (!fromPaperclip) {
+      await clickTarget(page, 'button[aria-label="Emoji, GIFs and stickers"]');
+      await clickTarget(page, '::-p-aria([name="Stickers"][role="radio"])');
+      await page.waitForSelector('button[aria-label="Choose recent sticker 1"] img', { visible: true });
+      await page.waitForSelector('button[aria-label="Choose favourite sticker 1"] img', { visible: true });
+    }
     if (name.includes('-stickers-')) return;
     const checkPreview = async () => {
       await page.waitForSelector('.composer-sticker-preview img', { visible: true });
@@ -716,7 +719,10 @@ async function checkComposerAddition(page, name) {
     await page.evaluate(() => {
       document.querySelector('.message-composer input[type="file"]').click = () => {};
     });
-    await clickTarget(page, 'text/New sticker');
+    if (fromPaperclip) {
+      await clickTarget(page, 'button[aria-label="Attachments and tools"]');
+      await clickTarget(page, '::-p-aria([name="New sticker"][role="menuitem"])');
+    } else await clickTarget(page, 'text/New sticker');
     await trayFiles(page, 'sticker', 'sticker-picker');
     await page.waitForSelector('.composer-photo-crop', { visible: true });
     if (name.includes('-sticker-crop-')) return;

@@ -489,8 +489,8 @@ if (composerShot?.startsWith('recorder-')) {
     { value: '351910000201@s.whatsapp.net', label: 'Rita Alves' },
     { value: '351910000202@s.whatsapp.net', label: 'Tomás Pereira' },
     { value: '351910000203@s.whatsapp.net', label: 'Mara Lopes' }
-  ] : [], refreshIntervalMs: 60000, canSend: true, quickReplies: true, nativeMethods: ['sendNativeAlbumPart'], messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts'],
-    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'camera', label: 'Camera' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }],
+  ] : [], refreshIntervalMs: 60000, canSend: true, quickReplies: true, nativeMethods: ['sendNativeAlbumPart'], messageKinds: ['text', 'media', 'document', 'poll', 'event', 'location', 'contacts', 'sticker'],
+    attachmentControls: [{ key: 'media', label: 'Photo or video' }, { key: 'camera', label: 'Camera' }, { key: 'document', label: 'Document' }, { key: 'poll', label: 'Poll' }, { key: 'event', label: 'Event' }, { key: 'location', label: 'Location' }, { key: 'contacts', label: 'Contact' }, { key: 'sticker', label: 'New sticker' }],
     chatActions: true, contactActions: true });
   if (path === '/api/v1/whatsapp/native-controls') return ok({ controls: [] });
   if (path === '/api/v1/whatsapp-web/status') return ok(window.fixtureWebStatus);

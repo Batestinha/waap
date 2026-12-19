@@ -587,7 +587,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     }
     const input = fileInput.current;
     const media = type === 'media' || type === 'album';
-    const sticker = type === 'sticker' || type === 'sticker-pack' || type === 'new-sticker';
+    const sticker = type === 'sticker' || type === 'sticker-pack';
     if (input && (media || sticker || ['document', 'camera', 'audio', 'gif'].includes(type))) {
       fileChoice.current = type;
       input.accept = media ? 'image/*,video/*' : sticker || type === 'camera' ? 'image/*' :
@@ -607,12 +607,12 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
     event.currentTarget.value = '';
     if (!files.length) return;
     const type = fileChoice.current;
-    if (type === 'new-sticker') {
+    if (type === 'sticker') {
       setPicker(false);
       setStickerPhoto({ key, file: files[0]! });
       return;
     }
-    if (type === 'audio' || type === 'sticker' || type === 'sticker-pack') {
+    if (type === 'audio' || type === 'sticker-pack') {
       const next = type === 'audio' ? 'media' : type;
       setKind(next);
       setAttachment(null);
@@ -758,7 +758,7 @@ export function MessageComposer(props:{runtimeBindingId:string;chatId:string;lab
           { value: 'emoji', label: 'Emoji' }, { value: 'gif', label: 'GIF' }, { value: 'stickers', label: pt ? 'Autocolantes' : 'Stickers' }
         ]}/>
         {pickerTab === 'stickers' ? <FavoriteStickerPicker key={props.runtimeBindingId} runtimeBindingId={props.runtimeBindingId} disabled={busy}
-          onPick={favorite} composer={{ onRecent: attachSticker, onNew: () => chooseAttachment('new-sticker') }}/>
+          onPick={favorite} composer={{ onRecent: attachSticker, onNew: () => chooseAttachment('sticker') }}/>
           : pickerTab === 'gif' ? <div className="composer-gif-upload">
             <p>{pt ? 'Escolhe um GIF ou um vídeo curto.' : 'Choose a GIF or short video.'}</p>
             <Button onClick={() => { chooseAttachment('gif'); setPicker(false); }}>

@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import sharp from 'sharp';
 import type { PrismaClient } from '@prisma/client';
 
 export const OPERATOR_UPLOAD_LIMIT = 100 * 1024 * 1024;
@@ -37,9 +38,17 @@ export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:
     }
     if(asSticker) {
       if(!mimeType.startsWith('image/') || sizeBytes > 16*1024*1024)throw Object.assign(new Error('Choose an image of at most 16 MiB for a sticker.'),{statusCode:413});
-      const sticker=await conformStickerForPack(await readFile(destination));
-      if(!sticker.withinLimit)throw new Error('This image cannot fit WhatsApp sticker limits.');
-      await writeFile(destination,sticker.buffer);sizeBytes=sticker.buffer.length;mimeType='image/webp';filename=`${path.parse(path.basename(filename)).name}.webp`;
+      let sticker = await conformStickerForPack(await readFile(destination));
+      // Conformance can pass through an image that already fits the dimensions and size.
+      if (sticker.buffer.toString('latin1', 0, 4) !== 'RIFF' || sticker.buffer.toString('latin1', 8, 12) !== 'WEBP') {
+        const webp = await sharp(sticker.buffer, { animated: true }).webp().toBuffer();
+        sticker = await conformStickerForPack(webp);
+      }
+      if (!sticker.withinLimit) throw new Error('This image cannot fit WhatsApp sticker limits.');
+      await writeFile(destination, sticker.buffer);
+      sizeBytes = sticker.buffer.length;
+      mimeType = 'image/webp';
+      filename = `${path.parse(path.basename(filename)).name}.webp`;
     }
     const finalHash = createHash('sha256');for await(const chunk of createReadStream(destination))finalHash.update(chunk);
     const row = await db.operatorConsoleAttachment.update({where:{id},data:{filename:path.basename(filename).slice(0,255),mimeType,sizeBytes,sha256:finalHash.digest('hex')}});

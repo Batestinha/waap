@@ -109,7 +109,10 @@ function fixture(menuResponse: unknown = menu, save: (body: unknown) => Promise<
     if (path === '/api/v1/whatsapp/messages') return {} as never;
     if (path === '/api/v1/whatsapp/link-preview') return { preview: { title: 'Trail map', description: 'Route and stops' } } as never;
     if (path.includes('/api/v1/whatsapp/composer-draft')) return { stored: null } as never;
-    if (path.includes('/capabilities')) return { canSend: true, refreshIntervalMs: 0, messageKinds: ['text', 'media'] } as never;
+    if (path.includes('/capabilities')) return {
+      canSend: true, refreshIntervalMs: 0, messageKinds: ['text', 'media', 'sticker'],
+      attachmentControls: [{ key: 'sticker', label: 'New sticker' }],
+    } as never;
     return (path.includes('/archive/messages') ? { items: [] } : []) as never;
   });
   return { request, save };
@@ -453,5 +456,30 @@ it('routes a multi-file picker to the tray and returns the original caption and 
   expect(tray()).toBeUndefined();
   expect(box.editor().value.text).toBe('Original caption');
   expect(box.named('Reply preview')).toBeDefined();
+  box.unmount();
+});
+
+it('opens the sticker editor before uploading a photo chosen from the paperclip menu', async () => {
+  const { request } = fixture();
+  const box = mount();
+  box.render();
+  await advance();
+  const nodes = elements(box.render());
+  const fileInput = nodes.find(node => node.type === 'input' && node.props.type === 'file')!;
+  const photo = new File(['photo'], 'trail.jpg', { type: 'image/jpeg' });
+  const input = { files: [photo], value: photo.name, accept: '', multiple: true, removeAttribute: vi.fn(), click: vi.fn() };
+  (fileInput.props.ref as React.RefObject<typeof input>).current = input;
+
+  const { attachments } = nodes.find(node => node.type === NativeActionsPanel)!.props as React.ComponentProps<typeof NativeActionsPanel>;
+  const choice = attachments?.items.find(item => item.label === 'New sticker');
+  expect(choice?.key).toBe('sticker');
+  attachments!.choose(choice!.key);
+  expect(input.click).toHaveBeenCalledOnce();
+  expect(input).toMatchObject({ accept: 'image/*', multiple: false });
+  (fileInput.props.onChange as (event: unknown) => void)({ currentTarget: input });
+
+  const editor = elements(box.render()).find(node => node.props.sticker === true && node.props.file === photo);
+  expect(editor?.props.onDone).toEqual(expect.any(Function));
+  expect(request.mock.calls.some(([url]) => url.startsWith('/api/v1/whatsapp/attachments'))).toBe(false);
   box.unmount();
 });
