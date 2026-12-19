@@ -35,6 +35,10 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
       if ((context || id === undefined) && error instanceof ApiError && error.status === 404) {
         return { text: context?.text ?? '', actions: [] };
       }
+      if (error instanceof ApiError && error.status === 503) {
+        toast.error(formLabel('Could not load message actions. Open the menu again to retry.',
+          'Não foi possível carregar as ações da mensagem. Abre o menu novamente para tentar de novo.'));
+      }
       throw error;
     }
     const matches = new Map<string, () => void>();
@@ -59,11 +63,15 @@ export function useMessageMenu(props:{panelHost?:PanelHost;runtimeBindingId:stri
           throw new Error(formLabel('The selected account changed.', 'A conta selecionada mudou.'));
         }
         const expectedState = data.actions.find(item => item.id === action)?.expectedState;
-        const result = await api<{ completed?: boolean } | unknown[]>('/api/v1/whatsapp/chat-actions', { method: 'POST', bodyJson: {
+        const result = await api<{ completed?: boolean; state?: 'recorded' | 'unknown' } | unknown[]>('/api/v1/whatsapp/chat-actions', { method: 'POST', bodyJson: {
           runtimeBindingId: props.runtimeBindingId, chatId, confirm: action.startsWith('delete-'),
           operation: { kind: 'message', messageId: data.message.providerMessageId, action, expectedState, ...value }
         } });
-        if (!Array.isArray(result)) requireCompleted(result);
+        if (!Array.isArray(result)) {
+          requireCompleted(result);
+          if (result.state === 'unknown') toast.info(formLabel('WhatsApp accepted the change. The new state is unavailable.',
+            'O WhatsApp aceitou a alteração. O novo estado está indisponível.'));
+        }
         if (action !== 'info' && action !== 'reactions') props.changed();
         return result;
       }

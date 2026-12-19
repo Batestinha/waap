@@ -117,6 +117,8 @@ import type {
   SendTextOptions,
   StickerPackInput,
   ContactCardInput,
+  AcceptedMessageActionResult,
+  EditMessageOptions,
   TransportAdapter,
   TransportAppStateStatus,
   TransportEventHandlers,
@@ -1396,20 +1398,26 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
     await this.postOk('/v1/messages/read', { messageId, readAt: readAt.toISOString() });
   }
 
-  async editMessage(messageId: string, text: string, options?: SendTextOptions): Promise<void> {
+  async editMessage(messageId: string, text: string, options?: EditMessageOptions): Promise<void> {
     await this.postOk('/v1/messages/edit', { messageId, text, editCaption: options?.editCaption,
       mentionedWids: options?.mentionedWids, mentionAll: options?.mentionAll,
       groupMentions: options?.groupMentions });
   }
 
-  async pinMessage(messageId: string, durationSeconds: number): Promise<void> {
+  pinMessage(messageId: string, durationSeconds: number, options: { reportState: true }): Promise<AcceptedMessageActionResult>;
+  pinMessage(messageId: string, durationSeconds: number): Promise<void>;
+  async pinMessage(messageId: string, durationSeconds: number, options?: { reportState: true }): Promise<AcceptedMessageActionResult | void> {
     const result = await this.request<{ notice?: RpcEvent }>('POST', '/v1/messages/pin', { messageId, durationSeconds });
-    await this.recordAcceptedChatNotice(result.notice);
+    const recorded = await this.recordAcceptedMessageAction('pin-message', result);
+    if (options?.reportState) return recorded;
   }
 
-  async unpinMessage(messageId: string): Promise<void> {
+  unpinMessage(messageId: string, options: { reportState: true }): Promise<AcceptedMessageActionResult>;
+  unpinMessage(messageId: string): Promise<void>;
+  async unpinMessage(messageId: string, options?: { reportState: true }): Promise<AcceptedMessageActionResult | void> {
     const result = await this.request<{ notice?: RpcEvent }>('POST', '/v1/messages/unpin', { messageId });
-    await this.recordAcceptedChatNotice(result.notice);
+    const recorded = await this.recordAcceptedMessageAction('unpin-message', result);
+    if (options?.reportState) return recorded;
   }
 
   getContactAliases(wid: string): Promise<string[]> {
@@ -1553,8 +1561,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         if (operation.action === 'vote') {
           return Promise.reject(new Error('Poll votes are cast with voteInPoll.'));
         }
-        const result = await this.request<{ notice?: RpcEvent; messageStar?: unknown }>('POST', '/v1/chats/operate', { chatId, ...operation });
-        if (result.messageStar) await this.chatStateObserver?.onMessageStar?.(messageStarSchema.parse(result.messageStar));
+        const result = await this.request<{ completed?: boolean; notice?: RpcEvent; messageStar?: unknown }>('POST', '/v1/chats/operate', { chatId, ...operation });
+        if (['star', 'unstar', 'keep', 'unkeep'].includes(operation.action)) {
+          if (result.completed === false) return result;
+          return this.recordAcceptedMessageAction(operation.action, result);
+        }
         await this.recordAcceptedChatNotice(result.notice);
         return result;
       default:
@@ -2933,6 +2944,24 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
 
   private async recordAcceptedChatNotice(notice?: RpcEvent): Promise<void> {
     if (notice) await this.handlers.onMessage?.(normalizeRpcMessageObservation(notice));
+  }
+
+  private async recordAcceptedMessageAction(action: string, result: { notice?: RpcEvent; messageStar?: unknown }): Promise<AcceptedMessageActionResult> {
+    try {
+      if (action === 'star' || action === 'unstar') {
+        if (!this.chatStateObserver?.onMessageStar) throw new Error('Message star recorder is unavailable.');
+        await this.chatStateObserver.onMessageStar(messageStarSchema.parse(result.messageStar));
+      } else {
+        if (!result.notice) throw new Error('Message action receipt is unavailable.');
+        const observation = normalizeRpcMessageObservation(result.notice);
+        await this.handlers.onMessage?.(observation);
+        if (!observation.archived) throw new Error('Message action receipt was not archived.');
+      }
+      return { completed: true, state: 'recorded' };
+    } catch (error) {
+      logger.warn({ error, action }, 'WhatsApp accepted a message action but its state could not be recorded');
+      return { completed: true, state: 'unknown' };
+    }
   }
 
   private async handleEvent(event: RpcEvent): Promise<{ status: 'completed' | 'suppressed'; reason?: string | undefined } | void> {

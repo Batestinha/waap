@@ -1,14 +1,49 @@
-import type { SendTextOptions, ScheduledEventInput, OutboundSendResult, ChatMessageFetchOptions, NormalizedMessage as PluginNormalizedMessage, TransportAdapter as PluginTransportAdapter, TransportProviderRuntimeId } from '../../../packages/plugin-sdk/src/transport';
+import { z } from 'zod';
+import {
+  normalizedMessageArchiveMetadataSchema as pluginArchiveMetadataSchema,
+  type ChatMessageFetchOptions,
+  type NormalizedMessage as PluginNormalizedMessage,
+  type OutboundSendResult,
+  type ScheduledEventInput,
+  type SendTextOptions,
+  type TransportAdapter as PluginTransportAdapter,
+  type TransportEventHandlers as PluginTransportEventHandlers,
+  type TransportMessageObservation as PluginTransportMessageObservation,
+  type TransportProviderRuntimeId
+} from '../../../packages/plugin-sdk/src/transport';
 import type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult } from './groupHistoryBundle';
 
 export * from '../../../packages/plugin-sdk/src/transport';
 export type { SendGroupHistoryBundleOptions, SendGroupHistoryBundleResult, SendGroupHistoryBundleSkipReason } from './groupHistoryBundle';
 
+export const normalizedMessageArchiveMetadataSchema = pluginArchiveMetadataSchema.extend({
+  pinExpiresAt: z.string().datetime({ offset: true }).optional()
+});
+
 export interface NormalizedMessage extends PluginNormalizedMessage {
+  archive?: z.infer<typeof normalizedMessageArchiveMetadataSchema> | undefined;
   albumAssociation?: { parentStanzaId: string; itemIndex?: number | undefined } | undefined;
   nativeContent?: import('../whatsappControls/nativeContent').NativeContent | undefined;
   /** How WhatsApp delivered the message, from a provider that can tell. Absent: not known. Host-only. */
   privacy?: NormalizedMessagePrivacy | undefined;
+}
+
+export interface TransportMessageObservation extends PluginTransportMessageObservation {
+  message: NormalizedMessage;
+  archived?: boolean;
+}
+
+export interface TransportEventHandlers extends PluginTransportEventHandlers {
+  onMessage?(observation: TransportMessageObservation): Promise<void> | void;
+}
+
+export interface EditMessageOptions extends SendTextOptions {
+  editCaption?: boolean;
+}
+
+export interface AcceptedMessageActionResult {
+  completed: true;
+  state: 'recorded' | 'unknown';
 }
 
 export interface NormalizedMessagePrivacy {
@@ -52,6 +87,12 @@ type RetiredProviderControl =
   | 'requestProviderUnpair';
 
 export interface TransportAdapter extends Omit<PluginTransportAdapter, RetiredProviderControl> {
+  start(handlers: TransportEventHandlers): Promise<void>;
+  editMessage?(messageId: string, text: string, options?: EditMessageOptions): Promise<void>;
+  pinMessage(messageId: string, durationSeconds: number, options: { reportState: true }): Promise<AcceptedMessageActionResult | void>;
+  pinMessage(messageId: string, durationSeconds: number): Promise<void>;
+  unpinMessage(messageId: string, options: { reportState: true }): Promise<AcceptedMessageActionResult | void>;
+  unpinMessage(messageId: string): Promise<void>;
   subscribeChatPresence?(chatId: string): Promise<void>;
   getChatMessages(chatId: string, options?: ChatMessageFetchOptions & { requiredProviderId?: TransportProviderRuntimeId }): Promise<NormalizedMessage[]>;
   /** Returns false only if this device lacks the original poll, before sending a vote. */

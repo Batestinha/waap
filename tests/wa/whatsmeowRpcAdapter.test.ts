@@ -36,6 +36,7 @@ import { ProtocolIqError } from '../../src/platform/transport/protocol/protocolS
 import { daemonCommunityMutationLedgerStore } from '../../src/platform/transport/protocol/communityLedgerStores';
 import { fakeProtocolDaemon, groupMetadataResultNode, type FakeProtocolDaemon } from '../support/fakeProtocolDaemon';
 import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
+import { logger } from '../../src/platform/logging/logger';
 
 const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity-123',
@@ -1746,6 +1747,16 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('passes the core caption-edit option through the adapter', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const messageId = 'true_group@g.us_image';
+    await adapter.editMessage(messageId, 'Updated caption', { editCaption: true });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:32145/v1/messages/edit', expect.objectContaining({
+      body: JSON.stringify({ messageId, text: 'Updated caption', editCaption: true })
+    }));
+  });
+
   it('pins and unpins messages through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -1762,6 +1773,101 @@ describe('WhatsmeowRpcAdapter', () => {
       method: 'POST',
       body: JSON.stringify({ messageId })
     }));
+  });
+
+  it.each(['star', 'unstar', 'pin-message', 'unpin-message', 'keep', 'unkeep'] as const)(
+    'records the accepted %s receipt before returning success and reports a recording failure as unknown', async action => {
+      const chatId = 'group@g.us';
+      const messageId = 'false_group@g.us_stanza_123@lid';
+      const at = '2026-12-19T12:00:00Z';
+      const pinExpiresAt = '2026-12-20T12:00:00Z';
+      const messageStar = { chatId, stanzaId: 'stanza', fromMe: false, starred: action === 'star', at };
+      const notice = {
+        type: 'message', messageKind: 'system', sourceEventId: 'accepted-action',
+        normalizedMessage: {
+          id: 'true_group@g.us_notice', chatId, fromMe: true, timestamp: at,
+          type: action.includes('pin') ? 'pin_in_chat' : `${action}_in_chat`,
+          body: 'Action notice', hasMedia: false, links: [], mentions: [], context: 'group',
+          replyTo: { messageId },
+          archive: { version: 1, disposition: 'semantic_system', ...(action === 'pin-message' ? { pinExpiresAt } : {}) }
+        }
+      };
+      const starAction = action === 'star' || action === 'unstar';
+      const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(starAction
+        ? { completed: true, messageStar }
+        : { ok: true, completed: true, notice }));
+      const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+      const onMessageStar = vi.fn(async (_star: unknown) => write());
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl,
+        chatStateObserver: { onMessageStar, onReceipts: vi.fn(), onGroupMessageSent: vi.fn(), onState: vi.fn() }
+      });
+      const onMessage = vi.fn(async (observation: TransportMessageObservation) => {
+        await write();
+        observation.archived = true;
+      });
+      Object.assign(adapter, { handlers: { onMessage } });
+      const submit = () => {
+        if (action === 'pin-message') return adapter.pinMessage(messageId, 86_400, { reportState: true });
+        if (action === 'unpin-message') return adapter.unpinMessage(messageId, { reportState: true });
+        return adapter.operateChat(chatId, { kind: 'message', action, messageId });
+      };
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      const stateWarning = 'WhatsApp accepted a message action but its state could not be recorded';
+      const stateWarnings = () => warn.mock.calls.filter(([, message]) => message === stateWarning);
+      try {
+        let finishRecording!: () => void;
+        write.mockReturnValueOnce(new Promise<void>(resolve => { finishRecording = resolve; }));
+        const answered = vi.fn();
+        const pending = submit().then(answered);
+        await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+        expect(answered).not.toHaveBeenCalled();
+        if (starAction) {
+          expect(onMessageStar).toHaveBeenCalledWith(messageStar);
+        } else {
+          expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            message: expect.objectContaining({
+              replyTo: { messageId },
+              archive: expect.objectContaining({
+                sourceEventId: 'accepted-action', ...(action === 'pin-message' ? { pinExpiresAt } : {})
+              })
+            })
+          }));
+        }
+        finishRecording();
+        await pending;
+        expect(answered).toHaveBeenCalledWith({ completed: true, state: 'recorded' });
+        expect(stateWarnings()).toEqual([]);
+
+        write.mockRejectedValueOnce(new Error('archive write failed'));
+        await expect(submit()).resolves.toEqual({ completed: true, state: 'unknown' });
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(stateWarnings()).toEqual([[{ action, error: expect.any(Error) }, stateWarning]]);
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
+
+  it('acknowledges an accepted star even when a newer phone event was recorded first', async () => {
+    const chatId = '123@lid';
+    const messageStar = { chatId, stanzaId: 'stanza', fromMe: false, starred: true, at: '2026-12-19T12:00:00Z' };
+    const phoneStar = { ...messageStar, starred: false, at: '2026-12-19T12:00:01Z' };
+    let latest = messageStar;
+    const onMessageStar = vi.fn(async (star: typeof messageStar) => {
+      if (star.at > latest.at) latest = star;
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => {
+        await onMessageStar(phoneStar);
+        return jsonResponse({ completed: true, messageStar });
+      }),
+      chatStateObserver: { onMessageStar, onReceipts: vi.fn(), onGroupMessageSent: vi.fn(), onState: vi.fn() }
+    });
+    await expect(adapter.operateChat(chatId, { kind: 'message', action: 'star', messageId: `false_${chatId}_stanza` }))
+      .resolves.toEqual({ completed: true, state: 'recorded' });
+    expect(onMessageStar).toHaveBeenNthCalledWith(2, messageStar);
+    expect(latest).toEqual(phoneStar);
   });
 
   it('creates only standalone groups through the daemon RPC API', async () => {

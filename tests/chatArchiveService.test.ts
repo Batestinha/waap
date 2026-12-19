@@ -10,6 +10,35 @@ import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, Po
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
+  it('lists legacy pins for 30 days and respects the latest notice and recorded expiry', async () => {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const chatId = '123@g.us';
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    const notice = (id: string, days: number, archivePinExpiresAt: Date | null, bodyText = 'Pinned a message') => ({
+      timestamp: daysAgo(days), archivePinExpiresAt, reply: { targetWaMsgId: id }, searchDocument: { bodyText }
+    });
+    const findMany = vi.fn().mockResolvedValue([
+      notice(`false_${chatId}_removed`, 1, null, 'Unpinned a message'),
+      notice('legacy', 2, null),
+      notice('removed', 3, null),
+      notice('dated', 4, daysAgo(-1)),
+      notice('shorter', 5, daysAgo(1)),
+      notice('elapsed', 30, null)
+    ]);
+    const archive = new ChatArchiveService({
+      waMessage: { findMany },
+      waMessageSearchDocument: { findMany: vi.fn().mockResolvedValue([{ bodyText: 'A prior pin', message: { waMsgId: 'legacy' } }]) }
+    } as never, 'sender', { runtimeBindingId: 'runtime' });
+    await expect(archive.getPinnedMessages(chatId, now)).resolves.toEqual([
+      { id: 'legacy', body: 'A prior pin', pinnedAt: daysAgo(2).toISOString() },
+      { id: 'dated', body: '', pinnedAt: daysAgo(4).toISOString() }
+    ]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ chatId, timestamp: { gte: daysAgo(30) } }),
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }]
+    }));
+  });
+
   it('fills missing reply copies in one batch before resolving author identities', async () => {
     const chatId = '123@lid';
     const target = `false_${chatId}_original`;

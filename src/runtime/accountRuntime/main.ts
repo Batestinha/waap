@@ -3863,6 +3863,7 @@ async function main(): Promise<void> {
             }
           })
         });
+        observation.archived = admission.archived ?? false;
         observation.processingReceiptStatus = admission.outcome === 'processed' ? 'completed' : 'suppressed';
         observation.processingReceiptReason = admission.reason;
         if (admission.outcome !== 'processed') {
@@ -4474,21 +4475,15 @@ function createRuntimeAdminActions(input: {
                     pairedMessageAction(state, pair) !== operation.action)) {
                   throw httpError(409, 'The message state changed. Open the message menu again.');
                 }
-                let result: unknown = { completed: true };
-                if (operation.action === 'pin-message') {
-                  await input.transport.pinMessage(operation.messageId, operation.durationSeconds ?? 86400);
-                } else if (operation.action === 'unpin-message') {
-                  await input.transport.unpinMessage(operation.messageId);
-                } else {
-                  result = await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
+                if (pair === 'pin') {
+                  const result = operation.action === 'pin-message'
+                    ? await input.transport.pinMessage(operation.messageId, operation.durationSeconds ?? 86400, { reportState: true })
+                    : await input.transport.unpinMessage(operation.messageId, { reportState: true });
+                  if (result) return result;
+                  logger.warn({ action: operation.action }, 'WhatsApp accepted a message action without a recording result');
+                  return { completed: true, state: 'unknown' };
                 }
-                if (objectValue(result).completed !== false) {
-                  const recorded = await readMessageActionState(input.db, target);
-                  if (pairedMessageAction(recorded, pair) === operation.action || recorded.revisions[pair] === state.revisions[pair]) {
-                    throw httpError(409, 'WhatsApp handled the request, but the new message state could not be confirmed.');
-                  }
-                }
-                return result;
+                return await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
               }
               if (operation.action === 'forward' && !canForwardArchivedMessage(archived)) {
                 throw httpError(409, 'This kind of message cannot be forwarded.');

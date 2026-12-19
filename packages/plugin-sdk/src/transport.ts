@@ -74,7 +74,6 @@ export interface NativeUrlPreview {
 }
 
 export interface SendTextOptions {
-  editCaption?: boolean;
   /** Configured files and cards for this message. The text stays the body. */
   messageSlot?: MessageSlotRef | undefined;
   /** Native URL card. The configured URL must also occur in the visible text. */
@@ -356,7 +355,6 @@ export type ChatArchiveDisposition = z.infer<typeof chatArchiveDispositionSchema
 
 export const normalizedMessageArchiveMetadataSchema = z.object({
   version: z.literal(1),
-  pinExpiresAt: z.string().datetime({ offset: true }).optional(),
   disposition: chatArchiveDispositionSchema,
   reason: z.string().trim().min(1).max(120).optional(),
   providerId: z.string().trim().min(1).max(80).optional(),

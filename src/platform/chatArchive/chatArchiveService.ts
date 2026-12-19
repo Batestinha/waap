@@ -1,5 +1,6 @@
 import { nativeContentSchema, type NativeContent } from '../whatsappControls/nativeContent';
 import { publicMessageText } from './chatArchiveMessagePreview';
+import { isActivePinNotice, legacyPinDurationMs } from './pinNotice';
 import type { ArchivedStickerMessage } from './archivedStickerSend';
 import { ChatArchiveSkipReason, ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
 export { type ChatArchiveSkipReason, type ChatArchiveReplayResult } from '../../../packages/plugin-sdk/src/archive-policy';
@@ -2985,9 +2986,10 @@ export class ChatArchiveService {
   async getPinnedMessages(chatId: string, now: Date = new Date()): Promise<Array<{ id: string; body: string; pinnedAt: string }>> {
     await this.lineage();
     const notices = await this.db.waMessage.findMany({
-      where: { runtimeBindingId: this.readBindingFilter(), chatId, messageType: 'pin_in_chat', timestamp: { gte: new Date(now.getTime() - 30 * 86_400_000) } },
+      where: { runtimeBindingId: this.readBindingFilter(), chatId, messageType: 'pin_in_chat', timestamp: { gte: new Date(now.getTime() - legacyPinDurationMs) } },
       orderBy: [{ timestamp: 'desc' }, { id: 'desc' }],
-      select: { timestamp: true, archivePinExpiresAt: true, reply: { select: { targetWaMsgId: true } } },
+      select: { timestamp: true, archivePinExpiresAt: true, reply: { select: { targetWaMsgId: true } },
+        searchDocument: { select: { bodyText: true } } },
       take: 2000
     });
     const pinned = new Map<string, Date>();
@@ -2998,7 +3000,7 @@ export class ChatArchiveService {
       const stanza = archivedStanzaId(target, chatId);
       if (seen.has(stanza)) continue;
       seen.add(stanza);
-      if (notice.archivePinExpiresAt && notice.archivePinExpiresAt > now) pinned.set(target, notice.timestamp);
+      if (isActivePinNotice({ ...notice, bodyText: notice.searchDocument?.bodyText ?? null }, now)) pinned.set(target, notice.timestamp);
     }
     if (!pinned.size) return [];
     const targets = await this.db.waMessageSearchDocument.findMany({
@@ -5419,6 +5421,7 @@ function messagePageFilterHash(
     authorWid: input.authorWid?.trim() || null,
     mentionedWid: input.mentionedWid?.trim() || null,
     fromMe: input.fromMe ?? null,
+    ...(input.userContentOnly ? { userContentOnly: true } : {}),
     hasText: input.hasText === true,
     ...(input.mediaOnly ? { mediaOnly: true } : {}),
     excludeCommandLike: input.excludeCommandLike === true,

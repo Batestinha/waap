@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { isActivePinNotice } from '../chatArchive/pinNotice';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
 
 export interface MessageActionState {
@@ -33,11 +34,11 @@ const deletionTypes = ['message_deleted', 'revoked'];
 function readMessageNotices(db: PrismaClient, target: MessageStateTarget, noticeTypes: string[][]) {
   const stanzaId = parseSerializedWhatsAppMessageId(target.waMsgId)?.stanzaId ?? target.waMsgId;
   const direction = target.fromMe ? 'true' : 'false';
-  return db.$queryRaw<{ id: string; messageType: string; archivePinExpiresAt: Date | null; bodyText: string | null }[]>`
+  return db.$queryRaw<{ id: string; messageType: string; timestamp: Date; archivePinExpiresAt: Date | null; bodyText: string | null }[]>`
       SELECT notice.*, d."bodyText"
       FROM (VALUES ${Prisma.join(noticeTypes.map(types => Prisma.sql`(ARRAY[${Prisma.join(types)}]::text[])`))}) kinds(types)
       CROSS JOIN LATERAL (
-        SELECT m.id, m."messageType", m."archivePinExpiresAt"
+        SELECT m.id, m."messageType", m.timestamp, m."archivePinExpiresAt"
         FROM "WaMessageReply" r
         JOIN "WaMessage" m ON m.id = r."waMessageId"
         WHERE (CASE WHEN r."targetWaMsgId" ~ '^(true|false)_[^_]+_[^_]+'
@@ -76,7 +77,7 @@ export async function readMessageActionState(db: PrismaClient, target: MessageSt
   ]);
   const pin = notices.find(notice => notice.messageType === 'pin_in_chat');
   const keep = notices.find(notice => notice.messageType === 'keep_in_chat' || notice.messageType === 'unkeep_in_chat');
-  const pinned = pin?.archivePinExpiresAt ? pin.archivePinExpiresAt > now : pin?.bodyText === 'Unpinned a message' ? false : undefined;
+  const pinned = pin && isActivePinNotice(pin, now);
   return {
     deleted: notices.some(notice => deletionTypes.includes(notice.messageType)),
     ...(star ? { starred: star.starred } : {}),
@@ -84,7 +85,7 @@ export async function readMessageActionState(db: PrismaClient, target: MessageSt
     ...(keep ? { kept: keep.messageType === 'keep_in_chat' } : {}),
     revisions: {
       star: star ? `${star.observedAt.toISOString()}:${star.starred}` : null,
-      pin: pin ? `${pin.id}:${pinned ?? 'unknown'}` : null,
+      pin: pin ? `${pin.id}:${pinned}` : null,
       keep: keep?.id ?? null
     }
   };

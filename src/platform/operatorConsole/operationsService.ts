@@ -724,6 +724,8 @@ interface OperatorConsoleOperationsServiceDeps {
 }
 
 const RUNTIME_BRIDGE_LIVE_DETAIL_ACTION_TIMEOUT_MS = 12_000;
+const MENU_CAPABILITIES_FRESH_MS = 30_000;
+const MENU_CAPABILITIES_TIMEOUT_MS = 3_000;
 const DURABLE_OPERATION_BRIDGE_RETRY_MS = 3_000;
 const DURABLE_OPERATION_BRIDGE_RETRY_LIMIT = 100;
 const DURABLE_NATIVE_CONTROL_IDS = new Set([
@@ -736,7 +738,8 @@ export class OperatorConsoleOperationsService {
   async accountProfilePicture(accountId: string) {
     return new AccountProfilePictureService(this.db, new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR)).read(accountId);
   }
-  private menuCapabilities?: Map<string, { at: number; value: unknown }>;
+  private menuCapabilities?: Map<string, { at: number; value: Awaited<ReturnType<OperatorConsoleOperationsService['operatorCapabilities']>> }>;
+  private menuCapabilityReads?: Map<string, Promise<Awaited<ReturnType<OperatorConsoleOperationsService['operatorCapabilities']>>>>;
   private readonly groups: GroupManager;
   private readonly scopes: ScopeManager;
   private readonly accountManager: AccountManager;
@@ -969,12 +972,16 @@ export class OperatorConsoleOperationsService {
     return { ...facts, blocked: this.inboxContactBlocks.blocked(runtimeBindingId, chatAddresses(target)) };
   }
 
-  async operatorCapabilities(input:unknown) {
+  async operatorCapabilities(input: unknown, signal?: AbortSignal) {
     const body = operatorTargetSchema.extend({ includeChatState: z.literal('true').optional() }).parse(input);
     const context = await this.runtimeContextFromBody(body);
-    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities',{chatId:body.chatId},context.runtimeBindingId) as {
+    signal?.throwIfAborted();
+    const snapshot=await this.executeRuntimeBridgeActionForBinding('operator.capabilities', { chatId: body.chatId }, context.runtimeBindingId,
+      { signal }) as {
       nativeProviders?: Array<{ providerId: string; ready: boolean; methods: string[] }>;
       canSend: boolean;
+      chatActions?: boolean;
+      group?: { canDeleteMessages?: boolean; botIsMember?: boolean };
       chatControls?: Array<{ id: string }>;
       messageActions?: string[];
     };
@@ -988,9 +995,42 @@ export class OperatorConsoleOperationsService {
       chatControls: snapshot.chatControls?.filter(control => !groupPin(control.id)),
       messageActions: snapshot.messageActions?.filter(action => !groupPin(action))
     };
+    signal?.throwIfAborted();
     const cache=this.menuCapabilities??=new Map();cache.set(`${context.runtimeBindingId}:${body.chatId}`,{at:Date.now(),value});
     if(cache.size>128)cache.delete(cache.keys().next().value!);
     return value;
+  }
+
+  private async capabilitiesForMessageMenu(target: { runtimeBindingId: string; chatId: string }) {
+    const key = `${target.runtimeBindingId}:${target.chatId}`;
+    const cached = this.menuCapabilities?.get(key);
+    if (cached && Date.now() - cached.at <= MENU_CAPABILITIES_FRESH_MS) return cached.value;
+
+    const reads = this.menuCapabilityReads ??= new Map();
+    let read = reads.get(key);
+    if (!read) {
+      const controller = new AbortController();
+      let timeout: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(controller.signal.reason);
+        }, MENU_CAPABILITIES_TIMEOUT_MS);
+      });
+      read = Promise.race([this.operatorCapabilities(target, controller.signal), deadline])
+        .catch(() => { throw httpError(503, 'Could not load message actions. Open the message menu to try again.'); })
+        .finally(() => {
+          clearTimeout(timeout);
+          reads.delete(key);
+        });
+      reads.set(key, read);
+    }
+
+    if (cached) {
+      void read.catch(() => undefined);
+      return cached.value;
+    }
+    return read;
   }
 
   private async operatorArchivedMessage(runtimeBindingId: string, chatId: string, searchDocumentId?: string) {
@@ -1034,13 +1074,8 @@ export class OperatorConsoleOperationsService {
       }).pipe(z.array(chatSurfaceDetailQuery.pick({ pluginId: true, sectionId: true, contextKey: true })).max(8)).optional()
     }).refine(value => Boolean(value.messageId) !== Boolean(value.latestOwn)).parse(input);
     const detail = await this.operatorArchivedMessage(body.runtimeBindingId, body.chatId, body.messageId);
-    const key=`${body.runtimeBindingId}:${body.chatId}`;
-    const cached=this.menuCapabilities?.get(key);
-    const capabilities = cached?.value as {
-      canSend?: boolean; chatActions?: boolean; nativeMethods?: string[]; messageActions?: string[];
-      group?: { canDeleteMessages?: boolean; botIsMember?: boolean };
-    } | undefined;
-    const supports = (action: string) => capabilities?.messageActions?.includes(`message:${action}`) === true;
+    const capabilities = await this.capabilitiesForMessageMenu({ runtimeBindingId: body.runtimeBindingId, chatId: body.chatId });
+    const supports = (action: string) => capabilities.messageActions?.includes(`message:${action}`) === true;
     const sender = detail.authorIdentity?.referenceWid || detail.authorWid;
     const senderName = detail.authorIdentity?.displayName || 'Unknown participant';
     const isGroup = body.chatId.endsWith('@g.us');
@@ -1055,8 +1090,8 @@ export class OperatorConsoleOperationsService {
     const message = { id: detail.searchDocumentId, providerMessageId: detail.waMsgId, chatId: detail.chatId,
       sender, senderName, text: detail.bodyText, fromMe: detail.fromMe, type: detail.messageType };
     const deleteLocal = { id: 'delete-local', label: 'Delete for me', danger: true };
-    if (state.deleted || detail.archiveDisposition !== 'user_content') {
-      if (!body.latestOwn && capabilities?.chatActions) actions.push(deleteLocal);
+    if (state.deleted || (detail.archiveDisposition ?? 'user_content') !== 'user_content') {
+      if (!body.latestOwn && capabilities.chatActions) actions.push(deleteLocal);
       return { text: '', actions, message: { ...message, text: '' }, contentAvailable: false };
     }
     const edit = canEditArchivedMessage(detail, detail.bodyText) && supports('edit');
@@ -1064,12 +1099,12 @@ export class OperatorConsoleOperationsService {
       if (edit) actions.push({ id: 'edit', label: 'Edit message' });
       return { text: detail.bodyText, actions, message };
     }
-    if (capabilities?.canSend) actions.push({ id: 'reply', label: 'Reply' });
+    if (capabilities.canSend) actions.push({ id: 'reply', label: 'Reply' });
     if (sender && !detail.fromMe && isGroup) {
-      if (capabilities && capabilities.group?.botIsMember !== false) actions.push({ id: 'reply-private', label: 'Reply privately' });
+      if (capabilities.group?.botIsMember !== false) actions.push({ id: 'reply-private', label: 'Reply privately' });
       actions.push({ id: 'message-user', label: `Message ${senderName}` });
     }
-    if (capabilities?.chatActions) {
+    if (capabilities.chatActions) {
       actions.push({ id: 'react', label: 'React' });
       if (canForwardArchivedMessage(detail)) actions.push({ id: 'forward', label: 'Forward' });
       actions.push({ id: pairedMessageAction(state, 'star'), label: state.starred ? 'Unstar' : 'Star', expectedState: state.revisions.star });
@@ -1084,16 +1119,17 @@ export class OperatorConsoleOperationsService {
     })) actions.push({ id: 'reactions', label: 'View reactions' });
     if (edit) actions.push({ id: 'edit', label: 'Edit message' });
     if (detail.fromMe && supports('info')) actions.push({ id: 'info', label: 'Delivery information' });
-    if (capabilities?.chatActions) actions.push(deleteLocal);
-    if (supports('delete-everyone') && (detail.fromMe || capabilities?.group?.canDeleteMessages)) {
+    if (capabilities.chatActions) actions.push(deleteLocal);
+    if (supports('delete-everyone') && (detail.fromMe || capabilities.group?.canDeleteMessages)) {
       actions.push({ id: 'delete-everyone', label: 'Delete for everyone', danger: true });
     }
-    if(!isGroup && detail.nativeContent?.kind==='form-offer' && !detail.fromMe && capabilities?.canSend && capabilities?.nativeMethods?.includes('sendNativePrompt')) {
+    // readFormParent requires a private chat address when submitting a form response.
+    if(!isGroup && detail.nativeContent?.kind==='form-offer' && !detail.fromMe && capabilities.canSend && capabilities.nativeMethods?.includes('sendNativePrompt')) {
       const states=await formStates(this.db,body.runtimeBindingId,detail.chatId,[detail.waMsgId]);
       if(!states.has(detail.waMsgId)) actions.push({id:'fill-form',label:'Fill in form'});
     }
     if(detail.nativeContent) actions.push({id:'native-content',label:detail.nativeContent.kind==='form-offer'?'View form':'View structured reply'});
-    if (detail.payload?.kind === 'event' && !detail.payload.event.cancelled && capabilities?.nativeMethods?.includes('sendNativeWebMessage')) {
+    if (detail.payload?.kind === 'event' && !detail.payload.event.cancelled && capabilities.nativeMethods?.includes('sendNativeWebMessage')) {
       for (const id of detail.fromMe ? ['event.edit','event.cancel'] : ['event.rsvp']) actions.push({id,label:id});
     }
     const panels = await Promise.all((body.panelLookups ?? []).map(async lookup => {
@@ -3334,6 +3370,7 @@ export class OperatorConsoleOperationsService {
     options: RuntimeBridgeActionOptions = {}
   ): Promise<unknown> {
     const binding = await this.resolveRuntimeContext({ runtimeBindingId });
+    options.signal?.throwIfAborted();
     if (!binding.envFile) {
       throw httpError(409, `Bot ${runtimeBindingId} does not have a runtime env file.`);
     }
@@ -3347,7 +3384,8 @@ export class OperatorConsoleOperationsService {
     options: RuntimeBridgeActionOptions = {}
   ): Promise<unknown> {
     const target = this.runtimeBridgeActionTarget(envFile);
-    const status = await this.assertRuntimeBridgeTarget(target);
+    const status = await this.assertRuntimeBridgeTarget(target, options.signal);
+    options.signal?.throwIfAborted();
     if (options.requireWhatsappReady && (!status.whatsappReady || status.state !== 'ready')) {
       throw httpError(409, 'The selected bot runtime is not WhatsApp-ready. Start or reconnect it before replaying the calendar hint.');
     }
@@ -3368,6 +3406,8 @@ export class OperatorConsoleOperationsService {
       ? httpError(504, PLUGIN_CONSOLE_ACTION_STILL_RUNNING)
       : new RuntimeBridgeTimeoutError(target.appBaseUrl, timeoutMs!, `action ${actionId}`);
     const controller = timeoutMs === undefined ? undefined : new AbortController();
+    const signal = options.signal && controller
+      ? AbortSignal.any([controller.signal, options.signal]) : options.signal ?? controller?.signal;
     let timedOut = false;
     const timeout = timeoutMs === undefined
       ? undefined
@@ -3385,7 +3425,7 @@ export class OperatorConsoleOperationsService {
           method: 'POST',
           headers,
           body: JSON.stringify(body ?? {}),
-          ...(controller ? { signal: controller.signal } : {})
+          ...(signal ? { signal } : {})
         });
       } catch (error) {
         if (timedOut && timeoutMs !== undefined) {
@@ -3423,9 +3463,9 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget): Promise<BotRuntimeConnectionStatus> {
+  private async assertRuntimeBridgeTarget(target: RuntimeBridgeActionTarget, signal?: AbortSignal): Promise<BotRuntimeConnectionStatus> {
     try {
-      return await fetchRuntimeBridgeStatus(target);
+      return await fetchRuntimeBridgeStatus(target, signal);
     } catch (error) {
       if (error instanceof RuntimeBridgeClientError) {
         throw httpError(error.statusCode, error.message);
@@ -5126,6 +5166,7 @@ function errorMessageText(error: unknown): string {
 }
 
 interface RuntimeBridgeActionOptions {
+  signal?: AbortSignal | undefined;
   requireWhatsappReady?: boolean | undefined;
   /** How long to wait for the account; without it most actions wait as long as the request lasts. */
   timeoutMs?: number | undefined;

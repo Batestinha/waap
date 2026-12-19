@@ -14,12 +14,13 @@ import type { StoredComposerDraft } from '../../../../operatorComposerDrafts';
 
 const hooks = vi.hoisted(() => ({ ref: vi.fn(), state: vi.fn(), effect: vi.fn() }));
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof React>(), useRef: hooks.ref, useState: hooks.state, useEffect: hooks.effect,
   useCallback: (fn: unknown) => fn, useMemo: (create: () => unknown) => create(),
 }));
 vi.mock('#ui', async importOriginal => ({
-  ...await importOriginal<object>(), useFeedback: () => ({ dialogs, toast: { success: vi.fn(), error: vi.fn() } }),
+  ...await importOriginal<object>(), useFeedback: () => ({ dialogs, toast }),
 }));
 vi.mock('../../api/client', async importOriginal => ({ ...await importOriginal<object>(), api: vi.fn() }));
 vi.mock('../../app/editActivity', () => ({ useOperatorDraftActivity: () => {} }));
@@ -124,6 +125,35 @@ afterEach(() => {
   sessionDrafts.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it('tells the operator a timed-out message menu can be reopened', async () => {
+  fixture(new ApiError('Could not load message actions.', 503, null));
+  const composer = mount();
+  try {
+    await expect(composer.loadMenu()).rejects.toMatchObject({ status: 503 });
+    expect(toast.error).toHaveBeenCalledWith('Could not load message actions. Open the menu again to retry.');
+  } finally {
+    composer.unmount();
+  }
+});
+
+it('reports accepted actions with unknown state as success and refreshes the conversation', async () => {
+  const save = vi.fn(async () => ({ completed: true, state: 'unknown' }));
+  fixture({ ...menu, actions: [{ id: 'star', label: 'Star', expectedState: null }] }, save);
+  const composer = mount();
+  try {
+    const { actions } = await composer.loadMenu();
+    await expect(actions[0]!.run()).resolves.toBeUndefined();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      operation: { kind: 'message', action: 'star', messageId, expectedState: null }
+    }));
+    expect(toast.info).toHaveBeenCalledWith('WhatsApp accepted the change. The new state is unavailable.');
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(composer.changed).toHaveBeenCalledOnce();
+  } finally {
+    composer.unmount();
+  }
 });
 
 it('shares the selected contact as a reply with its WhatsApp number', async () => {
