@@ -1,6 +1,6 @@
 import { operatorEchoRequests } from '../outbox/operatorMessageEcho';
 import { archiveMessageKey } from '../chatArchive/chatArchiveMessageKey';
-import { previewOperatorMessage, type OperatorPendingMessage } from './operatorPendingMessage';
+import { pendingMessageRetentionMs, previewOperatorMessage, type OperatorPendingMessage } from './operatorPendingMessage';
 import { archiveAvatarToken } from '../chatArchive/archiveAvatarChoice';
 import { canEditArchivedMessage, canForwardArchivedMessage, isArchivedMessageRevoked, pairedMessageAction, readMessageActionState } from '../chatState/messageActionState';
 import { parseSerializedWhatsAppMessageId, serializeWhatsAppMessageKey } from '../transport/messageIds';
@@ -8,7 +8,8 @@ import { chatEventId } from '../chatEvents/chatEvents';
 import { chatEventSchema, publicChatEventId } from '../chatEvents/chatEventContract';
 import { syncedRoster } from '../pluginRuntime/runtime/syncedRosterFallback';
 import { InboxContactBlocks, readInboxOrganization } from './inboxOrganization';
-import { readOpeningUnread, chatAddresses, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
+import { chatAddresses } from '../chatState/chatAddresses';
+import { readOpeningUnread, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
 import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -1088,7 +1089,7 @@ export class OperatorConsoleOperationsService {
     const aliases = isGroup ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [];
     const state = await readMessageActionState(this.db, {
       runtimeBindingId: body.runtimeBindingId, addresses: chatAddresses({
-        bindingId: body.runtimeBindingId, chatId: body.chatId, aliases: [detail.chatId, ...aliases]
+        chatId: body.chatId, aliases: [detail.chatId, ...aliases]
       }), waMsgId: detail.waMsgId, fromMe: detail.fromMe, disappearing
     });
     const actions: Array<{ id: string; label: string; danger?: boolean; expectedState?: string | null }> = [];
@@ -1332,7 +1333,7 @@ export class OperatorConsoleOperationsService {
       orderBy: { timestamp: 'desc' }, take: directId ? 10 : 100,
       select: { chatId: true, waMsgId: true, authorWid: true, searchDocument: { select: { id: true, chat: { select: { displayName: true, group: { select: { displayName: true } } } } } } }
     });
-    const heads = recent.filter(row => chatAddresses({ chatId: row.chatId, bindingId: runtimeBindingId, aliases: [] })
+    const heads = recent.filter(row => chatAddresses({ chatId: row.chatId, aliases: [] })
       .some(id => chatEventId(id) === query.chatId));
     const chatId = heads[0]?.chatId;
     if (!chatId) return [];
@@ -1392,7 +1393,7 @@ export class OperatorConsoleOperationsService {
     if (body.operation.kind === 'message') {
       const { runtimeBindingId } = context;
       const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
-      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const addresses = chatAddresses({ chatId, aliases });
       const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.operation.messageId, addresses);
       if (!source) throw httpError(404, 'The message is unavailable in this conversation.');
       chatId = source.chatId;
@@ -1572,7 +1573,7 @@ export class OperatorConsoleOperationsService {
       const privateReply = sourceIsGroup && sourceChatId !== chatId && !chatId.endsWith('@g.us');
       const forbidden = () => httpError(403, 'Private replies must go to the original group message sender.');
       const aliases = sourceIsGroup || chatId.endsWith('@g.us') ? [] : await identities.savedPrivateAddresses(chatId) ?? [];
-      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const addresses = chatAddresses({ chatId, aliases });
       if (!privateReply && !addresses.includes(sourceChatId)) throw forbidden();
       const source = await this.findOperatorMessage(runtimeBindingId, sourceChatId, body.content.quotedMessageId, addresses);
       if (!source) throw httpError(404, 'The quoted message is unavailable.');
@@ -1598,7 +1599,7 @@ export class OperatorConsoleOperationsService {
       const { chatId } = body;
       const { runtimeBindingId } = context;
       const aliases = chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(chatId) ?? [];
-      const addresses = chatAddresses({ chatId, bindingId: runtimeBindingId, aliases });
+      const addresses = chatAddresses({ chatId, aliases });
       const source = await this.findOperatorMessage(runtimeBindingId, chatId, body.content.operation.messageId, addresses);
       if (!source || await isArchivedMessageRevoked(this.db, { runtimeBindingId, addresses, ...source })) {
         throw httpError(409, 'The event message is unavailable.');
@@ -1682,7 +1683,7 @@ export class OperatorConsoleOperationsService {
     const context = await this.runtimeContextFromBody(body);
     const aliases = body.transcript && !body.chatId.endsWith('@g.us')
       ? await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [] : [];
-    const addresses = chatAddresses({ chatId: body.chatId, bindingId: context.runtimeBindingId, aliases });
+    const addresses = chatAddresses({ chatId: body.chatId, aliases });
     const where = { runtimeBindingId: context.runtimeBindingId, chatId: body.transcript ? { in: addresses } : body.chatId,
       operatorPrincipalId: { not: null },
       ...(body.outboxId ? { id: body.outboxId } : {}) };
@@ -1691,10 +1692,11 @@ export class OperatorConsoleOperationsService {
       where, orderBy, take: 20,
       select: { id: true, status: true, createdAt: true, sentAt: true, lastError: true, providerMessageId: true, operatorRetrySafe: true }
     });
+    const now = Date.now();
     const [active, failed, completed] = await Promise.all([
       this.db.outboxMessage.findMany({ where: { ...where, status: { in: ['PENDING', 'RETRYING'] } }, orderBy, take: 50 }),
-      this.db.outboxMessage.findMany({ where: { ...where, status: 'FAILED' }, orderBy, take: 20 }),
-      this.db.outboxMessage.findMany({ where: { ...where, status: 'SENT', sentAt: { gte: new Date(Date.now() - 3 * 60_000) } }, orderBy, take: 20 })
+      this.db.outboxMessage.findMany({ where: { ...where, status: 'FAILED', createdAt: { gte: new Date(now - pendingMessageRetentionMs) } }, orderBy, take: 20 }),
+      this.db.outboxMessage.findMany({ where: { ...where, status: 'SENT', sentAt: { gte: new Date(now - 3 * 60_000) } }, orderBy, take: 20 })
     ]);
     const archive = this.chatArchiveForRuntime(context, 'account');
     return Promise.all([...active, ...failed, ...completed].flatMap(row => {
@@ -1722,7 +1724,7 @@ export class OperatorConsoleOperationsService {
     const body = operatorTargetSchema.extend({ outboxId: z.string().cuid() }).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
     const aliases = body.chatId.endsWith('@g.us') ? [] : await new IdentityAddressService(this.db).savedPrivateAddresses(body.chatId) ?? [];
-    const addresses = chatAddresses({ chatId: body.chatId, bindingId: context.runtimeBindingId, aliases });
+    const addresses = chatAddresses({ chatId: body.chatId, aliases });
     const row = await this.db.outboxMessage.findFirst({ where: {
       id: body.outboxId, chatId: { in: addresses }, runtimeBindingId: context.runtimeBindingId,
       operatorPrincipalId, status: 'FAILED', operatorRetrySafe: true
@@ -3978,11 +3980,13 @@ export class OperatorConsoleOperationsService {
     const outboxAddresses = new Set([parsed.chatId, ...renderedDetails.map(detail => detail.chatId)]);
     if (parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size && !parsed.chatId.endsWith('@g.us')) {
       const aliases = await new IdentityAddressService(this.db).savedPrivateAddresses(parsed.chatId) ?? [];
-      for (const id of chatAddresses({ chatId: parsed.chatId, bindingId: viewerBindingId, aliases })) outboxAddresses.add(id);
+      for (const id of chatAddresses({ chatId: parsed.chatId, aliases })) outboxAddresses.add(id);
     }
     const outbox = parsed.viewerBindingId && !parsed.mediaOnly && embeddedOwnMessageIds.size ? await this.db.outboxMessage.findMany({
       where: { runtimeBindingId: viewerBindingId, chatId: { in: [...outboxAddresses] }, operatorPrincipalId: { not: null },
-        OR: [{ status: { in: ['PENDING', 'RETRYING', 'FAILED'] } }, { createdAt: { gte: new Date(Date.now() - 3 * 60_000) } }] },
+        OR: [{ status: { in: ['PENDING', 'RETRYING'] } },
+          { status: 'FAILED', createdAt: { gte: new Date(Date.now() - pendingMessageRetentionMs) } },
+          { sentAt: { gte: new Date(Date.now() - 3 * 60_000) } }] },
       select: { runtimeBindingId: true, chatId: true, payloadJson: true, providerMessageId: true },
       orderBy: { createdAt: 'desc' }, take: 70
     }) : [];

@@ -333,21 +333,24 @@ describe('ChatArchiveExportService', () => {
     const service = new ChatArchiveExportService({} as never, {} as never, pdf);
     const own = message('Own', { searchDocumentId: 'own', fromMe: true });
     const pending = message('Pending', { searchDocumentId: 'pending', fromMe: true });
+    const echoed = message('Echoed', { searchDocumentId: 'echoed', fromMe: true });
     const inbound = message('Inbound', { searchDocumentId: 'inbound' });
     const base = { chatId: 'group@g.us', chatTitle: 'Delivery', format: 'html' as const,
-      locale: 'pt-PT' as const, generatedAt: new Date('2026-12-18T12:00:00Z'), messages: [own, pending, inbound] };
+      locale: 'pt-PT' as const, generatedAt: new Date('2026-12-18T12:00:00Z'), messages: [own, pending, echoed, inbound] };
     const member = { ...base, presentation: 'embedded' as const, deferredMedia: true };
     const ticks = new Map([['own', 'read'], ['inbound', 'read']] as const);
     const context = new Map([
       ['own', { providerMessageId: own.waMsgId, fromMe: true, senderName: 'Own' }],
       ['pending', { providerMessageId: pending.waMsgId, fromMe: true, senderName: 'Own' }],
+      ['echoed', { providerMessageId: echoed.waMsgId, fromMe: true, senderName: 'Own', requestId: 'send-request' }],
       ['inbound', { providerMessageId: inbound.waMsgId, fromMe: false, senderName: 'Inbound' }]
     ]);
     const html = (await service.exportAuthorizedMessages({
-      ...member, embeddedOwnMessageIds: new Set(['own', 'pending']), operatorMessageContexts: context, operatorDelivery: ticks
+      ...member, embeddedOwnMessageIds: new Set(['own', 'pending', 'echoed']), operatorMessageContexts: context, operatorDelivery: ticks
     })).buffer.toString();
     expect(html).toContain('data-archive-delivery="own" data-status="read" role="img" aria-label="Lida"');
     expect(html).toContain('data-archive-delivery="pending" role="img" hidden');
+    expect(html).toContain('data-archive-delivery="echoed" data-status="sent" role="img" aria-label="Enviada"');
     expect(html).not.toContain('data-archive-delivery="inbound"');
     expect(html).toContain('wabp.archive-delivery');
     await expect(service.exportAuthorizedMessages({ ...member, operatorDelivery: ticks }))

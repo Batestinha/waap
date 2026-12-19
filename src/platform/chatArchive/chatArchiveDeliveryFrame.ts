@@ -1,10 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ARCHIVE_AVATAR_DATA_URL } from './chatArchiveHtmlEnhancement';
-
-export const archiveDeliveryLabels = {
-  en: { sent: 'Sent', delivered: 'Delivered', read: 'Read' },
-  'pt-PT': { sent: 'Enviada', delivered: 'Entregue', read: 'Lida' }
-} as const;
+import { archiveDeliveryLabels } from './chatArchivePendingFrame';
 
 // Runs only inside the operator transcript's sandboxed frame.
 export const ARCHIVE_DELIVERY_FRAME_SCRIPT = `(() => {

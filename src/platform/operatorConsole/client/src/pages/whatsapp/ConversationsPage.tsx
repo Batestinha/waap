@@ -191,7 +191,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
   const opening = useChatOpening(crewId, found?.chat.id ?? chatId, found ? viewerBindingId : '');
   const presence = useChatPresence(crewId, found?.chat ?? null, viewerBindingId, panel === 'chat');
-  const senderName = bots.find(bot => bot.bindingId === sendAs)?.name ?? '';
+  const sender = bots.find(bot => bot.bindingId === sendAs);
+  const senderName = sender?.name ?? '';
 
   const [reply, setReply] = useState<ReplySelection | null>(null);
   const [edit, setEdit] = useState<EditSelection | null>(null);
@@ -206,7 +207,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const sendingRuntime = props.runtimeContext.state?.bots.find(bot => bot.runtimeBindingId === sendAs);
   const sendingState = sendingRuntime?.whatsAppSessionState === 'STARTING' ? 'restarting'
     : sendingRuntime && (!sendingRuntime.running || sendingRuntime.whatsAppSessionState === 'DISCONNECTED') ? 'offline' : 'ready';
-  const pending = usePendingSends({ runtimeBindingId: sendAs, chatId }, sendingState, arrivals.notify, props.onAuthLost);
+  const pending = usePendingSends({ runtimeBindingId: sendAs, chatId }, sendingState,
+    { name: senderName, avatarDataUrl: sender?.avatarDataUrl }, arrivals.notify, props.onAuthLost);
   const selectedChat = useRef({ crewId, chatId, sendAs });
   selectedChat.current = { crewId, chatId, sendAs };
   const followComposerSend = () => {
@@ -512,9 +514,9 @@ export function ConversationsPage(props: RoutedPageProps) {
                     senderControl={composerSender} senderReason={reason}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}
-                    trackSend={(id, content, retry, quote) => {
+                    trackSend={(id, content, retry, quote, consumeDraft) => {
                       followComposerSend();
-                      return pending.track(id, content, retry, quote ?? reply ?? undefined);
+                      return pending.track(id, content, retry, quote ?? reply ?? undefined, consumeDraft);
                     }}
                     onQueued={() => {
                       if (selectedChat.current.chatId !== chatId || selectedChat.current.sendAs !== sendAs) return;

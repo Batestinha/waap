@@ -284,6 +284,7 @@ declare global {
     fixtureTranscripts?: Record<string, { html: string; total: number }>;
     fixtureWebStatus: WhatsAppWebStatus;
     emitFixtureTyping?: () => Promise<boolean>;
+    advanceFixtureSend?: (stage: 'sent' | 'archived') => void;
   }
 }
 
@@ -457,10 +458,21 @@ if (composerShot?.startsWith('recorder-')) {
     const reason = composerShot === 'recorder-failed' ? 'The voice message could not be delivered.'
       : composerShot === 'tray-retry' && content.kind === 'document' ? 'The document could not be delivered.'
       : pendingScenario === 'failed' ? 'WhatsApp refused the message.' : undefined;
-    const row = { ...previewOperatorMessage(content), createdAt: Date.now(), chatId, runtimeBindingId, requestId, outboxId: requestId,
+    const row: OperatorPendingMessage & { chatId: string; runtimeBindingId: string } = {
+      ...previewOperatorMessage(content), createdAt: Date.now(), chatId, runtimeBindingId, requestId, outboxId: requestId,
       status: reason ? 'failed' as const : 'pending' as const, reason, canRetry: Boolean(reason) };
-    if (pendingScenario === 'sending') await new Promise(resolve => setTimeout(resolve, 3000));
     pendingDelivery.set(requestId, row);
+    if (pendingScenario === 'sending') window.advanceFixtureSend = stage => {
+      if (stage === 'sent') { row.status = 'sent'; return; }
+      const replay = window.fixtureTranscripts?.archivedOwnSend;
+      const frame = document.querySelector<HTMLIFrameElement>('.conversation-history iframe');
+      if (!replay || !frame?.contentWindow) throw new Error('Archived send fixture is missing');
+      const html = replay.html.replaceAll('fixture-send-request', requestId)
+        .replace(/data-archive-timestamp="\d+"/g, `data-archive-timestamp="${row.createdAt}"`)
+        .replace(/data-archive-day="[^"]+"/g, `data-archive-day="${new Date(row.createdAt).toISOString().slice(0, 10)}"`);
+      frame.contentWindow.postMessage({ channel: 'topomare.archive', version: 1, type: 'append-live',
+        requestId: 900, previousHeadId: 'fixture-walk-3', html }, '*');
+    };
     return ok({ outboxId: requestId, status: 'queued' });
   }
   if (path === '/api/v1/whatsapp/delivery') {

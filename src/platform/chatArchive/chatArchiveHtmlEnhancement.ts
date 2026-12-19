@@ -445,7 +445,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
   const orderDirection = () => state.start === 'newest' ? -1 : 1;
   const insertTimelineEntry = (container, entry) => {
     const direction = orderDirection();
-    const next = [...container.children].find(row => row.matches('.archive-timeline-entry[data-archive-message-id]')
+    const next = [...container.children].find(row => row !== entry && row.matches('.archive-timeline-entry')
       && direction * entryOrder(row, entry) > 0);
     if (next) {
       // A divider immediately before a row belongs to that row.
@@ -837,6 +837,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       avatarSelectors.add(rule[1]);
     }
   };
+  const pendingAvatarUrl = ${ARCHIVE_AVATAR_DATA_URL};
   ${CHAT_ARCHIVE_PENDING_FRAME_SCRIPT}
   const appendLive = message => {
     const reply = (count, error) => window.parent.postMessage({ channel:archiveChannel, version:1,

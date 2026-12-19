@@ -16,7 +16,7 @@ export function usePendingTranscript(host: RefObject<HTMLDivElement | null>, mod
     post.current = () => {
       const value = current.current;
       if (!value) return;
-      frame()?.postMessage({ channel, type: 'pending', bot: value.bot, rows: value.messages.map(row => ({
+      frame()?.postMessage({ channel, type: 'pending', bot: value.bot, sender: value.sender, rows: value.messages.map(row => ({
         ...row,
         textHtml: whatsAppTextHtml(row.text),
         quote: row.quote ? { ...row.quote, textHtml: row.quote.text ? whatsAppTextHtml(row.quote.text, { inline: true, links: false }) : '' } : undefined

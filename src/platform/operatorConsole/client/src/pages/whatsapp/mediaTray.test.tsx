@@ -4,6 +4,7 @@ import { openCamera, cameraError } from './ComposerCamera';
 import { addTrayFiles, buildTrayPlan, canViewOnce, emptyCaption, prepareTrayItems, reorderTrayItems, sendTrayMessage } from './mediaTray';
 import { preparePhoto, photoSize } from './photoFiles';
 import { cropRectangle, rotateClockwise } from './photoGeometry';
+import { prepareVoiceSend } from './voiceMessages';
 
 vi.mock('../../api/client', async importOriginal => ({ ...await importOriginal<object>(), api: vi.fn() }));
 
@@ -18,6 +19,32 @@ const video = new File(['footage'], 'trail.mp4', { type: 'video/mp4' });
 const caption = { text: 'Hi @123', mentionAll: true, tokens: [{ offset: 3, value: '123@lid', label: 'Rita' }] };
 
 describe('media tray draft and delivery', () => {
+  it.each(['document', 'voice'])('keeps the existing %s upload and request ID on a tracked queue failure', async kind => {
+    const target = { runtimeBindingId: 'runtime', chatId: 'group@g.us' };
+    const signal = new AbortController().signal;
+    const queued = vi.fn();
+    const tracked = { queued: vi.fn(), failed: vi.fn() };
+    const track = vi.fn(() => tracked);
+    const voice = prepareVoiceSend(target, {}, false, track);
+    const audio = new Blob(['voice'], { type: 'audio/ogg' });
+    const draft = addTrayFiles(undefined, [documentFile], caption, false)!;
+    const [document] = buildTrayPlan(draft.items, {}, false, false);
+    const send = () => kind === 'voice' ? voice(audio, signal, queued, false)
+      : sendTrayMessage(target, document!, false, signal, queued, track);
+    const request = vi.mocked(api);
+    request.mockResolvedValueOnce({ id: 'existing-upload' }).mockRejectedValueOnce(new Error('Queue unavailable'))
+      .mockResolvedValueOnce({ outboxId: 'outbox' });
+    await expect(send()).rejects.toThrow('Queue unavailable');
+    expect(tracked.failed).toHaveBeenCalledOnce();
+    expect(queued).not.toHaveBeenCalled();
+    await send();
+    expect(request.mock.calls.map(([path]) => path.split('?')[0])).toEqual([
+      '/api/v1/whatsapp/attachments', '/api/v1/whatsapp/messages', '/api/v1/whatsapp/messages'
+    ]);
+    expect(request.mock.calls[2]?.[1]?.bodyJson).toEqual(request.mock.calls[1]?.[1]?.bodyJson);
+    expect(queued).toHaveBeenCalledOnce();
+  });
+
   it('moves the full draft into the first caption, caps selections, and preserves reorder identity', () => {
     const draft = addTrayFiles(undefined, [photo, documentFile, ...Array<File>(10).fill(video)], caption, false)!;
     expect(draft.items).toHaveLength(10);

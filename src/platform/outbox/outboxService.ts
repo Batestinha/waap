@@ -563,7 +563,7 @@ export class OutboxService {
       where: {
         id: row.id,
         status: OutboxStatus.FAILED,
-        ...(input.requireSafeOperatorRetry ? { operatorRetrySafe: true } : {})
+        ...(input.requireSafeOperatorRetry ? { operatorRetrySafe: true, attempts: row.attempts } : {})
       },
       data: {
         status: OutboxStatus.PENDING,

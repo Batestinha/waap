@@ -1,3 +1,5 @@
+export const pendingMessageRetentionMs = 24 * 60 * 60_000;
+
 export interface OperatorSendTarget {
   runtimeBindingId: string;
   chatId: string;

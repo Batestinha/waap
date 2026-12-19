@@ -135,15 +135,15 @@ export async function prepareTrayItems(items: TrayItem[], signal: AbortSignal) {
 
 export async function sendTrayMessage(target: Target, message: TrayMessage, pt: boolean, signal: AbortSignal, queued: () => void, trackSend?: TrackSend) {
   if (trackSend) {
-    const send = async () => {
-      const tracking = trackSend(message.requestId, trayContent(message), send);
-      try {
-        const outboxId = await queueTrayMessage(target, message, pt);
-        tracking.queued(outboxId);
-        queued();
-      } catch (error) { tracking.failed(error); }
-    };
-    return send();
+    const tracking = trackSend(message.requestId, trayContent(message));
+    try {
+      tracking.queued(await queueTrayMessage(target, message, pt));
+      queued();
+    } catch (error) {
+      tracking.failed(error);
+      throw error;
+    }
+    return;
   }
   await queueTrayMessage(target, message, pt, signal);
   signal.throwIfAborted();

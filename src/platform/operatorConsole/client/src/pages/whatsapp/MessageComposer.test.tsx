@@ -11,6 +11,7 @@ import { VoiceRecorderBar } from './VoiceRecorderBar';
 import { useMessageMenu, type EditSelection, type ReplySelection } from './useMessageMenu';
 import type { ComposerValue } from './composerDocument';
 import type { StoredComposerDraft } from '../../../../operatorComposerDrafts';
+import type { TrackSend } from './usePendingSends';
 
 const hooks = vi.hoisted(() => ({ ref: vi.fn(), state: vi.fn(), effect: vi.fn() }));
 const dialogs = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -41,7 +42,7 @@ const empty = (text: string): ComposerValue => ({ text, tokens: [], mentionAll: 
 const advance = () => new Promise<void>(resolve => setImmediate(resolve));
 
 // Render the component and run its effects without requiring a browser DOM.
-function mount(chat = chatId, compact = true, reply?: ReplySelection) {
+function mount(chat = chatId, compact = true, reply?: ReplySelection, trackSend?: TrackSend) {
   const slots: { value?: unknown; deps?: readonly unknown[]; cleanup?: void | (() => void) }[] = [];
   const effects: (() => void)[] = [];
   let index = 0;
@@ -73,7 +74,7 @@ function mount(chat = chatId, compact = true, reply?: ReplySelection) {
     loadMenu = useMessageMenu({ runtimeBindingId, entries: [], open: () => {}, reply: () => {}, changed,
       edit: compact ? edit => { selection = edit; } : undefined });
     const result = MessageComposer({
-      chatId: chat, runtimeBindingId, compact, ...(reply ? { reply } : {}), edit: selection, onEditDone: () => { selection = null; },
+      chatId: chat, runtimeBindingId, compact, ...(reply ? { reply } : {}), trackSend, edit: selection, onEditDone: () => { selection = null; },
       loadLastEdit: async () => (await loadMenu(chat, undefined)).actions.find(action => action.id === 'edit')?.run,
     });
     effects.splice(0).forEach(effect => effect());
@@ -108,7 +109,7 @@ function fixture(menuResponse: unknown = menu, save: (body: unknown) => Promise<
       return menuResponse as never;
     }
     if (path === '/api/v1/whatsapp/chat-actions') return await save(options?.bodyJson) as never;
-    if (path === '/api/v1/whatsapp/messages') return {} as never;
+    if (path === '/api/v1/whatsapp/messages') return { status: 'queued', outboxId: 'outbox' } as never;
     if (path === '/api/v1/whatsapp/link-preview') return { preview: { title: 'Trail map', description: 'Route and stops' } } as never;
     if (path.includes('/api/v1/whatsapp/composer-draft')) return { stored: null } as never;
     if (path.includes('/capabilities')) return {
@@ -236,7 +237,11 @@ it('sends immediately while a preview is pending and clears the stored draft ver
   }));
   expect(box.editor().value.text).toBe('');
   await vi.advanceTimersByTimeAsync(2000);
-  expect(request.mock.calls.some(([path, options]) => path.endsWith('link-preview') || options?.method === 'PUT')).toBe(false);
+  expect(request.mock.calls.some(([path]) => path.endsWith('link-preview'))).toBe(false);
+  expect(request.mock.calls.filter(([path]) => path.endsWith('composer-draft'))).toEqual([
+    ['/api/v1/whatsapp/composer-draft', expect.objectContaining({ method: 'PUT',
+      bodyJson: expect.objectContaining({ draft: expect.objectContaining({ text, sendRequest: { id: expect.any(String) } }) }) })]
+  ]);
   box.unmount();
 });
 
@@ -249,7 +254,7 @@ it('retries the sent draft deletion once so the stored text stays cleared on rel
   let stored: StoredComposerDraft = { updatedAt, draft: { text, mentions: [], mentionAll: false, reply: null } };
   const original = request.getMockImplementation()!;
   request.mockImplementation(async (path, options) => {
-    if (path === sendPath) return { status: 'queued', draftCleanupFailed: true } as never;
+    if (path === sendPath) return { status: 'queued', outboxId: 'outbox', draftCleanupFailed: true } as never;
     if (path === draftPath && options?.method === 'PUT') {
       const { updatedAt, draft } = options.bodyJson as StoredComposerDraft;
       stored = { updatedAt, draft };
@@ -273,9 +278,81 @@ it('retries the sent draft deletion once so the stored text stays cleared on rel
   await advance();
   expect(reloaded.editor().value.text).toBe('');
   expect(request.mock.calls.filter(([path]) => path === sendPath)).toHaveLength(1);
-  expect(request.mock.calls.filter(([path]) => path === draftPath)).toEqual([[draftPath, {
-    method: 'PUT', keepalive: true, bodyJson: { runtimeBindingId, chatId, updatedAt, draft: null }
-  }]]);
+  const writes = request.mock.calls.filter(([path]) => path === draftPath);
+  expect(writes).toHaveLength(2);
+  const version = (writes[0]?.[1]?.bodyJson as StoredComposerDraft).updatedAt;
+  expect(writes[1]).toEqual([draftPath, {
+    method: 'PUT', keepalive: true, bodyJson: { runtimeBindingId, chatId, updatedAt: version, draft: null }
+  }]);
+  reloaded.unmount();
+});
+
+it.each(['reload', 'newer edit', 'dismiss'] as const)('preserves the unconfirmed text draft through %s', async scenario => {
+  const { request } = fixture();
+  const sendPath = '/api/v1/whatsapp/messages';
+  const draftPath = '/api/v1/whatsapp/composer-draft';
+  const text = 'Meet by the station';
+  const newer = 'Bring a map too';
+  let stored: StoredComposerDraft | null = null;
+  const sends: Array<{ requestId: string; draftUpdatedAt: number }> = [];
+  const original = request.getMockImplementation()!;
+  request.mockImplementation(async (path, options) => {
+    if (path === sendPath) {
+      const body = options!.bodyJson as typeof sends[number];
+      sends.push(body);
+      if (sends.length === 1) throw new Error('Queue unavailable');
+      if (stored?.updatedAt === body.draftUpdatedAt) stored = { updatedAt: body.draftUpdatedAt, draft: null };
+      return { status: 'queued', outboxId: 'outbox' } as never;
+    }
+    if (path === draftPath && options?.method === 'PUT') {
+      const { updatedAt, draft } = options.bodyJson as StoredComposerDraft;
+      if (!stored || updatedAt > stored.updatedAt || updatedAt === stored.updatedAt && !draft) stored = { updatedAt, draft };
+      return { accepted: true } as never;
+    }
+    if (path.startsWith(draftPath + '?')) return { stored } as never;
+    return original(path, options);
+  });
+  const failed = vi.fn();
+  let consume: (() => void) | undefined;
+  let retry: (() => Promise<void>) | undefined;
+  const track: TrackSend = (_id, _content, resend, _quote, clear) => {
+    retry = resend;
+    consume = clear;
+    return { queued: vi.fn(), failed };
+  };
+  const box = mount(chatId, true, undefined, track);
+  box.render();
+  await advance();
+  box.editor().onChange(empty(text), true);
+  box.press('Send');
+  await advance();
+  expect(failed).toHaveBeenCalledOnce();
+  expect(stored).toMatchObject({ draft: { text, sendRequest: { id: sends[0]?.requestId } } });
+  expect(box.editor().value.text).toBe(text);
+
+  if (scenario === 'newer edit') {
+    box.editor().onChange(empty(newer), true);
+    box.render();
+    await retry!();
+    expect(sends[1]).toEqual(sends[0]);
+    expect(box.editor().value.text).toBe(newer);
+  } else if (scenario === 'dismiss') {
+    consume!();
+    expect(box.editor().value.text).toBe('');
+  }
+  box.unmount();
+  sessionDrafts.clear();
+
+  const reloaded = mount(chatId, true, undefined, track);
+  reloaded.render();
+  await advance();
+  expect(reloaded.editor().value.text).toBe(scenario === 'newer edit' ? newer : scenario === 'dismiss' ? '' : text);
+  if (scenario === 'reload') {
+    reloaded.press('Send');
+    await advance();
+    expect(sends[1]).toEqual(sends[0]);
+    expect(reloaded.editor().value.text).toBe('');
+  }
   reloaded.unmount();
 });
 

@@ -42,14 +42,15 @@ export function prepareVoiceSend(target: { runtimeBindingId: string; chatId: str
   };
   return async (audio, signal, queued, viewOnce) => {
     if (trackSend) {
-      const send = async () => {
-        const tracking = trackSend(requestId, { kind: 'media', voice: true, ...quote }, send);
-        try {
-          tracking.queued(await enqueue(audio, viewOnce));
-          queued();
-        } catch (error) { tracking.failed(error); }
-      };
-      return send();
+      const tracking = trackSend(requestId, { kind: 'media', voice: true, ...quote });
+      try {
+        tracking.queued(await enqueue(audio, viewOnce));
+        queued();
+      } catch (error) {
+        tracking.failed(error);
+        throw error;
+      }
+      return;
     }
     if (!outboxId || retryFailedVoice) {
       outboxId = await enqueue(audio, viewOnce, signal);

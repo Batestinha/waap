@@ -28,11 +28,12 @@ async function renderFixtureTranscripts() {
       const authorWid = fromMe ? '90001@lid' : chatId.endsWith('@s.whatsapp.net') ? chatId : `${90002 + rows.findIndex(row => row[2] === author)}@lid`;
       const waMsgId = 'message-' + id;
       if (tick) operatorDelivery.set(id, tick);
-      operatorMessageContexts.set(id, { providerMessageId: waMsgId, fromMe, sender: authorWid, senderName: author });
+      operatorMessageContexts.set(id, { providerMessageId: waMsgId, fromMe, sender: authorWid, senderName: author,
+        ...(id === 'fixture-queued-archive' ? { requestId: 'fixture-send-request' } : {}) });
       return {
         searchDocumentId: id, waMessageId: 'row-' + id, waMsgId, chatId, chatDisplayName: title,
         authorWid, authorIdentity: { identityId: authorWid, displayName: author, wids: [authorWid], lids: [], aliases: [authorWid] },
-        fromMe, timestamp: new Date(Date.UTC(2026, 11, 11, 11, minute)), messageType: 'chat',
+        fromMe, timestamp: minute instanceof Date ? minute : new Date(Date.UTC(2026, 11, 11, 11, minute)), messageType: 'chat',
         bodyText, mentions: [], reactions: [], objectStateEvents: [], hasMedia: false
       };
     });
@@ -59,6 +60,9 @@ async function renderFixtureTranscripts() {
       ['fixture-walk-1', 2, 'Rita Alves', 'Can someone bring the map?'],
       ['fixture-walk-2', 5, 'Tomás', 'I have one from last time 🗺️'],
       ['fixture-walk-3', 9, 'Mara', 'Saturday: meet at 9:00 at the station. Forecast: sun, 14 °C.', 'read']
+    ]),
+    archivedOwnSend: await render('walk-sat@g.us', 'Saturday walks', [
+      ['fixture-queued-archive', new Date(), 'Mara', 'I will bring the *spare map*.', 'sent']
     ]),
     '351910000222@s.whatsapp.net': await render('351910000222@s.whatsapp.net', 'Carla Dias', [
       ['fixture-carla-1', 12, 'Carla Dias', 'Where do I sign up for Sunday?'],
@@ -123,6 +127,7 @@ async function prepareAssets(root) {
   assert.match(transcripts['351910000412@s.whatsapp.net'].html, /data-archive-delivery="fixture-read" data-status="read"/);
   assert.match(transcripts['351910000412@s.whatsapp.net'].html, /placeOpeningDivider/);
   assert.match(transcripts['walk-sat@g.us'].html, /data-archive-delivery="fixture-walk-3" data-status="read"/);
+  assert.match(transcripts.archivedOwnSend.html, /data-archive-delivery="fixture-queued-archive" data-status="sent"/);
   fs.writeFileSync(path.join(root, 'client-fixture.js'), `window.fixtureTheme = ${JSON.stringify(shotTheme)};
     window.fixtureWebStatus = ${JSON.stringify(webStatus)};
     window.fixtureTranscripts = ${JSON.stringify(transcripts)};`);
@@ -380,6 +385,67 @@ async function archiveFrame(page) {
   assert.ok(frame, 'Expected an archive frame');
   await frame.waitForSelector(`html.archive-enhanced[data-theme="${shotTheme}"]`);
   return frame;
+}
+
+async function checkMessageMenuShot(page, name) {
+  const active = name.includes('-message-menu-active-');
+  const frame = await archiveFrame(page);
+  await frame.waitForSelector('html.archive-hosted-controls');
+  const row = `[data-archive-message-id="fixture-walk-${active ? 1 : 2}"]`;
+  const message = await frame.waitForSelector(row + ' .message', { visible: true });
+  assert.match(await message.evaluate(node => node.textContent), active ? /Can someone bring the map/ : /I have one from last time/);
+  await message.dispose();
+  await frame.click(row + ' .message-menu-button');
+  const shown = active ? ['Unstar', 'Unpin', 'Stop keeping'] : ['Star', 'Pin', 'Keep'];
+  const hidden = active ? ['Star', 'Pin', 'Keep'] : ['Unstar', 'Unpin', 'Stop keeping'];
+  const menu = '.archive-message-context-menu [role="menuitem"]';
+  await page.waitForFunction((selector, labels) => {
+    const items = [...document.querySelectorAll(selector)];
+    return labels.every(label => items.some(item => {
+      const { top, bottom, left, right, width, height } = item.getBoundingClientRect();
+      return item.textContent.trim() === label && width > 0 && height > 0 &&
+        top >= 0 && bottom <= innerHeight && left >= 0 && right <= innerWidth && getComputedStyle(item).visibility === 'visible';
+    }));
+  }, {}, menu, shown);
+  const labels = await page.$$eval(menu, nodes => nodes.map(node => node.textContent.trim()));
+  assert.deepEqual(labels.filter(label => shown.includes(label)), shown);
+  assert.ok(hidden.every(label => !labels.includes(label)));
+}
+
+async function checkPendingReplacement(page) {
+  const frame = await archiveFrame(page);
+  const pending = '[data-archive-pending]';
+  const archived = '[data-archive-message-id="fixture-queued-archive"]';
+  const geometry = selector => frame.$eval(selector, entry => {
+    const rect = entry.querySelector('.message').getBoundingClientRect();
+    const header = entry.querySelector('.archive-run-header');
+    const avatar = entry.querySelector('.avatar');
+    assertVisible(header, 'Sender name');
+    assertVisible(avatar, 'Sender avatar');
+    function assertVisible(node, label) {
+      if (!node?.getClientRects().length || getComputedStyle(node).visibility !== 'visible') throw new Error(label + ' is missing');
+    }
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+      sender: header.querySelector('.author').textContent, avatar: avatar.textContent };
+  });
+  const compare = (actual, expected) => {
+    for (const edge of ['x', 'y', 'width', 'height']) {
+      assert.ok(Math.abs(actual[edge] - expected[edge]) <= 1, `Bubble ${edge} changed from ${expected[edge]} to ${actual[edge]}`);
+    }
+    assert.equal(actual.sender, expected.sender);
+    assert.equal(actual.avatar, expected.avatar);
+  };
+  await page.waitForFunction(() => typeof window.advanceFixtureSend === 'function');
+  const sending = await geometry(pending);
+  assert.equal(sending.sender, 'Mara');
+  await page.evaluate(() => window.advanceFixtureSend('sent'));
+  await frame.waitForSelector(pending + ' .archive-delivery[data-status="sent"][aria-label="Sent"]', { visible: true });
+  assert.equal(await frame.$(pending + ' .archive-pending-clock'), null);
+  compare(await geometry(pending), sending);
+  await page.evaluate(() => window.advanceFixtureSend('archived'));
+  await frame.waitForSelector(archived + ' .archive-delivery[data-status="sent"]', { visible: true });
+  await frame.waitForSelector(pending, { hidden: true });
+  compare(await geometry(archived), sending);
 }
 
 async function checkOpenChat(page, group, subtitle) {
@@ -852,21 +918,6 @@ async function checkComposerShot(page, name) {
     assert.match(await page.$eval(preview, node => node.textContent), /Saturday trail map.*water stops.*walks\.example/);
     return;
   }
-  if (name.includes('-message-menu-')) {
-    const active = name.includes('-message-menu-active-');
-    const text = active ? 'Can someone bring the map?' : 'I have one from last time';
-    const message = await frame.waitForFunction(text => [...document.querySelectorAll('.archive-timeline-entry .message')]
-      .find(node => node.textContent.includes(text)), {}, text);
-    await message.asElement().click({ button: 'right' });
-    await message.dispose();
-    const shown = active ? ['Unstar', 'Unpin', 'Stop keeping'] : ['Star', 'Pin', 'Keep'];
-    const hidden = active ? ['Star', 'Pin', 'Keep'] : ['Unstar', 'Unpin', 'Stop keeping'];
-    await page.waitForSelector(`::-p-aria([name="${shown[0]}"][role="menuitem"])`, { visible: true });
-    const labels = await page.$$eval('[role="menuitem"]', nodes => nodes.map(node => node.textContent.trim()));
-    assert.deepEqual(labels.filter(label => shown.includes(label)), shown);
-    assert.ok(hidden.every(label => !labels.includes(label)));
-    return;
-  }
   if (name.includes('edit-mode')) {
     await page.keyboard.press('ArrowUp');
     await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });
@@ -954,11 +1005,13 @@ async function checkShot(page, name, click) {
   if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
   if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
   if (name.includes('-pending-')) {
+    const frame = await archiveFrame(page);
+    await frame.waitForSelector('[data-archive-message-id="fixture-walk-3"] .message', { visible: true });
     await page.waitForSelector(composerInput, { visible: true });
     await page.click(composerInput);
     await page.keyboard.type('I will bring the *spare map*.');
     await page.keyboard.press('Enter');
-    const frame = await archiveFrame(page);
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent === '', {}, composerInput);
     const state = name.includes('-failed-') ? 'failed' : 'pending';
     const bubble = `[data-archive-pending-status="${state}"]`;
     await frame.waitForSelector(bubble, { visible: true });
@@ -972,7 +1025,9 @@ async function checkShot(page, name, click) {
         document.querySelector(selector)?.textContent === 'Waiting for the bot to restart', {}, bubble + ' .archive-pending-wait');
     }
   }
-  if (composerStates.some(state => name.includes(`-composer-${state}-`)) || /-composer-(poll|location)-form-/.test(name)) {
+  if (name.includes('-composer-message-menu-')) {
+    await checkMessageMenuShot(page, name);
+  } else if (composerStates.some(state => name.includes(`-composer-${state}-`)) || /-composer-(poll|location)-form-/.test(name)) {
     await checkComposerShot(page, name);
   }
 }
@@ -1016,11 +1071,14 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
     failures.push(error.message);
   } finally {
     if (page) {
-      try {
-        await page.screenshot({ path: path.join(out, name + '.png'), fullPage: false });
-        console.log('shot ' + name + ' -> ' + page.url().replace(origin, ''));
-      } catch (error) {
-        failures.push('Screenshot failed. ' + error.message);
+      if (!failures.length) {
+        try {
+          await page.screenshot({ path: path.join(out, name + '.png'), fullPage: false });
+          console.log('shot ' + name + ' -> ' + page.url().replace(origin, ''));
+          if (name.includes('-pending-sending-')) await checkPendingReplacement(page);
+        } catch (error) {
+          failures.push(error.message);
+        }
       }
       if (failures.length || consoleErrors.length) {
         const inspect = name.startsWith('38-') ? notificationState : /^(26|27)-/.test(name) ? memberState :

@@ -1,6 +1,6 @@
 import { archiveAvatarHintId } from '../../platform/chatEvents/chatEventContract';
 import { canEditArchivedMessage, canForwardArchivedMessage, editCaptionTypes, isPairedMessageAction, messageActionPair, pairedMessageAction, readMessageActionState } from '../../platform/chatState/messageActionState';
-import { chatAddresses } from '../../platform/chatState/chatStateReads';
+import { chatAddresses } from '../../platform/chatState/chatAddresses';
 import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from '../../platform/transport/groupSnapshotCache';
 import { sendComposerPresence } from './composerPresence';
 import { missingChatOrganization } from '../../platform/chatState/chatOrganizationStore';
@@ -4458,7 +4458,7 @@ function createRuntimeAdminActions(input: {
           if(operation.kind === 'message') {
             const aliases = chatId.endsWith('@g.us') ? undefined : await input.identityAddresses.savedPrivateAddresses(chatId);
             const { expectedState, ...messageOperation } = operation;
-            const addresses = chatAddresses({ chatId, bindingId: input.config.RUNTIME_BINDING_ID, aliases: aliases ?? [] });
+            const addresses = chatAddresses({ chatId, aliases: aliases ?? [] });
             const archived = await input.db.waMessage.findFirst({ where: {
               runtimeBindingId: input.config.RUNTIME_BINDING_ID, chatId: { in: addresses }, waMsgId: operation.messageId
             }, include: { searchDocument: { select: { bodyText: true, redactedAt: true } } } });

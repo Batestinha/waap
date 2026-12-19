@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { messagePreviewLimits } from '../whatsappControls/messagePreviewUrl';
-import { draftUpdatedAtSchema, operatorChatIdSchema } from './whatsappOperations';
+import { draftUpdatedAtSchema, operatorChatIdSchema, operatorUrlPreviewSchema } from './whatsappOperations';
 
 const retentionMs = 30 * 24 * 60 * 60_000;
 const cutoff = () => new Date(Date.now() - retentionMs);
@@ -13,7 +13,8 @@ const draftContent = z.object({
   mentionAll: z.boolean(),
   reply: z.object({ messageId: z.string().min(1).max(250), sourceChatId: operatorChatIdSchema.max(200).optional(),
     author: z.string().max(512).optional(), text: z.string().max(4000).optional() }).strict().nullable(),
-  dismissedPreviews: z.array(z.string().max(messagePreviewLimits.url)).max(32).optional()
+  dismissedPreviews: z.array(z.string().max(messagePreviewLimits.url)).max(32).optional(),
+  sendRequest: z.object({ id: z.string().uuid(), urlPreview: operatorUrlPreviewSchema.optional() }).strict().optional()
 }).strict();
 
 export type OperatorComposerDraft = z.infer<typeof draftContent>;

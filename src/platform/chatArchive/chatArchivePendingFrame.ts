@@ -1,15 +1,21 @@
+export const archiveDeliveryLabels = {
+  en: { sent: 'Sent', delivered: 'Delivered', read: 'Read' },
+  'pt-PT': { sent: 'Enviada', delivered: 'Entregue', read: 'Lida' }
+} as const;
+
 // Runs in the sandboxed transcript and shares its timeline and scroll helpers.
 export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
   const pendingChannel = 'wabp.archive-pending';
   const pt = root.lang === 'pt-PT';
+  const sentLabel = ${JSON.stringify({ en: archiveDeliveryLabels.en.sent, 'pt-PT': archiveDeliveryLabels['pt-PT'].sent })}[pt ? 'pt-PT' : 'en'];
   const pendingLabels = pt ? {
     sending: 'A enviar', offline: 'A aguardar pelo bot offline', restarting: 'A aguardar pelo reinício do bot',
-    failed: 'Falha no envio', retry: 'Tentar novamente', dismiss: 'Dispensar', quote: 'Mensagem citada',
+    failed: 'Falha no envio', retry: 'Tentar novamente', dismiss: 'Dispensar', quote: 'Mensagem citada', sender: 'Esta conta',
     media: 'Anexo', document: 'Documento', voice: 'Mensagem de voz', poll: 'Sondagem', contacts: 'Contactos',
     album: 'Álbum', sticker: 'Autocolante', 'sticker-pack': 'Pacote de autocolantes', event: 'Evento', location: 'Localização'
   } : {
     sending: 'Sending', offline: 'Waiting for the bot to come online', restarting: 'Waiting for the bot to restart',
-    failed: 'Send failed', retry: 'Retry', dismiss: 'Dismiss', quote: 'Quoted message',
+    failed: 'Send failed', retry: 'Retry', dismiss: 'Dismiss', quote: 'Quoted message', sender: 'This account',
     media: 'Attachment', document: 'Document', voice: 'Voice message', poll: 'Poll', contacts: 'Contacts',
     album: 'Album', sticker: 'Sticker', 'sticker-pack': 'Sticker pack', event: 'Event', location: 'Location'
   };
@@ -18,6 +24,8 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
   const matchedRequests = new Set();
   let pendingBot = 'ready';
   let pendingTimer;
+  let pendingSenderMarkup;
+  let pendingSenderName;
   const postPending = (type, requestId) => window.parent.postMessage({ channel: pendingChannel, type, requestId }, '*');
   const stanzaKey = id => typeof id === 'string' ? /^(?:true|false)_[^_]+_([^_]+)(?:_|$)/.exec(id)?.[1] || id : undefined;
   const matchPending = entry => {
@@ -27,6 +35,12 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     for (const [id, row] of pendingRows) {
       if (id !== context.requestId && (!row.providerMessageId ||
           (row.providerMessageId !== context.providerMessageId && stanzaKey(row.providerMessageId) !== context.providerKey))) continue;
+      const delivery = entry.querySelector('[data-archive-delivery][hidden]');
+      if (delivery) {
+        delivery.dataset.status = 'sent';
+        delivery.setAttribute('aria-label', sentLabel);
+        delivery.hidden = false;
+      }
       pendingRows.delete(id);
       pendingNodes.get(id)?.remove();
       pendingNodes.delete(id);
@@ -40,19 +54,41 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     if (text) node.textContent = text;
     return node;
   };
-  const paintPending = (entry, row) => {
+  const pendingSender = sender => {
+    const own = entries.reduce((latest, entry) => entry.dataset.archiveSpeaker === 'own' &&
+      (!latest || Number(entry.dataset.archiveTimestamp) > Number(latest.dataset.archiveTimestamp)) ? entry : latest, undefined);
+    const name = own?.querySelector('.author')?.textContent || sender?.name || pendingLabels.sender;
+    const renderedAvatar = own?.querySelector('.avatar');
+    let avatar;
+    if (renderedAvatar) avatar = renderedAvatar.cloneNode(true);
+    else {
+      avatar = pendingElement('span', 'avatar avatar-fallback', Array.from(name.trim())[0]?.toLocaleUpperCase() ?? '?');
+      avatar.setAttribute('aria-label', name);
+      if (typeof sender?.avatarDataUrl === 'string' && pendingAvatarUrl.test(sender.avatarDataUrl)) {
+        avatar.className = 'avatar avatar-image';
+        avatar.setAttribute('role', 'img');
+        const image = pendingElement('img', 'archive-live-avatar');
+        image.alt = '';
+        image.src = sender.avatarDataUrl;
+        avatar.replaceChildren(image);
+      }
+    }
+    return { name, avatar };
+  };
+  const paintPending = (entry, row, sender) => {
     entry.dataset.archivePendingStatus = row.status;
     const date = new Date(row.createdAt);
     const day = date.toISOString().slice(0, 10);
     entry.dataset.archiveDay = day;
     entry.dataset.archiveTimestamp = String(row.createdAt);
+    entry.dataset.archiveSpeaker = 'own';
     const separator = pendingElement('div', 'day', day);
     const message = pendingElement('div', 'message-row outgoing');
     const bubble = pendingElement('article', 'message');
     const header = pendingElement('div', 'message-head');
     const time = pendingElement('time', '', clock.format(date));
     time.dateTime = date.toISOString();
-    header.append(time);
+    header.append(pendingElement('span', 'author', sender.name), time);
     bubble.append(header);
     if (row.quote) {
       const quote = pendingElement('div', 'quote');
@@ -67,9 +103,7 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     const body = pendingElement('div', 'body');
     if (row.kind !== 'text') body.append(pendingElement('div', 'message-kind',
       Object.hasOwn(pendingLabels, row.kind) ? pendingLabels[row.kind] : pendingLabels.media));
-    const text = pendingElement('div');
-    text.innerHTML = row.textHtml;
-    body.append(text);
+    body.insertAdjacentHTML('beforeend', row.textHtml);
     bubble.append(body);
     const status = pendingElement('div', 'archive-pending-status');
     status.setAttribute('role', 'status');
@@ -84,16 +118,22 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
         actions.append(button);
       }
       status.append(actions);
+      bubble.append(status);
     } else {
-      const clockIcon = pendingElement('span', 'archive-pending-clock');
-      clockIcon.setAttribute('role', 'img');
-      clockIcon.setAttribute('aria-label', pendingLabels.sending);
-      status.append(clockIcon, pendingElement('span', 'archive-pending-wait'));
+      const sent = row.status === 'sent';
+      const tick = pendingElement('span', sent ? 'archive-delivery' : 'archive-delivery archive-pending-clock');
+      if (sent) tick.dataset.status = 'sent';
+      tick.setAttribute('role', 'img');
+      tick.setAttribute('aria-label', sent ? sentLabel : pendingLabels.sending);
+      bubble.append(tick);
     }
-    bubble.append(status);
-    message.append(bubble);
+    message.append(bubble, sender.avatar.cloneNode(true));
     entry.replaceChildren(separator, message);
     arrangeConversationRow(entry, bubble);
+    if (row.status === 'pending') {
+      status.classList.add('archive-pending-wait');
+      bubble.after(status);
+    }
   };
   const updatePendingWaiting = () => {
     clearTimeout(pendingTimer);
@@ -111,9 +151,7 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
     if (Number.isFinite(next)) pendingTimer = setTimeout(updatePendingWaiting, next);
   };
   const positionPending = container => {
-    const nodes = [...pendingRows.keys()].map(id => pendingNodes.get(id)).filter(Boolean);
-    if (orderDirection() < 0) container.prepend(...nodes.reverse());
-    else container.append(...nodes);
+    for (const node of pendingNodes.values()) if (node.parentElement !== container) insertTimelineEntry(container, node);
   };
   const syncPending = message => {
     if (!followChat || !Array.isArray(message.rows) || message.rows.length > 200) return;
@@ -135,6 +173,11 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
       node.remove();
       pendingNodes.delete(id);
     }
+    const sender = pendingRows.size ? pendingSender(message.sender) : undefined;
+    const senderMarkup = sender?.avatar.outerHTML;
+    const senderChanged = senderMarkup !== pendingSenderMarkup || sender?.name !== pendingSenderName;
+    pendingSenderMarkup = senderMarkup;
+    pendingSenderName = sender?.name;
     for (const [id, row] of pendingRows) {
       let node = pendingNodes.get(id);
       if (!node) {
@@ -143,18 +186,14 @@ export const CHAT_ARCHIVE_PENDING_FRAME_SCRIPT = `
         pendingNodes.set(id, node);
       }
       const fingerprint = JSON.stringify(row);
-      if (node.dataset.archivePendingPreview !== fingerprint) {
-        paintPending(node, row);
+      if (senderChanged || node.dataset.archivePendingPreview !== fingerprint) {
+        const previousTimestamp = node.dataset.archiveTimestamp;
+        paintPending(node, row, sender);
+        if (previousTimestamp && previousTimestamp !== node.dataset.archiveTimestamp) insertTimelineEntry(container, node);
         node.dataset.archivePendingPreview = fingerprint;
       }
     }
-    const ordered = [...pendingRows.keys()].map(id => pendingNodes.get(id));
-    const existing = [...container.querySelectorAll(':scope > [data-archive-pending]')];
-    const expected = orderDirection() < 0 ? [...ordered].reverse() : ordered;
-    if (existing.length !== expected.length || existing.some((node, index) => node !== expected[index])) {
-      if (orderDirection() < 0) container.prepend(...expected);
-      else container.append(...expected);
-    }
+    positionPending(container);
     updatePendingWaiting();
     groupConversation(container);
     if (follow) latestScroll.scroll();

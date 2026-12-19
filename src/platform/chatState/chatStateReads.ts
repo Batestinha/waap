@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { InboxAccountFacts, InboxAccountRead } from '../governance/units/crewInbox';
 import { parseSerializedWhatsAppMessageId } from '../transport/messageIds';
+import { chatAddresses } from './chatAddresses';
 import { deliveryTick, type DeliveryTick } from './chatStateStore';
 
 export const UNREAD_COUNT_LIMIT = 100;
@@ -22,12 +23,6 @@ export async function transcriptDelivery(
     const delivery = deliveries.get(receiptStanzaId(message.waMsgId));
     return delivery ? [[message.searchDocumentId, deliveryTick(delivery)] as const] : [];
   }));
-}
-
-export function chatAddresses(read: InboxAccountRead): string[] {
-  return [...new Set([read.chatId, ...read.aliases].flatMap(id => [
-    id, id.replace(/@c\.us$/u, '@s.whatsapp.net'), id.replace(/@s\.whatsapp\.net$/u, '@c.us')
-  ]))];
 }
 
 interface InboxFactRow {

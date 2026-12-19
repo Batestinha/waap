@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
+import { pendingMessageRetentionMs } from '../src/platform/operatorConsole/operatorPendingMessage';
 describe('shared operator archive browser', () => {
   it('refreshes thumbnails across the same crew as the initial conversation list', async () => {
     const db = {
@@ -109,6 +110,10 @@ describe('shared operator archive browser', () => {
     for (const [query] of db.outboxMessage.findMany.mock.calls) {
       expect(query.where).toMatchObject({ runtimeBindingId: 'sending-bot', chatId: { in: ['123@g.us'] }, operatorPrincipalId: { not: null } });
     }
+    const failures = db.outboxMessage.findMany.mock.calls.find(([query]) => query.where.status === 'FAILED')?.[0];
+    expect(failures).toMatchObject({ where: { createdAt: { gte: expect.any(Date) } }, take: 20 });
+    expect(failures?.where.createdAt.gte.getTime()).toBeGreaterThanOrEqual(createdAt.getTime() - pendingMessageRetentionMs);
+    expect(failures?.where.createdAt.gte.getTime()).toBeLessThanOrEqual(Date.now() - pendingMessageRetentionMs);
   });
 
   it('keeps bot-session direction and loads page avatars in the waap archive viewer', async () => {

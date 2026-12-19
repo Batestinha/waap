@@ -110,7 +110,7 @@ const operatorAlbumCaption = z.object({ caption: z.string().max(4000).optional()
   .strict()
   .refine(value => (value.mentionedWids === undefined && value.mentionAll === undefined) || Boolean(value.caption?.trim()),
     { path: ['caption'], message: 'Mentions require a media caption.' });
-const operatorUrlPreviewSchema = z.object({
+export const operatorUrlPreviewSchema = z.object({
   url: z.string().max(messagePreviewLimits.url).refine(value => Boolean(parsePreviewUrl(value))),
   title: z.string().min(1).max(messagePreviewLimits.title).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.title),
   description: z.string().max(messagePreviewLimits.description).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.description)
