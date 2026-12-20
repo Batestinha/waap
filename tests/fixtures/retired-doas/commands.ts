@@ -3,7 +3,7 @@ import type { CommandContext } from '../../../src/adminBot/router/commandRouter'
 import type { PluginCommandContext } from '../../../src/platform/pluginRuntime/types';
 import type { GroupCapabilities, GroupHistoryMessageCount, TransportFile } from '../../../src/platform/transport/transportTypes';
 import { requireStableIdentityAddress } from '../../../src/platform/identity/messageActor';
-import { requireOfficialCommandRuntime, requireScopeId } from '../../../src/plugins/official/shared';
+import { requireOfficialCommandRuntime, requireUnitId } from '../../../src/plugins/official/shared';
 import { isDestructiveBotTargetAction, planDoasActions, type DoasActionName, type DoasExecutionTarget, type DoasPlanRejection } from './actionPlanner';
 import { parseDoasConfig, type DoasConfig } from './config';
 import { DOAS_PERMISSIONS, DOAS_PLUGIN_ID } from './manifest';
@@ -465,8 +465,8 @@ export function registerDoasCommands(context: PluginCommandContext): void {
     if (ctx.message.context === 'group' && ctx.targets?.chat?.source === 'flag') {
       return { handled: true, text: ctx.t('official.doas.groupChatFlagPrivateOnly') };
     }
-    const scopeId = requireScopeId(ctx);
-    const config = parseDoasConfig(await runtime.configFor(scopeId, doasCommandIdentityId(ctx)));
+    const unitId = requireUnitId(ctx);
+    const config = parseDoasConfig(await runtime.configFor(unitId, doasCommandIdentityId(ctx)));
     const target = primaryTarget(ctx);
     const capabilities = target && context.botCapabilitiesFor
       ? await context.botCapabilitiesFor(target.groupWid)
@@ -491,8 +491,8 @@ export function registerDoasCommands(context: PluginCommandContext): void {
         return { handled: true, text: ctx.t('official.doas.groupChatFlagPrivateOnly') };
       }
 
-      const scopeId = requireScopeId(ctx);
-      const config = parseDoasConfig(await runtime.configFor(scopeId, doasCommandIdentityId(ctx)));
+      const unitId = requireUnitId(ctx);
+      const config = parseDoasConfig(await runtime.configFor(unitId, doasCommandIdentityId(ctx)));
       if (!config.enabled) {
         return { handled: true, text: ctx.t('official.doas.disabled') };
       }
@@ -516,7 +516,7 @@ export function registerDoasCommands(context: PluginCommandContext): void {
             config,
             primary,
             requestedFanout: parsed.fanout,
-            scopeId
+            unitId
           })
         : { ok: true as const, targets: [], fanout: false };
       if (!targetResolution.ok) {
@@ -550,7 +550,7 @@ export function registerDoasCommands(context: PluginCommandContext): void {
         confirmed: parsed.confirmed,
         fanout: targetResolution.fanout,
         ...botProtection,
-        ...(await parentCommunityInput(context, scopeId, actionName)),
+        ...(await parentCommunityInput(context, unitId, actionName)),
         ...actionInput
       });
       if (!plan.ok) {
@@ -722,7 +722,7 @@ async function resolveTargets(input: {
   config: DoasConfig;
   primary: DoasExecutionTarget;
   requestedFanout?: DoasFanoutMode | undefined;
-  scopeId: string;
+  unitId: string;
 }): Promise<TargetResolution> {
   const fanoutMode = input.requestedFanout ?? (
     input.config.fanout.enabled && !input.config.fanout.requireExplicitFlag ? 'children' : undefined
@@ -737,7 +737,7 @@ async function resolveTargets(input: {
   const fanoutPermission = await input.context.explainPermission?.({
     actorIdentityId: doasCommandIdentityId(input.commandContext),
     action: DOAS_PERMISSIONS.communityFanout,
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     pluginId: DOAS_PLUGIN_ID,
     ...(input.commandContext.groupId ? { groupId: input.commandContext.groupId } : {})
   });
@@ -1207,13 +1207,13 @@ function rejectionText(ctx: CommandContext, reason: DoasPlanRejection): string {
 
 async function parentCommunityInput(
   context: PluginCommandContext,
-  scopeId: string,
+  unitId: string,
   actionName: DoasActionName
 ): Promise<{ parentCommunityWid?: string | undefined }> {
   if (actionName !== 'unlink-community') {
     return {};
   }
-  const parentCommunityWid = await context.communityGroupWidForScope?.(scopeId);
+  const parentCommunityWid = await context.communityGroupWidForScope?.(unitId);
   return parentCommunityWid ? { parentCommunityWid } : {};
 }
 

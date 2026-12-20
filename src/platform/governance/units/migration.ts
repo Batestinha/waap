@@ -45,9 +45,9 @@ export async function activate(tx: Prisma.TransactionClient, unitId: string, par
   const legacyParty = 'crewId' in party ? party.crewId : 'solo/' + (await tx.bot.findUniqueOrThrow({
     where: { id: party.soloBotId }, select: { account: { select: { runtimeBinding: { select: { id: true } } } } }
   })).account.runtimeBinding?.id;
-  if (await tx.pluginCrewItem.count({ where: { sourceScopeId: unitId, crewId: { not: legacyParty } } }))
+  if (await tx.pluginCrewItem.count({ where: { sourceUnitId: unitId, crewId: { not: legacyParty } } }))
     throw new Error('Review conflicting plugin collection owners before activation.');
-  await tx.pluginCrewItem.updateMany({ where: { sourceScopeId: unitId, crewId: legacyParty }, data: { crewId: 'unit/' + unitId } });
+  await tx.pluginCrewItem.updateMany({ where: { sourceUnitId: unitId, crewId: legacyParty }, data: { crewId: 'unit/' + unitId } });
   await projectUnit(tx, unitId);
 }
 
@@ -130,7 +130,7 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
       personal, overrides: await tx.botAssignmentOverride.findMany(),
       active,
       legacy: await tx.botProfile.findMany({ where: ready ? { ownership: null } : {}, select: { id: true, kind: true } }),
-      crewRules: await tx.crewProfileRule.findMany(), sharedItems: await tx.pluginCrewItem.groupBy({ by: ['crewId','pluginId','sourceScopeId'], _count: true }) };
+      crewRules: await tx.crewProfileRule.findMany(), sharedItems: await tx.pluginCrewItem.groupBy({ by: ['crewId','pluginId','sourceUnitId'], _count: true }) };
     if (!apply) return report;
     if (plans.some(p => !p.deferred && !p.unassigned && 'issue' in p.decision && (p.kind === 'COMMUNITY' || p.links.length)) ||
         accounts.some(a => a.units.length > 1 || a.profiles.length > 1) || report.crewRules.length)

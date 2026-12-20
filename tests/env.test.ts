@@ -405,7 +405,7 @@ describe('runtime env loading', () => {
       runtimeSetting: {
         findUnique: vi.fn(async () => ({
           valueJson: {
-            scopeIds: ['scope-global'],
+            unitIds: ['scope-global'],
             scopePolicies: {
               'scope-global': {
                 includePrivateChats: true,
@@ -439,7 +439,7 @@ describe('runtime env loading', () => {
       runtimeSetting: {
         findUnique: vi.fn(async () => ({
           valueJson: {
-            scopeIds: ['scope-global'],
+            unitIds: ['scope-global'],
             scopePolicies: {
               'scope-global': {
                 includePrivateChats: true,
@@ -455,7 +455,7 @@ describe('runtime env loading', () => {
     } as never, 'bot-a');
 
     await expect(service.chatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({
-      scopeIds: ['scope-global'],
+      unitIds: ['scope-global'],
       scopePolicies: {
         'scope-global': {
           includePrivateChats: true,
@@ -474,7 +474,7 @@ describe('runtime env loading', () => {
           valueJson: {
             archiveAllManagedGroups: false,
             communityMemberAccess: false,
-            scopeIds: []
+            unitIds: []
           }
         })),
         findFirst: vi.fn()
@@ -485,7 +485,7 @@ describe('runtime env loading', () => {
       archiveAllManagedGroups: false,
       archivePrivateChats: true,
       communityMemberAccess: false,
-      scopeIds: [],
+      unitIds: [],
       scopePolicies: {}
     });
   });
@@ -686,7 +686,7 @@ describe('runtime env loading', () => {
     const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
 
     await service.setChatArchivePolicy({
-      scopeIds: ['scope-global'],
+      unitIds: ['scope-global'],
       scopePolicies: {
         'scope-global': {
           includePrivateChats: false,
@@ -704,7 +704,7 @@ describe('runtime env loading', () => {
     } | undefined;
     expect(upsertInput?.create.valueJson).toMatchObject({
       archivePrivateChats: true,
-      scopeIds: ['scope-global'],
+      unitIds: ['scope-global'],
       scopePolicies: {
         'scope-global': {
           includePrivateChats: false,

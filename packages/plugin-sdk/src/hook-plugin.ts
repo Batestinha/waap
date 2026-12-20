@@ -8,13 +8,11 @@ import type { PluginJobInput } from './jobs';
 import type { PluginOperatorActionContext } from './operator-actions';
 import type { PluginExternalActionRegistration } from './external-actions';
 
-export type PluginMemberScopeFor = (scopeId: string) => Promise<{ id: string; name: string }>;
+export type PluginMemberScopeFor = (unitId: string) => Promise<{ id: string; name: string }>;
 
 export interface PluginCoveredGroup {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   groupId: string;
   groupWid: string;
   groupDisplayName?: string | undefined;
@@ -26,7 +24,7 @@ export interface PluginHookContext extends ServicePluginContext {
   unitId?: string | undefined;
   profileId?: string | undefined;
   /** A narrow admission grant never authorizes other management operations. */
-  canApproveMembership?: ((scopeId: string, groupWid: string) => Promise<boolean>) | undefined;
+  canApproveMembership?: ((unitId: string, groupWid: string) => Promise<boolean>) | undefined;
   crewCollection?: import('./data-store').PluginCrewCollection | undefined;
   contacts?: import('./contacts').PluginContactCapabilities | undefined;
   dataStore?: import('./data-store').PluginDataStore | undefined;
@@ -38,13 +36,13 @@ export interface PluginHookContext extends ServicePluginContext {
   getOperatorBots?: import('./operator-bots').PluginGetOperatorBots | undefined;
   /** Community or standalone scope that owns member preferences and editions. */
   memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
-  listEnabledScopes?: (() => Promise<Array<{ scopeId: string }>>) | undefined;
+  listEnabledScopes?: (() => Promise<Array<{ unitId: string }>>) | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
   /** Core API 0.3.42: where the plugin's own queued private messages stand (waap paces them). */
   privateDeliveryStatus?: import('./private-delivery').PluginPrivateDeliveryStatus | undefined;
   /** Core API 0.3.61: how long private messages to these people would take under the bot's limits (nothing is sent). */
   privateDeliveryEstimate?: import('./private-delivery').PluginPrivateDeliveryEstimate | undefined;
-  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
   /** Core API 0.3.36: the plugin's own active access restrictions in an enabled scope. */

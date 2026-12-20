@@ -8,7 +8,7 @@ const group = '2@g.us';
 const child = '3@g.us';
 const creator = '4@lid';
 const suggestion = { communityJid: parent, childGroupJid: child, creatorJid: creator };
-const request = { scopeId: 'settings', groupWid: group, actorIdentityId: 'moderator' };
+const request = { unitId: 'settings', groupWid: group, actorIdentityId: 'moderator' };
 
 function fixture() {
   const native = vi.fn(async (_chatId: string, operation: { kind: string }): Promise<unknown> => {

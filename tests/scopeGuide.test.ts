@@ -109,7 +109,7 @@ describe('scope newcomer guide', () => {
           }
         }, 4)
       ],
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-new',
@@ -129,7 +129,7 @@ describe('scope newcomer guide', () => {
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: 'identity-new',
       action: 'reader.use',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       pluginId: 'official.reader',
       groupId: 'group-1',
       groupWid: 'group@g.us'
@@ -151,7 +151,7 @@ describe('scope newcomer guide', () => {
           }
         }, 0)
       ],
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-new',
       t,
@@ -205,7 +205,7 @@ describe('scope newcomer guide', () => {
           }
         }, 2)
       ],
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-new',
       t,
@@ -267,7 +267,7 @@ describe('scope newcomer guide', () => {
           }
         }, 2)
       ],
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-new',
       t,
@@ -305,7 +305,7 @@ describe('scope newcomer guide', () => {
           }
         }, 0)
       ],
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupWid: 'group@g.us',
       actorIdentityId: 'identity-new',
       t,

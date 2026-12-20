@@ -22,11 +22,11 @@ FROM ghcr.io/batestinha/wabp@sha256:dc3975a0ae0bef30a819fe9662ad7c2abc8c2de331ee
 USER root
 
 COPY --from=whatsmeow-daemon /out/wabp-whatsmeow-daemon /usr/local/bin/wabp-whatsmeow-daemon
-COPY prisma/migrations/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
-  /app/prisma/migrations/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql
+COPY prisma/upgrades/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
+  /app/prisma/upgrades/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql
 
 RUN test -x /usr/local/bin/wabp-whatsmeow-daemon \
-  && test -s /app/prisma/migrations/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
+  && test -s /app/prisma/upgrades/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql \
   && test "$(id -u node)" = 1000 \
   && test "$(id -g node)" = 1000
 

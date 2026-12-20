@@ -18,7 +18,7 @@ const pendingSchema = z.object({
   choices: z.array(z.object({
     id: z.string().min(1),
     label: z.string().min(1),
-    scopeId: z.string().min(1)
+    unitId: z.string().min(1)
   }).strict()).min(2),
   actor: messageActorSchema,
   message: z.object({
@@ -64,7 +64,7 @@ export interface PrivateAssistantScopeFlowStartInput {
   text: string;
   question: string;
   failedText: string;
-  choices: Array<{ id: string; label: string; scopeId: string }>;
+  choices: Array<{ id: string; label: string; unitId: string }>;
   t: TranslateFn;
 }
 
@@ -73,7 +73,7 @@ export interface PrivateAssistantScopeFlowExecutionInput {
   actor: MessageActor;
   text: string;
   targetId: string;
-  scopeId: string;
+  unitId: string;
 }
 
 export class PrivateAssistantScopeFlow {
@@ -146,7 +146,7 @@ export class PrivateAssistantScopeFlow {
       actor: pending.actor,
       text: pending.text,
       targetId: selected.id,
-      scopeId: selected.scopeId
+      unitId: selected.unitId
     });
     return true;
   }
@@ -176,7 +176,7 @@ function definition(t: TranslateFn): FlowDefinition {
     choicesForState: (state) => (pendingForState(state)?.choices ?? []).map((choice) => ({
       id: choice.id,
       label: choice.label,
-      scopeIds: [choice.scopeId]
+      unitIds: [choice.unitId]
     })),
     terminal: true,
     privateOnly: true

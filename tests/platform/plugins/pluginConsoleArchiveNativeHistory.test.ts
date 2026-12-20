@@ -9,7 +9,7 @@ it('counts what a native history share could carry only for a group the scope co
   const db = {
     botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; OR: unknown } }) =>
-        isDeepStrictEqual(where.OR, usableProfileWhere('account-fixture').OR) && where.id === 'scope-root' ? { id: 'scope-root', parentScopeId: null } : null),
+        isDeepStrictEqual(where.OR, usableProfileWhere('account-fixture').OR) && where.id === 'scope-root' ? { id: 'scope-root', parentProfileId: null } : null),
       findMany: vi.fn(async () => [])
     },
     unitChat: { findMany: vi.fn(async ({ where }) => where.chatId ? [{ chatId: 'owned@g.us', unitId: 'unit' }] : []) },

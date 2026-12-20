@@ -30,18 +30,18 @@ integration('Topomare registration links with real PostgreSQL transactions', () 
     url.searchParams.set('schema', schema);
     db = new PrismaClient({ datasourceUrl: url.toString() });
     // Use the actual table definitions without unrelated baseline foreign keys.
-    const baseline = readFileSync('prisma/migrations/20260721000000_account_runtime_baseline/migration.sql', 'utf8');
+    const baseline = readFileSync('tests/fixtures/unit-schema/20260721000000_account_runtime_baseline/migration.sql', 'utf8');
     for (const table of ['WaIdentity', 'AuditLog']) {
       const statement = baseline.match(new RegExp(`CREATE TABLE "${table}" \\([\\s\\S]*?\\n\\);`, 'u'))?.[0];
       if (!statement) throw new Error(`Missing baseline table: ${table}`);
       await db.$executeRawUnsafe(statement);
     }
-    const linkMigration = readFileSync('prisma/migrations/20260816022706_add_federated_subject_links/migration.sql', 'utf8');
+    const linkMigration = readFileSync('prisma/upgrades/20260816022706_add_federated_subject_links/migration.sql', 'utf8');
     for (const statement of linkMigration.split(';').map((part) => part.trim()).filter(Boolean)) {
       if (!statement.includes('ALTER INDEX')) await db.$executeRawUnsafe(statement);
     }
     await db.$executeRawUnsafe('ALTER TABLE "FederatedSubjectLink" ADD COLUMN "topomareUserId" UUID, ADD COLUMN "accountId" TEXT');
-    await db.$executeRawUnsafe(readFileSync('prisma/migrations/20260827020000_topomare_registration_link_receipts/migration.sql', 'utf8'));
+    await db.$executeRawUnsafe(readFileSync('prisma/upgrades/20260827020000_topomare_registration_link_receipts/migration.sql', 'utf8'));
     service = new TopomareRegistrationLinkService({
       config: { issuer: ISSUER, audience: 'topomare-api', clientId: CLIENT_ID, providerNamespace: 'wabp-test' },
       tokenVerifier: new PiwigoGalleryCallbackTokenVerifier({ issuer: ISSUER, audience: 'topomare-api', clientId: CLIENT_ID }),

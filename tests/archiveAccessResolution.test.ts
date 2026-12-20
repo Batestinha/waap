@@ -13,7 +13,7 @@ function setup(input: { loaded: string[]; nativeSite: boolean; enabled?: Record<
       : [{ contract: 'host.workspace-registration.v1' }] })),
     loadedPluginIds: new Set(input.loaded),
     nativeSite: input.nativeSite,
-    allowedScopeIds: () => ['s1'],
+    allowedUnitIds: () => ['s1'],
     isEnabled: async (pluginId) => input.enabled?.[pluginId] ?? true,
     resolveConfig: async () => ({ config: { enabled: input.managerEnabledConfig ?? true } }),
     callAccessService

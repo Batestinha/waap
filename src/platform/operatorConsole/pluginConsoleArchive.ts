@@ -19,14 +19,14 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
   scopes: PluginConsoleScopeDirectory;
   groups: PluginConsoleGroupDirectory;
 }): PluginConsoleArchive {
-  const coveredGroups = async (scopeId: string) => {
+  const coveredGroups = async (unitId: string) => {
     input.assertOperator();
-    return input.groups.covered(await input.scopes.descendants(scopeId));
+    return input.groups.covered(await input.scopes.descendants(unitId));
   };
   return {
     async status() { input.assertOperator(); return input.status(); },
-    async groups(scopeId, since) {
-      const groups = await coveredGroups(scopeId);
+    async groups(unitId, since) {
+      const groups = await coveredGroups(unitId);
       if (!groups.length) return [];
       const summaries = new Map((await input.archive.listChats({ chatIds: groups.map(group => group.chatId) }))
         .map(summary => [summary.chatId, summary]));
@@ -44,28 +44,28 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
       }
       return result;
     },
-    async group(scopeId, chatId) {
-      const group = (await coveredGroups(scopeId)).find(candidate => candidate.chatId === chatId);
+    async group(unitId, chatId) {
+      const group = (await coveredGroups(unitId)).find(candidate => candidate.chatId === chatId);
       return group ? { chatId: group.chatId, displayName: group.displayName } : undefined;
     },
-    async countNativeHistory(scopeId, chatId) {
-      const groups = await coveredGroups(scopeId);
+    async countNativeHistory(unitId, chatId) {
+      const groups = await coveredGroups(unitId);
       if (!groups.some(group => group.chatId === chatId)) {
-        throw Object.assign(new Error(`Managed group ${chatId} is not covered by a Bot Profile ${scopeId}.`), { statusCode: 404 });
+        throw Object.assign(new Error(`Managed group ${chatId} is not covered by a Bot Profile ${unitId}.`), { statusCode: 404 });
       }
       return countArchivedGroupHistory(input.archive, chatId, new Date());
     },
     async exportChatSet(request) {
-      const groups = await coveredGroups(request.scopeId);
+      const groups = await coveredGroups(request.unitId);
       if (!groups.some(group => group.chatId === request.chatId)) {
-        throw Object.assign(new Error(`Managed group ${request.chatId} is not covered by a Bot Profile ${request.scopeId}.`), { statusCode: 404 });
+        throw Object.assign(new Error(`Managed group ${request.chatId} is not covered by a Bot Profile ${request.unitId}.`), { statusCode: 404 });
       }
       if (request.maxBytes !== undefined && (!Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)) {
         throw Object.assign(new Error('Archive size limit must be a positive integer.'), { statusCode: 400 });
       }
       // Recheck coverage for each export, then fix the authenticated actor,
       // authorization and size limit regardless of untyped provider fields.
-      return input.exporter.exportChatSet({ scopeId: request.scopeId, chatId: request.chatId, format: request.format,
+      return input.exporter.exportChatSet({ unitId: request.unitId, chatId: request.chatId, format: request.format,
         ...(request.since ? { since: request.since } : {}), ...(request.until ? { until: request.until } : {}),
         overflowStrategy: request.overflowStrategy,
         actorWid: input.actorWid(), skipAuthorization: true,

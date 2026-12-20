@@ -76,7 +76,7 @@ export function classifyNotificationAudit(event: AuditEventRecord): {
       path: '/operations/dovecote'
     };
   }
-  const resourceId = [target.runtimeBindingId, target.chatId, target.pluginId, metadata.pluginId, event.scopeId, event.groupId, target.targetWid, target.wid, target.id, target.controlId]
+  const resourceId = [target.runtimeBindingId, target.chatId, target.pluginId, metadata.pluginId, event.unitId, event.groupId, target.targetWid, target.wid, target.id, target.controlId]
     .filter((value) => typeof value === 'string' && value).join(':') || 'platform';
   const targetLabel = [target.displayName, target.label, target.name, event.groupDisplayName, event.scopeName, target.pluginId, target.targetWid, target.wid]
     .find((value) => typeof value === 'string' && value) as string | undefined;

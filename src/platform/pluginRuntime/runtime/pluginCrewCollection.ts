@@ -4,15 +4,15 @@ import type { PluginCrewCollection } from '../../../../packages/plugin-sdk/src/d
 import { CREWS_SETTING_KEY, crewRoleOf, readCrews } from '../../governance/crews/crewRegistry';
 
 export function pluginCrewCollection(db: PrismaClient, bindingId: string, pluginId: string,
-  enabled: (scopeId: string) => Promise<boolean>): PluginCrewCollection {
-  async function within<T>(scopeId: string, operation: (tx: Prisma.TransactionClient, crewId: string) => Promise<T>) {
-    if (!await enabled(scopeId)) throw new Error('The plugin is disabled in this context.');
+  enabled: (unitId: string) => Promise<boolean>): PluginCrewCollection {
+  async function within<T>(unitId: string, operation: (tx: Prisma.TransactionClient, crewId: string) => Promise<T>) {
+    if (!await enabled(unitId)) throw new Error('The plugin is disabled in this context.');
     return db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
-      const pool = tx.unitAuthority && await serving(tx, scopeId);
+      const pool = tx.unitAuthority && await serving(tx, unitId);
       if (pool) {
         if (!pool.members.some(m => m.bindingId === bindingId)) throw new Error('This bot no longer serves the unit.');
-        return operation(tx, 'unit/' + scopeId);
+        return operation(tx, 'unit/' + unitId);
       }
       const role = crewRoleOf(await readCrews(tx), bindingId);
       return operation(tx, role?.crew.id ?? 'solo/' + bindingId);
@@ -24,26 +24,26 @@ export function pluginCrewCollection(db: PrismaClient, bindingId: string, plugin
     own: row.sourceBindingId === bindingId, deleted: row.deleted, receipt: row.receipts[0] ?? null
   });
   return {
-    get: (scopeId, key) => within(scopeId, async (tx, crewId) => {
+    get: (unitId, key) => within(unitId, async (tx, crewId) => {
       const row = await tx.pluginCrewItem.findUnique({ where: { pluginId_crewId_key: { pluginId, crewId, key } }, include: { receipts: receipt } });
       return row ? display(row) : undefined;
     }),
-    page: (scopeId, after) => within(scopeId, async (tx, crewId) => {
+    page: (unitId, after) => within(unitId, async (tx, crewId) => {
       const rows = await tx.pluginCrewItem.findMany({ where: { pluginId, crewId, ...(after ? { id: { gt: after } } : {}) },
         orderBy: { id: 'asc' }, take: 100, include: { receipts: receipt } });
       return rows.map(display);
     }),
-    put: (scopeId, key, raw, expectedRevision, deleted = false) => within(scopeId, async (tx, crewId) => {
+    put: (unitId, key, raw, expectedRevision, deleted = false) => within(unitId, async (tx, crewId) => {
       if (!key || key.length > 300 || !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('Invalid collection key or revision.');
       const json = JSON.stringify(raw);
       if (!json || Buffer.byteLength(json) > 16_384 || raw === null) throw new Error('Collection entries require a value of at most 16 KiB.');
       const value = JSON.parse(json) as Prisma.InputJsonValue;
       const identity = { pluginId, crewId, key };
-      if (!expectedRevision) return (await tx.pluginCrewItem.createMany({ data: [{ ...identity, sourceBindingId: bindingId, sourceScopeId: scopeId, deleted, value }], skipDuplicates: true })).count === 1;
+      if (!expectedRevision) return (await tx.pluginCrewItem.createMany({ data: [{ ...identity, sourceBindingId: bindingId, sourceUnitId: unitId, deleted, value }], skipDuplicates: true })).count === 1;
       return (await tx.pluginCrewItem.updateMany({ where: { ...identity, revision: expectedRevision },
-        data: { value, deleted, sourceBindingId: bindingId, sourceScopeId: scopeId, revision: { increment: 1 } } })).count === 1;
+        data: { value, deleted, sourceBindingId: bindingId, sourceUnitId: unitId, revision: { increment: 1 } } })).count === 1;
     }),
-    acknowledge: (scopeId, itemId, revision, status) => within(scopeId, async (tx, crewId) => {
+    acknowledge: (unitId, itemId, revision, status) => within(unitId, async (tx, crewId) => {
       if (!['confirmed', 'preserved', 'retry'].includes(status)) throw new Error('Invalid collection receipt.');
       const item = await tx.pluginCrewItem.findFirst({ where: { id: itemId, pluginId, crewId, revision }, select: { id: true } });
       if (!item) return;

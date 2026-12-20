@@ -25,6 +25,6 @@ export function AssistantReplyMode(props: OperatorControlBuilderProps) {
       options={[{ value: 'deterministic', label: 'Deterministic replies' }, { value: 'accounts', label: 'Routed AI' }]}
       onChange={provider => void save(provider)} style={{ minWidth: 180 }} />
     <Link to={withQueryParams(AI_ROUTING_PATH, { tab: 'preview', previewBot: stringValue(props.context.runtimeBindingId),
-      scopeId: stringValue(props.context.scopeId) })}>Open AI Routing</Link>
+      profileId: stringValue(props.context.profileId) })}>Open AI Routing</Link>
   </Space>;
 }

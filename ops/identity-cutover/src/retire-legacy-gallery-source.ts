@@ -40,7 +40,7 @@ const legacyBatchFileSchema = z.object({
 const legacyBatchSchema = z.object({
   id: z.string().min(1),
   status: z.enum(['collecting', 'uploading', 'finalizing', 'completed', 'cancelled', 'expired', 'failed']),
-  scopeId: z.string().min(1),
+  unitId: z.string().min(1),
   groupId: z.string().min(1).optional(),
   groupWid: z.string().min(1).optional(),
   chatId: z.string().min(1),
@@ -72,7 +72,7 @@ const legacyBatchSchema = z.object({
 interface LegacyPluginDataRow {
   id: string;
   pluginId: string;
-  scopeId: string | null;
+  unitId: string | null;
   key: string;
   valueJson: unknown;
 }
@@ -130,7 +130,7 @@ export async function retireLegacyGallerySource(input: {
   const inspected = await input.db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${LOCK_NAME}, 0))`;
     const records = await tx.$queryRaw<LegacyPluginDataRow[]>(Prisma.sql`
-      SELECT id, "pluginId", "scopeId", key, "valueJson"
+      SELECT id, "pluginId", "unitId", key, "valueJson"
         FROM "PluginDataRecord"
        WHERE "pluginId" = ${GALLERY_PLUGIN_ID}
          AND (
@@ -240,7 +240,7 @@ export function inspectExactLegacySource(
            FROM gallery_legacy_imports WHERE record_id = ?`
       ).get(record.id) as Record<string, unknown> | undefined;
       if (receipt) {
-        if (receipt.record_key !== record.key || (receipt.scope_id ?? null) !== record.scopeId) {
+        if (receipt.record_key !== record.key || (receipt.scope_id ?? null) !== record.unitId) {
           throw new LegacyGallerySourceRetirementError(
             'A legacy Gallery import receipt diverges from its source row.'
           );
@@ -265,7 +265,7 @@ export function inspectExactLegacySource(
   const recordSetSha256 = sha256(canonicalJson([{
     idSha256: sha256(record.id),
     keySha256: sha256(record.key),
-    scopeIdSha256: record.scopeId === null ? null : sha256(record.scopeId),
+    unitIdSha256: record.unitId === null ? null : sha256(record.unitId),
     valueSha256: sha256(canonicalJson(record.valueJson))
   }]));
   return {
@@ -339,7 +339,7 @@ function readAndVerifyTerminalProjection(
 ): unknown {
   const row = database.prepare(
     'SELECT * FROM gallery_upload_batches WHERE id = ? AND scope_id = ?'
-  ).get(batch.id, batch.scopeId) as Record<string, unknown> | undefined;
+  ).get(batch.id, batch.unitId) as Record<string, unknown> | undefined;
   if (!row || !TERMINAL_BATCH_STATUSES.has(String(row.status)) || row.status !== batch.status ||
       row.finalization_claim_id !== null || row.finalization_claimed_at !== null ||
       row.finalization_claim_expires_at !== null ||
@@ -351,7 +351,7 @@ function readAndVerifyTerminalProjection(
   const expectedBatch = {
     id: batch.id,
     status: batch.status,
-    scope_id: batch.scopeId,
+    scope_id: batch.unitId,
     group_id: batch.groupId ?? null,
     group_wid: normalizeWid(batch.groupWid ?? batch.chatId),
     chat_id: normalizeWid(batch.groupWid ?? batch.chatId),

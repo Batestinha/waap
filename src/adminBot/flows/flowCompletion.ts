@@ -49,7 +49,7 @@ export class FlowCompletionService {
         transport: this.transport
       });
     if (payload.action) {
-      if (!session.scopeId || !this.engine.workflowExecutor)
+      if (!session.unitId || !this.engine.workflowExecutor)
         throw new Error('Scoped workflow actions are unavailable.');
       const groupWid = session.originContext === 'GROUP' ? session.originChatId : null;
       const group =
@@ -58,7 +58,7 @@ export class FlowCompletionService {
           where: {
             runtimeBindingId: binding,
             chatId: groupWid,
-            chatProfiles: { some: { botProfileId: session.scopeId } }
+            chatProfiles: { some: { botProfileId: session.unitId } }
           },
           select: { id: true }
         }));
@@ -66,7 +66,7 @@ export class FlowCompletionService {
       const principal = {
         source: 'flow_completion' as const,
         runtimeBindingId: binding,
-        scopeId: session.scopeId,
+        unitId: session.unitId,
         actorIdentityId: session.identityId,
         ownerPluginId: session.ownerPluginId,
         chatId: session.chatId,

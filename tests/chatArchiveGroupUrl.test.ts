@@ -5,7 +5,7 @@ function harness(chat: { id: string; groupId: string | null } | null = { id: 'ar
   const db = { waChat: { findFirst: vi.fn(async () => chat) }, unit: { findMany: vi.fn(async (args: { select: { chats: { where: { chatId: string } } } }) => scope ? [{ ...scope, name: 'Unit', chats: [args.select.chats.where] }] : []) },
     groupRegistry: { findMany: vi.fn(async (args: { where: { chatId: { in: string[] } } }) => args.where.chatId.in.map(chatId => ({ chatId, chatProfiles: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }))) } };
   const resolve = createChatArchiveGroupUrlResolver({ db: db as never,
-    runtimeBindingId: 'runtime', whatsAppAccountId: 'account', publicUrl: 'https://archive.example.test', allowedScopeIds: ['workspace'], scopePluginId: () => 'official.chat-archive' });
+    runtimeBindingId: 'runtime', whatsAppAccountId: 'account', publicUrl: 'https://archive.example.test', allowedUnitIds: ['workspace'], scopePluginId: () => 'official.chat-archive' });
   return { db, resolve };
 }
 

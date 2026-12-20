@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const migrationPath = resolve(
-  'prisma/migrations/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql'
+  'prisma/upgrades/20260830010000_backfill_whatsmeow_poll_vote_receipts/migration.sql'
 );
 
 describe('chat archive durable poll receipt backfill', () => {

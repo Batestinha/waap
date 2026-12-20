@@ -1685,7 +1685,7 @@ function nonCompletingActionResult(actionId: string, body: Record<string, unknow
   if (actionId === 'scope.delete') {
     return {
       deleted: false,
-      scopeId: typeof body.scopeId === 'string' && body.scopeId.trim() ? body.scopeId : 'operator-console-soak-scope',
+      unitId: typeof body.unitId === 'string' && body.unitId.trim() ? body.unitId : 'operator-console-soak-scope',
       blockers: {
         children: 1,
         groups: 1,
@@ -1697,7 +1697,7 @@ function nonCompletingActionResult(actionId: string, body: Record<string, unknow
         languagePackInstallations: 0,
         localePreferences: 0
       },
-      deletedScopeIds: []
+      deletedUnitIds: []
     };
   }
   return genericBlockedMutationResult();

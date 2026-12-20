@@ -126,7 +126,7 @@ describe('community-events Poll Assistant attendance contract', () => {
 
   it('fails before persistence when the lifecycle service is missing or the key conflicts', async () => {
     const caller = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-organizer',
       groupWid: 'announce@g.us'
     };
@@ -158,7 +158,7 @@ describe('community-events Poll Assistant attendance contract', () => {
       .mockResolvedValueOnce(foundLifecycle(request));
     const caller = {
       services: { call } as never,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-organizer',
       groupWid: 'announce@g.us'
     };

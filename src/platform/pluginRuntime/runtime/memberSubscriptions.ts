@@ -3,15 +3,15 @@ import type { PluginManager } from '../manager/pluginManager';
 import type { PluginServiceRegistry } from './pluginServiceRegistry';
 import { privateManagedTargetLabels, type PrivateManagedTargetResolver, type PrivateManagedTarget } from '../../../adminBot/router/privateManagedTargetResolver';
 
-type Scope = { id: string; name: string; groupWid?: string; scopeId?:string };
+type Scope = { id: string; name: string; groupWid?: string; unitId?:string };
 function chatChoice(scope:string,chat:string) {return 'subscription-chat.'+Buffer.from(JSON.stringify([scope,chat])).toString('base64url');}
 export type MemberOffer = { key: string; declaration: MemberSubscription; state: MemberSubscriptionState; unavailable?: boolean };
 type Dependencies = {
   plugins: Pick<PluginManager, 'getManifest' | 'listEnabledPluginIds' | 'resolveConfig' | 'isEnabled'>;
   services: Pick<PluginServiceRegistry, 'callForMember'>;
   targets: Pick<PrivateManagedTargetResolver, 'list'>;
-  isMember(scopeId: string, actor: string): Promise<boolean>;
-  memberScope(scopeId: string, pluginId: string): Promise<Scope>;
+  isMember(unitId: string, actor: string): Promise<boolean>;
+  memberScope(unitId: string, pluginId: string): Promise<Scope>;
 };
 
 export class MemberSubscriptions {
@@ -34,15 +34,15 @@ export class MemberSubscriptions {
     const targets = await this.deps.targets.list({ actorIdentityId: actor, collapseCommunities: true, preferCommunityParent: true });
     const byScope = new Map<string, PrivateManagedTarget>();
     for (const target of targets) {
-      if (selectedId && target.scopeId !== selectedId && !selectedId.startsWith('subscription-chat.')) continue;
+      if (selectedId && target.unitId !== selectedId && !selectedId.startsWith('subscription-chat.')) continue;
       if (groupWid && groupWid !== target.groupWid && !target.memberGroups?.some(group => group.groupWid === groupWid)) continue;
-      if (!byScope.has(target.scopeId)) byScope.set(target.scopeId, target);
+      if (!byScope.has(target.unitId)) byScope.set(target.unitId, target);
     }
     const eligible: PrivateManagedTarget[] = [];
     let unreadable = 0;
     for (const target of byScope.values()) {
       try {
-        if (await this.deps.isMember(target.scopeId, actor)) eligible.push(target);
+        if (await this.deps.isMember(target.unitId, actor)) eligible.push(target);
       } catch {
         unreadable++;
       }
@@ -51,11 +51,11 @@ export class MemberSubscriptions {
     const labels = privateManagedTargetLabels(eligible);
     return eligible.flatMap((target,i):Scope[]=>{
       const groups=target.memberGroups?.length ? target.memberGroups : [target];
-      if(groups.length===1) return [{id:target.scopeId,groupWid:groups[0]!.groupWid,name:labels[i] ?? target.displayName}];
+      if(groups.length===1) return [{id:target.unitId,groupWid:groups[0]!.groupWid,name:labels[i] ?? target.displayName}];
       return groups.filter(g=>!groupWid || groupWid===g.groupWid).map(g=>({
-        id:chatChoice(target.scopeId,g.groupWid),scopeId:target.scopeId,groupWid:g.groupWid,name:g.displayName
+        id:chatChoice(target.unitId,g.groupWid),unitId:target.unitId,groupWid:g.groupWid,name:g.displayName
       }));
-    }).filter(row=>!selectedId || row.id===selectedId || row.scopeId===selectedId);
+    }).filter(row=>!selectedId || row.id===selectedId || row.unitId===selectedId);
   }
 
   private async invoke(actor: string, source: string, pluginId: string, offer: MemberSubscription, choice?: string, groupWid?:string) {
@@ -66,7 +66,7 @@ export class MemberSubscriptions {
     if (owner !== source && !await check(owner, actor)) return null;
     if (choice !== undefined && (offer.kind !== 'internal' || !offer.choices.some(c => c.id === choice))) throw new Error('Invalid subscription choice.');
     const state = memberSubscriptionState.parse(await this.deps.services.callForMember({
-      scopeId: owner, actorIdentityId: actor, serviceId: offer.serviceId,
+      unitId: owner, actorIdentityId: actor, serviceId: offer.serviceId,
       ...(groupWid && offer.scope==='current'?{groupWid}:{}),
       method: choice === undefined ? 'read' : 'set', input: choice === undefined ? {} : { choice }
     }));

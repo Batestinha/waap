@@ -105,7 +105,7 @@ describe('historical event poll receipt repair', () => {
         operation: 'repair-event-poll-receipt-history',
         repairId: 'event-poll-receipt:evt-2ad4bae7:generation-1:test:v1',
         eventId: 'evt-2ad4bae7',
-        scopeId: 'scope-events',
+        unitId: 'scope-events',
         groupId: 'group-events',
         eventStatus: 'active',
         groupLifecycleStatus: 'poll_closed',
@@ -183,7 +183,7 @@ describe('historical event poll receipt repair', () => {
     const receipt = {
       id: 'repair:event-poll-receipt:test',
       action: 'events.historical_poll_receipt_repair',
-      scopeId: 'scope-events',
+      unitId: 'scope-events',
       groupId: 'group-events',
       targetJson: { eventId: 'evt-2ad4bae7' },
       metadataJson: { planSha256: 'a'.repeat(64) }

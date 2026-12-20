@@ -29,7 +29,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
   beforeAll(() => { db = new PrismaClient({ datasourceUrl: url! }); });
   afterAll(async () => {
     for (const id of accounts) {
-      await db.waChatArchiveScopeLink.deleteMany({ where: { whatsAppAccountId: id } });
+      await db.waChatArchiveUnitLink.deleteMany({ where: { whatsAppAccountId: id } });
       await db.sensitiveMessageSuppression.deleteMany({ where: { runtimeBindingId: id } });
       await db.topomareMfaWhatsappReceipt.deleteMany({ where: { whatsAppAccountId: id } });
       await db.topomareMfaWhatsappRateWindow.deleteMany({ where: { whatsAppAccountId: id } });
@@ -82,12 +82,12 @@ database('archive scope and read isolation with PostgreSQL', () => {
       return new ChatArchiveWebService({
         db, archive: source, exporter, whatsAppAccountId: id, runtimeBindingId: id, issuer,
         allowLegacyV1: true, installationId: 'installation', scopePluginId: archiveProvider.pluginId,
-        allowedScopeIds: [scope.id], now: () => now, memberReader: readMembers,
-        externalAccess: async scopeId => externalAccess && scopeId === scope.id
+        allowedUnitIds: [scope.id], now: () => now, memberReader: readMembers,
+        externalAccess: async unitId => externalAccess && unitId === scope.id
       });
     }
     const service = createService();
-    const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { scopeId: scope.id }, chatId: chat.id, ...extra });
+    const request = (extra: object) => ({ schemaVersion: 1, actor, selection: { unitId: scope.id }, chatId: chat.id, ...extra });
     async function message(input: { chatId?: string; text: string; timestamp?: Date; waMsgId?: string; reply?: string; fromMe?: boolean }) {
       const waMsgId = input.waMsgId ?? randomUUID();
       const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
@@ -159,8 +159,8 @@ database('archive scope and read isolation with PostgreSQL', () => {
       runtimeBindingId: observer.id, chatId, context: 'GROUP', displayName: 'Earlier copy'
     } });
     // The serving window comes from the scope's existing archive-link trigger.
-    await db.waChatArchiveScopeLink.create({ data: {
-      whatsAppAccountId: observer.id, runtimeBindingId: observer.id, chatId, scopeId: serving.scope.id,
+    await db.waChatArchiveUnitLink.create({ data: {
+      whatsAppAccountId: observer.id, runtimeBindingId: observer.id, chatId, unitId: serving.scope.id,
       provenance: 'fixture', evidenceKey: `overlap:${observer.id}`
     } });
     const shared = 'DUPLICATE-STANZA';
@@ -242,8 +242,8 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.waChat.create({ data: {
       runtimeBindingId: laterObserver.id, chatId, context: 'GROUP', displayName: 'Later copy'
     } });
-    await db.waChatArchiveScopeLink.create({ data: {
-      whatsAppAccountId: laterObserver.id, runtimeBindingId: laterObserver.id, chatId, scopeId: serving.scope.id,
+    await db.waChatArchiveUnitLink.create({ data: {
+      whatsAppAccountId: laterObserver.id, runtimeBindingId: laterObserver.id, chatId, unitId: serving.scope.id,
       provenance: 'fixture', evidenceKey: `overlap:${laterObserver.id}`
     } });
     const laterCopy = await laterObserver.message({ chatId, waMsgId: shared, timestamp: at, text: 'Recorded by later observer' });
@@ -331,7 +331,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
   it('resolves a live reply before since but inside the member access window', async () => {
     const f = await fixture();
     const validFrom = new Date('2039-01-02T00:00:00Z');
-    await db.waChatArchiveScopeLink.updateMany({ where: { scopeId: f.scope.id, chatId: f.chat.chatId }, data: { validFrom } });
+    await db.waChatArchiveUnitLink.updateMany({ where: { unitId: f.scope.id, chatId: f.chat.chatId }, data: { validFrom } });
     await f.message({ waMsgId: 'allowed-original', timestamp: validFrom, text: 'Original inside access' });
     await f.message({ waMsgId: 'denied-original', timestamp: new Date('2039-01-01'), text: 'Original outside access' });
     const since = new Date('2039-01-03T00:00:00Z');
@@ -387,11 +387,11 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const other = await fixture();
     await f.message({ text: 'central grant history' });
     await other.message({ text: 'FOREIGN PRIVATE DATA' });
-    const authorization = { installationId: 'installation', identityIds: [f.identity.id], scopeIds: [f.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
+    const authorization = { installationId: 'installation', identityIds: [f.identity.id], unitIds: [f.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
     const read = (extra: object, grants = authorization) => f.service.read({ schemaVersion: 2, request: f.request(extra), authorization: grants });
     expect(await read({ op: 'messages' })).toMatchObject({ body: { total: 1, items: [{ text: 'central grant history' }] } });
     await expect(read({ op: 'messages', chatId: other.chat.id })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(read({ op: 'messages' }, { ...authorization, scopeIds: [other.scope.id] })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(read({ op: 'messages' }, { ...authorization, unitIds: [other.scope.id] })).rejects.toMatchObject({ statusCode: 404 });
     await expect(read({ op: 'messages' }, { ...authorization, identityIds: [other.identity.id] })).rejects.toMatchObject({ statusCode: 404 });
     // Centrally granted scopes still require the local member reader to open chats (ce9de9702).
     await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
@@ -426,7 +426,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await standby.message({ text: 'Unrelated standby history' });
     const service = employer.createService({ source: standby.archive });
     const authorization = { installationId: 'installation', identityIds: [employer.identity.id],
-      scopeIds: [employer.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
+      unitIds: [employer.scope.id], expiresAt: '2040-01-01T00:05:00Z' };
     const envelope = { schemaVersion: 2, authorization, request: employer.request({ op: 'messages' }) };
     await expect(service.read(envelope)).resolves.toEqual(await employer.service.read(envelope));
     await expect(service.read({ ...envelope, request: employer.request({ op: 'messages', chatId: standby.chat.id }) }))
@@ -473,8 +473,8 @@ database('archive scope and read isolation with PostgreSQL', () => {
       }
     });
 
-    const durableLink = await db.waChatArchiveScopeLink.findFirstOrThrow({
-      where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId }
+    const durableLink = await db.waChatArchiveUnitLink.findFirstOrThrow({
+      where: { runtimeBindingId: f.id, unitId: f.scope.id, chatId: f.chat.chatId }
     });
     expect(durableLink).toMatchObject({
       linkedParentChatId: `${f.id}-member@g.us`,
@@ -514,7 +514,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
 
     await db.groupRegistry.delete({ where: { id: f.group.id } });
-    await expect(db.waChatArchiveScopeLink.findUnique({ where: { id: durableLink.id } })).resolves.toMatchObject({
+    await expect(db.waChatArchiveUnitLink.findUnique({ where: { id: durableLink.id } })).resolves.toMatchObject({
       linkedParentChatId: `${f.id}-member@g.us`,
       isHidden: true
     });
@@ -525,7 +525,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const f = await fixture();
     await f.message({ text: 'old retained needle' });
     await db.unitChat.delete({ where: { chatId: f.chat.chatId } });
-    const link = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, scopeId: f.scope.id, chatId: f.chat.chatId } });
+    const link = await db.waChatArchiveUnitLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, unitId: f.scope.id, chatId: f.chat.chatId } });
     expect(link.validUntil).not.toBeNull();
     await f.message({ text: 'new forbidden needle', timestamp: new Date(link.validUntil!.getTime() + 60_000) });
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { displayName: 'FORBIDDEN LATER NAME' } });
@@ -622,14 +622,14 @@ database('archive scope and read isolation with PostgreSQL', () => {
   it('keeps leave and rejoin intervals separate and never broadens them during audit backfill', async () => {
     const f = await fixture();
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'LEFT' } });
-    const closed = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } });
+    const closed = await db.waChatArchiveUnitLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } });
     expect(closed.validUntil).not.toBeNull();
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'ENROLLED' } });
-    const links = await db.waChatArchiveScopeLink.findMany({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId }, orderBy: { createdAt: 'asc' } });
+    const links = await db.waChatArchiveUnitLink.findMany({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId }, orderBy: { createdAt: 'asc' } });
     expect(links).toHaveLength(2); expect(links[1]!.validFrom!.getTime()).toBeGreaterThanOrEqual(closed.validUntil!.getTime());
-    await db.auditLog.create({ data: { groupId: f.group.id, action: 'group.unenrolled', targetJson: { chatId: f.chat.chatId, detachedScopeIds: [f.scope.id] } } });
+    await db.auditLog.create({ data: { groupId: f.group.id, action: 'group.unenrolled', targetJson: { chatId: f.chat.chatId, detachedUnitIds: [f.scope.id] } } });
     await backfillChatArchiveScopeHistory({ db, whatsAppAccountId: f.id, runtimeBindingId: f.id });
-    expect(await db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } })).toBe(2);
+    expect(await db.waChatArchiveUnitLink.count({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } })).toBe(2);
   });
 
   it('lists private histories separately for bots sharing an authorized profile context', async () => {
@@ -705,7 +705,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const otherMedia = await db.waMessageMedia.create({ data: { runtimeBindingId: other.id, waMessageId: otherMessage.waMessageId, storageKey: 'foreign', sizeBytes: 7 } });
     const otherScope = await db.botProfile.create({ data: { whatsAppAccountId: f.id, kind: 'GROUP_BUNDLE', name: 'Other scope', pluginInstances: { create: { pluginId: 'official.chat-archive', enabled: true } } } });
     for (const extra of [
-      { op: 'chats', selection: { scopeId: otherScope.id } },
+      { op: 'chats', selection: { unitId: otherScope.id } },
       { op: 'messages', chatId: other.chat.id },
       { op: 'view', chatId: other.chat.id },
       { op: 'message', messageId: otherMessage.id },

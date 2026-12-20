@@ -17,22 +17,22 @@ import type { TranslateFn, ResolvedLocale } from './i18n';
 
 export interface PluginIdentityI18n {
   translator(locale: string): TranslateFn;
-  translatorForIdentity(identityId: string, scopeId?: string): Promise<TranslateFn>;
-  resolveIdentityLocale(identityId: string, scopeId?: string): Promise<ResolvedLocale>;
+  translatorForIdentity(identityId: string, unitId?: string): Promise<TranslateFn>;
+  resolveIdentityLocale(identityId: string, unitId?: string): Promise<ResolvedLocale>;
 }
 
-export interface PluginEnabledScope { scopeId: string; kind: string; name: string }
+export interface PluginEnabledScope { unitId: string; kind: string; name: string }
 
 export interface PluginAccountStickers {
   /** Favourites (or unfavourites) 1–30 WebP stickers on the bot account. Audited. */
-  setFavorite(input: { scopeId: string; files: TransportFile[]; favorite: boolean }): Promise<{ count: number }>;
+  setFavorite(input: { unitId: string; files: TransportFile[]; favorite: boolean }): Promise<{ count: number }>;
   /**
    * Core API 0.3.71: the favourite stickers the bot account has now, as the lowercase hex SHA-256 of each sticker
    * file (the same bytes `setFavorite` was given). WhatsApp keeps favourites with the account, so they can vanish
    * when the account is registered again on a new primary device; compare this list with what you favourited.
    * Throws while WhatsApp can't sync the favourites. Hosts before 0.3.71 leave it undefined.
    */
-  listFavorites?(input: { scopeId: string }): Promise<{ ids: string[] }>;
+  listFavorites?(input: { unitId: string }): Promise<{ ids: string[] }>;
 }
 
 export interface IntegrationCommandContext<Configuration> extends PluginCommandContext, PluginStateContext, PluginJobContext {
@@ -41,7 +41,7 @@ export interface IntegrationCommandContext<Configuration> extends PluginCommandC
   config: Configuration;
   i18n: PluginIdentityI18n;
   mediaStore?: PluginMediaStore | undefined;
-  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
@@ -67,15 +67,15 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   /** Core API 0.3.16: read-only access to archived stickers in the plugin's scopes. */
   archivedStickers?: import('./chat-archive').PluginArchivedStickers | undefined;
   /** Catalog keys with saved attachments in this enabled scope, including inherited account attachments. */
-  messageSlotsWithAttachments?(scopeId: string): Promise<ReadonlySet<string>>;
+  messageSlotsWithAttachments?(unitId: string): Promise<ReadonlySet<string>>;
   enqueuePluginJob?: PluginJobContext['enqueuePluginJob'] | undefined;
-  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
   /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
   memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
   /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
   listEnabledScopes?(): Promise<PluginEnabledScope[]>;
-  currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
+  currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<string[]>) | undefined;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   pinMessage?(messageId: string, durationSeconds: number): Promise<void>;
   unpinMessage?(messageId: string): Promise<void>;

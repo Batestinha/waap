@@ -19,8 +19,8 @@ export interface PluginTemplateMentionContext {
   profileId?: string | undefined;
   resolveStableIdentityById?: ((id: string) => Promise<StableIdentityAddressResolution>) | undefined;
   resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
-  coveredGroupsForScope?: ((scopeId: string) => Promise<PluginCoveredGroup[]>) | undefined;
-  currentMemberIdentityIdsForScope?: ((scopeId: string) => Promise<string[]>) | undefined;
+  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<string[]>) | undefined;
 }
 export interface TemplatePersonTarget { identityId?: string | undefined; wid?: string | undefined }
 
@@ -28,10 +28,8 @@ export interface TemplatePersonTarget { identityId?: string | undefined; wid?: s
 export async function resolvePluginTemplateMentions(fragment: TemplateFragment, input: {
   context: PluginTemplateMentionContext;
   chatId: string;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   /** Logical source group for a body delivered privately, such as a history caption. */
   currentGroupId?: string | undefined;
   targets?: Readonly<Record<string, readonly TemplatePersonTarget[] | undefined>> | undefined;
@@ -48,13 +46,13 @@ export async function resolvePluginTemplateMentions(fragment: TemplateFragment, 
   const segments = await resolveTemplateMentions(fragment, { chatId: input.chatId, resolve: async reference => {
     if (reference.kind === 'person') {
       if (input.context.currentMemberIdentityIdsForScope) {
-        members ??= input.context.currentMemberIdentityIdsForScope(input.scopeId);
+        members ??= input.context.currentMemberIdentityIdsForScope(input.unitId);
         if (!(await members).includes(reference.id)) throw new Error('Mentioned person is no longer available in this scope.');
       }
       return [await person({ identityId: reference.id })];
     }
     if (reference.kind === 'group' || reference.id === 'currentGroup') {
-      groups ??= input.context.coveredGroupsForScope?.(input.scopeId) ?? Promise.resolve([]);
+      groups ??= input.context.coveredGroupsForScope?.(input.unitId) ?? Promise.resolve([]);
       const groupId = reference.kind === 'group' ? reference.id : input.currentGroupId ?? input.chatId;
       const group = (await groups).find(candidate => candidate.groupWid === groupId);
       if (!group) throw new Error('Mentioned group is no longer available in this scope.');

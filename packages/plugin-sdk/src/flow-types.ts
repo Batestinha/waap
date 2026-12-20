@@ -135,14 +135,14 @@ export interface FlowScopeChoice {
   id: string;
   label: string;
   /** One logical choice may resolve to more than one effective scope. */
-  scopeIds: string[];
+  unitIds: string[];
   /** True for pseudo-scopes such as Chat Archive's Other conversations. */
   includesUnscoped?: boolean | undefined;
 }
 
 export interface FlowScopeSelection {
   choiceIds: string[];
-  scopeIds: string[];
+  unitIds: string[];
   includesUnscoped: boolean;
   selectedAll: boolean;
 }

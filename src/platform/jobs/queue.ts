@@ -57,7 +57,7 @@ export async function enqueuePluginJob(
     pluginId: string;
     jobName: string;
     executionClass?: JobExecutionClass | undefined;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     payload: unknown;
@@ -90,7 +90,7 @@ export async function enqueuePluginJob(
     // Keep queued work readable by the pre-cutover worker throughout the rollback window.
     pluginId: queuedJobPluginId(input.pluginId, input.jobName),
     jobName: input.jobName,
-    ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+    ...(input.unitId ? { unitId: input.unitId } : {}),
     ...(input.groupId ? { groupId: input.groupId } : {}),
     ...(input.groupWid ? { groupWid: input.groupWid } : {}),
     payload: input.payload

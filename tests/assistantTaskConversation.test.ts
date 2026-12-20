@@ -35,7 +35,7 @@ function fixture(chatId = 'group@g.us') {
   const context = {
     assistantConfig: parseAssistantConfig({ enabled: true, requireConfirmation: false }),
     actor: testMessageActor('requester@c.us', undefined, { identityId: 'requester' }),
-    scopeId: 'scope', plane: 'managed_group', invocation: 'mention',
+    unitId: 'scope', plane: 'managed_group', invocation: 'mention',
     chatSurface: chatId.endsWith('@g.us') ? 'group' : 'private', threadRole: 'new',
     message: { id: 'request', chatId, timestamp: new Date(), body: 'Organise Saturday' },
     context: { caller: { permission: { allowed: true } } }, flowEngine: engine

@@ -7,47 +7,46 @@ export function pluginConfigurationMigrator(db: PrismaClient, pluginId: string, 
     if (!/^[a-z][a-z0-9.-]{0,120}$/u.test(key)) throw new Error('Invalid configuration migration key.');
     const backupKey = `configuration-migration:${whatsAppAccountId}:${key}`;
     return db.$transaction(async tx => {
-      const previous = await tx.pluginDataRecord.findFirst({ where: { pluginId, scopeId: null, key: backupKey }, select: { id: true } });
+      const previous = await tx.pluginDataRecord.findFirst({ where: { pluginId, unitId: null, key: backupKey }, select: { id: true } });
       if (previous) return { changed: 0, backupKey };
-      const scopes = await tx.botProfile.findMany({ where: { whatsAppAccountId }, select: { id: true, parentScopeId: true } });
-      const scopeIds = new Set(scopes.map(scope => scope.id));
-      const instances = await tx.pluginInstance.findMany({ where: { pluginId, botProfileId: { in: [...scopeIds] } } });
+      const scopes = await tx.botProfile.findMany({ where: { whatsAppAccountId }, select: { id: true, parentProfileId: true } });
+      const profileIds = new Set(scopes.map(scope => scope.id));
+      const instances = await tx.pluginInstance.findMany({ where: { pluginId, botProfileId: { in: [...profileIds] } } });
       const identities = await tx.pluginIdentityConfig.findMany({ where: { pluginId, whatsAppAccountId } });
       const languagePacks = (await tx.languagePackInstallation.findMany({ where: { whatsAppAccountId, enabled: true } }))
-        .map(row => ({ scopeKind: row.scopeKind, profileId: row.scopeId, scopeId: row.scopeId, locale: row.locale,
+        .map(row => ({ scopeKind: row.scopeKind, profileId: row.subjectId, locale: row.locale,
           catalogs: Object.fromEntries(Object.entries(record(row.catalogsJson))
             .filter(([namespace]) => namespace === pluginId || namespace.startsWith(`${pluginId}.`))) as Record<string, Record<string, string>> }));
       const layers: PluginConfigurationLayer[] = [
-        ...instances.map(row => ({ id: row.id, profileId: row.botProfileId, scopeId: row.botProfileId, config: record(row.configJson) })),
-        ...identities.map(row => ({ id: row.id, profileId: row.botProfileId, scopeId: row.botProfileId, identityId: row.identityId, config: record(row.configJson) }))
+        ...instances.map(row => ({ id: row.id, profileId: row.botProfileId, config: record(row.configJson) })),
+        ...identities.map(row => ({ id: row.id, profileId: row.botProfileId, identityId: row.identityId, config: record(row.configJson) }))
       ];
-      const patches = transform(structuredClone({ scopes: scopes.map(row => ({ ...row, parentProfileId: row.parentScopeId })), layers, languagePacks }))
-        .map(patch => ({ ...patch, scopeId: patch.profileId === undefined ? patch.scopeId : patch.profileId }));
-      validateConfigurationPatches(patches, scopeIds, new Set(identities.map(row => row.identityId)), new Set(instances.map(row => row.botProfileId)));
+      const patches = transform(structuredClone({ scopes, layers, languagePacks }));
+      validateConfigurationPatches(patches, profileIds, new Set(identities.map(row => row.identityId)), new Set(instances.map(row => row.botProfileId)));
       for (const patch of patches) {
         if (patch.identityId) {
-          const existing = identities.find(row => row.identityId === patch.identityId && row.botProfileId === patch.scopeId);
+          const existing = identities.find(row => row.identityId === patch.identityId && row.botProfileId === patch.profileId);
           if (existing) await tx.pluginIdentityConfig.update({ where: { id: existing.id }, data: { configJson: patch.config as Prisma.InputJsonObject } });
-          else await tx.pluginIdentityConfig.create({ data: { whatsAppAccountId, pluginId, identityId: patch.identityId, botProfileId: patch.scopeId, configJson: patch.config as Prisma.InputJsonObject } });
+          else await tx.pluginIdentityConfig.create({ data: { whatsAppAccountId, pluginId, identityId: patch.identityId, botProfileId: patch.profileId, configJson: patch.config as Prisma.InputJsonObject } });
         } else {
-          const existing = instances.find(row => row.botProfileId === patch.scopeId)!;
+          const existing = instances.find(row => row.botProfileId === patch.profileId)!;
           await tx.pluginInstance.update({ where: { id: existing.id }, data: { configJson: patch.config as Prisma.InputJsonObject } });
         }
       }
-      await tx.pluginDataRecord.create({ data: { pluginId, scopeId: null, key: backupKey,
+      await tx.pluginDataRecord.create({ data: { pluginId, unitId: null, key: backupKey,
         valueJson: { version: 2, migratedAt: new Date().toISOString(), scopes, layers, languagePacks, changed: patches.length } as unknown as Prisma.InputJsonObject } });
       return { changed: patches.length, backupKey };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000 });
   };
 }
-export function validateConfigurationPatches(patches: PluginConfigurationLayerPatch[], scopeIds: Set<string>, identityIds: Set<string>, instanceScopeIds: Set<string>): void {
+export function validateConfigurationPatches(patches: PluginConfigurationLayerPatch[], profileIds: Set<string>, identityIds: Set<string>, instanceProfileIds: Set<string>): void {
   if (!Array.isArray(patches) || patches.length > 100_000) throw new Error('Invalid configuration migration result.');
   const seen = new Set<string>();
   for (const patch of patches) {
-    if (patch.scopeId !== null && !scopeIds.has(patch.scopeId)) throw new Error('Configuration migration crossed the account scope boundary.');
-    if (patch.identityId ? !identityIds.has(patch.identityId) : !patch.scopeId || !instanceScopeIds.has(patch.scopeId)) throw new Error('Configuration migration requested an unknown owner.');
+    if (patch.profileId !== null && !profileIds.has(patch.profileId)) throw new Error('Configuration migration crossed the account scope boundary.');
+    if (patch.identityId ? !identityIds.has(patch.identityId) : !patch.profileId || !instanceProfileIds.has(patch.profileId)) throw new Error('Configuration migration requested an unknown owner.');
     if (!patch.config || typeof patch.config !== 'object' || Array.isArray(patch.config)) throw new Error('Configuration migration must produce objects.');
-    const key = JSON.stringify([patch.scopeId, patch.identityId ?? null]);
+    const key = JSON.stringify([patch.profileId, patch.identityId ?? null]);
     if (seen.has(key)) throw new Error('Configuration migration produced duplicate layers.');
     seen.add(key);
   }
@@ -59,11 +58,11 @@ function record(value: unknown): Record<string, unknown> { return value && typeo
 export async function restorePluginConfigurationSnapshot(db: PrismaClient, pluginId: string, whatsAppAccountId: string, backupKey: string) {
   const prefix = `configuration-migration:${whatsAppAccountId}:`;
   if (!backupKey.startsWith(prefix)) throw new Error('Snapshot belongs to another account.');
-  const snapshot = await db.pluginDataRecord.findFirst({ where: { pluginId, scopeId: null, key: backupKey } });
+  const snapshot = await db.pluginDataRecord.findFirst({ where: { pluginId, unitId: null, key: backupKey } });
   const data = record(snapshot?.valueJson);
   if (!Array.isArray(data.layers)) throw new Error('Configuration snapshot is unavailable.');
   const layers = data.layers as PluginConfigurationLayer[];
   return pluginConfigurationMigrator(db, pluginId, whatsAppAccountId)(`restore-${backupKey.slice(prefix.length)}`, () => layers.map(layer => ({
-    scopeId: layer.scopeId, ...(layer.identityId ? { identityId: layer.identityId } : {}), config: layer.config
+    profileId: layer.profileId, ...(layer.identityId ? { identityId: layer.identityId } : {}), config: layer.config
   })));
 }

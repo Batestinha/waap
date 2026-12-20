@@ -139,12 +139,12 @@ describe('PrivateManagedTargetResolver', () => {
       'scope-beta:community@g.us'
     ]);
     expect(privateManagedTargetSelection(targets).choices).toEqual([
-      { id: 'scope-alpha:community@g.us', label: 'Neighbourhood — Alpha Group', scopeId: 'scope-alpha' },
-      { id: 'scope-beta:community@g.us', label: 'Neighbourhood — Beta Group', scopeId: 'scope-beta' }
+      { id: 'scope-alpha:community@g.us', label: 'Neighbourhood — Alpha Group', unitId: 'scope-alpha' },
+      { id: 'scope-beta:community@g.us', label: 'Neighbourhood — Beta Group', unitId: 'scope-beta' }
     ]);
     expect(selectPrivateManagedTargetPrefix(targets, 'Neighbourhood — Beta Group: status')).toMatchObject({
       kind: 'selected',
-      target: { scopeId: 'scope-beta' },
+      target: { unitId: 'scope-beta' },
       remainingText: 'status'
     });
     expect(privateManagedTargetSelection(targets).choices.map((choice) => choice.label).join(' '))
@@ -161,14 +161,14 @@ describe('PrivateManagedTargetResolver', () => {
     ]));
     fixture.scopes.resolveGroupScopes.mockResolvedValue([
       {
-        scopeId: 'scope-alpha',
+        unitId: 'scope-alpha',
         groupId: 'child',
         groupWid: 'child@g.us',
         groupDisplayName: 'Announcements',
         managementMode: 'MANAGE'
       },
       {
-        scopeId: 'scope-beta',
+        unitId: 'scope-beta',
         groupId: 'child',
         groupWid: 'child@g.us',
         groupDisplayName: 'Announcements',
@@ -189,12 +189,12 @@ describe('PrivateManagedTargetResolver', () => {
   it('uses readable ordinals rather than raw IDs for duplicate names', () => {
     const targets = [target('scope-a', 'group-a', 'a@g.us', 'Team'), target('scope-b', 'group-b', 'b@g.us', 'Team')];
     expect(privateManagedTargetSelection(targets).choices).toEqual([
-      { id: 'scope-a:a@g.us', label: 'Team (1)', scopeId: 'scope-a' },
-      { id: 'scope-b:b@g.us', label: 'Team (2)', scopeId: 'scope-b' }
+      { id: 'scope-a:a@g.us', label: 'Team (1)', unitId: 'scope-a' },
+      { id: 'scope-b:b@g.us', label: 'Team (2)', unitId: 'scope-b' }
     ]);
     expect(selectPrivateManagedTargetPrefix(targets, 'Team (2): status')).toMatchObject({
       kind: 'selected',
-      target: { scopeId: 'scope-b' },
+      target: { unitId: 'scope-b' },
       remainingText: 'status'
     });
   });
@@ -204,11 +204,11 @@ describe('PrivateManagedTargetResolver', () => {
       group('alpha', 'alpha@g.us', 'Alpha', 'scope-alpha'),
       group('beta', 'beta@g.us', 'Beta', 'scope-beta')
     ]);
-    const available = vi.fn(async (candidate: PrivateManagedTarget) => candidate.scopeId === 'scope-beta');
+    const available = vi.fn(async (candidate: PrivateManagedTarget) => candidate.unitId === 'scope-beta');
     const targets = await fixture.resolver.list({
       actorIdentityId: 'identity-person',
       pluginId: 'official.nl-assistant',
-      enabledFor: async (_pluginId, scopeId) => scopeId !== 'scope-disabled',
+      enabledFor: async (_pluginId, unitId) => unitId !== 'scope-disabled',
       available
     });
     expect(targets.map((candidate) => candidate.displayName)).toEqual(['Beta']);
@@ -225,7 +225,7 @@ describe('managed assistant access parity', () => {
     }));
     const denied = await explainManagedAssistantAccess({
       actorIdentityId: 'identity-person',
-      scopeId: 'scope-family',
+      unitId: 'scope-family',
       groupId: 'group-family',
       groupWid: 'family@g.us',
       config: { access: { allowScopeMemberMentions: false } },
@@ -249,7 +249,7 @@ describe('managed assistant access parity', () => {
     }));
     const allowed = await explainManagedAssistantAccess({
       actorIdentityId: 'identity-person',
-      scopeId: 'scope-family',
+      unitId: 'scope-family',
       groupId: 'group-family',
       groupWid: 'family@g.us',
       config: { access: { allowScopeMemberMentions: true } },
@@ -258,7 +258,7 @@ describe('managed assistant access parity', () => {
     expect(allowed.allowed).toBe(true);
     expect(managedAssistantPermissionInput({
       actorIdentityId: 'identity-person',
-      scopeId: 'scope-family',
+      unitId: 'scope-family',
       config: { access: { allowScopeMemberMentions: true } }
     })).toMatchObject({
       action: 'assistant.allowed',
@@ -273,7 +273,7 @@ describe('managed assistant access parity', () => {
       knownType: 'bot_group' as const,
       accessPlanes: ['group_member' as const],
       actorIdentityId: 'identity-person',
-      scopeId: 'scope-family',
+      unitId: 'scope-family',
       groupId: 'group-family',
       groupWid: 'family@g.us',
       catalog: {
@@ -300,7 +300,7 @@ describe('managed assistant access parity', () => {
     )).resolves.toBe(true);
     expect(hasCurrentManagedGroupMembership).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: 'identity-person',
-      scopeId: 'scope-family',
+      unitId: 'scope-family',
       mode: 'effective_scope'
     }));
     await expect(instructionTopicAvailable(askTopic?.availability, 'official.nl-assistant', {
@@ -318,7 +318,7 @@ describe('managed assistant access parity', () => {
   it('fails closed when the permission service is unavailable', async () => {
     await expect(explainManagedAssistantAccess({
       actorIdentityId: 'identity-person',
-      scopeId: 'scope-family',
+      unitId: 'scope-family',
       config: { access: { allowScopeMemberMentions: true } }
     })).resolves.toEqual({
       allowed: false,
@@ -331,7 +331,7 @@ interface GroupFixture {
   id: string;
   chatId: string;
   displayName: string;
-  scopeId: string;
+  unitId: string;
   linkedParentChatId?: string | undefined;
 }
 
@@ -375,7 +375,7 @@ function resolverFixture(
     resolveGroupScopes: vi.fn(async (groupWid: string) => {
       const candidate = byChatId.get(groupWid);
       return candidate ? [{
-        scopeId: candidate.scopeId,
+        unitId: candidate.unitId,
         groupId: candidate.id,
         groupWid: candidate.chatId,
         groupDisplayName: candidate.displayName,
@@ -395,21 +395,21 @@ function group(
   id: string,
   chatId: string,
   displayName: string,
-  scopeId: string,
+  unitId: string,
   linkedParentChatId?: string
 ): GroupFixture {
-  return { id, chatId, displayName, scopeId, ...(linkedParentChatId ? { linkedParentChatId } : {}) };
+  return { id, chatId, displayName, unitId, ...(linkedParentChatId ? { linkedParentChatId } : {}) };
 }
 
-function target(scopeId: string, groupId: string, groupWid: string, displayName: string): PrivateManagedTarget {
+function target(unitId: string, groupId: string, groupWid: string, displayName: string): PrivateManagedTarget {
   return {
-    id: `${scopeId}:${groupWid}`,
-    scopeId,
+    id: `${unitId}:${groupWid}`,
+    unitId,
     groupId,
     groupWid,
     managementMode: 'MANAGE',
     displayName,
     matchNames: [displayName],
-    internalMatchIds: [scopeId, groupId, groupWid]
+    internalMatchIds: [unitId, groupId, groupWid]
   };
 }

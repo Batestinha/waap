@@ -27,12 +27,12 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       channel = '12345@newsletter';
     const chat = '120363000000011111@g.us',
       child = '120363000000022222@g.us';
-    const scopeId = binding,
+    const unitId = binding,
       p = {
         source: 'flow_completion' as const,
         runtimeBindingId: binding,
         ownerPluginId: owner,
-        scopeId,
+        unitId,
         groupId: binding,
         groupWid: chat,
         chatId: chat,
@@ -123,10 +123,10 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
         data: { id: binding, whatsAppAccountId: binding, whatsAppSessionId: binding }
       });
       await db.botProfile.create({
-        data: { id: scopeId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: scopeId }
+        data: { id: unitId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: unitId }
       });
       // A plugin's scope id is its unit's (flow sessions reference Unit since 12-14); the account's deletion removes it.
-      await db.unit.create({ data: { id: scopeId, kind: 'GROUP', name: scopeId, whatsAppAccountId: binding } });
+      await db.unit.create({ data: { id: unitId, kind: 'GROUP', name: unitId, whatsAppAccountId: binding } });
       for (const [id, address] of [
         [binding, chat],
         [binding + '-child', child]
@@ -138,7 +138,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
             chatId: address,
             displayName: 'Fixture ' + id,
             enrollmentStatus: 'ENROLLED',
-            chatProfiles: { create: { botProfileId: scopeId } }
+            chatProfiles: { create: { botProfileId: unitId } }
           }
         });
       await db.waIdentity.create({
@@ -302,7 +302,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       const { flowSessionId } = await scopedFlowEngine(engine, owner).startFlow({
         definition,
         message: msg,
-        scopeId
+        unitId
       });
       await engine.handleFlowInput(msg, 'finish');
       const row = await db.flowCompletionDelivery.findUniqueOrThrow({

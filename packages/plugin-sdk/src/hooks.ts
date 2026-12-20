@@ -6,10 +6,8 @@ import type { PluginAction } from './actions';
 /** Core API 0.3.39: a delivery the plugin planned, re-checked when it is about to be sent. */
 export interface PluginDeliveryAuthorizationInput {
   kind: 'history-delivery';
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   /** The archived chat whose history is being delivered. */
   sourceChatId: string;
   recipientIdentityId: string;
@@ -34,10 +32,8 @@ export interface PluginPrivateContext {
 export interface PluginBaseEvent {
   pluginId: string;
   /** The unit (community or group) the event belongs to; with Bot Profiles, the same as privateContext.unitId. */
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
@@ -79,19 +75,15 @@ export interface PluginPrivateMessageRoutingEnvelope {
 
 export type PluginPrivateMessageRoute =
   | {
-      unitId?: string | undefined;
       profileId?: string | undefined;
-      /** @deprecated Use unitId for data and profileId for settings. */
-      scopeId: string;
+      unitId: string;
       groupWid: string;
       groupId?: string | undefined;
     }
   | {
       /** Handler-authorized direct scope, bound to the exact originating chat. */
-      unitId?: string | undefined;
       profileId?: string | undefined;
-      /** @deprecated Use unitId for data and profileId for settings. */
-      scopeId: `direct:${string}`;
+      unitId: `direct:${string}`;
       privateChatId: string;
     };
 
@@ -108,10 +100,8 @@ export interface PluginPrivatePollVoteRoutingEnvelope {
 }
 
 export interface PluginPrivatePollVoteRoute {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   groupWid: string;
   groupId?: string | undefined;
 }
@@ -206,7 +196,7 @@ export interface PluginTopologyCoverageEnvelope {
     displayName?: string | undefined;
     managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
     /** Scopes the operator attached explicitly to the root. Only these can be derived. */
-    attachedScopes: Array<{ scopeId: string; name: string; collectionKind: string;
+    attachedScopes: Array<{ unitId: string; name: string; collectionKind: string;
       /** Core API 0.3.46: people in any of its groups count as its members. Prefer it to `collectionKind`. */
       memberCollection?: boolean | undefined }>;
   };
@@ -220,7 +210,7 @@ export interface PluginTopologyCoverageEnvelope {
  * plugin's derived links for the child.
  */
 export interface PluginTopologyCoverageDecision {
-  attachScopeIds: string[];
+  attachUnitIds: string[];
   /** Enroll the child if it is only discovered. Defaults to false. */
   enroll?: boolean | undefined;
   /** `inherit-root` copies the root's management mode. Defaults to `keep`. */
@@ -315,7 +305,7 @@ export interface PluginRuntimeHooks {
   ): Promise<PluginPrivatePollVoteRoute | void> | PluginPrivatePollVoteRoute | void;
   onMessage?(event: PluginMessageEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
   /** A subscribed plugin with policy in this scope can veto a WhatsApp promotion before it is sent. */
-  authorizeParticipantPromotion?(input: { scopeId: string; groupWid: string; participantWid: string }): Promise<boolean> | boolean;
+  authorizeParticipantPromotion?(input: { unitId: string; groupWid: string; participantWid: string }): Promise<boolean> | boolean;
   onParticipantChange?(
     event: PluginParticipantChangeEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;

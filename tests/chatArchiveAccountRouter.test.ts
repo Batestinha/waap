@@ -3,10 +3,10 @@ import { routedChatArchiveReader, type ChatArchiveReader } from '../src/platform
 
 // USER 12-14 ("Archive serves GIZ's units too"): one archive site, units of several accounts.
 const actor = { issuer: 'https://auth.example.invalid/realms/topomare', subject: 'machine-user', topomareUserId: '00000000-0000-4000-8000-000000000001' };
-const envelope = (request: Record<string, unknown>, scopeIds = ['unit-mag', 'unit-giz']) => ({
+const envelope = (request: Record<string, unknown>, unitIds = ['unit-mag', 'unit-giz']) => ({
   schemaVersion: 2,
   request: { schemaVersion: 1, actor, ...request },
-  authorization: { installationId: 'wabp-production', identityIds: ['identity-1'], scopeIds, expiresAt: new Date(Date.now() + 60_000).toISOString() }
+  authorization: { installationId: 'wabp-production', identityIds: ['identity-1'], unitIds, expiresAt: new Date(Date.now() + 60_000).toISOString() }
 });
 const catalog = (scopes: Array<{ id: string; name: string }>, personal = false) =>
   ({ kind: 'json' as const, body: { schemaVersion: 1 as const, scopes, personal: { available: personal } } });
@@ -26,8 +26,8 @@ describe('archive site across accounts', () => {
     const primary = reader(async () => ({ kind: 'json', body: { from: 'mag' } }));
     const giz = reader(async () => ({ kind: 'json', body: { from: 'giz' } }));
     const router = routedChatArchiveReader({ primary, peers: async () => [{ accountId: 'giz', unitIds: ['unit-giz'], reader: giz }] });
-    expect(await router.read(envelope({ op: 'chats', selection: { scopeId: 'unit-giz' } }))).toEqual({ kind: 'json', body: { from: 'giz' } });
-    expect(await router.read(envelope({ op: 'chats', selection: { scopeId: 'unit-mag' } }))).toEqual({ kind: 'json', body: { from: 'mag' } });
+    expect(await router.read(envelope({ op: 'chats', selection: { unitId: 'unit-giz' } }))).toEqual({ kind: 'json', body: { from: 'giz' } });
+    expect(await router.read(envelope({ op: 'chats', selection: { unitId: 'unit-mag' } }))).toEqual({ kind: 'json', body: { from: 'mag' } });
     expect(await router.read(envelope({ op: 'chats', selection: { personal: true } }))).toEqual({ kind: 'json', body: { from: 'mag' } });
   });
 

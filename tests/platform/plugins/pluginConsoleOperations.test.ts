@@ -32,8 +32,8 @@ it('invokes only declared provider operations and retains resources until the op
   const f = fixture();
   let finish!: () => void;
   f.handler.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ ok: true }); }));
-  const pending = executePluginConsoleOperation({ ...f, operationId: f.declaration.operationId, authorization: 'operator', payload: { scopeId: 'scope' } });
-  await vi.waitFor(() => expect(f.handler).toHaveBeenCalledWith({ scopeId: 'scope' }));
+  const pending = executePluginConsoleOperation({ ...f, operationId: f.declaration.operationId, authorization: 'operator', payload: { unitId: 'scope' } });
+  await vi.waitFor(() => expect(f.handler).toHaveBeenCalledWith({ unitId: 'scope' }));
   expect(f.close).not.toHaveBeenCalled();
   finish();
   await expect(pending).resolves.toEqual({ ok: true });
@@ -107,7 +107,7 @@ function capabilityFixture(access: 'read' | 'mutation' = 'mutation', authorizati
   const db = {
     botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; OR: unknown } }) =>
       where.id === 'owned-scope' && isDeepStrictEqual(where.OR, usableProfileWhere('account-fixture').OR)
-        ? { id: where.id, whatsAppAccountId: 'account-fixture', parentScopeId: null, timezone: 'Europe/Lisbon' } : null) },
+        ? { id: where.id, whatsAppAccountId: 'account-fixture', parentProfileId: null, timezone: 'Europe/Lisbon' } : null) },
     pluginInstance: {
       findUnique: vi.fn(async () => ({ id: 'instance-fixture', updatedAt,
         configJson: { title: 'Previous', timezone: 'Asia/Tokyo' } })),
@@ -193,7 +193,7 @@ it('permits only the owning plugin\'s declared runtime actions and audit names',
     await expect(f.context.audit('other.plugin.changed', {})).rejects.toMatchObject({ statusCode: 403 });
     expect(f.executeRuntimeAction).not.toHaveBeenCalled();
     expect(f.audit).not.toHaveBeenCalled();
-    await f.context.executeRuntimeAction('fixture.garden.water', { scopeId: 'owned-scope' }, { requireWhatsappReady: true });
-    expect(f.executeRuntimeAction).toHaveBeenCalledWith('fixture.garden.water', { scopeId: 'owned-scope' }, { requireWhatsappReady: true });
+    await f.context.executeRuntimeAction('fixture.garden.water', { unitId: 'owned-scope' }, { requireWhatsappReady: true });
+    expect(f.executeRuntimeAction).toHaveBeenCalledWith('fixture.garden.water', { unitId: 'owned-scope' }, { requireWhatsappReady: true });
   } finally { f.close(); }
 });

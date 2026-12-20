@@ -15,10 +15,8 @@ export type ManagedCommunitySubgroupProvisioningStage =
   | 'reconcile_parent_policy';
 
 export interface ManagedCommunitySubgroupProvisioningContext {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   parentCommunityWid: string;
   created: ManagedCommunitySubgroup;
   standaloneRegistered: boolean;
@@ -28,10 +26,8 @@ export interface ManagedCommunitySubgroupProvisioningContext {
 }
 
 export interface ManagedCommunitySubgroupPreCreateContext {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   parentCommunityWid: string;
   title: string;
   creatorIdentityId: string;

@@ -17,7 +17,7 @@ type Release = {
     accountId: string;
     mediaRoot: string;
     pluginDatabaseDir: string;
-    archiveScopeIds: string[];
+    archiveUnitIds: string[];
     standaloneEndpoint?: { baseUrl: string; issuer: string; audience: string; clientId: string; clientSecretFile: string; installationId: string };
   }>;
 };

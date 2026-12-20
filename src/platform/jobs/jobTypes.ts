@@ -32,7 +32,7 @@ export interface BotJobPayloads {
     commandConversation?: import('../../../packages/plugin-sdk/src/command-interaction').CommandConversationContext | undefined;
     pluginId: string;
     jobName: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     payload: unknown;
@@ -40,7 +40,7 @@ export interface BotJobPayloads {
   /** 12-09: a plugin action the pace refused, run when it allows it (pluginActionExecutor.ts). */
   'plugin.deferredAction': {
     pluginId: string;
-    scopeId: string;
+    unitId: string;
     actorIdentityId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;

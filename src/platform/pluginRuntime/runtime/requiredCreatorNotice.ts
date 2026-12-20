@@ -55,7 +55,7 @@ export function requiredCreatorNoticeIdempotencyKey(chatId: string, identityId: 
 export interface RequiredCreatorNoticeDeps {
   transport: Pick<TransportAdapter, 'sendText' | 'getGroupInviteCode'>;
   identityAddresses: Pick<IdentityAddressService, 'resolveStableIdentityById'>;
-  translatorForIdentity: (identityId: string, scopeId?: string | undefined) => Promise<TranslateFn>;
+  translatorForIdentity: (identityId: string, unitId?: string | undefined) => Promise<TranslateFn>;
 }
 
 export type RequiredCreatorNoticeResult =
@@ -64,7 +64,7 @@ export type RequiredCreatorNoticeResult =
 
 /** Sends the notice for a blocked creator step; the transport's idempotency key keeps it to one message. */
 export async function notifyRequiredCreator(deps: RequiredCreatorNoticeDeps, input: {
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   created: ManagedCommunitySubgroup;
   reason: TransportCommunityLinkPreconditionReason;
 }): Promise<RequiredCreatorNoticeResult> {
@@ -78,7 +78,7 @@ export async function notifyRequiredCreator(deps: RequiredCreatorNoticeDeps, inp
   if (!link && kind !== 'invite_pending') return { status: 'skipped', reason: 'no_join_link' };
   const [address, t] = await Promise.all([
     deps.identityAddresses.resolveStableIdentityById(identityId),
-    deps.translatorForIdentity(identityId, input.scopeId)
+    deps.translatorForIdentity(identityId, input.unitId)
   ]);
   const key = kind === 'invite_pending' && !link ? `${KEYS[kind]}NoLink` : KEYS[kind];
   const text = t(key, { title: input.created.title, link: link ?? '' });

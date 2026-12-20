@@ -11,10 +11,10 @@ import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 
 function harness() {
   const scopes = [
-    { id: 'root', parentScopeId: null, whatsAppAccountId: 'account', timezone: 'Europe/Lisbon' },
-    { id: 'child', parentScopeId: 'root', whatsAppAccountId: 'account', timezone: null },
-    { id: 'unset', parentScopeId: null, whatsAppAccountId: 'account', timezone: null },
-    { id: 'foreign', parentScopeId: null, whatsAppAccountId: 'other', timezone: 'Asia/Tokyo' }
+    { id: 'root', parentProfileId: null, whatsAppAccountId: 'account', timezone: 'Europe/Lisbon' },
+    { id: 'child', parentProfileId: 'root', whatsAppAccountId: 'account', timezone: null },
+    { id: 'unset', parentProfileId: null, whatsAppAccountId: 'account', timezone: null },
+    { id: 'foreign', parentProfileId: null, whatsAppAccountId: 'other', timezone: 'Asia/Tokyo' }
   ];
   const instances = [{ pluginId: 'example.glasshouse', botProfileId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
   // The foreign fixture is another account's Global profile. Other profiles are reusable.
@@ -44,19 +44,19 @@ function harness() {
 describe('scope clock', () => {
   it('resolves the selected scope, nearest configured ancestor, and UTC independently of language', async () => {
     const { scopes, clocks } = harness();
-    expect(await clocks.resolve('child')).toEqual({ configuredTimezone: null, effectiveTimezone: 'Europe/Lisbon', timezoneSource: { kind: 'ancestor', scopeId: 'root' } });
+    expect(await clocks.resolve('child')).toEqual({ configuredTimezone: null, effectiveTimezone: 'Europe/Lisbon', timezoneSource: { kind: 'ancestor', unitId: 'root' } });
     scopes[1]!.timezone = 'Asia/Tokyo';
-    expect(await clocks.resolve('child')).toEqual({ configuredTimezone: 'Asia/Tokyo', effectiveTimezone: 'Asia/Tokyo', timezoneSource: { kind: 'scope', scopeId: 'child' } });
-    expect(await clocks.resolve('unset')).toEqual({ configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } });
+    expect(await clocks.resolve('child')).toEqual({ configuredTimezone: 'Asia/Tokyo', effectiveTimezone: 'Asia/Tokyo', timezoneSource: { kind: 'scope', unitId: 'child' } });
+    expect(await clocks.resolve('unset')).toEqual({ configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
   });
 
   it('rejects inaccessible and cyclic profiles and stops at another bot’s defaults', async () => {
     const { scopes, clocks } = harness();
     await expect(clocks.clockFor('foreign')).rejects.toThrow('Unknown scope');
     await expect(clocks.clockFor('missing')).rejects.toThrow('Unknown scope');
-    scopes[1]!.parentScopeId = 'foreign';
+    scopes[1]!.parentProfileId = 'foreign';
     expect(await clocks.resolve('child')).toMatchObject({ effectiveTimezone: 'UTC', timezoneSource: { kind: 'default' } });
-    scopes[1]!.parentScopeId = 'child';
+    scopes[1]!.parentProfileId = 'child';
     await expect(clocks.clockFor('child')).rejects.toThrow('cycle');
   });
 
@@ -107,7 +107,7 @@ describe('scope clock', () => {
 
   it('uses a resource clock only in its scope and group, preserving scope and resource snapshots', async () => {
     const { db, scopes } = harness();
-    const provider = vi.fn(async (scopeId: string, groupWid: string) => scopeId === 'child' && groupWid === 'tokyo@g.us'
+    const provider = vi.fn(async (unitId: string, groupWid: string) => unitId === 'child' && groupWid === 'tokyo@g.us'
       ? { timezone: 'Asia/Tokyo', pluginId: 'example.glasshouse', resourceId: 'glasshouse-1' } : undefined);
     const service = new ScopeClockService(db, 'account', provider);
     const clock = await service.clockFor('child', { groupWid: 'tokyo@g.us' });
@@ -119,14 +119,14 @@ describe('scope clock', () => {
     expect((await service.clockFor('child')).timezone).toBe('America/New_York');
     expect(clock.timezone).toBe('Asia/Tokyo');
     await expect(service.clockFor('foreign', { groupWid: 'tokyo@g.us' })).rejects.toThrow('Unknown scope');
-    await expect(service.clockFor('child', { scopeId: 'root', groupWid: 'tokyo@g.us' })).rejects.toThrow('different scope');
+    await expect(service.clockFor('child', { unitId: 'root', groupWid: 'tokyo@g.us' })).rejects.toThrow('different scope');
   });
 
   it('isolates concurrent and nested operation clocks and clears them after completion', async () => {
-    const read = (groupWid: string) => withScopeClockContext({ scopeId: 'child', groupWid }, async () => {
+    const read = (groupWid: string) => withScopeClockContext({ unitId: 'child', groupWid }, async () => {
       await Promise.resolve();
       expect(currentScopeClockContext('root')).toEqual({});
-      await withScopeClockContext({ scopeId: 'root', groupWid: 'nested@g.us' }, async () => {
+      await withScopeClockContext({ unitId: 'root', groupWid: 'nested@g.us' }, async () => {
         await Promise.resolve();
         expect(currentScopeClockContext('child')).toEqual({});
       });
@@ -139,7 +139,7 @@ describe('scope clock', () => {
   it('requires declared, enabled and unambiguous resource providers without knowing plugin names', async () => {
     const makePlugin = (id: string): BotPlugin => ({
       manifest: { pluginId: id, scopeClock: { timezoneConfigPaths: [], providesGroupTimezones: true } } as unknown as BotPlugin['manifest'],
-      resolveGroupTimezone: ({ scopeId, groupWid }) => scopeId === 'child' && groupWid === 'glasshouse@g.us'
+      resolveGroupTimezone: ({ unitId, groupWid }) => unitId === 'child' && groupWid === 'glasshouse@g.us'
         ? { timezone: 'Asia/Tokyo', resourceId: 'glasshouse-1' } : undefined
     });
     const fixture = makePlugin('example.glasshouse');
@@ -166,15 +166,15 @@ describe('scope clock', () => {
     });
     const manager = new PluginManager(db, [manifest], undefined, { whatsAppAccountId: 'account' });
     const single = await manager.resolveConfig(manifest.pluginId, 'child');
-    const batch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], scopeIds: ['child'] })).get('child')?.get(manifest.pluginId);
+    const batch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], unitIds: ['child'] })).get('child')?.get(manifest.pluginId);
     expect(single.config).toEqual({ local: { zone: 'Europe/Lisbon' }, value: 7 });
     expect(batch).toMatchObject({ kind: 'enabled', config: single.config });
     expect(instances[0]!.configJson.local.zone).toBe('invalid legacy timezone');
-    manager.setGroupTimezoneResolver(async (_scopeId, groupWid) => groupWid === 'tokyo@g.us'
+    manager.setGroupTimezoneResolver(async (_unitId, groupWid) => groupWid === 'tokyo@g.us'
       ? { timezone: 'Asia/Tokyo', pluginId: 'example.glasshouse', resourceId: 'glasshouse-1' } : undefined);
-    const clockContext = { scopeId: 'child', groupWid: 'tokyo@g.us' };
+    const clockContext = { unitId: 'child', groupWid: 'tokyo@g.us' };
     const contextual = await withScopeClockContext(clockContext, () => manager.resolveConfig(manifest.pluginId, 'child'));
-    const contextualBatch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], scopeIds: ['child'], clockContexts: new Map([['child', clockContext]]) })).get('child')?.get(manifest.pluginId);
+    const contextualBatch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], unitIds: ['child'], clockContexts: new Map([['child', clockContext]]) })).get('child')?.get(manifest.pluginId);
     expect(contextual.config.local).toEqual({ zone: 'Asia/Tokyo' });
     expect(contextualBatch).toMatchObject({ kind: 'enabled', config: contextual.config });
     expect((await manager.resolveConfig(manifest.pluginId, 'child')).config.local).toEqual({ zone: 'Europe/Lisbon' });

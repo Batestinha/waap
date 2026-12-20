@@ -69,8 +69,8 @@ export class CrewPrivateDelivery {
    * past its delivery guard.
    */
   async route(row: OutboxMessage, payload: Record<string, unknown>): Promise<CrewRoute | undefined> {
-    const guard = payload.deliveryGuard as { scopeId?: string } | undefined;
-    const scope = guard?.scopeId ?? payload.scopeId;
+    const guard = payload.deliveryGuard as { unitId?: string } | undefined;
+    const scope = guard?.unitId ?? payload.unitId;
     const authority = typeof scope === 'string' && this.options.db.unitAuthority
       ? await this.options.db.unitAuthority.findUnique({ where: { unitId: scope } }) : null;
     if (authority && !authority.crewId) return undefined;

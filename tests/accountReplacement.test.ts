@@ -21,16 +21,16 @@ const job = (id: string, payload: Record<string, unknown>, extra: Partial<Job> =
 
 describe('scope job move', () => {
   it("moves only the scope's queued plugin jobs, keeping ids and the remaining delay, with groups remapped", async () => {
-    const mine = job('event:remind:1', { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-a', groupId: 'group-a1',
+    const mine = job('event:remind:1', { pluginId: 'vendor.events', jobName: 'remind', unitId: 'scope-a', groupId: 'group-a1',
       commandConversation: { id: 'c1', runtimeBindingId: 'bot-a' } });
-    const other = job('other', { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-b' });
-    const host = { ...job('host', { scopeId: 'scope-a' }), name: 'contacts.refresh' };
+    const other = job('other', { pluginId: 'vendor.events', jobName: 'remind', unitId: 'scope-b' });
+    const host = { ...job('host', { unitId: 'scope-a' }), name: 'contacts.refresh' };
     const source = queue({ delayed: [mine, other, host] });
     const target = queue();
     await expect(planScopeJobs(source as never, ['scope-a'])).resolves.toEqual({ movable: 1, active: 0, byPlugin: { 'vendor.events': 1 }, byType: { 'vendor.events:remind': 1 } });
-    await expect(moveScopeJobs({ source: source as never, target: target as never, scopeIds: ['scope-a'], groupMap: new Map([['group-a1', 'group-b1']]), now: new Date(31_000) }))
+    await expect(moveScopeJobs({ source: source as never, target: target as never, unitIds: ['scope-a'], groupMap: new Map([['group-a1', 'group-b1']]), now: new Date(31_000) }))
       .resolves.toEqual({ moved: 1, skipped: 0, dropped: [], renumbered: [] });
-    expect(target.added).toEqual([{ name: 'plugin.job', data: { type: 'plugin.job', payload: { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-a', groupId: 'group-b1' } },
+    expect(target.added).toEqual([{ name: 'plugin.job', data: { type: 'plugin.job', payload: { pluginId: 'vendor.events', jobName: 'remind', unitId: 'scope-a', groupId: 'group-b1' } },
       opts: { attempts: 3, jobId: 'event:remind:1', delay: 30_000 } }]);
     expect(mine.remove).toHaveBeenCalledOnce();
     expect(other.remove).not.toHaveBeenCalled();
@@ -38,30 +38,30 @@ describe('scope job move', () => {
   });
 
   it('drops the job types the operator names instead of moving them', async () => {
-    const welcome = job('catch-up', { pluginId: 'vendor.welcome', jobName: 'catch-up.batch', scopeId: 'scope-a' });
-    const remind = job('remind', { pluginId: 'vendor.events', jobName: 'remind', scopeId: 'scope-a' });
+    const welcome = job('catch-up', { pluginId: 'vendor.welcome', jobName: 'catch-up.batch', unitId: 'scope-a' });
+    const remind = job('remind', { pluginId: 'vendor.events', jobName: 'remind', unitId: 'scope-a' });
     const source = queue({ delayed: [welcome, remind] });
     const target = queue();
-    await expect(moveScopeJobs({ source: source as never, target: target as never, scopeIds: ['scope-a'], groupMap: new Map(),
+    await expect(moveScopeJobs({ source: source as never, target: target as never, unitIds: ['scope-a'], groupMap: new Map(),
       drop: new Set(['vendor.welcome:catch-up.batch']) })).resolves.toEqual({ moved: 1, skipped: 0, dropped: [{ id: 'catch-up', type: 'vendor.welcome:catch-up.batch' }], renumbered: [] });
     expect(welcome.remove).toHaveBeenCalledOnce();
     expect(target.added.map((row) => (row.opts as { jobId: string }).jobId)).toEqual(['remind']);
   });
 
   it('gives a job the queue named itself a new id on the target', async () => {
-    const numbered = job('1550931', { pluginId: 'vendor.welcome', jobName: 'scope.help.changed', scopeId: 'scope-a' },
+    const numbered = job('1550931', { pluginId: 'vendor.welcome', jobName: 'scope.help.changed', unitId: 'scope-a' },
       { opts: { attempts: 3, delay: 60_000 } });
     const source = queue({ delayed: [numbered] });
     const target = queue();
     target.add.mockImplementationOnce(async (name: string, data: unknown, opts: Record<string, unknown>) => { target.added.push({ name, data, opts }); return { id: '1202' }; });
-    await expect(moveScopeJobs({ source: source as never, target: target as never, scopeIds: ['scope-a'], groupMap: new Map() }))
+    await expect(moveScopeJobs({ source: source as never, target: target as never, unitIds: ['scope-a'], groupMap: new Map() }))
       .resolves.toEqual({ moved: 1, skipped: 0, dropped: [], renumbered: [{ from: '1550931', to: '1202' }] });
     expect(target.added[0]?.opts).not.toHaveProperty('jobId');
   });
 
   it('refuses while a job of the scope is running on the source', async () => {
-    const source = queue({ active: [job('busy', { scopeId: 'scope-a' })] });
-    await expect(moveScopeJobs({ source: source as never, target: queue() as never, scopeIds: ['scope-a'], groupMap: new Map() })).rejects.toThrow('running on the source');
+    const source = queue({ active: [job('busy', { unitId: 'scope-a' })] });
+    await expect(moveScopeJobs({ source: source as never, target: queue() as never, unitIds: ['scope-a'], groupMap: new Map() })).rejects.toThrow('running on the source');
   });
 });
 
@@ -84,7 +84,7 @@ describe('plugin data adoption', () => {
     source.exec("CREATE TABLE events (id TEXT, scope_id TEXT); INSERT INTO events VALUES ('e1', 'scope-a'), ('e2', 'scope-a'), ('e3', 'scope-x');");
     source.close();
     await writeFile(path.join(root, 'account-b', 'vendor.events', 'events.sqlite'), 'target data');
-    const plan = await planPluginDataAdoption(stopped as never, { rootDir: root, fromAccountId: 'account-a', toAccountId: 'account-b', watchScopeIds: ['scope-a'] });
+    const plan = await planPluginDataAdoption(stopped as never, { rootDir: root, fromAccountId: 'account-a', toAccountId: 'account-b', watchUnitIds: ['scope-a'] });
     expect(plan.blockers).toEqual([]);
     expect(plan.source.scopeRows).toEqual({ 'scope-a': 2 });
     const receipt = await adoptPluginDatabases(stopped as never, { rootDir: root, fromAccountId: 'account-a', toAccountId: 'account-b', label: 't&m' });

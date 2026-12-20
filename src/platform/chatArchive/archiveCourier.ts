@@ -8,7 +8,7 @@ export function archiveCourier(input: {
   plugins: Pick<PluginManager, 'listManifests'>;
   actions: Pick<PluginExternalActionRegistry, 'execute' | 'handles'>;
   explainAccess(input: {
-    actorIdentityId: string; action: string; scopeId: string; pluginId?: string | undefined;
+    actorIdentityId: string; action: string; unitId: string; pluginId?: string | undefined;
     resourceVisibilityGrantsAccess?: boolean;
   }): Promise<{ allowed: boolean }>;
   webChats: ArchiveOptions['webChats'];
@@ -20,23 +20,23 @@ export function archiveCourier(input: {
     const courierId = courier();
     return Boolean(courierId) && input.actions.handles(courierId + '.manualSend');
   };
-  const access = async (operation: 'get' | 'send', identityId: string, scopeId?: string) => {
+  const access = async (operation: 'get' | 'send', identityId: string, unitId?: string) => {
     const courierId = courier();
     const declared = input.plugins.listManifests().find(manifest => manifest.pluginId === courierId)
       ?.operationPermissions?.find(row => row.id === courierId + '.' + operation);
-    if (!scopeId || !declared) return operation === 'get';
+    if (!unitId || !declared) return operation === 'get';
     return (await input.explainAccess({
-      actorIdentityId: identityId, action: declared.action, scopeId,
+      actorIdentityId: identityId, action: declared.action, unitId,
       pluginId: courierId, resourceVisibilityGrantsAccess: operation === 'get'
     })).allowed;
   };
   return {
     webChats: input.webChats,
     webLink: input.webLink,
-    canSend: async (id, scopeId) => supportsManualSend() && await access('send', id, scopeId),
-    canGet: (id, scopeId) => access('get', id, scopeId),
-    async send(scopeId, chatId, recipientWid, requestId) {
-      const result = await input.actions.execute(courier() + '.manualSend', { scopeId, chatId, recipientWids: [recipientWid], requestId }) as {
+    canSend: async (id, unitId) => supportsManualSend() && await access('send', id, unitId),
+    canGet: (id, unitId) => access('get', id, unitId),
+    async send(unitId, chatId, recipientWid, requestId) {
+      const result = await input.actions.execute(courier() + '.manualSend', { unitId, chatId, recipientWids: [recipientWid], requestId }) as {
         results?: Array<{ status?: string; sent?: boolean; messageId?: string; deliveryChatId?: string; omitted?: boolean; skipped?: boolean; failed?: boolean }>;
       };
       return result.results?.some(row => row.deliveryChatId && !row.omitted && !row.skipped && !row.failed) === true;
@@ -54,28 +54,28 @@ export type DeliveryPlannerDecision = 'allowed' | 'denied' | 'unavailable';
  */
 export function authorizeArrivalArchive(input: {
   plugins: Pick<PluginManager, 'isEnabled' | 'resolveConfig'>;
-  covers(scopeId: string, chatId: string): Promise<boolean>;
+  covers(unitId: string, chatId: string): Promise<boolean>;
   identityId(wid: string): Promise<string>;
-  memberScope(scopeId: string): Promise<{ id: string; name: string }>;
+  memberScope(unitId: string): Promise<{ id: string; name: string }>;
   canRead(wid: string, chatId: string): Promise<boolean>;
-  planner?: ((pluginId: string, delivery: { scopeId: string; sourceChatId: string; recipientIdentityId: string; recipientWid: string }) => Promise<DeliveryPlannerDecision>) | undefined;
+  planner?: ((pluginId: string, delivery: { unitId: string; sourceChatId: string; recipientIdentityId: string; recipientWid: string }) => Promise<DeliveryPlannerDecision>) | undefined;
 }) {
-  return async (pluginId: string, scopeId: string, chatId: string, wid: string) => {
-    if (!await input.covers(scopeId, chatId) || !await input.canRead(wid, chatId)) return false;
+  return async (pluginId: string, unitId: string, chatId: string, wid: string) => {
+    if (!await input.covers(unitId, chatId) || !await input.canRead(wid, chatId)) return false;
     const identityId = await input.identityId(wid);
-    if (await input.plugins.isEnabled(pluginId, scopeId)) {
-      const decision = await input.planner?.(pluginId, { scopeId, sourceChatId: chatId, recipientIdentityId: identityId, recipientWid: wid }) ?? 'unavailable';
+    if (await input.plugins.isEnabled(pluginId, unitId)) {
+      const decision = await input.planner?.(pluginId, { unitId, sourceChatId: chatId, recipientIdentityId: identityId, recipientWid: wid }) ?? 'unavailable';
       if (decision !== 'unavailable') return decision === 'allowed';
     }
-    return legacyCourierRule(input, pluginId, scopeId, identityId);
+    return legacyCourierRule(input, pluginId, unitId, identityId);
   };
 }
 
 /** Historical rule for planners released before Core API 0.3.39 (the courier that planned the delivery). Retired with them. */
-async function legacyCourierRule(input: Pick<Parameters<typeof authorizeArrivalArchive>[0], 'plugins' | 'memberScope'>, courierId: string, scopeId: string, identityId: string): Promise<boolean> {
-  if (!await input.plugins.isEnabled(courierId, scopeId)) return false;
-  const owner = await input.memberScope(scopeId);
-  const settings = (await input.plugins.resolveConfig(courierId, scopeId)).config;
+async function legacyCourierRule(input: Pick<Parameters<typeof authorizeArrivalArchive>[0], 'plugins' | 'memberScope'>, courierId: string, unitId: string, identityId: string): Promise<boolean> {
+  if (!await input.plugins.isEnabled(courierId, unitId)) return false;
+  const owner = await input.memberScope(unitId);
+  const settings = (await input.plugins.resolveConfig(courierId, unitId)).config;
   const preference = (await input.plugins.resolveConfig(courierId, owner.id, identityId)).config;
   return settings.enabled === true && preference.automaticHistory !== false;
 }

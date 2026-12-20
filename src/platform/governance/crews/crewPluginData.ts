@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
-import { currentInvocationScopeId } from '../scopes/scopeClockContext';
+import { currentInvocationUnitId } from '../scopes/scopeClockContext';
 import type { PluginDatabaseRegistry, PluginDataHome } from '../../pluginRuntime/runtime/pluginDatabase';
 import { crewRolesOf, readCrews } from './crewRegistry';
 
@@ -12,7 +12,7 @@ export const CREW_PLUGIN_DATA_DIR = 'crews';
 type SharedHome = PluginDataHome & { bindingIds: string[]; admissionReceipt?: string | undefined };
 export type CrewDataHome = SharedHome & {
   stores: SharedHome[];
-  resolve: (scopeId?: string) => SharedHome | undefined;
+  resolve: (unitId?: string) => SharedHome | undefined;
 };
 
 /** A reviewed SQLite home belongs to a crew. Resolve the unit each time a plugin uses a handle. */
@@ -41,7 +41,7 @@ export async function crewPluginDataHome(
     owners.set(row.unitId, row.crewId);
     for (const p of row.unit.profiles) owners.set(p.profileId, row.crewId);
   }
-  return { ...stores[0]!, stores, resolve(scope = currentInvocationScopeId()) {
+  return { ...stores[0]!, stores, resolve(scope = currentInvocationUnitId()) {
     if (scope && owners.has(scope)) return stores.find(home => home.owner === owners.get(scope));
     if (roles.length === 1 && (!scope || !units.length)) return stores[0];
     throw new Error('Refresh the runtime and select an assigned unit before using a shared plugin database.');

@@ -191,7 +191,7 @@ function serviceMethod(
 }
 
 function serviceContext(
-  scopeId: string,
+  unitId: string,
   includeActor = true
 ): PluginServiceCallContext {
   return {
@@ -199,7 +199,7 @@ function serviceContext(
     providerPluginId: geocoderPlugin.manifest.pluginId,
     serviceId: 'official.geocoder.v1',
     method: GEOCODER_GEOCODE_METHOD,
-    scopeId,
+    unitId,
     ...(includeActor ? { actorWid: 'user@c.us' } : {})
   };
 }

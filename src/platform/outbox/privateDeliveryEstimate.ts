@@ -29,10 +29,10 @@ export function createPrivateDeliveryEstimate(input: {
   runtimeBindingId: string;
   /** The employer (this binding) first, then its ready "private messages" workers. */
   members: () => Promise<EstimateMember[]>;
-  enabledFor: (scopeId: string) => Promise<boolean>;
+  enabledFor: (unitId: string) => Promise<boolean>;
   now?: (() => number) | undefined;
 }): PluginPrivateDeliveryEstimate {
-  return async (scopeId, requested) => {
+  return async (unitId, requested) => {
     if (requested.length > MAX_RECIPIENTS) throw new Error(`privateDeliveryEstimate accepts at most ${MAX_RECIPIENTS} recipients.`);
     const recipients = requested.map((recipient) => {
       const chatId = privateSendTargetChatId('sendText', [recipient.chatId]);
@@ -43,7 +43,7 @@ export function createPrivateDeliveryEstimate(input: {
       }
       return { chatId, messages };
     });
-    if (!await input.enabledFor(scopeId)) throw new Error('privateDeliveryEstimate: the plugin is not enabled in this scope.');
+    if (!await input.enabledFor(unitId)) throw new Error('privateDeliveryEstimate: the plugin is not enabled in this scope.');
     const now = input.now?.() ?? Date.now();
     const members = await input.members();
     if (members[0]?.bindingId !== input.runtimeBindingId) throw new Error('privateDeliveryEstimate: the sending bot must come first.');

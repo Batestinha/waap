@@ -18,7 +18,9 @@ describe('plugin registry index', () => {
   });
 
   it('loads a local registry index and selects the newest compatible version', async () => {
-    const file = registryFile(registryIndex());
+    const file = registryFile(registryIndex({
+      versions: [versionEntry({ version: '2.0.0' }), versionEntry({ sdkVersion: '0.3.117' })]
+    }));
     const index = await loadPluginRegistryIndex(file);
 
     expect(index.registryName).toBe('local');

@@ -17,7 +17,7 @@ import {
   assistantAccountLocality,
   estimatePromptTokens,
   planAssistantRoute,
-  assertAssistantScopeUsable,
+  assertAssistantScopeUsable, assertAssistantProfileUsable,
   summarizeAssistantModelCalls,
   type AssistantLocalityInput,
   type AssistantModelCallRecord,
@@ -674,7 +674,8 @@ export async function createAssistantModelFromSettings(
     subscription?: AssistantAccountModelFactory | undefined;
     task?: AssistantTask | undefined;
     /** The scope the call is for; omitted only where no scope exists. */
-    scopeId?: string | null | undefined;
+    unitId?: string | null | undefined;
+    profileId?: string | undefined;
     budget?: AssistantBudgetStore | undefined;
     db?: PrismaClient | undefined;
   } = {}
@@ -688,7 +689,8 @@ export async function createAssistantModelFromSettings(
   return new FailoverAssistantModel({
     store,
     task,
-    assertScope: () => assertAssistantScopeUsable(db, options.scopeId),
+    assertScope: () => options.profileId ? assertAssistantProfileUsable(db, options.profileId, appConfig.WHATSAPP_ACCOUNT_ID)
+      : assertAssistantScopeUsable(db, options.unitId, appConfig.WHATSAPP_ACCOUNT_ID),
     budget: options.budget ?? new PrismaAssistantBudgetStore(db),
     attemptTimeoutMs: config.model.turnTimeoutSeconds * 1000,
     reasoningMode: config.model.reasoningEffort,

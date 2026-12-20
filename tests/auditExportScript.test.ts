@@ -91,7 +91,7 @@ function event(input: Partial<AuditEventRecord> = {}): AuditEventRecord {
     action: input.action ?? 'audit.read',
     actorWid: input.actorWid ?? 'owner@c.us',
     actorDisplayName: input.actorDisplayName ?? 'Owner',
-    scopeId: input.scopeId ?? 'scope-1',
+    unitId: input.unitId ?? 'scope-1',
     scopeName: input.scopeName ?? 'Ops',
     groupId: input.groupId ?? 'group-1',
     groupChatId: input.groupChatId ?? '120363000000000000@g.us',

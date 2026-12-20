@@ -31,7 +31,7 @@ describe('FlowEngine private continuations', () => {
       actorIdentityId: 'identity:diogo@c.us',
       externalIdempotencyKey: 'community-event:scope-1:join-1:identity-diogo',
       origin: { chatId: 'cordas@g.us', context: 'group' as const },
-      scopeId: 'scope-topo-mar'
+      unitId: 'scope-topo-mar'
     };
 
     await expect(fixture.engine.startFlowForIdentity(input)).resolves.toEqual({
@@ -118,7 +118,7 @@ describe('FlowEngine private continuations', () => {
       definition: privateDefinition,
       originMessage: groupMessage('/gallery upload'),
       recipientWid: 'diogo@c.us',
-      scopeId: 'scope-topo-mar',
+      unitId: 'scope-topo-mar',
       initialData: { targetGroupWid: 'cordas@g.us' }
     });
 
@@ -132,7 +132,7 @@ describe('FlowEngine private continuations', () => {
       conversationChatId: 'diogo@c.us',
       conversationContext: 'PRIVATE',
       identityId: 'identity:diogo@c.us',
-      scopeId: 'scope-topo-mar',
+      unitId: 'scope-topo-mar',
       stateJson: {
         currentStepId: 'album',
         history: [],

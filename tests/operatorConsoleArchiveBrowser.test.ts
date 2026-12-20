@@ -11,7 +11,7 @@ describe('shared operator archive browser', () => {
       botSetting: { findUnique: vi.fn(async () => ({
         valueJson: { crews: [{ id: 'crew', employerBindingId: 'employer', workers: [{ bindingId: 'worker' }] }] }
       })) },
-      scopeAccountTransfer: { findMany: vi.fn(async () => []) }
+      unitAccountTransfer: { findMany: vi.fn(async () => []) }
     };
     const operations = new OperatorConsoleOperationsService(db as never, loadConfig({
       DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture',

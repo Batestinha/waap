@@ -44,7 +44,7 @@ export interface GuardDecision {
   reasonParams?: MessageParams | undefined;
   reasonMessages?: GuardReasonMessage[] | undefined;
   silent?: boolean | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
@@ -123,7 +123,7 @@ export class CommandGuard {
         allowed: false,
         reason: context.t('core.guard.privateOnly'),
         reasonKey: 'core.guard.privateOnly',
-        ...(resolved.scopeId ? { scopeId: resolved.scopeId } : {}),
+        ...(resolved.unitId ? { unitId: resolved.unitId } : {}),
         ...(resolved.groupId ? { groupId: resolved.groupId } : {}),
         ...(resolved.groupWid ? { groupWid: resolved.groupWid } : {}),
         ...(resolved.managementMode ? { managementMode: resolved.managementMode } : {})
@@ -134,7 +134,7 @@ export class CommandGuard {
         allowed: false,
         reason: context.t('core.guard.groupOnly'),
         reasonKey: 'core.guard.groupOnly',
-        ...(context.scopeId ? { scopeId: context.scopeId } : {})
+        ...(context.unitId ? { unitId: context.unitId } : {})
       };
     }
 
@@ -165,8 +165,8 @@ export class CommandGuard {
         // Bot Profiles v2: the command runs in the person's chosen context; every check below resolves its unit to
         // that context's profile.
         const { unitId, botProfileId } = chosen.context;
-        const decision = await withScopeClockContext({ scopeId: unitId, botProfileId },
-          () => this.authorizeTarget({ ...context, scopeId: unitId }, metadata, actor, options));
+        const decision = await withScopeClockContext({ unitId: unitId, botProfileId },
+          () => this.authorizeTarget({ ...context, unitId: unitId }, metadata, actor, options));
         return decision.allowed ? { ...decision, botProfileId } : decision;
       }
     }
@@ -187,14 +187,14 @@ export class CommandGuard {
       metadata,
       command: context.command,
       message: context.message,
-      scopeId: context.scopeId ?? resolved.scopeId,
+      unitId: context.unitId ?? resolved.unitId,
       groupId: resolved.groupId,
       groupWid: resolved.groupWid
     });
     let targets = targetResolution.targets;
     let remainingArgs = targetResolution.remainingArgs;
     const targetScope = targets.scope;
-    let scopeId = targetScope?.id ?? context.scopeId ?? resolved.scopeId;
+    let unitId = targetScope?.id ?? context.unitId ?? resolved.unitId;
     let groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
     let groupWid = resolved.groupWid;
     let managementMode = resolved.managementMode;
@@ -231,7 +231,7 @@ export class CommandGuard {
       }
 
       grantedReach = privateTarget.target.grantedReach === true;
-      scopeId = privateTarget.target.scopeId;
+      unitId = privateTarget.target.unitId;
       groupId = privateTarget.target.groupId;
       groupWid = privateTarget.target.groupWid;
       managementMode = privateTarget.target.managementMode;
@@ -240,12 +240,12 @@ export class CommandGuard {
         metadata.privateManagedTarget.explicitArgPosition ?? 0,
         privateTarget.consumedArgs
       );
-      targets = this.withInferredScopeTarget(targets, scopeId);
+      targets = this.withInferredScopeTarget(targets, unitId);
     }
 
     const requiresManagedGroup = metadata.requiresManagedGroup ?? metadata.plane === 'group_operation';
     if (requiresManagedGroup && !handlerAuthorizesPrivateScope) {
-      if (!groupId || !scopeId) {
+      if (!groupId || !unitId) {
         return {
           allowed: false,
           reason: context.t('core.guard.managedGroupOnly'),
@@ -258,7 +258,7 @@ export class CommandGuard {
       const hasPlane = await this.access.hasPlaneForIdentity({
         identityId: actor.identityId,
         plane: metadata.requiredAccessPlane,
-        ...(scopeId ? { scopeId } : {}),
+        ...(unitId ? { unitId } : {}),
         ...(groupId ? { groupId } : {})
       });
       if (!hasPlane) {
@@ -275,7 +275,7 @@ export class CommandGuard {
     if (requiresCurrentManagedGroupMembership && !handlerAuthorizesPrivateScope && !grantedReach) {
       const currentMember = await this.access.hasCurrentManagedGroupMembershipForIdentity({
         identityId: actor.identityId,
-        ...(scopeId ? { scopeId } : {}),
+        ...(unitId ? { unitId } : {}),
         ...(groupId ? { groupId } : {}),
         ...(groupWid ? { groupWid } : {}),
         ...(metadata.currentManagedGroupMembershipMode
@@ -296,8 +296,8 @@ export class CommandGuard {
       return { allowed: false, reason: context.t('core.guard.principalUnauthorized'), reasonKey: 'core.guard.principalUnauthorized' };
     }
 
-    if (metadata.pluginId && scopeId && !handlerAuthorizesPrivateScope) {
-      if (!(await this.isPluginEnabled(metadata.pluginId, scopeId))) {
+    if (metadata.pluginId && unitId && !handlerAuthorizesPrivateScope) {
+      if (!(await this.isPluginEnabled(metadata.pluginId, unitId))) {
         return {
           allowed: false,
           reason: context.t('core.guard.pluginDisabled', { pluginId: metadata.pluginId }),
@@ -307,16 +307,16 @@ export class CommandGuard {
       }
     }
 
-    if (metadata.permission && scopeId && !handlerAuthorizesPrivateScope) {
+    if (metadata.permission && unitId && !handlerAuthorizesPrivateScope) {
       const allowCurrentManagedGroupMember = await this.allowCurrentManagedGroupMember(
         metadata,
-        scopeId,
+        unitId,
         actor.identityId
       );
       const decision = await this.policy.explainIdentity({
         actorIdentityId: actor.identityId,
         action: metadata.permission,
-        scopeId,
+        unitId,
         pluginId: metadata.pluginId,
         ...(groupId ? { groupId } : {}),
         ...(groupWid ? { groupWid } : {}),
@@ -332,7 +332,7 @@ export class CommandGuard {
           allowed: false,
           reason: decision.reasons.join('\n') || context.t('core.router.notAuthorized'),
           ...(decision.reasonMessages?.length ? { reasonMessages: decision.reasonMessages } : {}),
-          scopeId,
+          unitId,
           ...(groupId ? { groupId } : {}),
           ...(groupWid ? { groupWid } : {}),
           ...(managementMode ? { managementMode } : {}),
@@ -363,7 +363,7 @@ export class CommandGuard {
         reason: targetResolution.reason,
         reasonKey: targetResolution.reasonKey,
         reasonParams: targetResolution.reasonParams,
-        scopeId,
+        unitId,
         groupId,
         groupWid,
         targets,
@@ -373,7 +373,7 @@ export class CommandGuard {
 
     const decision: GuardDecision = {
       allowed: true,
-      scopeId,
+      unitId,
       groupId,
       groupWid,
       managementMode,
@@ -390,7 +390,7 @@ export class CommandGuard {
     const rateLimit = await this.rateLimiter.attempt({
       actorIdentityId: actor.identityId,
       action: metadata.auditAction ?? metadata.permission ?? `${metadata.plane}.dangerous`,
-      scopeId: decision.scopeId,
+      unitId: decision.unitId,
       groupId: decision.groupId
     });
     if (rateLimit.allowed) return decision;
@@ -406,17 +406,17 @@ export class CommandGuard {
 
   private async allowCurrentManagedGroupMember(
     metadata: ResolvedCommandMetadata,
-    scopeId: string | undefined,
+    unitId: string | undefined,
     actorIdentityId: string
   ): Promise<boolean> {
     if (metadata.allowCurrentManagedGroupMember === true) {
       return true;
     }
-    if (!metadata.pluginId || !scopeId || !metadata.allowCurrentManagedGroupMemberConfigPath) {
+    if (!metadata.pluginId || !unitId || !metadata.allowCurrentManagedGroupMemberConfigPath) {
       return false;
     }
     try {
-      const resolved = await this.pluginManager.resolveConfig(metadata.pluginId, scopeId, actorIdentityId);
+      const resolved = await this.pluginManager.resolveConfig(metadata.pluginId, unitId, actorIdentityId);
       return nestedConfigBoolean(resolved.config, metadata.allowCurrentManagedGroupMemberConfigPath) === true;
     } catch {
       return false;
@@ -457,40 +457,40 @@ export class CommandGuard {
   }
 
   private async resolveScope(context: CommandContext): Promise<{
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
     selection?: PrivateManagedTargetSelection | undefined;
   }> {
     if (context.message.context !== 'group') {
-      if (context.scopeId) {
-        return { scopeId: context.scopeId };
+      if (context.unitId) {
+        return { unitId: context.unitId };
       }
       const globalScope = await this.db.botProfile.findFirst({
         where: { whatsAppAccountId: this.whatsAppAccountId, kind: 'GLOBAL', name: 'Global' }
       });
-      return { scopeId: globalScope?.id };
+      return { unitId: globalScope?.id };
     }
 
-    const invocation = context.scopeId && currentScopeClockContext(context.scopeId);
-    if (context.scopeId && invocation && invocation.botProfileId && invocation.groupWid === context.message.chatId) {
+    const invocation = context.unitId && currentScopeClockContext(context.unitId);
+    if (context.unitId && invocation && invocation.botProfileId && invocation.groupWid === context.message.chatId) {
       const group = await this.db.groupRegistry.findFirst({ where: { chatId: context.message.chatId, runtimeBindingId: this.runtimeBindingId,
         enrollmentStatus: 'ENROLLED', standsAside: false }, select: { id: true, managementMode: true } });
-      if (group) return { scopeId: context.scopeId, groupWid: context.message.chatId, groupId: group.id, managementMode: group.managementMode };
+      if (group) return { unitId: context.unitId, groupWid: context.message.chatId, groupId: group.id, managementMode: group.managementMode };
     }
     const resolvedScopes = await this.scopeResolver.resolveGroupScopes(context.message.chatId);
-    const resolved = context.scopeId
-      ? resolvedScopes.find((scope) => scope.scopeId === context.scopeId)
+    const resolved = context.unitId
+      ? resolvedScopes.find((scope) => scope.unitId === context.unitId)
       : resolvedScopes.length === 1
         ? resolvedScopes[0]
         : undefined;
-    if (!context.scopeId && resolvedScopes.length > 1) {
+    if (!context.unitId && resolvedScopes.length > 1) {
       const scopeModel = this.db.botProfile as PrismaClient['botProfile'] | undefined;
       const scopeNames = scopeModel?.findMany
         ? await scopeModel.findMany({
             where: {
-              id: { in: resolvedScopes.map((scope) => scope.scopeId) },
+              id: { in: resolvedScopes.map((scope) => scope.unitId) },
               whatsAppAccountId: this.whatsAppAccountId
             },
             select: { id: true, name: true }
@@ -501,21 +501,21 @@ export class CommandGuard {
         selection: {
           question: context.t('core.guard.scopeQuestion'),
           choices: resolvedScopes.map((scope) => ({
-            id: scope.scopeId,
-            scopeId: scope.scopeId,
-            label: namesById.get(scope.scopeId)?.trim()
+            id: scope.unitId,
+            unitId: scope.unitId,
+            label: namesById.get(scope.unitId)?.trim()
               || scope.groupDisplayName?.trim()
-              || scope.scopeId
+              || scope.unitId
           }))
         }
       };
     }
     if (!resolved) {
-      return context.scopeId ? { scopeId: context.scopeId } : {};
+      return context.unitId ? { unitId: context.unitId } : {};
     }
     return {
       groupId: resolved.groupId,
-      scopeId: resolved.scopeId,
+      unitId: resolved.unitId,
       groupWid: resolved.groupWid,
       managementMode: resolved.managementMode
     };
@@ -531,12 +531,12 @@ export class CommandGuard {
     const targets: PrivateManagedTarget[] = [];
 
     for (const row of reach) {
-      const scope = await this.reachUnit(row.scopeId);
+      const scope = await this.reachUnit(row.unitId);
       if (!scope || !await this.isPluginEnabled(pluginId, scope.id)) continue;
       const groups = scope.chats.map((link) => link.group);
       const group = row.allowedGroupIds.map((id) => groups.find((candidate) => candidate.id === id)).find(Boolean) ?? groups[0];
       if (!group) continue;
-      targets.push({ id: scope.id, scopeId: scope.id, displayName: scope.name, matchNames: [scope.name],
+      targets.push({ id: scope.id, unitId: scope.id, displayName: scope.name, matchNames: [scope.name],
         internalMatchIds: [scope.id], groupId: group.id, groupWid: group.chatId,
         managementMode: 'MANAGE', grantedReach: true });
     }
@@ -571,12 +571,12 @@ export class CommandGuard {
           pluginId,
           collapseCommunities: Boolean(spec.collapseCommunities),
           qualifyWithCommunity: Boolean(spec.qualifyWithCommunity),
-          enabledFor: (candidatePluginId, scopeId) => this.isPluginEnabled(candidatePluginId, scopeId)
+          enabledFor: (candidatePluginId, unitId) => this.isPluginEnabled(candidatePluginId, unitId)
         });
         if (spec.acceptsGrantedReach === true) {
           const held = await this.grantedReachTargets(actor.identityId, pluginId);
-          const heldScopes = new Set(held.map(target => target.scopeId));
-          logicalTargets = [...logicalTargets.filter(target => !heldScopes.has(target.scopeId)), ...held];
+          const heldScopes = new Set(held.map(target => target.unitId));
+          logicalTargets = [...logicalTargets.filter(target => !heldScopes.has(target.unitId)), ...held];
         }
         if (logicalTargets.length === 0) {
           return {
@@ -653,7 +653,7 @@ export class CommandGuard {
     }
   }
 
-  private withInferredScopeTarget(targets: ResolvedCommandTargets, scopeId: string): ResolvedCommandTargets {
+  private withInferredScopeTarget(targets: ResolvedCommandTargets, unitId: string): ResolvedCommandTargets {
     if (targets.scope && targets.scope.source !== 'current_scope') {
       return targets;
     }
@@ -662,9 +662,9 @@ export class CommandGuard {
       scope: {
         kind: 'scope',
         name: 'scope',
-        id: scopeId,
+        id: unitId,
         source: 'current_scope',
-        raw: scopeId
+        raw: unitId
       } satisfies ResolvedCommandTarget
     };
   }
@@ -702,22 +702,22 @@ export class CommandGuard {
     return { kind: 'ask', selection: {
       question: context.t('core.privateContext.question'),
       choices: decision.contexts.map((candidate) => ({
-        id: `${PRIVATE_CONTEXT_CHOICE_PREFIX}${candidate.key}`, scopeId: candidate.unitId, label: candidate.label
+        id: `${PRIVATE_CONTEXT_CHOICE_PREFIX}${candidate.key}`, unitId: candidate.unitId, label: candidate.label
       }))
     } };
   }
 
-  private async isPluginEnabled(pluginId: string, scopeId: string): Promise<boolean> {
+  private async isPluginEnabled(pluginId: string, unitId: string): Promise<boolean> {
     // Bot Profiles v2: the command's unit maps to the one profile this bot uses there; no inherited profiles.
-    const profile = await this.units.profileInContext(scopeId);
+    const profile = await this.units.profileInContext(unitId);
     return Boolean(profile && await this.db.pluginInstance.findFirst({ where: { pluginId, enabled: true, botProfileId: profile }, select: { id: true } }));
   }
 
-  private async effectiveScopeIds(scopeId: string): Promise<string[]> {
+  private async effectiveUnitIds(unitId: string): Promise<string[]> {
     try {
-      return await this.scopeResolver.resolveEffectiveScopeIds(scopeId);
+      return await this.scopeResolver.resolveEffectiveUnitIds(unitId);
     } catch {
-      return [scopeId];
+      return [unitId];
     }
   }
 }

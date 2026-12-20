@@ -7,7 +7,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 /**
  * The second half of moving a community to another bot when the old bot is retired as a whole (an
  * account replacement): the target account adopts the source account's plugin data and the scope's
- * queued plugin jobs. The host rows move with scopeAccountTransfer.
+ * queued plugin jobs. The host rows move with unitAccountTransfer.
  *
  * Plugin databases are plugin-owned files under <root>/<account>/<plugin>/. Adopting them copies the
  * source account's files to the target account, after setting the target's current files aside as a
@@ -17,7 +17,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 export interface PluginDataFile { plugin: string; file: string; bytes: number }
 
 export interface PluginDataCensus {
-  /** Rows per watched scope ID in tables that have a scope column (scope_id or scopeId). */
+  /** Rows per watched scope ID in tables that have a scope column (scope_id or unitId). */
   scopeRows: Record<string, number>;
   files: PluginDataFile[];
 }
@@ -43,8 +43,8 @@ function openReadOnly(file: string): RawSqlite {
   return new DatabaseSync(file, { readOnly: true });
 }
 
-async function accountCensus(rootDir: string, accountId: string, scopeIds: readonly string[]): Promise<PluginDataCensus> {
-  const census: PluginDataCensus = { scopeRows: Object.fromEntries(scopeIds.map((id) => [id, 0])), files: [] };
+async function accountCensus(rootDir: string, accountId: string, unitIds: readonly string[]): Promise<PluginDataCensus> {
+  const census: PluginDataCensus = { scopeRows: Object.fromEntries(unitIds.map((id) => [id, 0])), files: [] };
   const accountDir = path.join(rootDir, accountId);
   const plugins = await readdir(accountDir).catch(() => [] as string[]);
   for (const plugin of plugins.sort()) {
@@ -52,7 +52,7 @@ async function accountCensus(rootDir: string, accountId: string, scopeIds: reado
     for (const file of files.sort()) {
       const full = path.join(accountDir, plugin, file);
       census.files.push({ plugin, file, bytes: (await stat(full)).size });
-      if (!file.endsWith('.sqlite') || !scopeIds.length) continue;
+      if (!file.endsWith('.sqlite') || !unitIds.length) continue;
       let db: RawSqlite | undefined;
       try {
         db = openReadOnly(full);
@@ -60,11 +60,11 @@ async function accountCensus(rootDir: string, accountId: string, scopeIds: reado
         for (const table of tables) {
           const name = String(table.name);
           const columns = db.prepare(`PRAGMA table_info("${name.replaceAll('"', '""')}")`).all().map((column) => String(column.name));
-          const scopeColumn = columns.find((column) => column === 'scope_id' || column === 'scopeId');
+          const scopeColumn = columns.find((column) => column === 'scope_id' || column === 'unitId');
           if (!scopeColumn) continue;
-          for (const scopeId of scopeIds) {
-            const [row] = db.prepare(`SELECT count(*) AS n FROM "${name.replaceAll('"', '""')}" WHERE "${scopeColumn}" = ?`).all(scopeId);
-            census.scopeRows[scopeId] = (census.scopeRows[scopeId] ?? 0) + Number(row?.n ?? 0);
+          for (const unitId of unitIds) {
+            const [row] = db.prepare(`SELECT count(*) AS n FROM "${name.replaceAll('"', '""')}" WHERE "${scopeColumn}" = ?`).all(unitId);
+            census.scopeRows[unitId] = (census.scopeRows[unitId] ?? 0) + Number(row?.n ?? 0);
           }
         }
       } catch {
@@ -103,9 +103,9 @@ async function latestDataVersions(db: PrismaClient, accountId: string): Promise<
 }
 
 export async function planPluginDataAdoption(db: PrismaClient, input: {
-  rootDir: string; fromAccountId: string; toAccountId: string; watchScopeIds?: readonly string[] | undefined;
+  rootDir: string; fromAccountId: string; toAccountId: string; watchUnitIds?: readonly string[] | undefined;
 }): Promise<PluginDataAdoptionPlan> {
-  const watch = input.watchScopeIds ?? [];
+  const watch = input.watchUnitIds ?? [];
   const blockers = await stoppedBlockers(db, [input.fromAccountId, input.toAccountId]);
   // The data-migration ledger stays with each account, so both must stand at the same version.
   const [sourceVersions, targetVersions] = await Promise.all([latestDataVersions(db, input.fromAccountId), latestDataVersions(db, input.toAccountId)]);
@@ -180,12 +180,12 @@ const jobType = (job: QueuedJob) => job.name === 'plugin.deferredAction'
   ? `${String(job.data.payload?.pluginId)}:deferred ${String((job.data.payload?.action as { type?: unknown } | undefined)?.type)}`
   : `${String(job.data.payload?.pluginId)}:${String(job.data.payload?.jobName)}`;
 
-const forScope = (job: QueuedJob, scopeIds: ReadonlySet<string>) =>
+const forScope = (job: QueuedJob, unitIds: ReadonlySet<string>) =>
   (job.name === 'plugin.job' || job.name === 'plugin.deferredAction')
-  && typeof job.data?.payload?.scopeId === 'string' && scopeIds.has(job.data.payload.scopeId);
+  && typeof job.data?.payload?.unitId === 'string' && unitIds.has(job.data.payload.unitId);
 
-export async function planScopeJobs(source: BotQueue, scopeIds: readonly string[]): Promise<ScopeJobPlan> {
-  const scopes = new Set(scopeIds);
+export async function planScopeJobs(source: BotQueue, unitIds: readonly string[]): Promise<ScopeJobPlan> {
+  const scopes = new Set(unitIds);
   const movable = ((await source.getJobs([...MOVABLE_STATES])) as unknown as QueuedJob[]).filter((job) => forScope(job, scopes));
   const active = ((await source.getJobs(['active'])) as unknown as QueuedJob[]).filter((job) => forScope(job, scopes));
   const byPlugin: Record<string, number> = {};
@@ -203,15 +203,15 @@ export async function planScopeJobs(source: BotQueue, scopeIds: readonly string[
  * to the target's registry. A command conversation belongs to the source bot's chat and is dropped.
  */
 export async function moveScopeJobs(input: {
-  source: BotQueue; target: BotQueue; scopeIds: readonly string[]; groupMap: ReadonlyMap<string, string>;
+  source: BotQueue; target: BotQueue; unitIds: readonly string[]; groupMap: ReadonlyMap<string, string>;
   /** `pluginId:jobName` types removed from the source instead of moved (recorded in the result). */
   drop?: ReadonlySet<string> | undefined;
   now?: Date | undefined;
 }): Promise<{ moved: number; skipped: number; dropped: Array<{ id: string | undefined; type: string }>; renumbered: Array<{ from: string; to: string | undefined }> }> {
-  const plan = await planScopeJobs(input.source, input.scopeIds);
+  const plan = await planScopeJobs(input.source, input.unitIds);
   if (plan.active) throw new Error(`${plan.active} jobs for this Bot Profile are running on the source; stop the source runtime first.`);
   const now = (input.now ?? new Date()).getTime();
-  const scopes = new Set(input.scopeIds);
+  const scopes = new Set(input.unitIds);
   let moved = 0;
   let skipped = 0;
   const dropped: Array<{ id: string | undefined; type: string }> = [];
@@ -242,8 +242,8 @@ export async function moveScopeJobs(input: {
 }
 
 /** What a copy of a scope (made before transfers existed) was used for, before it is removed. */
-export async function scopeCopyActivity(db: PrismaClient, scopeId: string, since: Date) {
-  const where = { scopeId };
+export async function scopeCopyActivity(db: PrismaClient, unitId: string, since: Date) {
+  const where = { unitId };
   const [flows, workflows, restrictions, threads, pluginRecords, audits] = await Promise.all([
     db.flowSession.count({ where: { ...where, createdAt: { gte: since } } }),
     db.workflowRun.count({ where: { ...where, createdAt: { gte: since } } }),
@@ -256,10 +256,10 @@ export async function scopeCopyActivity(db: PrismaClient, scopeId: string, since
 }
 
 /** Removes a copy of a scope once its groups belong to the real scope (archive triggers close its links). */
-export async function removeScopeCopy(db: PrismaClient, input: { copyScopeId: string; intoScopeId: string; actor: string; reason: string }): Promise<void> {
+export async function removeScopeCopy(db: PrismaClient, input: { copyUnitId: string; intoUnitId: string; actor: string; reason: string }): Promise<void> {
   const [copy, into] = await Promise.all([
-    db.botProfile.findUniqueOrThrow({ where: { id: input.copyScopeId }, select: { id: true, whatsAppAccountId: true } }),
-    db.botProfile.findUniqueOrThrow({ where: { id: input.intoScopeId }, select: { id: true, whatsAppAccountId: true } })
+    db.botProfile.findUniqueOrThrow({ where: { id: input.copyUnitId }, select: { id: true, whatsAppAccountId: true } }),
+    db.botProfile.findUniqueOrThrow({ where: { id: input.intoUnitId }, select: { id: true, whatsAppAccountId: true } })
   ]);
   if (copy.whatsAppAccountId !== into.whatsAppAccountId) throw new Error('Move the original Bot Profile to the copy\'s account first.');
   const copyGroups = await db.chatProfile.findMany({ where: { botProfileId: copy.id }, select: { groupId: true } });
@@ -267,10 +267,10 @@ export async function removeScopeCopy(db: PrismaClient, input: { copyScopeId: st
   if (covered < copyGroups.length) throw new Error(`${copyGroups.length - covered} groups in the copy are missing from the original Bot Profile; attach them first.`);
   await db.$transaction(async (tx) => {
     await tx.localePreference.deleteMany({ where: { subjectKind: 'SCOPE', subjectId: copy.id } });
-    await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'SCOPE', scopeId: copy.id } });
+    await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'SCOPE', subjectId: copy.id } });
     await tx.chatProfile.deleteMany({ where: { botProfileId: copy.id } });
     await tx.botProfile.delete({ where: { id: copy.id } });
-    await tx.auditLog.create({ data: { action: 'scope.copy_removed', targetJson: { copyScopeId: copy.id, intoScopeId: into.id } as Prisma.InputJsonValue,
+    await tx.auditLog.create({ data: { action: 'scope.copy_removed', targetJson: { copyUnitId: copy.id, intoUnitId: into.id } as Prisma.InputJsonValue,
       metadataJson: { actor: input.actor, reason: input.reason } } });
   });
 }

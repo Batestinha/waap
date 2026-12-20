@@ -23,7 +23,7 @@ type Plan = {
   rekeyed: Record<string, number>; dropped: Record<string, number>; leftOnSource: Record<string, number>;
 };
 type Transfer = { id: string; status: string; fromBindingId: string; toBindingId: string; actor: string; reason: string; createdAt: string;
-  steps: { jobs?: { at: string; moved: number; dropped: unknown[] }; data?: { at: string; backupDir: string; copied: number }; copy?: { at: string; copyScopeId: string } } };
+  steps: { jobs?: { at: string; moved: number; dropped: unknown[] }; data?: { at: string; backupDir: string; copied: number }; copy?: { at: string; copyUnitId: string } } };
 type Overview = {
   scope: { id: string; name: string };
   ownerBindings: Binding[]; candidates: Binding[]; plan: Plan | null;
@@ -55,11 +55,11 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const scopes = useOptionalPageData<Array<{ id: string; name: string }>>(
     runtimeBindingId ? withQueryParams('/api/v1/operator-console/transfer-units', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const [scopeId, setScopeId] = useState<string | undefined>(() => (new URLSearchParams(window.location.search).get('unitId') || new URLSearchParams(window.location.search).get('scopeId')) ?? undefined);
+  const [unitId, setUnitId] = useState<string | undefined>(() => (new URLSearchParams(window.location.search).get('unitId') || new URLSearchParams(window.location.search).get('unitId')) ?? undefined);
   // Bot crews → Take over links here with the community and the worker already chosen.
   const [toBindingId, setToBindingId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('toBindingId') ?? undefined);
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('scope.transfer.overview',
-    scopeId ? { scopeId, ...(toBindingId ? { toBindingId } : {}) } : null, props.refreshKey, props.onAuthLost);
+    unitId ? { unitId, ...(toBindingId ? { toBindingId } : {}) } : null, props.refreshKey, props.onAuthLost);
   const [busy, setBusy] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [drop, setDrop] = useState<string[]>([]);
@@ -89,12 +89,12 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             Choose the account that will serve these chats. Review group assignments and any queued jobs before applying.
           </BodyParagraph>
           <Space wrap>
-            <ComboBox style={{ width: '100%', maxWidth: 340 }} aria-label="Community or group" placeholder="Community or group" options={scopeOptions} {...(scopeId ? { value: scopeId } : {})}
-              onChange={value => { setScopeId(value); setToBindingId(undefined); }} searchable searchField="label" />
+            <ComboBox style={{ width: '100%', maxWidth: 340 }} aria-label="Community or group" placeholder="Community or group" options={scopeOptions} {...(unitId ? { value: unitId } : {})}
+              onChange={value => { setUnitId(value); setToBindingId(undefined); }} searchable searchField="label" />
             <label className="field-with-label">Destination bot
             <ComboBox searchable searchField="label" aria-label="Destination bot" style={{ width: '100%', maxWidth: 340 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
               options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} /></label>
-            <Button icon={<ActionIcon name="refresh" />} onClick={() => void load()} disabled={!scopeId}>Refresh</Button>
+            <Button icon={<ActionIcon name="refresh" />} onClick={() => void load()} disabled={!unitId}>Refresh</Button>
           </Space>
           {error ? <Alert tone="error" withIcon title={error} /> : null}
           {overview ? <BodyText>Now on: {overview.ownerBindings.map(label).join(', ') || '—'}</BodyText> : null}
@@ -118,7 +118,7 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             <TextArea rows={2} placeholder="Reason (kept in the move receipt and audit log)" value={reason} onChange={event => setReason(event.target.value)} />
             <Button variant="primary" destructive icon={<ArrowRightLeft size={16} />} busy={busy === 'scope.transfer.apply'}
               disabled={Boolean(plan.blockers.length) || !reason.trim()}
-              onClick={() => void step('scope.transfer.apply', { scopeId, toBindingId, fingerprint: plan.fingerprint, reason: reason.trim() },
+              onClick={() => void step('scope.transfer.apply', { unitId, toBindingId, fingerprint: plan.fingerprint, reason: reason.trim() },
                 { title: `Move ${overview?.scope.name} to ${label(bindingById(toBindingId ?? ''))}?`, content: 'The selected account takes responsibility for these chats. You can review queued jobs after the transfer.' })}>
               Transfer responsibility
             </Button>

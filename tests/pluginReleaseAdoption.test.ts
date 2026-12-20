@@ -28,7 +28,7 @@ function database() {
     pluginInstance: [{ id: 'scope-plugin', pluginId: archivedPlugin.packageManifest.pluginId, botProfileId: 'scope', enabled: true,
       configJson: { enabled: true, unknownLegacySetting: { retain: 'exactly' }, messages: { resultTemplate: 'custom {question}' } } }],
     pluginIdentityConfig: [{ id: 'identity-override', pluginId: archivedPlugin.packageManifest.pluginId, botProfileId: 'scope', configJson: { retainedOverride: true } }],
-    botProfile: [{ id: 'scope', parentScopeId: null, locale: 'pt-PT', timezone: 'Europe/Lisbon' }],
+    botProfile: [{ id: 'scope', parentProfileId: null, locale: 'pt-PT', timezone: 'Europe/Lisbon' }],
     chatProfile: [{ id: 'scope-group', botProfileId: 'scope', groupId: 'group', directlyAttached: true }],
     pluginDataRecord: [{ id: 'existing-record', pluginId: archivedPlugin.packageManifest.pluginId, valueJson: { retain: true } }],
     pluginDataMigration: [{ id: 'migration-five', pluginId: archivedPlugin.packageManifest.pluginId, toDataVersion: '5', status: 'APPLIED' }],

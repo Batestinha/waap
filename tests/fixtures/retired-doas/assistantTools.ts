@@ -209,14 +209,14 @@ function participantExecuteTool(
         }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
       const config = parseDoasConfig(await pluginContext.configFor?.(
-        toolContext.scopeId,
+        toolContext.unitId,
         requireStableIdentityAddress(toolContext.actor).identityId
       ) ?? {});
       throwIfAborted(toolContext.signal);
       if (!config.enabled) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
-          scopeId: toolContext.scopeId
-        }, `DoAS is disabled for scope ${toolContext.scopeId}.`)) };
+          unitId: toolContext.unitId
+        }, `DoAS is disabled for scope ${toolContext.unitId}.`)) };
       }
       const protectedBotTarget = await destructiveBotTarget(pluginContext, input.action, input.targets);
       throwIfAborted(toolContext.signal);
@@ -325,14 +325,14 @@ function groupExecuteTool(
         }, `Permission denied for ${permission.action}: ${permission.reasons.join('; ')}`)) };
       }
       const config = parseDoasConfig(await pluginContext.configFor?.(
-        toolContext.scopeId,
+        toolContext.unitId,
         requireStableIdentityAddress(toolContext.actor).identityId
       ) ?? {});
       throwIfAborted(toolContext.signal);
       if (!config.enabled) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolDisabled', {
-          scopeId: toolContext.scopeId
-        }, `DoAS is disabled for scope ${toolContext.scopeId}.`)) };
+          unitId: toolContext.unitId
+        }, `DoAS is disabled for scope ${toolContext.unitId}.`)) };
       }
       if ((input.action === 'send' || input.action === 'subject' || input.action === 'description') && !input.text) {
         return { content: emptyExecution(t(toolContext, 'official.doas.toolTextRequired', {
@@ -359,7 +359,7 @@ function groupExecuteTool(
       }
       const groups = await resolveGroups(pluginContext, toolContext, input.fanout, input.groupWids);
       throwIfAborted(toolContext.signal);
-      const parentCommunityWid = await parentCommunityWidForAction(pluginContext, toolContext.scopeId, input.action);
+      const parentCommunityWid = await parentCommunityWidForAction(pluginContext, toolContext.unitId, input.action);
       throwIfAborted(toolContext.signal);
       if (input.action === 'unlink-community' && !parentCommunityWid) {
         return { content: emptyExecution(t(
@@ -404,7 +404,7 @@ async function resolveGroups(
   }
 
   const config = parseDoasConfig(await pluginContext.configFor?.(
-    toolContext.scopeId,
+    toolContext.unitId,
     requireStableIdentityAddress(toolContext.actor).identityId
   ) ?? {});
   throwIfAborted(toolContext.signal);
@@ -422,7 +422,7 @@ async function resolveGroups(
     const permission = await pluginContext.explainPermission?.({
       actorIdentityId: requireStableIdentityAddress(toolContext.actor).identityId,
       action: DOAS_PERMISSIONS.communityFanout,
-      scopeId: toolContext.scopeId,
+      unitId: toolContext.unitId,
       pluginId: DOAS_PLUGIN_ID,
       ...(toolContext.groupId ? { groupId: toolContext.groupId } : {})
     });
@@ -675,7 +675,7 @@ async function dynamicPermission(
   const permission = await pluginContext.explainPermission?.({
     actorIdentityId: requireStableIdentityAddress(toolContext.actor).identityId,
     action,
-    scopeId: toolContext.scopeId,
+    unitId: toolContext.unitId,
     pluginId: DOAS_PLUGIN_ID,
     ...(toolContext.groupId ? { groupId: toolContext.groupId } : {})
   });
@@ -735,11 +735,11 @@ function permissionForGroupAction(action: z.infer<typeof groupActionSchema>): st
 
 async function parentCommunityWidForAction(
   pluginContext: PluginCommandContext,
-  scopeId: string,
+  unitId: string,
   action: z.infer<typeof groupActionSchema>
 ): Promise<string | undefined> {
   return action === 'unlink-community'
-    ? pluginContext.communityGroupWidForScope?.(scopeId)
+    ? pluginContext.communityGroupWidForScope?.(unitId)
     : undefined;
 }
 

@@ -12,14 +12,14 @@ import { aiRoutingPreview } from '../src/platform/operatorConsole/aiRoutingPrevi
 const url = process.env.WABP_AI_TASKS_TEST_DATABASE_URL;
 describe.skipIf(!url)('SDK dispatch and Settings preview against the same account', () => {
   const db = new PrismaClient({ datasourceUrl: url ?? 'postgresql://unused@localhost:1/test' });
-  const accountId = randomUUID(), scopeId = randomUUID(), pluginId = 'example.notes';
+  const accountId = randomUUID(), unitId = randomUUID(), pluginId = 'example.notes';
   const config = { WHATSAPP_ACCOUNT_ID: accountId, SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as AppConfig;
   const manifest = { pluginId, aiTasks: [
     { id: 'summarize', descriptionKey: 'example.notes.summary', operation: 'text', requirement: 'optional', tier: 'fast' },
     { id: 'extract', descriptionKey: 'example.notes.extract', operation: 'structured', requirement: 'required', tier: 'frontier' },
     { id: 'strict-high', descriptionKey: pluginId + '.strict', operation: 'text', requirement: 'required', tier: 'balanced', reasoning: { minimum: 'high' } }
   ] } as PluginManifest;
-  const manager = { isEnabled: async (id: string, scope: string) => id === pluginId && scope === scopeId };
+  const manager = { isEnabled: async (id: string, scope: string) => id === pluginId && scope === unitId };
   const ai = pluginAi(manifest, {} as I18nService, config, manager, db);
   let providerAccount: string | undefined, installation: string | undefined;
   afterAll(async () => {
@@ -40,7 +40,7 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
         usage: { input_tokens: 10, output_tokens: 2 } });
     }));
     await db.whatsAppAccount.create({ data: { id: accountId } });
-    await db.botProfile.create({ data: { id: scopeId, name: 'SDK scope', kind: 'GROUP_BUNDLE', whatsAppAccountId: accountId } });
+    await db.botProfile.create({ data: { id: unitId, name: 'SDK scope', kind: 'GROUP_BUNDLE', whatsAppAccountId: accountId } });
     const installed = await db.pluginInstallation.create({ data: { pluginId, version: '1.0.0', sourceKind: 'ARCHIVE', trustLevel: 'OFFICIAL',
       manifestJson: { aiTasks: manifest.aiTasks! }, packageManifestJson: {}, compatibilityJson: {}, dependencyJson: {} } });
     installation = installed.id;
@@ -51,7 +51,7 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
     const preview = await aiRoutingPreview(db, {});
     expect(preview.routes.find(row => row.declaration?.id === 'summarize')?.accounts[0]).toMatchObject({ model: 'general', servedTier: 'balanced' });
     expect(await ai.run('summarize', { prompt: 'x' })).toMatchObject({ reason: 'scope' });
-    const run = (id: string, input: Parameters<typeof ai.run>[1]) => withScopeClockContext({ scopeId }, () => ai.run(id, input));
+    const run = (id: string, input: Parameters<typeof ai.run>[1]) => withScopeClockContext({ unitId }, () => ai.run(id, input));
     expect(await run('unknown', { prompt: 'x' })).toMatchObject({ reason: 'undeclared' });
     expect(await run('summarize', { prompt: 'x', signal: AbortSignal.abort() })).toMatchObject({ reason: 'cancelled' });
     expect(await run('strict-high', { prompt: 'summary' })).toMatchObject({ kind: 'unavailable', reason: 'no-route' });

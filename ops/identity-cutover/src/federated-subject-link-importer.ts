@@ -147,7 +147,7 @@ export interface LocalFederatedSubjectLink {
 
 export interface FederatedSubjectLinkLocalSnapshot {
   identityIds: readonly string[];
-  scopeIds: readonly string[];
+  unitIds: readonly string[];
   existingLinks: readonly LocalFederatedSubjectLink[];
   replayReceiptVerified?: boolean;
 }
@@ -163,7 +163,7 @@ export interface PlannedFederatedSubjectLink {
 export interface FederatedSubjectLinkImportPlan {
   issuer: string;
   generatedAt: Date;
-  requiredScopeIds: string[];
+  requiredUnitIds: string[];
   create: PlannedFederatedSubjectLink[];
   unchanged: PlannedFederatedSubjectLink[];
   planSha256: string;
@@ -197,7 +197,7 @@ export interface FederatedSubjectLinkImportReport {
     unchanged: number;
     requiredScopes: number;
   };
-  requiredScopeIds: string[];
+  requiredUnitIds: string[];
   links: Array<{
     identityId: string;
     topomareUserId: string;
@@ -247,16 +247,16 @@ export function buildFederatedSubjectLinkImportPlan(
     );
   }
 
-  const requiredScopeIds = uniqueSorted(
-    ledger.rows.flatMap((row) => row.wabpScopeLinks.map((link) => link.scopeId))
+  const requiredUnitIds = uniqueSorted(
+    ledger.rows.flatMap((row) => row.wabpScopeLinks.map((link) => link.unitId))
   );
-  const localScopeIds = new Set(snapshot.scopeIds);
-  const unknownScopeIds = requiredScopeIds.filter((scopeId) => !localScopeIds.has(scopeId));
-  if (unknownScopeIds.length > 0) {
+  const localUnitIds = new Set(snapshot.unitIds);
+  const unknownUnitIds = requiredUnitIds.filter((unitId) => !localUnitIds.has(unitId));
+  if (unknownUnitIds.length > 0) {
     throw new FederatedSubjectLinkImportError(
       'UNKNOWN_SCOPE',
-      `The ledger references unknown WABP scopes: ${unknownScopeIds.join(', ')}.`,
-      unknownScopeIds
+      `The ledger references unknown WABP scopes: ${unknownUnitIds.join(', ')}.`,
+      unknownUnitIds
     );
   }
 
@@ -311,7 +311,7 @@ export function buildFederatedSubjectLinkImportPlan(
   const basePlan = {
     issuer: ledger.issuer,
     generatedAt: new Date(ledger.generatedAt),
-    requiredScopeIds,
+    requiredUnitIds,
     create,
     unchanged
   };
@@ -320,7 +320,7 @@ export function buildFederatedSubjectLinkImportPlan(
     planSha256: hashCanonical({
       issuer: basePlan.issuer,
       generatedAt: basePlan.generatedAt.toISOString(),
-      requiredScopeIds,
+      requiredUnitIds,
       create: create.map(serializableLink),
       unchanged: unchanged.map(serializableLink)
     })
@@ -429,8 +429,8 @@ async function loadLocalSnapshot(
 }> {
   const ledger = artifact.ledger;
   const identityIds = desiredIdentityIds(ledger);
-  const requiredScopeIds = uniqueSorted(
-    ledger.rows.flatMap((row) => row.wabpScopeLinks.map((link) => link.scopeId))
+  const requiredUnitIds = uniqueSorted(
+    ledger.rows.flatMap((row) => row.wabpScopeLinks.map((link) => link.unitId))
   );
   const desired = desiredLinks(ledger);
   const linkReceiptIds = desired.map((link) =>
@@ -439,7 +439,7 @@ async function loadLocalSnapshot(
   const [identityRows, scopeRows, existingLinks, batchReceipt, linkReceipts] =
     await Promise.all([
     findIdentityIds(db, identityIds),
-    findScopeIds(db, requiredScopeIds),
+    findUnitIds(db, requiredUnitIds),
     db.federatedSubjectLink.findMany({
       where: { issuer: ledger.issuer },
       select: {
@@ -467,7 +467,7 @@ async function loadLocalSnapshot(
   return {
     snapshot: {
       identityIds: identityRows,
-      scopeIds: scopeRows,
+      unitIds: scopeRows,
       existingLinks
     },
     batchReceipt,
@@ -484,8 +484,8 @@ async function findIdentityIds(db: ImportReadClient, identityIds: string[]): Pro
   return uniqueSorted(rows.flat().map((row) => row.id));
 }
 
-async function findScopeIds(db: ImportReadClient, scopeIds: string[]): Promise<string[]> {
-  const rows = await Promise.all(chunks(scopeIds).map((ids) => db.botProfile.findMany({
+async function findUnitIds(db: ImportReadClient, unitIds: string[]): Promise<string[]> {
+  const rows = await Promise.all(chunks(unitIds).map((ids) => db.botProfile.findMany({
     where: { id: { in: ids } },
     select: { id: true },
     orderBy: { id: 'asc' }
@@ -541,9 +541,9 @@ function buildReport(
       desiredLinks: links.length,
       create: plan.create.length,
       unchanged: plan.unchanged.length,
-      requiredScopes: plan.requiredScopeIds.length
+      requiredScopes: plan.requiredUnitIds.length
     },
-    requiredScopeIds: [...plan.requiredScopeIds],
+    requiredUnitIds: [...plan.requiredUnitIds],
     links: links.map((link) => ({
       identityId: link.identityId,
       topomareUserId: link.topomareUserId,
@@ -579,7 +579,7 @@ const auditRecordSelection = {
   id: true,
   action: true,
   actorIdentityId: true,
-  scopeId: true,
+  unitId: true,
   groupId: true,
   targetJson: true,
   metadataJson: true
@@ -589,7 +589,7 @@ interface ExistingAuditRecord {
   id: string;
   action: string;
   actorIdentityId: string | null;
-  scopeId: string | null;
+  unitId: string | null;
   groupId: string | null;
   targetJson: Prisma.JsonValue | null;
   metadataJson: Prisma.JsonValue | null;
@@ -627,11 +627,11 @@ function batchAuditRecord(
     targetJson: {
       issuer: plan.issuer,
       desiredLinkCount,
-      requiredScopeCount: plan.requiredScopeIds.length,
+      requiredScopeCount: plan.requiredUnitIds.length,
       desiredProjectionSha256: hashCanonical({
         issuer: plan.issuer,
         generatedAt: plan.generatedAt.toISOString(),
-        requiredScopeIds: plan.requiredScopeIds,
+        requiredUnitIds: plan.requiredUnitIds,
         links: [...plan.create, ...plan.unchanged]
           .sort(compareLinks)
           .map(serializableLink)
@@ -697,7 +697,7 @@ function assertExactAuditRecord(
   const expected = canonicalJson({
     action: record.action,
     actorIdentityId: null,
-    scopeId: null,
+    unitId: null,
     groupId: null,
     targetJson: record.targetJson,
     metadataJson: record.metadataJson
@@ -705,7 +705,7 @@ function assertExactAuditRecord(
   if (canonicalJson({
     action: existing.action,
     actorIdentityId: existing.actorIdentityId,
-    scopeId: existing.scopeId,
+    unitId: existing.unitId,
     groupId: existing.groupId,
     targetJson: existing.targetJson,
     metadataJson: existing.metadataJson

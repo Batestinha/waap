@@ -16,16 +16,16 @@ export function createPrivateDeliveryStatus(input: {
   runtimeBindingId: string;
   pluginId: string;
   sharedBindingIds?: string[] | ((scope: string) => string[] | undefined) | undefined;
-  enabledFor: (scopeId: string) => Promise<boolean>;
+  enabledFor: (unitId: string) => Promise<boolean>;
 }): PluginPrivateDeliveryStatus {
-  return async (scopeId, idempotencyKeys) => {
+  return async (unitId, idempotencyKeys) => {
     const keys = [...new Set(idempotencyKeys.map((key) => key.trim()).filter(Boolean))];
     if (keys.length > MAX_KEYS) throw new Error(`privateDeliveryStatus accepts at most ${MAX_KEYS} keys.`);
-    if (!keys.length || !await input.enabledFor(scopeId)) return keys.map((idempotencyKey) => ({ idempotencyKey, state: 'unknown' }));
-    const prefix = `plugin:${input.pluginId}:${scopeId}:`;
+    if (!keys.length || !await input.enabledFor(unitId)) return keys.map((idempotencyKey) => ({ idempotencyKey, state: 'unknown' }));
+    const prefix = `plugin:${input.pluginId}:${unitId}:`;
     const dedupeKeys = keys.flatMap((key) => [prefix + key, prefix + key + FALLBACK_SUFFIX]);
     const crewKeys = keys.flatMap((key) => [prefix + key + CREW_SUFFIX, prefix + key + CREW_SUFFIX + FALLBACK_SUFFIX]);
-    const members = typeof input.sharedBindingIds === 'function' ? input.sharedBindingIds(scopeId) : input.sharedBindingIds;
+    const members = typeof input.sharedBindingIds === 'function' ? input.sharedBindingIds(unitId) : input.sharedBindingIds;
     const rows = await input.db.outboxMessage.findMany({
       where: { OR: [{ runtimeBindingId: members ? { in: members } : input.runtimeBindingId, dedupeKey: { in: dedupeKeys } }, { ...(members && { runtimeBindingId: { in: members } }), dedupeKey: { in: crewKeys } }] },
       select: { dedupeKey: true, status: true, nextAttemptAt: true, sentAt: true, lastError: true }

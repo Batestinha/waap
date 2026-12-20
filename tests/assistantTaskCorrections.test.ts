@@ -56,7 +56,7 @@ function privateFixture() {
   const context = {
     assistantConfig: parseAssistantConfig({ enabled: true }),
     actor: testMessageActor('requester@c.us', undefined, { identityId: 'requester' }),
-    scopeId: 'scope', groupId: 'g-parent', groupWid: 'parent@g.us', plane: 'managed_group', invocation: 'direct',
+    unitId: 'scope', groupId: 'g-parent', groupWid: 'parent@g.us', plane: 'managed_group', invocation: 'direct',
     chatSurface: 'private', threadRole: 'new',
     message: { id: 'request', chatId: 'requester@lid', timestamp: new Date(),
       body: "faz uma sondagem no grupo 'Topo & Maré - Principal' para o nome do meu gato" },

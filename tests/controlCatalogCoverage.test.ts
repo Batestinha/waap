@@ -136,7 +136,7 @@ describe('operator console control catalog coverage', () => {
     const action = builtinActions.find((candidate) => candidate.id === 'official.address-book-sync.backfill');
     const properties = action?.inputSchema.type === 'object' ? action.inputSchema.properties : undefined;
 
-    expect(properties?.scopeId?.required).toBe(true);
+    expect(properties?.unitId?.required).toBe(true);
     expect(properties?.chatId?.required).not.toBe(true);
     expect(action?.defaultInput).toEqual({ mode: 'unknown-members', dryRun: false });
   });

@@ -35,13 +35,13 @@ function harness() {
     $transaction: vi.fn(async (run: (tx: unknown) => Promise<unknown>) => run(db)) };
   const prisma = db as unknown as PrismaClient;
   const service = new MessageCatalogService(prisma, 'account-a');
-  const edit = { namespace: 'example.plugin', seeds, scopeId: 'scope-a', fieldPath: ['catalogs', 'en', 'example.plugin.reply'],
+  const edit = { namespace: 'example.plugin', seeds, unitId: 'scope-a', fieldPath: ['catalogs', 'en', 'example.plugin.reply'],
     expectedValue: 'Hello {name}', value: 'Welcome {name}', scopeLocale: 'pt-PT' };
   /** What the console's background queue does once editing pauses. */
-  const translate = async (fieldIds: string[], scopeId: string | undefined = 'scope-a') => {
-    const copy = { messages: (await service.read(edit.namespace, seeds, scopeId)).messages } as Record<string, unknown>;
+  const translate = async (fieldIds: string[], unitId: string | undefined = 'scope-a') => {
+    const copy = { messages: (await service.read(edit.namespace, seeds, unitId)).messages } as Record<string, unknown>;
     await translatePendingConfiguredText({ config: copy, namespace: edit.namespace, scopeLocale: 'pt-PT', fieldIds, provider: async () => provider });
-    return { copy, apply: () => service.applyTranslations({ namespace: edit.namespace, seeds, scopeId, translated: copy.messages as ConfiguredMessages, fieldIds }) };
+    return { copy, apply: () => service.applyTranslations({ namespace: edit.namespace, seeds, unitId, translated: copy.messages as ConfiguredMessages, fieldIds }) };
   };
   return { rows, db, prisma, service, edit, provider, translate };
 }
@@ -52,7 +52,7 @@ describe('host-owned editable bot messages', () => {
     const prior = { en: { 'flow.choiceLocked': '{voter} locked choice: {choices}.' } };
     const next = { en: { 'flow.choiceLocked': '{voter} chose {choices}.' } };
     await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core', 'scope-a'),
-      valueJson: { scopeId: 'scope-a', messages: seedMessageCatalog('core', prior) } } });
+      valueJson: { unitId: 'scope-a', messages: seedMessageCatalog('core', prior) } } });
     await h.service.initialize('core', next, 'scope-a');
     expect((await h.service.read('core', next, 'scope-a')).messages.catalogs.en!['core.flow.choiceLocked']).toBe('{voter} chose {choices}.');
     expect(h.rows.some((row) => row.key === sourceMessageCatalogSettingKey('core', 'scope-a'))).toBe(true);
@@ -62,7 +62,7 @@ describe('host-owned editable bot messages', () => {
     const next = { en: { 'flow.choiceLocked': '{voter} chose {choices}.' } };
     const saved = seedMessageCatalog('core', { en: { 'flow.choiceLocked': 'Our choice: {choices}.' } });
     await h.db.runtimeSetting.create({ data: { whatsAppAccountId: 'account-a', key: messageCatalogSettingKey('core', 'scope-a'),
-      valueJson: { scopeId: 'scope-a', messages: saved } } });
+      valueJson: { unitId: 'scope-a', messages: saved } } });
     await h.service.initialize('core', next, 'scope-a');
     expect((await h.service.read('core', next, 'scope-a')).messages.catalogs.en!['core.flow.choiceLocked']).toBe('Our choice: {choices}.');
   });
@@ -148,7 +148,7 @@ describe('host-owned editable bot messages', () => {
   it('resolves the bot default language without inventing an empty community scope', async () => {
     const h = harness();
     await h.service.initialize(h.edit.namespace, seeds);
-    await expect(h.service.save({ ...h.edit, scopeId: undefined })).rejects.toThrow('Choose a Bot Profile');
+    await expect(h.service.save({ ...h.edit, unitId: undefined })).rejects.toThrow('Choose a Bot Profile');
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });
     i18n.registerDefaultCatalog('en', h.edit.namespace, seeds.en);
     const locale = await i18n.resolveGlobalLocale();
@@ -190,7 +190,7 @@ describe('host-owned editable bot messages', () => {
 
   it('isolates accounts and scopes, inherits bot defaults and refreshes live translators after edits', async () => {
     const h = harness();
-    await h.service.save({ ...h.edit, scopeId: 'scope-b', value: 'Bot {name}' });
+    await h.service.save({ ...h.edit, unitId: 'scope-b', value: 'Bot {name}' });
     expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.en!['example.plugin.reply']).toBe('Hello {name}');
     await h.service.save({ ...h.edit, value: 'Community {name}' });
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });

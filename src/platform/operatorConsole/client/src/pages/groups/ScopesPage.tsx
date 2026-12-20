@@ -37,16 +37,16 @@ export function ScopesPage(page: RoutedPageProps) {
   return <UnitWorkspace page={page} />;
 }
 
-export function ProfileEditor({ page, scopeId, runtimeBindingId, language }: {
-  page: RoutedPageProps; scopeId: string; runtimeBindingId: string; language: boolean
+export function ProfileEditor({ page, profileId, runtimeBindingId, language }: {
+  page: RoutedPageProps; profileId: string; runtimeBindingId: string; language: boolean
 }) {
-  const detail = useOptionalPageData<JsonRecord>(withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, scopeId }), page.refreshKey, page.onAuthLost);
+  const detail = useOptionalPageData<JsonRecord>(withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, profileId }), page.refreshKey, page.onAuthLost);
   const actions = useOperatorActionRunner(detail.reload, runtimeBindingId);
   return <AsyncBoundary state={detail}>{scope => <>
     <ScopeDetail scope={scope} actions={page.actions} runAction={actions.runAction} refreshKey={page.refreshKey}
       language={language} runtimeBindingId={runtimeBindingId} onAuthLost={page.onAuthLost} onChanged={detail.reload}
       settingsPaths={page.manifest.modules.flatMap(module => module.pages.filter(p => p.renderer === 'pluginSettings').map(p => p.path))} />
-    <ContextualExtensions {...page} target="profile" targetId={scopeId} runtimeBindingId={runtimeBindingId} scopeId={scopeId} />
+    <ContextualExtensions {...page} target="profile" targetId={profileId} runtimeBindingId={runtimeBindingId} profileId={profileId} />
   </>}</AsyncBoundary>;
 }
 
@@ -62,9 +62,9 @@ export function ScopeDetail(props: {
   onChanged: () => void;
 }): ReactElement {
   const [params] = useSearchParams();
-  const scopeId = stringValue(props.scope.id);
+  const profileId = stringValue(props.scope.id);
   const requestedTab = params.get('scopeTab');
-  const linkedTab = props.language ? 'language' : params.get('scopeId') === scopeId && (requestedTab === 'receipts' || requestedTab === 'language' || requestedTab === 'replies')
+  const linkedTab = props.language ? 'language' : params.get('profileId') === profileId && (requestedTab === 'receipts' || requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
   const lifecycle = useOperatorActionRunner(props.onChanged, props.runtimeBindingId);
   const [reviewed, setReviewed] = useState(false);
@@ -77,7 +77,7 @@ export function ScopeDetail(props: {
     : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
     setActiveDrawer(linkedTab);
-  }, [scopeId, linkedTab]);
+  }, [profileId, linkedTab]);
 
   const sections = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -98,15 +98,15 @@ export function ScopeDetail(props: {
 
   const panels = [
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel settingsPaths={props.settingsPaths} runAction={lifecycle.runAction} scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
-      ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<ProfileRepliesPanel key={scopeId} scopeId={scopeId} runtimeBindingId={props.runtimeBindingId}
+      ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<ProfileRepliesPanel key={profileId} profileId={profileId} runtimeBindingId={props.runtimeBindingId}
         actions={props.actions} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /> }] : []),
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
       { key:'receipts', label:'Read receipts', children:<Space direction="vertical">
         <BodyText type="secondary">Send a read receipt after the bot processes a message.</BodyText>
         {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field =>
-          <ReceiptSetting key={field} field={field} scopeId={scopeId} enabled={props.scope[field] === true} runAction={props.runAction} />)}
+          <ReceiptSetting key={field} field={field} profileId={profileId} enabled={props.scope[field] === true} runAction={props.runAction} />)}
       </Space> },
-      ...(isGlobal ? [] : [{ key:'usage', label:'Used by', children:<ProfileUsagePanel key={scopeId} botProfileId={scopeId} /> }]),
+      ...(isGlobal ? [] : [{ key:'usage', label:'Used by', children:<ProfileUsagePanel key={profileId} botProfileId={profileId} /> }]),
   ];
 
   return <Space direction="vertical" size={8} className="full-width">
@@ -114,7 +114,7 @@ export function ScopeDetail(props: {
 
     {!reviewed && asArray(props.scope.settingsReview).length > 0 && <Alert tone="warning" title="Review migrated settings"
       detail={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
-      action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { scopeId },
+      action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { profileId },
         refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
     <div ref={sections} className="profile-section-frame"><ViewTabs className="profile-sections" value={activeDrawer} onValueChange={key => setActiveDrawer(key as ScopeConfigDrawer)} views={panels} /></div>
   </Space>;
@@ -153,7 +153,7 @@ function ScopePluginPanel(props: {
   const phone = useIsPhone();
   const pluginRows = installedPlugins(props.pluginStore);
   const instances = asArray(props.scope.pluginInstances).map(asRecord);
-  const scopeId = stringValue(props.scope.id);
+  const profileId = stringValue(props.scope.id);
   if (props.scope.kind === 'GLOBAL') return <Alert tone="info" title="Choose a Bot Profile to enable and configure plugins." />;
   const normalizedQuery = query.trim().toLowerCase();
   const isOn = (plugin: JsonRecord) => instances.some(candidate => stringValue(candidate.pluginId) === stringValue(plugin.pluginId) && candidate.enabled === true);
@@ -180,8 +180,8 @@ function ScopePluginPanel(props: {
           const pluginName = stringValue(plugin.name ?? pluginId, 'Plugin');
           const instance = instances.find((candidate) => stringValue(candidate.pluginId) === pluginId);
           const enabled = instance?.enabled === true;
-          const settingsUrl = pluginId && scopeId && props.settingsPaths.includes(pluginSettingsPath(pluginId))
-            ? withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, scopeId }) : undefined;
+          const settingsUrl = pluginId && profileId && props.settingsPaths.includes(pluginSettingsPath(pluginId))
+            ? withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, profileId }) : undefined;
           const quotaRows = pluginQuotaRows(props.scope, pluginId);
           return (
             <EntityRow key={pluginId || index} className="scope-plugin-row" to={phone ? settingsUrl : undefined}
@@ -189,11 +189,11 @@ function ScopePluginPanel(props: {
               title={pluginName}
               subtitle={stringValue(plugin.description, 'Settings and tools for this Bot Profile.')}
               trailing={<Space size={4} wrap className="profile-plugin-controls">
-                {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} scopeId={scopeId} rows={quotaRows} /> : null}
-                {pluginId && scopeId && !plugin.removalPending && <ProfilePluginToggle pluginId={pluginId} scopeId={scopeId}
+                {quotaRows.length ? <PluginQuotaUsageDrawer pluginId={pluginId} profileId={profileId} rows={quotaRows} /> : null}
+                {pluginId && profileId && !plugin.removalPending && <ProfilePluginToggle pluginId={pluginId} profileId={profileId}
                   pluginName={pluginName} profileName={stringValue(props.scope.name, 'this profile')}
                   active={enabled} runAction={props.runAction} />}
-                {!phone && props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" variant="text" icon={<Settings size={16} />} disabled={!pluginId || !scopeId}
+                {!phone && props.settingsPaths.includes(pluginSettingsPath(pluginId)) && <Button size="small" variant="text" icon={<Settings size={16} />} disabled={!pluginId || !profileId}
                   aria-label={`${pluginName} settings`} title="Settings"
                   href={settingsUrl} />}
               </Space>}
@@ -207,20 +207,20 @@ function ScopePluginPanel(props: {
   );
 }
 
-function PluginQuotaUsageDrawer(props: { pluginId: string; scopeId: string; rows: JsonRecord[] }): ReactElement {
+function PluginQuotaUsageDrawer(props: { pluginId: string; profileId: string; rows: JsonRecord[] }): ReactElement {
   const [open, setOpen] = useState(false);
   const title = quotaUsageTitle(props.pluginId);
   return (
     <>
       <Button size="small" icon={<Eye size={14} />} onClick={() => setOpen(true)}>Usage</Button>
       <DrawerPanel title={title} open={open} onDismiss={() => setOpen(false)} width={720} unmountOnClose>
-        <PluginQuotaUsageList scopeId={props.scopeId} rows={props.rows} />
+        <PluginQuotaUsageList profileId={props.profileId} rows={props.rows} />
       </DrawerPanel>
     </>
   );
 }
 
-function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): ReactElement {
+function PluginQuotaUsageList(props: { profileId: string; rows: JsonRecord[] }): ReactElement {
   const rows = [...props.rows].sort(compareQuotaUsageRows);
   return (
     <RecordList
@@ -239,7 +239,7 @@ function PluginQuotaUsageList(props: { scopeId: string; rows: JsonRecord[] }): R
                   <BodyText strong>{formatQuotaPeriod(row)}</BodyText>
                   <Tag>{providerLabel(stringValue(row.provider))}</Tag>
                   <Tag>{periodKindLabel(stringValue(row.periodKind))}</Tag>
-                  <Tag>{quotaScopeLabel(row, props.scopeId)}</Tag>
+                  <Tag>{quotaScopeLabel(row, props.profileId)}</Tag>
                 </Space>
               )}
               description={(
@@ -273,7 +273,7 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
       setSaving(true);
       void props.runAction<JsonRecord>({
         actionId: 'scope.timezone',
-        body: { scopeId: stringValue(props.scope.id), timezone },
+        body: { profileId: stringValue(props.scope.id), timezone },
         refreshOnSuccess: false,
         successMessage: 'Timezone saved.'
       }).then((result) => {
@@ -291,7 +291,7 @@ function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<
 
 function ReceiptSetting(props: {
   field: 'groupReadReceipts' | 'privateReadReceipts';
-  scopeId: string;
+  profileId: string;
   enabled: boolean;
   runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
 }): ReactElement {
@@ -302,7 +302,7 @@ function ReceiptSetting(props: {
     onChange={enabled => {
       setChecked(enabled);
       setSaving(true);
-      void props.runAction({ actionId: 'scope.receipts', body: { scopeId: props.scopeId, field: props.field, enabled },
+      void props.runAction({ actionId: 'scope.receipts', body: { profileId: props.profileId, field: props.field, enabled },
         refreshOnSuccess: false, successMessage: 'Read receipts saved.' })
         .then(result => { if (!result) setChecked(!enabled); })
         .finally(() => setSaving(false));
@@ -310,20 +310,20 @@ function ReceiptSetting(props: {
 }
 
 function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
-  const scopeId = stringValue(props.scope.id);
+  const profileId = stringValue(props.scope.id);
   const choices = languageChoices(props.languageData);
   const currentLocale = scopeCurrentLocale(props.scope, props.languageData);
   const sourcePacks = asArray(props.languageData.sourcePacks).map(asRecord);
   return (
     <Space direction="vertical" size="middle" className="full-width">
       <ComboBox
-        disabled={!scopeId || !choices.length}
+        disabled={!profileId || !choices.length}
         value={currentLocale || undefined}
         style={{ minWidth: 280 }}
         options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
-        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: scopeId, locale }, confirm: true, successMessage: 'Language saved.' })}
+        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: profileId, locale }, confirm: true, successMessage: 'Language saved.' })}
       />
-      <ScopeTimezoneSetting key={scopeId} scope={props.scope} runAction={props.runAction} />
+      <ScopeTimezoneSetting key={profileId} scope={props.scope} runAction={props.runAction} />
       <ResourceList
         rows={sourcePacks}
         preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}
@@ -332,10 +332,10 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
           return (
             <Button
               size="small"
-              disabled={!scopeId || pack.valid === false}
+              disabled={!profileId || pack.valid === false}
               onClick={() => void props.runAction({
                 actionId: 'language.install',
-                body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: scopeId } },
+                body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: profileId } },
                 confirm: true,
                 successMessage: 'Language pack installed for this Bot Profile.'
               })}
@@ -413,9 +413,9 @@ function providerLabel(provider: string): string {
   return labels[provider] ?? titleCase(provider || 'provider');
 }
 
-function quotaScopeLabel(row: JsonRecord, scopeId: string): string {
+function quotaScopeLabel(row: JsonRecord, profileId: string): string {
   const scopeKey = stringValue(row.scopeKey);
-  if (!scopeKey || scopeKey === scopeId) {
+  if (!scopeKey || scopeKey === profileId) {
     return 'This Bot Profile';
   }
   if (scopeKey === '__global__') {
@@ -439,9 +439,9 @@ function languageChoices(data: JsonRecord): Array<{ locale: string; label: strin
 }
 
 function scopeCurrentLocale(scope: JsonRecord, languageData: JsonRecord): string {
-  const scopeId = stringValue(scope.id);
-  const preference = asArray(scope.localePreferences).map(asRecord).find((row) => stringValue(row.subjectId) === scopeId || stringValue(row.scopeId) === scopeId)
-    ?? asArray(languageData.preferences).map(asRecord).find((row) => stringValue(row.subjectKind) === 'SCOPE' && stringValue(row.subjectId) === scopeId);
+  const profileId = stringValue(scope.id);
+  const preference = asArray(scope.localePreferences).map(asRecord).find((row) => stringValue(row.subjectId) === profileId || stringValue(row.profileId) === profileId)
+    ?? asArray(languageData.preferences).map(asRecord).find((row) => stringValue(row.subjectKind) === 'SCOPE' && stringValue(row.subjectId) === profileId);
   return stringValue(preference?.locale ?? languageData.defaultLocale);
 }
 

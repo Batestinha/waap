@@ -37,8 +37,8 @@ export function decision(provider: AccountDeliveryProvider, owner: string, facts
 export function accountPolicy(input: {
   db: PrismaClient; records: LoadedPluginRecord[]; owner: string; pin: string;
   accountId: string; bindingId: string; installationId: string;
-  scopes(): Promise<{scopeId:string}[]>;
-  eligible(identityId: string): Promise<{scopeId:string}[]>;
+  scopes(): Promise<{unitId:string}[]>;
+  eligible(identityId: string): Promise<{unitId:string}[]>;
 }) {
   const { db, owner, pin } = input;
   const providers = input.records.filter(r => r.plugin.manifest.hostContracts?.some(c => c.contract === accountContract));
@@ -63,9 +63,9 @@ export function accountPolicy(input: {
     const explicitGrant = !!identityId && grants.includes(identityId);
     const result = decision(plugin, owner, { purpose, locale, separate, independentEnabled, explicitGrant,
       denied:!!denied || mode === 'disabled', scopeEnabled:scopes.length > 0,
-      eligibleMember:eligible.some(e => scopes.some(s => s.scopeId === e.scopeId)) });
+      eligibleMember:eligible.some(e => scopes.some(s => s.unitId === e.unitId)) });
     return result && { ...result, independentScope: independentEnabled && (!identityId || explicitGrant)
-      ? { installationId:input.installationId, scopeId:'account-unit:'+unitId, label:'Website account access' } : undefined };
+      ? { installationId:input.installationId, unitId:'account-unit:'+unitId, label:'Website account access' } : undefined };
   }
   return check;
 }

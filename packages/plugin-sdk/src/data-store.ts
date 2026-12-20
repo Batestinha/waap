@@ -1,9 +1,7 @@
 export interface PluginDataStoreRecord {
   id: string;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string | null;
+  unitId: string | null;
   key: string;
   valueJson: unknown;
 }
@@ -12,8 +10,8 @@ export interface PluginDataStore {
   unitId?: string | undefined;
   profileId?: string | undefined;
   /** Atomic conditional write. Undefined expected means the key must be absent. */
-  compareAndSet?(key: string, expected: unknown, value: unknown, scopeId?: string): Promise<boolean>;
-  get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined>;
+  compareAndSet?(key: string, expected: unknown, value: unknown, unitId?: string): Promise<boolean>;
+  get<T = unknown>(key: string, unitId?: string | undefined): Promise<T | undefined>;
   list(): Promise<PluginDataStoreRecord[]>;
   /**
    * Scope IDs owned by the WhatsApp account bound to this runtime store.
@@ -23,10 +21,8 @@ export interface PluginDataStore {
    * store rather than as an account with no scopes.
    */
   accountUnitIds?(): Promise<string[] | undefined>;
-  /** @deprecated Use accountUnitIds. */
-  accountScopeIds?(): Promise<string[] | undefined>;
-  set(key: string, value: unknown, scopeId?: string | undefined): Promise<void>;
-  delete(key: string, scopeId?: string | undefined): Promise<number>;
+  set(key: string, value: unknown, unitId?: string | undefined): Promise<void>;
+  delete(key: string, unitId?: string | undefined): Promise<number>;
 }
 
 
@@ -45,8 +41,8 @@ export interface CrewCollectionItem {
 export interface PluginCrewCollection {
   unitId?: string | undefined;
   profileId?: string | undefined;
-  get(scopeId: string, key: string): Promise<CrewCollectionItem | undefined>;
-  page(scopeId: string, after?: string): Promise<CrewCollectionItem[]>;
-  put(scopeId: string, key: string, value: unknown, expectedRevision: number, deleted?: boolean): Promise<boolean>;
-  acknowledge(scopeId: string, id: string, revision: number, status: 'confirmed' | 'preserved' | 'retry'): Promise<void>;
+  get(unitId: string, key: string): Promise<CrewCollectionItem | undefined>;
+  page(unitId: string, after?: string): Promise<CrewCollectionItem[]>;
+  put(unitId: string, key: string, value: unknown, expectedRevision: number, deleted?: boolean): Promise<boolean>;
+  acknowledge(unitId: string, id: string, revision: number, status: 'confirmed' | 'preserved' | 'retry'): Promise<void>;
 }

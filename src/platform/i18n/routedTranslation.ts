@@ -19,7 +19,7 @@ export interface TranslationContext {
   taskId?: string | undefined;
   tier?: AiModelTier | undefined;
   reasoning?: PluginAiReasoning | undefined;
-  scopeId?: string | null | undefined;
+  unitId?: string | null | undefined;
   accountId?: string | undefined;
   localOnly?: boolean | undefined;
   provider?: string | undefined;
@@ -96,7 +96,7 @@ export class RoutedTranslationProvider implements TranslationProvider {
       store, budget: new PrismaAssistantBudgetStore(this.db), createModel: assistantAccountModelFactory(this.config, { subscriptionTimeoutMs: 45_000 }),
       attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, id: this.context.taskId ?? translationTask.id, tier, reasoning: this.context.reasoning,
         locality: this.context.localOnly ? 'local-only' : 'local-first' },
-      assertScope: () => assertAssistantScopeUsable(this.db, this.context.scopeId, this.context.accountId)
+      assertScope: () => assertAssistantScopeUsable(this.db, this.context.unitId, this.context.accountId)
     });
     const results: TranslationProviderResult[] = [];
     let batch: LanguagePackTranslationEntry[] = [];

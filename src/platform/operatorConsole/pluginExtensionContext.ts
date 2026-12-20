@@ -74,11 +74,11 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
   const { consoleExtension, consoleTool, target, targetId, contextKey, memberWid, ...payload } = fields;
   if (consoleExtension !== undefined && consoleTool !== undefined && consoleExtension !== consoleTool) deny('Conflicting console extension.');
   const toolId = consoleExtension ?? consoleTool;
-  const profileId = payload.profileId ?? payload.scopeId;
+  const profileId = payload.profileId;
   if (typeof toolId !== 'string' || typeof targetId !== 'string' || !targetId || typeof profileId !== 'string') deny('Incomplete extension target.');
   const { metadata, tool } = await declaredExtension(db, pluginId, toolId, target, profileId, enabled);
-  const prefix = `/api/v1/plugins/${pluginId}/:scopeId/operations/${operation}`;
-  if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.replace('/:unitId/', '/:scopeId/').split('?')[0] === prefix))) deny('Operation unavailable in this extension.');
+  const prefix = `/api/v1/plugins/${pluginId}/:unitId/operations/${operation}`;
+  if (!metadata.panels.some(panel => tool.panelIds.includes(panel.id) && Object.values(panel.builderEndpoints).some(url => url.split('?')[0] === prefix))) deny('Operation unavailable in this extension.');
   let domainId = targetId;
   let unitId: string | undefined;
   let identityId: string | undefined;
@@ -119,6 +119,7 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
     if (unitId) domainId = unitId;
   }
   const toolContext: ConsoleExtensionContext = { target: target as ConsoleExtensionTarget, targetId, profileId, domainId, unitId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
-  const { unitId: _unit, scopeId: _path, profileId: _profile, ...operationFields } = payload;
-  return { payload: { ...operationFields, ...(unitId ? { unitId, scopeId: unitId } : {}) }, toolContext };
+  // The target may be a profile or an installation without any data unit.
+  const { unitId: _path, profileId: _profile, ...operationFields } = payload;
+  return { payload: { ...operationFields, ...(unitId ? { unitId } : {}) }, toolContext };
 }

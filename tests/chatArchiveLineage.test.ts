@@ -6,7 +6,7 @@ const T2 = new Date('2026-12-01T12:30:00Z');
 
 function db(transfers: Array<{ from: string; to: string; at: Date; succeeded?: boolean }>) {
   return {
-    scopeAccountTransfer: { findMany: vi.fn(async () => transfers.map(move => ({
+    unitAccountTransfer: { findMany: vi.fn(async () => transfers.map(move => ({
       fromBindingId: move.from, toBindingId: move.to, receiptJson: { succeededSource: move.succeeded === true }, appliedAt: move.at }))) },
     runtimeBinding: { findMany: vi.fn(async () => []) }
   };
@@ -150,12 +150,12 @@ describe('archive scope segments (a community moved away and back keeps its hist
     const away = new Date('2026-11-30T15:26:47Z');
     const back = new Date('2026-12-01T13:57:45Z');
     const transfers = [
-      { scopeId: 'tm', fromBindingId: 'mag', toBindingId: 'giz', fromAccountId: 'acct-mag', appliedAt: away },
-      { scopeId: 'tm', fromBindingId: 'giz', toBindingId: 'mag', fromAccountId: 'acct-giz', appliedAt: back,
+      { unitId: 'tm', fromBindingId: 'mag', toBindingId: 'giz', fromAccountId: 'acct-mag', appliedAt: away },
+      { unitId: 'tm', fromBindingId: 'giz', toBindingId: 'mag', fromAccountId: 'acct-giz', appliedAt: back,
         planJson: { groups: [{ chatId: 'principal@g.us' }, { chatId: 'principal@g.us' }, { chatId: 'x@c.us' }] } }
     ];
     const fake = {
-      scopeAccountTransfer: { findMany: vi.fn(async () => transfers) },
+      unitAccountTransfer: { findMany: vi.fn(async () => transfers) },
       runtimeBinding: { findMany: vi.fn(async () => []) },
       botSetting: { findUnique: vi.fn(async () => null) },
       waChat: { findMany: vi.fn(async () => []) }

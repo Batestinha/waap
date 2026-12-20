@@ -507,7 +507,7 @@ function overviewAuditEvent(event: AuditEventRecord): OperatorConsoleOverviewAud
     action: event.action,
     actorLabel: event.actorDisplayName?.trim() || event.actorWid?.trim() || 'system',
     targetLabel: targetLabel(event.targetJson),
-    scopeLabel: event.scopeName?.trim() || event.scopeId?.trim() || null,
+    scopeLabel: event.scopeName?.trim() || event.unitId?.trim() || null,
     groupLabel: event.groupDisplayName?.trim() || event.groupChatId?.trim() || event.groupId?.trim() || null
   };
 }
@@ -609,7 +609,7 @@ function targetLabel(value: unknown): string | null {
     target.fullName,
     target.businessName,
     target.pluginId,
-    target.scopeId,
+    target.unitId,
     target.chatId,
     target.wid,
     target.id

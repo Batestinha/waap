@@ -24,9 +24,9 @@ function statusPath(controlId: string): string {
 }
 
 /** Translate what is waiting now instead of after the quiet period. Only retryNow ends a pause after a failure. */
-export function flushTextTranslation(target: { controlId: string; runtimeBindingId: string; scopeId?: string | undefined }, retryNow = false): Promise<TextTranslationStatus> {
+export function flushTextTranslation(target: { controlId: string; runtimeBindingId: string; profileId?: string | undefined }, retryNow = false): Promise<TextTranslationStatus> {
   return api<TextTranslationStatus>(`${statusPath(target.controlId)}/flush`, { method: 'POST', keepalive: true, bodyJson: {
-    runtimeBindingId: target.runtimeBindingId, ...(target.scopeId ? { scopeId: target.scopeId } : {}), ...(retryNow ? { retryNow: true } : {})
+    runtimeBindingId: target.runtimeBindingId, ...(target.profileId ? { profileId: target.profileId } : {}), ...(retryNow ? { retryNow: true } : {})
   } });
 }
 
@@ -39,8 +39,8 @@ export function textTranslationNoticeText(status: TextTranslationStatus): string
  * 12-09: saves no longer wait for the AI. Edited text is translated in the background once editing pauses; this says
  * what is still waiting, shows a failed translation's next try, and translates at once when the editor is left.
  */
-export function TextTranslationNotice(props: { controlId: string; runtimeBindingId: string; scopeId?: string | undefined; onTranslated?: (() => void) | undefined }) {
-  const { controlId, runtimeBindingId, scopeId } = props;
+export function TextTranslationNotice(props: { controlId: string; runtimeBindingId: string; profileId?: string | undefined; onTranslated?: (() => void) | undefined }) {
+  const { controlId, runtimeBindingId, profileId } = props;
   const [status, setStatus] = useState<TextTranslationStatus>();
   const pending = useRef(false);
   const onTranslated = useRef(props.onTranslated);
@@ -51,7 +51,7 @@ export function TextTranslationNotice(props: { controlId: string; runtimeBinding
     setStatus(next);
   };
   const refresh = async () => {
-    const query = new URLSearchParams({ runtimeBindingId, ...(scopeId ? { scopeId } : {}) });
+    const query = new URLSearchParams({ runtimeBindingId, ...(profileId ? { profileId } : {}) });
     try { show(await api<TextTranslationStatus>(`${statusPath(controlId)}?${query.toString()}`)); } catch { /* advisory only */ }
   };
   useEffect(() => {
@@ -62,20 +62,20 @@ export function TextTranslationNotice(props: { controlId: string; runtimeBinding
     return () => {
       window.removeEventListener(TEXT_SAVED_EVENT, listener);
       // Leaving the editor: nothing more is coming, so the quiet period has no purpose.
-      if (pending.current) void flushTextTranslation({ controlId, runtimeBindingId, scopeId }).catch(() => undefined);
+      if (pending.current) void flushTextTranslation({ controlId, runtimeBindingId, profileId }).catch(() => undefined);
     };
-  }, [controlId, runtimeBindingId, scopeId]);
+  }, [controlId, runtimeBindingId, profileId]);
   useEffect(() => {
     if (!status?.pending) return;
     const timer = window.setInterval(() => void refresh(), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [status?.pending, controlId, runtimeBindingId, scopeId]);
+  }, [status?.pending, controlId, runtimeBindingId, profileId]);
   if (!status?.pending) return null;
   if (status.attempts) {
     const next = status.dueAt ? new Date(status.dueAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
     return <Alert tone="warning" withIcon title="Translations are waiting"
       detail={`${status.lastError ?? 'The translation failed.'} Your saved text is already in use; other languages keep the previous translation.${next ? ` Next try at ${next}.` : ''}`}
-      action={<Button size="small" onClick={() => void flushTextTranslation({ controlId, runtimeBindingId, scopeId }, true).then(show).catch(() => undefined)}>Try now</Button>} />;
+      action={<Button size="small" onClick={() => void flushTextTranslation({ controlId, runtimeBindingId, profileId }, true).then(show).catch(() => undefined)}>Try now</Button>} />;
   }
   return <BodyText type="secondary" role="status">{textTranslationNoticeText(status)}</BodyText>;
 }

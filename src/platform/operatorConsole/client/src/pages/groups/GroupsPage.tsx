@@ -860,7 +860,7 @@ export function CreateGroupDrawer(props: {
       >
         <Field name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Field>
         <Field name="participantWids" label="Initial members"><StringListInput separators={[',', ' ']} placeholder="Known contact, number, or WID" /></Field>
-        <Field name="scopeId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
+        <Field name="profileId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
         <Field name="autoSendInviteV4" label="Send private invite when direct add is blocked" bindChecked initialValue><Switch /></Field>
         <Field name="fixture" label="Test group (fixture)" bindChecked initialValue={false}
           description="Marks it as a test group for every bot: the crew's Chats page lists it under Fixtures."><Switch /></Field>
@@ -968,7 +968,7 @@ export function CreateCommunityChildGroupDrawer(props: {
             loading={loadingMembers}
           />
         </Field>
-        <Field name="scopeId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
+        <Field name="profileId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
         <Button variant="primary" type="submit" busy={saving} disabled={!creatorOptions.length || Boolean(memberLoadError)}>Create child group</Button>
       </Form>
     </DrawerPanel>

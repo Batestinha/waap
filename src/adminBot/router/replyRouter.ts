@@ -65,7 +65,7 @@ export async function routeReplyOrCommand(input: {
   transport: TransportAdapter;
   outbox?: OutboxService | undefined;
   queue?: BotJobQueue | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   signal?: AbortSignal | undefined;
   pluginActionExecutor?: PluginActionExecutor | undefined;
   pluginManifests?: PluginManifest[] | undefined;
@@ -81,7 +81,7 @@ export async function routeReplyOrCommand(input: {
   privateManagedTargetFlow?: Pick<PrivateManagedTargetFlow, 'start'> | undefined;
   answerContinuation?: ((text: string, identity: string, privateChat: string, receivedAt: Date, messageAt: Date) => Promise<boolean>) | undefined;
   /** Whether another of the operator's bots manages this group and answers its commands. */
-  routeGroupCommand?: ((message: NormalizedMessage, command: ParsedCommand, run: (scopeId: string) => Promise<void>) => Promise<boolean>) | undefined;
+  routeGroupCommand?: ((message: NormalizedMessage, command: ParsedCommand, run: (unitId: string) => Promise<void>) => Promise<boolean>) | undefined;
   leaveCommandToAnotherBot?: ((message: NormalizedMessage, command: ParsedCommand) => Promise<boolean>) | undefined;
   /** When the platform received the message, before plugins handled it. */
   receivedAt?: Date | undefined;
@@ -169,7 +169,7 @@ export async function routeReplyOrCommand(input: {
   }
 
   const command = parsed.command;
-  const run = async (scopeId?: string) => {
+  const run = async (unitId?: string) => {
     const result = await executeParsedCommand({
       message,
       command: command,
@@ -178,7 +178,7 @@ export async function routeReplyOrCommand(input: {
       transport: input.transport,
       outbox: input.outbox,
       queue: input.queue,
-      ...(scopeId ? { scopeId } : {}),
+      ...(unitId ? { unitId } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
       ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
@@ -204,7 +204,7 @@ export async function routeReplyOrCommand(input: {
     if (await input.routeGroupCommand?.(message, command, run)) return;
     if (await input.leaveCommandToAnotherBot?.(message, command)) return;
   }
-  await run(input.scopeId);
+  await run(input.unitId);
 }
 
 export async function executeParsedCommand(input: {
@@ -215,7 +215,7 @@ export async function executeParsedCommand(input: {
   actor?: MessageActor | undefined;
   outbox?: OutboxService | undefined;
   queue?: BotJobQueue | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   privateManagedTargetId?: string | undefined;
   signal?: AbortSignal | undefined;
   pluginActionExecutor?: PluginActionExecutor | undefined;
@@ -230,7 +230,7 @@ export async function executeParsedCommand(input: {
     command: input.command,
     transport: input.transport,
     ...(input.actor ? { actor: input.actor } : {}),
-    ...(input.scopeId ? { scopeId: input.scopeId } : {}),
+    ...(input.unitId ? { unitId: input.unitId } : {}),
     ...(input.privateManagedTargetId ? { privateManagedTargetId: input.privateManagedTargetId } : {}),
     ...(input.signal ? { signal: input.signal } : {})
   }, input.delegated);
@@ -243,11 +243,11 @@ export async function executeParsedCommand(input: {
   if (result.pluginActions?.length) {
     const pluginId = result.metadata.pluginId;
     const manifest = input.pluginManifests?.find((candidate) => candidate.pluginId === pluginId);
-    if (pluginId && manifest && result.scopeId && input.pluginActionExecutor) {
+    if (pluginId && manifest && result.unitId && input.pluginActionExecutor) {
       const executeActions = () => input.pluginActionExecutor!.executeMany({
         pluginId,
         manifest,
-        scopeId: result.scopeId!,
+        unitId: result.unitId!,
         ...(input.actor
           ? { actorIdentityId: requireStableIdentityAddress(input.actor).identityId }
           : {}),

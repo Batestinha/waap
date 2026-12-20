@@ -3,7 +3,7 @@ import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 export async function defaultCommunityAnnouncementGroupWidForScope(input: {
   db: PrismaClient;
   runtimeBindingId: string;
-  scopeId: string;
+  unitId: string;
 }): Promise<string | undefined> {
   const communityGroupWid = await communityGroupWidForScope(input);
   if (!communityGroupWid) {
@@ -29,7 +29,7 @@ export async function defaultCommunityAnnouncementGroupWidForScope(input: {
 async function communityGroupWidForScope(input: {
   db: PrismaClient;
   runtimeBindingId: string;
-  scopeId: string;
+  unitId: string;
 }): Promise<string | undefined> {
   const policyGroup = await input.db.groupRegistry.findFirst({
     where: {
@@ -37,7 +37,7 @@ async function communityGroupWidForScope(input: {
       topologyCoverageGrants: { some: { enabled: true } },
       chatProfiles: {
         some: {
-          botProfileId: input.scopeId,
+          botProfileId: input.unitId,
           directlyAttached: true
         }
       }
@@ -52,7 +52,7 @@ async function communityGroupWidForScope(input: {
     where: {
       runtimeBindingId: input.runtimeBindingId,
       chatProfiles: {
-        some: { botProfileId: input.scopeId }
+        some: { botProfileId: input.unitId }
       },
       communityMetadata: {
         is: {

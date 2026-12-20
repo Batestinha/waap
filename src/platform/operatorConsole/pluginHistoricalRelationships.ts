@@ -40,7 +40,7 @@ export async function pluginHistoricalRelationships(db: Db, facts: Fact[], group
       const all = byProfile.get(botProfileId)!;
       for (let start = 0; start < all.length; start += 200) {
         const batch = all.slice(start, start + 200);
-        const response = await read(pluginId, declaration.stateOperation, { scopeId: botProfileId, groups: batch }).catch(() => undefined);
+        const response = await read(pluginId, declaration.stateOperation, { unitId: botProfileId, groups: batch }).catch(() => undefined);
         const parsed = historicalChatRelationshipsSchema.safeParse(response);
         if (!parsed.success) continue;
         const allowed = new Map(batch.map(fact => [fact.chatId, fact.parentId]));

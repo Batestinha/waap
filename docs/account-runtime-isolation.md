@@ -158,7 +158,7 @@ Hard isolation means running a separate platform deployment with its own operato
 
 A scope can move to another bot account and keep its ID, settings and links:
 Settings → Bot crews → **Move a community** in the console (`scope.transfer.*` actions), or the CLI
-`node dist/src/tools/scopeAccountTransfer.js`.
+`node dist/src/tools/unitAccountTransfer.js`.
 
 1. **Plan** only reads. It returns a fingerprint and any blockers.
 2. **Apply** refuses unless the scope still matches the reviewed fingerprint

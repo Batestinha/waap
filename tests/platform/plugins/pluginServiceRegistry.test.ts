@@ -22,7 +22,7 @@ describe('PluginServiceRegistry', () => {
       defaultMessages: { 'provider.plugin.news': 'News', 'provider.plugin.on': 'On', 'provider.plugin.off': 'Off' } };
     registry.register({ manifest: provider }, [registerMemberSubscription(offer, async () => ({ choice: 'off' }),
       async (call, choice) => { await call.setMemberBoolean!(choice === 'on'); return { choice }; })]);
-    const input = { serviceId: offer.serviceId, method: 'set', scopeId: 'garden', actorIdentityId: 'alice', input: { choice: 'on' } };
+    const input = { serviceId: offer.serviceId, method: 'set', unitId: 'garden', actorIdentityId: 'alice', input: { choice: 'on' } };
     await expect(registry.forPlugin('caller.plugin').call(input)).rejects.toThrow('member invocation');
     expect(write).not.toHaveBeenCalled();
     await expect(registry.callForMember(input)).resolves.toEqual({ choice: 'on' });
@@ -49,11 +49,11 @@ describe('PluginServiceRegistry', () => {
       methods: [{ ...method, handler, assistantSchema: { input: { type: 'object' }, output: { type: 'object' } } }]
     }]);
     const context = { actor: { identityAddress: identityAddressResolution('351900000001@c.us', ['351900000001@c.us']) },
-      scopeId: 'garden', groupWid: 'garden@g.us' } as Parameters<ReturnType<typeof registry.assistantReads>[number]['run']>[0];
+      unitId: 'garden', groupWid: 'garden@g.us' } as Parameters<ReturnType<typeof registry.assistantReads>[number]['run']>[0];
     const tool = registry.assistantReads()[0]!;
     await expect(tool.authorize?.(context)).resolves.toMatchObject({ allowed: true });
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
-      action: 'provider.plugin.echo', scopeId: 'garden', groupWid: 'garden@g.us',
+      action: 'provider.plugin.echo', unitId: 'garden', groupWid: 'garden@g.us',
       requiresCurrentManagedGroupMembership: true, currentManagedGroupMembershipMode: 'effective_scope'
     }));
     explainPermission.mockResolvedValue({ allowed: false, reasons: ['Membership revoked'] });
@@ -95,14 +95,14 @@ describe('PluginServiceRegistry', () => {
     await expect(registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: { value: 'ok' }
     })).resolves.toEqual({ text: 'OK' });
     expect(handler).toHaveBeenCalledWith({ value: 'ok' }, expect.objectContaining({
       callerPluginId: 'caller.plugin',
       callerOwnedData: [{ resource: 'transport.poll-history' }],
       providerPluginId: 'provider.plugin',
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     }));
     expect(audit.record).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.service.called' }));
   });
@@ -135,7 +135,7 @@ describe('PluginServiceRegistry', () => {
     await registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-actor',
       input: {}
     });
@@ -147,7 +147,7 @@ describe('PluginServiceRegistry', () => {
     await expect(registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-actor',
       actorWid: 'different-person@c.us',
       input: {}
@@ -186,13 +186,13 @@ describe('PluginServiceRegistry', () => {
     await registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'mutate',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: { ok: true }
     });
     await expect(registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'mutate',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: { ok: false }
     })).rejects.toThrow('not ok');
 
@@ -243,7 +243,7 @@ describe('PluginServiceRegistry', () => {
     const call = registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: {}
     });
     await expect(call).rejects.toThrow('caller caller.plugin is not enabled');
@@ -261,7 +261,7 @@ describe('PluginServiceRegistry', () => {
     const call = () => registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: {}
     });
 
@@ -291,7 +291,7 @@ describe('PluginServiceRegistry', () => {
     await expect(registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: {}
     })).resolves.toEqual({ ok: true });
   });
@@ -340,7 +340,7 @@ describe('PluginServiceRegistry', () => {
     const call = registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'mutate',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: {}
     });
     let settled = false;
@@ -380,7 +380,7 @@ describe('PluginServiceRegistry', () => {
       handler: async () => { await completion; return { ok: true }; }
     }] }]);
     const call = registry.forPlugin('caller.plugin').call({
-      serviceId: 'provider.plugin.v1', method: 'mutate', scopeId: 'scope-1', input: {}
+      serviceId: 'provider.plugin.v1', method: 'mutate', unitId: 'scope-1', input: {}
     });
     await vi.advanceTimersByTimeAsync(5);
     release();
@@ -422,7 +422,7 @@ describe('PluginServiceRegistry', () => {
     const call = registry.forPlugin('caller.plugin').call({
       serviceId: 'provider.plugin.v1',
       method: 'echo',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       input: {}
     });
     let settled = false;

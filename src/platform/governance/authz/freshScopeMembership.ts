@@ -2,7 +2,7 @@ import type { GroupParticipantSnapshot } from '../../../../packages/plugin-sdk/s
 import { isTransportGroupNotFoundError, isTransportGroupNotMemberError } from '../../../../packages/plugin-sdk/src/transport-errors';
 
 interface ScopeParticipants {
-  groups(scopeId: string): Promise<Array<{ groupWid: string }>>;
+  groups(unitId: string): Promise<Array<{ groupWid: string }>>;
   snapshot(groupWid: string): Promise<GroupParticipantSnapshot>;
   onGroupAbsent?(groupWid: string): Promise<void>;
   /** A scope group the bot isn't a member of: its roster can't be read, so it is left out (fewer members, never more). */
@@ -21,13 +21,13 @@ export function createFreshScopeMembershipReader(deps: ScopeParticipants & {
 /** Share only in-flight reads of authoritative WhatsApp rosters. */
 export function createFreshScopeParticipantReader(
   deps: ScopeParticipants, resolve?: (wids: string[]) => Promise<string[]>
-): (scopeId: string) => Promise<string[]> {
+): (unitId: string) => Promise<string[]> {
   const pending = new Map<string, Promise<string[]>>();
-  return scopeId => {
-    const existing = pending.get(scopeId);
+  return unitId => {
+    const existing = pending.get(unitId);
     if (existing) return existing;
     const run = (async () => {
-      const groups = await deps.groups(scopeId);
+      const groups = await deps.groups(unitId);
       const snapshots = await Promise.all([...new Set(groups.map(group => group.groupWid))].map(async groupWid => {
         try {
           return await deps.snapshot(groupWid);
@@ -51,8 +51,8 @@ export function createFreshScopeParticipantReader(
         for (const participant of snapshot.participants) wids.add(participant.wid);
       }
       return resolve ? resolve([...wids]) : [...wids];
-    })().finally(() => { pending.delete(scopeId); });
-    pending.set(scopeId, run);
+    })().finally(() => { pending.delete(unitId); });
+    pending.set(unitId, run);
     return run;
   };
 }

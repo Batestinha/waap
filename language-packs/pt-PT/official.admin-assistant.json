@@ -123,7 +123,7 @@
   "official.admin-assistant.actions.planned": "{action} em fila para {count} grupo(s).",
   "official.admin-assistant.actions.status": "doas ativo={enabled} confirmarAltoRisco={confirmHighRisk} fanout={fanout} maxFanout={maxFanout} alvo={target} botAdmin={botAdmin}",
   "official.admin-assistant.actions.textRequired": "Indica texto para esta ação.",
-  "official.admin-assistant.actions.toolDisabled": "DoAS está desativado no âmbito {scopeId}.",
+  "official.admin-assistant.actions.toolDisabled": "DoAS está desativado no âmbito {unitId}.",
   "official.admin-assistant.actions.toolExecutionNotQueued": "Não foi possível pôr em fila as ações de {action}. Total: {count}.",
   "official.admin-assistant.actions.toolExecutionQueued": "Ações de {action} em fila: {count}.",
   "official.admin-assistant.actions.toolLinkedParentRequired": "A ação unlink-community precisa de um grupo filho com comunidade herdada como alvo.",

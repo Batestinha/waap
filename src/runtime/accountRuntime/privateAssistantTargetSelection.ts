@@ -13,7 +13,7 @@ export function selectPrivateAssistantManagedTarget<T extends PrivateManagedTarg
   targets: T[];
   text: string;
   preferPlatformDefault: boolean;
-  continuationScopeId?: string | undefined;
+  continuationUnitId?: string | undefined;
 }): PrivateAssistantManagedTargetSelection<T> {
   const explicit = selectPrivateManagedTargetPrefix(input.targets, input.text);
   if (explicit.kind === 'selected') {
@@ -30,7 +30,7 @@ export function selectPrivateAssistantManagedTarget<T extends PrivateManagedTarg
       targets: input.targets.filter((target) => selectedIds.has(target.id))
     };
   }
-  const continuation = input.targets.find((target) => target.scopeId === input.continuationScopeId);
+  const continuation = input.targets.find((target) => target.unitId === input.continuationUnitId);
   if (continuation) {
     return { kind: 'selected', target: continuation, question: input.text };
   }

@@ -50,7 +50,7 @@ describe('operator-console event question key rename', () => {
 
     const placeRename = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'place',
       newKey: 'location',
@@ -77,7 +77,7 @@ describe('operator-console event question key rename', () => {
 
     const dateRename = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'startDate',
       newKey: 'eventDate',
@@ -112,7 +112,7 @@ describe('operator-console event question key rename', () => {
 
     await expect(pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -131,7 +131,7 @@ describe('operator-console event question key rename', () => {
 
     const result = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'startTime',
       newKey: 'departureTime',
@@ -153,7 +153,7 @@ describe('operator-console event question key rename', () => {
 
       await expect(pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
         runtimeBindingId: 'runtime-1',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         profileId: 'climbing',
         oldKey: 'style',
         newKey,
@@ -209,7 +209,7 @@ describe('operator-console event question key rename', () => {
 
     await expect(pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -235,7 +235,7 @@ describe('operator-console event question key rename', () => {
     const newProfileRevision = renamedProfileRevision(oldProfile, 'style', 'activity');
     const rename = beginEventQuestionKeyRename(fixture.db, {
       operationId: 'rename-concurrent-writes',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -350,7 +350,7 @@ describe('operator-console event question key rename', () => {
 
     const result = await pluginCall(fixture.operations, 'official.community-events', 'renameOfficialEventProfileQuestion', {
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -371,7 +371,7 @@ describe('operator-console event question key rename', () => {
     const oldProfile = fixture.currentConfig().eventProfiles[0]!;
     beginEventQuestionKeyRename(fixture.db, {
       operationId: 'rename-startup-recovery',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -419,7 +419,7 @@ describe('operator-console event question key rename', () => {
     expect(getEvent(fixture.db, 'matching-event')?.answers).not.toHaveProperty('style');
     expect(listPendingEventQuestionKeyRenames(fixture.db)).toEqual([]);
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       action: 'events.question_key_rename.recovered'
     }));
   });
@@ -429,7 +429,7 @@ describe('operator-console event question key rename', () => {
     const profile = fixture.currentConfig().eventProfiles[0]!;
     beginEventQuestionKeyRename(fixture.db, {
       operationId: 'rename-expired-options-read',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -451,7 +451,7 @@ describe('operator-console event question key rename', () => {
           whatsAppSessionId: string;
           whatsAppAccountId: string;
         },
-        scopeId: string,
+        unitId: string,
         config: EventsConfig,
         now: Date
       ) => { warnings: string[] };
@@ -488,7 +488,7 @@ async function renameFixture() {
   registries.push(registry);
   const db = eventsDatabase(registry);
   insertEvent(db, eventFixture({ id: 'matching-event' }));
-  insertEvent(db, eventFixture({ id: 'other-scope-event', scopeId: 'scope-2', answers: {
+  insertEvent(db, eventFixture({ id: 'other-scope-event', unitId: 'scope-2', answers: {
     place: 'Ericeira', startDate: '2026-08-10', startTime: '10:00', style: 'Sport'
   } }));
   insertEvent(db, eventFixture({ id: 'other-profile-event', profileId: 'walking', answers: {
@@ -565,7 +565,7 @@ async function renameFixture() {
       }))
     },
     botProfile: {
-      findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentScopeId: null, timezone: 'UTC' }))
+      findFirst: vi.fn(async () => ({ id: 'scope-1', whatsAppAccountId: 'account-1', parentProfileId: null, timezone: 'UTC' }))
     },
     pluginInstance: {
       findUnique: vi.fn(async () => ({
@@ -628,7 +628,7 @@ function profileTemplates(profile: EventsConfig['eventProfiles'][number]): strin
 function eventFixture(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'matching-event',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     profileId: 'climbing',
     profileRevision: eventProfileQuestionSchemaRevision(parseEventsConfig({}).eventProfiles[0]!),
     profileLabel: 'Climbing',

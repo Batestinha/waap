@@ -14,7 +14,7 @@ describe('scoped template mention directory', () => {
     ], contacts: [{ identityId: 'outside', displayName: 'Private unrelated contact' }] }));
     const directory = new TemplateMentionDirectory({} as never, detail);
     const context = { runtimeBindingId: 'runtime-a', whatsAppAccountId: 'account-a' };
-    const query = { scopeId: 'scope-a', query: '', offset: 0, people: true, groups: true };
+    const query = { unitId: 'scope-a', query: '', offset: 0, people: true, groups: true };
     const first = await directory.search(context, query);
     expect(first.items).toHaveLength(30); expect(first.nextOffset).toBe(30);
     const second = await directory.search(context, { ...query, offset: 30 });
@@ -29,7 +29,7 @@ describe('scoped template mention directory', () => {
     const detail = vi.fn();
     const directory = new TemplateMentionDirectory({} as never, detail);
     await expect(directory.search({ runtimeBindingId: 'runtime-a', whatsAppAccountId: 'account-a' },
-      { scopeId: 'scope-b', query: '', offset: 0, people: true, groups: true })).rejects.toThrow('another account');
+      { unitId: 'scope-b', query: '', offset: 0, people: true, groups: true })).rejects.toThrow('another account');
     expect(detail).not.toHaveBeenCalled();
   });
 });

@@ -4,7 +4,7 @@ import type { TemplateMentionReference } from '../../../packages/plugin-sdk/src/
 
 export interface TemplateMentionChoice { reference: TemplateMentionReference; label: string; description?: string }
 interface DirectoryContext { runtimeBindingId: string; whatsAppAccountId: string }
-interface DirectoryQuery { scopeId: string; query: string; offset: number; people: boolean; groups: boolean }
+interface DirectoryQuery { unitId: string; query: string; offset: number; people: boolean; groups: boolean }
 
 /** Account and scope boundaries are checked before reading the existing group/member directory. */
 export class TemplateMentionDirectory {
@@ -12,13 +12,13 @@ export class TemplateMentionDirectory {
   constructor(private readonly db: PrismaClient, private readonly liveDetail: (runtimeBindingId: string, chatId: string) => Promise<unknown>) {}
   async search(context: DirectoryContext, query: DirectoryQuery) {
     const directory = new PluginConsoleGroupDirectory(this.db, context);
-    const groups = await directory.covered([query.scopeId]);
+    const groups = await directory.covered([query.unitId]);
     const choices: TemplateMentionChoice[] = query.groups ? groups.filter(group => group.chatId.endsWith('@g.us')).map(group => ({
       reference: { kind: 'group', id: group.chatId, label: group.displayName || group.chatId },
       label: group.displayName || group.chatId, description: 'Group'
     })) : [];
     if (query.people) {
-      const key = JSON.stringify([context.runtimeBindingId, query.scopeId, groups.map(group => group.chatId).sort()]);
+      const key = JSON.stringify([context.runtimeBindingId, query.unitId, groups.map(group => group.chatId).sort()]);
       let cached = this.cached.get(key);
       if (!cached || cached.expires <= Date.now()) {
         const people = this.people(context.runtimeBindingId, groups.map(group => group.chatId));

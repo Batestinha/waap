@@ -4,8 +4,8 @@ import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy
 import { selectedChatProfile, UnitResolver } from '../../governance/units/unitResolver';
 
 export interface ResolvedPluginScope {
-  /** The unit (community or group) plugins see as scopeId. */
-  scopeId: string;
+  /** The unit (community or group) plugins see as unitId. */
+  unitId: string;
   /** The Bot Profile this bot uses in the chat. */
   botProfileId?: string | undefined;
   groupId: string;
@@ -27,8 +27,8 @@ export class PluginScopeResolver {
   }
 
   /** Bot Profiles v2: whether an id names a unit (a private context's `direct:` id names none). */
-  async isUnit(scopeId: string): Promise<boolean> {
-    return Boolean(await this.db.unit.findUnique({ where: { id: scopeId }, select: { id: true } }));
+  async isUnit(unitId: string): Promise<boolean> {
+    return Boolean(await this.db.unit.findUnique({ where: { id: unitId }, select: { id: true } }));
   }
 
   /**
@@ -47,7 +47,7 @@ export class PluginScopeResolver {
     const unitId = profile ? await this.units.unitForChat(groupWid) : null;
     if (!profile || !unitId) return [];
     return [{
-      scopeId: unitId,
+      unitId,
       botProfileId: profile,
       groupId: group.id,
       groupWid: group.chatId,
@@ -61,7 +61,7 @@ export class PluginScopeResolver {
     const resolved: ResolvedPluginScope[] = [];
     for (const chatId of await this.units.chatsBotActsIn(unitId)) {
       const [scope] = await this.servingGroupScope(chatId, false);
-      if (scope?.scopeId === unitId) resolved.push(scope);
+      if (scope?.unitId === unitId) resolved.push(scope);
     }
     return resolved;
   }
@@ -74,37 +74,37 @@ export class PluginScopeResolver {
     return this.servingGroupScope(groupWid, true);
   }
 
-  async coversGroup(scopeId: string, groupId?: string, groupWid?: string): Promise<boolean> {
+  async coversGroup(unitId: string, groupId?: string, groupWid?: string): Promise<boolean> {
     if (!groupId && !groupWid) return false;
     const chatId = groupWid ?? (await this.db.groupRegistry.findFirst({
       where: { id: groupId!, runtimeBindingId: this.runtimeBindingId }, select: { chatId: true } }))?.chatId;
     if (!chatId) return false;
     const [scope] = await this.servingGroupScope(chatId, false);
-    return scope?.scopeId === scopeId && (!groupId || scope.groupId === groupId);
+    return scope?.unitId === unitId && (!groupId || scope.groupId === groupId);
   }
 
   /** The scopes whose settings and data a scope sees. Bot Profiles v2: only the unit itself. */
-  async resolveEffectiveScopeIds(scopeId: string): Promise<string[]> {
-    return [scopeId];
+  async resolveEffectiveUnitIds(unitId: string): Promise<string[]> {
+    return [unitId];
   }
 
-  async memberScopeFor(scopeId: string, enabled: (scopeId: string) => Promise<boolean>): Promise<{ id: string; name: string }> {
+  async memberScopeFor(unitId: string, enabled: (unitId: string) => Promise<boolean>): Promise<{ id: string; name: string }> {
     // A unit is its own member collection: a community's members are the people in the chats it owns.
-    const unit = await this.db.unit.findUnique({ where: { id: scopeId }, select: { id: true, name: true } });
+    const unit = await this.db.unit.findUnique({ where: { id: unitId }, select: { id: true, name: true } });
     if (!unit) throw new Error('Unknown member scope.');
     return { id: unit.id, name: unit.name };
   }
 
-  async resolveGroupsForEffectiveScope(scopeId: string): Promise<ResolvedPluginScope[]> {
-    return this.servingUnitChats(scopeId);
+  async resolveGroupsForEffectiveScope(unitId: string): Promise<ResolvedPluginScope[]> {
+    return this.servingUnitChats(unitId);
   }
 
-  async resolveCommunityInheritanceScopesForScope(scopeId: string): Promise<string[]> {
+  async resolveCommunityInheritanceScopesForScope(unitId: string): Promise<string[]> {
     // Bot Profiles v2: Community Governor writes each chat's profile; the host layers none.
     return [];
   }
 
-  async resolveScope(scopeId: string): Promise<ResolvedPluginScope | undefined> {
-    return (await this.servingUnitChats(scopeId))[0];
+  async resolveScope(unitId: string): Promise<ResolvedPluginScope | undefined> {
+    return (await this.servingUnitChats(unitId))[0];
   }
 }

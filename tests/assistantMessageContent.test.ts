@@ -111,7 +111,7 @@ describe('what a message shows, for the assistant', () => {
     store.remember(message({ id: 'poll-1', type: 'poll_creation', payload: { version: 1, kind: 'poll', poll: {
       question: 'Saturday climb?', options: [{ id: 'a', name: 'Sintra', ordinal: 1 }, { id: 'b', name: 'Cascais', ordinal: 2 }],
       selectableOptionsCount: 1, allowAddOption: false, hideParticipantName: false } } }));
-    const ambient = store.resolve({ scopeId: 's', message: message({ id: 'ask', body: '@bot which won?' }), maxMessages: 5, maxMessageCharacters: 300 });
+    const ambient = store.resolve({ unitId: 's', message: message({ id: 'ask', body: '@bot which won?' }), maxMessages: 5, maxMessageCharacters: 300 });
     expect(ambient?.messages[0]).toMatchObject({ waMsgId: 'poll-1', content: { object: { kind: 'poll', question: 'Saturday climb?',
       options: [{ option: 'Sintra' }, { option: 'Cascais' }] } } });
     expect(ambient?.messages[0]?.content?.object).not.toHaveProperty('totalVoters');

@@ -19,7 +19,7 @@ describe('chat archive transport capture', () => {
       archived: true as const,
       waMessageId: 'row-1',
       chatId: 'group@g.us',
-      scopeIds: []
+      unitIds: []
     }));
     const base = transportMock();
     const transport = createChatArchiveTransport(base, {
@@ -64,7 +64,7 @@ describe('chat archive transport capture', () => {
       archived: true as const,
       waMessageId: 'row-1',
       chatId: 'group@g.us',
-      scopeIds: []
+      unitIds: []
     }));
     const base = transportMock({
       messageId: 'true_group@g.us_FALLBACK_bot@c.us',
@@ -113,7 +113,7 @@ describe('chat archive transport capture', () => {
           archived: true as const,
           waMessageId: 'row-chunk',
           chatId: 'group@g.us',
-          scopeIds: []
+          unitIds: []
         }))
       } as never,
     });
@@ -136,7 +136,7 @@ describe('chat archive transport capture', () => {
       archived: true as const,
       waMessageId: 'row-poll',
       chatId: 'group@g.us',
-      scopeIds: []
+      unitIds: []
     }));
     const transport = createChatArchiveTransport(transportMock(), {
       archive: { archiveMessageIfEligible } as never,
@@ -165,7 +165,7 @@ describe('chat archive transport capture', () => {
   });
 
   it('records whether each of its own sends was view-once', async () => {
-    const archiveMessageIfEligible = vi.fn(async () => ({ archived: true as const, waMessageId: 'row-1', chatId: 'group@g.us', scopeIds: [] }));
+    const archiveMessageIfEligible = vi.fn(async () => ({ archived: true as const, waMessageId: 'row-1', chatId: 'group@g.us', unitIds: [] }));
     const transport = createChatArchiveTransport(transportMock(), { archive: { archiveMessageIfEligible } as never });
     const photo = { filename: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') };
     await transport.sendMedia('group@g.us', photo, { caption: 'once', viewOnce: true });
@@ -193,7 +193,7 @@ describe('chat archive transport capture', () => {
       archived: true as const,
       waMessageId: 'row-event',
       chatId: 'group@g.us',
-      scopeIds: []
+      unitIds: []
     }));
     const base = transportMock();
     const transport = createChatArchiveTransport(base, {

@@ -11,7 +11,7 @@ const releaseSchema = z.object({
   installDir: absolute,
   packages: z.array(z.object({ uri: z.string().min(1), checksumSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).min(4).max(5),
   accounts: z.array(z.object({ accountId: z.string().min(1), mediaRoot: absolute, pluginDatabaseDir: absolute,
-    archiveScopeIds: z.array(z.string().min(1)),
+    archiveUnitIds: z.array(z.string().min(1)),
     standaloneEndpoint: z.object({ baseUrl: z.string().url(), issuer: z.string().url(), audience: z.string().min(1),
       clientId: z.string().min(1), clientSecretFile: absolute, installationId: z.string().min(1) }).strict().optional()
   }).strict()).min(1)

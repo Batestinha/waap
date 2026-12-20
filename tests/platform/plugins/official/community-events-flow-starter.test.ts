@@ -16,7 +16,7 @@ describe('community-events creation flow starter', () => {
     const fixture = createFixture();
 
     await expect(fixture.starter.preflightAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'announce@g.us',
       actorIdentityId: 'identity-creator',
@@ -31,7 +31,7 @@ describe('community-events creation flow starter', () => {
     expect(fixture.explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: 'identity-creator',
       action: 'events.create.climbing',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       requiresCurrentManagedGroupMembership: true,
       currentManagedGroupMembershipMode: 'effective_scope'
     }));
@@ -53,7 +53,7 @@ describe('community-events creation flow starter', () => {
         originChatId: input.origin.chatId,
         conversationChatId: 'creator@c.us',
         identityId: input.actorIdentityId,
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         state: { currentStepId: input.definition.initialStepId, history: [], data: input.initialData },
         expiresAt: new Date('2026-08-05T12:30:00.000Z')
       });
@@ -69,7 +69,7 @@ describe('community-events creation flow starter', () => {
     const fixture = createFixture({ dataStore, startFlowForIdentity });
 
     await expect(fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'announce@g.us',
       actorIdentityId: 'identity-creator',
@@ -99,7 +99,7 @@ describe('community-events creation flow starter', () => {
     });
 
     await expect(fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'scope-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' }
@@ -124,7 +124,7 @@ describe('community-events creation flow starter', () => {
     });
 
     await expect(fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'scope-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' },
@@ -148,7 +148,7 @@ describe('community-events creation flow starter', () => {
     });
 
     await expect(fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'scope-member:raced-transition',
       origin: { chatId: 'announce@g.us', context: 'group' },
@@ -172,7 +172,7 @@ describe('community-events creation flow starter', () => {
     });
 
     await expect(fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'scope-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' }
@@ -199,7 +199,7 @@ describe('community-events creation flow starter', () => {
     });
 
     await expect(fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'scope-member:transition-completed',
       origin: { chatId: 'announce@g.us', context: 'group' }
@@ -222,7 +222,7 @@ describe('community-events creation flow starter', () => {
     });
 
     await expect(fixture.starter.preflightAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'scope-member:transition-2'
     })).resolves.toEqual({
@@ -249,14 +249,14 @@ describe('community-events creation flow starter', () => {
     });
 
     await fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'suggestion:with-notice',
       origin: { chatId: 'announce@g.us', context: 'group' },
       includeSuggestionRefusalNotice: true
     });
     await fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'automatic:without-notice',
       origin: { chatId: 'announce@g.us', context: 'group' }
@@ -299,7 +299,7 @@ describe('community-events creation flow starter', () => {
     );
 
     await localized.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'suggestion:localized-notice',
       origin: { chatId: 'announce@g.us', context: 'group' },
@@ -323,7 +323,7 @@ describe('community-events creation flow starter', () => {
       }
     });
     await suppressed.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'suggestion:suppressed-notice',
       origin: { chatId: 'announce@g.us', context: 'group' },
@@ -343,7 +343,7 @@ describe('community-events creation flow starter', () => {
         originChatId: input.origin.chatId,
         conversationChatId: 'creator@c.us',
         identityId: input.actorIdentityId,
-        scopeId: input.scopeId,
+        unitId: input.unitId,
         state: { currentStepId: input.definition.initialStepId, history: [], data: input.initialData },
         expiresAt: new Date('2026-08-05T12:30:00.000Z')
       });
@@ -351,7 +351,7 @@ describe('community-events creation flow starter', () => {
     });
     const fixture = createFixture({ dataStore, startFlowForIdentity });
     await fixture.starter.startAutomatic({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
       externalIdempotencyKey: 'scope-member:transition-recovered',
       origin: { chatId: 'announce@g.us', context: 'group' }
@@ -467,7 +467,7 @@ function sessionSnapshot(id: string) {
     chatId: 'creator@c.us',
     conversationChatId: 'creator@c.us',
     identityId: 'identity-creator',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     state: { currentStepId: 'step', history: [], data: {} },
     expiresAt: new Date(Date.now() + 30 * 60_000)
   };

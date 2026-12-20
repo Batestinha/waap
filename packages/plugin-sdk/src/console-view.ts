@@ -341,7 +341,7 @@ export function parseConsoleView(raw: unknown, endpointKeys: Iterable<string>): 
 }
 
 /**
- * The URL an action calls: its endpoint with the console context (scopeId, runtimeBindingId) and
+ * The URL an action calls: its endpoint with the console context (unitId, runtimeBindingId) and
  * the action's own params substituted. Unfilled placeholders refuse the action.
  */
 export function consoleViewActionUrl(endpointTemplate: string, context: Record<string, string>, params: Record<string, string> = {}): string {

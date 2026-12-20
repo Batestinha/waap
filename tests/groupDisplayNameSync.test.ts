@@ -24,7 +24,7 @@ describe('GroupManager.setGroupSubject', () => {
         await operation({
           groupRegistry: { updateMany: groupRegistryUpdate },
           waChat: { updateMany: waChatUpdate },
-          waChatArchiveScopeLink: { updateMany: scopeLinkUpdate }
+          waChatArchiveUnitLink: { updateMany: scopeLinkUpdate }
         });
       })
     };
@@ -75,7 +75,7 @@ describe('GroupManager follows a rename made in WhatsApp', () => {
     const db = {
       groupRegistry: { findUnique: vi.fn(async () => ({ displayName: current, runtimeBindingId: 'binding-a' })) },
       $transaction: vi.fn(async (operation: (tx: unknown) => Promise<void>) => operation({
-        groupRegistry: { update: registryUpdate }, waChat: { updateMany: waChatUpdate }, waChatArchiveScopeLink: { updateMany: scopeLinkUpdate }
+        groupRegistry: { update: registryUpdate }, waChat: { updateMany: waChatUpdate }, waChatArchiveUnitLink: { updateMany: scopeLinkUpdate }
       }))
     };
     return { db, registryUpdate, waChatUpdate, scopeLinkUpdate };

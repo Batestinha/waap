@@ -28,7 +28,7 @@ describePostgres('Topomare MFA WhatsApp real PostgreSQL receipt integration', ()
     db = new PrismaClient({ datasourceUrl: scopedUrl.toString() });
     await db.$executeRawUnsafe('CREATE TABLE "WhatsAppAccount" ("id" TEXT NOT NULL PRIMARY KEY)');
     const migration = readFileSync(resolve(
-      'prisma/migrations/20260821010000_topomare_mfa_whatsapp_delivery/migration.sql'
+      'prisma/upgrades/20260821010000_topomare_mfa_whatsapp_delivery/migration.sql'
     ), 'utf8');
     const statements = migration.split(/;\s*(?:\n|$)/u)
       .map((value) => value.trim())
@@ -38,7 +38,7 @@ describePostgres('Topomare MFA WhatsApp real PostgreSQL receipt integration', ()
         await db.$executeRawUnsafe(statement);
       }
     }
-    const replay = readFileSync(resolve('prisma/migrations/20261216010000_sensitive_delivery_replay/migration.sql'), 'utf8');
+    const replay = readFileSync(resolve('prisma/upgrades/20261216010000_sensitive_delivery_replay/migration.sql'), 'utf8');
     await db.$executeRawUnsafe(replay.slice(replay.indexOf('DO $$'), replay.indexOf('CREATE UNIQUE INDEX')));
     await db.$executeRawUnsafe(replay.slice(replay.indexOf('CREATE UNIQUE INDEX'), replay.indexOf('COMMIT;')));
     for (const accountId of ['standby', 'account-race', 'account-rate', 'account-cas', 'account-key']) {

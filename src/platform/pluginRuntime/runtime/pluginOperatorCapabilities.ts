@@ -11,7 +11,7 @@ export function createPluginOperatorCapabilities(input: {
   db: Pick<PrismaClient, 'botProfile' | 'auditLog' | 'unit'>;
   accountId: string;
   manifest: PluginManifest;
-  scopeResolver: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveScopeIds'>;
+  scopeResolver: Pick<PluginScopeResolver, 'resolveGroupScopes' | 'resolveEffectiveUnitIds'>;
   archive: Pick<ChatArchiveExportService, 'exportChat' | 'exportChatSet'>;
   canReadArchive?: ((recipientWid: string, chatId: string) => Promise<boolean>) | undefined;
   actions: Pick<PluginActionExecutor, 'executeMany'>;
@@ -21,21 +21,21 @@ export function createPluginOperatorCapabilities(input: {
   groupParticipants?: ((groupWid: string) => Promise<import('../../../../packages/plugin-sdk/src/transport').GroupParticipant[]>) | undefined;
   crewWorkers?: (() => Promise<import('../../../../packages/plugin-sdk/src/operator-actions').PluginCrewWorker[]>) | undefined;
 }): PluginOperatorCapabilities {
-  const assertScope = async (scopeId: string) => {
-    const scope = await input.db.unit.findUnique({ where: { id: scopeId }, select: { id: true } });
+  const assertScope = async (unitId: string) => {
+    const scope = await input.db.unit.findUnique({ where: { id: unitId }, select: { id: true } });
     if (!scope) throw Object.assign(new Error('Unknown operator plugin scope.'), { statusCode: 404 });
   };
-  const resolveCoveredGroup = async (scopeId: string, groupWid: string): Promise<PluginCoveredGroup | undefined> => {
-    await assertScope(scopeId);
+  const resolveCoveredGroup = async (unitId: string, groupWid: string): Promise<PluginCoveredGroup | undefined> => {
+    await assertScope(unitId);
     for (const group of await input.scopeResolver.resolveGroupScopes(groupWid)) {
-      if (group.scopeId === scopeId) return { ...group, scopeId };
-      const effective = await input.scopeResolver.resolveEffectiveScopeIds(group.scopeId);
-      if (effective.includes(scopeId)) return { ...group, scopeId };
+      if (group.unitId === unitId) return { ...group, unitId };
+      const effective = await input.scopeResolver.resolveEffectiveUnitIds(group.unitId);
+      if (effective.includes(unitId)) return { ...group, unitId };
     }
     return undefined;
   };
-  const assertRecipient = async (scopeId: string, chatId: string, recipientWid: string) => {
-    if (!await resolveCoveredGroup(scopeId, chatId) || !await input.canReadArchive?.(recipientWid, chatId)) {
+  const assertRecipient = async (unitId: string, chatId: string, recipientWid: string) => {
+    if (!await resolveCoveredGroup(unitId, chatId) || !await input.canReadArchive?.(recipientWid, chatId)) {
       throw Object.assign(new Error('Recipient cannot read this group archive.'), { statusCode: 403 });
     }
   };
@@ -43,10 +43,10 @@ export function createPluginOperatorCapabilities(input: {
     if (request.maxBytes !== undefined && (!Number.isSafeInteger(request.maxBytes) || request.maxBytes <= 0)) {
       throw Object.assign(new Error('Archive size limit must be a positive integer.'), { statusCode: 400 });
     }
-    if (!(await resolveCoveredGroup(request.scopeId, request.chatId))) {
+    if (!(await resolveCoveredGroup(request.unitId, request.chatId))) {
       throw Object.assign(new Error('Archive chat is not covered by the selected scope.'), { statusCode: 403 });
     }
-    return { scopeId: request.scopeId, actorWid: request.actorWid, chatId: request.chatId, format: request.format,
+    return { unitId: request.unitId, actorWid: request.actorWid, chatId: request.chatId, format: request.format,
       since: request.since, until: request.until, overflowStrategy: request.overflowStrategy,
       maxBytes: Math.min(request.maxBytes ?? OUTBOUND_DOCUMENT_MAX_BYTES, OUTBOUND_DOCUMENT_MAX_BYTES),
       skipAuthorization: false };
@@ -68,19 +68,19 @@ export function createPluginOperatorCapabilities(input: {
       exportChatSet: async request => input.archive.exportChatSet(await exportInput(request))
     },
     readExecutedActions: async request => {
-      await assertScope(request.scopeId);
-      return input.db.auditLog.findMany({ where: { scopeId: request.scopeId, action: 'plugin.action.executed',
+      await assertScope(request.unitId);
+      return input.db.auditLog.findMany({ where: { unitId: request.unitId, action: 'plugin.action.executed',
         AND: [{ targetJson: { path: ['pluginId'], equals: input.manifest.pluginId } },
           { targetJson: { path: ['actionType'], equals: request.actionType } }] },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true, groupId: true, targetJson: true } });
     },
     executeActions: async request => {
-      const group = await resolveCoveredGroup(request.scopeId, request.groupWid);
+      const group = await resolveCoveredGroup(request.unitId, request.groupWid);
       if (!group || group.groupId !== request.groupId) {
         throw Object.assign(new Error('Operator plugin action group is not covered by the selected scope.'), { statusCode: 403 });
       }
       return input.actions.executeMany({ pluginId: input.manifest.pluginId, manifest: input.manifest,
-        scopeId: request.scopeId, actorIdentityId: request.actorIdentityId,
+        unitId: request.unitId, actorIdentityId: request.actorIdentityId,
         groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode, actions: request.actions });
     }
   };

@@ -53,7 +53,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     const siblingGroupWid = '120363000000222@g.us';
     const privateChatWid = '351900000001@c.us';
     const flowSessionId = 'flow-diogo-gallery-1';
-    const scopeId = 'scope-topo-mar';
+    const unitId = 'scope-topo-mar';
     const databaseRegistry = await migratedRegistry();
     const database = galleryDatabase(databaseRegistry);
     const dataStore = new MemoryPluginDataStore();
@@ -114,7 +114,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
         originChatId: exactGroupWid,
         conversationChatId: privateChatWid,
         identityId: 'identity-diogo',
-        scopeId,
+        unitId,
         state: {
           currentStepId: 'confirmar',
           history: ['source', 'event', 'com', 'confirmar'],
@@ -145,7 +145,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     saveDraft(database, {
       flowSessionId,
       flowType: PIWIGO_GALLERY_UPLOAD_FLOW_TYPE,
-      scopeId,
+      unitId,
       groupId: 'managed-group-cordas',
       groupWid: exactGroupWid,
       chatId: exactGroupWid,
@@ -216,7 +216,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     expect(batches).toEqual([expect.objectContaining({
       id: `gallery-flow-${flowSessionId}`,
       status: 'collecting',
-      scope_id: scopeId,
+      scope_id: unitId,
       group_wid: exactGroupWid,
       chat_id: exactGroupWid,
       collection_chat_id: privateChatWid,
@@ -225,7 +225,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
       deadline_generation: 1
     })]);
     expect(batches[0]?.group_wid).not.toBe(siblingGroupWid);
-    expect(getDraft(database, scopeId, flowSessionId)).toBeUndefined();
+    expect(getDraft(database, unitId, flowSessionId)).toBeUndefined();
     expect(enqueuePluginJob).toHaveBeenCalledOnce();
     expect(acknowledgePromptLock).not.toHaveBeenCalled();
     expect(transport.sentMessages).toEqual([]);
@@ -251,7 +251,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
 
     const enqueued = enqueuePluginJob.mock.calls[1]?.[0] as {
       jobName: string;
-      scopeId: string;
+      unitId: string;
       groupId: string;
       groupWid: string;
       runAt: Date;
@@ -260,7 +260,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     } | undefined;
     expect(enqueued).toMatchObject({
       jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-      scopeId,
+      unitId,
       groupId: 'managed-group-cordas',
       groupWid: exactGroupWid,
       runAt: new Date('2026-08-03T09:45:00.000Z'),
@@ -275,11 +275,11 @@ describe('Piwigo gallery upload-flow completion handler', () => {
     expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: 'official.community-events.album-source.v1',
       method: 'resolve',
-      scopeId,
+      unitId,
       input: { eventId: 'event-cordas-1' }
     }));
     expect(getGroupMetadataSnapshot).not.toHaveBeenCalled();
-    expect(translatorForIdentity).toHaveBeenCalledWith('identity-diogo', scopeId);
+    expect(translatorForIdentity).toHaveBeenCalledWith('identity-diogo', unitId);
     expect(transport.sentMessages).toEqual([
       {
         chatId: privateChatWid,
@@ -310,7 +310,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
 
   it('fails closed and acknowledges a confirmed flow whose identity-bound draft was invalidated', async () => {
     const flowSessionId = 'flow-invalidated-by-identity-migration';
-    const scopeId = 'scope-topo-mar';
+    const unitId = 'scope-topo-mar';
     const privateChatWid = '351900000001@c.us';
     const databaseRegistry = await migratedRegistry();
     const registerPromptHandler = vi.fn();
@@ -327,7 +327,7 @@ describe('Piwigo gallery upload-flow completion handler', () => {
         chatId: privateChatWid,
         conversationChatId: privateChatWid,
         identityId: 'identity-diogo',
-        scopeId,
+        unitId,
         state: {
           currentStepId: 'confirmar',
           history: ['onde', 'quando', 'com', 'confirmar'],

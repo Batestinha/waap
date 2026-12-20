@@ -57,7 +57,7 @@ describe('crew private flow continuation', () => {
     expect(fixture.answerState()!.status).toBe('ACCEPTED');
     const resumed = fixture.resumed()!;
     expect(resumed).toMatchObject({ conversationChatId: targetChat, chatId: targetChat,
-      runtimeBindingId: peer, identityId: identity, scopeId: 'profile', expiresAt: fixture.session.expiresAt });
+      runtimeBindingId: peer, identityId: identity, unitId: 'profile', expiresAt: fixture.session.expiresAt });
     expect(resumed.stateJson).toMatchObject({
       data: { answer: 'preserved' },
       promptDelivery: { status: 'pending', deliveryKey: 'continued/' + resumed.id + '/step' },
@@ -122,7 +122,7 @@ function setup() {
     initialPromptDelivery: { status: 'pending', deliveryKey: 'original-step', stepId: 'step' }
   };
   const session: FlowSession & { stateJson: typeof stateJson } = {
-    id: 'original-flow', runtimeBindingId: source, ownerPluginId: 'test.plugin', scopeId: 'profile', flowType: 'test.flow',
+    id: 'original-flow', runtimeBindingId: source, ownerPluginId: 'test.plugin', unitId: 'profile', flowType: 'test.flow',
     identityId: identity, chatId: originalChat, conversationChatId: originalChat, conversationContext: 'PRIVATE', status: 'ACTIVE',
     originChatId: origin, originContext: 'GROUP', continuationMinutes: 10, updatedAt: new Date(+now - 20 * minute),
     createdAt: new Date(+now - 20 * minute), expiresAt: new Date(+now + 10 * minute),

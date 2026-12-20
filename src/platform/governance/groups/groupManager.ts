@@ -88,7 +88,7 @@ export interface GroupScopeSummary {
   kind: BotProfileKind;
   /** People in any of its groups count as its members (replaces the retired community kind as the marker). */
   memberCollection: boolean;
-  parentScopeId?: string | undefined;
+  parentProfileId?: string | undefined;
   parentName?: string | undefined;
   directlyAttached: boolean;
   inheritedFromCommunityChatId?: string | undefined;
@@ -156,7 +156,7 @@ export interface LinkedCommunityChildRegistrationInput {
   childChatId: string;
   parentCommunityChatId: string;
   displayName?: string | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   enroll?: boolean | undefined;
   metadataSource?: string | undefined;
   transport?: TransportAdapter | undefined;
@@ -211,7 +211,7 @@ export type CommunityInheritancePolicyMutationResult =
   | { kind: 'updated'; policy: CommunityInheritancePolicySummary };
 
 export interface GroupScopeCoveredEvent {
-  scopeId: string;
+  unitId: string;
   groupId: string;
   groupWid: string;
   groupDisplayName?: string | undefined;
@@ -289,7 +289,7 @@ export class GroupManager {
           where: { runtimeBindingId: this.runtimeBindingId, chatId: normalizedChatId },
           data: { displayName }
         }),
-        tx.waChatArchiveScopeLink.updateMany({
+        tx.waChatArchiveUnitLink.updateMany({
           where: {
             whatsAppAccountId: this.whatsAppAccountId,
             runtimeBindingId: this.runtimeBindingId,
@@ -311,7 +311,7 @@ export class GroupManager {
     const where: Prisma.GroupRegistryWhereInput = filter.filter?.kind === 'status'
         ? { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: filter.filter.status }
         : filter.filter?.kind === 'scope'
-          ? { runtimeBindingId: this.runtimeBindingId, chatProfiles: { some: { botProfileId: filter.filter.scopeId } } }
+          ? { runtimeBindingId: this.runtimeBindingId, chatProfiles: { some: { botProfileId: filter.filter.unitId } } }
           : { runtimeBindingId: this.runtimeBindingId };
     if (options.includeInactive !== true && filter.filter?.kind !== 'status') {
       where.enrollmentStatus = { not: EnrollmentStatus.LEFT };
@@ -793,7 +793,7 @@ export class GroupManager {
     }
 
     const displayName = cleanGroupDisplayName(childChatId, input.displayName) ?? childChatId;
-    const enrollGroup = input.enroll === true || Boolean(input.scopeId);
+    const enrollGroup = input.enroll === true || Boolean(input.unitId);
     const group = await this.db.groupRegistry.upsert({
       where: this.groupChatWhere(childChatId),
       create: {
@@ -829,8 +829,8 @@ export class GroupManager {
     });
 
     await this.autoEnrollInheritedCommunityGroup(group.id, childChatId, metadata, 'child-registered');
-    if (input.scopeId) {
-      await this.attach(input.scopeId, childChatId, displayName);
+    if (input.unitId) {
+      await this.attach(input.unitId, childChatId, displayName);
     }
     if (input.transport) {
       await this.refreshLinkedCommunityChildMetadata(group.id, childChatId, parentCommunityChatId, input.transport);
@@ -853,24 +853,24 @@ export class GroupManager {
     });
     await this.audit.record({
       actorIdentityId: actor.id,
-      scopeId: scope.id,
+      unitId: scope.id,
       action: 'scope.created',
       targetJson: { kind, name }
     });
     return scope.id;
   }
 
-  async attach(scopeId: string, chatId: string, displayName?: string | undefined): Promise<void> {
+  async attach(unitId: string, chatId: string, displayName?: string | undefined): Promise<void> {
     await ensureRuntimeBinding(this.db, this.runtimeBindingId, undefined, this.whatsAppAccountId);
     await this.clearDiscoverySuppression(chatId);
     // Bot Profiles v2: profiles are a shared library any bot may use (except another bot's own defaults).
 
     const scope = await this.db.botProfile.findFirst({
-      where: { id: scopeId, OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] },
+      where: { id: unitId, OR: [{ whatsAppAccountId: this.whatsAppAccountId }, { kind: { not: BotProfileKind.GLOBAL } }] },
       select: { id: true }
     });
     if (!scope) {
-      throw new Error(`Unknown scope: ${scopeId}`);
+      throw new Error(`Unknown scope: ${unitId}`);
     }
     const effectiveDisplayName = displayName?.trim() || chatId;
     const group = await this.db.groupRegistry.upsert({
@@ -890,8 +890,8 @@ export class GroupManager {
       }
     });
     await this.db.chatProfile.upsert({
-      where: { botProfileId_groupId: { botProfileId: scopeId, groupId: group.id } },
-      create: { botProfileId: scopeId, groupId: group.id, directlyAttached: true },
+      where: { botProfileId_groupId: { botProfileId: unitId, groupId: group.id } },
+      create: { botProfileId: unitId, groupId: group.id, directlyAttached: true },
       update: { directlyAttached: true }
     });
     if (this.rootCoverageActive(group)) {
@@ -899,7 +899,7 @@ export class GroupManager {
     }
   }
 
-  async detach(scopeId: string, chatId: string): Promise<number> {
+  async detach(unitId: string, chatId: string): Promise<number> {
     const group = await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(chatId),
       select: {
@@ -916,7 +916,7 @@ export class GroupManager {
     }
     const link = await this.db.chatProfile.findFirst({
       where: {
-        botProfileId: scopeId,
+        botProfileId: unitId,
         groupId: group.id,
         botProfile: { whatsAppAccountId: this.whatsAppAccountId }
       },
@@ -1173,7 +1173,7 @@ export class GroupManager {
         displayName: group.displayName,
         previousStatus: group.enrollmentStatus,
         previousManagementMode: group.managementMode,
-        previousScopeIds: group.chatProfiles.map((scope) => scope.botProfileId),
+        previousUnitIds: group.chatProfiles.map((scope) => scope.botProfileId),
         reason
       }
     });
@@ -1377,7 +1377,7 @@ export class GroupManager {
       await Promise.all([
         tx.groupRegistry.update({ where: { id: groupId }, data: { displayName: normalized } }),
         tx.waChat.updateMany({ where: { runtimeBindingId: group.runtimeBindingId, chatId }, data: { displayName: normalized } }),
-        tx.waChatArchiveScopeLink.updateMany({
+        tx.waChatArchiveUnitLink.updateMany({
           where: { runtimeBindingId: group.runtimeBindingId, chatId, validUntil: null },
           data: { displayName: normalized }
         })
@@ -1844,9 +1844,9 @@ export class GroupManager {
     derivedByPluginId: string
   ): Promise<void> {
     const chatId = group.chatId;
-    const allowedScopeIds = new Set(root.attachedScopes.map((scope) => scope.id));
+    const allowedUnitIds = new Set(root.attachedScopes.map((scope) => scope.id));
     const inheritedScopes = root.attachedScopes.filter((scope) =>
-      decision.scopeIds.includes(scope.id) && allowedScopeIds.has(scope.id)
+      decision.unitIds.includes(scope.id) && allowedUnitIds.has(scope.id)
     );
     // B.2 (12-10): the community's unit is shared by every bot, so only a bot that manages the community's main group
     // with a profile there may move chats in or out of it. An observer's decision (no profile at the root: it covers
@@ -1890,13 +1890,13 @@ export class GroupManager {
       const newlyInherited = !inheritedBefore.has(communityScope.id);
       if (shouldEnroll || newlyInherited) {
         await this.audit.record({
-          scopeId: communityScope.id,
+          unitId: communityScope.id,
           groupId: group.id,
           action: 'group.community.auto_enrolled',
           targetJson: {
             chatId,
             communityChatId: communityGroup.chatId,
-            communityScopeId: communityScope.id,
+            communityUnitId: communityScope.id,
             previousStatus: group.enrollmentStatus,
             newStatus: nextEnrollmentStatus,
             previousManagementMode: group.managementMode,
@@ -1909,7 +1909,7 @@ export class GroupManager {
       }
       if (shouldEnroll || newlyInherited) {
         await this.options.onGroupScopeCovered?.({
-          scopeId: communityScope.id,
+          unitId: communityScope.id,
           groupId: group.id,
           groupWid: group.chatId,
           ...(group.displayName ? { groupDisplayName: group.displayName } : {}),
@@ -1971,7 +1971,7 @@ export class GroupManager {
         }, select: { id: true } });
         if (obsolete.length) {
           const id = { in: obsolete.map(row => row.id) };
-          if (await tx.assistantPersonalityRoom.count({ where: { scopeGroupId: id } }))
+          if (await tx.assistantPersonalityRoom.count({ where: { chatProfileId: id } }))
             throw new Error('Review historical voice rooms before moving this chat.');
           await tx.chatProfile.deleteMany({ where: { id } });
           await tx.operationalAssignment.updateMany({ where: { targetId: group.chatId, active: true },
@@ -2019,10 +2019,10 @@ export class GroupManager {
   private async reconcileInheritedScopeLinks(
     childGroupId: string,
     communityGroupId: string,
-    inheritedScopeIds: string[],
+    inheritedUnitIds: string[],
     derivedByPluginId: string
   ): Promise<void> {
-    const desiredScopeIds = new Set(inheritedScopeIds);
+    const desiredUnitIds = new Set(inheritedUnitIds);
     const existing = await this.db.chatProfile.findMany({
       where: {
         groupId: childGroupId,
@@ -2038,7 +2038,7 @@ export class GroupManager {
     for (const link of existing) {
       if (
         link.inheritedFromCommunityGroupId === communityGroupId &&
-        desiredScopeIds.has(link.botProfileId)
+        desiredUnitIds.has(link.botProfileId)
       ) {
         continue;
       }
@@ -2052,24 +2052,24 @@ export class GroupManager {
       }
       // Never silent (12-01: four T&M groups lost their inherited links at a bot's first start with no trace).
       await this.audit.record({
-        scopeId: link.botProfileId,
+        unitId: link.botProfileId,
         groupId: childGroupId,
         action: link.directlyAttached ? 'group.community.inheritance_cleared' : 'group.community.inheritance_withdrawn',
         targetJson: { linkId: link.id, inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId },
-        metadataJson: { decidedRootGroupId: communityGroupId, decidedScopeIds: [...desiredScopeIds], derivedByPluginId }
+        metadataJson: { decidedRootGroupId: communityGroupId, decidedUnitIds: [...desiredUnitIds], derivedByPluginId }
       });
     }
-    for (const scopeId of desiredScopeIds) {
+    for (const unitId of desiredUnitIds) {
       await this.db.chatProfile.upsert({
         where: {
           botProfileId_groupId: {
-            botProfileId: scopeId,
+            botProfileId: unitId,
             groupId: childGroupId
           }
         },
         // Every derived link records the plugin that asked for it.
         create: {
-          botProfileId: scopeId,
+          botProfileId: unitId,
           groupId: childGroupId,
           directlyAttached: false,
           inheritedFromCommunityGroupId: communityGroupId,
@@ -2101,7 +2101,7 @@ export class GroupManager {
   }
 
   private async resolveListFilter(filterInput?: string | undefined): Promise<
-    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'scope'; scopeId: string } | undefined }
+    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'scope'; unitId: string } | undefined }
     | { ok: false; filter: string; statuses: string[] }
   > {
     const filter = filterInput?.trim();
@@ -2120,7 +2120,7 @@ export class GroupManager {
       select: { id: true }
     });
     if (scope) {
-      return { ok: true, filter: { kind: 'scope', scopeId: scope.id } };
+      return { ok: true, filter: { kind: 'scope', unitId: scope.id } };
     }
 
     return { ok: false, filter, statuses: GROUP_ENROLLMENT_STATUSES };
@@ -2153,7 +2153,7 @@ export class GroupManager {
         previousStatus: input.previousStatus,
         newStatus: group.enrollmentStatus,
         mode: group.managementMode,
-        preservedScopeIds: group.chatProfiles.map((link) => link.botProfileId)
+        preservedUnitIds: group.chatProfiles.map((link) => link.botProfileId)
       }
     });
     return {
@@ -2222,7 +2222,7 @@ function toGroupInspectionSummary(group: GroupInspectionRecord, latestCapability
       name: link.botProfile.name,
       kind: link.botProfile.kind,
       memberCollection: link.botProfile.memberCollection,
-      parentScopeId: link.botProfile.parentScopeId ?? undefined,
+      parentProfileId: link.botProfile.parentProfileId ?? undefined,
       parentName: link.botProfile.parent?.name,
       directlyAttached: link.directlyAttached,
       inheritedFromCommunityChatId: link.inheritedFromCommunityGroup?.chatId,

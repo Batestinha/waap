@@ -18,7 +18,7 @@ describe('dismantleManagedGroupWithArchiveReplay', () => {
     await expect(dismantleManagedGroupWithArchiveReplay({
       config: { CHAT_ARCHIVE_RETENTION_DAYS: 90 },
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
       chatArchive: { replayChatHistoryIfEligible } as never,
@@ -26,7 +26,7 @@ describe('dismantleManagedGroupWithArchiveReplay', () => {
       transport: transport as never,
       identityAddresses: new IdentityAddressTestDouble(),
       chatId: 'missing@g.us',
-      scopeId: 'scope-1'
+      unitId: 'scope-1'
     })).resolves.toMatchObject({
       chatId: 'missing@g.us',
       alreadyAbsent: true,

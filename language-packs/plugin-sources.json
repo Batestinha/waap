@@ -143,7 +143,7 @@
       "official.admin-assistant.actions.planned": "Queued {action} for {count} group(s).",
       "official.admin-assistant.actions.status": "doas enabled={enabled} confirmHighRisk={confirmHighRisk} fanout={fanout} maxFanout={maxFanout} target={target} botAdmin={botAdmin}",
       "official.admin-assistant.actions.textRequired": "Provide text for this action.",
-      "official.admin-assistant.actions.toolDisabled": "DoAS is disabled for scope {scopeId}.",
+      "official.admin-assistant.actions.toolDisabled": "DoAS is disabled for scope {unitId}.",
       "official.admin-assistant.actions.toolExecutionNotQueued": "Did not queue {count} {action} action(s).",
       "official.admin-assistant.actions.toolExecutionQueued": "Queued {count} {action} action(s).",
       "official.admin-assistant.actions.toolLinkedParentRequired": "Action unlink-community needs a community-inherited child group target.",

@@ -91,19 +91,19 @@ describe('integration text variable sets', () => {
     const calls: PluginServiceCallInput[] = [];
     const services = { call: async <T>(input: PluginServiceCallInput) => { calls.push(input); return { values: { weatherSummary: 'Sol', other: 'x' }, validUntil: '2026-12-12T06:00:00Z' } as T; } };
     const result = await readIntegrationTextValues(services, { serviceId: 'official.weather.v2', method: 'textValues', setId: forecast.id,
-      scopeId: 'scope-1', context: place, tokens: ['weatherSummary', 'eventId', 'temperatureMax'], setTokens: ['weatherSummary', 'temperatureMax'], language: 'pt-PT', actorIdentityId: 'identity-1', groupId: 'group-1' });
+      unitId: 'scope-1', context: place, tokens: ['weatherSummary', 'eventId', 'temperatureMax'], setTokens: ['weatherSummary', 'temperatureMax'], language: 'pt-PT', actorIdentityId: 'identity-1', groupId: 'group-1' });
     expect(result).toEqual({ values: { weatherSummary: 'Sol' }, validUntil: '2026-12-12T06:00:00Z' });
-    expect(calls[0]).toMatchObject({ serviceId: 'official.weather.v2', method: 'textValues', scopeId: 'scope-1', actorIdentityId: 'identity-1', groupId: 'group-1' });
+    expect(calls[0]).toMatchObject({ serviceId: 'official.weather.v2', method: 'textValues', unitId: 'scope-1', actorIdentityId: 'identity-1', groupId: 'group-1' });
     expect(calls[0]!.input).toEqual({ setId: forecast.id, context: place, tokens: ['weatherSummary', 'temperatureMax'], language: 'pt-PT' });
     expect(integrationTextValuesInputSchema.safeParse(calls[0]!.input).success).toBe(true);
     const off = { call: async () => { throw new PluginServiceNotInvokedError('official.weather is disabled'); } };
-    expect(await readIntegrationTextValues(off, { serviceId: 'official.weather.v2', method: 'textValues', setId: forecast.id, scopeId: 's', context: place, tokens: ['weatherSummary'] }))
+    expect(await readIntegrationTextValues(off, { serviceId: 'official.weather.v2', method: 'textValues', setId: forecast.id, unitId: 's', context: place, tokens: ['weatherSummary'] }))
       .toEqual({ values: {}, unavailable: 'provider-unavailable' });
-    const unused = await readIntegrationTextValues(services, { serviceId: 'official.weather.v2', method: 'textValues', setId: forecast.id, scopeId: 's', context: place, tokens: ['eventId'], setTokens: ['weatherSummary'] });
+    const unused = await readIntegrationTextValues(services, { serviceId: 'official.weather.v2', method: 'textValues', setId: forecast.id, unitId: 's', context: place, tokens: ['eventId'], setTokens: ['weatherSummary'] });
     expect(unused).toEqual({ values: {}, unavailable: 'not-used' });
     expect(calls).toHaveLength(1);
     const bad = { call: async <T>() => ({ values: { weatherSummary: { nested: true } } }) as T };
-    expect((await readIntegrationTextValues(bad, { serviceId: 'official.weather.v2', method: 'textValues', setId: forecast.id, scopeId: 's', context: place, tokens: ['weatherSummary'] })).unavailable)
+    expect((await readIntegrationTextValues(bad, { serviceId: 'official.weather.v2', method: 'textValues', setId: forecast.id, unitId: 's', context: place, tokens: ['weatherSummary'] })).unavailable)
       .toBe('provider-unavailable');
   });
 });

@@ -19,7 +19,7 @@ const asJson = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.string
 const object = (value: unknown): Record<string, unknown> => z.record(z.unknown()).parse(value);
 export interface WorkspaceCutoverAccount {
   accountId: string;
-  archiveScopeIds: readonly string[];
+  archiveUnitIds: readonly string[];
   mediaRoot: string;
   pluginDatabaseDir: string;
 }
@@ -61,7 +61,7 @@ export function verifyStandaloneGalleryDrain(databasePath: string): void {
 
 export interface StandaloneGalleryTarget {
   installationId: string; maximumFileBytes: number; inactivitySeconds: number; announcementDelaySeconds: number;
-  announcementsEnabled: boolean; announcementTarget: { chatId: string; scopeId: string } | null;
+  announcementsEnabled: boolean; announcementTarget: { chatId: string; unitId: string } | null;
   announcementTemplate: string; albumHintsEnabled: boolean; albumHintText: string;
 }
 
@@ -145,7 +145,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     const endpoints = new Map<string, StandaloneGalleryTarget>();
     const standaloneSettings = new Map<string, Record<string, unknown>>();
     const galleryIdentities = legacyPiwigo ? await tx.pluginIdentityConfig.findMany({ where: { pluginId: piwigoId } }) : [];
-    const galleryOverrides: Array<{ accountId: string; scopeId: string; identityId: string; mapped: ReturnType<typeof mapStandaloneGallery> }> = [];
+    const galleryOverrides: Array<{ accountId: string; unitId: string; identityId: string; mapped: ReturnType<typeof mapStandaloneGallery> }> = [];
     if (legacyPiwigo) {
       if (!standalone || !legacyPiwigo.version.startsWith('0.')) throw new Error('Verify the active standalone Piwigo installation before cutover.');
       const loaded = await loader.loadInstallation(legacyPiwigo);
@@ -174,7 +174,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
           for (const scope of candidates) {
             if (!await resolver.isEnabled(piwigoId, scope.id)) continue;
             const { config } = await resolver.resolveConfig(piwigoId, scope.id, identityId);
-            galleryOverrides.push({ accountId: account.accountId, scopeId: scope.id, identityId, mapped: mapStandaloneGallery(config, target) });
+            galleryOverrides.push({ accountId: account.accountId, unitId: scope.id, identityId, mapped: mapStandaloneGallery(config, target) });
           }
         }
       }
@@ -183,7 +183,7 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
       const account = accounts.find(item => item.accountId === row.botProfile.whatsAppAccountId)!;
       const split = splitWorkspaceConfig(object(row.configJson));
       await tx.pluginInstance.update({ where: { id: row.id }, data: { configJson: asJson(split.manager) } });
-      const exposed = row.enabled && row.botProfile.kind !== 'GLOBAL' && account.archiveScopeIds.includes(row.botProfileId);
+      const exposed = row.enabled && row.botProfile.kind !== 'GLOBAL' && account.archiveUnitIds.includes(row.botProfileId);
       const appRows = [[calendarId, split.calendar], [piwigoId, split.piwigo], [archiveId, exposed ? { externalAccess: true } : undefined]] as const;
       for (const [pluginId, settings] of appRows) {
         if (!settings || (pluginId === piwigoId && legacyPiwigo && scopes.some(s => s.pluginId === piwigoId && s.botProfileId === row.botProfileId))) continue;
@@ -207,8 +207,8 @@ export async function activateWorkspaceSplit(db: PrismaClient, accounts: Workspa
     }
     const addedGalleryOverrides: string[] = [];
     for (const item of galleryOverrides) {
-      const where = { pluginId: piwigoId, botProfileId: item.scopeId, whatsAppAccountId: item.accountId, identityId: item.identityId };
-      const prior = galleryIdentities.find(i => i.botProfileId === item.scopeId && i.identityId === item.identityId && i.whatsAppAccountId === item.accountId);
+      const where = { pluginId: piwigoId, botProfileId: item.unitId, whatsAppAccountId: item.accountId, identityId: item.identityId };
+      const prior = galleryIdentities.find(i => i.botProfileId === item.unitId && i.identityId === item.identityId && i.whatsAppAccountId === item.accountId);
       if (prior) await tx.pluginIdentityConfig.update({ where: { id: prior.id }, data: { configJson: asJson(item.mapped) } });
       else addedGalleryOverrides.push((await tx.pluginIdentityConfig.create({ data: { ...where, configJson: asJson(item.mapped) } })).id);
     }

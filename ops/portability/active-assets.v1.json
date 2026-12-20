@@ -22,7 +22,7 @@
     "src/platform/transport/whatsmeow/internal/lifecyclebroker/lifecycle_lock_linux.go",
     "ops/portability/volume-bindings.v1.json",
     "ops/portability/runtime-configuration.v1.json",
-    "prisma/migrations/20260908000000_lifecycle_broker_boundary/migration.sql",
+    "prisma/upgrades/20260908000000_lifecycle_broker_boundary/migration.sql",
     "scripts/backup.mjs",
     "scripts/lib/backup-entry-mode-contract.mjs",
     "scripts/lib/postgres-extension-contract.mjs",

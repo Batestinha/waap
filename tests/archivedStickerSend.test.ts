@@ -16,8 +16,8 @@ function host(members: readonly string[], mode = 'ASSIST'): {
   return {
     calls, packs,
     host: {
-      async coveredGroup(scopeId) {
-        return { groupId: `group-${scopeId}`, groupWid: 'group@g.us', managementMode: mode };
+      async coveredGroup(unitId) {
+        return { groupId: `group-${unitId}`, groupWid: 'group@g.us', managementMode: mode };
       },
       async currentMembers() { return members; },
       async deliveryChatId(identityId) { return `${identityId}@lid`; },
@@ -70,7 +70,7 @@ describe('archived sticker send', () => {
     const { host: gateway, calls } = host(['member']);
     const decision = await decideArchivedSticker(gateway, {
       message: sticker, archiveChatId: 'group@g.us', identityIds: ['stranger'],
-      scopeIds: ['scope'], now: new Date(), intent: 'offer'
+      unitIds: ['scope'], now: new Date(), intent: 'offer'
     });
     expect(decision).toMatchObject({ result: 'refused', reason: 'not-a-member' });
     expect(calls).toEqual([]);
@@ -81,7 +81,7 @@ describe('archived sticker send', () => {
     const { host: gateway, calls } = host(['ada', 'bea']);
     const decision = await decideArchivedSticker(gateway, {
       message: sticker, archiveChatId: 'group@g.us', identityIds: ['bea', 'ada', 'stranger'],
-      scopeIds: ['scope'], now: new Date(), intent: 'send'
+      unitIds: ['scope'], now: new Date(), intent: 'send'
     });
     expect(decision.result).toBe('sent');
     expect(decision.action).toBe('send-sticker');
@@ -95,7 +95,7 @@ describe('archived sticker send', () => {
     const { host: gateway, calls } = host(['ada']);
     const input = {
       message: sticker, archiveChatId: 'group@g.us', identityIds: ['ada'],
-      scopeIds: ['scope'], now: new Date(), intent: 'offer' as const
+      unitIds: ['scope'], now: new Date(), intent: 'offer' as const
     };
     expect((await decideArchivedSticker(gateway, input)).result).toBe('offered');
     expect((await decideArchivedSticker(gateway, input)).action).toBe('send-sticker');
@@ -107,7 +107,7 @@ describe('archived sticker send', () => {
     const { host: gateway, calls, packs } = host(['ada']);
     const decision = await decideArchivedSticker(gateway, {
       message: pack, archiveChatId: 'group@g.us', identityIds: ['ada'],
-      scopeIds: ['scope'], now: new Date(), intent: 'offer'
+      unitIds: ['scope'], now: new Date(), intent: 'offer'
     });
     expect(decision).toMatchObject({ result: 'offered', action: 'send-sticker-pack' });
     expect(calls).toEqual([]);
@@ -115,13 +115,13 @@ describe('archived sticker send', () => {
     expect(packs[0]).toMatchObject({ name: 'Linha', stickers: [{ mediaId: 'pack-1', sha256: packSha }], intent: 'offer' });
     const offeredWithSelection = await decideArchivedSticker(gateway, {
       message: selectablePack, archiveChatId: 'group@g.us', identityIds: ['ada'],
-      scopeIds: ['scope'], now: new Date(), intent: 'offer', mediaIds: ['pack-3']
+      unitIds: ['scope'], now: new Date(), intent: 'offer', mediaIds: ['pack-3']
     });
     expect(offeredWithSelection).toMatchObject({ result: 'offered', action: 'send-sticker-pack' });
     expect(packs.at(-1)?.stickers.map((item) => item.mediaId)).toEqual(['pack-1', 'pack-3', 'pack-4']);
     const empty = await decideArchivedSticker(gateway, {
       message: { messageType: 'sticker_pack', waMsgId: 'PACK', payloadJson: null, media: [] },
-      archiveChatId: 'group@g.us', identityIds: ['ada'], scopeIds: ['scope'], now: new Date(), intent: 'offer'
+      archiveChatId: 'group@g.us', identityIds: ['ada'], unitIds: ['scope'], now: new Date(), intent: 'offer'
     });
     expect(empty).toMatchObject({ result: 'refused', reason: 'not-a-pack' });
     expect(packs).toHaveLength(2);
@@ -134,7 +134,7 @@ describe('archived sticker send', () => {
     const { host: gateway, calls } = host(['ada']);
     expect((await decideArchivedSticker(gateway, {
       message: { ...sticker, messageType: 'document' }, archiveChatId: 'group@g.us', identityIds: ['ada'],
-      scopeIds: ['scope'], now: new Date(), intent: 'send'
+      unitIds: ['scope'], now: new Date(), intent: 'send'
     })).reason).toBe('not-a-sticker');
     expect(calls).toEqual([]);
   });
@@ -144,7 +144,7 @@ describe('archived sticker send', () => {
     const { host: gateway, calls, packs } = host(['ada']);
     const base = {
       message: selectablePack, archiveChatId: 'group@g.us', identityIds: ['ada'],
-      scopeIds: ['scope'], now: new Date(), intent: 'send' as const
+      unitIds: ['scope'], now: new Date(), intent: 'send' as const
     };
     const whole = await decideArchivedSticker(gateway, base);
     expect(whole).toMatchObject({ result: 'sent', action: 'send-sticker-pack' });

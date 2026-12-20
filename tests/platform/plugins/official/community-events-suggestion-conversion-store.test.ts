@@ -55,7 +55,7 @@ describe('official.community-events suggestion conversion store', () => {
   it('deduplicates solely by scoped provider identifiers', () => {
     const db = eventsDatabase(registry);
     const key = {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       communityJid: 'Community@G.US',
       suggestedGroupJid: 'Suggested@G.US',
       suggestionCreatorJid: 'Creator@LID'
@@ -71,7 +71,7 @@ describe('official.community-events suggestion conversion store', () => {
     });
 
     expect(first).toMatchObject({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       communityJid: 'community@g.us',
       suggestedGroupJid: 'suggested@g.us',
       suggestionCreatorJid: 'creator@lid',
@@ -189,7 +189,7 @@ describe('official.community-events suggestion conversion store', () => {
 
 function suggestionKey() {
   return {
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     communityJid: 'community@g.us',
     suggestedGroupJid: 'suggested@g.us',
     suggestionCreatorJid: 'creator@lid'

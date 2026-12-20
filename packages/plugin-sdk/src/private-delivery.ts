@@ -33,7 +33,7 @@ export interface PrivateDeliveryStatus {
 }
 
 /** Statuses for the plugin's own idempotency keys in a scope where it is enabled (at most 500). */
-export type PluginPrivateDeliveryStatus = (scopeId: string, idempotencyKeys: readonly string[]) => Promise<PrivateDeliveryStatus[]>;
+export type PluginPrivateDeliveryStatus = (unitId: string, idempotencyKeys: readonly string[]) => Promise<PrivateDeliveryStatus[]>;
 
 /**
  * Core API 0.3.61: how long private messages to these people would take under the bot's private-message
@@ -74,4 +74,4 @@ export interface PrivateDeliveryEstimate {
 }
 
 /** At most 500 recipients, in a scope where the plugin is enabled. */
-export type PluginPrivateDeliveryEstimate = (scopeId: string, recipients: readonly PrivateDeliveryEstimateRecipient[]) => Promise<PrivateDeliveryEstimate>;
+export type PluginPrivateDeliveryEstimate = (unitId: string, recipients: readonly PrivateDeliveryEstimateRecipient[]) => Promise<PrivateDeliveryEstimate>;

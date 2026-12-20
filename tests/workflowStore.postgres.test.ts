@@ -20,7 +20,7 @@ integration('durable workflow PostgreSQL races and restart recovery', () => {
     const url = new URL(databaseUrl!);
     url.searchParams.set('schema', schema);
     db = new PrismaClient({ datasourceUrl: url.toString() });
-    const migration = readFileSync('prisma/migrations/20260912000100_confirmed_workflows/migration.sql', 'utf8');
+    const migration = readFileSync('tests/fixtures/unit-schema/20260912000100_confirmed_workflows/migration.sql', 'utf8');
     for (const statement of migration.split(';').map((part) => part.trim()).filter(Boolean)) await db.$executeRawUnsafe(statement);
     first = new PrismaWorkflowRunStore(db, 'runtime');
     second = new PrismaWorkflowRunStore(db, 'runtime');
@@ -36,7 +36,7 @@ integration('durable workflow PostgreSQL races and restart recovery', () => {
   });
 
   const state = (sourceKey: string): WorkflowRunState => ({ kind: 'assistant', sourceKey, request: 'Create a poll', summary: 'Create a count poll', nodes: {},
-    principal: { runtimeBindingId: 'runtime', scopeId: 'scope', actorIdentityId: 'requester', chatId: 'group@g.us', source: 'assistant' } });
+    principal: { runtimeBindingId: 'runtime', unitId: 'scope', actorIdentityId: 'requester', chatId: 'group@g.us', source: 'assistant' } });
 
   it('creates one run and accepts only one requester approval across competing processes', async () => {
     const records = await Promise.all([first.create(state('race'), 'preparing'), second.create(state('race'), 'preparing')]);

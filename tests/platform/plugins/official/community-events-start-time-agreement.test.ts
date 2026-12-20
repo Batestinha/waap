@@ -315,7 +315,7 @@ describe('Community Events start-time agreement', () => {
 
     const actions = wakeStartTimeAgreementForParticipant(context, {
       pluginId: EVENTS_PLUGIN_ID,
-      scopeId: event.scopeId,
+      unitId: event.unitId,
       groupId: event.groupId,
       groupWid: event.groupWid,
       receivedAt: joinedAt,
@@ -452,7 +452,7 @@ describe('Community Events start-time agreement', () => {
     expect(request).toMatchObject({
       serviceId: POLL_ASSISTANT_AUTOMATION_SERVICE_ID,
       method: POLL_ASSISTANT_ENSURE_POLL_METHOD,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity-diogo',
       groupWid: 'event-subgroup@g.us'
     });
@@ -557,7 +557,7 @@ describe('Community Events start-time agreement', () => {
       languagePackScopes: []
     });
     vi.spyOn(context.i18n, 'resolveScopeLocale').mockResolvedValue({
-      locale: 'pt-PT', source: 'SCOPE', subjectId: event.scopeId, languagePackScopes: []
+      locale: 'pt-PT', source: 'SCOPE', subjectId: event.unitId, languagePackScopes: []
     });
     vi.spyOn(context.i18n, 'translatorForIdentity').mockResolvedValue(translate);
 
@@ -708,7 +708,7 @@ function startTimeRuntimeContext(
 function startTimeJob(eventId: string): PluginJobEvent {
   return {
     pluginId: EVENTS_PLUGIN_ID,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'announcement@g.us',
     receivedAt: new Date(),
@@ -721,7 +721,7 @@ function startTimeJob(eventId: string): PluginJobEvent {
 function dateOnlyEventRecord(): NewStoredEventRecord & StoredEventRecord {
   return {
     id: 'evt-start-time-agreement',
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'announcement@g.us',
     profileId: 'climbing',

@@ -114,7 +114,7 @@ export function flowScopeSelection(
   }
   return {
     choiceIds: selectedChoices.map((choice) => choice.id),
-    scopeIds: uniqueStrings(selectedChoices.flatMap((choice) => choice.scopeIds)),
+    unitIds: uniqueStrings(selectedChoices.flatMap((choice) => choice.unitIds)),
     includesUnscoped: selectedChoices.some((choice) => choice.includesUnscoped === true),
     selectedAll
   };
@@ -123,18 +123,18 @@ export function flowScopeSelection(
 export function flowScopeBinding(
   definition: FlowDefinition,
   state: FlowState
-): { resolved: boolean; scopeId: string | null } {
+): { resolved: boolean; unitId: string | null } {
   if (!definition.scopeDisambiguation) {
-    return { resolved: false, scopeId: null };
+    return { resolved: false, unitId: null };
   }
   const selection = flowScopeSelection(definition, state);
   if (!selection) {
-    return { resolved: true, scopeId: null };
+    return { resolved: true, unitId: null };
   }
   return {
     resolved: true,
-    scopeId: !selection.includesUnscoped && selection.scopeIds.length === 1
-      ? selection.scopeIds[0]!
+    unitId: !selection.includesUnscoped && selection.unitIds.length === 1
+      ? selection.unitIds[0]!
       : null
   };
 }
@@ -144,7 +144,7 @@ export function initialFlowScopeSelection(input: {
   state: FlowState;
   requestedStartStepId: string;
   preselectedChoiceIds?: string[] | undefined;
-}): { state: FlowState; startStepId: string; scopeId: string | null } | undefined {
+}): { state: FlowState; startStepId: string; unitId: string | null } | undefined {
   const config = input.definition.scopeDisambiguation;
   if (!config || input.requestedStartStepId !== config.stepId) {
     return undefined;
@@ -177,7 +177,7 @@ export function initialFlowScopeSelection(input: {
   return {
     state,
     startStepId: state.currentStepId,
-    scopeId: binding.scopeId
+    unitId: binding.unitId
   };
 }
 
@@ -210,7 +210,7 @@ function normalizedScopeChoices(values: FlowScopeChoice[]): FlowScopeChoice[] {
     return {
       id,
       label,
-      scopeIds: uniqueStrings(value.scopeIds),
+      unitIds: uniqueStrings(value.unitIds),
       ...(value.includesUnscoped ? { includesUnscoped: true } : {})
     };
   });

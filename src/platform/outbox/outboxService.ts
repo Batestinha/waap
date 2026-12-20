@@ -59,7 +59,7 @@ export type OutboxPayload =
   | {
       kind: 'text';
       continuationOfferId?: string | undefined;
-      deliveryGuard?: { pluginId: string; scopeId: string; input: Record<string, unknown> } | undefined;
+      deliveryGuard?: { pluginId: string; unitId: string; input: Record<string, unknown> } | undefined;
       urlPreview?: NativeUrlPreview | undefined;
       mentionedWids?: TemplateMessageMentions['mentionedWids'];
       inlineMentions?: TemplateMessageMentions['inlineMentions'];

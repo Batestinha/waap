@@ -26,7 +26,7 @@ import { PreferenceSession, usePreferenceDraft } from './PreferenceSession';
 export function SchemaForm(props: {
   controls: ControlValueResponse[];
   runtimeBindingId?: string;
-  scopeId?: string;
+  profileId?: string;
   onChanged: () => void;
   onSaved?: ((control: ControlValueResponse) => void) | undefined;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
@@ -67,7 +67,7 @@ export function SchemaForm(props: {
               preferenceRow={props.preferenceRows}
               onMessage={props.onMessage}
               {...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {})}
-              {...(props.scopeId ? { scopeId: props.scopeId } : {})}
+              {...(props.profileId ? { profileId: props.profileId } : {})}
             /></RequiresGate>}
             {props.renderAfterControl?.(control)}
           </Fragment>
@@ -82,8 +82,8 @@ export function SchemaForm(props: {
   );
   const session = props.preferenceRows ? <PreferenceSession>{form}</PreferenceSession> : form;
   // Core API 0.3.103: "Needs …" marks read the Bot Profile this form edits, unless a builder host already named one.
-  return !requirementScope && props.scopeId && props.runtimeBindingId
-    ? <RequirementScopeProvider scopeId={props.scopeId} runtimeBindingId={props.runtimeBindingId} refreshKey={0} onAuthLost={ignoreAuthLost}>{session}</RequirementScopeProvider>
+  return !requirementScope && props.profileId && props.runtimeBindingId
+    ? <RequirementScopeProvider profileId={props.profileId} runtimeBindingId={props.runtimeBindingId} refreshKey={0} onAuthLost={ignoreAuthLost}>{session}</RequirementScopeProvider>
     : session;
 }
 
@@ -93,7 +93,7 @@ function ControlField(props: {
   preferenceRow?: boolean | undefined;
   control: ControlValueResponse;
   runtimeBindingId?: string;
-  scopeId?: string;
+  profileId?: string;
   onChanged: () => void;
   onSaved?: ((control: ControlValueResponse) => void) | undefined;
   onMessage: (type: 'success' | 'warning' | 'error', message: string) => void;
@@ -152,7 +152,7 @@ function ControlField(props: {
           ...(!props.control.redacted ? { expectedValue: parseControlValue(baselineDraft.current, descriptor.schema) } : {}),
           ...(confirmed ? { confirm: true } : {}),
           ...(props.runtimeBindingId ? { runtimeBindingId: props.runtimeBindingId } : {}),
-          ...(props.scopeId ? { scopeId: props.scopeId } : {})
+          ...(props.profileId ? { profileId: props.profileId } : {})
         }
       }));
       const savedDraft = controlDraft(savedControl);
@@ -221,7 +221,7 @@ function ControlField(props: {
           }
         }}
       >
-        <TemplateMentionScopeContext.Provider value={{ runtimeBindingId: props.runtimeBindingId, scopeId: props.scopeId,
+        <TemplateMentionScopeContext.Provider value={{ runtimeBindingId: props.runtimeBindingId, profileId: props.profileId,
           pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
           {renderControlInput({ control: props.control, draft, disabled, setDraft, save, compact: props.preferenceRow === true && !stackPreference })}
         </TemplateMentionScopeContext.Provider>

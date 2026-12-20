@@ -39,8 +39,8 @@ export class MemoryPluginDataStore implements PluginDataStore {
   private readonly records = new Map<string, PluginDataStoreRecord>();
   private nextId = 1;
 
-  async get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined> {
-    return this.records.get(this.key(key, scopeId))?.valueJson as T | undefined;
+  async get<T = unknown>(key: string, unitId?: string | undefined): Promise<T | undefined> {
+    return this.records.get(this.key(key, unitId))?.valueJson as T | undefined;
   }
 
   async list(): Promise<PluginDataStoreRecord[]> {
@@ -49,27 +49,27 @@ export class MemoryPluginDataStore implements PluginDataStore {
       .map((record) => ({ ...record }));
   }
 
-  async set(key: string, value: unknown, scopeId?: string | undefined): Promise<void> {
-    const recordKey = this.key(key, scopeId);
+  async set(key: string, value: unknown, unitId?: string | undefined): Promise<void> {
+    const recordKey = this.key(key, unitId);
     const existing = this.records.get(recordKey);
     this.records.set(recordKey, {
       id: existing?.id ?? `memory-plugin-data-${this.nextId++}`,
-      scopeId: scopeId ?? null,
+      unitId: unitId ?? null,
       key,
       valueJson: value
     });
   }
 
-  async delete(key: string, scopeId?: string | undefined): Promise<number> {
-    return this.records.delete(this.key(key, scopeId)) ? 1 : 0;
+  async delete(key: string, unitId?: string | undefined): Promise<number> {
+    return this.records.delete(this.key(key, unitId)) ? 1 : 0;
   }
 
   values(): unknown[] {
     return [...this.records.values()].map((record) => record.valueJson);
   }
 
-  private key(key: string, scopeId?: string | undefined): string {
-    return JSON.stringify([scopeId ?? null, key]);
+  private key(key: string, unitId?: string | undefined): string {
+    return JSON.stringify([unitId ?? null, key]);
   }
 }
 
@@ -141,7 +141,7 @@ export function commandHarness(
   const guard = {
     authorize: vi.fn().mockResolvedValue({
       allowed: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE'
@@ -170,7 +170,7 @@ export function commandHarness(
     getCurrentBotWid: identityOverrides.getCurrentBotWid ?? (async () => 'bot@mock'),
     resolveIdentityAddress: identityOverrides.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid)),
     getGroupInviteCode: async () => 'mock-invite-code',
-    setConfig: async (_scopeId, patch) => {
+    setConfig: async (_unitId, patch) => {
       config = deepMerge(config, patch);
     },
     enqueuePluginJob: vi.fn().mockResolvedValue(undefined)

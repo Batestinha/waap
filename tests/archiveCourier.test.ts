@@ -31,7 +31,7 @@ it('asks the planning plugin at send time and keeps the host checks', async () =
     covers: async (_scope, chat) => chat.endsWith('@g.us'), identityId: async () => 'member', canRead: reads, planner
   });
   await expect(check('test.courier', 'scope', 'a@g.us', 'member@lid')).resolves.toBe(false);
-  expect(planner).toHaveBeenCalledWith('test.courier', { scopeId: 'scope', sourceChatId: 'a@g.us', recipientIdentityId: 'member', recipientWid: 'member@lid' });
+  expect(planner).toHaveBeenCalledWith('test.courier', { unitId: 'scope', sourceChatId: 'a@g.us', recipientIdentityId: 'member', recipientWid: 'member@lid' });
   planner.mockResolvedValue('allowed' as never);
   await expect(check('test.courier', 'scope', 'a@g.us', 'member@lid')).resolves.toBe(true);
   reads.mockResolvedValue(false);

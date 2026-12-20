@@ -61,8 +61,8 @@ references. Rebuild summaries from the evidence that remains in each unit.
 Any uncertain mapping, conflicting ownership or cross-unit classifier result
 prevents that split. No new learning or external processing is enabled.
 
-Use the [upgrade fixture](../tests/fixtures/bot-domain/rehearse.sql)
-with psql from the repository root on an empty disposable database at the
+Use the [upgrade fixture](../tests/fixtures/bot-domain/rehearse.mjs)
+with Node and psql from a full clone of the repository on an empty disposable database at the
 previous migration. Use a fresh database named `wabp_domain_fixture_*`. It commits the migration. It checks an active sender, an archive-only sender, a
 single-unit profile and a shared profile. Run the current migrations on a
 separate test database for the runtime tests. The PostgreSQL suites use

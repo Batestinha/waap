@@ -28,7 +28,7 @@ describe('PluginExternalActionRegistry', () => {
 
   it('requires scoped actions to target an enabled plugin scope and audits mutations', async () => {
     const audit = auditMock();
-    const pluginManager = managerMock((scopeId) => scopeId === 'scope-on');
+    const pluginManager = managerMock((unitId) => unitId === 'scope-on');
     const registry = registryFor(new Set(['vendor.callback']), pluginManager, audit);
     registry.register({ manifest: manifest({
       externalActions: [{
@@ -38,24 +38,24 @@ describe('PluginExternalActionRegistry', () => {
       }]
     }) }, [{
       actionId: 'vendor.callback.update',
-      inputSchema: z.object({ scopeId: z.string(), value: z.string() }).strict(),
+      inputSchema: z.object({ unitId: z.string(), value: z.string() }).strict(),
       outputSchema: z.object({ updated: z.literal(true) }).strict(),
-      resolveScopeId: (input) => (input as { scopeId: string }).scopeId,
+      resolveUnitId: (input) => (input as { unitId: string }).unitId,
       handler: async () => ({ updated: true as const })
     }]);
 
     await expect(registry.execute('vendor.callback.update', {
-      scopeId: 'scope-on',
+      unitId: 'scope-on',
       value: 'ok'
     })).resolves.toEqual({ updated: true });
     await expect(registry.execute('vendor.callback.update', {
-      scopeId: 'scope-off',
+      unitId: 'scope-off',
       value: 'blocked'
     })).rejects.toMatchObject({ statusCode: 403 });
 
     expect(pluginManager.isEnabled).toHaveBeenCalledWith('vendor.callback', 'scope-on');
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-on',
+      unitId: 'scope-on',
       action: 'plugin.externalAction.called',
       targetJson: {
         pluginId: 'vendor.callback',
@@ -63,7 +63,7 @@ describe('PluginExternalActionRegistry', () => {
       }
     }));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-off',
+      unitId: 'scope-off',
       action: 'plugin.externalAction.failed'
     }));
   });
@@ -123,7 +123,7 @@ describe('PluginExternalActionRegistry', () => {
     const registry = registryFor(new Set(['vendor.callback']), managerMock(true), audit);
     registry.register({ manifest: manifest({
       externalActions: [{ actionId: 'vendor.callback.update', access: 'mutation', scope: 'scope', timeoutMs: 5 }]
-    }) }, [{ ...registration(), actionId: 'vendor.callback.update', resolveScopeId: () => 'scope-1',
+    }) }, [{ ...registration(), actionId: 'vendor.callback.update', resolveUnitId: () => 'scope-1',
       // Ignores its signal, as a long preparation does: the change completes after the caller gave up.
       handler: async () => { await new Promise((resolve) => setTimeout(resolve, 30)); return { text: 'done late' }; } }]);
 
@@ -150,7 +150,7 @@ describe('PluginExternalActionRegistry', () => {
         externalActions: [{ actionId: 'vendor.callback.update', access: 'mutation', scope: 'scope' }]
       }) },
       [{ ...registration(), actionId: 'vendor.callback.update' }]
-    )).toThrow('must register resolveScopeId');
+    )).toThrow('must register resolveUnitId');
   });
 });
 
@@ -203,10 +203,10 @@ function registration(overrides: Partial<PluginExternalActionRegistration> = {})
   };
 }
 
-function managerMock(enabled: boolean | ((scopeId: string) => boolean)) {
+function managerMock(enabled: boolean | ((unitId: string) => boolean)) {
   return {
-    isEnabled: vi.fn(async (_pluginId: string, scopeId: string) =>
-      typeof enabled === 'function' ? enabled(scopeId) : enabled)
+    isEnabled: vi.fn(async (_pluginId: string, unitId: string) =>
+      typeof enabled === 'function' ? enabled(unitId) : enabled)
   };
 }
 

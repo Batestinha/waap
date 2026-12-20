@@ -11,7 +11,7 @@ const record = (value: Prisma.JsonValue | undefined) => value && typeof value ==
 const inviteKey = (id: string) => 'flow-continuation/' + id;
 
 export function owedPrompt(session: FlowSession, now: number): string | undefined {
-  if (!session.continuationMinutes || !session.scopeId || !session.ownerPluginId || session.status !== 'ACTIVE' ||
+  if (!session.continuationMinutes || !session.unitId || !session.ownerPluginId || session.status !== 'ACTIVE' ||
       session.conversationContext !== 'PRIVATE' || session.expiresAt.getTime() <= now) return;
   const state = record(session.stateJson);
   const delivery = record(state?.promptDelivery);
@@ -50,18 +50,18 @@ export class PrivateFlowContinuations {
 
   /** An active, plugin-enabled duty must cover the same group and profile for both sender accounts. */
   private async audience(db: Tx, session: Session) {
-    if (!session.scopeId || !session.ownerPluginId) return;
-    const authority = await db.unitAuthority?.findUnique({ where: { unitId: session.scopeId } });
+    if (!session.unitId || !session.ownerPluginId) return;
+    const authority = await db.unitAuthority?.findUnique({ where: { unitId: session.unitId } });
     if (authority && !authority.crewId) return;
     const role = crewRoleOf(await readCrews(db), session.runtimeBindingId, authority?.crewId ?? undefined);
     if (!role) return;
     const members = crewMembers(role.crew);
     const origin = session.originContext === 'GROUP' ? session.originChatId : null;
-    const units = await db.unitChat.findMany({ where: { unitId: session.scopeId }, select: { chatId: true } });
+    const units = await db.unitChat.findMany({ where: { unitId: session.unitId }, select: { chatId: true } });
     const covered = new Set(units.map(row => row.chatId));
     const groups = await db.groupRegistry.findMany({
       where: { runtimeBindingId: { in: members }, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
-        ...(origin ? { chatId: origin } : { OR: [{ chatProfiles: { some: { botProfileId: session.scopeId } } }, { chatId: { in: [...covered] } }] }) },
+        ...(origin ? { chatId: origin } : { OR: [{ chatProfiles: { some: { botProfileId: session.unitId } } }, { chatId: { in: [...covered] } }] }) },
       select: { runtimeBindingId: true, chatId: true, managementMode: true,
         communityMetadata: { select: { isCommunity: true } },
         accessRecords: { where: { identityId: session.identityId, active: true, sourceKind: { in: ['MANAGED_GROUP_MEMBER', 'MANAGED_GROUP_ADMIN'] } },
@@ -72,7 +72,7 @@ export class PrivateFlowContinuations {
     const sources = groups.filter(row => row.runtimeBindingId === session.runtimeBindingId
       && row.accessRecords.some(access => access.runtimeBindingId === row.runtimeBindingId)
       && row.capabilitySnapshots[0]?.botIsMember !== false && row.chatProfiles[0]
-      && (covered.has(row.chatId) || row.chatProfiles[0].botProfileId === session.scopeId));
+      && (covered.has(row.chatId) || row.chatProfiles[0].botProfileId === session.unitId));
     if (!sources.length) return;
     const targetIds = sources.map(row => row.chatId);
     const [duties, dismantled] = await Promise.all([
@@ -168,7 +168,7 @@ export class PrivateFlowContinuations {
     if (!best || this.binding !== best.id) return;
     const invite = source.ready && source.known && original.startAt <= now + MINUTE ? source : best;
     const id = randomUUID();
-    const text = await this.options.invitation(session.identityId, session.scopeId!, source.label, best.label, id);
+    const text = await this.options.invitation(session.identityId, session.unitId!, source.label, best.label, id);
     const inserted = await this.db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
       const live = await tx.flowSession.findUniqueOrThrow({ where: { id: session.id } });
@@ -215,7 +215,7 @@ export class PrivateFlowContinuations {
     const resumed = offer.resumedSession;
     if (offer.status !== 'ACCEPTED' || offer.targetBindingId !== this.binding || !offer.session || !resumed || resumed.status !== 'ACTIVE'
       || resumed.runtimeBindingId !== this.binding || resumed.identityId !== offer.identityId || resumed.conversationChatId !== offer.targetChatId
-      || resumed.ownerPluginId !== offer.session.ownerPluginId || resumed.scopeId !== offer.session.scopeId
+      || resumed.ownerPluginId !== offer.session.ownerPluginId || resumed.unitId !== offer.session.unitId
       || resumed.conversationContext !== 'PRIVATE' || resumed.expiresAt <= new Date()
       || (chatId !== undefined && chatId !== offer.targetChatId) || (identityId !== undefined && identityId !== offer.identityId) || !await this.options.portable(resumed)) return false;
     const audience = await this.audience(this.db, offer.session);
@@ -281,7 +281,7 @@ export class PrivateFlowContinuations {
       if (initial?.deliveryKey === offer.deliveryKey) initial.deliveryKey = prompt.deliveryKey;
       await tx.flowSession.create({ data: { id: resumedSessionId, ownerPluginId: previous.ownerPluginId, flowType: previous.flowType,
         runtimeBindingId: peer.id, chatId: peer.chatId, conversationChatId: peer.chatId, conversationContext: 'PRIVATE',
-        originChatId: previous.originChatId, originContext: previous.originContext, identityId, scopeId: previous.scopeId,
+        originChatId: previous.originChatId, originContext: previous.originContext, identityId, unitId: previous.unitId,
         stateJson: saved as Prisma.InputJsonObject, expiresAt: previous.expiresAt } });
       await tx.flowContinuation.update({ where: { id: offer.id }, data: { resumedSessionId, status: 'ACCEPTED' } });
       return { handled: true, resumedSessionId, binding: peer.id };

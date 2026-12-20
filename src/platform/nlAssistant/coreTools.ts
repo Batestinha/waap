@@ -48,7 +48,7 @@ const commandExecuteOutputSchema = z.object({
   handled: z.boolean(),
   responseText: z.string().optional(),
   selection: z.object({ question: z.string().optional(), choices: z.array(z.object({
-    id: z.string(), label: z.string(), scopeId: z.string()
+    id: z.string(), label: z.string(), unitId: z.string()
   })) }).optional(),
   [ASSISTANT_RESPONSE_DISPATCHED_FIELD]: z.boolean().optional()
 }).strict();
@@ -235,7 +235,7 @@ function scopeStatusTool(): AssistantTool<Record<string, never>, z.infer<typeof 
         content: {
           lines: [
             `plane=${ctx.context.plane}`,
-            `scope=${ctx.context.scope.scopeId}`,
+            `scope=${ctx.context.scope.unitId}`,
             ctx.context.scope.groupWid ? `group=${ctx.context.scope.groupWid}` : 'group=unavailable',
             `managementMode=${ctx.context.scope.managementMode}`,
             `caller=${ctx.context.caller.actorWid}`,
@@ -474,7 +474,7 @@ function commandBlockedAuditAction(
     type: 'audit.record' as const,
     action: 'assistant.command.blocked',
     targetJson: {
-      scopeId: ctx.scopeId,
+      unitId: ctx.unitId,
       ...(rejection.route ? {
         namespace: rejection.route.namespace,
         subcommand: rejection.route.subcommand
@@ -491,7 +491,7 @@ export function commandInputForAssistant(ctx: AssistantToolContext, body: string
     body,
     message: ctx.message,
     actor: ctx.actor,
-    scopeId: ctx.scopeId,
+    unitId: ctx.unitId,
     privateTargetId,
     dispatchResponse: true,
     signal: ctx.signal,

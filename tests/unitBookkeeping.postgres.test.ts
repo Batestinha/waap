@@ -34,7 +34,7 @@ database('unit bookkeeping triggers with PostgreSQL', () => {
     expect(await db.unit.findUnique({ where: { id: profile.id }, select: { kind: true, name: true } })).toEqual({ kind: 'GROUP', name: 'Walking club' });
 
     const role = await db.role.create({ data: { name: `units-role-${id}`, description: 'test' } });
-    const grant = await db.roleAssignment.create({ data: { roleId: role.id, identityId: owner.id, scopeId: profile.id } });
+    const grant = await db.roleAssignment.create({ data: { roleId: role.id, identityId: owner.id, unitId: profile.id } });
     await db.botProfile.delete({ where: { id: profile.id } });
     expect(await db.unit.findUnique({ where: { id: profile.id } })).toBeNull();
     expect(await db.roleAssignment.findUnique({ where: { id: grant.id } })).toBeNull();

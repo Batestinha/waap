@@ -10,7 +10,7 @@ export interface PluginStateContext {
   pluginId?: string | undefined;
   manifest?: PluginManifest | undefined;
   dataStore?: PluginDataStore | undefined;
-  configFor?(scopeId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
+  configFor?(unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
 }
 
 export interface StatefulPluginCommandContext extends PluginCommandContext, PluginStateContext {
@@ -18,7 +18,7 @@ export interface StatefulPluginCommandContext extends PluginCommandContext, Plug
   profileId?: string | undefined;
   flowEngine: PluginFlowEngine;
   i18n: PluginCommandContext['i18n'] & {
-    translatorForIdentity(identityId: string, scopeId?: string): Promise<TranslateFn>;
+    translatorForIdentity(identityId: string, unitId?: string): Promise<TranslateFn>;
   };
 }
 

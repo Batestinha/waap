@@ -4,7 +4,7 @@ import { resolveWorkspaceOtpMessageSettings } from '../src/platform/integrations
 
 function setup(scopes: Array<{ id: string; kind: BotProfileKind }>, configs: Record<string, Record<string, unknown>>) {
   const findMany = vi.fn().mockResolvedValue(scopes);
-  const resolveConfig = vi.fn(async (_pluginId: string, scopeId: string) => ({ config: { enabled: true, websiteAccountAccess: true, ...configs[scopeId] } }));
+  const resolveConfig = vi.fn(async (_pluginId: string, unitId: string) => ({ config: { enabled: true, websiteAccountAccess: true, ...configs[unitId] } }));
   const run = () => resolveWorkspaceOtpMessageSettings({
     db: { botProfile: { findMany } } as unknown as Pick<PrismaClient, 'botProfile'>,
     whatsAppAccountId: 'account-fixture', pluginId: 'official.integration-manager', resolveConfig

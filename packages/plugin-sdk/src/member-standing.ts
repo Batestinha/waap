@@ -13,4 +13,4 @@ export interface PluginMemberStanding {
   endsAt?: Date | undefined;
 }
 
-export type PluginMemberStandingsForScope = (scopeId: string) => Promise<PluginMemberStanding[]>;
+export type PluginMemberStandingsForScope = (unitId: string) => Promise<PluginMemberStanding[]>;

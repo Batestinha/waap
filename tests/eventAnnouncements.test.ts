@@ -37,7 +37,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
   const db = new PrismaClient({ datasourceUrl: process.env.WABP_NATIVE_TEST_DATABASE_URL! });
   const binding = 'announce-' + randomUUID();
   const owner = 'fixture.events';
-  const scopeId = binding;
+  const unitId = binding;
   const chat = '120363000000033333@g.us';
   const other = '120363000000044444@g.us';
   let controls = DEFAULT_NATIVE_CONTROL_POLICY;
@@ -53,22 +53,22 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     enqueueSync: async (eventId, reason) => { queued.push(eventId + ':' + reason); }
   });
   const input = (eventKey: string, change: Partial<EventAnnouncementInput['card']> = {}): EventAnnouncementInput => ({
-    scopeId, eventKey, groupWid: chat,
+    unitId, eventKey, groupWid: chat,
     card: { name: 'Sintra climb', startsAt: '2026-12-12T09:00:00Z', endsAt: '2026-12-12T17:00:00Z', location: 'Pedra Amarela',
       call: 'voice', allowGuests: true, ...change },
     extras: [{ text: 'Organised by @Ana', mentionedWids: ['12025550100@c.us'] }, { text: 'Join the group: https://chat.whatsapp.com/x' }]
   });
   const row = (eventKey: string) => db.flowNativeEvent.findUniqueOrThrow({
-    where: { binding_owner_scopeId_eventKey: { binding, owner, scopeId, eventKey } } });
+    where: { binding_owner_unitId_eventKey: { binding, owner, unitId, eventKey } } });
 
   beforeAll(async () => {
     await db.whatsAppAccount.create({ data: { id: binding, displayName: binding } });
     await db.whatsAppSession.create({ data: { id: binding, whatsAppAccountId: binding, localAuthPath: binding } });
     await db.runtimeBinding.create({ data: { id: binding, whatsAppAccountId: binding, whatsAppSessionId: binding } });
-    await db.botProfile.create({ data: { id: scopeId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: scopeId } });
+    await db.botProfile.create({ data: { id: unitId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: unitId } });
     for (const [id, address] of [[binding, chat], [binding + '-other', other]] as const)
       await db.groupRegistry.create({ data: { id, runtimeBindingId: binding, chatId: address, displayName: id,
-        enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scopeId } } } });
+        enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: unitId } } } });
   });
   beforeEach(() => {
     controls = DEFAULT_NATIVE_CONTROL_POLICY;
@@ -98,7 +98,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
       ['Join the group: https://chat.whatsapp.com/x', card, undefined]
     ]);
     expect(await row('card')).toMatchObject({ stanzaId: expect.stringMatching(/^CARD/), revision: 1, publishedRevision: 1, lastError: null });
-    expect(await service.status(owner, scopeId, 'card')).toMatchObject({ state: 'published', presentation: 'card' });
+    expect(await service.status(owner, unitId, 'card')).toMatchObject({ state: 'published', presentation: 'card' });
 
     queued.length = 0;
     expect(await service.declare(owner, input('card'))).toMatchObject({ state: 'published' });
@@ -121,11 +121,11 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
       startsAt: '2026-12-13T09:00:00.000Z', call: 'none', extraGuestsAllowed: true });
     expect(transport.sendText).not.toHaveBeenCalled();
 
-    await service.cancel(owner, scopeId, 'card');
+    await service.cancel(owner, unitId, 'card');
     await service.sync(id, transport);
     expect(transport.sendNativeWebMessage.mock.calls[1]![1]).toMatchObject({ kind: 'event.cancel' });
     expect(await row('card')).toMatchObject({ cancelled: true });
-    expect(await service.status(owner, scopeId, 'card')).toMatchObject({ state: 'cancelled' });
+    expect(await service.status(owner, unitId, 'card')).toMatchObject({ state: 'cancelled' });
     await expect(service.declare(owner, input('card'))).rejects.toThrow(/cancelled/);
   });
 
@@ -138,14 +138,14 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     expect(transport.sendText).toHaveBeenCalledTimes(1);
     expect(transport.sendText.mock.calls[0]![2]).toMatchObject({ mentionedWids: ['12025550100@c.us'], idempotencyKey: `event-announcement:${id}:text` });
     const announcement = (await row('text')).messageId!;
-    expect(await service.status(owner, scopeId, 'text')).toMatchObject({ state: 'published', presentation: 'text' });
+    expect(await service.status(owner, unitId, 'text')).toMatchObject({ state: 'published', presentation: 'text' });
 
     await service.declare(owner, { ...input('text', { location: 'Penedo da Amizade' }), fallback: { text: 'Sintra climb on Saturday. Organised by @Ana' } });
     await service.sync(id, transport);
     expect(transport.sendText.mock.calls[1]![1]).toMatch(/^Event updated:\n\n\*Sintra climb\*\nWhen: .*\nWhere: Penedo da Amizade$/);
     expect(transport.sendText.mock.calls[1]![2]).toMatchObject({ quotedMessageId: announcement });
 
-    await service.cancel(owner, scopeId, 'text');
+    await service.cancel(owner, unitId, 'text');
     await service.sync(id, transport);
     expect(transport.sendText.mock.calls[2]![1]).toBe('Event cancelled: Sintra climb');
     expect(transport.sendNativeWebMessage).not.toHaveBeenCalled();
@@ -161,7 +161,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
       'Organised by @Ana',
       'Join the group: https://chat.whatsapp.com/x'
     ]);
-    expect(await service.status(owner, scopeId, 'refused')).toMatchObject({ presentation: 'text' });
+    expect(await service.status(owner, unitId, 'refused')).toMatchObject({ presentation: 'text' });
   });
 
   it('retries a card that provably wasn\'t sent, sending it exactly once', async () => {
@@ -190,14 +190,14 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     await service.sync(id, transport);
     expect(transport.sendScheduledEvent).toHaveBeenCalledTimes(1);
     expect(transport.sendText.mock.calls[0]![1]).toMatch(/^\*Sintra climb\*/);
-    expect(await service.status(owner, scopeId, 'unknown')).toMatchObject({ state: 'published', presentation: 'text' });
+    expect(await service.status(owner, unitId, 'unknown')).toMatchObject({ state: 'published', presentation: 'text' });
   });
 
   it('refuses groups outside the scope and moving an announced event', async () => {
     await expect(service.declare(owner, { ...input('elsewhere'), groupWid: '120363000000000099@g.us' })).rejects.toThrow(/enrolled group/);
     await expect(service.declare(owner, { ...input('card'), groupWid: other })).rejects.toThrow();
     await expect(service.declare(owner, { ...input('bad', { endsAt: '2026-12-12T08:00:00Z' }) })).rejects.toThrow(/end after/);
-    expect(await service.cancel(owner, scopeId, 'never')).toEqual({ eventKey: 'never', state: 'cancelled' });
-    expect(await service.status(owner, scopeId, 'never')).toBeUndefined();
+    expect(await service.cancel(owner, unitId, 'never')).toEqual({ eventKey: 'never', state: 'cancelled' });
+    expect(await service.status(owner, unitId, 'never')).toBeUndefined();
   });
 });

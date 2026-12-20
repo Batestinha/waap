@@ -21,7 +21,7 @@ export interface ArchiveLineageSegment {
   until?: Date | undefined;
 }
 
-type Db = Pick<PrismaClient, 'scopeAccountTransfer' | 'runtimeBinding'>;
+type Db = Pick<PrismaClient, 'unitAccountTransfer' | 'runtimeBinding'>;
 
 /**
  * One community's group history while another bot owned it (12-01: T&M went MAG → GIZ → MAG; GIZ kept other
@@ -38,7 +38,7 @@ export interface ArchiveScopeSegment {
 const MAX_CHAIN = 10;
 
 export async function archiveLineage(db: Db, runtimeBindingId: string): Promise<ArchiveLineageSegment[]> {
-  const transfers = await db.scopeAccountTransfer.findMany({
+  const transfers = await db.unitAccountTransfer.findMany({
     where: { status: 'applied', appliedAt: { not: null } },
     select: { fromBindingId: true, toBindingId: true, receiptJson: true, appliedAt: true },
     orderBy: [{ appliedAt: 'asc' }, { id: 'asc' }]
@@ -104,13 +104,13 @@ const covers = (segments: readonly ArchiveLineageSegment[], bindingId: string, f
 
 /** Who owned each of the anchor's communities when, from the applied transfers; periods the lineage misses. */
 async function scopeSegments(db: Db, anchor: string, segments: readonly ArchiveLineageSegment[]): Promise<ArchiveScopeSegment[]> {
-  const transfers = await db.scopeAccountTransfer.findMany({ where: { status: 'applied', appliedAt: { not: null } },
-    select: { scopeId: true, fromBindingId: true, toBindingId: true, appliedAt: true, planJson: true }, orderBy: [{ appliedAt: 'asc' }, { id: 'asc' }] });
+  const transfers = await db.unitAccountTransfer.findMany({ where: { status: 'applied', appliedAt: { not: null } },
+    select: { unitId: true, fromBindingId: true, toBindingId: true, appliedAt: true, planJson: true }, orderBy: [{ appliedAt: 'asc' }, { id: 'asc' }] });
   const units = new Map<string, typeof transfers>();
   for (const move of transfers) {
-    const history = units.get(move.scopeId) ?? [];
+    const history = units.get(move.unitId) ?? [];
     history.push(move);
-    units.set(move.scopeId, history);
+    units.set(move.unitId, history);
   }
   const result: ArchiveScopeSegment[] = [];
   for (const moves of units.values()) {

@@ -63,14 +63,14 @@ function RoutePreview(props: RoutedPageProps) {
   const [params, setParams] = useSearchParams();
   const [configOpen, setConfigOpen] = useState(false);
   const binding = params.get('previewBot') || '';
-  const scopeId = params.get('scopeId') || '';
+  const profileId = params.get('profileId') || '';
   const sourceLocale = params.get('sourceLocale') || 'en';
   const targetLocale = params.get('targetLocale') || 'pt-PT';
   const bots = props.runtimeContext.state?.bots ?? [];
   const scopes = useOptionalPageData<Array<{ id: string; name: string }>>(binding
     ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: binding }) : null, props.refreshKey, props.onAuthLost);
   const preview = useOptionalPageData<AiRoutingPreview>(withQueryParams(AI_ROUTING_API + '/preview',
-    { runtimeBindingId: scopeId ? binding : null, scopeId, sourceLocale, targetLocale }), props.refreshKey, props.onAuthLost);
+    { runtimeBindingId: profileId ? binding : null, profileId, sourceLocale, targetLocale }), props.refreshKey, props.onAuthLost);
   function choose(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(changes)) {
@@ -86,11 +86,11 @@ function RoutePreview(props: RoutedPageProps) {
         <ComboRow label="Preview Bot"><ComboBox searchable clearable aria-label="Preview bot" placeholder="Installation-wide" value={binding || undefined}
           loading={props.runtimeContext.loading} filter={filter}
           options={bots.map(bot => ({ label: bot.label, value: bot.runtimeBindingId }))}
-          onChange={value => choose({ previewBot: value || '', scopeId: '' })} /></ComboRow>
-        {binding && <ComboRow label="Bot Profile"><ComboBox searchable clearable aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={scopeId || undefined}
+          onChange={value => choose({ previewBot: value || '', profileId: '' })} /></ComboRow>
+        {binding && <ComboRow label="Bot Profile"><ComboBox searchable clearable aria-label="Bot Profile for this preview" placeholder="Choose a Bot Profile" value={profileId || undefined}
           loading={scopes.loading} filter={filter}
           options={(scopes.data ?? []).map(scope => ({ label: scope.name || scope.id, value: scope.id }))}
-          onChange={value => choose({ scopeId: value || '' })} /></ComboRow>}
+          onChange={value => choose({ profileId: value || '' })} /></ComboRow>}
       </Section>
       <Form key={sourceLocale + '/' + targetLocale} layout="vertical" defaultValues={{ sourceLocale, targetLocale }} onValidSubmit={values => { choose(values); setConfigOpen(false); }}>
         <Field label="Translate From" name="sourceLocale" rules={languageRules}><SuggestionInput aria-label="Source language" style={{ width: 150 }} options={languages} filter={filter} /></Field>
@@ -98,7 +98,7 @@ function RoutePreview(props: RoutedPageProps) {
         <Button type="submit">Preview direction</Button>
       </Form>
     </DialogPanel>}
-    {binding && !scopeId && <BodyText type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</BodyText>}
+    {binding && !profileId && <BodyText type="secondary" role="status">Preview is installation-wide until you choose a Bot Profile.</BodyText>}
     {scopes.error && <BodyText type="danger">{scopes.error}</BodyText>}
     <AsyncBoundary state={preview}>{data => <Section title={data.scope?.name || 'Installation-Wide Availability'}
       description="Routes for the next eligible request. Request size, sender quotas and provider health can affect the final choice.">

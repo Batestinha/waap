@@ -23,7 +23,7 @@ describe('workspace connector v2 contract', () => {
     const catalog = WorkspaceConnectorCatalogV2Schema.parse(await fixture('catalog.json'));
     expect(createHash('sha256').update(workspaceConnectorCatalogDigestPreimage(catalog)).digest('hex'))
       .toBe(catalog.digestSha256);
-    expect(WorkspaceConnectorInvocationV2Schema.parse(await fixture('invocation.json')).scopeId)
+    expect(WorkspaceConnectorInvocationV2Schema.parse(await fixture('invocation.json')).unitId)
       .toBe('scope-a');
     expect(WorkspaceConnectorDeliveryV2Schema.parse(await fixture('delivery.json')).action.kind)
       .toBe('media');
@@ -45,7 +45,7 @@ describe('workspace connector v2 contract', () => {
       ...invocation,
       scopeEvidence: {
         ...(invocation.scopeEvidence as Record<string, unknown>),
-        scopeId: 'scope-b'
+        unitId: 'scope-b'
       }
     })).toThrow(/bind the invocation scope/u);
   });
@@ -140,7 +140,7 @@ describe('workspace connector v2 contract', () => {
       { path: ['actions', 2, 'route', 'fallback'], message: 'a declared alias routes actor_private with fallback "none"' }
     ]);
     expect(workspaceConnectorInteractionIssues(guided, response([
-      question, media, reply({ kind: 'origin' }), reply({ kind: 'scope_chat', scopeId: 'scope-a', chatId: 'group-a' }), { kind: 'noop' }
+      question, media, reply({ kind: 'origin' }), reply({ kind: 'scope_chat', unitId: 'scope-a', chatId: 'group-a' }), { kind: 'noop' }
     ], session))).toEqual([]);
     expect(workspaceConnectorInteractionIssues(immediate, response([question, media], session)).map((issue) => issue.path))
       .toEqual([['actions', 0, 'kind'], ['actions', 1, 'kind'], ['session']]);
@@ -156,7 +156,7 @@ describe('workspace connector v2 contract', () => {
       payloadSha256: 'd'.repeat(64),
       idempotencyKey: `scope-directory:wabp-primary:3:${'d'.repeat(64)}`,
       scopes: [{
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         label: 'Lisbon community',
         chats: [{ chatId: 'gallery@g.us', label: 'Gallery', kind: 'group' }]
       }]

@@ -213,7 +213,7 @@ void main().catch((error) => {
 function applyDatabaseMigrationsIfEnabled(): void {
   if (process.env.WABP_AUTO_MIGRATE?.trim() !== 'true') return;
   console.log('[operator-console] Applying database migrations...');
-  const result = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--schema', 'prisma/schema.prisma'], {
+  const result = spawnSync(process.execPath, ['scripts/release-database.cjs'], {
     stdio: 'inherit',
     env: { ...process.env, XDG_CACHE_HOME: '/tmp/prisma-cache' },
     timeout: 10 * 60 * 1000

@@ -121,7 +121,7 @@ describe('PluginCommunityOperations', () => {
       chatArchive: {} as never
     });
 
-    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+    await expect(ops.resolveCommunitySuggestionTarget({ unitId: 'scope-1' }))
       .resolves.toEqual({
         communityJid: 'community@g.us',
         joinedSubgroupHintJid: 'current-child@g.us'
@@ -178,7 +178,7 @@ describe('PluginCommunityOperations', () => {
       chatArchive: {} as never
     });
 
-    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+    await expect(ops.resolveCommunitySuggestionTarget({ unitId: 'scope-1' }))
       .rejects.toThrow(/exactly one directly attached enabled community; found 2/i);
     expect(getGroupCapabilities).not.toHaveBeenCalled();
   });
@@ -211,7 +211,7 @@ describe('PluginCommunityOperations', () => {
       chatArchive: {} as never
     });
 
-    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+    await expect(ops.resolveCommunitySuggestionTarget({ unitId: 'scope-1' }))
       .rejects.toThrow(/bot is not an administrator/i);
     expect(findMany).toHaveBeenCalledOnce();
   });
@@ -254,7 +254,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.resolveCommunitySuggestionTarget({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       communityJid: 'previous-community@g.us'
     })).resolves.toEqual({
       communityJid: 'previous-community@g.us',
@@ -290,7 +290,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.resolveCommunitySuggestionTarget({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       communityJid: 'foreign-community@g.us'
     })).rejects.toThrow(/does not belong to this WhatsApp runtime/i);
     expect(getGroupCapabilities).not.toHaveBeenCalled();
@@ -333,7 +333,7 @@ describe('PluginCommunityOperations', () => {
       chatArchive: {} as never
     });
 
-    await expect(ops.resolveCommunitySuggestionTarget({ scopeId: 'scope-1' }))
+    await expect(ops.resolveCommunitySuggestionTarget({ unitId: 'scope-1' }))
       .rejects.toThrow(/no verified live joined subgroup query hint/i);
   });
 
@@ -405,7 +405,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: ' Launch Crew ',
       description: ' Coordination ',
       participantWids: ['creator@c.us', 'friend@c.us', 'creator@c.us'],
@@ -432,7 +432,7 @@ describe('PluginCommunityOperations', () => {
       childChatId: 'child@g.us',
       parentCommunityChatId: 'community@g.us',
       displayName: 'Launch Crew',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       metadataSource: 'plugin.communitySubgroup.complete',
       transport
     });
@@ -517,7 +517,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@c.us', 'friend@c.us'],
       parentCommunityWid: 'community@g.us',
@@ -615,7 +615,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -665,7 +665,7 @@ describe('PluginCommunityOperations', () => {
     let failure: unknown;
     try {
       await provisionManagedCommunitySubgroupForTest(ops, {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         title: 'Launch Crew',
         participantWids: ['creator@c.us'],
         parentCommunityWid: 'community@g.us',
@@ -679,7 +679,7 @@ describe('PluginCommunityOperations', () => {
     expect(failure).toMatchObject({
       stage: 'reconcile_parent_policy',
       provisioning: {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         created: { chatId: 'child-1@g.us', title: 'Child 1' },
         standaloneRegistered: true,
@@ -725,7 +725,7 @@ describe('PluginCommunityOperations', () => {
     let failure: unknown;
     try {
       await provisionManagedCommunitySubgroupForTest(ops, {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         title: 'Launch Crew',
         participantWids: ['creator@c.us'],
         parentCommunityWid: 'community@g.us',
@@ -739,7 +739,7 @@ describe('PluginCommunityOperations', () => {
     expect(failure).toMatchObject({
       stage: 'create_candidate',
       provisioning: {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         created: invalidCreated,
         standaloneRegistered: false,
@@ -894,7 +894,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -993,7 +993,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'creator@lid'],
       parentCommunityWid: 'community@g.us',
@@ -1019,7 +1019,7 @@ describe('PluginCommunityOperations', () => {
       childChatId: 'child@g.us',
       parentCommunityChatId: 'community@g.us',
       displayName: 'Launch Crew',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       metadataSource: 'plugin.communitySubgroup.complete',
       transport
     });
@@ -1080,7 +1080,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -1105,7 +1105,7 @@ describe('PluginCommunityOperations', () => {
       childChatId: 'child@g.us',
       parentCommunityChatId: 'community@g.us',
       displayName: 'Launch Crew',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       metadataSource: 'plugin.communitySubgroup.complete',
       transport
     });
@@ -1177,7 +1177,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@lid', '351100000001@c.us', 'friend@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -1255,7 +1255,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@lid', 'friend@lid'],
       parentCommunityWid: 'community@g.us',
@@ -1376,7 +1376,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     const failure = await ops.reconcileManagedCommunitySubgroupCreator({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: {
@@ -1482,7 +1482,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     const result = await ops.reconcileManagedCommunitySubgroupCreator({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: {
@@ -1912,7 +1912,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['pending@lid'],
       parentCommunityWid: 'community@g.us',
@@ -1989,7 +1989,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     const failure = await provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Sesimbra',
       participantWids: ['351100000001@c.us'],
       parentCommunityWid: 'community@g.us',
@@ -2001,7 +2001,7 @@ describe('PluginCommunityOperations', () => {
       code: 'managed_community_subgroup_pre_create_failed',
       stage: 'create_standalone',
       provisioning: {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         title: 'Sesimbra',
         creatorIdentityId: 'identity:creator',
@@ -2041,7 +2041,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     const failure = await ops.createManagedCommunitySubgroupCandidate({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       creatorIdentityId: REQUIRED_CREATOR.identityId,
       parentCommunityWid: 'community@g.us'
@@ -2051,7 +2051,7 @@ describe('PluginCommunityOperations', () => {
     expect(failure).toMatchObject({
       retryableWithoutCheckpoint: true,
       provisioning: {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         title: 'Launch Crew',
         creatorIdentityId: REQUIRED_CREATOR.identityId,
@@ -2092,7 +2092,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     const failure = await ops.reconcileManagedCommunitySubgroupCreator({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: {
@@ -2198,7 +2198,7 @@ describe('PluginCommunityOperations', () => {
     let failure: unknown;
     try {
       await provisionManagedCommunitySubgroupForTest(ops, {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         title: 'Launch Crew',
         participantWids: ['creator@lid'],
         parentCommunityWid: 'community@g.us',
@@ -2215,7 +2215,7 @@ describe('PluginCommunityOperations', () => {
       recoveryDisposition: 'verify_only',
       mutationDisposition: 'acknowledged',
       provisioning: {
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         created,
         standaloneRegistered: true,
@@ -2349,7 +2349,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.completeManagedCommunitySubgroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -2395,7 +2395,7 @@ describe('PluginCommunityOperations', () => {
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith(expect.objectContaining({
       childChatId: 'child@g.us',
       parentCommunityChatId: 'community@g.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       metadataSource: 'plugin.communitySubgroup.complete'
     }));
     expect(calls).toEqual([
@@ -2473,7 +2473,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.completeManagedCommunitySubgroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -2565,7 +2565,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.completeManagedCommunitySubgroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -2639,7 +2639,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.completeManagedCommunitySubgroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -2706,7 +2706,7 @@ describe('PluginCommunityOperations', () => {
     let failure: unknown;
     try {
       await ops.completeManagedCommunitySubgroup({
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         chatId: 'child@g.us',
         title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -2788,7 +2788,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(provisionManagedCommunitySubgroupForTest(ops, {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       title: 'Launch Crew',
       participantWids: ['creator@lid'],
       parentCommunityWid: 'community@g.us',
@@ -2834,7 +2834,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.completeManagedCommunitySubgroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Empty Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -2907,7 +2907,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.completeManagedCommunitySubgroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -2964,7 +2964,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.completeManagedCommunitySubgroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -3006,7 +3006,7 @@ describe('PluginCommunityOperations', () => {
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: { markLeft } as never,
@@ -3015,7 +3015,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.dismantleManagedGroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'missing@g.us'
     })).resolves.toMatchObject({
       chatId: 'missing@g.us',
@@ -3063,7 +3063,7 @@ describe('PluginCommunityOperations', () => {
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
@@ -3112,7 +3112,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.dismantleManagedGroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'event-group@g.us',
       reason: 'event cleanup'
     })).resolves.toMatchObject({
@@ -3147,7 +3147,7 @@ describe('PluginCommunityOperations', () => {
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
@@ -3176,7 +3176,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.dismantleManagedGroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
       left: false,
@@ -3204,7 +3204,7 @@ describe('PluginCommunityOperations', () => {
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
@@ -3260,7 +3260,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.dismantleManagedGroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
       linkedParentChatId: 'community@g.us',
@@ -3303,7 +3303,7 @@ describe('PluginCommunityOperations', () => {
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: [] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: [] })),
         setChatArchivePolicy: vi.fn(async (policy) => policy)
       } as never,
       groups: {
@@ -3327,7 +3327,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.dismantleManagedGroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'event-group@g.us'
     })).rejects.toThrow('archive unavailable');
     expect(getGroupParticipants).not.toHaveBeenCalled();
@@ -3345,7 +3345,7 @@ describe('PluginCommunityOperations', () => {
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
@@ -3389,7 +3389,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.dismantleManagedGroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
       removedWids: ['alice@c.us'],
@@ -3422,7 +3422,7 @@ describe('PluginCommunityOperations', () => {
       whatsAppAccountId: 'profile-1',
       config: {} as never,
       runtimeConfig: {
-        chatArchivePolicy: vi.fn(async () => ({ scopeIds: ['scope-1'] })),
+        chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
@@ -3460,7 +3460,7 @@ describe('PluginCommunityOperations', () => {
     });
 
     await expect(ops.dismantleManagedGroup({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'event-group@g.us'
     })).resolves.toMatchObject({
       linkedParentChatId: 'community@g.us',
@@ -3681,7 +3681,7 @@ function completeCreatorMembershipForTest(
   >[0]['participants']
 ) {
   return ops.reconcileManagedCommunitySubgroupCreator({
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     chatId: 'child@g.us',
     title: 'Launch Crew',
     requiredCreator: REQUIRED_CREATOR,
@@ -3693,7 +3693,7 @@ function completeCreatorMembershipForTest(
 async function provisionManagedCommunitySubgroupForTest(
   ops: ReturnType<typeof createPluginCommunityOperations>,
   input: {
-    scopeId: string;
+    unitId: string;
     title: string;
     description?: string | undefined;
     participantWids: string[];
@@ -3702,13 +3702,13 @@ async function provisionManagedCommunitySubgroupForTest(
   }
 ) {
   const candidate = await ops.createManagedCommunitySubgroupCandidate({
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     title: input.title,
     parentCommunityWid: input.parentCommunityWid,
     creatorIdentityId: 'identity:creator'
   });
   const creatorReconciled = await ops.reconcileManagedCommunitySubgroupCreator({
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     chatId: candidate.created.chatId,
     title: candidate.created.title,
     requiredCreator: candidate.created.requiredCreator,
@@ -3716,7 +3716,7 @@ async function provisionManagedCommunitySubgroupForTest(
     parentCommunityWid: input.parentCommunityWid
   });
   await ops.configureManagedCommunitySubgroup({
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     chatId: candidate.created.chatId,
     title: candidate.created.title,
     ...(input.description ? { description: input.description } : {}),
@@ -3726,7 +3726,7 @@ async function provisionManagedCommunitySubgroupForTest(
     creationPolicy: input.creationPolicy
   });
   return ops.completeManagedCommunitySubgroup({
-    scopeId: input.scopeId,
+    unitId: input.unitId,
     chatId: candidate.created.chatId,
     title: candidate.created.title,
     requiredCreator: creatorReconciled.created.requiredCreator,
@@ -3744,7 +3744,7 @@ function provisionPolicyTestSubgroup(
   creationPolicy: typeof defaultCommunitySubgroupCreationPolicy
 ): Promise<unknown> {
   return provisionManagedCommunitySubgroupForTest(ops, {
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     title,
     participantWids: ['creator@c.us'],
     parentCommunityWid: 'community@g.us',

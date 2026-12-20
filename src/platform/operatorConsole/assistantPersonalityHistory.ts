@@ -119,7 +119,7 @@ async function groupVotes(tx: Prisma.TransactionClient, binding: string, scope: 
     } else if (!doc.fromMe && !doc.message.fromMe) texts.set(id, text);
   }
   const receipts = await tx.assistantThreadMessage.findMany({
-    where: { ...location, scopeId: scope.scope.id, role: 'assistant', fromMe: true, expiresAt: { gt: now },
+    where: { ...location, unitId: scope.scope.id, role: 'assistant', fromMe: true, expiresAt: { gt: now },
       source: { in: ['assistant.workflow', 'plugin_action_send'] }, providerMessageId: { in: [...outgoing.keys()] } },
     select: { providerMessageId: true }
   });
@@ -194,7 +194,7 @@ export async function historyPreview(tx: Prisma.TransactionClient, binding: stri
   if (state.expected && votes.length) {
     const profileId = state.expected.id;
     const keys = votes.map(v => personalityEvidenceKeys(profileId, v.groupWid, v.actor, v.reaction, v.stanza).sourceKey);
-    const existing = await tx.assistantScopeEvidence.findMany({ where: { profileId, sourceKey: { in: keys } }, select: { sourceKey: true } });
+    const existing = await tx.assistantUnitEvidence.findMany({ where: { profileId, sourceKey: { in: keys } }, select: { sourceKey: true } });
     const found = new Set(existing.map(row => row.sourceKey));
     votes.forEach((v, i) => { v.example.alreadyCounted = found.has(keys[i]!); });
   }

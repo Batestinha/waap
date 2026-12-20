@@ -279,7 +279,7 @@ export const operatorConsoleInternalConfigPathSchema = z.object({
 /**
  * A console panel the plugin declares for itself: not a config path, rendered by a builder that
  * reads and acts only through the plugin's own declared console operations (the shared route
- * /api/v1/plugins/<pluginId>/:scopeId/operations/<operation>). Ids travel as query placeholders.
+ * /api/v1/plugins/<pluginId>/:unitId/operations/<operation>). Ids travel as query placeholders.
  */
 export const operatorConsolePluginPanelSchema = z.object({
   purpose: consolePanelPurposeSchema.optional(),

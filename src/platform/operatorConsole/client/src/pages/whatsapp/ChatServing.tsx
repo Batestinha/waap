@@ -28,7 +28,7 @@ function ProfilePill(props: { profile: ServingProfile; bindingId: string; paths:
   const source = SOURCE[props.profile.source];
   return <Tooltip title={`${source}${props.profile.via ? ` · ${props.profile.via}` : ''} · open in Bot Profiles`}>
     <Link className={`serving-profile is-${props.profile.source}`}
-      to={withQueryParams(props.paths.profiles, { scopeId: props.profile.id, runtimeBindingId: props.bindingId })}>
+      to={withQueryParams(props.paths.profiles, { profileId: props.profile.id, runtimeBindingId: props.bindingId })}>
       {props.profile.name}{props.profile.via ? <span className="serving-profile-via">{`\u00a0· ${props.profile.via}`}</span> : null}
     </Link>
   </Tooltip>;

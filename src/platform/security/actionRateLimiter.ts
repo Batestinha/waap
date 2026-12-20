@@ -17,12 +17,13 @@ export class ActionRateLimiter {
   async attempt(input: {
     actorIdentityId: string;
     action: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
+    profileId?: string | undefined;
     groupId?: string | undefined;
     now?: Date | undefined;
   }): Promise<RateLimitDecision> {
     const now = input.now ?? new Date();
-    const scopeKey = input.scopeId ?? input.groupId ?? 'global';
+    const scopeKey = input.profileId ? 'profile/' + input.profileId : input.unitId ?? input.groupId ?? 'global';
     const existing = await this.db.actionRateLimit.findUnique({
       where: {
         runtimeBindingId_actorIdentityId_action_scopeKey: {
@@ -57,12 +58,12 @@ export class ActionRateLimiter {
         runtimeBindingId: this.runtimeBindingId,
         actorIdentityId: input.actorIdentityId,
         action: input.action,
-        scopeId: input.scopeId ?? null,
+        unitId: input.unitId ?? null,
         scopeKey,
         lastAttemptAt: now
       },
       update: {
-        scopeId: input.scopeId ?? null,
+        unitId: input.unitId ?? null,
         lastAttemptAt: now
       }
     });

@@ -249,3 +249,5 @@ service. You don't need them to run WAAP.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+See the [plugin upgrade sequence](docs/plugin-unit-upgrade.md) before installing Core API 0.3.106.

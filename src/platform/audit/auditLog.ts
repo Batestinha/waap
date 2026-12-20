@@ -3,7 +3,7 @@ import { prisma } from '../db/prisma';
 
 export interface AuditRecordInput {
   actorIdentityId?: string | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
   action: string;
   targetJson?: unknown;
@@ -21,7 +21,7 @@ export class PrismaAuditLogger implements AuditLogger {
     const data: Prisma.AuditLogUncheckedCreateInput = {
       action: input.action,
       ...(input.actorIdentityId === undefined ? {} : { actorIdentityId: input.actorIdentityId }),
-      ...(input.scopeId === undefined ? {} : { scopeId: input.scopeId }),
+      ...(input.unitId === undefined ? {} : { unitId: input.unitId }),
       ...(input.groupId === undefined ? {} : { groupId: input.groupId }),
       ...(input.targetJson === undefined ? {} : { targetJson: input.targetJson as Prisma.InputJsonValue }),
       ...(input.metadataJson === undefined ? {} : { metadataJson: input.metadataJson as Prisma.InputJsonValue })
@@ -32,7 +32,7 @@ export class PrismaAuditLogger implements AuditLogger {
 }
 
 /**
- * AuditLog.scopeId references Unit (12-14; before, Bot Profiles): a plugin's scope id is its unit's. An action on a Bot
+ * AuditLog.unitId references Unit (12-14; before, Bot Profiles): a plugin's scope id is its unit's. An action on a Bot
  * Profile itself (the console's plugin enable/config, a new profile) whose id is no unit keeps the profile id in its
  * metadata as botProfileId instead of failing the work that wrote it.
  */
@@ -40,15 +40,15 @@ export async function createAuditRow(db: Pick<PrismaClient, 'auditLog'>, data: P
   try {
     return await db.auditLog.create({ data });
   } catch (error) {
-    if (typeof data.scopeId !== 'string' || !isScopeForeignKeyError(error)) throw error;
-    const { scopeId: botProfileId, ...rest } = data;
+    if (typeof data.unitId !== 'string' || !isScopeForeignKeyError(error)) throw error;
+    const { unitId: botProfileId, ...rest } = data;
     return await db.auditLog.create({ data: { ...rest, metadataJson: withMetadata(data.metadataJson, 'botProfileId', botProfileId) } });
   }
 }
 
 function isScopeForeignKeyError(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003'
-    && /scopeId/u.test(`${String((error.meta as { field_name?: unknown } | undefined)?.field_name ?? '')} ${error.message}`);
+    && /unitId/u.test(`${String((error.meta as { field_name?: unknown } | undefined)?.field_name ?? '')} ${error.message}`);
 }
 
 function withMetadata(metadata: unknown, key: string, value: string): Prisma.InputJsonValue {

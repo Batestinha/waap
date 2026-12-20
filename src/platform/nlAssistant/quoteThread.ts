@@ -20,7 +20,7 @@ export interface AssistantThreadRecord {
   id: string;
   threadId: string;
   parentId?: string | undefined;
-  scopeId: string;
+  unitId: string;
   chatId: string;
   waMsgId: string;
   replyToMessageId?: string | undefined;
@@ -35,7 +35,7 @@ export interface AssistantThreadRecord {
 }
 
 export interface RememberAssistantThreadMessageInput {
-  scopeId: string;
+  unitId: string;
   message: NormalizedMessage;
   role: 'user' | 'assistant';
   actor?: MessageActor | undefined;
@@ -47,7 +47,7 @@ export interface RememberAssistantThreadMessageInput {
 }
 
 export interface ResolveAssistantQuoteThreadInput {
-  scopeId: string;
+  unitId: string;
   message: NormalizedMessage;
   actor: MessageActor;
   question: string;
@@ -93,7 +93,7 @@ export class MemoryAssistantThreadStore implements AssistantThreadStore {
       id,
       threadId,
       ...(parent ? { parentId: parent.id } : {}),
-      scopeId: parent?.scopeId ?? input.scopeId,
+      unitId: parent?.unitId ?? input.unitId,
       chatId: input.message.chatId,
       waMsgId: input.message.id,
       ...(input.message.replyTo ? { replyToMessageId: input.message.replyTo.messageId } : {}),
@@ -173,7 +173,7 @@ export class MemoryAssistantThreadStore implements AssistantThreadStore {
 type AssistantThreadRow = {
   id: string;
   runtimeBindingId: string;
-  scopeId: string;
+  unitId: string;
   chatSurface: string;
   starterInvocation: string;
   rootMessageId: string | null;
@@ -189,7 +189,7 @@ type AssistantThreadMessageRow = {
   runtimeBindingId: string;
   threadId: string;
   parentId: string | null;
-  scopeId: string;
+  unitId: string;
   role: string;
   providerMessageId: string;
   quotedProviderMessageId: string | null;
@@ -250,7 +250,7 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
       return await this.models().$transaction(async (tx) => {
         if (parent) {
           const message = await tx.assistantThreadMessage.create({
-            data: this.messageCreateData(input, parent.threadId, parent.id, parent.scopeId)
+            data: this.messageCreateData(input, parent.threadId, parent.id, parent.unitId)
           }) as AssistantThreadMessageRow;
           await tx.assistantThread.update({
             where: { id: parent.threadId },
@@ -266,7 +266,7 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
         const thread = await tx.assistantThread.create({
           data: {
             runtimeBindingId: this.runtimeBindingId,
-            scopeId: input.scopeId,
+            unitId: input.unitId,
             chatSurface: parsedSource.chatSurface,
             starterInvocation: parsedSource.invocation,
             createdByWid: input.actor?.wid ?? input.message.authorWid ?? null,
@@ -275,7 +275,7 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
           }
         }) as AssistantThreadRow;
         const message = await tx.assistantThreadMessage.create({
-          data: this.messageCreateData(input, thread.id, undefined, input.scopeId)
+          data: this.messageCreateData(input, thread.id, undefined, input.unitId)
         }) as AssistantThreadMessageRow;
         await tx.assistantThread.update({
           where: { id: thread.id },
@@ -377,13 +377,13 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
     input: RememberAssistantThreadMessageInput,
     threadId: string,
     parentId: string | undefined,
-    scopeId: string
+    unitId: string
   ): Record<string, unknown> {
     return {
       runtimeBindingId: this.runtimeBindingId,
       threadId,
       ...(parentId ? { parentId } : {}),
-      scopeId,
+      unitId,
       role: input.role,
       providerMessageId: input.message.id,
       quotedProviderMessageId: input.message.replyTo?.messageId ?? null,
@@ -403,7 +403,7 @@ export class PrismaAssistantThreadStore implements AssistantThreadStore {
       id: row.id,
       threadId: row.threadId,
       ...(row.parentId ? { parentId: row.parentId } : {}),
-      scopeId: row.scopeId,
+      unitId: row.unitId,
       chatId: row.chatId,
       waMsgId: row.providerMessageId,
       ...(row.quotedProviderMessageId ? { replyToMessageId: row.quotedProviderMessageId } : {}),
@@ -439,7 +439,7 @@ export async function resolveAssistantQuoteThread(
   }
 
   const quoted = await input.store.get(input.message.chatId, input.message.replyTo.messageId);
-  if (!quoted || quoted.role !== 'assistant' || quoted.scopeId !== input.scopeId) {
+  if (!quoted || quoted.role !== 'assistant' || quoted.unitId !== input.unitId) {
     return undefined;
   }
 
@@ -472,7 +472,7 @@ export async function rememberOutboundAssistantThreadMessage(input: {
     return;
   }
   await input.store.remember({
-    scopeId: quoted.scopeId,
+    unitId: quoted.unitId,
     message: input.message,
     role: 'assistant',
     source: input.source,
@@ -491,7 +491,7 @@ async function parentRecordForRemember(
   if (input.role === 'assistant') {
     return quoted?.role === 'user' ? quoted : undefined;
   }
-  return quoted?.role === 'assistant' && quoted.scopeId === input.scopeId ? quoted : undefined;
+  return quoted?.role === 'assistant' && quoted.unitId === input.unitId ? quoted : undefined;
 }
 
 function conversationMessageFromRecord(record: AssistantThreadRecord): AssistantConversationMessage {

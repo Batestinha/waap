@@ -261,7 +261,7 @@ const shots = [
   ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
   ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
-  ['28-profile-usage', '/bots/units?runtimeBindingId=mara&scopeId=p-walk', 1200, 780],
+  ['28-profile-usage', '/bots/units?runtimeBindingId=mara&unitId=p-walk', 1200, 780],
   ['29-live-list-desktop', list, 1440, 1000],
   ['30-row-menu-known-unread', list, 1440, 1000, [menu(anaId)]],
   ['31-row-menu-unknown-unread', list, 1440, 1000, [menu(ruiId)]],

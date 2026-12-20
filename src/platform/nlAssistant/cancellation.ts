@@ -6,7 +6,7 @@ export interface AssistantRunRegistration {
   runtimeBindingId: string;
   chatId: string;
   actorIdentityId: string;
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   source: string;
@@ -24,7 +24,7 @@ export interface AssistantRunSnapshot {
   runtimeBindingId: string;
   chatId: string;
   actorIdentityId: string;
-  scopeId: string;
+  unitId: string;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   source: string;
@@ -49,7 +49,7 @@ export class AssistantRunRegistry {
       runtimeBindingId: input.runtimeBindingId,
       chatId: input.chatId,
       actorIdentityId: requiredIdentityId(input.actorIdentityId),
-      scopeId: input.scopeId,
+      unitId: input.unitId,
       ...(input.groupId ? { groupId: input.groupId } : {}),
       ...(input.groupWid ? { groupWid: input.groupWid } : {}),
       source: input.source,
@@ -111,7 +111,7 @@ function snapshot(entry: AssistantRunEntry): AssistantRunSnapshot {
     runtimeBindingId: entry.runtimeBindingId,
     chatId: entry.chatId,
     actorIdentityId: entry.actorIdentityId,
-    scopeId: entry.scopeId,
+    unitId: entry.unitId,
     ...(entry.groupId ? { groupId: entry.groupId } : {}),
     ...(entry.groupWid ? { groupWid: entry.groupWid } : {}),
     source: entry.source,

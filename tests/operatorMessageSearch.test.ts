@@ -28,7 +28,7 @@ describe('Chats message search', () => {
         crews: [{ id: 'crew', employerBindingId: 'owner', workers: [{ bindingId: 'worker' }] },
           { id: 'other-crew', employerBindingId: 'outsider', workers: [] }]
       } })) },
-      scopeAccountTransfer: { findMany: vi.fn(async () => []) }
+      unitAccountTransfer: { findMany: vi.fn(async () => []) }
     };
     const runtime = loadConfig({
       DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1',

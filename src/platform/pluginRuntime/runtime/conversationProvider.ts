@@ -1,4 +1,3 @@
-import { UnitResolver } from '../../governance/units/unitResolver';
 import type { PrismaClient } from '@prisma/client';
 import { conversationContract, type ConversationCapabilities, type ConversationExtension } from '../../../../packages/plugin-sdk/src/conversation';
 import { commandConversationExecution } from '../../../adminBot/router/commandConversation';
@@ -36,18 +35,18 @@ function capabilities(db: PrismaClient, config: AppConfig, runtime: LoadedPlugin
   const quota = new PrismaAssistantQuotaStore(db, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const store = new PrismaAssistantAccountRouteStore(db);
   const task = { pluginId, id: 'reply', locality: 'cloud-required' as const, tier: 'balanced' as const };
-  async function model(settings: AssistantConfig, scopeId: string): Promise<AssistantModel> {
-      const model = await createAssistantModelFromSettings(parseAssistantConfig(settings), config, { scopeId, db, store, task });
-      return { decide: input => model.decide(input), usageSummary: () => model.usageSummary?.(),
-        ...(model.classify ? { classify: model.classify.bind(model) } : {}), turnBudgetMs: model.turnBudgetMs };
-    }
+  async function model(settings: AssistantConfig, target: { unitId: string } | { profileId: string }): Promise<AssistantModel> {
+    const model = await createAssistantModelFromSettings(parseAssistantConfig(settings), config, { ...target, db, store, task });
+    return { decide: input => model.decide(input), usageSummary: () => model.usageSummary?.(),
+      ...(model.classify ? { classify: model.classify.bind(model) } : {}), turnBudgetMs: model.turnBudgetMs };
+  }
   return {
     log: logger.child({ pluginId }),
     async accountLabels() { return (await store.listActive()).map(row => row.label); },
     async profileVoice(unitId: string) {
       const bot = await db.bot.findUniqueOrThrow({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID }, select: { id: true } });
       const owner = { ownerBotId: bot.id, unitId };
-      return db.assistantScopePersonality.upsert({ where: { ownerBotId_unitId: owner },
+      return db.assistantUnitPersonality.upsert({ where: { ownerBotId_unitId: owner },
         create: { ...owner, mode: 'REVIEW' }, update: {}, select: { replyStyle: true } });
     },
     coreMessage: (key: string) => CORE_EN_MESSAGES[key],
@@ -60,12 +59,8 @@ function capabilities(db: PrismaClient, config: AppConfig, runtime: LoadedPlugin
     errorUsage: assistantErrorModelUsage,
     errorDetails: assistantErrorDetails,
     provider: (settings: AssistantConfig) => resolveAssistantModelProviderFromSettings(parseAssistantConfig(settings), store, task),
-    async modelForUnit(settings: AssistantConfig, unitId: string): Promise<AssistantModel> {
-      const profile = await new UnitResolver(db, config.RUNTIME_BINDING_ID).profileInContext(unitId);
-      if (!profile) throw new Error('No serving profile.');
-      return model(settings, profile);
-    },
-    model,
+    model: (settings: AssistantConfig, profileId: string) => model(settings, { profileId }),
+    modelForUnit: (settings: AssistantConfig, unitId: string) => model(settings, { unitId }),
     markRequester: markPrivateMessageRequester,
     delegated: isDelegatedCommandRunning,
     interactive: <T>(run: () => Promise<T>) => runWithPaceTier('interactive', run),

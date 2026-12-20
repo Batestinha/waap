@@ -21,7 +21,7 @@ function inheritingCoverage(): TopologyCoverageProvider {
     decide: vi.fn(async ({ root }) => ({
       kind: 'decided' as const,
       pluginId: COVERAGE_PLUGIN,
-      decision: { scopeIds: root.attachedScopes.map((scope) => scope.id), enroll: true, managementMode: 'inherit-root' as const }
+      decision: { unitIds: root.attachedScopes.map((scope) => scope.id), enroll: true, managementMode: 'inherit-root' as const }
     })),
     readPolicy: vi.fn(async () => ({ enabled: true, authorized: true, pluginId: COVERAGE_PLUGIN })),
     changePolicy: vi.fn(async ({ enabled }) => ({ enabled, authorized: enabled, pluginId: COVERAGE_PLUGIN }))
@@ -64,7 +64,7 @@ describe('group inspection commands', () => {
         chatId: GROUP_CHAT_ID,
         previousStatus: EnrollmentStatus.ENROLLED,
         previousManagementMode: ManagementMode.MANAGE,
-        previousScopeIds: ['scope-1'],
+        previousUnitIds: ['scope-1'],
         reason: 'absent from live discovery'
       })
     }));
@@ -1080,20 +1080,20 @@ describe('group inspection commands', () => {
       update: { inheritedFromCommunityGroupId: 'community-group', derivedByPluginId: COVERAGE_PLUGIN }
     });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-community',
+      unitId: 'scope-community',
       groupId: 'child-group',
       action: 'group.community.auto_enrolled',
       targetJson: expect.objectContaining({
         chatId: GROUP_CHAT_ID,
         communityChatId,
-        communityScopeId: 'scope-community',
+        communityUnitId: 'scope-community',
         previousStatus: EnrollmentStatus.DISCOVERED,
         newStatus: EnrollmentStatus.ENROLLED,
         mode: ManagementMode.MANAGE
       })
     }));
     expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-community',
+      unitId: 'scope-community',
       groupId: 'child-group',
       groupWid: GROUP_CHAT_ID,
       groupDisplayName: 'Child Group',
@@ -1489,7 +1489,7 @@ function groupRecord(input: {
           id: 'scope-1',
           name: 'Ops',
           kind: BotProfileKind.GROUP_BUNDLE,
-          parentScopeId: null,
+          parentProfileId: null,
           parent: null
         }
       }

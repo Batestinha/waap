@@ -38,7 +38,7 @@ function fixture(options: { chatId?: string; deliver?: boolean } = {}) {
   const context = {
     assistantConfig: parseAssistantConfig({ enabled: true, requireConfirmation: false }),
     actor: testMessageActor('requester@c.us', undefined, { identityId: 'requester' }),
-    scopeId: 'scope', plane: 'managed_group', invocation: group ? 'mention' : 'direct',
+    unitId: 'scope', plane: 'managed_group', invocation: group ? 'mention' : 'direct',
     chatSurface: group ? 'group' : 'private', threadRole: 'starter',
     message: { id: 'request', chatId, timestamp: new Date(), body: 'Make a crashpad poll' },
     context: { caller: { permission: { allowed: true } } }, flowEngine: engine

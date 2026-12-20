@@ -18,13 +18,15 @@ describe.skipIf(!url)('migration of scoped Onboarding wording', () => {
     const db = new PrismaClient({ datasourceUrl: scoped.href });
     try {
       await owner.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
-      await db.$executeRawUnsafe('CREATE TABLE "Scope" (id text PRIMARY KEY, "whatsAppAccountId" text)');
-      await db.$executeRawUnsafe(`CREATE TABLE "PluginInstance" (id text PRIMARY KEY, "pluginId" text, "scopeId" text,
-        enabled boolean DEFAULT false, "configJson" jsonb, "createdAt" timestamp DEFAULT now(), "updatedAt" timestamp DEFAULT now(), UNIQUE ("pluginId","scopeId"))`);
-      await db.$executeRawUnsafe(`CREATE TABLE "PluginDataRecord" (id text PRIMARY KEY, "pluginId" text, "scopeId" text,
-        key text, "valueJson" jsonb, "createdAt" timestamp DEFAULT now(), "updatedAt" timestamp DEFAULT now(), UNIQUE ("pluginId","scopeId",key))`);
+      await db.$executeRawUnsafe('CREATE TABLE "BotProfile" (id text PRIMARY KEY, "whatsAppAccountId" text)');
+      await db.$executeRawUnsafe('CREATE TABLE "UnitProfile" ("profileId" text PRIMARY KEY, "unitId" text, retired boolean DEFAULT false)');
+      await db.$executeRawUnsafe(`CREATE TABLE "PluginInstance" (id text PRIMARY KEY, "pluginId" text, "botProfileId" text,
+        enabled boolean DEFAULT false, "configJson" jsonb, "createdAt" timestamp DEFAULT now(), "updatedAt" timestamp DEFAULT now(), UNIQUE ("pluginId","botProfileId"))`);
+      await db.$executeRawUnsafe(`CREATE TABLE "PluginDataRecord" (id text PRIMARY KEY, "pluginId" text, "unitId" text,
+        key text, "valueJson" jsonb, "createdAt" timestamp DEFAULT now(), "updatedAt" timestamp DEFAULT now(), UNIQUE ("pluginId","unitId",key))`);
       for (const [scope, rules] of Object.entries({ parent: { text: 'Be kind.' }, empty: { text: '' }, inherit: null, conflict: { text: 'Old rule.' }, unrelated: { text: 'Other account.' } })) {
-        await db.$executeRaw`INSERT INTO "Scope" VALUES (${scope}, ${scope === 'unrelated' ? 'other' : 'account'})`;
+        await db.$executeRaw`INSERT INTO "BotProfile" VALUES (${scope}, ${scope === 'unrelated' ? 'other' : 'account'})`;
+        await db.$executeRaw`INSERT INTO "UnitProfile" ("profileId","unitId") VALUES (${scope}, ${"unit-" + (scope === "unrelated" ? "other" : "shared")})`;
         await db.pluginInstance.create({ data: { botProfileId: scope, pluginId: onb.pluginId, enabled: true,
           configJson: { greeting: 'Hello', ...(rules ? { rules } : {}) } } });
       }
@@ -33,7 +35,7 @@ describe.skipIf(!url)('migration of scoped Onboarding wording', () => {
       await migrateMemberRules(db, 'account', [onb]);
       expect(await db.pluginDataRecord.count()).toBe(3);
       await Promise.all([migrateMemberRules(db, 'account', [onb, admin]), migrateMemberRules(db, 'account', [onb, admin])]);
-      const get = (scopeId: string, pluginId: string) => db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId, botProfileId: scopeId } } });
+      const get = (unitId: string, pluginId: string) => db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId, botProfileId: unitId } } });
       expect(await get('parent', admin.pluginId)).toMatchObject({ enabled: false, configJson: { rulebook: [{ id: 'onboarding', text: 'Be kind.', checks: [] }] } });
       expect((await get('empty', admin.pluginId))?.configJson).toEqual({ rulebook: [] });
       expect(await get('inherit', admin.pluginId)).toBeNull();

@@ -172,7 +172,7 @@ function AccountDetail(props: {
               value={activeProfile ?? null} options={toolProfiles.map(p => ({ value: p.id, label: p.name }))}
               onChange={id => { const next = new URLSearchParams(params); next.set('toolProfile', id); setParams(next); }} />
           </ComboRow>}
-          {activeProfile && <ContextualExtensions {...props.routed} target="account" targetId={props.account.whatsAppAccountId} scopeId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
+          {activeProfile && <ContextualExtensions {...props.routed} target="account" targetId={props.account.whatsAppAccountId} profileId={activeProfile} runtimeBindingId={runtime.runtimeBindingId} />}
         </Section>
       </> : null}
       {accountHome && runtime && <Section boxed>

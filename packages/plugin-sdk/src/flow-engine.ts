@@ -54,10 +54,8 @@ export interface FlowSessionSnapshot {
   originChatId?: string | undefined;
   conversationChatId?: string | undefined;
   identityId: string;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   state: FlowState;
   expiresAt: Date;
 }
@@ -94,10 +92,8 @@ export interface FlowStartOptions {
   /** Immutable text delivered immediately before the first prompt. */
   initialPromptPreface?: string | undefined;
   initialPromptPrefaceMentions?: TemplateMessageMentions | undefined;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   /** Validated opaque choice ids for callers that already resolved a scope. */
   preselectedScopeChoiceIds?: string[] | undefined;
   initialData?: Record<string, unknown> | undefined;
@@ -158,10 +154,8 @@ export interface EventAnnouncementCard {
  * appears and keeps it matching the event: call it again with the new details after every change.
  */
 export interface EventAnnouncementInput {
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   /** The plugin's own stable key for this event. */
   eventKey: string;
   /** The WhatsApp ID (`…@g.us`) of the enrolled group that announces it. An announced event stays in its group. */
@@ -188,9 +182,9 @@ export interface PluginFlowEngine {
   /** Announce the owning plugin's event, or bring its announcement up to date. Repeating a call changes nothing. */
   announceEvent?(input: EventAnnouncementInput): Promise<EventAnnouncementStatus>;
   /** Cancel the owning plugin's announced event (the card shows it cancelled). An event never announced: nothing to do. */
-  cancelEventAnnouncement?(scopeId: string, eventKey: string): Promise<EventAnnouncementStatus>;
+  cancelEventAnnouncement?(unitId: string, eventKey: string): Promise<EventAnnouncementStatus>;
   /** Attendance on the owning plugin's associated WhatsApp event. */
-  getNativeEventAttendance?(scopeId: string, eventKey: string): Promise<{identityId: string; response: string; guests?: number; updatedAt: string}[]>;
+  getNativeEventAttendance?(unitId: string, eventKey: string): Promise<{identityId: string; response: string; guests?: number; updatedAt: string}[]>;
   registerDefinitionResolver(registration: FlowDefinitionResolverRegistration): void;
   startFlow(input: FlowStartInput): Promise<FlowStartResult>;
   getSessionSnapshot(sessionId: string): Promise<FlowSessionSnapshot | undefined>;

@@ -12,7 +12,7 @@ import type { RegisteredCommand } from './commandRouter';
 export interface HelpPermissionInput {
   actorIdentityId: string;
   action: string;
-  scopeId: string;
+  unitId: string;
   pluginId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -28,7 +28,7 @@ export interface HelpAvailabilityContext {
   accessPlanes: AccessPlane[];
   principals?: CommandPrincipal[] | undefined;
   actorIdentityId: string;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
@@ -36,7 +36,7 @@ export interface HelpAvailabilityContext {
   explainPermission?: ((input: HelpPermissionInput) => Promise<PluginPermissionExplanation>) | undefined;
   hasCurrentManagedGroupMembership?: ((input: {
     actorIdentityId: string;
-    scopeId?: string | undefined;
+    unitId?: string | undefined;
     groupId?: string | undefined;
     groupWid?: string | undefined;
     mode?: CurrentManagedGroupMembershipMode | undefined;
@@ -151,12 +151,12 @@ class HelpAvailabilityEvaluator {
 
     const requiresManagedGroup = metadata.requiresManagedGroup ?? metadata.plane === 'group_operation';
     if (requiresManagedGroup && (
-      !this.context.scopeId || (!this.context.groupId && !this.context.groupWid)
+      !this.context.unitId || (!this.context.groupId && !this.context.groupWid)
     )) {
       return false;
     }
     if (metadata.pluginId) {
-      if (!this.context.scopeId || !(await this.isPluginEnabled(metadata.pluginId))) {
+      if (!this.context.unitId || !(await this.isPluginEnabled(metadata.pluginId))) {
         return false;
       }
       if (
@@ -190,7 +190,7 @@ class HelpAvailabilityEvaluator {
     availability: HelpAvailabilityMetadata | undefined,
     pluginId: string
   ): Promise<boolean> {
-    if (!this.context.scopeId || !(await this.isPluginEnabled(pluginId))) {
+    if (!this.context.unitId || !(await this.isPluginEnabled(pluginId))) {
       return false;
     }
     if (!availability) {
@@ -239,15 +239,15 @@ class HelpAvailabilityEvaluator {
   }
 
   private async isPluginEnabled(pluginId: string): Promise<boolean> {
-    if (!this.context.catalog || !this.context.scopeId) {
+    if (!this.context.catalog || !this.context.unitId) {
       return false;
     }
-    const key = `${pluginId}:${this.context.scopeId}`;
+    const key = `${pluginId}:${this.context.unitId}`;
     const existing = this.pluginEnabled.get(key);
     if (existing) {
       return existing;
     }
-    const read = this.context.catalog.enabledFor(pluginId, this.context.scopeId).catch(() => false);
+    const read = this.context.catalog.enabledFor(pluginId, this.context.unitId).catch(() => false);
     this.pluginEnabled.set(key, read);
     return read;
   }
@@ -259,7 +259,7 @@ class HelpAvailabilityEvaluator {
     try {
       return await this.context.hasCurrentManagedGroupMembership({
         actorIdentityId: this.context.actorIdentityId,
-        ...(this.context.scopeId ? { scopeId: this.context.scopeId } : {}),
+        ...(this.context.unitId ? { unitId: this.context.unitId } : {}),
         ...(this.context.groupId ? { groupId: this.context.groupId } : {}),
         ...(this.context.groupWid ? { groupWid: this.context.groupWid } : {}),
         ...(mode ? { mode } : {})
@@ -279,7 +279,7 @@ class HelpAvailabilityEvaluator {
     allowMemberConfigPath?: string | undefined;
     allowedByDefault?: boolean | undefined;
   }): Promise<boolean> {
-    if (!this.context.explainPermission || !this.context.scopeId) {
+    if (!this.context.explainPermission || !this.context.unitId) {
       return false;
     }
     const allowCurrentManagedGroupMember = input.allowMember === true ||
@@ -293,7 +293,7 @@ class HelpAvailabilityEvaluator {
       const decision = await this.context.explainPermission({
         actorIdentityId: this.context.actorIdentityId,
         action: input.permission,
-        scopeId: this.context.scopeId,
+        unitId: this.context.unitId,
         ...(input.pluginId ? { pluginId: input.pluginId } : {}),
         ...(this.context.groupId ? { groupId: this.context.groupId } : {}),
         ...(this.context.groupWid ? { groupWid: this.context.groupWid } : {}),
@@ -312,17 +312,17 @@ class HelpAvailabilityEvaluator {
   }
 
   private async pluginConfig(pluginId: string): Promise<Record<string, unknown>> {
-    if (!this.context.catalog || !this.context.scopeId) {
+    if (!this.context.catalog || !this.context.unitId) {
       return {};
     }
-    const key = `${pluginId}:${this.context.scopeId}:${this.context.actorIdentityId}`;
+    const key = `${pluginId}:${this.context.unitId}:${this.context.actorIdentityId}`;
     const existing = this.configs.get(key);
     if (existing) {
       return existing;
     }
     const read = this.context.catalog.configFor(
       pluginId,
-      this.context.scopeId,
+      this.context.unitId,
       this.context.actorIdentityId
     ).catch(() => ({}));
     this.configs.set(key, read);

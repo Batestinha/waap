@@ -1,10 +1,10 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { botJobQueueFor, type BotJobQueue } from '../jobs/queue';
 import {
-  applyScopeAccountTransfer,
-  planScopeAccountTransfer,
-  rollbackScopeAccountTransfer,
-  type ScopeTransferReceipt, type ScopeTransferHostRoles } from '../governance/scopes/scopeAccountTransfer';
+  applyUnitAccountTransfer,
+  planUnitAccountTransfer,
+  rollbackUnitAccountTransfer,
+  type ScopeTransferReceipt, type ScopeTransferHostRoles } from '../governance/scopes/unitAccountTransfer';
 import { moveScopeJobs, planScopeJobs } from '../governance/scopes/accountReplacement';
 
 /**
@@ -17,7 +17,7 @@ import { moveScopeJobs, planScopeJobs } from '../governance/scopes/accountReplac
 export interface ScopeTransferSteps {
   jobs?: { at: string; moved: number; skipped: number; dropped: Array<{ id: string | undefined; type: string }>; renumbered: Array<{ from: string; to: string | undefined }> } | undefined;
   data?: { at: string; targetDir: string; backupDir: string; copied: number } | undefined;
-  copy?: { at: string; copyScopeId: string } | undefined;
+  copy?: { at: string; copyUnitId: string } | undefined;
 }
 
 const stepsKey = (transferId: string) => `scopeTransfer.steps.${transferId}`;
@@ -31,8 +31,8 @@ export class ScopeTransferConsole {
   ) {}
 
   /** Everything the page shows for one scope: owner, candidate bots, the plan for a chosen target, and past transfers with their step state. */
-  async overview(input: { scopeId: string; toBindingId?: string | undefined }) {
-    const scope = await this.db.unit.findFirstOrThrow({ where: { id: input.scopeId, kind: { not: 'ACCOUNT' } }, select: { id: true, name: true, whatsAppAccountId: true } });
+  async overview(input: { unitId: string; toBindingId?: string | undefined }) {
+    const scope = await this.db.unit.findFirstOrThrow({ where: { id: input.unitId, kind: { not: 'ACCOUNT' } }, select: { id: true, name: true, whatsAppAccountId: true } });
     const bindings = await this.db.runtimeBinding.findMany({
       where: { id: { startsWith: 'bot-' } },
       select: { id: true, displayName: true, whatsAppAccountId: true, desiredRunning: true, autoRecoverEnabled: true,
@@ -40,12 +40,12 @@ export class ScopeTransferConsole {
       orderBy: { id: 'asc' }
     });
     const owner = bindings.filter((binding) => binding.whatsAppAccountId === scope.whatsAppAccountId);
-    const transfers = await this.db.scopeAccountTransfer.findMany({
-      where: { scopeId: scope.id }, orderBy: { createdAt: 'desc' }, take: 10,
+    const transfers = await this.db.unitAccountTransfer.findMany({
+      where: { unitId: scope.id }, orderBy: { createdAt: 'desc' }, take: 10,
       select: { id: true, status: true, fromBindingId: true, toBindingId: true, actor: true, reason: true, createdAt: true, receiptJson: true }
     });
     const steps = await this.stepsFor(transfers.map((transfer) => transfer.id));
-    const plan = input.toBindingId ? await planScopeAccountTransfer(this.db, { scopeId: scope.id, toBindingId: input.toBindingId, hostRoles: this.options.hostRoles }) : null;
+    const plan = input.toBindingId ? await planUnitAccountTransfer(this.db, { unitId: scope.id, toBindingId: input.toBindingId, hostRoles: this.options.hostRoles }) : null;
     const jobs = owner[0] ? await this.withQueue(owner[0].id, (queue) => planScopeJobs(queue, [scope.id])).catch(() => null) : null;
     return {
       scope,
@@ -59,12 +59,12 @@ export class ScopeTransferConsole {
     };
   }
 
-  apply(input: { scopeId: string; toBindingId: string; fingerprint: string; reason: string }) {
-    return applyScopeAccountTransfer(this.db, { ...input, actor: this.options.actor(), hostRoles: this.options.hostRoles });
+  apply(input: { unitId: string; toBindingId: string; fingerprint: string; reason: string }) {
+    return applyUnitAccountTransfer(this.db, { ...input, actor: this.options.actor(), hostRoles: this.options.hostRoles });
   }
 
   rollback(input: { transferId: string; reason: string }) {
-    return rollbackScopeAccountTransfer(this.db, { ...input, actor: this.options.actor() });
+    return rollbackUnitAccountTransfer(this.db, { ...input, actor: this.options.actor() });
   }
 
   /** Moves the scope's queued plugin jobs for an applied transfer; offered for every transfer, not only account replacements. */
@@ -73,14 +73,14 @@ export class ScopeTransferConsole {
     const receipt = transfer.receiptJson as Partial<ScopeTransferReceipt> | null;
     const drop = new Set(input.drop ?? []);
     const result = await this.withQueue(transfer.fromBindingId, (source) => this.withQueue(transfer.toBindingId, (target) => moveScopeJobs({
-      source, target, scopeIds: [transfer.scopeId], groupMap: new Map(Object.entries(receipt?.groupMap ?? {})), drop
+      source, target, unitIds: [transfer.unitId], groupMap: new Map(Object.entries(receipt?.groupMap ?? {})), drop
     })));
     await this.recordStep(transfer.id, { jobs: { at: new Date().toISOString(), ...result } });
     return result;
   }
 
   private async appliedTransfer(transferId: string) {
-    const transfer = await this.db.scopeAccountTransfer.findUniqueOrThrow({ where: { id: transferId } });
+    const transfer = await this.db.unitAccountTransfer.findUniqueOrThrow({ where: { id: transferId } });
     if (transfer.status !== 'applied') throw Object.assign(new Error(`Transfer ${transfer.id} is ${transfer.status}.`), { statusCode: 409 });
     return transfer;
   }

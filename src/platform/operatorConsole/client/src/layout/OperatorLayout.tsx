@@ -129,7 +129,7 @@ export function OperatorLayout(props: {
     if (!conversationSplit) parent = activePage.path + '?' + conversationBackSearch(params);
   } else if (activePage?.renderer === 'pluginExtension' || activePage?.renderer === 'pluginTool') {
     const settings = props.pages.find(page => page.renderer === 'pluginSettings' && page.rendererOptions?.pluginId === activePage.rendererOptions?.pluginId);
-    if (settings) { fallback.set('tab', 'extensions'); if (params.has('scopeId')) fallback.set('scopeId', params.get('scopeId')!); parent = settings.path + '?' + fallback; }
+    if (settings) { fallback.set('tab', 'extensions'); if (params.has('profileId')) fallback.set('profileId', params.get('profileId')!); parent = settings.path + '?' + fallback; }
   } else if (activePage?.rendererOptions?.accountSetting && accounts.settingsPage) parent = accounts.settingsPage.path + '?' + fallback;
   else if (activePage?.renderer === 'pluginCatalog' && params.has('plugin')) {
     const directory = new URLSearchParams(params);
@@ -140,15 +140,15 @@ export function OperatorLayout(props: {
   else if (activePage?.navHidden && activePage.navParentId) {
     const parentPage = props.pages.find(page => page.id === activePage.navParentId);
     if (parentPage) {
-      const scopeId = params.get('scopeId');
-      if (scopeId && parentPage.renderer === 'scopes') fallback.set('scopeId', scopeId);
+      const profileId = params.get('profileId');
+      if (profileId && parentPage.renderer === 'scopes') fallback.set('profileId', profileId);
       parent = routeForPage(parentPage) + (fallback.size ? '?' + fallback : '');
       // The profile list can have an implicit runtime. Restore its exact history entry when possible.
-      if (scopeId && origin.split('?')[0] === parentPage.path &&
-          new URLSearchParams(origin.split('?')[1]).get('scopeId') === scopeId) parent = origin;
+      if (profileId && origin.split('?')[0] === parentPage.path &&
+          new URLSearchParams(origin.split('?')[1]).get('profileId') === profileId) parent = origin;
     }
   }
-  else if (activePage && ['unitId','scopeId','chatId','person','operationId','crewId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
+  else if (activePage && ['unitId','profileId','chatId','person','operationId','crewId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   const accountDetailHasBack = activePage?.renderer === 'whatsAppAccountsProviders' && selected &&
     ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
   const isDetail = Boolean(parent || activePage?.navHidden && activePage.navParentId || accountDetailHasBack);
@@ -164,8 +164,8 @@ export function OperatorLayout(props: {
       return true;
     }
     if (returnPage && parent === target) return false;
-    if ((activePage?.renderer === 'pluginCatalog' && next.has('plugin')) || (activePage?.renderer === 'scopes' && next.has('scopeId'))) {
-      for (const key of ['scopeId', 'plugin', 'tab']) next.delete(key);
+    if ((activePage?.renderer === 'pluginCatalog' && next.has('plugin')) || (activePage?.renderer === 'scopes' && next.has('profileId'))) {
+      for (const key of ['profileId', 'plugin', 'tab']) next.delete(key);
       if (activePage.renderer === 'scopes') next.set('view', 'list');
       returnFocus.current = true;
       navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
@@ -223,9 +223,9 @@ export function OperatorLayout(props: {
   }, [workspaceId, activePage?.renderer, location.pathname, location.search]);
   const hrefFor = (page: OperatorConsolePageDescriptor, reopen = false) => {
     if (page.accountNavigation || page.rendererOptions?.reopenAtRoot === true) return routeForPage(page);
-    if (!reopen && activePage?.navParentId === page.id && params.has('scopeId')) {
+    if (!reopen && activePage?.navParentId === page.id && params.has('profileId')) {
       const parentParams = new URLSearchParams(fallback);
-      parentParams.set('scopeId', params.get('scopeId')!);
+      parentParams.set('profileId', params.get('profileId')!);
       return routeForPage(page) + '?' + parentParams;
     }
     const saved = page.workspace && (page.workspace.id === workspaceId ? url : visited.current.get(page.workspace.id));
@@ -308,14 +308,10 @@ export function OperatorLayout(props: {
     if (employer.whatsAppAccountId) { next.delete('session'); next.set('account', employer.id); }
     navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
   }, [crewPicker, anchor, selectedBindingId, accounts.accounts, location.pathname, location.search, navigate]);
-  const selectCrew = (employerBindingId: string, sender?: string) => {
+  const selectCrew = (employerBindingId: string) => {
     const employer = accounts.accounts.find(account => account.runtimes.some(runtime => runtime.runtimeBindingId === employerBindingId));
     if (!employer) return;
-    if (employer.id === selected?.id) {
-      const next = new URLSearchParams(location.search);
-      if (sender) next.set('as', sender); else next.delete('as');
-      navigate({ pathname: location.pathname, search: next.toString() });
-    } else accounts.selectAccount(employer, false, sender ? { as: sender } : undefined);
+    if (employer.id !== selected?.id) accounts.selectAccount(employer);
   };
   const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
   const drawer = isMobile && <Sheet open={mobileNav} onOpenChange={setMobileNav}>
@@ -335,8 +331,8 @@ export function OperatorLayout(props: {
     </SheetContent>
   </Sheet>;
   const crewContext = !machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
-    bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? params.get('as') : null}
-    onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
+    bots={bots} selectedBindingId={selectedBindingId}
+    onSelectCrew={crew => selectCrew(crew.employerBindingId)}
     onSelectMember={member => accounts.selectAccount(member.account)}
     onSelectAccount={account => accounts.selectAccount(account)} /> : null;
   const pageScope = !machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
@@ -393,10 +389,12 @@ export function OperatorLayout(props: {
           <AdwaitaHeaderBar end={!isMobile && !sidebarHidden && accountMenu} title={
             <div className="operator-sidebar-brand"><WaapMark size={24} /><strong className="operator-product-name">{props.manifest.product.name}</strong></div>
           } />
+          <div className="sidebar-destinations">
           <h2 className="pref-nav-label">Workspaces</h2>
           {workspaceLinks}
           {sidebarPages}
           {extraPages.length > 0 && <><h2 className="pref-nav-label">Other</h2>{otherLinks}</>}
+          </div>
           {!isMobile && !sidebarHidden && <footer className="pref-account">
             {crewContext}
             <div className="pref-remote" ref={setToolsSlot} />

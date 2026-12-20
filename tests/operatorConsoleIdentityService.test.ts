@@ -53,7 +53,7 @@ describe('operator-console authoritative Topomare actor identity', () => {
       plane: 'plugin-scope-config',
       storageKind: 'plugin-scope-config',
       runtimeBindingId: 'runtime-1',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       clear: true,
       sensitive: true
     });
@@ -61,14 +61,14 @@ describe('operator-console authoritative Topomare actor identity', () => {
     expect(auditCreate).toHaveBeenCalledWith({
       data: {
         actorIdentityId: 'operator-console-actor',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         action: 'operator_console.plugin_config.update',
         targetJson: {
           controlId: 'plugin.example.secret',
           plane: 'plugin-scope-config',
           storageKind: 'plugin-scope-config',
           runtimeBindingId: 'runtime-1',
-          scopeId: 'scope-1'
+          unitId: 'scope-1'
         },
         metadataJson: {
           source: 'operator-console',

@@ -65,7 +65,7 @@ describe('PluginActionExecutor', () => {
     });
     expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({
       chatId: 'group@g.us',
-      payload: { kind: 'text', text: '', messageSlot: { key, scopeId: 'scope-1' } }
+      payload: { kind: 'text', text: '', messageSlot: { key, unitId: 'scope-1' } }
     }));
   });
 
@@ -923,7 +923,7 @@ describe('PluginActionExecutor', () => {
     ]);
     expect(afterMessageSend).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'official.nl-assistant',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       action: expect.objectContaining({
         type: 'message.sendText',
         text: 'assistant answer'
@@ -1024,7 +1024,7 @@ describe('PluginActionExecutor', () => {
       expect(outcome).toMatchObject({ type: 'group.removeParticipant', status: 'deferred', reason: expect.stringContaining('held by the account’s pace') });
       expect(queue.add).toHaveBeenCalledWith('plugin.deferredAction', expect.objectContaining({
         type: 'plugin.deferredAction',
-        payload: expect.objectContaining({ pluginId: 'test.plugin', scopeId: 'scope-1', groupWid: 'group@g.us', action: removal, intent: expect.any(String) })
+        payload: expect.objectContaining({ pluginId: 'test.plugin', unitId: 'scope-1', groupWid: 'group@g.us', action: removal, intent: expect.any(String) })
       }), expect.objectContaining({ attempts: 1 }));
       const delay = (queue.add.mock.calls[0]![2] as { delay: number }).delay;
       expect(delay).toBeGreaterThanOrEqual(39_000);
@@ -1472,7 +1472,7 @@ describe('PluginActionExecutor', () => {
       childChatId: 'mock-created-community-subgroup-3@g.us',
       parentCommunityChatId: 'community@g.us',
       displayName: 'Child Crew',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       metadataSource: 'plugin.action.community.createChildGroup',
       transport
     });
@@ -1782,14 +1782,14 @@ describe('PluginActionExecutor', () => {
 
     await executor.execute({
       ...baseInput(['group.dismantle']),
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       managementMode: 'MANAGE',
       action: { type: 'group.dismantle', groupWid: 'group@g.us', reason: 'cleanup' }
     });
 
     expect(transport.sentMessages).toEqual([]);
     expect(dismantleManagedGroup).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'group@g.us',
       source: {
         kind: 'plugin_action',
@@ -1821,14 +1821,14 @@ describe('PluginActionExecutor', () => {
 
     await executor.execute({
       ...baseInput(['community.dismantle']),
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       managementMode: 'MANAGE',
       action: { type: 'community.dismantle', groupWid: 'community@g.us', reason: 'cleanup' }
     });
 
     expect(transport.sentMessages).toEqual([]);
     expect(dismantleCommunity).toHaveBeenCalledWith({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       chatId: 'community@g.us',
       source: {
         kind: 'plugin_action',
@@ -2427,7 +2427,7 @@ function baseInput(dangerousActions: string[], backgroundJobs: string[] = []) {
   return {
     pluginId: 'test.plugin',
     manifest: manifest(dangerousActions, backgroundJobs),
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     actorIdentityId: 'identity-actor',
     groupId: 'group-1',
     groupWid: 'group@g.us'

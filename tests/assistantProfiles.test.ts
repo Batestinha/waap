@@ -4,7 +4,7 @@ import type { PrivateContext } from '../src/platform/governance/units/privateCon
 
 const context = (unitId: string, botProfileId: string, label: string, source: PrivateContext['source'] = 'COMMUNITY'): PrivateContext =>
   ({ key: `${source}:${unitId}:${botProfileId}`, source, unitId, botProfileId, label });
-const target = (id: string, scopeId: string, displayName: string) => ({ id, scopeId, displayName, matchNames: [displayName], groupId: `g-${id}` });
+const target = (id: string, unitId: string, displayName: string) => ({ id, unitId, displayName, matchNames: [displayName], groupId: `g-${id}` });
 
 const walking = context('u-walk', 'p-walk', 'Walking club · Walking club');
 const groupFive = context('u-walk', 'p-five', 'Walking club · Group 5');
@@ -47,6 +47,6 @@ describe('the private assistant follows profiles (Bot Profiles v2)', () => {
     expect(rememberedAssistantTarget(offered, privateOnly)).toBeUndefined();
     expect(rememberedAssistantTarget(offered, undefined)).toBeUndefined();
     expect(contextForAssistantTarget(offered[1]!, [walking, groupFive])).toBe(groupFive);
-    expect(contextForAssistantTarget({ scopeId: 'u-walk' }, [walking])).toBeUndefined();
+    expect(contextForAssistantTarget({ unitId: 'u-walk' }, [walking])).toBeUndefined();
   });
 });

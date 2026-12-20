@@ -46,7 +46,7 @@ describe('operational group recovery', () => {
     const run = vi.fn();
     await expect(fixture.assignments.command(chatId, pluginId, 'work', run, intent)).resolves.toBe(true);
     expect(fixture.db.operationalWork.createMany).toHaveBeenCalledExactlyOnceWith({ skipDuplicates: true, data: [{
-      assignmentId: 'duty', workKey: 'work', observedBindingId: servingBinding, observedRevision: 7, observedScopeId: 'unit',
+      assignmentId: 'duty', workKey: 'work', observedBindingId: servingBinding, observedRevision: 7, observedUnitId: 'unit',
       recoveryJson: intent, expiresAt: expect.any(Date), localReplayOnly: false
     }] });
     expect(fixture.db.operationalWork.updateMany).not.toHaveBeenCalled();
@@ -58,7 +58,7 @@ describe('operational group recovery', () => {
     const run = vi.fn(async () => undefined);
     const prepare = vi.fn(async () => run);
     await fixture.assignments.recover(prepare);
-    expect(prepare).toHaveBeenCalledWith(intent, fixture.work, expect.objectContaining({ scopeId: 'unit', botProfileId: 'profile' }));
+    expect(prepare).toHaveBeenCalledWith(intent, fixture.work, expect.objectContaining({ unitId: 'unit', botProfileId: 'profile' }));
     expect(run).toHaveBeenCalledOnce();
     expect(fixture.db.operationalWork.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ id: fixture.work.id, actorId: servingBinding, fence: 3, revision: 7, state: 'LEASED' }),
@@ -85,7 +85,7 @@ describe('operational group recovery', () => {
   it.each(['revision', 'scope', 'job-origin'] as const)('leaves work untouched when %s changed', async constraint => {
     const fixture = setup();
     if (constraint === 'revision') fixture.work.observedRevision = 6;
-    if (constraint === 'scope') fixture.work.observedScopeId = 'other-unit';
+    if (constraint === 'scope') fixture.work.observedUnitId = 'other-unit';
     if (constraint === 'job-origin') fixture.work.recoveryJson = { kind: 'job', jobId: 'job', queuedAt: +now, pluginId };
     const prepare = vi.fn();
     await fixture.assignments.recover(prepare);
@@ -140,7 +140,7 @@ function setup() {
     routeKind: 'crew', routeId: 'crew', revision: 7, active: true, createdAt: now, updatedAt: now };
   const work: OperationalWork & { assignment: OperationalAssignment } = { id: 'owed-work', assignmentId: assignment.id,
     assignment, workKey: 'work', state: 'WAITING', actorId: null, fence: 2, revision: null, leaseUntil: null,
-    observedBindingId: observedBinding, observedRevision: 7, observedScopeId: 'unit',
+    observedBindingId: observedBinding, observedRevision: 7, observedUnitId: 'unit',
     recoveryJson: intent, localReplayOnly: false, expiresAt: new Date(+now + 30 * 60_000), createdAt: now, updatedAt: now };
   let ready = true;
   let delegate = false;

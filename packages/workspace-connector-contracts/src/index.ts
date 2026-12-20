@@ -77,7 +77,7 @@ export const WorkspaceConnectorInvocationSchema = z.object({
   catalogRevision: z.number().int().nonnegative(),
   catalogDigestSha256: sha256,
   capabilityId: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   chatId: opaqueId,
   surface: z.enum(['private', 'group']),
   locale: z.string().trim().min(2).max(35),
@@ -95,7 +95,7 @@ export const WorkspaceConnectorSessionContinuationSchema = z.object({
   catalogDigestSha256: sha256,
   sessionId: opaqueId,
   capabilityId: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   chatId: opaqueId,
   surface: z.enum(['private', 'group']),
   locale: z.string().trim().min(2).max(35),
@@ -170,7 +170,7 @@ export const WorkspaceConnectorProjectionReplaceSchema = z.object({
   protocolVersion: z.literal(WORKSPACE_CONNECTOR_PROTOCOL_VERSION),
   installationId: id,
   capabilityId: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   resourceKey: id,
   generation: z.number().int().positive(),
   payloadSha256: sha256,
@@ -186,7 +186,7 @@ export const WorkspaceConnectorProjectionReplaceSchema = z.object({
 export const WorkspaceConnectorProjectionReceiptSchema = z.object({
   protocolVersion: z.literal(WORKSPACE_CONNECTOR_PROTOCOL_VERSION),
   capabilityId: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   resourceKey: id,
   generation: z.number().int().positive(),
   payloadSha256: sha256,
@@ -194,12 +194,12 @@ export const WorkspaceConnectorProjectionReceiptSchema = z.object({
 }).strict();
 
 export const WorkspaceConnectorDeliverySchema = z.object({
-  origin: z.object({ capabilityId: id, scopeId: opaqueId }).strict().optional(),
+  origin: z.object({ capabilityId: id, unitId: opaqueId }).strict().optional(),
   protocolVersion: z.literal(WORKSPACE_CONNECTOR_PROTOCOL_VERSION),
   deliveryId: opaqueId,
   target: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('identity'), identityId: opaqueId }).strict(),
-    z.object({ kind: z.literal('scope'), scopeId: opaqueId }).strict()
+    z.object({ kind: z.literal('scope'), unitId: opaqueId }).strict()
   ]),
   action: z.discriminatedUnion('kind', [replyAction, openUrlAction]),
   idempotencyKey: opaqueId,
@@ -369,20 +369,20 @@ export const WorkspaceConnectorCatalogV2Schema = z.object({
 export const WorkspaceConnectorScopeEvidenceV2Schema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('group_membership'),
-    scopeId: opaqueId,
+    unitId: opaqueId,
     groupChatId: opaqueId,
     actorIsCurrentMember: z.literal(true),
     checkedAt: z.string().datetime()
   }).strict(),
   z.object({
     kind: z.literal('private_resolution'),
-    scopeId: opaqueId,
+    unitId: opaqueId,
     basis: z.enum(['managed_scope_membership', 'connector_binding']),
     checkedAt: z.string().datetime()
   }).strict(),
   z.object({
     kind: z.literal('system_projection'),
-    scopeId: opaqueId,
+    unitId: opaqueId,
     checkedAt: z.string().datetime()
   }).strict()
 ]);
@@ -404,7 +404,7 @@ export const WorkspaceConnectorInvocationV2Schema = z.object({
   catalogRevision: z.number().int().nonnegative(),
   catalogDigestSha256: sha256,
   capabilityId: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   origin: WorkspaceConnectorConversationPointV2Schema,
   current: WorkspaceConnectorConversationPointV2Schema,
   scopeEvidence: WorkspaceConnectorScopeEvidenceV2Schema,
@@ -416,10 +416,10 @@ export const WorkspaceConnectorInvocationV2Schema = z.object({
   arguments: z.array(z.string().max(2_000)).max(64),
   capabilityContext: WorkspaceConnectorCapabilityContextV2Schema.optional()
 }).strict().superRefine((value, context) => {
-  if (value.scopeEvidence.scopeId !== value.scopeId) {
+  if (value.scopeEvidence.unitId !== value.unitId) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['scopeEvidence', 'scopeId'],
+      path: ['scopeEvidence', 'unitId'],
       message: 'scope evidence must bind the invocation scope'
     });
   }
@@ -451,7 +451,7 @@ export const WorkspaceConnectorSessionContinuationV2Schema = z.object({
   catalogDigestSha256: sha256,
   sessionId: opaqueId,
   capabilityId: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   origin: WorkspaceConnectorConversationPointV2Schema,
   current: WorkspaceConnectorConversationPointV2Schema,
   scopeEvidence: WorkspaceConnectorScopeEvidenceV2Schema,
@@ -462,10 +462,10 @@ export const WorkspaceConnectorSessionContinuationV2Schema = z.object({
   input: WorkspaceConnectorSessionInputV2Schema,
   capabilityContext: WorkspaceConnectorCapabilityContextV2Schema.optional()
 }).strict().superRefine((value, context) => {
-  if (value.scopeEvidence.scopeId !== value.scopeId) {
+  if (value.scopeEvidence.unitId !== value.unitId) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['scopeEvidence', 'scopeId'],
+      path: ['scopeEvidence', 'unitId'],
       message: 'scope evidence must bind the continuation scope'
     });
   }
@@ -480,7 +480,7 @@ export const WorkspaceConnectorActionRouteV2Schema = z.discriminatedUnion('kind'
   }).strict(),
   z.object({
     kind: z.literal('scope_chat'),
-    scopeId: opaqueId,
+    unitId: opaqueId,
     chatId: opaqueId
   }).strict()
 ]);
@@ -610,7 +610,7 @@ export const WorkspaceConnectorAmbientEventV2Schema = z.object({
   triggerId: id,
   capabilityId: id,
   eventType: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   origin: WorkspaceConnectorConversationPointV2Schema,
   scopeEvidence: WorkspaceConnectorScopeEvidenceV2Schema,
   locale: z.string().trim().min(2).max(35),
@@ -620,10 +620,10 @@ export const WorkspaceConnectorAmbientEventV2Schema = z.object({
   observedAt: z.string().datetime(),
   payload: z.unknown()
 }).strict().superRefine((value, context) => {
-  if (value.scopeEvidence.scopeId !== value.scopeId) {
+  if (value.scopeEvidence.unitId !== value.unitId) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ['scopeEvidence', 'scopeId'],
+      path: ['scopeEvidence', 'unitId'],
       message: 'scope evidence must bind the ambient event scope'
     });
   }
@@ -703,7 +703,7 @@ const deliveryMediaActionV2 = z.object({
 export const WorkspaceConnectorStartSessionActionV2Schema = z.object({
   kind: z.literal('start_session'),
   capabilityId: id,
-  scopeId: opaqueId,
+  unitId: opaqueId,
   session: WorkspaceConnectorSessionDescriptorV2Schema,
   prompt: z.string().min(1).max(8_000),
   choices: z.array(z.object({ id: opaqueId, label: z.string().min(1).max(160) }).strict()).min(1).max(20)
@@ -714,13 +714,13 @@ export const WorkspaceConnectorPluginNoticeSchema = z.object({
 }).strict();
 
 export const WorkspaceConnectorDeliveryV2Schema = z.object({
-  origin: z.object({ capabilityId: id, scopeId: opaqueId }).strict().optional(),
+  origin: z.object({ capabilityId: id, unitId: opaqueId }).strict().optional(),
   protocolVersion: z.literal(WORKSPACE_CONNECTOR_PROTOCOL_VERSION_V2),
   deliveryId: opaqueId,
   target: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('identity'), identityId: opaqueId }).strict(),
-    z.object({ kind: z.literal('scope'), scopeId: opaqueId }).strict(),
-    z.object({ kind: z.literal('scope_chat'), scopeId: opaqueId, chatId: opaqueId }).strict()
+    z.object({ kind: z.literal('scope'), unitId: opaqueId }).strict(),
+    z.object({ kind: z.literal('scope_chat'), unitId: opaqueId, chatId: opaqueId }).strict()
   ]),
   action: z.discriminatedUnion('kind', [replyActionV2.omit({ route: true }), openUrlActionV2.omit({ route: true }), deliveryMediaActionV2, WorkspaceConnectorStartSessionActionV2Schema, WorkspaceConnectorPluginNoticeSchema]),
   sequence: z.object({
@@ -756,7 +756,7 @@ export const WorkspaceConnectorScopeDirectoryReplaceV2Schema = z.object({
   payloadSha256: sha256,
   idempotencyKey: opaqueId,
   scopes: z.array(z.object({
-    scopeId: opaqueId,
+    unitId: opaqueId,
     label: z.string().trim().min(1).max(240),
     chats: z.array(z.object({
       chatId: opaqueId,
@@ -782,7 +782,7 @@ export const WorkspaceScopeMembershipReplaceV1Schema = z.object({
   payloadSha256: sha256,
   idempotencyKey: opaqueId,
   scopes: z.array(z.object({
-    scopeId: opaqueId,
+    unitId: opaqueId,
     memberIdentityIds: z.array(opaqueId).max(50_000)
       .refine((values) => new Set(values).size === values.length, {
         message: 'member identity IDs must be unique'
@@ -820,16 +820,16 @@ export const WorkspaceScopeMembershipReplaceV1Schema = z.object({
     }
   })).max(5_000)
 }).strict().superRefine((value, context) => {
-  const scopeIds = new Set<string>();
+  const unitIds = new Set<string>();
   for (const [index, scope] of value.scopes.entries()) {
-    if (scopeIds.has(scope.scopeId)) {
+    if (unitIds.has(scope.unitId)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['scopes', index, 'scopeId'],
+        path: ['scopes', index, 'unitId'],
         message: 'scope IDs must be unique'
       });
     }
-    scopeIds.add(scope.scopeId);
+    unitIds.add(scope.unitId);
   }
 });
 

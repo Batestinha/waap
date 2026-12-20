@@ -102,7 +102,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig,
       db,
       config,
-      scopeId: 'scope-blocked',
+      unitId: 'scope-blocked',
       calendarId: 'events'
     })).rejects.toThrow(
       'Calendar publication for scope scope-blocked is blocked until authoritative ownership is assigned for events: event-unresolved.'
@@ -142,7 +142,7 @@ describe('official.community-events authoritative calendar publication', () => {
       calendarOwnershipStatus: 'assigned'
     }));
     insertEvent(db, eventRecord('evt-other-scope', {
-      scopeId: 'scope-other',
+      unitId: 'scope-other',
       calendarId: 'events',
       calendarOwnershipStatus: 'assigned'
     }));
@@ -163,7 +163,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig,
       db,
       config,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     })).resolves.toBeUndefined();
 
@@ -236,7 +236,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig,
       db: firstDb,
       config,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     });
     await firstPostStarted;
@@ -252,7 +252,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig,
       db: secondDb,
       config,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     });
     releaseFirstPost();
@@ -317,7 +317,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: testAppConfig(rootDir),
       db,
       config,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     })).resolves.toMatchObject({ ok: false });
     expect(getEventCalendarPublicationGeneration(db, 'scope-target', 'events')).toMatchObject({
@@ -329,7 +329,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: testAppConfig(rootDir),
       db,
       config,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events',
       requestGeneration: false
     })).resolves.toMatchObject({ ok: true });
@@ -384,14 +384,14 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: testAppConfig(rootDir, 'old-deployment-secret'),
       db,
       config,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     })).resolves.toMatchObject({ ok: false });
     await expect(writePublishAndRecordScopeCalendar({
       appConfig: testAppConfig(rootDir, 'current-deployment-secret'),
       db,
       config,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events',
       requestGeneration: false
     })).resolves.toMatchObject({ ok: true });
@@ -460,13 +460,13 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: testAppConfig(rootDir),
       db: firstDb,
       config: firstConfig,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     });
     await firstPostStarted;
     const newerFingerprint = eventCalendarPublicationConfigFingerprint(secondConfig, 'events');
     ensureEventCalendarPublicationConfiguration(secondDb, {
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events',
       fingerprint: newerFingerprint
     });
@@ -486,7 +486,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: testAppConfig(rootDir),
       db: firstDb,
       config: firstConfig,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     })).rejects.toThrow(
       'Calendar publication configuration changed for scope-target/events; reload the effective configuration before retrying.'
@@ -499,7 +499,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: testAppConfig(rootDir),
       db: secondDb,
       config: secondConfig,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events',
       requestGeneration: false
     })).resolves.toMatchObject({ ok: true });
@@ -543,7 +543,7 @@ describe('official.community-events authoritative calendar publication', () => {
         calendar_duration_minutes, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       preFenceEvent.id,
-      preFenceEvent.scopeId,
+      preFenceEvent.unitId,
       preFenceEvent.groupId ?? null,
       preFenceEvent.groupWid ?? null,
       preFenceEvent.profileId,
@@ -636,7 +636,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: testAppConfig(rootDir),
       db,
       config: publicationConfig(),
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events'
     });
     await fetchStarted;
@@ -664,9 +664,9 @@ describe('official.community-events authoritative calendar publication', () => {
     const registry = createPluginDatabaseRegistry(migrationOptions);
     registries.push(registry);
     const db = eventsDatabase(registry);
-    markEventCalendarPublicationDirty(db, { scopeId: 'scope-rename', calendarId: 'events' });
+    markEventCalendarPublicationDirty(db, { unitId: 'scope-rename', calendarId: 'events' });
     const claimed = claimEventCalendarPublication(db, {
-      scopeId: 'scope-rename',
+      unitId: 'scope-rename',
       calendarId: 'events',
       leaseToken: 'rename-failure-claim'
     });
@@ -695,7 +695,7 @@ describe('official.community-events authoritative calendar publication', () => {
     const input = {
       appConfig: testAppConfig(rootDir),
       calendar,
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       body: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n'
     };
     const [first, second] = await Promise.all([
@@ -743,7 +743,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: { ...connectorConfig, EVENT_CALENDAR_PUBLICATION_MODE: 'dual' },
       db,
       config: parseEventsConfig({}),
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events',
       services
     })).resolves.toMatchObject({ ok: false, attempted: false });
@@ -756,7 +756,7 @@ describe('official.community-events authoritative calendar publication', () => {
       appConfig: { ...connectorConfig, EVENT_CALENDAR_PUBLICATION_MODE: 'workspace' },
       db,
       config: parseEventsConfig({}),
-      scopeId: 'scope-target',
+      unitId: 'scope-target',
       calendarId: 'events',
       requestGeneration: false,
       services
@@ -822,7 +822,7 @@ function calendarPublicationResponse(requestBody: URLSearchParams, updatedAt: st
 function insertPreOwnershipEvent(
   db: ReturnType<typeof eventsDatabase>,
   id: string,
-  scopeId: string
+  unitId: string
 ): void {
   db.run(
     `INSERT INTO event_records (
@@ -834,7 +834,7 @@ function insertPreOwnershipEvent(
       calendar_duration_minutes, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
-    scopeId,
+    unitId,
     'climbing',
     'profile-revision-legacy',
     'Climbing',
@@ -868,7 +868,7 @@ function eventRecord(
   const calendarStatus: EventCalendarStatus = overrides.calendarStatus ?? 'included';
   return {
     id,
-    scopeId: 'scope-target',
+    unitId: 'scope-target',
     profileId: 'climbing',
     profileRevision: `profile-revision-${id}`,
     profileLabel: 'Climbing',

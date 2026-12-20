@@ -996,11 +996,11 @@ function scopeLine(context: AssistantContext): string {
       : 'This chat is connected to the assistant.';
   }
   if (context.plane === 'platform_admin') {
-    return `Platform admin scope=${context.scope.scopeId}.`;
+    return `Platform admin scope=${context.scope.unitId}.`;
   }
   return context.scope.groupWid
-    ? `Managed group scope=${context.scope.scopeId}, group=${context.scope.groupWid}.`
-    : `Managed scope=${context.scope.scopeId}.`;
+    ? `Managed group scope=${context.scope.unitId}, group=${context.scope.groupWid}.`
+    : `Managed scope=${context.scope.unitId}.`;
 }
 
 /** The name the plugin declares for people; the assistant has no list of its own. */
@@ -1506,7 +1506,7 @@ function providerTestContext(provider: ExternalAssistantModelProvider): Assistan
   return {
     plane: 'platform_admin',
     scope: {
-      scopeId: 'provider-test',
+      unitId: 'provider-test',
       managementMode: 'UNKNOWN'
     },
     caller: {

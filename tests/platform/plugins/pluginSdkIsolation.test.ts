@@ -20,7 +20,7 @@ describe('independently bundled plugin SDK', () => {
   it('preserves subgroup creation uncertainty and checkpoints across independent packages', async () => {
     const foreign = await isolatedBundle(`export * from './packages/plugin-sdk/src/community-errors';`) as typeof communityErrors;
     const uncertain = new foreign.ManagedCommunitySubgroupPreCreateError({
-      scopeId: 'fixture-scope', parentCommunityWid: 'fixture-community@g.us', title: 'Fixture subgroup',
+      unitId: 'fixture-scope', parentCommunityWid: 'fixture-community@g.us', title: 'Fixture subgroup',
       creatorIdentityId: 'fixture-creator', providerId: 'fixture', certainty: 'unknown', details: {}
     } as never, new Error('Fixture timeout'));
     expect(communityErrors.isManagedCommunitySubgroupPreCreateError(uncertain)).toBe(true);
@@ -28,7 +28,7 @@ describe('independently bundled plugin SDK', () => {
     const notCreated = new foreign.ManagedCommunitySubgroupPreCreateError({ ...uncertain.provisioning, certainty: 'not_created' }, new Error('Fixture unavailable'));
     expect(notCreated.retryableWithoutCheckpoint).toBe(true);
     const checkpoint = new foreign.ManagedCommunitySubgroupProvisioningError('link_parent', {
-      scopeId: 'fixture-scope', created: { chatId: 'created-fixture@g.us' }
+      unitId: 'fixture-scope', created: { chatId: 'created-fixture@g.us' }
     } as never, new Error('Fixture linking failure'));
     expect(communityErrors.isManagedCommunitySubgroupProvisioningError(checkpoint)).toBe(true);
     expect(checkpoint.stage).toBe('link_parent');
@@ -75,7 +75,7 @@ describe('independently bundled plugin SDK', () => {
     const create = registrations.find(args => args[0] === 'subgroup' && args[1] === 'create');
     expect(create).toBeDefined();
     const handler = create![3] as (context: unknown) => Promise<unknown>;
-    expect(await handler({ actor: testMessageActor('fixture@c.us'), scopeId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.community-subgroups.disabled' });
+    expect(await handler({ actor: testMessageActor('fixture@c.us'), unitId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.community-subgroups.disabled' });
     expect(bundled.plugin.manifest.configSchema.parse({ maxParticipants: 7, creationPolicy: { joinApproval: true } })).toMatchObject({ maxParticipants: 7, creationPolicy: { joinApproval: true } });
     let mutationCalls = 0;
     const services = bundled.plugin.registerServices?.({
@@ -86,7 +86,7 @@ describe('independently bundled plugin SDK', () => {
     });
     const method = services?.[0]?.methods[0];
     expect(method).toBeDefined();
-    await expect(method!.handler({ title: 'Fixture subgroup', parentCommunityWid: 'fixture@g.us' }, { scopeId: 'fixture-scope' } as never)).rejects.toThrow('requires an actor');
+    await expect(method!.handler({ title: 'Fixture subgroup', parentCommunityWid: 'fixture@g.us' }, { unitId: 'fixture-scope' } as never)).rejects.toThrow('requires an actor');
     expect(mutationCalls).toBe(0);
   });
 
@@ -106,12 +106,12 @@ describe('independently bundled plugin SDK', () => {
       pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
       ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
       enabledFor: async () => true,
-      configFor: async scopeId => { scopes.push(scopeId); return { enabled: false, introText: 'Preserved caption' }; },
+      configFor: async unitId => { scopes.push(unitId); return { enabled: false, introText: 'Preserved caption' }; },
       logger: { warn: () => { throw new Error('Unexpected disabled-hook diagnostic'); } },
       i18n: { translatorForIdentity: async () => () => { throw new Error('Unexpected disabled-hook translation'); } },
       exportChatArchive: async () => { throw new Error('Unexpected export while disabled'); }
     });
-    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'fixture-scope', eventId: 'fixture-join', chatId: 'fixture@g.us', receivedAt: new Date(), action: 'join', affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
+    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, unitId: 'fixture-scope', eventId: 'fixture-join', chatId: 'fixture@g.us', receivedAt: new Date(), action: 'join', affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
     expect(scopes).toEqual(['fixture-scope']);
     expect(bundled.plugin.manifest.configSchema.parse({ introText: 'Preserved caption', formats: ['txt', 'html'] })).toMatchObject({ introText: 'Preserved caption', formats: ['txt', 'html'] });
   });
@@ -199,13 +199,13 @@ describe('independently bundled plugin SDK', () => {
       manifest: bundled.plugin.manifest,
       ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
       enabledFor: async () => true,
-      configFor: async scopeId => scopeId === 'child-scope' ? { memberTag: 'Child customization' } : { memberTag: 'Parent customization' },
+      configFor: async unitId => unitId === 'child-scope' ? { memberTag: 'Child customization' } : { memberTag: 'Parent customization' },
       coveredGroupsForScope: async () => [
-        { scopeId: 'child-scope', groupId: 'child', groupWid: 'child@g.us', managementMode: 'MANAGE' },
-        { scopeId: 'parent-scope', groupId: 'parent', groupWid: 'parent@g.us', managementMode: 'MANAGE' }
+        { unitId: 'child-scope', groupId: 'child', groupWid: 'child@g.us', managementMode: 'MANAGE' },
+        { unitId: 'parent-scope', groupId: 'parent', groupWid: 'parent@g.us', managementMode: 'MANAGE' }
       ]
     });
-    expect(await hooks?.onPluginJob?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'parent-scope', jobName: 'reconcile-covered-groups', payload: {}, runAt: new Date(), receivedAt: new Date() })).toEqual([
+    expect(await hooks?.onPluginJob?.({ pluginId: bundled.plugin.manifest.pluginId, unitId: 'parent-scope', jobName: 'reconcile-covered-groups', payload: {}, runAt: new Date(), receivedAt: new Date() })).toEqual([
       { type: 'group.setMemberTag', groupWid: 'child@g.us', tag: 'Child customization', reason: bundled.plugin.manifest.pluginId },
       { type: 'group.setMemberTag', groupWid: 'parent@g.us', tag: 'Parent customization', reason: bundled.plugin.manifest.pluginId }
     ]);
@@ -219,9 +219,9 @@ describe('independently bundled plugin SDK', () => {
       manifest: bundled.plugin.manifest,
       ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
       enabledFor: async () => true,
-      configFor: async scopeId => { scopes.push(scopeId); return { enabled: false, suffix: 'Preserved customization' }; }
+      configFor: async unitId => { scopes.push(unitId); return { enabled: false, suffix: 'Preserved customization' }; }
     });
-    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'own-scope', eventId: 'fixture-event', chatId: 'fixture@g.us', action: 'join', receivedAt: new Date(), affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
+    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, unitId: 'own-scope', eventId: 'fixture-event', chatId: 'fixture@g.us', action: 'join', receivedAt: new Date(), affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
     expect(scopes).toEqual(['own-scope']);
   });
 });

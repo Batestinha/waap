@@ -8,35 +8,35 @@ import { renderChatArchiveNotice } from './chatArchiveNoticeTemplate';
 
 /** Archive notices name the group or community that owns the conversation. */
 export async function chatArchiveScopeName(db: Pick<PrismaClient, 'unit'>, whatsAppAccountId: string,
-  scopeId: string): Promise<string | undefined> {
+  unitId: string): Promise<string | undefined> {
 
-  const unit = await db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(whatsAppAccountId) }, select: { name: true } });
+  const unit = await db.unit.findFirst({ where: { id: unitId, ...usableUnitWhere(whatsAppAccountId) }, select: { name: true } });
   return unit?.name;
 }
 
 export class ChatArchiveNoticeService {
   constructor(private readonly options: {
     runtimeBindingId: string;
-    translatorFor?: (identityId: string, scopeId: string) => Promise<CommandContext['t']>;
+    translatorFor?: (identityId: string, unitId: string) => Promise<CommandContext['t']>;
     archiveUrl?: string | undefined;
     runtimeConfig: Pick<RuntimeConfigService, 'chatArchiveNoticeSettings'>;
     outbox: Pick<OutboxService, 'enqueue'>;
-    noticePolicy?: (scopeId: string | undefined, actorId: string) => Promise<{ allowed: boolean; noticeTemplate?: string }>;
-    resolveScopeName?: ((scopeId: string) => Promise<string | undefined>) | undefined;
+    noticePolicy?: (unitId: string | undefined, actorId: string) => Promise<{ allowed: boolean; noticeTemplate?: string }>;
+    resolveScopeName?: ((unitId: string) => Promise<string | undefined>) | undefined;
   }) {}
 
-  async sendForSelection(input: { scopeId: string; actorId: string; recipient: string; url: string; invocationId: string; displayName?: string | undefined; locale?: string | undefined }): Promise<void> {
-    const t = await this.options.translatorFor?.(input.actorId, input.scopeId);
+  async sendForSelection(input: { unitId: string; actorId: string; recipient: string; url: string; invocationId: string; displayName?: string | undefined; locale?: string | undefined }): Promise<void> {
+    const t = await this.options.translatorFor?.(input.actorId, input.unitId);
     if (!t || !input.recipient || input.recipient.endsWith('@g.us')) return;
-    const policy = await this.options.noticePolicy?.(input.scopeId, input.actorId);
+    const policy = await this.options.noticePolicy?.(input.unitId, input.actorId);
     if (!policy?.allowed) return;
     const settings = await this.options.runtimeConfig.chatArchiveNoticeSettings();
     const origin = settings.archiveUrl || this.options.archiveUrl;
     if (!origin) return;
     const text = renderChatArchiveNotice({ archiveUrl: origin, navigationUrl: input.url,
-      template: policy.noticeTemplate || settings.scopeTemplates[input.scopeId] || settings.template,
+      template: policy.noticeTemplate || settings.scopeTemplates[input.unitId] || settings.template,
       defaultSource: t('core.archive.webNotice', { archiveUrl: '{archiveUrl}', scopeName: '{scopeName}', userDisplayName: '{userDisplayName}' }),
-      scopeName: await this.options.resolveScopeName?.(input.scopeId), userDisplayName: input.displayName });
+      scopeName: await this.options.resolveScopeName?.(input.unitId), userDisplayName: input.displayName });
     const key = 'chatarchive-selection:' + createHash('sha256').update(JSON.stringify([this.options.runtimeBindingId, input.actorId, input.invocationId])).digest('hex');
     await this.options.outbox.enqueue({ chatId: input.recipient, dedupeKey: key, deliveryClass: OutboxDeliveryClass.INTERACTIVE,
       payload: { kind: 'text', text, idempotencyKey: key } });
@@ -49,14 +49,14 @@ export class ChatArchiveNoticeService {
     if (!settings.archiveUrl) return;
     const recipient = ctx.actor.identityAddress.deliveryChatId;
     if (!recipient || recipient.endsWith('@g.us')) throw new Error('Chat archive notice requires private delivery.');
-    const scopes = [...new Set([ctx.scopeId, ctx.targets?.scope?.id].filter((id): id is string => Boolean(id)))];
-    const scopeId = scopes.length === 1 ? scopes[0] : undefined;
-    const policy = await this.options.noticePolicy?.(scopeId, ctx.actor.identityAddress.identityId);
+    const scopes = [...new Set([ctx.unitId, ctx.targets?.scope?.id].filter((id): id is string => Boolean(id)))];
+    const unitId = scopes.length === 1 ? scopes[0] : undefined;
+    const policy = await this.options.noticePolicy?.(unitId, ctx.actor.identityAddress.identityId);
     if (policy && !policy.allowed) return;
-    const scopeName = scopeId ? await this.options.resolveScopeName?.(scopeId) : undefined;
+    const scopeName = unitId ? await this.options.resolveScopeName?.(unitId) : undefined;
     const text = renderChatArchiveNotice({
       archiveUrl: settings.archiveUrl,
-      template: policy?.noticeTemplate || (scopeId ? settings.scopeTemplates[scopeId] : undefined) || settings.template,
+      template: policy?.noticeTemplate || (unitId ? settings.scopeTemplates[unitId] : undefined) || settings.template,
       defaultSource: ctx.t('core.archive.webNotice', { archiveUrl: '{archiveUrl}', scopeName: '{scopeName}', userDisplayName: '{userDisplayName}' }),
       scopeName, userDisplayName: ctx.actor.identityAddress.displayName
     });

@@ -558,11 +558,11 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          scopeId: 'global',
+          unitId: 'global',
           config: { baseUrl: 'https://photos.example.test/' }
         },
         {
-          scopeId: 'group',
+          unitId: 'group',
           config: { authMode: 'session_login' }
         }
       ]
@@ -595,7 +595,7 @@ describe('PluginManager', () => {
 
     const configs = await manager.resolveDispatchConfigs({
       pluginIds: ['example.plugin'],
-      scopeIds: ['group']
+      unitIds: ['group']
     });
     const entry = configs.get('group')?.get('example.plugin');
 
@@ -609,11 +609,11 @@ describe('PluginManager', () => {
     });
     expect(entry.sources).toEqual([
       {
-        scopeId: 'global',
+        unitId: 'global',
         config: { baseUrl: 'https://photos.example.test/' }
       },
       {
-        scopeId: 'group',
+        unitId: 'group',
         config: { authMode: 'session_login' }
       }
     ]);
@@ -676,7 +676,7 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          scopeId: 'global',
+          unitId: 'global',
           config: {
             acknowledgement: {
               enabled: true,
@@ -685,7 +685,7 @@ describe('PluginManager', () => {
           }
         },
         {
-          scopeId: 'group',
+          unitId: 'group',
           config: {
             acknowledgement: {
               text: 'Child ack'
@@ -745,21 +745,21 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          scopeId: 'global',
+          unitId: 'global',
           config: { baseUrl: 'https://photos.example.test/', authMode: 'api_key' }
         },
         {
-          scopeId: 'group',
+          unitId: 'group',
           config: { defaultCloseMinutes: 30 }
         },
         {
           identityId: 'identity-1',
-          scopeId: null,
+          unitId: null,
           config: { authMode: 'session_login' }
         },
         {
           identityId: 'identity-1',
-          scopeId: 'group',
+          unitId: 'group',
           config: { defaultCloseMinutes: 10 }
         }
       ]
@@ -826,11 +826,11 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          scopeId: 'global'
+          unitId: 'global'
         },
         {
           identityId: 'identity-1',
-          scopeId: 'group'
+          unitId: 'group'
         }
       ]
     });
@@ -919,7 +919,7 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          scopeId: 'global',
+          unitId: 'global',
           config: { authMode: 'api_key' }
         }
       ]
@@ -956,7 +956,7 @@ describe('PluginManager', () => {
     )).resolves.toMatchObject({
       kind: 'updated',
       pluginId: 'example.plugin',
-      scopeId: 'group',
+      unitId: 'group',
       identityId: 'identity-1',
       updatedKeys: ['defaultCloseMinutes']
     });
@@ -972,7 +972,7 @@ describe('PluginManager', () => {
     expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         actorIdentityId: 'identity-admin',
-        scopeId: 'group',
+        unitId: 'group',
         action: 'plugin.identity_config.updated'
       })
     }));
@@ -1024,8 +1024,8 @@ describe('PluginManager', () => {
         {
           id: 'child-group',
           chatId: 'child@g.us',
-          scopeIds: ['group'],
-          inheritedScopeIds: ['community'],
+          unitIds: ['group'],
+          inheritedUnitIds: ['community'],
           communityMetadata: {
             linkedParentChatId: 'community@g.us'
           }
@@ -1056,11 +1056,11 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          scopeId: 'community',
+          unitId: 'community',
           config: { defaultCloseMinutes: 30, authMode: 'api_key' }
         },
         {
-          scopeId: 'group',
+          unitId: 'group',
           config: { authMode: 'session_login' }
         }
       ]
@@ -1070,7 +1070,7 @@ describe('PluginManager', () => {
     if (!child) {
       throw new Error('expected child group');
     }
-    child.inheritedScopeIds = [];
+    child.inheritedUnitIds = [];
 
     await expect(manager.isEnabled('example.plugin', 'group')).resolves.toBe(false);
     await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
@@ -1079,7 +1079,7 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          scopeId: 'group',
+          unitId: 'group',
           config: { authMode: 'session_login' }
         }
       ]
@@ -1163,8 +1163,8 @@ function createDb(input: {
   groups?: Array<{
     id: string;
     chatId: string;
-    scopeIds?: string[] | undefined;
-    inheritedScopeIds?: string[] | undefined;
+    unitIds?: string[] | undefined;
+    inheritedUnitIds?: string[] | undefined;
     communityMetadata?: { linkedParentChatId: string | null } | undefined;
     coveragePolicy?: { enabled: boolean } | undefined;
   }> | undefined;
@@ -1186,7 +1186,7 @@ function createDb(input: {
         }
         return {
           id: where.id,
-          parentScopeId: input.scopes[where.id]
+          parentProfileId: input.scopes[where.id]
         };
       })
     },
@@ -1205,7 +1205,7 @@ function createDb(input: {
         input.pluginInstances.find((instance) =>
           instance.pluginId === where.pluginId &&
           (where.enabled === undefined || instance.enabled === where.enabled) &&
-          scopeIdMatches(instance.botProfileId, where.botProfileId)
+          unitIdMatches(instance.botProfileId, where.botProfileId)
         ) ?? null
       ),
       findMany: vi.fn(async ({ where }: {
@@ -1243,26 +1243,26 @@ function createDb(input: {
           OR: Array<{ botProfileId: string | null }>;
         };
       }) => {
-        const scopeIds = where.OR.map((condition) => condition.botProfileId);
+        const unitIds = where.OR.map((condition) => condition.botProfileId);
         return pluginIdentityConfigs.filter((config) =>
           config.pluginId === where.pluginId &&
           config.identityId === where.identityId &&
-          scopeIds.includes(config.botProfileId)
+          unitIds.includes(config.botProfileId)
         );
       }),
       upsert: vi.fn(async ({ where, create, update }: {
         where: {
-          pluginId_identityId_scopeId?: { pluginId: string; identityId: string; scopeId: string };
+          pluginId_identityId_unitId?: { pluginId: string; identityId: string; unitId: string };
           whatsAppAccountId_pluginId_identityId_botProfileId?: { pluginId: string; identityId: string; botProfileId: string };
         };
         create: { pluginId: string; identityId: string; botProfileId: string; configJson: Record<string, unknown> };
         update: { configJson: Record<string, unknown> };
       }) => {
-        const key = where.whatsAppAccountId_pluginId_identityId_botProfileId ?? where.pluginId_identityId_scopeId!;
+        const key = where.whatsAppAccountId_pluginId_identityId_botProfileId ?? where.pluginId_identityId_unitId!;
         const existing = pluginIdentityConfigs.find((config) =>
           config.pluginId === key.pluginId &&
           config.identityId === key.identityId &&
-          config.botProfileId === ('botProfileId' in key ? key.botProfileId : key.scopeId)
+          config.botProfileId === ('botProfileId' in key ? key.botProfileId : key.unitId)
         );
         if (existing) {
           existing.configJson = update.configJson;
@@ -1344,8 +1344,8 @@ function createDb(input: {
         if (where.botProfileId) {
           return groups
             .filter((group) =>
-              group.scopeIds?.includes(where.botProfileId!) ||
-              group.inheritedScopeIds?.includes(where.botProfileId!)
+              group.unitIds?.includes(where.botProfileId!) ||
+              group.inheritedUnitIds?.includes(where.botProfileId!)
             )
             .map((group, index) => ({
               id: `scope-group-${index}`,
@@ -1353,7 +1353,7 @@ function createDb(input: {
             }));
         }
         const group = groups.find((candidate) => candidate.id === where.groupId);
-        return (group?.inheritedScopeIds ?? []).map((botProfileId, index) => ({
+        return (group?.inheritedUnitIds ?? []).map((botProfileId, index) => ({
           id: `inherited-scope-group-${index}`,
           botProfileId
         }));
@@ -1376,13 +1376,13 @@ function createDb(input: {
   } as unknown as PrismaClient & { __groups: typeof groups };
 }
 
-function scopeIdMatches(scopeId: string, filter: string | { in: string[] } | undefined): boolean {
+function unitIdMatches(unitId: string, filter: string | { in: string[] } | undefined): boolean {
   if (filter === undefined) {
     return true;
   }
   return typeof filter === 'string'
-    ? scopeId === filter
-    : filter.in.includes(scopeId);
+    ? unitId === filter
+    : filter.in.includes(unitId);
 }
 
 function pluginIdMatches(pluginId: string, filter: string | { in: string[] }): boolean {

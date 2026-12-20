@@ -77,7 +77,7 @@ describe('rateLimitRetryAt', () => {
 
 describe('deferred plugin actions (12-09)', () => {
   const now = Date.parse('2026-12-09T20:00:00Z');
-  const payload = { pluginId: 'p', scopeId: 's', groupWid: 'g@g.us', action: { type: 'message.pin', messageId: 'm', durationSeconds: 60 },
+  const payload = { pluginId: 'p', unitId: 's', groupWid: 'g@g.us', action: { type: 'message.pin', messageId: 'm', durationSeconds: 60 },
     deferredAt: new Date(now - 60_000).toISOString() };
   const deferredJob = { timestamp: now - 60_000, opts: { attempts: 1, delay: 30_000 }, data: { type: 'plugin.deferredAction', payload } } as never;
 

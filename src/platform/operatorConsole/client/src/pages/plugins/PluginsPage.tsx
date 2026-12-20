@@ -121,8 +121,8 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
             <span className="plugin-store-status" data-tone={plugin.compatible === false ? 'error' : plugin.updateAvailable ? 'warning' : plugin.installed ? 'ok' : undefined}>
               {plugin.compatible === false ? 'Not compatible' : plugin.updateAvailable ? `Update to ${stringValue(plugin.latestCompatibleVersion, 'latest')} available`
                 : plugin.installed ? 'Installed' : `Version ${stringValue(plugin.latestCompatibleVersion, stringValue(plugin.latestVersion))}`}</span>
-            {machineRead && settingsPage && search.get('scopeId') ?
-              <Link to={`${settingsPage.path}?${new URLSearchParams({ scopeId: search.get('scopeId')! })}`}>View settings</Link> : null}
+            {machineRead && settingsPage && search.get('profileId') ?
+              <Link to={`${settingsPage.path}?${new URLSearchParams({ profileId: search.get('profileId')! })}`}>View settings</Link> : null}
           </Card>;
     };
     const catalogFilters = [
@@ -496,7 +496,7 @@ function PluginDetailPage(props: {
             {packagePanel}
             <Section boxed title="Used By">
               {settings && <Link to={withQueryParams(settings.path, {
-                runtimeBindingId: props.runtimeBindingId, scopeId: params.get('scopeId'), returnTo
+                runtimeBindingId: props.runtimeBindingId, profileId: params.get('profileId'), returnTo
               })}>Configure in Bots</Link>}
               <RecordList records={profiles} emptyMessage={'No profiles have enabled this plugin.'}
                 pager={profiles.length > 8 ? { pageSize: 8 } : undefined}
@@ -504,7 +504,7 @@ function PluginDetailPage(props: {
                   const label = [stringValue(profile.name, 'Bot Profile'), stringValue(profile.botName)].filter(Boolean).join(' · ');
                   const runtimeBindingId = stringValue(profile.runtimeBindingId) || props.runtimeBindingId;
                   return <ListRow>{settings && runtimeBindingId && profile.kind !== 'GLOBAL'
-                    ? <Link to={withQueryParams(settings.path, { runtimeBindingId, scopeId: stringValue(profile.id), returnTo })}>{label}</Link>
+                    ? <Link to={withQueryParams(settings.path, { runtimeBindingId, profileId: stringValue(profile.id), returnTo })}>{label}</Link>
                     : label}</ListRow>;
                 }} />
             </Section>

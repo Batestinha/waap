@@ -144,7 +144,7 @@ The operator console exposes:
 - `PATCH /api/v1/operator-console/controls/:id`
 - `POST /api/v1/operator-console/actions/:id`
 - `GET /api/v1/operator-console/catalog/search?q=...`
-- `GET|POST /api/v1/plugins/:pluginId/:scopeId/operations/:operation` (Core API 0.3.38): any installed plugin's declared console operation, by name. `GET` reaches read operations only; `runtimeBindingId` is required in the query or body.
+- `GET|POST /api/v1/plugins/:pluginId/:unitId/operations/:operation` (Core API 0.3.38): any installed plugin's declared console operation, by name. `GET` reaches read operations only; `runtimeBindingId` is required in the query or body.
 
 Control value responses include descriptor metadata, effective value, default value, source, env fallback, DB override, pending/restart metadata, redaction state, validation warnings, and last changed metadata when available.
 
@@ -221,14 +221,14 @@ builderEndpoints, helpText?, relatedCommandIds }`. The panel shows when its
 registered with `registerConsoleOperations`.
 
 - Every declared operation is reachable on the shared route
-  `/api/v1/plugins/<pluginId>/<scopeId>/operations/<name>`.
+  `/api/v1/plugins/<pluginId>/<unitId>/operations/<name>`.
 - Builder endpoints may only point at the plugin's own operations there, with
   IDs as query placeholders, for example
   `.../operations/terminateEvent?eventId=:eventId`.
 - List the operations in `wa-plugin.json` in the order the code registers
   them. WAAP compares the two in order and refuses a mismatch.
 - Operations that list authored texts must read the stored configuration
-  (`configuration.read(scopeId).configJson`). `configuration.resolve()` is the
+  (`configuration.read(unitId).configJson`). `configuration.resolve()` is the
   runtime view, where localized texts are already flattened to strings.
 
 ### Text limits and other plugins' variables (Core API 0.3.73)

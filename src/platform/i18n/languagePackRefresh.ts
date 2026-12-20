@@ -43,7 +43,7 @@ export async function refreshCopiedSpellings(tx: Prisma.TransactionClient, pack:
   }
   if (!corrections.size) return;
   const instances = await tx.pluginInstance.findMany({
-    where: { botProfileId: pack.scopeId, botProfile: { whatsAppAccountId: pack.whatsAppAccountId }, pluginId: { in: [...corrections.keys()] } },
+    where: { botProfileId: pack.subjectId, botProfile: { whatsAppAccountId: pack.whatsAppAccountId }, pluginId: { in: [...corrections.keys()] } },
     select: { id: true, pluginId: true, configJson: true, updatedAt: true }
   });
   for (const row of instances) {

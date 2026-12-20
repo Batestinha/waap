@@ -196,7 +196,7 @@ describe('ChatArchiveService', () => {
       $transaction: vi.fn(async (callback) => callback(tx))
     } as never, 'test-bot');
     const policy = {
-      scopeIds: ['scope-1'],
+      unitIds: ['scope-1'],
       scopePolicies: {
         'scope-1': {
           includeBotMessages: true
@@ -937,7 +937,7 @@ describe('ChatArchiveService', () => {
     }))).resolves.toMatchObject({
       archived: true,
       chatId: 'alice@c.us',
-      scopeIds: []
+      unitIds: []
     });
     expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: 'alice@c.us' } },
@@ -983,7 +983,7 @@ describe('ChatArchiveService', () => {
     } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
 
     await expect(service.archiveMessageIfEligible(message({ body: 'hello automatic archive' })))
-      .resolves.toMatchObject({ archived: true, groupId: 'group-1', scopeIds: [] });
+      .resolves.toMatchObject({ archived: true, groupId: 'group-1', unitIds: [] });
     expect(tx.waMessage.upsert).toHaveBeenCalledTimes(1);
   });
 
@@ -1042,7 +1042,7 @@ describe('ChatArchiveService', () => {
       searchDocumentId: 'search-doc-1',
       chatId: 'group@g.us',
       groupId: 'group-1',
-      scopeIds: ['scope-1']
+      unitIds: ['scope-1']
     });
     expect(tx.waChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
       where: { runtimeBindingId_chatId: { runtimeBindingId: 'test-bot', chatId: 'group@g.us' } },
@@ -1330,10 +1330,10 @@ describe('ChatArchiveService', () => {
       botProfile: {
         findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
           if (where.id === 'scope-child') {
-            return { id: 'scope-child', parentScopeId: 'scope-global' };
+            return { id: 'scope-child', parentProfileId: 'scope-global' };
           }
           if (where.id === 'scope-global') {
-            return { id: 'scope-global', parentScopeId: null };
+            return { id: 'scope-global', parentProfileId: null };
           }
           return null;
         })
@@ -1344,7 +1344,7 @@ describe('ChatArchiveService', () => {
     await expect(service.archiveMessageIfEligible(message({ body: 'hello' }))).resolves.toMatchObject({
       archived: true,
       groupId: 'group-1',
-      scopeIds: ['scope-child']
+      unitIds: ['scope-child']
     });
   });
 
@@ -1472,7 +1472,7 @@ describe('ChatArchiveService', () => {
       archived: true,
       waMessageId: 'poll-1',
       chatId: 'group@g.us',
-      scopeIds: ['scope-1']
+      unitIds: ['scope-1']
     });
     const poll = message({
       id: 'poll-1',
@@ -1526,7 +1526,7 @@ describe('ChatArchiveService', () => {
         archived: true,
         waMessageId: candidate.id,
         chatId: candidate.chatId,
-        scopeIds: ['scope-1']
+        unitIds: ['scope-1']
       };
     });
     const vote = {
@@ -1860,7 +1860,7 @@ describe('ChatArchiveService', () => {
         archived: true,
         waMessageId: candidate.id,
         chatId: candidate.chatId,
-        scopeIds: ['scope-1']
+        unitIds: ['scope-1']
       };
     });
     vi.spyOn(service, 'archiveTransportObjectStateUpdate').mockImplementation(async (update) => {
@@ -2435,7 +2435,7 @@ describe('ChatArchiveService', () => {
     await expect(service.search({
       query: 'needle haystack',
       mode: 'tokens',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       authorWid: 'alice@c.us',
       mentionedWid: 'bob@c.us',
       since: new Date('2026-06-01T00:00:00.000Z'),

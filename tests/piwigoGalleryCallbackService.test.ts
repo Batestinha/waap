@@ -37,7 +37,7 @@ describe('Piwigo Gallery callback service', () => {
     );
     expect(fixture.auditRecords).toEqual([
       expect.objectContaining({
-        scopeId: 'scope-rockdev',
+        unitId: 'scope-rockdev',
         action: 'piwigo.galleryCallback.processed',
         metadataJson: expect.objectContaining({
           status: 'processed',
@@ -133,7 +133,7 @@ const PRINCIPAL: PiwigoGalleryCallbackPrincipal = {
 function callbackPayload(overrides: Record<string, unknown> = {}) {
   return {
     eventId: EVENT_ID,
-    scopeId: 'scope-rockdev',
+    unitId: 'scope-rockdev',
     albumId: 42,
     albumName: 'Coast scouting',
     siteLabel: 'Topomare Gallery',

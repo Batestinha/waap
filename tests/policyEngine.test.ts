@@ -3,7 +3,7 @@ import { IdentityAccessService } from '../src/platform/governance/authz/accessPl
 import { PolicyEngine } from '../src/platform/governance/authz/policyEngine';
 import type { BotPlugin } from '../src/platform/pluginRuntime/types';
 
-const request = { pluginId: 'company.owner', actorIdentityId: 'member', action: 'edit', groupId: 'chat', scopeId: 'unit' };
+const request = { pluginId: 'company.owner', actorIdentityId: 'member', action: 'edit', groupId: 'chat', unitId: 'unit' };
 function setup(plugins: Partial<BotPlugin>[], enabled = true, config: unknown = {}) {
   const db = {
     identityAccessRecord: { findMany: vi.fn(async () => [{ sourceKind: 'MANAGED_GROUP_ADMIN' }]) },

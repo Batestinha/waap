@@ -35,12 +35,12 @@ interface Deps {
   db: PrismaClient;
   transport: TransportAdapter;
   identities: IdentityAddressService;
-  translatorFor(identityId: string, scopeId: string): Promise<TranslateFn>;
-  configFor(pluginId: string, scopeId: string): Promise<unknown>;
+  translatorFor(identityId: string, unitId: string): Promise<TranslateFn>;
+  configFor(pluginId: string, unitId: string): Promise<unknown>;
 }
 function receiptKey(p: Principal, owner: string, operationId: string) {
   return (
-    'flow-action:' + workflowDigest([p.runtimeBindingId, p.actorIdentityId, p.scopeId, owner, operationId])
+    'flow-action:' + workflowDigest([p.runtimeBindingId, p.actorIdentityId, p.unitId, owner, operationId])
   );
 }
 export class NativeWorkflowActions {
@@ -54,7 +54,7 @@ export class NativeWorkflowActions {
         id: groupId,
         runtimeBindingId: p.runtimeBindingId,
         enrollmentStatus: 'ENROLLED',
-        chatProfiles: { some: { botProfileId: p.scopeId } }
+        chatProfiles: { some: { botProfileId: p.unitId } }
       },
       select: { id: true, chatId: true, displayName: true }
     });
@@ -69,7 +69,7 @@ export class NativeWorkflowActions {
 
   private async target(p: Principal, owner: string, op: NativeWorkflowOperation, raw: unknown) {
     if (op === 'channel.post') {
-      const cfg = (await this.deps.configFor(owner, p.scopeId)) as { flowChannelId?: string };
+      const cfg = (await this.deps.configFor(owner, p.unitId)) as { flowChannelId?: string };
       const channel = z
         .string()
         .regex(/^\d+@newsletter$/)
@@ -140,7 +140,7 @@ export class NativeWorkflowActions {
       target: target.chatId,
       digest: workflowDigest([op, input, target.chatId, target.childChatId ?? null])
     };
-    const t = await this.deps.translatorFor(p.actorIdentityId, p.scopeId);
+    const t = await this.deps.translatorFor(p.actorIdentityId, p.unitId);
     const lines = Object.entries(input).map(([field, value]) => {
       if (field === 'hidden') return t('core.flow.action.visibility.' + (value ? 'hidden' : 'visible'));
       if (field === 'text') return String(value);
@@ -181,7 +181,7 @@ export class NativeWorkflowActions {
       run,
       (result) => result as Prisma.InputJsonValue
     )) as { result?: Record<string, unknown> };
-    const t = await this.deps.translatorFor(p.actorIdentityId, p.scopeId);
+    const t = await this.deps.translatorFor(p.actorIdentityId, p.unitId);
     return receipt.result
       ? { status: 'completed', output: receipt.result, summary: t('core.flow.action.delivered') }
       : { status: 'pending', operationId: key, summary: t('core.flow.action.pending') };
@@ -189,7 +189,7 @@ export class NativeWorkflowActions {
 
   private async inspect(p: Principal, owner: string, id: string): Promise<WorkflowActionResult> {
     const result = await readNativeOperation(this.deps.db, p.runtimeBindingId, receiptKey(p, owner, id));
-    const t = await this.deps.translatorFor(p.actorIdentityId, p.scopeId);
+    const t = await this.deps.translatorFor(p.actorIdentityId, p.unitId);
     if (result?.complete && result.result)
       return {
         status: 'completed',
@@ -236,11 +236,11 @@ export class NativeWorkflowActions {
       return { chatId, childGroupId: child, hidden };
     }
     const { eventKey } = z.object({ eventKey: name }).parse(raw);
-    const identity = { binding: p.runtimeBindingId, owner, scopeId: p.scopeId, eventKey };
+    const identity = { binding: p.runtimeBindingId, owner, unitId: p.unitId, eventKey };
     if (op === 'event.create') {
       const s = schedule.parse(raw);
       const record = await db.flowNativeEvent.upsert({
-        where: { binding_owner_scopeId_eventKey: identity },
+        where: { binding_owner_unitId_eventKey: identity },
         create: { ...identity, chatId, requestId: key },
         update: {}
       });
@@ -264,7 +264,7 @@ export class NativeWorkflowActions {
       return { eventKey, chatId, messageId: sent!.messageId! };
     }
     const parent = await db.flowNativeEvent.findUnique({
-      where: { binding_owner_scopeId_eventKey: identity }
+      where: { binding_owner_unitId_eventKey: identity }
     });
     if (!parent?.messageId || parent.cancelled || parent.chatId !== chatId || !transport.sendNativeWebMessage)
       throw new Error('Associated event is unavailable.');
@@ -296,10 +296,10 @@ export class NativeWorkflowActions {
       return result;
     const event = await this.deps.db.flowNativeEvent.findUnique({
       where: {
-        binding_owner_scopeId_eventKey: {
+        binding_owner_unitId_eventKey: {
           binding: p.runtimeBindingId,
           owner: action.pluginId,
-          scopeId: p.scopeId,
+          unitId: p.unitId,
           eventKey: result.output.eventId
         }
       }
@@ -309,7 +309,7 @@ export class NativeWorkflowActions {
       where: {
         runtimeBindingId: p.runtimeBindingId,
         chatId: event.chatId,
-        chatProfiles: { some: { botProfileId: p.scopeId } }
+        chatProfiles: { some: { botProfileId: p.unitId } }
       }
     });
     const actor = { ...p, groupWid: group.chatId, groupId: group.id };

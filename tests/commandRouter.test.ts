@@ -13,7 +13,7 @@ import { currentBotSendOrigin } from '../src/platform/delivery/sendOrigin';
 
 describe('CommandRouter', () => {
   it('cites the member message, not the synthetic delegated id, as the cause of a delegated command', async () => {
-    const authorize = vi.fn(async () => ({ allowed: true, scopeId: 'scope-1', groupId: 'group-1' }));
+    const authorize = vi.fn(async () => ({ allowed: true, unitId: 'scope-1', groupId: 'group-1' }));
     const router = new CommandRouter({ authorize, enforceRateLimit: vi.fn(async (_c, _m, decision) => decision) } as never);
     const origins: unknown[] = [];
     router.register('club', 'list', { pluginId: 'example.club', plane: 'system', permission: 'club.read', mutation: 'none' },
@@ -30,7 +30,7 @@ describe('CommandRouter', () => {
   it('discovers and delegates a regular plugin command under the requester’s current permissions', async () => {
     let allowed = true;
     let groupId = 'group-1';
-    const authorize = vi.fn(async () => ({ allowed, scopeId: 'scope-1', groupId }));
+    const authorize = vi.fn(async () => ({ allowed, unitId: 'scope-1', groupId }));
     const enforceRateLimit = vi.fn(async (_context, _metadata, decision) => decision);
     const router = new CommandRouter({ authorize, enforceRateLimit } as never);
     const execute = vi.fn(async () => ({ handled: true, text: 'Updated' }));
@@ -69,7 +69,7 @@ describe('CommandRouter', () => {
     allowed = true;
     await expect(router.route(invocation('/club rename Different name'), confirmed)).resolves.toMatchObject({ outcome: 'denied' });
     await expect(router.route(rename, confirmed)).resolves.toMatchObject({ outcome: 'executed', response: { text: 'Updated' } });
-    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actor, scopeId: 'scope-1', groupId: 'group-1' }));
+    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actor, unitId: 'scope-1', groupId: 'group-1' }));
     expect(enforceRateLimit).toHaveBeenCalledOnce();
     await expect(router.route(rename)).resolves.toMatchObject({ outcome: 'executed', response: { text: 'Updated' } });
     expect(execute).toHaveBeenCalledTimes(2);
@@ -178,7 +178,7 @@ describe('CommandRouter', () => {
 
     await expect(route(router, '/gallery send --album summer-2026 photo-set')).resolves.toMatchObject({
       handled: true,
-      scopeId: 'scope-global',
+      unitId: 'scope-global',
       targets: {
         album: { id: 'summer-2026', source: 'flag' }
       },
@@ -224,41 +224,41 @@ describe('CommandRouter', () => {
   });
 
   it('re-resolves the command translator after the guard supplies a scope', async () => {
-    const resolveLocale = vi.fn(async (input: { scopeId?: string | undefined }) => ({
-      locale: input.scopeId === 'scope-1' ? 'pt' : 'en',
-      source: input.scopeId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
-      ...(input.scopeId === 'scope-1' ? { subjectId: input.scopeId } : {}),
+    const resolveLocale = vi.fn(async (input: { unitId?: string | undefined }) => ({
+      locale: input.unitId === 'scope-1' ? 'pt' : 'en',
+      source: input.unitId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      ...(input.unitId === 'scope-1' ? { subjectId: input.unitId } : {}),
       languagePackScopes: []
     }));
     const translator = vi.fn((locale: string) => (key: string) => `${locale}:${key}`);
     const router = new CommandRouter({
-      authorize: async () => ({ allowed: true, scopeId: 'scope-1' })
+      authorize: async () => ({ allowed: true, unitId: 'scope-1' })
     } as never, undefined, false, {
       resolveLocale,
       translator,
       localeFallbackChain: (locale: string) => [locale, 'en']
     } as never);
     router.register('scoped', 'run', async (context) => {
-      expect(configuredTextLocale('scope-1')).toEqual({ scopeId: 'scope-1', locale: 'pt', fallbackLocales: ['pt', 'en'] });
+      expect(configuredTextLocale('scope-1')).toEqual({ unitId: 'scope-1', locale: 'pt', fallbackLocales: ['pt', 'en'] });
       return { handled: true, text: `${context.locale}:${context.t('official.community-events.flow.profile')}` };
     });
 
     await expect(route(router, '/scoped run')).resolves.toMatchObject({
       handled: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       response: { kind: 'text', text: 'pt:pt:official.community-events.flow.profile' }
     });
     expect(resolveLocale).toHaveBeenCalledTimes(2);
-    expect(resolveLocale.mock.calls[0]?.[0]?.scopeId).toBeUndefined();
-    expect(resolveLocale.mock.calls[1]?.[0]).toMatchObject({ scopeId: 'scope-1' });
+    expect(resolveLocale.mock.calls[0]?.[0]?.unitId).toBeUndefined();
+    expect(resolveLocale.mock.calls[1]?.[0]).toMatchObject({ unitId: 'scope-1' });
   });
 
   it('renders denied guard reason keys with the scoped translator', async () => {
     const records: AuditRecordInput[] = [];
-    const resolveLocale = vi.fn(async (input: { scopeId?: string | undefined }) => ({
-      locale: input.scopeId === 'scope-1' ? 'pt' : 'en',
-      source: input.scopeId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
-      ...(input.scopeId === 'scope-1' ? { subjectId: input.scopeId } : {}),
+    const resolveLocale = vi.fn(async (input: { unitId?: string | undefined }) => ({
+      locale: input.unitId === 'scope-1' ? 'pt' : 'en',
+      source: input.unitId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      ...(input.unitId === 'scope-1' ? { subjectId: input.unitId } : {}),
       languagePackScopes: []
     }));
     const translator = vi.fn((locale: string) => (key: string) => `${locale}:${key}`);
@@ -267,7 +267,7 @@ describe('CommandRouter', () => {
         allowed: false,
         reason: 'en:core.guard.privateOnly',
         reasonKey: 'core.guard.privateOnly',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-1'
       })
     } as never, {
@@ -287,13 +287,13 @@ describe('CommandRouter', () => {
 
     await expect(route(router, '/scoped private')).resolves.toMatchObject({
       handled: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       response: { kind: 'text', text: 'pt:core.guard.privateOnly' }
     });
     expect(records).toEqual([
       expect.objectContaining({
         action: 'scoped.private',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-1',
         metadataJson: expect.objectContaining({
           outcome: 'denied',
@@ -304,10 +304,10 @@ describe('CommandRouter', () => {
   });
 
   it('renders denied guard reason message lists with the scoped translator', async () => {
-    const resolveLocale = vi.fn(async (input: { scopeId?: string | undefined }) => ({
-      locale: input.scopeId === 'scope-1' ? 'pt' : 'en',
-      source: input.scopeId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
-      ...(input.scopeId === 'scope-1' ? { subjectId: input.scopeId } : {}),
+    const resolveLocale = vi.fn(async (input: { unitId?: string | undefined }) => ({
+      locale: input.unitId === 'scope-1' ? 'pt' : 'en',
+      source: input.unitId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      ...(input.unitId === 'scope-1' ? { subjectId: input.unitId } : {}),
       languagePackScopes: []
     }));
     const translator = vi.fn((locale: string) => (key: string, params?: Record<string, unknown>) =>
@@ -321,7 +321,7 @@ describe('CommandRouter', () => {
           key: 'core.guard.policyNoGrant',
           params: { action: 'permission.inspect' }
         }],
-        scopeId: 'scope-1'
+        unitId: 'scope-1'
       })
     } as never, undefined, false, {
       resolveLocale,
@@ -331,7 +331,7 @@ describe('CommandRouter', () => {
 
     await expect(route(router, '/scoped denied')).resolves.toMatchObject({
       handled: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       response: { kind: 'text', text: 'pt:core.guard.policyNoGrant:permission.inspect' }
     });
   });
@@ -344,8 +344,8 @@ describe('CommandRouter', () => {
         allowed: false,
         privateManagedTargetSelection: {
           choices: [
-            { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-            { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+            { id: 'community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+            { id: 'community-b@g.us', label: 'Community B', unitId: 'scope-b' }
           ]
         }
       })
@@ -365,8 +365,8 @@ describe('CommandRouter', () => {
       response: { kind: 'none' },
       privateManagedTargetSelection: {
         choices: [
-          { id: 'community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-          { id: 'community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+          { id: 'community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+          { id: 'community-b@g.us', label: 'Community B', unitId: 'scope-b' }
         ]
       }
     });
@@ -391,8 +391,8 @@ describe('CommandRouter', () => {
       response: { kind: 'none' },
       privateManagedTargetSelection: {
         choices: [
-          { id: 'scope-a:community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-          { id: 'scope-b:community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+          { id: 'scope-a:community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+          { id: 'scope-b:community-b@g.us', label: 'Community B', unitId: 'scope-b' }
         ]
       }
     }));
@@ -402,8 +402,8 @@ describe('CommandRouter', () => {
       response: { kind: 'none' },
       privateManagedTargetSelection: {
         choices: [
-          { id: 'scope-a:community-a@g.us', label: 'Community A', scopeId: 'scope-a' },
-          { id: 'scope-b:community-b@g.us', label: 'Community B', scopeId: 'scope-b' }
+          { id: 'scope-a:community-a@g.us', label: 'Community A', unitId: 'scope-a' },
+          { id: 'scope-b:community-b@g.us', label: 'Community B', unitId: 'scope-b' }
         ]
       }
     });
@@ -412,7 +412,7 @@ describe('CommandRouter', () => {
   it('records audit metadata for commands that declare audit actions', async () => {
     const records: AuditRecordInput[] = [];
     const router = new CommandRouter({
-      authorize: async () => ({ allowed: true, scopeId: 'scope-1', groupId: 'group-1' })
+      authorize: async () => ({ allowed: true, unitId: 'scope-1', groupId: 'group-1' })
     } as never, {
       record: async (input) => {
         records.push(input);
@@ -438,7 +438,7 @@ describe('CommandRouter', () => {
     expect(records).toEqual([
       expect.objectContaining({
         action: 'command.audit',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-1',
         metadataJson: expect.objectContaining({
           outcome: 'allowed',
@@ -453,7 +453,7 @@ describe('CommandRouter', () => {
     const records: AuditRecordInput[] = [];
     const handler = vi.fn(async () => ({ handled: true, text: 'should not run' }));
     const router = new CommandRouter({
-      authorize: async () => ({ allowed: false, reason: 'nope', scopeId: 'scope-1' })
+      authorize: async () => ({ allowed: false, reason: 'nope', unitId: 'scope-1' })
     } as never, {
       record: async (input) => {
         records.push(input);
@@ -474,7 +474,7 @@ describe('CommandRouter', () => {
     expect(records).toEqual([
       expect.objectContaining({
         action: 'secure.run',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         metadataJson: expect.objectContaining({
           outcome: 'denied',
           reason: 'nope'

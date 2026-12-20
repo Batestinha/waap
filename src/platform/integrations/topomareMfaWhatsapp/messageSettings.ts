@@ -15,7 +15,7 @@ export async function resolveWorkspaceOtpMessageSettings(input: {
   whatsAppAccountId: string;
   /** The workspace-registration owner (host.workspace-registration.v1), whose settings hold the OTP texts. */
   pluginId: string;
-  resolveConfig(pluginId: string, scopeId: string): Promise<{ config: Record<string, unknown> }>;
+  resolveConfig(pluginId: string, unitId: string): Promise<{ config: Record<string, unknown> }>;
 }): Promise<z.infer<typeof workspaceOtpMessageSettingsSchema>> {
   const pluginId = input.pluginId;
   const scopes = await input.db.botProfile.findMany({

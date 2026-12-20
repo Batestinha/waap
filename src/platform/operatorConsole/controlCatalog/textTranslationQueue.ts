@@ -18,8 +18,8 @@ export const TEXT_TRANSLATION_JOB_TYPE = 'configured-text-translation';
 export const TEXT_TRANSLATION_RETRY_MS = [60_000, 120_000, 300_000, 600_000, 1_800_000, 3_600_000] as const;
 
 export type TextTranslationTarget =
-  | { kind: 'plugin-scope-config'; controlId: string; runtimeBindingId: string; pluginId: string; scopeId: string }
-  | { kind: 'message-catalog'; controlId: string; runtimeBindingId: string; namespace: string; scopeId?: string | undefined };
+  | { kind: 'plugin-scope-config'; controlId: string; runtimeBindingId: string; pluginId: string; unitId: string }
+  | { kind: 'message-catalog'; controlId: string; runtimeBindingId: string; namespace: string; unitId?: string | undefined };
 
 export interface TextTranslationJob {
   target: TextTranslationTarget;
@@ -55,8 +55,8 @@ export type TextTranslationRunner = (target: TextTranslationTarget, fieldIds: st
 
 export function textTranslationKey(target: TextTranslationTarget): string {
   return target.kind === 'plugin-scope-config'
-    ? `plugin:${target.pluginId}:${target.scopeId}`
-    : `catalog:${target.runtimeBindingId}:${target.namespace}:${target.scopeId ?? ''}`;
+    ? `plugin:${target.pluginId}:${target.unitId}`
+    : `catalog:${target.runtimeBindingId}:${target.namespace}:${target.unitId ?? ''}`;
 }
 
 export class TextTranslationQueue {

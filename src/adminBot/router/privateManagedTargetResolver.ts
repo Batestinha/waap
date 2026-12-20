@@ -9,7 +9,7 @@ import type {
 
 export interface PrivateManagedTarget {
   id: string;
-  scopeId: string;
+  unitId: string;
   groupId: string;
   groupWid: string;
   managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
@@ -39,7 +39,7 @@ export interface PrivateManagedTargetListInput {
    */
   preferCommunityParent?: boolean | undefined;
   qualifyWithCommunity?: boolean | undefined;
-  enabledFor?: ((pluginId: string, scopeId: string) => Promise<boolean>) | undefined;
+  enabledFor?: ((pluginId: string, unitId: string) => Promise<boolean>) | undefined;
   available?: ((target: PrivateManagedTarget) => Promise<boolean>) | undefined;
 }
 
@@ -101,7 +101,7 @@ export class PrivateManagedTargetResolver {
           group?.id,
           groupTarget.groupId,
           groupTarget.groupWid,
-          ...resolvedScopes.flatMap((scope) => [scope.scopeId, scope.groupId, scope.groupWid])
+          ...resolvedScopes.flatMap((scope) => [scope.unitId, scope.groupId, scope.groupWid])
         ])
       });
       for (const target of availableTargets) {
@@ -120,7 +120,7 @@ export class PrivateManagedTargetResolver {
           existing.internalMatchIds = unique([...existing.internalMatchIds, ...target.internalMatchIds]);
           existing.memberGroups = [...(existing.memberGroups ?? []), member];
           if (input.preferCommunityParent && !parentChatId
-            && logicalKey === `${target.scopeId}:${target.groupWid}` && existing.groupWid !== target.groupWid) {
+            && logicalKey === `${target.unitId}:${target.groupWid}` && existing.groupWid !== target.groupWid) {
             existing.groupId = target.groupId;
             existing.groupWid = target.groupWid;
             existing.managementMode = target.managementMode;
@@ -149,15 +149,15 @@ export class PrivateManagedTargetResolver {
         if (!input.input.enabledFor) {
           continue;
         }
-        const enabled = await input.input.enabledFor(input.input.pluginId, scope.scopeId).catch(() => false);
+        const enabled = await input.input.enabledFor(input.input.pluginId, scope.unitId).catch(() => false);
         if (!enabled) {
           continue;
         }
       }
-      const scopeDisplayName = await this.scopeDisplayName(scope.scopeId);
+      const scopeDisplayName = await this.scopeDisplayName(scope.unitId);
       const target: PrivateManagedTarget = {
-        id: `${scope.scopeId}:${input.logicalWid}`,
-        scopeId: scope.scopeId,
+        id: `${scope.unitId}:${input.logicalWid}`,
+        unitId: scope.unitId,
         groupId: scope.groupId,
         groupWid: scope.groupWid,
         managementMode: scope.managementMode,
@@ -168,7 +168,7 @@ export class PrivateManagedTargetResolver {
           scopeDisplayName
         ]),
         internalMatchIds: unique([
-          scope.scopeId,
+          scope.unitId,
           scope.groupId,
           scope.groupWid,
           input.logicalWid,
@@ -183,10 +183,10 @@ export class PrivateManagedTargetResolver {
     return targets;
   }
 
-  private async scopeDisplayName(scopeId: string): Promise<string | undefined> {
+  private async scopeDisplayName(unitId: string): Promise<string | undefined> {
     try {
       const scope = await this.db.unit.findUnique({
-        where: { id: scopeId },
+        where: { id: unitId },
         select: { name: true }
       });
       return scope?.name?.trim() || undefined;
@@ -220,7 +220,7 @@ export function privateManagedTargetSelection(targets: PrivateManagedTarget[]): 
     choices: targets.map((target, index) => ({
       id: target.id,
       label: labels[index] ?? target.displayName,
-      scopeId: target.scopeId
+      unitId: target.unitId
     }))
   };
 }

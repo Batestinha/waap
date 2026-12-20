@@ -13,7 +13,7 @@ describe('archive dedicated internal route', () => {
     expect((await server.inject({ ...input, payload: { schemaVersion: 1, op: 'catalog', actor } })).statusCode).toBe(400);
     expect(read).not.toHaveBeenCalled();
     expect((await server.inject({ ...input, payload: { schemaVersion: 2, request: { schemaVersion: 1, op: 'catalog', actor },
-      authorization: { installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' } } })).statusCode).toBe(200);
+      authorization: { installationId: 'installation', identityIds: ['identity'], unitIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' } } })).statusCode).toBe(200);
     await server.close();
   });
   it('serves authenticated crew relay requests through the configured archive authority', async () => {
@@ -29,7 +29,7 @@ describe('archive dedicated internal route', () => {
     try {
       const input = { method: 'POST' as const, url: '/v1/internal/topomare-chatarchive/read',
         payload: { schemaVersion: 2, request: { schemaVersion: 1, op: 'catalog', actor },
-          authorization: { installationId: 'installation', identityIds: ['identity'], scopeIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' } } };
+          authorization: { installationId: 'installation', identityIds: ['identity'], unitIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z' } } };
       expect((await server.inject({ ...input, headers: { 'wabp-crew-relay': 'login-codes' } })).statusCode).toBe(401);
       expect(crewService).not.toHaveBeenCalled();
       expect((await server.inject({ ...input, headers: { authorization: 'Bearer valid' } })).json().personal.available).toBe(false);

@@ -109,7 +109,7 @@ describe('account-runtime Piwigo Gallery callback route', () => {
       method: 'POST',
       url: '/internal/admin/actions/piwigo.albumUploadObserved',
       headers: { 'x-wa-bot-admin-token': 'admin-token' },
-      payload: { scopeId: 'scope-rockdev' }
+      payload: { unitId: 'scope-rockdev' }
     });
     await server.close();
 

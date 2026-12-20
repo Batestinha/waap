@@ -145,10 +145,8 @@ export type WorkflowActionResult = z.infer<typeof workflowActionResultSchema>;
 
 export interface WorkflowPrincipal {
   runtimeBindingId: string;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   actorIdentityId: string;
   chatId: string;
   source: WorkflowSource;

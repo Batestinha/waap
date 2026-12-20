@@ -27,7 +27,7 @@ export function routedChatArchiveReader(input: {
     async read(raw: unknown): Promise<ChatArchiveWebResult> {
       const envelope = chatArchiveBackendRequestSchema.safeParse(raw);
       if (!envelope.success) return input.primary.read(raw);
-      const authorized = new Set(envelope.data.authorization.scopeIds);
+      const authorized = new Set(envelope.data.authorization.unitIds);
       const peers = (await input.peers().catch((error: unknown) => {
         logger.warn({ error }, 'Archive peer accounts are unavailable');
         return [] as ChatArchivePeer[];
@@ -35,8 +35,8 @@ export function routedChatArchiveReader(input: {
       if (!peers.length) return input.primary.read(raw);
       const request = envelope.data.request;
       if (request.op !== 'catalog') {
-        const scopeId = 'scopeId' in request.selection ? request.selection.scopeId : undefined;
-        const owner = scopeId ? peers.find(peer => peer.unitIds.includes(scopeId)) : undefined;
+        const unitId = 'unitId' in request.selection ? request.selection.unitId : undefined;
+        const owner = unitId ? peers.find(peer => peer.unitIds.includes(unitId)) : undefined;
         return (owner?.reader ?? input.primary).read(raw);
       }
       const answers = await Promise.allSettled([input.primary, ...peers.map(peer => peer.reader)].map(reader => reader.read(raw)));

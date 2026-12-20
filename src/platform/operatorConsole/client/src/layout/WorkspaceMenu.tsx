@@ -86,9 +86,15 @@ function WorkspaceRow({ group, collapsed, editing, selected, href, onNavigate }:
         if (isDragging && event.currentTarget.closest('[role="dialog"]') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
           event.preventDefault();
           event.stopPropagation();
-          event.currentTarget.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', {
-            key: event.key, code: event.code, bubbles: true, cancelable: true
-          }));
+          // The keyboard sensor attaches on the next task. A fast first arrow
+          // can arrive before that listener and the sortable measurements.
+          const handle = event.currentTarget;
+          const { key, code } = event;
+          window.requestAnimationFrame(() => {
+            if (handle.closest('.is-dragging')) {
+              handle.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }));
+            }
+          });
         } else {
           listeners?.onKeyDown?.(event);
         }

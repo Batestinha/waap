@@ -39,7 +39,7 @@ integration('command conversation PostgreSQL concurrency and recovery', () => {
         'CREATE TYPE "ChatContext" AS ENUM (\'PRIVATE\', \'GROUP\');\nCREATE TABLE "FlowSession" ("id" TEXT PRIMARY KEY);\nCREATE TABLE "FlowPrompt" ("id" TEXT PRIMARY KEY);\n');
       for (const name of ['20261129233000_command_conversation', '20261129233001_command_conversation_owner_index', '20261129233002_command_conversation_created_index']) {
         mkdirSync(join(migrations, name));
-        copyFileSync(join('prisma/migrations', name, 'migration.sql'), join(migrations, name, 'migration.sql'));
+        copyFileSync(join('prisma/upgrades', name, 'migration.sql'), join(migrations, name, 'migration.sql'));
       }
       execFileSync(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'migrate', 'deploy', '--schema', join(directory, 'schema.prisma')], {
         env: { ...process.env, DATABASE_URL: url.toString() }, stdio: 'pipe', timeout: 30_000

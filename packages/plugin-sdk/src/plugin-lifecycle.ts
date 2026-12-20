@@ -3,23 +3,19 @@ import type { PluginDatabaseRegistry } from './database';
 export interface PluginConfigurationLayer {
   id: string;
   unitId?: string | undefined;
-  profileId?: string | null | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string | null;
+  profileId: string | null;
   identityId?: string | undefined;
   config: Record<string, unknown>;
 }
 export interface PluginConfigurationMigrationInput {
-  scopes: Array<{ id: string; parentScopeId: string | null }>;
+  scopes: Array<{ id: string; parentProfileId: string | null }>;
   layers: PluginConfigurationLayer[];
   /** Snapshot of enabled persisted language packs in the same transaction as the config backup. */
-  languagePacks?: Array<{ scopeKind: string; profileId?: string; scopeId: string; locale: string; catalogs: Record<string, Record<string, string>> }>;
+  languagePacks?: Array<{ scopeKind: string; profileId: string; locale: string; catalogs: Record<string, Record<string, string>> }>;
 }
 export interface PluginConfigurationLayerPatch {
   unitId?: string | undefined;
-  profileId?: string | null | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string | null;
+  profileId: string | null;
   identityId?: string | undefined;
   config: Record<string, unknown>;
 }

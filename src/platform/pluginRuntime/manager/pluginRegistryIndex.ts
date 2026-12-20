@@ -26,6 +26,7 @@ import {
   semverSchema
 } from './pluginPackageManifest';
 import { pluginOperatorConsoleMetadataSchema } from './pluginOperatorConsoleMetadata';
+import { minimumSdkVersion } from './pluginSdkFloor';
 import { compareSemver, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import { PLUGIN_BACKGROUND_JOB_AVAILABILITY, pluginIdentityProblem, pluginRelationshipProblem } from '../manifest';
@@ -308,7 +309,7 @@ export function registryVersions(
           registry,
           plugin,
           version,
-          compatible: satisfiesSemverRange(PLUGIN_CORE_API_VERSION, version.coreApiRange)
+          compatible: Boolean(version.sdkVersion && compareSemver(version.sdkVersion, minimumSdkVersion) >= 0) && satisfiesSemverRange(PLUGIN_CORE_API_VERSION, version.coreApiRange)
         });
       }
     }

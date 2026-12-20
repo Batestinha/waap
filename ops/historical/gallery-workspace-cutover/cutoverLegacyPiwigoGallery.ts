@@ -89,7 +89,7 @@ interface ActivationWindow {
 }
 
 interface TargetScopeSnapshot {
-  scopeId: string;
+  unitId: string;
   existedBefore: boolean;
   enabledBefore: boolean;
   configBefore: WorkspaceConnectorConfig;
@@ -101,13 +101,13 @@ interface CutoverPlan {
   whatsAppAccountId: string;
   runtimeBindingId: string;
   activationWindow: ActivationWindow;
-  sourcePlugin: { pluginId: string; enabledScopeIds: string[] };
+  sourcePlugin: { pluginId: string; enabledUnitIds: string[] };
   targetPlugin: { pluginId: string; version: string; scopeSnapshots: TargetScopeSnapshot[] };
   activeFlowSessionIds: string[];
   draftFlowSessionIds: string[];
   activeBatches: Array<{
     id: string;
-    scopeId: string;
+    unitId: string;
     status: 'collecting' | 'finalizing' | 'cancelled';
     mediaIds: string[];
   }>;
@@ -122,9 +122,9 @@ const ActivationAuditMetadataSchema = z.object({
     activationDeadline: canonicalUtcSecondsSchema,
     rollbackUntil: canonicalUtcSecondsSchema
   }).strict(),
-  sourceScopeIds: z.array(idSchema),
+  sourceUnitIds: z.array(idSchema),
   targetScopeSnapshots: z.array(z.object({
-    scopeId: idSchema,
+    unitId: idSchema,
     existedBefore: z.boolean(),
     enabledBefore: z.boolean(),
     configBefore: workspaceConnectorConfigSchema
@@ -146,7 +146,7 @@ async function main(): Promise<void> {
       const window = parseActivationWindow();
       if (mode === 'apply-activate') assertInsideActivationWindow(window);
       const plan = await buildActivationPlan(prisma, sqlite, window);
-      if (plan.sourcePlugin.enabledScopeIds.length === 0) {
+      if (plan.sourcePlugin.enabledUnitIds.length === 0) {
         throw new Error('No enabled legacy Gallery scopes were found for activation');
       }
       const planSha256 = digest(plan);
@@ -310,8 +310,8 @@ async function buildActivationPlan(
         enabled: true,
         scope: { whatsAppAccountId: accountId }
       },
-      orderBy: { scopeId: 'asc' },
-      select: { scopeId: true }
+      orderBy: { unitId: 'asc' },
+      select: { unitId: true }
     }),
     db.flowSession.findMany({
       where: {
@@ -327,17 +327,17 @@ async function buildActivationPlan(
   if (!targetInstallation) {
     throw new Error(`Install ${WORKSPACE_CONNECTOR_PLUGIN_ID}@${targetPluginVersion} before cutover`);
   }
-  const enabledScopeIds = sourceInstances.map((row) => row.scopeId);
-  const targetInstances = enabledScopeIds.length === 0 ? [] : await db.pluginInstance.findMany({
-    where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, scopeId: { in: enabledScopeIds } },
-    orderBy: { scopeId: 'asc' },
-    select: { scopeId: true, enabled: true, configJson: true }
+  const enabledUnitIds = sourceInstances.map((row) => row.unitId);
+  const targetInstances = enabledUnitIds.length === 0 ? [] : await db.pluginInstance.findMany({
+    where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, unitId: { in: enabledUnitIds } },
+    orderBy: { unitId: 'asc' },
+    select: { unitId: true, enabled: true, configJson: true }
   });
-  const targetByScope = new Map(targetInstances.map((row) => [row.scopeId, row]));
-  const targetScopeSnapshots = enabledScopeIds.map((scopeId): TargetScopeSnapshot => {
-    const existing = targetByScope.get(scopeId);
+  const targetByScope = new Map(targetInstances.map((row) => [row.unitId, row]));
+  const targetScopeSnapshots = enabledUnitIds.map((unitId): TargetScopeSnapshot => {
+    const existing = targetByScope.get(unitId);
     return {
-      scopeId,
+      unitId,
       existedBefore: existing !== undefined,
       enabledBefore: existing?.enabled ?? false,
       configBefore: workspaceConnectorConfigSchema.parse(existing?.configJson ?? {})
@@ -360,7 +360,7 @@ async function buildActivationPlan(
   }>;
   const activeBatches = batches.map((batch) => ({
     id: batch.id,
-    scopeId: batch.scope_id,
+    unitId: batch.scope_id,
     status: batch.status,
     mediaIds: (gallery.prepare(
       `SELECT media_id FROM gallery_upload_batch_files
@@ -373,7 +373,7 @@ async function buildActivationPlan(
   if (drafts.length > 0) actions.push('discard-legacy-drafts');
   if (activeBatches.some((batch) => batch.status !== 'cancelled')) actions.push('cancel-legacy-batches');
   if (activeBatches.some((batch) => batch.mediaIds.length > 0)) actions.push('delete-legacy-staged-media');
-  if (enabledScopeIds.length > 0) {
+  if (enabledUnitIds.length > 0) {
     actions.push('enable-workspace-connector-scopes', 'disable-legacy-gallery-scopes');
   }
   return {
@@ -382,7 +382,7 @@ async function buildActivationPlan(
     whatsAppAccountId: accountId,
     runtimeBindingId,
     activationWindow,
-    sourcePlugin: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, enabledScopeIds },
+    sourcePlugin: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, enabledUnitIds },
     targetPlugin: {
       pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID,
       version: targetInstallation.version,
@@ -412,7 +412,7 @@ async function applyActivation(
                   version = version + 1, finalization_claim_id = NULL,
                   finalization_claimed_at = NULL, finalization_claim_expires_at = NULL
             WHERE id = ? AND scope_id = ? AND status = ?`
-        ).run(now, batch.id, batch.scopeId, batch.status);
+        ).run(now, batch.id, batch.unitId, batch.status);
         if (changed.changes !== 1) throw new Error(`Legacy Gallery batch changed: ${batch.id}`);
         gallery.prepare(
           `UPDATE gallery_upload_batch_files
@@ -468,10 +468,10 @@ async function applyActivation(
     for (const snapshot of plan.targetPlugin.scopeSnapshots) {
       const config = activatedConfig(snapshot.configBefore);
       await transaction.pluginInstance.upsert({
-        where: { pluginId_scopeId: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, scopeId: snapshot.scopeId } },
+        where: { pluginId_unitId: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, unitId: snapshot.unitId } },
         create: {
           pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID,
-          scopeId: snapshot.scopeId,
+          unitId: snapshot.unitId,
           enabled: true,
           configJson: config as Prisma.InputJsonValue
         },
@@ -481,12 +481,12 @@ async function applyActivation(
     const disabled = await transaction.pluginInstance.updateMany({
       where: {
         pluginId: PIWIGO_GALLERY_PLUGIN_ID,
-        scopeId: { in: plan.sourcePlugin.enabledScopeIds },
+        unitId: { in: plan.sourcePlugin.enabledUnitIds },
         enabled: true
       },
       data: { enabled: false }
     });
-    if (disabled.count !== plan.sourcePlugin.enabledScopeIds.length) {
+    if (disabled.count !== plan.sourcePlugin.enabledUnitIds.length) {
       throw new Error('Legacy Gallery scope state changed during apply');
     }
     const audit = await transaction.auditLog.create({
@@ -502,7 +502,7 @@ async function applyActivation(
           schemaVersion: 2,
           activationPlanSha256: planSha256,
           activationWindow: plan.activationWindow,
-          sourceScopeIds: plan.sourcePlugin.enabledScopeIds,
+          sourceUnitIds: plan.sourcePlugin.enabledUnitIds,
           targetScopeSnapshots: plan.targetPlugin.scopeSnapshots,
           cancelledFlowSessionIds: plan.activeFlowSessionIds,
           cancelledBatchIds: plan.activeBatches.map((batch) => batch.id)
@@ -555,23 +555,23 @@ async function assertActivatedState(db: PrismaClient, activation: ActivationAudi
     throw new Error(`Workspace connector ${targetPluginVersion} is not installed`);
   }
   const legacy = await db.pluginInstance.findMany({
-    where: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, scopeId: { in: activation.sourceScopeIds } },
-    select: { scopeId: true, enabled: true }
+    where: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, unitId: { in: activation.sourceUnitIds } },
+    select: { unitId: true, enabled: true }
   });
-  const legacyByScope = new Map(legacy.map((row) => [row.scopeId, row]));
+  const legacyByScope = new Map(legacy.map((row) => [row.unitId, row]));
   const targets = await db.pluginInstance.findMany({
-    where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, scopeId: { in: activation.sourceScopeIds } },
-    select: { scopeId: true, enabled: true, configJson: true }
+    where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, unitId: { in: activation.sourceUnitIds } },
+    select: { unitId: true, enabled: true, configJson: true }
   });
-  const targetByScope = new Map(targets.map((row) => [row.scopeId, row]));
+  const targetByScope = new Map(targets.map((row) => [row.unitId, row]));
   for (const snapshot of activation.targetScopeSnapshots) {
-    if (legacyByScope.get(snapshot.scopeId)?.enabled !== false) {
-      throw new Error(`Legacy Gallery scope is not disabled: ${snapshot.scopeId}`);
+    if (legacyByScope.get(snapshot.unitId)?.enabled !== false) {
+      throw new Error(`Legacy Gallery scope is not disabled: ${snapshot.unitId}`);
     }
-    const target = targetByScope.get(snapshot.scopeId);
+    const target = targetByScope.get(snapshot.unitId);
     if (!target?.enabled || JSON.stringify(workspaceConnectorConfigSchema.parse(target.configJson)) !==
       JSON.stringify(activatedConfig(snapshot.configBefore))) {
-      throw new Error(`Workspace Gallery scope differs from the activation receipt: ${snapshot.scopeId}`);
+      throw new Error(`Workspace Gallery scope differs from the activation receipt: ${snapshot.unitId}`);
     }
   }
 }
@@ -585,7 +585,7 @@ async function buildRollbackPlan(db: PrismaClient, activation: ActivationAuditMe
     runtimeBindingId,
     activationPlanSha256: activation.activationPlanSha256,
     rollbackUntil: activation.activationWindow.rollbackUntil,
-    sourceScopeIds: activation.sourceScopeIds,
+    sourceUnitIds: activation.sourceUnitIds,
     targetScopeSnapshots: activation.targetScopeSnapshots,
     actions: ['restore-workspace-connector-scopes', 'enable-legacy-gallery-scopes']
   };
@@ -602,7 +602,7 @@ async function applyRollback(
       if (snapshot.existedBefore) {
         await transaction.pluginInstance.update({
           where: {
-            pluginId_scopeId: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, scopeId: snapshot.scopeId }
+            pluginId_unitId: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, unitId: snapshot.unitId }
           },
           data: {
             enabled: snapshot.enabledBefore,
@@ -611,16 +611,16 @@ async function applyRollback(
         });
       } else {
         const removed = await transaction.pluginInstance.deleteMany({
-          where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, scopeId: snapshot.scopeId }
+          where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, unitId: snapshot.unitId }
         });
-        if (removed.count !== 1) throw new Error(`Workspace scope changed during rollback: ${snapshot.scopeId}`);
+        if (removed.count !== 1) throw new Error(`Workspace scope changed during rollback: ${snapshot.unitId}`);
       }
     }
     const enabled = await transaction.pluginInstance.updateMany({
-      where: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, scopeId: { in: activation.sourceScopeIds }, enabled: false },
+      where: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, unitId: { in: activation.sourceUnitIds }, enabled: false },
       data: { enabled: true }
     });
-    if (enabled.count !== activation.sourceScopeIds.length) {
+    if (enabled.count !== activation.sourceUnitIds.length) {
       throw new Error('Legacy Gallery scope state changed during rollback');
     }
     const audit = await transaction.auditLog.create({
@@ -631,7 +631,7 @@ async function applyRollback(
           schemaVersion: 2,
           activationPlanSha256: activation.activationPlanSha256,
           rollbackPlanSha256,
-          restoredScopeIds: activation.sourceScopeIds,
+          restoredUnitIds: activation.sourceUnitIds,
           rollbackUntil: activation.activationWindow.rollbackUntil
         }
       },
@@ -643,26 +643,26 @@ async function applyRollback(
 
 async function assertRolledBackState(db: PrismaClient, activation: ActivationAuditMetadata): Promise<void> {
   const legacy = await db.pluginInstance.findMany({
-    where: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, scopeId: { in: activation.sourceScopeIds } },
-    select: { scopeId: true, enabled: true }
+    where: { pluginId: PIWIGO_GALLERY_PLUGIN_ID, unitId: { in: activation.sourceUnitIds } },
+    select: { unitId: true, enabled: true }
   });
-  const legacyByScope = new Map(legacy.map((row) => [row.scopeId, row]));
+  const legacyByScope = new Map(legacy.map((row) => [row.unitId, row]));
   const targets = await db.pluginInstance.findMany({
-    where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, scopeId: { in: activation.sourceScopeIds } },
-    select: { scopeId: true, enabled: true, configJson: true }
+    where: { pluginId: WORKSPACE_CONNECTOR_PLUGIN_ID, unitId: { in: activation.sourceUnitIds } },
+    select: { unitId: true, enabled: true, configJson: true }
   });
-  const targetByScope = new Map(targets.map((row) => [row.scopeId, row]));
+  const targetByScope = new Map(targets.map((row) => [row.unitId, row]));
   for (const snapshot of activation.targetScopeSnapshots) {
-    if (legacyByScope.get(snapshot.scopeId)?.enabled !== true) {
-      throw new Error(`Legacy Gallery scope is not restored: ${snapshot.scopeId}`);
+    if (legacyByScope.get(snapshot.unitId)?.enabled !== true) {
+      throw new Error(`Legacy Gallery scope is not restored: ${snapshot.unitId}`);
     }
-    const target = targetByScope.get(snapshot.scopeId);
+    const target = targetByScope.get(snapshot.unitId);
     if (!snapshot.existedBefore && target !== undefined) {
-      throw new Error(`Workspace scope created by activation still exists: ${snapshot.scopeId}`);
+      throw new Error(`Workspace scope created by activation still exists: ${snapshot.unitId}`);
     }
     if (snapshot.existedBefore && (!target || target.enabled !== snapshot.enabledBefore ||
       JSON.stringify(workspaceConnectorConfigSchema.parse(target.configJson)) !== JSON.stringify(snapshot.configBefore))) {
-      throw new Error(`Workspace scope pre-state is not restored: ${snapshot.scopeId}`);
+      throw new Error(`Workspace scope pre-state is not restored: ${snapshot.unitId}`);
     }
   }
 }
@@ -675,7 +675,7 @@ function checkReceipt(
     schemaVersion: 2,
     kind: `wabp-gallery-workspace-${state}-check-receipt`,
     activationPlanSha256: activation.activationPlanSha256,
-    checkedScopeIds: activation.sourceScopeIds,
+    checkedUnitIds: activation.sourceUnitIds,
     outcome: 'passed',
     checkedAt: new Date().toISOString()
   };

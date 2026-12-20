@@ -120,8 +120,8 @@ describe('official.nl-assistant', () => {
     vi.spyOn(personality, 'groupProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const sent = vi.spyOn(personality, 'sent').mockResolvedValue();
     // The store resolves the Bot Profile this bot links in the chat (12-14); here the scope id names it.
-    vi.spyOn(personality, 'address').mockImplementation(async (scopeId, groupWid, expected) =>
-      !expected || expected === 'identity-bot' ? { botIdentityId: 'identity-bot', scopeId, profileId: scopeId, groupWid } : undefined);
+    vi.spyOn(personality, 'address').mockImplementation(async (unitId, groupWid, expected) =>
+      !expected || expected === 'identity-bot' ? { botIdentityId: 'identity-bot', unitId, profileId: unitId, groupWid } : undefined);
     const configure = vi.spyOn(personality, 'configure').mockResolvedValue(true);
     const memberProfile = vi.spyOn(personality, 'memberProfile').mockResolvedValue({ ...ticket, mode: 'REVIEW', summary: [] });
     const model = fakeModel({ kind: 'final', text: 'The open decision is capacity.' });
@@ -143,7 +143,7 @@ describe('official.nl-assistant', () => {
     await expect(denied.run('/assistant personality active')).resolves.toMatchObject({ text: expect.stringContaining('whole Bot Profile') });
     expect(configure).not.toHaveBeenCalled();
     await harness.run('/assistant personality review');
-    const address = { botIdentityId: 'identity-bot', groupWid: 'group@g.us', scopeId: 'scope-1', profileId: 'scope-1' };
+    const address = { botIdentityId: 'identity-bot', groupWid: 'group@g.us', unitId: 'scope-1', profileId: 'scope-1' };
     expect(configure).toHaveBeenCalledWith(address, 'REVIEW');
     await harness.run('/assistant personality forget confirm');
     expect(configure).toHaveBeenCalledWith(address, 'FORGET');
@@ -295,7 +295,7 @@ describe('official.nl-assistant', () => {
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: 'identity:admin@c.us',
       action: 'assistant.allowed',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       pluginId: assistantManifest.pluginId,
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -361,7 +361,7 @@ describe('official.nl-assistant', () => {
     }));
 
     expect(assistantHelpSnapshotFor).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       surface: 'group'
@@ -542,7 +542,7 @@ describe('official.nl-assistant', () => {
     });
 
     const context = ambientStore.resolve({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: prompt,
       maxMessages: 100,
       maxMessageCharacters: 200,
@@ -1107,7 +1107,7 @@ describe('official.nl-assistant', () => {
       })
     }));
     expect(resolveLocale).toHaveBeenCalledWith(expect.objectContaining({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actor: expect.objectContaining({
         wid: 'admin@c.us'
       })
@@ -1139,7 +1139,7 @@ describe('official.nl-assistant', () => {
     }));
 
     expect(resolveAssistantProposalReply).toHaveBeenCalledWith(expect.objectContaining({
-      quotedMessageId, actorIdentityId: 'identity:admin@c.us', scopeId: 'scope-1'
+      quotedMessageId, actorIdentityId: 'identity:admin@c.us', unitId: 'scope-1'
     }));
     expect(actions).toContainEqual(expect.objectContaining({ type: 'message.sendText' }));
   });
@@ -1218,7 +1218,7 @@ describe('official.nl-assistant', () => {
         mentions: [{ wid: 'bot@mock', token: '@bot' }]
       }),
       actor: testMessageActor('admin@c.us'),
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
@@ -1255,7 +1255,7 @@ describe('official.nl-assistant', () => {
       timestamp: new Date('2026-06-12T12:00:10Z')
     });
     await threadStore.remember({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: original,
       role: 'user',
       actor: testMessageActor('admin@c.us'),
@@ -1265,7 +1265,7 @@ describe('official.nl-assistant', () => {
       chatSurface: 'group'
     });
     await threadStore.remember({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: assistantReply,
       role: 'assistant',
       text: assistantReply.body,
@@ -1274,7 +1274,7 @@ describe('official.nl-assistant', () => {
     const runtime = {
       ...assistantRuntime({ enabled: true }),
       resolveAssistantQuoteThread: (input: {
-        scopeId: string;
+        unitId: string;
         message: NormalizedMessage;
         actor: MessageActor;
         question: string;
@@ -1349,7 +1349,7 @@ describe('official.nl-assistant', () => {
       timestamp: new Date('2026-07-29T00:45:09Z')
     });
     await threadStore.remember({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: original,
       role: 'user',
       actor: testMessageActor('admin@c.us'),
@@ -1359,7 +1359,7 @@ describe('official.nl-assistant', () => {
       chatSurface: 'group'
     });
     await threadStore.remember({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: assistantReply,
       role: 'assistant',
       text: assistantReply.body,
@@ -1368,7 +1368,7 @@ describe('official.nl-assistant', () => {
     const runtime = {
       ...assistantRuntime({ enabled: true }),
       resolveAssistantQuoteThread: (input: {
-        scopeId: string;
+        unitId: string;
         message: NormalizedMessage;
         actor: MessageActor;
         question: string;
@@ -1431,7 +1431,7 @@ describe('official.nl-assistant', () => {
       timestamp: new Date('2026-06-12T12:00:10Z')
     });
     await threadStore.remember({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: original,
       role: 'user',
       actor,
@@ -1440,7 +1440,7 @@ describe('official.nl-assistant', () => {
       invocation: 'mention',
       chatSurface: 'group'
     });
-    await threadStore.remember({ scopeId: 'scope-1', message: assistantReply, role: 'assistant', text: assistantReply.body, source: 'self_message' });
+    await threadStore.remember({ unitId: 'scope-1', message: assistantReply, role: 'assistant', text: assistantReply.body, source: 'self_message' });
     ambientStore.remember(normalizedMessage({
       id: 'ambient-1',
       body: 'The group also mentioned Sunday timing.',
@@ -1456,7 +1456,7 @@ describe('official.nl-assistant', () => {
         }
       }),
       resolveAssistantQuoteThread: (input: {
-        scopeId: string;
+        unitId: string;
         message: NormalizedMessage;
         actor: MessageActor;
         question: string;
@@ -1535,7 +1535,7 @@ describe('official.nl-assistant', () => {
       timestamp: new Date('2026-06-12T12:01:10Z')
     });
     await threadStore.remember({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: user1,
       role: 'user',
       actor,
@@ -1544,14 +1544,14 @@ describe('official.nl-assistant', () => {
       invocation: 'mention',
       chatSurface: 'group'
     });
-    await threadStore.remember({ scopeId: 'scope-1', message: assistant1, role: 'assistant', text: assistant1.body, source: 'self_message' });
-    await threadStore.remember({ scopeId: 'scope-1', message: user2, role: 'user', actor, text: user2.body, source: 'group:quote', invocation: 'quote', chatSurface: 'group' });
-    await threadStore.remember({ scopeId: 'scope-1', message: assistant2, role: 'assistant', text: assistant2.body, source: 'self_message' });
+    await threadStore.remember({ unitId: 'scope-1', message: assistant1, role: 'assistant', text: assistant1.body, source: 'self_message' });
+    await threadStore.remember({ unitId: 'scope-1', message: user2, role: 'user', actor, text: user2.body, source: 'group:quote', invocation: 'quote', chatSurface: 'group' });
+    await threadStore.remember({ unitId: 'scope-1', message: assistant2, role: 'assistant', text: assistant2.body, source: 'self_message' });
 
     const runtime = {
       ...assistantRuntime({ enabled: true }),
       resolveAssistantQuoteThread: (input: {
-        scopeId: string;
+        unitId: string;
         message: NormalizedMessage;
         actor: MessageActor;
         question: string;
@@ -1637,7 +1637,7 @@ describe('official.nl-assistant', () => {
     expect(model.decide).toHaveBeenCalledWith(expect.objectContaining({
       question: 'how should we handle spam in this group?',
       context: expect.objectContaining({
-        scope: expect.objectContaining({ scopeId: 'scope-1' })
+        scope: expect.objectContaining({ unitId: 'scope-1' })
       })
     }));
   });
@@ -1756,7 +1756,7 @@ describe('official.nl-assistant', () => {
 
   it('private direct assistant requests use actor-aware config', async () => {
     const model = fakeModel({ kind: 'final', text: 'openai answer' });
-    const configFor = vi.fn(async (_scopeId: string, actorIdentityId?: string) =>
+    const configFor = vi.fn(async (_unitId: string, actorIdentityId?: string) =>
       actorIdentityId === 'identity:actor@c.us'
         ? openAiConfig({ quota: { accountDailyLimit: 0, accountMonthlyLimit: 500, scopeDailyLimit: null } })
         : { enabled: true }
@@ -1849,7 +1849,7 @@ describe('official.nl-assistant', () => {
     const configureIdentity = vi.fn().mockResolvedValue({
       kind: 'updated',
       pluginId: assistantManifest.pluginId,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       identityId: 'identity-1',
       updatedKeys: ['quota'],
       removedKeys: 0
@@ -1857,7 +1857,7 @@ describe('official.nl-assistant', () => {
     const unsetIdentityConfig = vi.fn().mockResolvedValue({
       kind: 'updated',
       pluginId: assistantManifest.pluginId,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       identityId: 'identity-1',
       updatedKeys: [],
       removedKeys: 1,
@@ -2167,7 +2167,7 @@ describe('official.nl-assistant', () => {
     await ephemeralStore.set(`assistant-tool-execution:${pendingId}`, {
       id: pendingId,
       chatId: 'admin@c.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorWid: 'admin@c.us',
       actorAliases: ['admin@c.us', 'admin@lid'],
       actorIdentityAddress: identityAddressResolution('admin@c.us'),
@@ -2311,7 +2311,7 @@ describe('official.nl-assistant', () => {
     expect(executeAssistantToolPluginActions).toHaveBeenCalledWith(expect.objectContaining({
       tool: assistantTool,
       actorIdentityId: 'identity:admin@c.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
@@ -2487,7 +2487,7 @@ describe('official.nl-assistant', () => {
       commands,
       plane: 'managed_group',
       actorIdentityId: 'identity-member',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       catalog,
@@ -2501,7 +2501,7 @@ describe('official.nl-assistant', () => {
       commands,
       plane: 'platform_admin',
       actorIdentityId: 'identity-admin',
-      scopeId: 'global-scope',
+      unitId: 'global-scope',
       catalog,
       explainPermission: async (input) => ({
         allowed: input.action === 'ops.read',
@@ -2550,7 +2550,7 @@ describe('official.nl-assistant', () => {
       commands,
       plane: 'managed_group' as const,
       actorIdentityId: 'identity-member',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       catalog,
@@ -2585,7 +2585,7 @@ describe('official.nl-assistant', () => {
   it('summarizes official plugin config through control descriptors', async () => {
     const context = await buildAssistantContext({
       plane: 'managed_group',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       actorWid: 'admin@c.us',
@@ -2634,7 +2634,7 @@ describe('official.nl-assistant', () => {
     };
     const context = await buildAssistantContext({
       plane: 'platform_admin',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorWid: 'admin@c.us',
       assistantConfig: parseAssistantConfig({ enabled: true }),
       permission: { allowed: true, reasons: [] },
@@ -2662,7 +2662,7 @@ describe('official.nl-assistant', () => {
   it('summarizes resolved response locale for language-biased answers', async () => {
     const context = await buildAssistantContext({
       plane: 'managed_group',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       actorWid: 'admin@c.us',
@@ -2880,7 +2880,7 @@ async function seedLegacyToolApproval(harness: ReturnType<typeof assistantHarnes
     id, plane: 'managed_group', invocation: 'direct', chatSurface: 'private', threadRole: 'new',
     calls: [{ id: 'call-1', name, input: {} }], chatId: 'admin@c.us',
     message: normalizedMessage({ body: 'legacy request', context: 'private', chatId: 'admin@c.us', senderWid: 'admin@c.us' }),
-    actorIdentityId: 'identity:admin@c.us', scopeId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE', createdAt: new Date().toISOString()
+    actorIdentityId: 'identity:admin@c.us', unitId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE', createdAt: new Date().toISOString()
   });
   await harness.ephemeralStore.set('assistant-tool-execution-index:admin@c.us:identity:admin@c.us', [id]);
   return id;
@@ -2894,7 +2894,7 @@ function assistantHarness(input: {
   catalogConfigs?: Record<string, Record<string, unknown>> | undefined;
   model?: AssistantModel | undefined;
   quotaStore?: AssistantQuotaStore | undefined;
-  configFor?: ((scopeId: string, actorIdentityId?: string | undefined) => Promise<Record<string, unknown>>) | undefined;
+  configFor?: ((unitId: string, actorIdentityId?: string | undefined) => Promise<Record<string, unknown>>) | undefined;
   configureIdentity?: ReturnType<typeof vi.fn> | undefined;
   unsetIdentityConfig?: ReturnType<typeof vi.fn> | undefined;
   flowEngine?: Record<string, unknown> | undefined;
@@ -2911,7 +2911,7 @@ function assistantHarness(input: {
   const guard = {
     authorize: vi.fn().mockResolvedValue({
       allowed: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE'
@@ -2965,14 +2965,14 @@ function assistantHarness(input: {
     },
     configFor: input.configFor ?? (async () => config),
     enabledFor: async () => true,
-    setConfig: async (_scopeId, patch) => {
+    setConfig: async (_unitId, patch) => {
       config = deepMerge(config, patch);
       catalogConfigs['official.nl-assistant'] = config;
     },
     configureIdentity: input.configureIdentity ?? vi.fn().mockResolvedValue({
       kind: 'updated',
       pluginId: assistantManifest.pluginId,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       identityId: 'identity-1',
       updatedKeys: ['quota'],
       removedKeys: 0
@@ -2980,7 +2980,7 @@ function assistantHarness(input: {
     unsetIdentityConfig: input.unsetIdentityConfig ?? vi.fn().mockResolvedValue({
       kind: 'updated',
       pluginId: assistantManifest.pluginId,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       identityId: 'identity-1',
       updatedKeys: [],
       removedKeys: 1,
@@ -3084,7 +3084,7 @@ function assistantHarness(input: {
           identityAddress: actorAddress,
           fromMe: false
         },
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         ...(plane === 'managed_group' ? { groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' as const } : {}),
         plane,
         invocation: options.group ? 'mention' : 'direct',
@@ -3183,7 +3183,7 @@ function messageEvent(overrides: {
 }) {
   return {
     pluginId: assistantManifest.pluginId,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE' as const,
@@ -3223,7 +3223,7 @@ class MemoryAssistantQuotaStore implements AssistantQuotaStore {
 
   async reserve(input: AssistantQuotaReservationInput): Promise<AssistantQuotaReservation> {
     const identityId = input.actorIdentityId;
-    const dimensions = assistantQuotaDimensions(input.scopeId, input.quota, input.now);
+    const dimensions = assistantQuotaDimensions(input.unitId, input.quota, input.now);
     if (input.quota.mode === 'enforce') {
       for (const dimension of dimensions) {
         const count = this.count(identityId, input.provider, dimension);
@@ -3262,7 +3262,7 @@ class MemoryAssistantQuotaStore implements AssistantQuotaStore {
       identityId,
       provider,
       dimension.kind,
-      dimension.scopeId ?? 'global',
+      dimension.unitId ?? 'global',
       dimension.periodKind,
       dimension.periodKey
     ].join('|');
@@ -3324,7 +3324,7 @@ function assistantContextForModel() {
   return {
     plane: 'managed_group' as const,
     scope: {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE' as const

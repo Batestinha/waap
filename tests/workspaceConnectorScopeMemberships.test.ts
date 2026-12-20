@@ -25,10 +25,10 @@ describe('Workspace connector scope membership directory', () => {
         dataStore
       }),
       listEnabledScopes: vi.fn().mockResolvedValue([
-        { scopeId: 'scope-b', kind: 'GROUP', name: 'Beta' },
-        { scopeId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
+        { unitId: 'scope-b', kind: 'GROUP', name: 'Beta' },
+        { unitId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
       ]),
-      currentMemberIdentityIdsForScope: vi.fn(async (scopeId) => memberships.get(scopeId) ?? [])
+      currentMemberIdentityIdsForScope: vi.fn(async (unitId) => memberships.get(unitId) ?? [])
     };
 
     await expect(refreshWorkspaceScopeMemberships(
@@ -54,14 +54,14 @@ describe('Workspace connector scope membership directory', () => {
       installationId: 'wabp-primary',
       generation: 1,
       scopes: [
-        { scopeId: 'scope-a', memberIdentityIds: ['identity-a', 'identity-z'] },
-        { scopeId: 'scope-b', memberIdentityIds: [] }
+        { unitId: 'scope-a', memberIdentityIds: ['identity-a', 'identity-z'] },
+        { unitId: 'scope-b', memberIdentityIds: [] }
       ]
     }));
     expect(replaceScopeMembershipsV1).toHaveBeenNthCalledWith(2, expect.objectContaining({
       generation: 2,
       scopes: expect.arrayContaining([
-        { scopeId: 'scope-b', memberIdentityIds: ['identity-b'] }
+        { unitId: 'scope-b', memberIdentityIds: ['identity-b'] }
       ])
     }));
   });

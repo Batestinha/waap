@@ -1,4 +1,4 @@
-import { currentInvocationScopeId, currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { currentInvocationUnitId, currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
 import type { PluginDataStoreRecord, PluginDataStore } from '../../../../packages/plugin-sdk/src/data-store';
 export type { PluginDataStoreRecord, PluginDataStore } from '../../../../packages/plugin-sdk/src/data-store';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -9,12 +9,11 @@ export interface PrismaPluginDataStoreAccountBinding {
 }
 
 export class PrismaPluginDataStore implements PluginDataStore {
-  get unitId() { return currentInvocationScopeId(); }
+  get unitId() { return currentInvocationUnitId(); }
   get profileId() {
     const unit = this.unitId;
     return unit ? currentScopeClockContext(unit).botProfileId : undefined;
   }
-  get scopeId() { return this.unitId; }
 
   constructor(
     private readonly pluginId: string,
@@ -22,43 +21,41 @@ export class PrismaPluginDataStore implements PluginDataStore {
     private readonly accountBinding?: PrismaPluginDataStoreAccountBinding | undefined
   ) {}
 
-  async get<T = unknown>(key: string, scopeId?: string | undefined): Promise<T | undefined> {
+  async get<T = unknown>(key: string, unitId?: string | undefined): Promise<T | undefined> {
     const record = await this.db.pluginDataRecord.findFirst({
       where: {
         pluginId: this.pluginId,
         key,
-        scopeId: scopeId ?? null
+        unitId: unitId ?? null
       }
     });
     return record?.valueJson as T | undefined;
   }
 
   async list(): Promise<PluginDataStoreRecord[]> {
-    const accountScopeIds = await this.accountScopeIds();
+    const accountUnitIds = await this.accountUnitIds();
     const rows = await this.db.pluginDataRecord.findMany({
-      where: accountScopeIds === undefined
+      where: accountUnitIds === undefined
         ? { pluginId: this.pluginId }
         : {
             pluginId: this.pluginId,
             OR: [
-              { scopeId: null },
-              ...(accountScopeIds.length > 0 ? [{ scopeId: { in: accountScopeIds } }] : [])
+              { unitId: null },
+              ...(accountUnitIds.length > 0 ? [{ unitId: { in: accountUnitIds } }] : [])
             ]
           },
       select: {
         id: true,
-        scopeId: true,
+        unitId: true,
         key: true,
         valueJson: true
       },
       orderBy: { id: 'asc' }
     });
-    return rows.map(row => ({ ...row, unitId: row.scopeId ?? undefined }));
+    return rows;
   }
 
-  accountUnitIds() { return this.accountScopeIds(); }
-
-  async accountScopeIds(): Promise<string[] | undefined> {
+  async accountUnitIds(): Promise<string[] | undefined> {
     if (!this.accountBinding) {
       return undefined;
     }
@@ -73,9 +70,9 @@ export class PrismaPluginDataStore implements PluginDataStore {
     return memberships.map(row => row.unitId);
   }
 
-  async compareAndSet(key: string, expected: unknown, value: unknown, scopeId?: string): Promise<boolean> {
+  async compareAndSet(key: string, expected: unknown, value: unknown, unitId?: string): Promise<boolean> {
     return this.db.$transaction(async tx => {
-      const where = { pluginId: this.pluginId, key, scopeId: scopeId ?? null };
+      const where = { pluginId: this.pluginId, key, unitId: unitId ?? null };
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${JSON.stringify(where)}))`;
       const data = { valueJson: value as Prisma.InputJsonValue };
       if (expected === undefined) {
@@ -91,12 +88,12 @@ export class PrismaPluginDataStore implements PluginDataStore {
     });
   }
 
-  async set(key: string, value: unknown, scopeId?: string | undefined): Promise<void> {
+  async set(key: string, value: unknown, unitId?: string | undefined): Promise<void> {
     const existing = await this.db.pluginDataRecord.findFirst({
       where: {
         pluginId: this.pluginId,
         key,
-        scopeId: scopeId ?? null
+        unitId: unitId ?? null
       }
     });
     if (existing) {
@@ -109,19 +106,19 @@ export class PrismaPluginDataStore implements PluginDataStore {
     await this.db.pluginDataRecord.create({
       data: {
         pluginId: this.pluginId,
-        scopeId: scopeId ?? null,
+        unitId: unitId ?? null,
         key,
         valueJson: value as Prisma.InputJsonValue
       }
     });
   }
 
-  async delete(key: string, scopeId?: string | undefined): Promise<number> {
+  async delete(key: string, unitId?: string | undefined): Promise<number> {
     const deleted = await this.db.pluginDataRecord.deleteMany({
       where: {
         pluginId: this.pluginId,
         key,
-        scopeId: scopeId ?? null
+        unitId: unitId ?? null
       }
     });
     return deleted.count;

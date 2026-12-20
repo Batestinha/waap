@@ -12,22 +12,22 @@ export async function commandDiscoveryRevision(
 ): Promise<string> {
   const { accountId, bindingId, actorId, privateChat } = input;
   const result = await db.$queryRaw<{ revision: string }[]>`
-    WITH scopes AS MATERIALIZED (
-      SELECT id, "parentScopeId", name, kind FROM "Scope" WHERE "whatsAppAccountId" = ${accountId}
+    WITH profiles AS MATERIALIZED (
+      SELECT id, "parentProfileId", name, kind FROM "BotProfile" WHERE "whatsAppAccountId" = ${accountId}
     ), groups AS MATERIALIZED (
       SELECT id, "chatId", "displayName", "enrollmentStatus", "managementMode"
       FROM "GroupRegistry" WHERE "runtimeBindingId" = ${bindingId}
     ), facts AS (
-      SELECT 'scope' category, to_jsonb(s) value FROM scopes s
+      SELECT 'profile' category, to_jsonb(s) value FROM profiles s
       UNION ALL SELECT 'group', to_jsonb(g) FROM groups g
-      UNION ALL SELECT 'edge', to_jsonb(x) FROM "ScopeGroup" x JOIN scopes s ON s.id = x."scopeId"
+      UNION ALL SELECT 'edge', to_jsonb(x) FROM "ChatProfile" x JOIN profiles s ON s.id = x."botProfileId"
       UNION ALL SELECT 'community', jsonb_build_array(x."groupId", x."linkedParentChatId", x."isCommunity", x."isCommunityAnnounce", x."isHidden")
         FROM "GroupCommunityMetadata" x JOIN groups g ON g.id = x."groupId"
       UNION ALL SELECT 'inherit', jsonb_build_array(x."rootGroupId", x."pluginId", x.enabled)
         FROM "TopologyCoverageGrant" x JOIN groups g ON g.id = x."rootGroupId"
-      UNION ALL SELECT 'membership', jsonb_build_array(x.plane, x."sourceKind", x."scopeId", x."groupId")
+      UNION ALL SELECT 'membership', jsonb_build_array(x.plane, x."sourceKind", x."unitId", x."groupId")
         FROM "IdentityAccessRecord" x WHERE x."runtimeBindingId" = ${bindingId} AND x."identityId" = ${actorId} AND x.active
-      UNION ALL SELECT 'restriction', jsonb_build_array(x."pluginId", x.capability, x."scopeId", x."allowedGroupIds", x."endsAt")
+      UNION ALL SELECT 'restriction', jsonb_build_array(x."pluginId", x.capability, x."unitId", x."allowedGroupIds", x."endsAt")
         FROM "AccessRestriction" x WHERE x."runtimeBindingId" = ${bindingId} AND x."identityId" = ${actorId} AND x.active
         AND (x."endsAt" IS NULL OR x."endsAt" > statement_timestamp())
       UNION ALL SELECT 'account', jsonb_build_array(x."identityId", x.wid) FROM "WhatsAppAccount" x WHERE id = ${accountId}
@@ -35,9 +35,9 @@ export async function commandDiscoveryRevision(
         WHERE x.id = ${actorId}
       UNION ALL SELECT 'alias', jsonb_build_array(x."identityId", x.wid, x.kind, x.source)
         FROM "WaIdentityAlias" x WHERE x."identityId" = ${actorId}
-      UNION ALL SELECT 'plugin', jsonb_build_array(x."scopeId", x."pluginId", x.enabled, x."configJson")
-        FROM "PluginInstance" x JOIN scopes s ON s.id = x."scopeId"
-      UNION ALL SELECT 'plugin-member', jsonb_build_array(x."scopeId", x."pluginId", x."configJson")
+      UNION ALL SELECT 'plugin', jsonb_build_array(x."botProfileId", x."pluginId", x.enabled, x."configJson")
+        FROM "PluginInstance" x JOIN profiles s ON s.id = x."botProfileId"
+      UNION ALL SELECT 'plugin-member', jsonb_build_array(x."botProfileId", x."pluginId", x."configJson")
         FROM "PluginIdentityConfig" x WHERE x."whatsAppAccountId" = ${accountId} AND x."identityId" = ${actorId}
       UNION ALL SELECT 'package', jsonb_build_array(x."pluginId", x.version, x."checksumSha256", x."trustLevel")
         FROM "PluginInstallation" x WHERE x.status = 'INSTALLED'

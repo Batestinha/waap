@@ -8,21 +8,21 @@ describe('PluginDataStore list', () => {
       {
         id: 'record-1',
         pluginId: 'official.example-a',
-        scopeId: null,
+        unitId: null,
         key: 'global-state',
         valueJson: { version: 1 }
       },
       {
         id: 'record-2',
         pluginId: 'official.example-b',
-        scopeId: 'scope-b',
+        unitId: 'scope-b',
         key: 'private-state',
         valueJson: { private: true }
       },
       {
         id: 'record-3',
         pluginId: 'official.example-a',
-        scopeId: 'scope-a',
+        unitId: 'scope-a',
         key: 'scoped-state',
         valueJson: ['one', 'two']
       }
@@ -33,7 +33,7 @@ describe('PluginDataStore list', () => {
       orderBy: { id: 'asc' };
     }) => records
       .filter((record) => record.pluginId === input.where.pluginId)
-      .map(({ id, scopeId, key, valueJson }) => ({ id, scopeId, key, valueJson })));
+      .map(({ id, unitId, key, valueJson }) => ({ id, unitId, key, valueJson })));
     const store = new PrismaPluginDataStore('official.example-a', {
       pluginDataRecord: { findMany }
     } as never);
@@ -41,14 +41,12 @@ describe('PluginDataStore list', () => {
     await expect(store.list()).resolves.toEqual([
       {
         id: 'record-1',
-        scopeId: null,
-        unitId: undefined,
+        unitId: null,
         key: 'global-state',
         valueJson: { version: 1 }
       },
       {
         id: 'record-3',
-        scopeId: 'scope-a',
         unitId: 'scope-a',
         key: 'scoped-state',
         valueJson: ['one', 'two']
@@ -58,7 +56,7 @@ describe('PluginDataStore list', () => {
       where: { pluginId: 'official.example-a' },
       select: {
         id: true,
-        scopeId: true,
+        unitId: true,
         key: true,
         valueJson: true
       },
@@ -94,13 +92,13 @@ describe('PluginDataStore list', () => {
       where: {
         pluginId: 'official.example-a',
         OR: [
-          { scopeId: null },
-          { scopeId: { in: ['unit-a', 'unit-b'] } }
+          { unitId: null },
+          { unitId: { in: ['unit-a', 'unit-b'] } }
         ]
       },
       select: {
         id: true,
-        scopeId: true,
+        unitId: true,
         key: true,
         valueJson: true
       },
@@ -119,13 +117,13 @@ describe('PluginDataStore list', () => {
     await expect(store.list()).resolves.toEqual([
       {
         id: initial[0]?.id,
-        scopeId: null,
+        unitId: null,
         key: 'global-state',
         valueJson: { version: 2 }
       },
       {
         id: initial[1]?.id,
-        scopeId: 'scope-a',
+        unitId: 'scope-a',
         key: 'scoped-state',
         valueJson: { enabled: true }
       }
@@ -141,8 +139,8 @@ describe('PluginDataStore list', () => {
     await store.set('same-key', 'scoped', 'global');
 
     await expect(store.list()).resolves.toEqual([
-      expect.objectContaining({ scopeId: null, key: 'same-key', valueJson: 'unscoped' }),
-      expect.objectContaining({ scopeId: 'global', key: 'same-key', valueJson: 'scoped' })
+      expect.objectContaining({ unitId: null, key: 'same-key', valueJson: 'unscoped' }),
+      expect.objectContaining({ unitId: 'global', key: 'same-key', valueJson: 'scoped' })
     ]);
   });
 });

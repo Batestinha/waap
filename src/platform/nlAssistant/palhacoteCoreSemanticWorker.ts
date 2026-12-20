@@ -33,7 +33,7 @@ const reviewedInterval = 15 * minute;
 const maxChecks = 12;
 
 type Tx = Prisma.TransactionClient;
-export type SemanticHumourTarget = { profileId: string; scopeId: string; botIdentityId: string; archiveSince: Date };
+export type SemanticHumourTarget = { profileId: string; unitId: string; botIdentityId: string; archiveSince: Date };
 type Exchange = NonNullable<Awaited<ReturnType<typeof semanticHumourExchange>>>;
 type Classifier = NonNullable<Awaited<ReturnType<typeof humourClassifier>>>;
 type Work = { row: AssistantHumourCandidate; exchange: Exchange; key: string };
@@ -71,11 +71,11 @@ export class AssistantSemanticHumourWorker {
 
   kick(target: SemanticHumourTarget, policy: SemanticHumourPolicy) {
     const now = Date.now();
-    if (this.inFlight || this.abort.signal.aborted || (this.nextRun.get(target.scopeId) ?? 0) > now) return;
+    if (this.inFlight || this.abort.signal.aborted || (this.nextRun.get(target.unitId) ?? 0) > now) return;
     if (this.nextRun.size >= 500) {
-      for (const [scopeId, next] of this.nextRun) if (next <= now) this.nextRun.delete(scopeId);
+      for (const [unitId, next] of this.nextRun) if (next <= now) this.nextRun.delete(unitId);
     }
-    this.nextRun.set(target.scopeId, now + policy.config.intervalSeconds * 1000);
+    this.nextRun.set(target.unitId, now + policy.config.intervalSeconds * 1000);
     this.inFlight = this.advance(target, policy).catch(error => {
       logger.warn({ errorName: error instanceof Error ? error.name : 'unknown' }, 'Semantic humour processing deferred');
     }).finally(() => { this.inFlight = undefined; });
@@ -173,10 +173,10 @@ export class AssistantSemanticHumourWorker {
     const rows = await this.db.$transaction(async tx => {
       const candidate = await tx.assistantHumourCandidate.findFirst({ where: due, select: { id: true } });
       if (!candidate) return [];
-      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantScopePersonality"
-        WHERE id = ${target.profileId} AND "unitId"=${target.scopeId}
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantUnitPersonality"
+        WHERE id = ${target.profileId} AND "unitId"=${target.unitId}
           AND EXISTS (SELECT 1 FROM "Bot" b JOIN "WhatsAppAccount" a ON a.id=b."whatsAppAccountId"
-            WHERE b.id="AssistantScopePersonality"."ownerBotId" AND a."identityId"=${target.botIdentityId})
+            WHERE b.id="AssistantUnitPersonality"."ownerBotId" AND a."identityId"=${target.botIdentityId})
           AND mode <> 'PAUSED' FOR UPDATE`;
       if (!locked || await tx.assistantHumourCandidate.findFirst({
         where: { ...source, leaseUntil: { gt: now } }, select: { id: true }
@@ -193,19 +193,19 @@ export class AssistantSemanticHumourWorker {
 
   private async scope(tx: Tx, target: SemanticHumourTarget) {
     if (this.bot() !== target.botIdentityId || this.abort.signal.aborted) return;
-    const profile = await tx.assistantScopePersonality.findFirst({
+    const profile = await tx.assistantUnitPersonality.findFirst({
       where: learningVoiceWhere(target.profileId, target, this.account, this.binding),
       select: { summary: true, generation: true }
     });
     if (!profile) return;
-    const policy = await readSemanticHumourPolicy(tx, this.account, target.scopeId, target.botIdentityId);
+    const policy = await readSemanticHumourPolicy(tx, this.account, target.unitId, target.botIdentityId);
     if (!policy || policy.config.mode === 'deterministic') return;
     const learning = await tx.runtimeSetting.findUnique({
-      where: { whatsAppAccountId_key: conversationSetting(this.account, target.scopeId, target.botIdentityId) }, select: { valueJson: true }
+      where: { whatsAppAccountId_key: conversationSetting(this.account, target.unitId, target.botIdentityId) }, select: { valueJson: true }
     });
     const archive = readConversationSetting(learning?.valueJson);
     if (archive?.profileId !== target.profileId || archive.since !== target.archiveSince.toISOString()) return;
-    const scopeGroups = await personalitySources(tx, target.scopeId, this.binding);
+    const scopeGroups = await personalitySources(tx, target.unitId, this.binding);
     const groups = new Set(await selectedPersonalitySources(tx, target, this.account, scopeGroups));
     // The AI router owns the accounts, so a stored result outlives a change of account or model. Every enabled account
     // counts: "Use for conversational replies" is off on a classification-only account.
@@ -225,7 +225,7 @@ export class AssistantSemanticHumourWorker {
     attempted: Set<string>, cloudOnly = false) {
     const { config } = scope.policy;
     const [budget, remaining] = await Promise.all([this.budget.snapshot(now),
-      semanticHumourQuotaRemaining(this.db, this.binding, target.scopeId, target.botIdentityId, config, now)]);
+      semanticHumourQuotaRemaining(this.db, this.binding, target.unitId, target.botIdentityId, config, now)]);
     const cloudAllowance = remaining.cloudDailyRemaining > 0 && remaining.cloudMonthlyRemaining > 0;
     const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
     if (monthlyLimitReached(budget.installation.limits, usageTotals(budget.installation.usage)) || !remaining.monthlyRemaining)
@@ -259,10 +259,10 @@ export class AssistantSemanticHumourWorker {
     try {
       const classifier: Classifier | undefined = await this.createClassifier(this.config, account, provider);
       if (!classifier) return { kind: 'unavailable' as const };
-      const budget = await this.quotas.reserve({ quotaKey: semanticHumourQuotaKey(target.scopeId), scopeId: target.scopeId,
+      const budget = await this.quotas.reserve({ quotaKey: semanticHumourQuotaKey(target.unitId), unitId: target.unitId,
         actorIdentityId: target.botIdentityId, provider: 'semantic-humour', now,
         quota: quota(config.dailyRequests, config.monthlyRequests), ...(provider === 'openai' && {
-          additionalQuotas: [{ key: semanticHumourQuotaKey(target.scopeId, true), config: quota(config.dailyEscalations, config.monthlyEscalations) }]
+          additionalQuotas: [{ key: semanticHumourQuotaKey(target.unitId, true), config: quota(config.dailyEscalations, config.monthlyEscalations) }]
         }) });
       if (budget.kind === 'blocked') return { kind: 'budget' as const, retryAt: new Date(budget.blocked.retryAfter) };
       const exchanges = await this.db.$transaction(async tx => {
@@ -317,7 +317,7 @@ export class AssistantSemanticHumourWorker {
   private async commit(target: SemanticHumourTarget, previous: Scope, items: Array<{ row: AssistantHumourCandidate; key?: string | undefined }>,
     outcomes: Map<string, Outcome>, now: Date) {
     await this.db.$transaction(async tx => {
-      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantScopePersonality"
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantUnitPersonality"
         WHERE id = ${target.profileId} AND generation = ${previous.profile.generation} AND mode <> 'PAUSED' FOR UPDATE`;
       if (!locked) return;
       const scope = await this.scope(tx, target);

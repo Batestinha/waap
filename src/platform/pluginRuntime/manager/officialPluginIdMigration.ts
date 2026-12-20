@@ -445,7 +445,7 @@ async function migratePluginDataRecords(
     const existing = await db.pluginDataRecord.findFirst({
       where: {
         pluginId: rename.newPluginId,
-        scopeId: row.scopeId,
+        unitId: row.unitId,
         key: row.key
       }
     });

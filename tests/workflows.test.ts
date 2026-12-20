@@ -8,7 +8,7 @@ import { validatePluginManifest, type PluginManifest } from '../src/platform/plu
 import type { PluginServiceCallInput } from '../src/platform/pluginRuntime/pluginServices';
 
 const principal: WorkflowPrincipal = {
-  runtimeBindingId: 'runtime-1', scopeId: 'scope-1', actorIdentityId: 'requester', chatId: 'chat', source: 'poll_outcome'
+  runtimeBindingId: 'runtime-1', unitId: 'scope-1', actorIdentityId: 'requester', chatId: 'chat', source: 'poll_outcome'
 };
 const action = workflowActionDeclarationSchema.parse({
   actionId: 'fixture.equipment.record', version: 1,
@@ -81,7 +81,7 @@ describe('confirmed plugin workflows', () => {
     expect((await h.executor.run(run.id))?.status).toBe('completed');
     await h.executor.run(run.id);
     expect(h.executed).toEqual(['pads']);
-    expect(h.calls.find((call) => call.method === 'execute')).toMatchObject({ actorIdentityId: 'requester', scopeId: 'scope-1' });
+    expect(h.calls.find((call) => call.method === 'execute')).toMatchObject({ actorIdentityId: 'requester', unitId: 'scope-1' });
   });
 
   it('pauses failed dependants while completing independent branches', async () => {

@@ -14,7 +14,7 @@ describe('builder panels on a plugin settings page', () => {
     const builderId = 'official.send-group-history.prepare-history.v1';
     expect(shown([
       control('plugin.official.send-group-history.enabled', { widget: 'builder', builderId,
-        builderEndpoints: { state: '/api/v1/plugins/official.send-group-history/:scopeId/operations/sendGroupHistoryPreparationState' } }),
+        builderEndpoints: { state: '/api/v1/plugins/official.send-group-history/:unitId/operations/sendGroupHistoryPreparationState' } }),
       control('plugin.official.send-group-history.formats', { widget: 'builder', builderId }),
       control('plugin.official.send-group-history.exemptGroupChatIds', { widget: 'builder', builderId }),
       control('plugin.official.send-group-history.historyDays', { widget: 'builder', builderId }),

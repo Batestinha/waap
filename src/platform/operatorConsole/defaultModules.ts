@@ -138,7 +138,7 @@ const pluginSideloadBodySchema = z.object({
 
 const pluginScopeBodySchema = z.object({
   pluginId: z.string().min(1),
-  scopeId: z.string().min(1),
+  profileId: z.string().min(1),
   runtimeBindingId: z.string().trim().min(1)
 });
 
@@ -376,7 +376,7 @@ function platformSettingsModule(): OperatorConsoleModule {
         reply.header('Referrer-Policy', 'no-referrer');
         return reply.send(document.buffer);
       });
-      server.get('/api/v1/plugins/:pluginId/calendar/:runtimeBindingId/:scopeId/:calendarId.ics', async (request, reply) => {
+      server.get('/api/v1/plugins/:pluginId/calendar/:runtimeBindingId/:unitId/:calendarId.ics', async (request, reply) => {
         const params = request.params as Record<string, unknown> & { pluginId: string };
         const document = await deps.operations.pluginCalendarSubscriptionDocument(params.pluginId, params, request.query);
         reply.header('Content-Disposition', `inline; filename="${document.filename}"`);
@@ -738,15 +738,15 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.body as Record<string, unknown> | undefined)
         })
       );
-      server.post('/api/v1/groups/:chatId/scopes/:scopeId', async (request) =>
+      server.post('/api/v1/groups/:chatId/scopes/:profileId', async (request) =>
         deps.operations.attachGroupScope({
-          ...(request.params as { chatId: string; scopeId: string }),
+          ...(request.params as { chatId: string; profileId: string }),
           ...(request.body as Record<string, unknown> | undefined)
         })
       );
-      server.delete('/api/v1/groups/:chatId/scopes/:scopeId', async (request) =>
+      server.delete('/api/v1/groups/:chatId/scopes/:profileId', async (request) =>
         deps.operations.detachGroupScope({
-          ...(request.params as { chatId: string; scopeId: string }),
+          ...(request.params as { chatId: string; profileId: string }),
           ...(request.query as { runtimeBindingId?: string | undefined })
         })
       );
@@ -914,10 +914,10 @@ function scopesModule(): OperatorConsoleModule {
       server.get('/api/v1/scopes/detail', async (request) => deps.operations.scopeConsoleDetail(request.query ?? {}));
       server.get('/api/v1/scopes', async (request) => deps.operations.scopesDump(request.query ?? {}));
       server.get('/api/v1/scopes/tree', async (request) => {
-        const query = request.query as { rootScopeId?: string | undefined; runtimeBindingId?: string | undefined };
+        const query = request.query as { rootUnitId?: string | undefined; runtimeBindingId?: string | undefined };
         return deps.operations.scopeTree({
           runtimeBindingId: runtimeBindingQuerySchema.parse(query).runtimeBindingId,
-          ...(query.rootScopeId ? { rootScopeId: query.rootScopeId } : {})
+          ...(query.rootUnitId ? { rootUnitId: query.rootUnitId } : {})
         });
       });
     }
@@ -1045,24 +1045,24 @@ function pluginsModule(): OperatorConsoleModule {
       // runtimeBindingId (query or body), which selects the runtime and which plugins check against their host.
       // GET reaches read operations only. A plugin declares ids such as `?eventId=:eventId` in its endpoints.
       const pluginOperationParams = z.object({ pluginId: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,120}$/u),
-        scopeId: z.string().trim().min(1).max(160), operation: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,79}$/u) });
+        unitId: z.string().trim().min(1).max(160), operation: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,79}$/u) });
       const pluginOperationRequest = (request: FastifyRequest, withBody: boolean) => {
-        const { pluginId, scopeId, operation } = pluginOperationParams.parse(request.params);
+        const { pluginId, unitId, operation } = pluginOperationParams.parse(request.params);
         const query = z.record(z.string().max(2000)).parse(request.query ?? {});
         const body = withBody ? z.record(z.unknown()).parse(request.body ?? {}) : {};
         for (const [key, value] of Object.entries(query)) {
           if (key in body && body[key] !== value) throw Object.assign(new Error(`${key} differs between the query and the body.`), { statusCode: 400 });
         }
         const fields: Record<string, unknown> = { ...query, ...body };
-        if ('scopeId' in fields && fields.scopeId !== scopeId) throw Object.assign(new Error('Use the Bot Profile ID from the request path.'), { statusCode: 400 });
+        if ('unitId' in fields && fields.unitId !== unitId) throw Object.assign(new Error('Use the unit ID from the request path.'), { statusCode: 400 });
         const { runtimeBindingId } = runtimeBindingQuerySchema.parse(fields);
-        return { pluginId, operation, payload: { ...fields, scopeId, runtimeBindingId }, runtime: { runtimeBindingId } };
+        return { pluginId, operation, payload: { ...fields, unitId, runtimeBindingId }, runtime: { runtimeBindingId } };
       };
-      server.get('/api/v1/plugins/:pluginId/:scopeId/operations/:operation', async request => {
+      server.get('/api/v1/plugins/:pluginId/:unitId/operations/:operation', async request => {
         const { runtime, ...input } = pluginOperationRequest(request, false);
         return deps.operations.pluginOperation({ ...input, access: 'read' }, runtime);
       });
-      server.post('/api/v1/plugins/:pluginId/:scopeId/operations/:operation', async request => {
+      server.post('/api/v1/plugins/:pluginId/:unitId/operations/:operation', async request => {
         const { runtime, ...input } = pluginOperationRequest(request, true);
         return deps.operations.pluginOperation(input, runtime);
       });

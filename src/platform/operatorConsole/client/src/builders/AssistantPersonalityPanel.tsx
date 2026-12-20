@@ -14,11 +14,11 @@ import { PersonalitySemanticHumour } from './PersonalitySemanticHumour';
 
 export function AssistantPersonalityPanel({ control, context, config }: OperatorControlBuilderProps) {
   const template = control.descriptor.ui.builderEndpoints?.state;
-  if (!template || !context.scopeId || !context.runtimeBindingId) return null;
-  const profile = template.replace(':unitId', ':scopeId').replace(':scopeId', encodeURIComponent(String(context.scopeId)));
+  if (!template || !context.profileId || !context.runtimeBindingId) return null;
+  const profile = template.replace(':unitId', encodeURIComponent(String(context.profileId)));
   const binding = String(context.runtimeBindingId);
   return <UnitPicker key={profile + binding} list={withQueryParams(profile + '/units', { runtimeBindingId: binding })}
-    render={unit => <ScopePersonality key={unit} endpoint={withQueryParams(template.replace(':unitId', ':scopeId').replace(':scopeId', encodeURIComponent(unit)),
+    render={unit => <ScopePersonality key={unit} endpoint={withQueryParams(template.replace(':unitId', encodeURIComponent(unit)),
       { runtimeBindingId: binding })} replyStyle={config.replyStyle} title={control.descriptor.label} modes={control.descriptor.schema.enum ?? []} />} />;
 }
 
@@ -74,7 +74,7 @@ function ScopePersonality({ endpoint, title, modes, replyStyle }: {
     setNotice('');
     try {
       const updated = await api<ConsolePersonalityState>(endpoint, { method: 'PATCH', bodyJson: {
-        scopeId: state.scope.id, botIdentityId: state.bot.identityId, expected: state.expected, mode,
+        profileId: state.scope.id, botIdentityId: state.bot.identityId, expected: state.expected, mode,
         ...extra
       } });
       setState(updated);

@@ -66,7 +66,7 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       await expect(migrateUnits(db, true, { roots: { review: 'unknown' } })).rejects.toThrow('existing subgroup');
       await expect(migrateUnits(db, true, { ...review, chatCounts: { reviewed: 5 } })).rejects.toThrow('chat count changed');
       expect(await db.unitAuthority.count()).toBe(0);
-      await db.pluginCrewItem.create({ data: { key: 'conflict', sourceBindingId: 'b', pluginId: 'schedule', sourceScopeId: 'reviewed', crewId: 'second', value: {} } });
+      await db.pluginCrewItem.create({ data: { key: 'conflict', sourceBindingId: 'b', pluginId: 'schedule', sourceUnitId: 'reviewed', crewId: 'second', value: {} } });
       await expect(migrateUnits(db, true, review)).rejects.toThrow('conflicting plugin');
       expect(await db.unitAuthority.count()).toBe(0);
       expect(await db.unitProfile.count()).toBe(0);
@@ -141,8 +141,8 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
         open: () => ({ prepare: () => ({ get: () => ({ owner: home.owner }) }) })
       } as unknown as PluginDatabaseRegistry)).open('plugin').prepare('SELECT owner');
       expect(() => handle.get()).toThrow('assigned unit');
-      expect(withScopeClockContext({ scopeId: 'one' }, () => handle.get())).toEqual({ owner: 'first' });
-      expect(withScopeClockContext({ scopeId: 'two' }, () => handle.get())).toEqual({ owner: 'second' });
+      expect(withScopeClockContext({ unitId: 'one' }, () => handle.get())).toEqual({ owner: 'first' });
+      expect(withScopeClockContext({ unitId: 'two' }, () => handle.get())).toEqual({ owner: 'second' });
       const collection = (binding: string) => pluginCrewCollection(db, binding, 'schedule', async () => true);
       expect(await collection('b').put('one', 'same', 'first', 0)).toBe(true);
       expect(await collection('b').put('two', 'same', 'second', 0)).toBe(true);

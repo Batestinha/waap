@@ -14,7 +14,7 @@ export type PluginAccessRequest = {
     resourceVisibilityGrantsAccess?: boolean | undefined;
     actorIdentityId: string;
     action: string;
-    scopeId: string;
+    unitId: string;
     pluginId?: string | undefined;
     requiredBotCapability?: string | undefined;
     botCapabilityOk?: boolean | undefined;
@@ -29,7 +29,7 @@ export type PluginAccessRequest = {
 
 interface Providers {
   plugins: readonly BotPlugin[];
-  enabledConfig(pluginId: string, scopeId: string, groupWid?: string): Promise<{ config: unknown } | null>;
+  enabledConfig(pluginId: string, unitId: string, groupWid?: string): Promise<{ config: unknown } | null>;
   databases(plugin: BotPlugin): PluginDatabaseRegistry | undefined;
 }
 
@@ -43,8 +43,8 @@ export class PolicyEngine {
   async explainIdentity(input: PluginAccessRequest): Promise<PolicyDecision> {
     const denied: PolicyDecision = { allowed: false, reasons: ['The plugin did not authorize this action.'],
       reasonMessages: [{ key: 'core.router.notAuthorized' }] };
-    const { pluginId, actorIdentityId, scopeId, groupWid, groupId, action, targetWid } = input;
-    if (!this.providers || !pluginId || !actorIdentityId || !scopeId || !action ||
+    const { pluginId, actorIdentityId, unitId, groupWid, groupId, action, targetWid } = input;
+    if (!this.providers || !pluginId || !actorIdentityId || !unitId || !action ||
         (input.requiredBotCapability && input.botCapabilityOk !== true)) return denied;
     try {
       const owners = this.providers.plugins.filter(plugin => plugin.manifest.pluginId === pluginId);
@@ -53,9 +53,9 @@ export class PolicyEngine {
       const declarations = owner.manifest.operationPermissions?.filter(operation => operation.action === action) ?? [];
       if (declarations.length > 1 || (!owner.authorizeAction && !declarations.length)) return denied;
       const operation = declarations[0];
-      const settings = await this.providers.enabledConfig(pluginId, scopeId, groupWid);
+      const settings = await this.providers.enabledConfig(pluginId, unitId, groupWid);
       if (!settings) return denied;
-      const actor = { identityId: actorIdentityId, scopeId, groupId, groupWid };
+      const actor = { identityId: actorIdentityId, unitId, groupId, groupWid };
       let effectiveMember: boolean | undefined;
       const scopeMember = async () => effectiveMember ??= await this.access.hasCurrentManagedGroupMembershipForIdentity({
         ...actor, mode: 'effective_scope'
@@ -79,7 +79,7 @@ export class PolicyEngine {
       }
       const planes = await this.access.getAccessPlanesForIdentity(actor);
       const allowed = await owner.authorizeAction({
-        actorIdentityId, action, scopeId, groupId, groupWid, targetWid,
+        actorIdentityId, action, unitId, groupId, groupWid, targetWid,
         profileConfig: settings.config, scopeMember: await scopeMember(),
         groupMember: planes.includes('group_member'), groupAdmin: Boolean(groupId) && planes.includes('group_admin'),
         databases: this.providers.databases(owner)

@@ -113,7 +113,7 @@ function definition(t: TranslateFn): FlowDefinition {
     prompt: fallbackPrompt,
     promptForState: (state) => pendingFrom(state)?.question ?? fallbackPrompt,
     choicesForState: (state) => (pendingFrom(state)?.contexts ?? []).map((context) => ({
-      id: context.key, label: context.label, scopeIds: [context.unitId]
+      id: context.key, label: context.label, unitIds: [context.unitId]
     })),
     terminal: true,
     privateOnly: true

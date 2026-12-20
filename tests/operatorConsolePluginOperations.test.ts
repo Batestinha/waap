@@ -47,16 +47,16 @@ describe('the shared plugin operation route', () => {
     const read = await app.inject({ method: 'GET', url: `${base}/gardenState?operation=inspect&runtimeBindingId=binding-1`, headers });
     expect(read.statusCode).toBe(200);
     expect(read.json()).toEqual({ ok: { pluginId: 'fixture.garden', operation: 'gardenState', access: 'read',
-      payload: { operation: 'inspect', scopeId: 'scope-1', runtimeBindingId: 'binding-1' } } });
+      payload: { operation: 'inspect', unitId: 'scope-1', runtimeBindingId: 'binding-1' } } });
     // Ids declared in the endpoint's query (`?bedId=:bedId`) join the body; the runtime may come in the body.
     const write = await app.inject({ method: 'POST', url: `${base}/water?bedId=bed-7`, headers, payload: { litres: 2, runtimeBindingId: 'binding-1' } });
     expect(write.statusCode).toBe(200);
     expect(write.json()).toEqual({ ok: { pluginId: 'fixture.garden', operation: 'water',
-      payload: { bedId: 'bed-7', litres: 2, scopeId: 'scope-1', runtimeBindingId: 'binding-1' } } });
+      payload: { bedId: 'bed-7', litres: 2, unitId: 'scope-1', runtimeBindingId: 'binding-1' } } });
     // The same route serves another plugin with no host change.
     await app.inject({ method: 'GET', url: '/api/v1/plugins/official.other/scope-2/operations/list?runtimeBindingId=binding-1', headers });
     expect(pluginOperation.mock.calls.map(call => call[1])).toEqual(Array(3).fill({ runtimeBindingId: 'binding-1' }));
-    expect(pluginOperation.mock.calls[2]![0]).toMatchObject({ pluginId: 'official.other', operation: 'list', payload: { scopeId: 'scope-2' } });
+    expect(pluginOperation.mock.calls[2]![0]).toMatchObject({ pluginId: 'official.other', operation: 'list', payload: { unitId: 'scope-2' } });
     await app.close();
   });
 
@@ -67,8 +67,8 @@ describe('the shared plugin operation route', () => {
       { method: 'GET' as const, url: `${base}/x.y?runtimeBindingId=b` },
       { method: 'GET' as const, url: '/api/v1/plugins/Bad_Id/scope-1/operations/x?runtimeBindingId=b' },
       { method: 'GET' as const, url: `${base}/gardenState` },
-      { method: 'GET' as const, url: `${base}/gardenState?runtimeBindingId=b&scopeId=other` },
-      { method: 'POST' as const, url: `${base}/water?runtimeBindingId=b`, payload: { scopeId: 'other' } },
+      { method: 'GET' as const, url: `${base}/gardenState?runtimeBindingId=b&unitId=other` },
+      { method: 'POST' as const, url: `${base}/water?runtimeBindingId=b`, payload: { unitId: 'other' } },
       { method: 'POST' as const, url: `${base}/water?runtimeBindingId=b`, payload: [1, 2] },
       { method: 'POST' as const, url: `${base}/water?runtimeBindingId=b&bedId=1`, payload: { bedId: '2' } },
       { method: 'POST' as const, url: `${base}/water`, payload: { litres: 2 } }

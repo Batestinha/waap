@@ -122,7 +122,7 @@ export const doasMessages: MessageCatalog = {
   'official.doas.linkedParentRequired': 'This action needs a community-inherited child group target.',
   'official.doas.planned': 'Queued {action} for {count} group(s).',
   'official.doas.toolPermissionDenied': 'Permission denied for {action}: {reasons}',
-  'official.doas.toolDisabled': 'DoAS is disabled for scope {scopeId}.',
+  'official.doas.toolDisabled': 'DoAS is disabled for scope {unitId}.',
   'official.doas.toolProtectedSession': 'Refusing to {action} the WhatsApp session {target}.',
   'official.doas.toolTargetChanged': 'Target set changed since preview: {reason}. Preview again before executing.',
   'official.doas.toolQueuedActions': 'Queued {count} {action} action(s).',

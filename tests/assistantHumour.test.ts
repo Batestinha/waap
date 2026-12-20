@@ -52,7 +52,7 @@ describe('scope humour', () => {
     expect(scopedHumour(summary, 'Fala a sério.')).toEqual({ keepSerious: true });
     expect(scopedHumour(summary, 'Há um acidente.')).toEqual({ keepSerious: true });
     expect(scopedHumour([{ ...established(reference.practice), people: 1 }], 'Pinguim de capacete?')).toBeUndefined();
-    const context = await buildAssistantContext({ scopeId: 'x', actorWid: 'a@c.us', assistantConfig: parseAssistantConfig({}),
+    const context = await buildAssistantContext({ unitId: 'x', actorWid: 'a@c.us', assistantConfig: parseAssistantConfig({}),
       permission: { allowed: true, reasons: [] } });
     const request = (question: string) => assistantSubscriptionRequest({ question, tools: [], history: [],
       context: { ...context, learnedPersonality: learnedScopeVoice('Clube', summary, scopedHumour(summary, question)) } });

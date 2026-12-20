@@ -358,7 +358,7 @@ export function createPluginDb(): TestPluginDb {
     },
     identityAccessRecord: { updateMany: vi.fn(async () => ({ count: 0 })) },
     botProfile: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, parentScopeId: null }))
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, parentProfileId: null }))
     }
   } as unknown as PrismaClient;
 

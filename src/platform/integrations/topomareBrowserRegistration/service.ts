@@ -9,7 +9,7 @@ const otpRequest = membershipRequest.extend({
   idempotencyKey: z.string().trim().min(1).max(512), draftId: z.string().trim().min(1).max(255),
   code: z.string().regex(/^[0-9]{8}$/u), locale: z.enum(['pt-PT', 'en']), expiresAt: z.string().datetime()
 }).strict();
-export interface TopomareRegistrationScope { installationId: string; scopeId: string; label: string }
+export interface TopomareRegistrationScope { installationId: string; unitId: string; label: string }
 
 export class TopomareBrowserRegistrationService {
   constructor(private readonly options: {
@@ -45,7 +45,7 @@ export class TopomareBrowserRegistrationService {
       || !await this.options.isKnownContact(address.deliveryChatId)) {
       throw new TopomareMfaWhatsappHttpError(409, 'identity_unavailable');
     }
-    const scopes = z.array(z.object({ installationId: z.string().min(1).max(255), scopeId: z.string().min(1).max(255), label: z.string().min(1).max(512) }).strict()).max(500)
+    const scopes = z.array(z.object({ installationId: z.string().min(1).max(255), unitId: z.string().min(1).max(255), label: z.string().min(1).max(512) }).strict()).max(500)
       .parse(await this.options.eligibleScopes(address.identityId));
     return { schemaVersion: 1 as const, providerNamespace: this.options.config.providerNamespace,
       identityId: address.identityId, whatsappNumber: input.whatsappNumber, capturedAt, scopes };

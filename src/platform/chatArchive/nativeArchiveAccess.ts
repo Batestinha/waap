@@ -49,7 +49,7 @@ export async function mintArchiveSignInLink(db: Pick<Db, 'archiveSignInLink'>, i
   identityId: string;
   runtimeBindingId: string;
   publicUrl: string;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   chatId?: string | undefined;
   now?: Date | undefined;
 }): Promise<string> {
@@ -66,7 +66,7 @@ export async function mintArchiveSignInLink(db: Pick<Db, 'archiveSignInLink'>, i
   });
   const url = new URL(`/s/${token}`, input.publicUrl);
   if (input.chatId) url.searchParams.set('chatId', input.chatId);
-  if (input.scopeId) url.searchParams.set('workspace', `scope:${input.scopeId}`);
+  if (input.unitId) url.searchParams.set('workspace', `scope:${input.unitId}`);
   return url.href;
 }
 

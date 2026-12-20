@@ -77,7 +77,7 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
       plane: KnownAccessPlane.GROUP_MEMBER,
       sourceKind: KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
       groupId: group.id,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       active: true,
       lastSeenAt: now
     },
@@ -88,7 +88,7 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
       plane: KnownAccessPlane.GROUP_MEMBER,
       sourceKind: KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
       groupId: group.id,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       active: true,
       lastSeenAt: now
     }

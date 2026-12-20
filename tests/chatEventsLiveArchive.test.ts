@@ -7,7 +7,7 @@ const message: NormalizedMessage = {
   id: 'm1', chatId: 'room@g.us', senderWid: '42@lid', authorWid: '42@lid', fromMe: false,
   timestamp: new Date(), context: 'group', type: 'chat', body: 'Test', links: [], hasMedia: false
 };
-const archived = { archived: true, waMessageId: 'row', chatId: message.chatId, scopeIds: [] } as const;
+const archived = { archived: true, waMessageId: 'row', chatId: message.chatId, unitIds: [] } as const;
 
 describe('live message archive hints', () => {
   it('publishes the canonical chat ID only after the archive commit resolves', async () => {
@@ -19,7 +19,7 @@ describe('live message archive hints', () => {
     expect(archive.archiveMessageIfEligible).toHaveBeenCalledOnce();
     expect(publish).not.toHaveBeenCalled();
 
-    const result = { ...archived, chatId: 'canonical@g.us', scopeIds: [] };
+    const result = { ...archived, chatId: 'canonical@g.us', unitIds: [] };
     commit(result);
     await expect(write).resolves.toBe(result);
     expect(publish).toHaveBeenCalledExactlyOnceWith('canonical@g.us', 'message');
@@ -37,7 +37,7 @@ describe('live message archive hints', () => {
       archiveMessageIfEligible: vi.fn<ChatArchiveService['archiveMessageIfEligible']>()
         .mockResolvedValueOnce({ archived: false, chatId: message.chatId, reason: 'redacted-message' })
         .mockRejectedValueOnce(new Error('Commit failed'))
-        .mockResolvedValueOnce({ ...archived, scopeIds: [] })
+        .mockResolvedValueOnce({ ...archived, unitIds: [] })
     };
     const publish = vi.fn();
     await expect(archiveLiveMessage(archive, message, {}, { publish })).resolves.toMatchObject({ archived: false });
@@ -48,7 +48,7 @@ describe('live message archive hints', () => {
 
   it('leaves explicit replay silent even when it reads back a message without a history flag', async () => {
     const archive = new ChatArchiveService({} as never, 'account');
-    vi.spyOn(archive, 'archiveMessageIfEligible').mockResolvedValue({ ...archived, scopeIds: [] });
+    vi.spyOn(archive, 'archiveMessageIfEligible').mockResolvedValue({ ...archived, unitIds: [] });
     const publish = vi.fn();
     await archiveLiveMessage(archive, message, {}, { publish });
     expect(publish).toHaveBeenCalledOnce();

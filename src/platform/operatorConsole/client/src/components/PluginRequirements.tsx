@@ -17,7 +17,7 @@ import { pluginSettingsPath } from '../../../pluginSettingsLayout';
  * being edited comes from the nearest RequirementScope; without one the marks show, but nothing is greyed out.
  */
 export interface RequirementScopeValue {
-  scopeId: string;
+  profileId: string;
   runtimeBindingId: string;
   refreshKey: number;
   onAuthLost: () => void;
@@ -26,8 +26,8 @@ export interface RequirementScopeValue {
 export const RequirementScope = createContext<RequirementScopeValue | null>(null);
 
 export function RequirementScopeProvider(props: RequirementScopeValue & { children: ReactNode }): ReactElement {
-  const { scopeId, runtimeBindingId, refreshKey, onAuthLost, children } = props;
-  const value = useMemo(() => ({ scopeId, runtimeBindingId, refreshKey, onAuthLost }), [scopeId, runtimeBindingId, refreshKey, onAuthLost]);
+  const { profileId, runtimeBindingId, refreshKey, onAuthLost, children } = props;
+  const value = useMemo(() => ({ profileId, runtimeBindingId, refreshKey, onAuthLost }), [profileId, runtimeBindingId, refreshKey, onAuthLost]);
   return <RequirementScope.Provider value={value}>{children}</RequirementScope.Provider>;
 }
 
@@ -43,9 +43,9 @@ const NONE: RequirementCheck = { requirements: [], blocked: false };
 /** The status of each required plugin in the Bot Profile in scope. Nothing is blocked until the states have loaded. */
 export function useRequirements(requires: readonly string[] | undefined): RequirementCheck {
   const scope = useContext(RequirementScope);
-  const wanted = Boolean(requires?.length && scope?.scopeId);
+  const wanted = Boolean(requires?.length && scope?.profileId);
   const states = useOptionalPageData<{ plugins: PluginRequirementState[] }>(wanted && scope
-    ? withQueryParams('/api/v1/operator-console/plugin-requirements', { runtimeBindingId: scope.runtimeBindingId, scopeId: scope.scopeId })
+    ? withQueryParams('/api/v1/operator-console/plugin-requirements', { runtimeBindingId: scope.runtimeBindingId, profileId: scope.profileId })
     : null, scope?.refreshKey ?? 0, scope?.onAuthLost ?? (() => undefined));
   return useMemo(() => {
     if (!requires?.length) return NONE;
@@ -78,7 +78,7 @@ export function RequiresReason(props: { check: RequirementCheck }): ReactElement
     {unmet.map((row, index) => <span key={row.pluginId}>
       {index > 0 && ' · '}
       {row.status === 'off' && scope
-        ? <Link to={withQueryParams(pluginSettingsPath(row.pluginId), { runtimeBindingId: scope.runtimeBindingId, scopeId: scope.scopeId })}>Turn on {row.name}</Link>
+        ? <Link to={withQueryParams(pluginSettingsPath(row.pluginId), { runtimeBindingId: scope.runtimeBindingId, profileId: scope.profileId })}>Turn on {row.name}</Link>
         : <Link to={withQueryParams(waapsPath, { plugin: row.pluginId })}>Find {row.name}</Link>}
     </span>)}
   </p>;

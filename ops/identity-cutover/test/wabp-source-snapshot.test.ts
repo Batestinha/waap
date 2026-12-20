@@ -35,14 +35,14 @@ export function baseRows(): WabpIdentitySourceRows {
     ],
     scopes: [
       {
-        scopeId: childScope,
-        parentScopeId: rootScope,
+        unitId: childScope,
+        parentProfileId: rootScope,
         kind: 'SINGLE_GROUP',
         accountId: 'account-alpha'
       },
       {
-        scopeId: rootScope,
-        parentScopeId: null,
+        unitId: rootScope,
+        parentProfileId: null,
         kind: 'GLOBAL',
         accountId: 'account-alpha'
       }
@@ -55,14 +55,14 @@ export function baseRows(): WabpIdentitySourceRows {
     }],
     roleAssignments: [{
       identityId: identityTwo,
-      scopeId: childScope,
+      unitId: childScope,
       roleKey: 'scope_editor',
       expiresAt: null,
       revokedAt: null
     }],
     permissionOverrides: [{
       identityId: identityOne,
-      scopeId: childScope,
+      unitId: childScope,
       permissionKey: 'gallery.upload',
       effect: 'DENY',
       expiresAt: '2026-09-01T10:30:00+01:00'
@@ -70,7 +70,7 @@ export function baseRows(): WabpIdentitySourceRows {
     piwigoScopeBindings: [
       {
         identityId: identityTwo,
-        scopeId: childScope,
+        unitId: childScope,
         jidAliases: [rawLidJid],
         provenance: [{
           kind: 'ACTIVE_IDENTITY_ACCESS_RECORD',
@@ -80,7 +80,7 @@ export function baseRows(): WabpIdentitySourceRows {
       },
       {
         identityId: identityOne,
-        scopeId: childScope,
+        unitId: childScope,
         jidAliases: [rawPhoneJid],
         provenance: [{ kind: 'PIWIGO_GALLERY_IDENTITY_CONFIG' }]
       }
@@ -111,7 +111,7 @@ function build(
   rows: WabpIdentitySourceRows,
   overrides: Partial<{
     canonicalizeJid: WabpCanonicalJid;
-    piwigoJoinTokenFactory: (input: { scopeId: string; wabpCanonicalJid: string }) => string;
+    piwigoJoinTokenFactory: (input: { unitId: string; wabpCanonicalJid: string }) => string;
     captureEpochSha256: string;
   }> = {}
 ) {
@@ -172,7 +172,7 @@ describe('WABP identity source snapshot', () => {
 
   it('uses the exact domain-separated shared HMAC contract and accepts an injected token function', async () => {
     expect(createPiwigoJoinToken(hmacKey, {
-      scopeId: childScope,
+      unitId: childScope,
       wabpCanonicalJid: rawPhoneJid
     })).toBe('e2b4cd8145f7c04240c3b5d4a8eec91416c79e7b6adf3d79a6945892a8473f01');
 
@@ -182,7 +182,7 @@ describe('WABP identity source snapshot', () => {
         ...baseRows(),
         piwigoScopeBindings: [{
           identityId: identityOne,
-          scopeId: childScope,
+          unitId: childScope,
           jidAliases: [rawPhoneJid],
           provenance: [{ kind: 'PIWIGO_GALLERY_IDENTITY_CONFIG' }]
         }]
@@ -193,7 +193,7 @@ describe('WABP identity source snapshot', () => {
       providerNamespace
     });
     expect(factory).toHaveBeenCalledWith({
-      scopeId: childScope,
+      unitId: childScope,
       wabpCanonicalJid: rawPhoneJid
     });
     expect(artifact.snapshot.piwigoScopeAliases[0]?.piwigoJoinToken).toBe('a'.repeat(64));
@@ -244,8 +244,8 @@ describe('WABP identity source snapshot', () => {
     expectCode(
       () => build({
         ...rows,
-        scopes: rows.scopes.map((scope) => scope.scopeId === childScope
-          ? { ...scope, parentScopeId: otherScope }
+        scopes: rows.scopes.map((scope) => scope.unitId === childScope
+          ? { ...scope, parentProfileId: otherScope }
           : scope)
       }),
       'REFERENTIAL_INTEGRITY'
@@ -254,8 +254,8 @@ describe('WABP identity source snapshot', () => {
       () => build({
         ...rows,
         scopes: [
-          { ...rows.scopes[0]!, parentScopeId: rootScope },
-          { ...rows.scopes[1]!, parentScopeId: childScope }
+          { ...rows.scopes[0]!, parentProfileId: rootScope },
+          { ...rows.scopes[1]!, parentProfileId: childScope }
         ]
       }),
       'SCOPE_CYCLE'
@@ -271,7 +271,7 @@ describe('WABP identity source snapshot', () => {
       kind: 'ACCOUNT_OWNER',
       accountId: 'account-without-scopes',
       identityId: identityOne,
-      scopeIds: []
+      unitIds: []
     });
   });
 
@@ -282,7 +282,7 @@ describe('WABP identity source snapshot', () => {
         ...rows,
         piwigoScopeBindings: [{
           identityId: identityOne,
-          scopeId: childScope,
+          unitId: childScope,
           jidAliases: [],
           provenance: [{ kind: 'PIWIGO_GALLERY_IDENTITY_CONFIG' }]
         }]
@@ -295,13 +295,13 @@ describe('WABP identity source snapshot', () => {
         piwigoScopeBindings: [
           {
             identityId: identityOne,
-            scopeId: childScope,
+            unitId: childScope,
             jidAliases: [rawPhoneJid],
             provenance: [{ kind: 'PIWIGO_GALLERY_IDENTITY_CONFIG' }]
           },
           {
             identityId: identityTwo,
-            scopeId: childScope,
+            unitId: childScope,
             jidAliases: [rawPhoneJid],
             provenance: [{ kind: 'PIWIGO_GALLERY_UPLOAD' }]
           }
@@ -330,7 +330,7 @@ describe('WABP identity source snapshot', () => {
         ...rows,
         piwigoScopeBindings: [{
           identityId: identityOne,
-          scopeId: childScope,
+          unitId: childScope,
           jidAliases: [rawPhoneJid],
           provenance: []
         }]

@@ -231,7 +231,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const swap = (accountId: string, revision: number) => changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId, revision });
     await swap(a.id, 1);
     const unit = await db.unit.findFirstOrThrow({ where: { ownerBotId: bot.id } });
-    const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
+    const voice = await db.assistantUnitPersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
     await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
     await expect(swap(b.id, 1)).rejects.toThrow();
     const outbox = await db.outboxMessage.create({ data: {
@@ -249,8 +249,8 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     expect((await db.whatsAppAccount.findUniqueOrThrow({ where: { id: a.id } })).retiredAt).toBeTruthy();
     await expect(createBot(db, { accountId: a.id, name: 'Reuse' })).rejects.toThrow('unassigned');
     expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: outbox.id } })).runtimeBindingId).toBe(a.id);
-    expect((await selectedVoice(db, { botIdentityId: b.actor, scopeId: unit.id }))?.id).toBe(voice.id);
-    expect(await selectedVoice(db, { botIdentityId: a.actor, scopeId: unit.id })).toBeNull();
+    expect((await selectedVoice(db, { botIdentityId: b.actor, unitId: unit.id }))?.id).toBe(voice.id);
+    expect(await selectedVoice(db, { botIdentityId: a.actor, unitId: unit.id })).toBeNull();
     expect(await db.botRoute.count({ where: { botId: bot.id, profileId: profile.id } })).toBe(1);
     expect(await db.botAccountChange.count({ where: { botId: bot.id } })).toBe(3);
     await expect(db.whatsAppAccount.delete({ where: { id: a.id } })).rejects.toThrow();
@@ -354,14 +354,14 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       const group = await db.groupRegistry.create({ data: { chatId, displayName: chatId, enrollmentStatus: 'ENROLLED',
         runtimeBindingId: a.id, chatProfiles: { create: { botProfileId: profile.id, directlyAttached: true } } } });
       const access = await db.identityAccessRecord.create({ data: { runtimeBindingId: a.id, identityId: person.actor,
-        plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: group.id, scopeId: unit.id } });
-      const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'REVIEW' } });
+        plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: group.id, unitId: unit.id } });
+      const voice = await db.assistantUnitPersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'REVIEW' } });
       expect(await receive(chatId, '/join')).toBe(true);
       const command = replies.at(-1)!.match(/\/confirm w1-\w+/)![0];
       return { unit, access, command, voice };
     };
     const first = await invite(), second = await invite();
-    expect((await selectedVoice(db, { scopeId: second.unit.id, botIdentityId: a.actor }))?.id).toBe(second.voice.id);
+    expect((await selectedVoice(db, { unitId: second.unit.id, botIdentityId: a.actor }))?.id).toBe(second.voice.id);
     expect(first.voice.id).not.toBe(second.voice.id);
     await receive(message.chatId, first.command, a.actor);
     expect(replies).toHaveLength(2);

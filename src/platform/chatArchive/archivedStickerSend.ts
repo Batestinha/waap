@@ -9,13 +9,13 @@ export interface ArchivedStickerMedia {
 }
 
 export interface ArchivedStickerFacts extends ArchivedStickerMedia {
-  scopeId: string;
+  unitId: string;
   archiveChatId: string;
   identityIds: readonly string[];
 }
 
 export interface ArchivedStickerPluginInput {
-  scopeId: string;
+  unitId: string;
   identityId: string;
   deliveryChatId: string;
   chatId: string;
@@ -37,7 +37,7 @@ export interface ArchivedStickerPackFile {
 }
 
 export interface ArchivedStickerPackFacts {
-  scopeId: string;
+  unitId: string;
   archiveChatId: string;
   identityIds: readonly string[];
   stanzaId: string;
@@ -47,7 +47,7 @@ export interface ArchivedStickerPackFacts {
 }
 
 export interface ArchivedStickerPackPluginInput {
-  scopeId: string;
+  unitId: string;
   identityId: string;
   deliveryChatId: string;
   chatId: string;
@@ -72,15 +72,15 @@ export type ArchivedStickerDecision = {
 /** The exact retained media from the member-facing archive's authorized message. */
 export interface AuthorizedArchivedStickerMedia {
   archiveBindingId: string;
-  scopeId: string;
+  unitId: string;
   archiveChatId: string;
   mediaIds: ReadonlySet<string>;
 }
 
 export interface ArchivedStickerHost {
   withAuthorizedMedia?<T>(media: AuthorizedArchivedStickerMedia, decide: () => Promise<T>): Promise<T>;
-  coveredGroup(scopeId: string, archiveChatId: string): Promise<{ groupId: string; groupWid: string; managementMode: string } | undefined>;
-  currentMembers(scopeId: string): Promise<readonly string[]>;
+  coveredGroup(unitId: string, archiveChatId: string): Promise<{ groupId: string; groupWid: string; managementMode: string } | undefined>;
+  currentMembers(unitId: string): Promise<readonly string[]>;
   deliveryChatId(identityId: string): Promise<string | undefined>;
   plugin(input: ArchivedStickerPluginInput): Promise<ArchivedStickerDecision>;
   pluginPack?(input: ArchivedStickerPackPluginInput): Promise<ArchivedStickerDecision>;
@@ -259,11 +259,11 @@ function isRefusal(gate: MemberGate): gate is { result: 'refused'; reason: strin
 
 /** Group coverage and current membership are independent reads. */
 async function authorizeMember(host: ArchivedStickerHost, facts: {
-  scopeId: string; archiveChatId: string; identityIds: readonly string[];
+  unitId: string; archiveChatId: string; identityIds: readonly string[];
 }): Promise<MemberGate> {
   const [group, members] = await Promise.all([
-    host.coveredGroup(facts.scopeId, facts.archiveChatId),
-    host.currentMembers(facts.scopeId)
+    host.coveredGroup(facts.unitId, facts.archiveChatId),
+    host.currentMembers(facts.unitId)
   ]);
   if (!group || group.groupWid !== facts.archiveChatId) return { result: 'refused', reason: 'not-covered' };
   const memberSet = new Set(members);
@@ -283,7 +283,7 @@ export async function runArchivedSticker(
   const gate = await authorizeMember(host, facts);
   if (isRefusal(gate)) return gate;
   return host.plugin({
-    scopeId: facts.scopeId,
+    unitId: facts.unitId,
     identityId: gate.identityId,
     deliveryChatId: gate.deliveryChatId,
     chatId: facts.archiveChatId,
@@ -307,7 +307,7 @@ export async function runArchivedStickerPack(
   if (isRefusal(gate)) return gate;
   if (!host.pluginPack) return { result: 'refused', reason: 'pack-unavailable' };
   return host.pluginPack({
-    scopeId: facts.scopeId,
+    unitId: facts.unitId,
     identityId: gate.identityId,
     deliveryChatId: gate.deliveryChatId,
     chatId: facts.archiveChatId,
@@ -348,7 +348,7 @@ export async function decideArchivedSticker(
     message: ArchivedStickerMessage | null | undefined;
     archiveChatId: string;
     identityIds: readonly string[];
-    scopeIds: readonly string[];
+    unitIds: readonly string[];
     now: Date;
     intent: 'offer' | 'send';
     /** Pack send only. Offers ignore it and still cover the whole pack. */
@@ -373,14 +373,14 @@ export async function decideArchivedSticker(
       packFiles = picked;
     }
   }
-  const scopeIds = [...new Set(input.scopeIds)].sort();
+  const unitIds = [...new Set(input.unitIds)].sort();
   const contentKey = sticker
     ? sticker.sha256
     : singleFromPack
       ? singleFromPack.sha256
       : packFiles!.map((item) => item.sha256).join('\n');
   const cacheKey = [
-    action, scopeIds.join('\n'), [...input.identityIds].sort().join('\n'),
+    action, unitIds.join('\n'), [...input.identityIds].sort().join('\n'),
     sticker?.stanzaId ?? pack!.stanzaId, contentKey
   ].join('\u0000');
   if (input.intent === 'offer') {
@@ -388,8 +388,8 @@ export async function decideArchivedSticker(
     if (cached) return cached;
   } else offerCache.delete(cacheKey);
   let decision: ArchivedStickerDecision = { result: 'refused', reason: 'not-offered', action };
-  for (const scopeId of scopeIds) {
-    const facts = { scopeId, archiveChatId: input.archiveChatId, identityIds: input.identityIds };
+  for (const unitId of unitIds) {
+    const facts = { unitId, archiveChatId: input.archiveChatId, identityIds: input.identityIds };
     const result = sticker
       ? await runArchivedSticker(host, { ...sticker, ...facts }, input.intent)
       : singleFromPack

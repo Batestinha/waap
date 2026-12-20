@@ -21,18 +21,18 @@ describe('Workspace connector v2 scope directory', () => {
         dataStore
       }),
       listEnabledScopes: vi.fn().mockResolvedValue([
-        { scopeId: 'scope-b', kind: 'GROUP', name: 'Beta' },
-        { scopeId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
+        { unitId: 'scope-b', kind: 'GROUP', name: 'Beta' },
+        { unitId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
       ]),
-      coveredGroupsForScope: vi.fn(async (scopeId) => scopeId === 'scope-a'
+      coveredGroupsForScope: vi.fn(async (unitId) => unitId === 'scope-a'
         ? [{
-            scopeId,
+            unitId,
             groupId: 'group-z',
             groupWid: 'z@g.us',
             groupDisplayName: 'Zeta photos',
             managementMode: 'MANAGE' as const
           }, {
-            scopeId,
+            unitId,
             groupId: 'group-a',
             groupWid: 'a@g.us',
             groupDisplayName: 'Alpha photos',
@@ -58,14 +58,14 @@ describe('Workspace connector v2 scope directory', () => {
       installationId: 'wabp-primary',
       generation: 1,
       scopes: [{
-        scopeId: 'scope-a',
+        unitId: 'scope-a',
         label: 'Alpha',
         chats: [
           { chatId: 'a@g.us', label: 'Alpha photos', kind: 'group' },
           { chatId: 'z@g.us', label: 'Zeta photos', kind: 'group' }
         ]
       }, {
-        scopeId: 'scope-b',
+        unitId: 'scope-b',
         label: 'Beta',
         chats: []
       }]

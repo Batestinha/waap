@@ -37,7 +37,7 @@ describe('IdentityAccessService', () => {
 
     await service.getAccessPlanes({
       wid: 'user@c.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1'
     });
 
@@ -111,7 +111,7 @@ describe('IdentityAccessService', () => {
         identityId: 'identity-1',
         plane: KnownAccessPlane.GROUP_MEMBER,
         sourceKind: 'ROLE_ASSIGNMENT' as KnownAccessSourceKind,
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         groupId: 'group-1',
         active: true
       }
@@ -120,7 +120,7 @@ describe('IdentityAccessService', () => {
 
     await expect(service.hasCurrentManagedGroupMembership({
       wid: 'user@c.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1'
     })).resolves.toBe(false);
 
@@ -129,14 +129,14 @@ describe('IdentityAccessService', () => {
       identityId: 'identity-1',
       plane: KnownAccessPlane.GROUP_MEMBER,
       sourceKind: KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       active: true
     });
 
     await expect(service.hasCurrentManagedGroupMembership({
       wid: 'user@c.us',
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1'
     })).resolves.toBe(true);
   });
@@ -157,7 +157,7 @@ describe('IdentityAccessService', () => {
         identityId: 'identity-1',
         plane: KnownAccessPlane.GROUP_MEMBER,
         sourceKind: KnownAccessSourceKind.MANAGED_GROUP_MEMBER,
-        scopeId: 'scope-sibling',
+        unitId: 'scope-sibling',
         groupId: siblingGroup.id,
         active: true,
         group: siblingGroup
@@ -179,7 +179,7 @@ describe('IdentityAccessService', () => {
       groupId: siblingGroup.id,
       groupWid: siblingGroup.chatId,
       managementMode: ManagementMode.MANAGE,
-      scopeId: 'scope-community'
+      unitId: 'scope-community'
     }]);
     (service as unknown as {
       scopeResolver: { resolveGroupsForEffectiveScope: typeof effectiveGroups };
@@ -187,14 +187,14 @@ describe('IdentityAccessService', () => {
 
     await expect(service.hasCurrentManagedGroupMembership({
       wid: 'user@c.us',
-      scopeId: 'scope-community',
+      unitId: 'scope-community',
       groupId: 'group-current',
       groupWid: 'current@g.us'
     })).resolves.toBe(false);
 
     await expect(service.hasCurrentManagedGroupMembership({
       wid: 'user@c.us',
-      scopeId: 'scope-community',
+      unitId: 'scope-community',
       groupId: 'group-current',
       groupWid: 'current@g.us',
       mode: 'effective_scope'
@@ -279,7 +279,7 @@ describe('IdentityAccessService', () => {
         plane: KnownAccessPlane.GROUP_ADMIN,
         sourceKind: KnownAccessSourceKind.MANAGED_GROUP_ADMIN,
         groupId: 'group-1',
-        scopeId: 'scope-1',
+        unitId: 'scope-1',
         active: true
       })
     });
@@ -313,7 +313,7 @@ describe('IdentityAccessService', () => {
     await service.rememberManagedGroupParticipantForIdentity({ identityId: 'identity-1', chatId: 'group@g.us' });
 
     expect(createAccessRecord).toHaveBeenCalledTimes(1);
-    expect(createAccessRecord).toHaveBeenCalledWith({ data: expect.objectContaining({ scopeId: 'unit-1', groupId: 'group-1' }) });
+    expect(createAccessRecord).toHaveBeenCalledWith({ data: expect.objectContaining({ unitId: 'unit-1', groupId: 'group-1' }) });
     expect(unitFindMany).not.toHaveBeenCalled();
   });
 
@@ -337,7 +337,7 @@ describe('IdentityAccessService', () => {
 
     await service.rememberManagedGroupParticipantForIdentity({ identityId: 'identity-1', chatId: 'group@g.us' });
 
-    expect(createAccessRecord).toHaveBeenCalledWith({ data: expect.objectContaining({ scopeId: null, groupId: 'group-1' }) });
+    expect(createAccessRecord).toHaveBeenCalledWith({ data: expect.objectContaining({ unitId: null, groupId: 'group-1' }) });
   });
 
 
@@ -390,7 +390,7 @@ function currentMembershipDb(records: Array<{
   identityId: string;
   plane: KnownAccessPlane;
   sourceKind: KnownAccessSourceKind;
-  scopeId: string;
+  unitId: string;
   groupId: string;
   active: boolean;
 }>) {

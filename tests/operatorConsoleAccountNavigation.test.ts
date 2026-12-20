@@ -24,7 +24,7 @@ describe('account navigation', () => {
     expect(resolveAccountSelection(accounts, new URLSearchParams('account=deleted'), 'a', 'runtime-a')).toBeNull();
   });
   it('keeps the selected tab but clears chat and scope identifiers when switching', () => {
-    const params = accountNavigationParams(new URLSearchParams('account=a&runtimeBindingId=runtime-a&chatId=private-a&scopeId=scope-a&cursor=page-2&tab=runtime'), accounts[1]!, true);
+    const params = accountNavigationParams(new URLSearchParams('account=a&runtimeBindingId=runtime-a&chatId=private-a&unitId=scope-a&cursor=page-2&tab=runtime'), accounts[1]!, true);
     expect(Object.fromEntries(params)).toEqual({ account: 'b', runtimeBindingId: 'runtime-b', tab: 'runtime' });
   });
   it('does not carry another bot into an account without a runtime', () => {

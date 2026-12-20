@@ -398,7 +398,7 @@ function RenameValue(props: FieldProps & { from: string }): ReactElement {
         await api(url, { method: 'POST', bodyJson: { ids, from: props.from, to: to.trim(), runtimeBindingId } });
         editor.acceptExternalItemChange?.(props.parentIds[0] ?? '');
         if (editor.builder.onControlReadback) {
-          const query = new URLSearchParams({ runtimeBindingId, scopeId: stringValue(editor.builder.context.scopeId) });
+          const query = new URLSearchParams({ runtimeBindingId, profileId: stringValue(editor.builder.context.profileId) });
           const controlId = encodeURIComponent(editor.builder.control.descriptor.id);
           const saved = await api<ControlValueResponse>(`/api/v1/operator-console/controls/${controlId}?${query}`);
           editor.builder.onControlReadback(saved);

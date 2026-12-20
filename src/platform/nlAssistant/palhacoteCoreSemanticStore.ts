@@ -6,7 +6,7 @@ import { practiceSummary, refreshPersonalitySummary } from './personalityStore';
 import type { HumourEvent } from './palhacoteCoreArchive';
 
 type Tx = Prisma.TransactionClient;
-type Candidate = Pick<AssistantHumourCandidate, 'id' | 'profileId' | 'chatId' | 'targetId' | 'sourceBotIdentityId' | 'sourceScopeId'>;
+type Candidate = Pick<AssistantHumourCandidate, 'id' | 'profileId' | 'chatId' | 'targetId' | 'sourceBotIdentityId' | 'sourceUnitId'>;
 
 export async function enqueueHumourCandidates(tx: Tx, profileId: string, chatId: string, events: HumourEvent[],
   changed: string[], since: Date, now: Date, limit: number, key: PersonalityKey) {
@@ -35,15 +35,15 @@ export async function setSemanticHumourEvidence(tx: Tx, candidate: Candidate, ob
   at: Date;
 }) {
   const where = { profileId: candidate.profileId, semanticCandidateId: candidate.id };
-  const existing = await tx.assistantScopeEvidence.findMany({ where, select: { practice: true, memberKey: true, occurredAt: true } });
+  const existing = await tx.assistantUnitEvidence.findMany({ where, select: { practice: true, memberKey: true, occurredAt: true } });
   const desired = new Set(observation?.practices ?? []);
   const memberKey = observation && hash([candidate.profileId, observation.member]);
   if (existing.length === desired.size && existing.every(row =>
     row.memberKey === memberKey && +row.occurredAt === +(observation?.at ?? 0) && desired.has(row.practice))) return [];
-  if (existing.length) await tx.assistantScopeEvidence.deleteMany({ where });
-  if (observation && memberKey && desired.size) await tx.assistantScopeEvidence.createMany({
+  if (existing.length) await tx.assistantUnitEvidence.deleteMany({ where });
+  if (observation && memberKey && desired.size) await tx.assistantUnitEvidence.createMany({
     data: [...desired].map(practice => ({
-      ...where, sourceBotIdentityId: candidate.sourceBotIdentityId, sourceScopeId: candidate.sourceScopeId,
+      ...where, sourceBotIdentityId: candidate.sourceBotIdentityId, sourceUnitId: candidate.sourceUnitId,
       sourceKey: hash(['semantic-humour', candidate.chatId, candidate.targetId, practice]),
       memberKey, practice, weight: 2, occurredAt: observation.at, sourceChatId: candidate.chatId, sourceMessageId: candidate.targetId
     })), skipDuplicates: true
@@ -57,11 +57,11 @@ function hash(parts: string[]) {
 
 export async function purgeSemanticHumour(tx: Tx, profileId: string, filter: Prisma.AssistantHumourCandidateWhereInput = {}) {
   const where = { ...filter, profileId };
-  const affected = await tx.assistantScopeEvidence.findMany({
+  const affected = await tx.assistantUnitEvidence.findMany({
     where: { profileId, semanticCandidate: { is: where } }, select: { practice: true }, distinct: ['practice']
   });
   await tx.assistantHumourCandidate.deleteMany({ where });
   if (!affected.length) return;
-  const profile = await tx.assistantScopePersonality.findUnique({ where: { id: profileId }, select: { summary: true } });
+  const profile = await tx.assistantUnitPersonality.findUnique({ where: { id: profileId }, select: { summary: true } });
   if (profile) await refreshPersonalitySummary(tx, profileId, practiceSummary(profile.summary), affected.map(row => row.practice));
 }

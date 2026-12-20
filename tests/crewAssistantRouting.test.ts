@@ -164,8 +164,8 @@ function runtime(w: World, bot: Bot, options: { startAt?: number | 'never'; allo
   const manager = {
     isEnabled: vi.fn(async () => enabled),
     resolveConfig: vi.fn(async () => ({ config, sources: [] })),
-    resolveDispatchConfigs: vi.fn(async ({ pluginIds, scopeIds }: { pluginIds: string[]; scopeIds: string[] }) => new Map(scopeIds.map((scopeId) =>
-      [scopeId, new Map(enabled ? pluginIds.map((id) => [id, { kind: 'enabled', pluginId: id, scopeId, config, sources: [] }]) : [])])))
+    resolveDispatchConfigs: vi.fn(async ({ pluginIds, unitIds }: { pluginIds: string[]; unitIds: string[] }) => new Map(unitIds.map((unitId) =>
+      [unitId, new Map(enabled ? pluginIds.map((id) => [id, { kind: 'enabled', pluginId: id, unitId, config, sources: [] }]) : [])])))
   };
   const dispatcher = new PluginEventDispatcher({
     plugins: [plugin], config: {} as never, pluginManager: manager as never, scopeSettings: manager as never,

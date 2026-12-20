@@ -5,10 +5,8 @@
 export interface PluginNewcomerGuideInput {
   /** Stable help topic identifiers for change detection, independent of the member's language. */
   result?: 'topicIds' | undefined;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   identityId: string;
   /** The group the newcomer joined; group commands are only listed with a group context. */
   groupId?: string | undefined;

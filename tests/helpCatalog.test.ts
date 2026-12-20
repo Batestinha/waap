@@ -144,7 +144,7 @@ function availability(overrides: Record<string, unknown> = {}) {
     knownType: 'bot_group' as const,
     accessPlanes: ['group_admin' as const],
     actorIdentityId: 'identity-member',
-    scopeId: 'scope-child',
+    unitId: 'scope-child',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     catalog: {
@@ -362,7 +362,7 @@ describe('help availability', () => {
     const commands = doasCommands();
     commands[0]!.metadata.allowCurrentManagedGroupMemberConfigPath = 'member.enabled';
     commands[0]!.metadata.requiredBotCapabilities = ['canRemoveMembers'];
-    const enabledFor = vi.fn(async (_pluginId: string, scopeId: string) => scopeId === 'scope-child');
+    const enabledFor = vi.fn(async (_pluginId: string, unitId: string) => unitId === 'scope-child');
     const explainPermission = vi.fn(async (input: { allowCurrentManagedGroupMember?: boolean }) => ({
       allowed: input.allowCurrentManagedGroupMember === true,
       reasons: []

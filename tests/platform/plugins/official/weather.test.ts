@@ -62,7 +62,7 @@ describe('official.weather', () => {
     expect(callMock).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: WEATHER_SERVICE_ID,
       method: WEATHER_QUERY_METHOD,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -686,7 +686,7 @@ function serviceContext() {
     providerPluginId: weatherPlugin.manifest.pluginId,
     serviceId: WEATHER_SERVICE_ID,
     method: WEATHER_QUERY_METHOD,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     actorWid: 'user@c.us'
   };
 }
@@ -710,7 +710,7 @@ function commandHarness(services: { call: <Output = unknown>(input: PluginServic
   const router = new CommandRouter({
     authorize: vi.fn().mockResolvedValue({
       allowed: true,
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'ASSIST'
@@ -770,7 +770,7 @@ function assistantToolHarness(services: { call: <Output = unknown>(input: Plugin
   return {
     tool,
     toolContext: {
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',

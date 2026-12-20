@@ -27,7 +27,7 @@ type InventoryAccessPlane = AccessPlane | 'none';
 export interface AccessProfileInput {
   wid: string;
   transport?: TransportAdapter | undefined;
-  scopeId?: string | undefined;
+  unitId?: string | undefined;
   groupId?: string | undefined;
 }
 
@@ -43,7 +43,7 @@ export interface AccessProfile {
 }
 
 export interface KnownAccountGroup {
-  scopeId: string;
+  unitId: string;
   scopeName: string;
   groupId: string;
   groupWid: string;
@@ -173,7 +173,7 @@ export class AccountManager {
           fromDbPlane(record.plane),
           `via ${formatSourceKind(record.sourceKind)}`,
           record.sourceId ? `source=${record.sourceId}` : undefined,
-          record.unit ? `scope=${record.unit.name}(${record.unit.id})` : record.scopeId ? `scope=${record.scopeId}` : undefined,
+          record.unit ? `scope=${record.unit.name}(${record.unit.id})` : record.unitId ? `scope=${record.unitId}` : undefined,
           record.group ? `group=${record.group.displayName}(${record.group.chatId})` : record.groupId ? `group=${record.groupId}` : undefined,
           `lastSeen=${record.lastSeenAt.toISOString()}`
         ].filter(Boolean).join(' ')
@@ -333,8 +333,8 @@ export class AccountManager {
     await this.db.whatsAppAccountContact.updateMany({where:{whatsAppAccountId:this.whatsAppAccountId,wid:{in:this.identityAddresses.contactLookupAddresses(address)}},data:{active:false,lastRefreshAt:new Date()}});
   }
 
-  async listAccessPlane(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<string[]> {
-    const identities = await this.accessPlaneIdentities(plane, scopeId);
+  async listAccessPlane(plane: AccessPlaneFilter, unitId?: string | undefined): Promise<string[]> {
+    const identities = await this.accessPlaneIdentities(plane, unitId);
     const rows = identities.map((identity) => {
       return formatUserLabel(identity.wid, identity.displayName);
     });
@@ -412,11 +412,11 @@ export class AccountManager {
     return records.map(record => ({ wid: record.identity.wid }));
   }
 
-  private async accessPlaneIdentities(plane: AccessPlaneFilter, scopeId?: string | undefined): Promise<Array<{ wid: string; displayName: string | null }>> {
+  private async accessPlaneIdentities(plane: AccessPlaneFilter, unitId?: string | undefined): Promise<Array<{ wid: string; displayName: string | null }>> {
       return this.db.waIdentity.findMany({
         where: { accessRecords: { some: { runtimeBindingId: this.runtimeBindingId, active: true,
           sourceKind: plane === 'group_admin' ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : { in: MANAGED_GROUP_SOURCES },
-          group: { is: { enrollmentStatus: EnrollmentStatus.ENROLLED, ...(scopeId ? { chatProfiles: { some: { botProfileId: scopeId } } } : {}) } }
+          group: { is: { enrollmentStatus: EnrollmentStatus.ENROLLED, ...(unitId ? { chatProfiles: { some: { botProfileId: unitId } } } : {}) } }
         } } },
         select: { wid: true, displayName: true }
       });
@@ -474,7 +474,7 @@ export class AccountManager {
       }
       for (const link of record.group.chatProfiles) {
         rows.set(JSON.stringify([link.botProfile.id, record.group.id]), {
-          scopeId: link.botProfile.id,
+          unitId: link.botProfile.id,
           scopeName: link.botProfile.name,
           groupId: record.group.id,
           groupWid: record.group.chatId,
@@ -485,7 +485,7 @@ export class AccountManager {
     return [...rows.values()].sort((left, right) =>
       left.scopeName.localeCompare(right.scopeName) ||
       left.groupDisplayName.localeCompare(right.groupDisplayName) ||
-      left.scopeId.localeCompare(right.scopeId)
+      left.unitId.localeCompare(right.unitId)
     );
   }
 

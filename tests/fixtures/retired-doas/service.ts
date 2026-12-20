@@ -142,15 +142,15 @@ export function registerDoasServices(
         return publishDoasPoll({
           sender: context.platform.transport,
           audit: context.audit,
-          enabledFor: (_pluginId, scopeId) => context.enabledFor(scopeId),
-          configFor: (_pluginId, scopeId, actorIdentityId) => context.configFor(scopeId, actorIdentityId)
+          enabledFor: (_pluginId, unitId) => context.enabledFor(unitId),
+          configFor: (_pluginId, unitId, actorIdentityId) => context.configFor(unitId, actorIdentityId)
         }, {
           ...input,
           groupWid: targetGroup.groupWid,
           sourcePluginId: call.callerPluginId,
           actorIdentityId: call.actorIdentityId,
           actorWid: call.actorWid,
-          scopeId: call.scopeId,
+          unitId: call.unitId,
           groupId: targetGroup.groupId,
           ...(call.signal ? { signal: call.signal } : {})
         });
@@ -203,15 +203,15 @@ export function registerDoasServices(
             'official.doas private poll audit failure did not block durable receipt handling'
           ),
           rateLimiter: context.ephemeralStore,
-          enabledFor: (_pluginId, scopeId) => context.enabledFor(scopeId),
-          configFor: (_pluginId, scopeId, actorIdentityId) => context.configFor(scopeId, actorIdentityId)
+          enabledFor: (_pluginId, unitId) => context.enabledFor(unitId),
+          configFor: (_pluginId, unitId, actorIdentityId) => context.configFor(unitId, actorIdentityId)
         }, {
           ...input,
           groupWid: targetGroup.groupWid,
           sourcePluginId: call.callerPluginId,
           actorIdentityId: call.actorIdentityId!,
           actorWid: call.actorWid!,
-          scopeId: call.scopeId,
+          unitId: call.unitId,
           groupId: targetGroup.groupId,
           deliveryChatId,
           ...(call.signal ? { signal: call.signal } : {})
@@ -248,7 +248,7 @@ export function registerDoasServices(
             sourcePluginId: call.callerPluginId,
             actorIdentityId: call.actorIdentityId!,
             actorWid: call.actorWid!,
-            scopeId: call.scopeId,
+            unitId: call.unitId,
             groupId: targetGroup.groupId,
             deliveryChatId
           }
@@ -283,7 +283,7 @@ export function registerDoasServices(
           sourcePluginId: call.callerPluginId,
           actorIdentityId: call.actorIdentityId!,
           actorWid: call.actorWid!,
-          scopeId: call.scopeId,
+          unitId: call.unitId,
           groupId: targetGroup.groupId,
           deliveryChatId
         });
@@ -439,7 +439,7 @@ async function requireAuthorizedServiceGroup(
     PluginServiceRegistrationContext['coveredGroupsForScope']
   >>>;
   try {
-    coveredGroups = await context.coveredGroupsForScope(call.scopeId);
+    coveredGroups = await context.coveredGroupsForScope(call.unitId);
   } catch (error) {
     throw new TransportDeliveryError(
       'Doas poll scope-to-group authorization failed before provider delivery began.',

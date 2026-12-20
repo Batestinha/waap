@@ -3,10 +3,10 @@ import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import {
-  applyScopeAccountTransfer,
-  planScopeAccountTransfer,
-  rollbackScopeAccountTransfer
-} from '../src/platform/governance/scopes/scopeAccountTransfer';
+  applyUnitAccountTransfer,
+  planUnitAccountTransfer,
+  rollbackUnitAccountTransfer
+} from '../src/platform/governance/scopes/unitAccountTransfer';
 
 const url = process.env.WABP_ARCHIVE_POSTGRES_TEST_DATABASE_URL;
 const database = url ? describe : describe.skip;
@@ -17,10 +17,10 @@ database('scope account transfer with PostgreSQL', () => {
   const accounts: string[] = [];
   beforeAll(() => { db = new PrismaClient({ datasourceUrl: url! }); });
   afterAll(async () => {
-    await db.assistantScopePersonality.deleteMany({ where: { ownerBot: { whatsAppAccountId: { in: accounts } } } });
+    await db.assistantUnitPersonality.deleteMany({ where: { ownerBot: { whatsAppAccountId: { in: accounts } } } });
     await db.bot.deleteMany({ where: { whatsAppAccountId: { in: accounts } } });
     for (const id of accounts) {
-      await db.waChatArchiveScopeLink.deleteMany({ where: { whatsAppAccountId: id } });
+      await db.waChatArchiveUnitLink.deleteMany({ where: { whatsAppAccountId: id } });
       await db.botProfile.deleteMany({ where: { whatsAppAccountId: id } });
       await db.whatsAppAccount.delete({ where: { id } }).catch(() => undefined);
     }
@@ -54,10 +54,10 @@ database('scope account transfer with PostgreSQL', () => {
     await db.localePreference.create({ data: { whatsAppAccountId: source.accountId, subjectKind: 'SCOPE', subjectId: scope.id, locale: 'pt-PT' } });
     const member = await db.waIdentity.create({ data: { wid: `${tag}-member@c.us` } });
     await db.accessRestriction.create({ data: { runtimeBindingId: source.bindingId, pluginId: 'test.moderation', ref: `case-${tag}`, capability: 'chat-archive.read',
-      scopeId: scope.id, identityId: member.id, allowedGroupIds: [child.id], reason: 'test', startedAt: new Date(), active: true } });
+      unitId: scope.id, identityId: member.id, allowedGroupIds: [child.id], reason: 'test', startedAt: new Date(), active: true } });
     await db.identityAccessRecord.create({ data: { runtimeBindingId: source.bindingId, identityId: member.id, plane: 'GROUP_MEMBER',
-      sourceKind: 'MANAGED_GROUP_MEMBER', scopeId: scope.id, groupId: child.id, active: true } });
-    await db.assistantScopePersonality.create({ data: { ownerBotId: source.owner, unitId: scope.id, mode: 'PAUSED' } });
+      sourceKind: 'MANAGED_GROUP_MEMBER', unitId: scope.id, groupId: child.id, active: true } });
+    await db.assistantUnitPersonality.create({ data: { ownerBotId: source.owner, unitId: scope.id, mode: 'PAUSED' } });
     return { scope, root, child, member };
   }
 
@@ -69,13 +69,13 @@ database('scope account transfer with PostgreSQL', () => {
     const knownRoot = await db.groupRegistry.create({ data: { runtimeBindingId: target.bindingId, chatId: root.chatId, displayName: 'Root',
       enrollmentStatus: 'DISCOVERED', managementMode: 'OBSERVE' } });
 
-    const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
+    const plan = await planUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId });
     expect(plan.blockers).toEqual([]);
     expect(plan.groups.map((group) => [group.displayName, Boolean(group.targetGroupId)])).toEqual([['Child', false], ['Root', true]]);
     expect(plan.rekeyed).toEqual({ accessRestrictions: 1, actionRateLimits: 0 });
     expect(plan.dropped.identityAccessRecords).toBe(1);
 
-    const receipt = await applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint,
+    const receipt = await applyUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint,
       actor: 'agent:test', reason: 'test' });
 
     expect(receipt.succeededSource).toBe(true);
@@ -95,20 +95,20 @@ database('scope account transfer with PostgreSQL', () => {
         expect.objectContaining({ rootGroupId: knownRoot.id, enabled: true, pluginId: COVERAGE_PLUGIN })
       ]));
     expect(await db.localePreference.findFirst({ where: { subjectId: scope.id } })).toMatchObject({ whatsAppAccountId: source.accountId });
-    expect(await db.accessRestriction.findFirst({ where: { scopeId: scope.id } })).toMatchObject({ runtimeBindingId: target.bindingId,
+    expect(await db.accessRestriction.findFirst({ where: { unitId: scope.id } })).toMatchObject({ runtimeBindingId: target.bindingId,
       allowedGroupIds: [targetChild.groupId] });
-    expect(await db.identityAccessRecord.count({ where: { scopeId: scope.id } })).toBe(0);
-    const originalVoice = await db.assistantScopePersonality.findUniqueOrThrow({ where: {
+    expect(await db.identityAccessRecord.count({ where: { unitId: scope.id } })).toBe(0);
+    const originalVoice = await db.assistantUnitPersonality.findUniqueOrThrow({ where: {
       ownerBotId_unitId: { ownerBotId: source.owner, unitId: scope.id } } });
-    expect(await db.assistantScopePersonality.findUnique({ where: {
+    expect(await db.assistantUnitPersonality.findUnique({ where: {
       ownerBotId_unitId: { ownerBotId: target.owner, unitId: scope.id } } })).toBeNull();
     expect(await db.pluginInstance.findFirst({ where: { botProfileId: scope.id } })).toMatchObject({ enabled: true, configJson: { kept: true } });
     // The archive triggers closed the source's links and opened the target's as the links moved.
-    const archive = await db.waChatArchiveScopeLink.findMany({ where: { scopeId: scope.id, chatId: child.chatId } });
+    const archive = await db.waChatArchiveUnitLink.findMany({ where: { unitId: scope.id, chatId: child.chatId } });
     expect(archive.filter((link) => link.runtimeBindingId === source.bindingId).every((link) => link.validUntil !== null)).toBe(true);
     expect(archive.filter((link) => link.runtimeBindingId === target.bindingId && link.validUntil === null)).toHaveLength(1);
 
-    await rollbackScopeAccountTransfer(db, { transferId: receipt.transferId, actor: 'agent:test', reason: 'test rollback' });
+    await rollbackUnitAccountTransfer(db, { transferId: receipt.transferId, actor: 'agent:test', reason: 'test rollback' });
     expect((await db.botProfile.findUniqueOrThrow({ where: { id: scope.id } })).whatsAppAccountId).toBe(source.accountId);
     const back = await db.chatProfile.findMany({ where: { botProfileId: scope.id }, include: { group: true } });
     expect(back.every((link) => link.group.runtimeBindingId === source.bindingId)).toBe(true);
@@ -117,12 +117,12 @@ database('scope account transfer with PostgreSQL', () => {
     expect(await db.groupRegistry.findUniqueOrThrow({ where: { id: knownRoot.id } })).toMatchObject({ enrollmentStatus: 'DISCOVERED', managementMode: 'OBSERVE' });
     expect(await db.topologyCoverageGrant.findFirstOrThrow({ where: { rootGroupId: root.id } })).toMatchObject({ enabled: true });
     expect(await db.topologyCoverageGrant.count({ where: { rootGroupId: knownRoot.id } })).toBe(0);
-    expect(await db.accessRestriction.findFirst({ where: { scopeId: scope.id } })).toMatchObject({ runtimeBindingId: source.bindingId, allowedGroupIds: [child.id] });
-    expect(await db.assistantScopePersonality.findUnique({ where: { id: originalVoice.id } }))
+    expect(await db.accessRestriction.findFirst({ where: { unitId: scope.id } })).toMatchObject({ runtimeBindingId: source.bindingId, allowedGroupIds: [child.id] });
+    expect(await db.assistantUnitPersonality.findUnique({ where: { id: originalVoice.id } }))
       .toMatchObject({ ownerBotId: source.owner, unitId: scope.id, mode: 'PAUSED' });
-    expect(await db.assistantVoiceAssignment.count({ where: { scopeId: scope.id } })).toBe(0);
-    expect(await db.waChatArchiveScopeLink.count({ where: { scopeId: scope.id, runtimeBindingId: source.bindingId, chatId: child.chatId, validUntil: null } })).toBe(1);
-    expect(await db.waChatArchiveScopeLink.count({ where: { scopeId: scope.id, runtimeBindingId: target.bindingId, validUntil: null } })).toBe(0);
+    expect(await db.assistantVoiceAssignment.count({ where: { unitId: scope.id } })).toBe(0);
+    expect(await db.waChatArchiveUnitLink.count({ where: { unitId: scope.id, runtimeBindingId: source.bindingId, chatId: child.chatId, validUntil: null } })).toBe(1);
+    expect(await db.waChatArchiveUnitLink.count({ where: { unitId: scope.id, runtimeBindingId: target.bindingId, validUntil: null } })).toBe(0);
     expect(member.id).toBeTruthy();
   });
 
@@ -130,15 +130,15 @@ database('scope account transfer with PostgreSQL', () => {
     const source = await account('running', true);
     const target = await account('target2');
     const { scope } = await community(source);
-    const running = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
+    const running = await planUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId });
     expect(running.blockers.join(' ')).toContain('Stop the source runtime');
     await db.runtimeBinding.update({ where: { id: source.bindingId }, data: { desiredRunning: false } });
-    const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
+    const plan = await planUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId });
     expect(plan.blockers).toEqual([]);
     const extra = await db.groupRegistry.create({ data: { runtimeBindingId: source.bindingId, chatId: `${randomUUID()}@g.us`, displayName: 'Late',
       enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: scope.id } } } });
     await db.unitChat.update({ where: { chatId: extra.chatId }, data: { unitId: scope.id } });
-    await expect(applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint,
+    await expect(applyUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint,
       actor: 'agent:test', reason: 'test' })).rejects.toThrow('The unit changed after the plan was reviewed.');
   });
 
@@ -147,7 +147,7 @@ database('scope account transfer with PostgreSQL', () => {
     const target = await account('target3');
     const { scope, child } = await community(source);
     await db.chatProfile.updateMany({ where: { botProfileId: scope.id, groupId: child.id }, data: { derivedByPluginId: null } });
-    const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
+    const plan = await planUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId });
     expect(plan.blockers.join(' ')).toContain('convert the source');
   });
 
@@ -158,17 +158,17 @@ database('scope account transfer with PostgreSQL', () => {
     const targetProfile = await db.botProfile.create({ data: { whatsAppAccountId: target.accountId, kind: 'SINGLE_GROUP', name: 'Target profile' } });
     const targetRoot = await db.groupRegistry.create({ data: { runtimeBindingId: target.bindingId, chatId: root.chatId, displayName: 'Root', standsAside: true,
       chatProfiles: { create: { botProfileId: targetProfile.id } } } });
-    const plan = await planScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId });
-    const receipt = await applyScopeAccountTransfer(db, { scopeId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint, actor: 'test', reason: 'test' });
+    const plan = await planUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId });
+    const receipt = await applyUnitAccountTransfer(db, { unitId: scope.id, toBindingId: target.bindingId, fingerprint: plan.fingerprint, actor: 'test', reason: 'test' });
     expect(await db.chatProfile.findMany({ where: { groupId: targetRoot.id }, select: { botProfileId: true } })).toEqual([{ botProfileId: targetProfile.id }]);
-    await rollbackScopeAccountTransfer(db, { transferId: receipt.transferId, actor: 'test', reason: 'undo' });
+    await rollbackUnitAccountTransfer(db, { transferId: receipt.transferId, actor: 'test', reason: 'undo' });
     expect(await db.groupRegistry.findUniqueOrThrow({ where: { id: targetRoot.id } })).toMatchObject({ standsAside: true });
-    const restriction = await db.accessRestriction.findFirstOrThrow({ where: { scopeId: scope.id, identityId: member.id } });
+    const restriction = await db.accessRestriction.findFirstOrThrow({ where: { unitId: scope.id, identityId: member.id } });
     await new ScopeManager(db, target.accountId).deleteScope(scope.id, { confirm: true });
     expect(await db.botProfile.findUnique({ where: { id: scope.id } })).toBeNull();
     expect(await db.unitChat.findUnique({ where: { chatId: child.chatId } })).toMatchObject({ unitId: scope.id, derivedByPluginId: COVERAGE_PLUGIN });
-    expect(await db.accessRestriction.findUnique({ where: { id: restriction.id } })).toMatchObject({ scopeId: scope.id });
-    expect(await db.assistantScopePersonality.findUnique({ where: {
+    expect(await db.accessRestriction.findUnique({ where: { id: restriction.id } })).toMatchObject({ unitId: scope.id });
+    expect(await db.assistantUnitPersonality.findUnique({ where: {
       ownerBotId_unitId: { ownerBotId: source.owner, unitId: scope.id } } })).toMatchObject({ mode: 'PAUSED' });
   });
 });

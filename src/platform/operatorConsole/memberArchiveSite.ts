@@ -156,7 +156,7 @@ export function createMemberArchiveSite(options: MemberArchiveSiteOptions): Fast
       schemaVersion: 2,
       request: { ...requested, schemaVersion: 1, actor: nativeArchiveActor(session.identityId) },
       authorization: { installationId: NATIVE_ARCHIVE_INSTALLATION_ID, identityIds: [session.identityId],
-        scopeIds: scopes.map((scope) => scope.id), expiresAt: new Date(now() + 60_000).toISOString() }
+        unitIds: scopes.map((scope) => scope.id), expiresAt: new Date(now() + 60_000).toISOString() }
     };
     let upstream: Response;
     try {

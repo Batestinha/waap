@@ -166,7 +166,7 @@ function row(input: Partial<{
   return {
     id: input.id ?? 'audit-row',
     actorIdentityId: input.actorIdentityId ?? null,
-    scopeId: 'scope-1',
+    unitId: 'scope-1',
     groupId: 'group-1',
     action: input.action ?? 'audit.read',
     targetJson: input.targetJson ?? null,

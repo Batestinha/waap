@@ -23,25 +23,23 @@ import type { CurrentManagedGroupMembershipMode } from './access-types';
 export interface PluginScopedI18n extends PluginTranslationService {
   getDefaultLocale(): string;
   translator(locale: string, scopes?: LanguagePackScope[]): TranslateFn;
-  translatorForIdentity(identityId: string, scopeId?: string): Promise<TranslateFn>;
-  translatorForScope(scopeId: string): Promise<TranslateFn>;
-  resolveIdentityLocale(identityId: string, scopeId?: string): Promise<ResolvedLocale>;
-  resolveScopeLocale(scopeId: string): Promise<ResolvedLocale>;
-  resolveLocale(context: { message: NormalizedMessage; actor?: MessageActor | undefined; scopeId?: string | undefined }): Promise<ResolvedLocale>;
+  translatorForIdentity(identityId: string, unitId?: string): Promise<TranslateFn>;
+  translatorForScope(unitId: string): Promise<TranslateFn>;
+  resolveIdentityLocale(identityId: string, unitId?: string): Promise<ResolvedLocale>;
+  resolveScopeLocale(unitId: string): Promise<ResolvedLocale>;
+  resolveLocale(context: { message: NormalizedMessage; actor?: MessageActor | undefined; unitId?: string | undefined }): Promise<ResolvedLocale>;
 }
 
 export interface PluginAuditLogger {
-  record(input: { actorIdentityId?: string | undefined; scopeId?: string | undefined; groupId?: string | undefined;
+  record(input: { actorIdentityId?: string | undefined; unitId?: string | undefined; groupId?: string | undefined;
     action: string; targetJson?: unknown; metadataJson?: unknown }): Promise<void>;
 }
 export interface PluginPermissionExplanation { allowed: boolean; reasons: string[] }
 export interface PluginPermissionRequest {
   actorIdentityId: string;
   action: string;
-  unitId?: string | undefined;
   profileId?: string | undefined;
-  /** @deprecated Use unitId for data and profileId for settings. */
-  scopeId: string;
+  unitId: string;
   pluginId?: string | undefined;
   groupId?: string | undefined;
   groupWid?: string | undefined;
@@ -78,8 +76,8 @@ export interface DurablePluginCommandContext<Configuration = unknown> extends Pl
   i18n: PluginScopedI18n;
   flowEngine: DurableFlowEngine;
   ephemeralStore?: PluginEphemeralStore | undefined;
-  enabledFor?: ((scopeId: string) => Promise<boolean>) | undefined;
-  setConfig?(scopeId: string, config: Record<string, unknown>): Promise<void>;
+  enabledFor?: ((unitId: string) => Promise<boolean>) | undefined;
+  setConfig?(unitId: string, config: Record<string, unknown>): Promise<void>;
 }
 
 export interface DurablePluginRuntimeContext<Configuration = unknown> extends IntegrationRuntimeContext<Configuration>, DurablePluginCapabilities {

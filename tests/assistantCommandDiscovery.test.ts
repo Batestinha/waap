@@ -19,7 +19,7 @@ describe('Assistant command discovery', () => {
     const preflight = vi.fn(async () => ({ status: revision === 'member' ? 'needs_input' as const : 'denied' as const }));
     const input = {
       message: groupMessage, loadCommands, plane: 'managed_group' as const,
-      actorIdentityId: 'actor', groupId: 'group', scopeId: 'scope', preflight
+      actorIdentityId: 'actor', groupId: 'group', unitId: 'scope', preflight
     };
 
     expect(await discovery.discover(input)).toHaveLength(1);
@@ -41,7 +41,7 @@ describe('Assistant command discovery', () => {
     });
     const input = {
       message: groupMessage, loadCommands, plane: 'managed_group' as const,
-      actorIdentityId: 'actor', groupId: 'group', scopeId: 'scope'
+      actorIdentityId: 'actor', groupId: 'group', unitId: 'scope'
     };
     await discovery.discover(input);
     await discovery.discover({ ...input, groupId: 'other' });

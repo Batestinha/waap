@@ -34,6 +34,6 @@ export interface PluginAccessRestriction {
 
 /** The calling plugin's own active restrictions in a scope where it is enabled. */
 export type PluginAccessRestrictionsForScope = (
-  scopeId: string,
+  unitId: string,
   filter?: { capability?: HostAccessCapability | undefined; identityId?: string | undefined }
 ) => Promise<PluginAccessRestriction[]>;

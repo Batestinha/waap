@@ -168,7 +168,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
       if (props.drafts.get(`${entry.id}:${locale}`) === draft) props.drafts.delete(`${entry.id}:${locale}`);
       // "Update translations" asks for them now, not after the quiet period that follows typing.
       if (force && props.automatic) await flushTextTranslation({ controlId: control.descriptor.id, runtimeBindingId: stringValue(props.context.runtimeBindingId),
-        scopeId: stringValue(props.context.scopeId) || undefined }).catch(() => undefined);
+        profileId: stringValue(props.context.profileId) || undefined }).catch(() => undefined);
     } catch (reason) { setError(errorMessage(reason)); }
     finally { pending.current = false; setSaving(false); }
   };
@@ -190,7 +190,7 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
       </Space>
     </details>
     {(entry.catalogKey || entry.destination === 'Message') && stringValue(props.context.runtimeBindingId)
-      ? <MessageAttachmentRail runtimeBindingId={stringValue(props.context.runtimeBindingId)} scopeId={stringValue(props.context.scopeId)} slotKey={entry.catalogKey ?? `${props.control.descriptor.id}:${entry.id}`} />
+      ? <MessageAttachmentRail runtimeBindingId={stringValue(props.context.runtimeBindingId)} profileId={stringValue(props.context.profileId)} slotKey={entry.catalogKey ?? `${props.control.descriptor.id}:${entry.id}`} />
       : null}
     {!entry.catalogKey ? <OriginalLanguageControl path={entry.path.slice(0, -1)} disabled={saving || dirty} /> : null}
     <TranslationPreview values={entry.values} source={entry.defaultLocale} communityLocale={props.communityLocale} />

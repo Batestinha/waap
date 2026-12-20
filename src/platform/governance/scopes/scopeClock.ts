@@ -13,75 +13,75 @@ export class ScopeClockService {
 
   constructor(private readonly db: Pick<PrismaClient, 'botProfile'>, private readonly whatsAppAccountId: string, private readonly groupTimezone?: GroupTimezoneResolver) {}
 
-  async clockFor(scopeId: string, context: ScopeClockContext = {}): Promise<ScopeClock> {
-    if (context.scopeId && context.scopeId !== scopeId) throw new ScopeClockResolutionError('Clock context belongs to a different scope');
-    const resolution = await this.resolve(scopeId);
-    const resource = context.resource ?? (context.groupWid ? await this.groupTimezone?.(scopeId, context.groupWid) : undefined);
+  async clockFor(unitId: string, context: ScopeClockContext = {}): Promise<ScopeClock> {
+    if (context.unitId && context.unitId !== unitId) throw new ScopeClockResolutionError('Clock context belongs to a different scope');
+    const resolution = await this.resolve(unitId);
+    const resource = context.resource ?? (context.groupWid ? await this.groupTimezone?.(unitId, context.groupWid) : undefined);
     if (resource) {
       if (!resource.pluginId.trim() || !resource.resourceId.trim()) throw new ScopeClockResolutionError('Resource timezone requires its owner and resource identity');
-      return createScopeClock(scopeId, {
+      return createScopeClock(unitId, {
         ...resolution,
         effectiveTimezone: canonicalTimezone(resource.timezone),
-        timezoneSource: { kind: 'resource', scopeId, pluginId: resource.pluginId, resourceId: resource.resourceId }
+        timezoneSource: { kind: 'resource', unitId, pluginId: resource.pluginId, resourceId: resource.resourceId }
       });
     }
-    return createScopeClock(scopeId, resolution);
+    return createScopeClock(unitId, resolution);
   }
 
-  async resolve(scopeId: string): Promise<ScopeTimezoneResolution> {
+  async resolve(unitId: string): Promise<ScopeTimezoneResolution> {
     // Bot Profiles v2: any profile of the shared library, and this bot's own defaults (never another bot's).
 
-    let currentScopeId: string | null = scopeId;
+    let currentUnitId: string | null = unitId;
     let configuredTimezone: string | null = null;
     const visited = new Set<string>();
-    while (currentScopeId) {
-      if (visited.has(currentScopeId)) throw new ScopeClockResolutionError(`Scope tree cycle detected at ${currentScopeId}`);
-      visited.add(currentScopeId);
-      const scope: Pick<BotProfile, 'id' | 'whatsAppAccountId' | 'parentScopeId' | 'timezone'> | null = await this.db.botProfile.findFirst({
-        where: { id: currentScopeId, ...usableProfileWhere(this.whatsAppAccountId) },
-        select: { id: true, whatsAppAccountId: true, parentScopeId: true, timezone: true }
+    while (currentUnitId) {
+      if (visited.has(currentUnitId)) throw new ScopeClockResolutionError(`Scope tree cycle detected at ${currentUnitId}`);
+      visited.add(currentUnitId);
+      const scope: Pick<BotProfile, 'id' | 'whatsAppAccountId' | 'parentProfileId' | 'timezone'> | null = await this.db.botProfile.findFirst({
+        where: { id: currentUnitId, ...usableProfileWhere(this.whatsAppAccountId) },
+        select: { id: true, whatsAppAccountId: true, parentProfileId: true, timezone: true }
       });
       // v2: a shared profile's chain ends where it reaches another bot's own defaults.
-      if (!scope && currentScopeId !== scopeId) break;
-      if (!scope) throw new ScopeClockResolutionError(`Unknown scope: ${currentScopeId}`);
+      if (!scope && currentUnitId !== unitId) break;
+      if (!scope) throw new ScopeClockResolutionError(`Unknown scope: ${currentUnitId}`);
       const timezone = scope.timezone == null ? null : canonicalTimezone(scope.timezone);
-      if (scope.id === scopeId) configuredTimezone = timezone;
+      if (scope.id === unitId) configuredTimezone = timezone;
       if (timezone) {
         return {
           configuredTimezone,
           effectiveTimezone: timezone,
-          timezoneSource: { kind: scope.id === scopeId ? 'scope' : 'ancestor', scopeId: scope.id }
+          timezoneSource: { kind: scope.id === unitId ? 'scope' : 'ancestor', unitId: scope.id }
         };
       }
-      currentScopeId = scope.parentScopeId;
+      currentUnitId = scope.parentProfileId;
     }
-    return { configuredTimezone, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } };
+    return { configuredTimezone, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } };
   }
 
   /**
    * Bot Profiles v2: the clock of a unit where this bot uses no Bot Profile. A unit id is no profile id, so the time
    * is this bot's own defaults' (its Global profile), else UTC; the clock still names the unit that was asked for.
    */
-  async defaultsClockFor(scopeId: string): Promise<ScopeClock> {
+  async defaultsClockFor(unitId: string): Promise<ScopeClock> {
     const defaults = await this.db.botProfile.findFirst({
       where: { whatsAppAccountId: this.whatsAppAccountId, kind: BotProfileKind.GLOBAL, name: 'Global' },
       select: { id: true }
     });
     const resolution = defaults ? await this.resolve(defaults.id) : undefined;
     if (!resolution || resolution.timezoneSource.kind === 'default') {
-      return createScopeClock(scopeId, { configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', scopeId: null } });
+      return createScopeClock(unitId, { configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
     }
-    return createScopeClock(scopeId, { configuredTimezone: null, effectiveTimezone: resolution.effectiveTimezone,
-      timezoneSource: { kind: 'ancestor', scopeId: resolution.timezoneSource.scopeId } });
+    return createScopeClock(unitId, { configuredTimezone: null, effectiveTimezone: resolution.effectiveTimezone,
+      timezoneSource: { kind: 'ancestor', unitId: resolution.timezoneSource.unitId } });
   }
 }
 
-export function createScopeClock(scopeId: string, resolution: ScopeTimezoneResolution): ScopeClock {
+export function createScopeClock(unitId: string, resolution: ScopeTimezoneResolution): ScopeClock {
   const timezone = canonicalTimezone(resolution.effectiveTimezone);
   return Object.freeze({
     ...resolution,
     timezoneSource: Object.freeze({ ...resolution.timezoneSource }),
-    scopeId,
+    unitId,
     timezone,
     format(instant: Date | number, locale = 'en-GB', options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }) {
       return new Intl.DateTimeFormat(locale, { ...options, timeZone: timezone }).format(instant);

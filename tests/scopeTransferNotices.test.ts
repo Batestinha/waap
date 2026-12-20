@@ -6,9 +6,9 @@ const NOW = new Date('2026-12-01T12:00:00Z');
 function fakeDb(transfers: Array<{ id: string; status?: string; toBindingId?: string; appliedAt?: Date }>) {
   const settings = new Map<string, unknown>();
   const db = {
-    scopeAccountTransfer: {
+    unitAccountTransfer: {
       findMany: vi.fn(async ({ where }: { where: { toBindingId: string; status: string } }) => transfers
-        .map((transfer) => ({ scopeId: 'scope-tm', fromBindingId: 'bot-giz', toBindingId: 'bot-mag', fromAccountId: 'acct-giz', toAccountId: 'acct-mag',
+        .map((transfer) => ({ unitId: 'scope-tm', fromBindingId: 'bot-giz', toBindingId: 'bot-mag', fromAccountId: 'acct-giz', toAccountId: 'acct-mag',
           status: 'applied', appliedAt: new Date('2026-12-01T11:50:00Z'), ...transfer }))
         .filter((transfer) => transfer.toBindingId === where.toBindingId && transfer.status === where.status))
     },
@@ -29,7 +29,7 @@ describe('ScopeTransferNotices', () => {
     const dispatch = vi.fn(async () => undefined);
     const notices = new ScopeTransferNotices({ db: db as never, bindingId: 'bot-mag', dispatch, now: () => NOW });
     expect(await notices.deliverPending()).toBe(1);
-    expect(dispatch).toHaveBeenCalledWith({ scopeId: 'scope-tm', transferId: 't1', fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag',
+    expect(dispatch).toHaveBeenCalledWith({ unitId: 'scope-tm', transferId: 't1', fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag',
       fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag', transferredAt: new Date('2026-12-01T11:50:00Z') });
     expect(await notices.deliverPending()).toBe(0);
     expect(dispatch).toHaveBeenCalledTimes(1);

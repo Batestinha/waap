@@ -73,11 +73,11 @@ export function machineReadablePlugins(input: unknown): Set<string> {
 }
 
 /** Only public control labels and scalar scope overrides of controls the plugin marked machine-readable. */
-function pluginSettings(source: Record<string, unknown>, pluginId: string, scopeId: string): { name: string; settings: ReadSetting[] } | undefined {
+function pluginSettings(source: Record<string, unknown>, pluginId: string, profileId: string): { name: string; settings: ReadSetting[] } | undefined {
   const readable = readableControls(source).get(pluginId);
   if (!readable) return undefined;
   const instances = Array.isArray(source.instances) ? source.instances.map(object) : [];
-  const row = instances.find(i => i.pluginId === pluginId && i.scopeId === scopeId);
+  const row = instances.find(i => i.pluginId === pluginId && i.profileId === profileId);
   if (!row) return { name: readable.name, settings: [] };
   return { name: readable.name, settings: readable.controls.map(control => {
     const value = control.path.split('.').reduce<unknown>((data, key) => object(data)[key], row.configJson);
@@ -91,15 +91,15 @@ function pluginSettings(source: Record<string, unknown>, pluginId: string, scope
  * `pluginId`: whose settings to read; without it, the one plugin with readable settings (the reader's earlier
  * single-plugin behaviour), else none.
  */
-export function machineReadPluginStore(input: unknown, scopeId?: string, pluginId?: string): {
+export function machineReadPluginStore(input: unknown, profileId?: string, pluginId?: string): {
   plugins: Record<string, unknown>[]; settings?: ReadSetting[]; settingsPluginName?: string;
 } {
   const source = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
   const plugins = Array.isArray(source.plugins) ? source.plugins : [];
   const readable = [...machineReadablePlugins(source)];
   const target = pluginId ?? (readable.length === 1 ? readable[0] : undefined);
-  const read = scopeId && target ? pluginSettings(source, target, scopeId) : undefined;
-  return { ...(scopeId ? { settings: read?.settings ?? [] } : {}), ...(read ? { settingsPluginName: read.name } : {}),
+  const read = profileId && target ? pluginSettings(source, target, profileId) : undefined;
+  return { ...(profileId ? { settings: read?.settings ?? [] } : {}), ...(read ? { settingsPluginName: read.name } : {}),
     plugins: plugins.flatMap((value): Record<string, unknown>[] => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
     const record = value as Record<string, unknown>;

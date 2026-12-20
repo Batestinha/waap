@@ -37,7 +37,7 @@ describe('FlowPromptManager', () => {
     fixture.manager.choiceHelp = createAssistantFlowChoiceHelp({
       appConfig: { RUNTIME_BINDING_ID: 'runtime' } as never,
       store: new MemoryPluginEphemeralStore(),
-      authorize: async () => ({ scopeId: 'scope', config: parseAssistantConfig({ enabled: true }), locale: 'en' }),
+      authorize: async () => ({ unitId: 'scope', config: parseAssistantConfig({ enabled: true }), locale: 'en' }),
       mentionsBot: async () => false,
       deliver
     });

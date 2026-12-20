@@ -79,7 +79,7 @@ describe('I18nService', () => {
     await i18n.setLocalePreference('IDENTITY', USER_IDENTITY_ID, 'pt');
 
     const resolved = await i18n.resolveLocale({
-      scopeId: 'scope-1',
+      unitId: 'scope-1',
       message: message('user@c.us'),
       actor: actor('user@c.us', USER_IDENTITY_ID)
     });
@@ -440,7 +440,7 @@ function createI18nDb(): PrismaClient {
     id: string;
     whatsAppAccountId?: string | undefined;
     scopeKind: LocalePreferenceSubjectKind;
-    scopeId: string;
+    unitId: string;
     packId: string;
     version: string;
     locale: string;
@@ -467,11 +467,11 @@ function createI18nDb(): PrismaClient {
     pluginInstallation: { findMany: vi.fn(async () => []) },
     languagePackInstallation: {
       upsert: vi.fn(async ({ where, create, update }) => {
-        const key = where.whatsAppAccountId_scopeKind_scopeId_packId_version_locale ?? where.scopeKind_scopeId_packId_version_locale;
+        const key = where.whatsAppAccountId_scopeKind_subjectId_packId_version_locale ?? where.scopeKind_subjectId_packId_version_locale;
         const existing = packs.find((pack) =>
           (key.whatsAppAccountId === undefined || pack.whatsAppAccountId === key.whatsAppAccountId) &&
           pack.scopeKind === key.scopeKind &&
-          pack.scopeId === key.scopeId &&
+          pack.subjectId === key.unitId &&
           pack.packId === key.packId &&
           pack.version === key.version &&
           pack.locale === key.locale
@@ -491,7 +491,7 @@ function createI18nDb(): PrismaClient {
           enabled?: boolean;
           locale?: string;
           scopeKind?: LocalePreferenceSubjectKind;
-          scopeId?: string;
+          unitId?: string;
           source?: { not?: null };
         };
         orderBy?: unknown;
@@ -501,7 +501,7 @@ function createI18nDb(): PrismaClient {
           (where?.enabled === undefined || pack.enabled === where.enabled) &&
           (where?.locale === undefined || pack.locale === where.locale) &&
           (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
-          (where?.scopeId === undefined || pack.scopeId === where.scopeId) &&
+          (where?.unitId === undefined || pack.subjectId === where.unitId) &&
           (where?.source?.not === undefined || pack.source != null)
         );
         return structuredClone(orderBy ? [...rows].sort((left, right) => left.locale.localeCompare(right.locale)) : rows);
@@ -530,12 +530,12 @@ function createI18nDb(): PrismaClient {
         return structuredClone(existing);
       }),
       updateMany: vi.fn(async ({ where, data }: {
-        where: { scopeKind: LocalePreferenceSubjectKind; scopeId: string; locale: string };
+        where: { scopeKind: LocalePreferenceSubjectKind; subjectId: string; locale: string };
         data: { enabled: boolean };
       }) => {
         let count = 0;
         for (const pack of packs) {
-          if (pack.scopeKind === where.scopeKind && pack.scopeId === where.scopeId && pack.locale === where.locale) {
+          if (pack.scopeKind === where.scopeKind && pack.subjectId === where.unitId && pack.locale === where.locale) {
             pack.enabled = data.enabled;
             count += 1;
           }

@@ -131,7 +131,7 @@ describe('outbox send origins', () => {
   it('attributes operator messages and guarded plugin deliveries without a stored origin', () => {
     expect(outboxSendOrigin({ kind: 'operator-message', content: { kind: 'text', text: 'hi' }, operatorPrincipalId: 'op', requestId: 'r' } as never))
       .toEqual({ kind: 'operator' });
-    expect(outboxSendOrigin({ kind: 'text', text: 'ballot', deliveryGuard: { pluginId: 'official.poll-assistant', scopeId: 's', input: {} } }))
+    expect(outboxSendOrigin({ kind: 'text', text: 'ballot', deliveryGuard: { pluginId: 'official.poll-assistant', unitId: 's', input: {} } }))
       .toEqual({ kind: 'plugin', pluginId: 'official.poll-assistant' });
     expect(outboxSendOrigin({ kind: 'poll', question: 'q', options: ['a', 'b'] })).toBeUndefined();
   });
@@ -147,7 +147,7 @@ describe('assistant ambient context with the bot’s own posts', () => {
         ? undefined
         : { kind: 'plugin', pluginId: 'official.weather' }));
 
-    const ambient = store.resolve({ scopeId: 'scope', message, maxMessages: 50, maxMessageCharacters: 800, now: NOW, supplementalRecords: members, ownRecords: own });
+    const ambient = store.resolve({ unitId: 'scope', message, maxMessages: 50, maxMessageCharacters: 800, now: NOW, supplementalRecords: members, ownRecords: own });
 
     expect(ambient?.window).toMatchObject({ returnedOwnMessages: ASSISTANT_AMBIENT_OWN_MESSAGES_MAX, maxOwnMessages: ASSISTANT_AMBIENT_OWN_MESSAGES_MAX });
     const ownMessages = ambient!.messages.filter((entry) => entry.fromMe);
@@ -161,7 +161,7 @@ describe('assistant ambient context with the bot’s own posts', () => {
 
   it('keeps the existing member-only window when no own posts are supplied', () => {
     const store = new MemoryAssistantAmbientContextStore();
-    const ambient = store.resolve({ scopeId: 'scope', message: groupMessage('current', 'hi'), maxMessages: 5, maxMessageCharacters: 200, now: NOW,
+    const ambient = store.resolve({ unitId: 'scope', message: groupMessage('current', 'hi'), maxMessages: 5, maxMessageCharacters: 200, now: NOW,
       supplementalRecords: [record('m1', '09:00', 'olá', false)] });
     expect(ambient?.window).not.toHaveProperty('returnedOwnMessages');
     expect(ambient?.messages.map((entry) => entry.role)).toEqual(['other']);
@@ -228,7 +228,7 @@ describe('assistant context origin labels', () => {
 
   it('passes the quoted message and own posts into the model context without plugin IDs in groups', async () => {
     const context = await buildAssistantContext({
-      scopeId: 'scope-1', actorWid: 'person@lid', assistantConfig: parseAssistantConfig({}), permission: { allowed: true, reasons: [] },
+      unitId: 'scope-1', actorWid: 'person@lid', assistantConfig: parseAssistantConfig({}), permission: { allowed: true, reasons: [] },
       plane: 'managed_group', groupWid: GROUP,
       quotedMessage: { waMsgId: 'q', fromMe: true, type: 'chat', text: 'Chuva', hasMedia: false, source: 'chat_archive',
         origin: { kind: 'plugin', pluginId: 'official.weather' } },

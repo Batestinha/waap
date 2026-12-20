@@ -19,7 +19,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
   const approvals: string[] = [];
   let ownsBudget = false;
   afterAll(async () => {
-    await db.assistantScopePersonality.deleteMany({ where: { ownerBotId: owner } });
+    await db.assistantUnitPersonality.deleteMany({ where: { ownerBotId: owner } });
     await db.unit.deleteMany({ where: { id: unit } });
     await db.bot.deleteMany({ where: { id: owner } });
     await db.botProfile.deleteMany({ where: { id: { in: [scope, parent] } } });
@@ -40,14 +40,14 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     const session = await db.whatsAppSession.create({ data: { id: binding, whatsAppAccountId: account, localAuthPath: '' } });
     await db.runtimeBinding.create({ data: { id: binding, whatsAppAccountId: account, whatsAppSessionId: session.id } });
     await db.botProfile.create({ data: { id: parent, kind: 'GROUP_BUNDLE', name: 'Parent', whatsAppAccountId: account } });
-    await db.botProfile.create({ data: { id: scope, kind: 'GROUP_BUNDLE', name: 'Example scope', whatsAppAccountId: account, parentScopeId: parent } });
+    await db.botProfile.create({ data: { id: scope, kind: 'GROUP_BUNDLE', name: 'Example scope', whatsAppAccountId: account, parentProfileId: parent } });
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: parent, enabled: true,
       configJson: { enabled: true, model: { provider: 'openai' } } } });
     await db.bot.create({ data: { id: owner, name: 'Test', whatsAppAccountId: account,
       units: { create: { id: unit, kind: 'ACCOUNT', name: 'Self' } }, routes: { create: { surface: 'self', profileId: scope } } } });
-    const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, scopeId: scope, ...direction }, now);
-    await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', scopeId: scope })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(aiRoutingPreview(db, { scopeId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
+    const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, unitId: scope, ...direction }, now);
+    await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', unitId: scope })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(aiRoutingPreview(db, { unitId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
     const usage = await db.assistantModelUsage.count(), quota = await db.pluginQuotaUsage.count();
     const cloudRow = await db.assistantModelAccount.create({ data: { id: cloud, label: 'Cloud account', provider: 'openai', accessType: 'api',
       model: cloud, position: 0, health: 'ready', encryptedCredential: 'test-secret-marker' } });
@@ -67,7 +67,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     expect(JSON.stringify(first)).not.toContain('test-secret-marker');
     expect((await scoped({ sourceLocale: 'pt-PT', targetLocale: 'en' })).routes[1]?.status).toBe('Stored wording');
     expect(first.scope).toEqual({ name: 'Example scope' });
-    const profile = await db.assistantScopePersonality.create({ data: { ownerBotId: owner, unitId: unit, mode: 'REVIEW' } });
+    const profile = await db.assistantUnitPersonality.create({ data: { ownerBotId: owner, unitId: unit, mode: 'REVIEW' } });
     await db.runtimeSetting.create({ data: { ...conversationSetting(account, unit, bot),
       valueJson: newConversationLearning(unit, profile.id, now, false) } });
     const key = semanticHumourSetting(account, unit, bot);

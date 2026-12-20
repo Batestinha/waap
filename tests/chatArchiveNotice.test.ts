@@ -6,10 +6,10 @@ import { testMessageActor } from './identityAddressTestDouble';
 import type { CommandContext } from '../src/adminBot/router/commandRouter';
 import type { OutboxPayload } from '../src/platform/outbox/outboxService';
 
-function context(scopeId?: string, locale = 'en'): CommandContext {
+function context(unitId?: string, locale = 'en'): CommandContext {
   const actor = testMessageActor('351900000001@c.us');
   actor.identityAddress.displayName = 'Alex';
-  return { actor, scopeId, locale, t: new I18nService().translator(locale), message: { id: 'request-1', chatId: 'group@g.us' } } as CommandContext;
+  return { actor, unitId, locale, t: new I18nService().translator(locale), message: { id: 'request-1', chatId: 'group@g.us' } } as CommandContext;
 }
 function harness(settings: { archiveUrl: string; template: string; scopeTemplates: Record<string, string> },
   noticePolicy?: (scope: string | undefined, actor: string) => Promise<{ allowed: boolean; noticeTemplate?: string }>) {
@@ -45,7 +45,7 @@ describe('private archive notice', () => {
   it('sends one selected-chat link per private invocation using the effective scope template and switches', async () => {
     const policy = vi.fn(async () => ({ allowed: true, noticeTemplate: 'Scope {scopeName}: {archiveUrl}' }));
     const h = harness({ archiveUrl: url, template: 'Account', scopeTemplates: { scope: 'Legacy' } }, policy);
-    const selection = { scopeId: 'scope', actorId: 'identity', recipient: '351900000001@c.us', url: url + '/chats/123', invocationId: 'initial-message' };
+    const selection = { unitId: 'scope', actorId: 'identity', recipient: '351900000001@c.us', url: url + '/chats/123', invocationId: 'initial-message' };
     await h.service.sendForSelection(selection);
     await h.service.sendForSelection({ ...selection, url: url + '/chats/456' });
     expect(h.rows.size).toBe(1);

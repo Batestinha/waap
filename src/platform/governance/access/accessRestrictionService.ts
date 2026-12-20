@@ -11,12 +11,12 @@ import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeReso
 import { usableUnitWhere } from '../units/sharedProfiles';
 
 /**
- * One confinement as the host enforces it: inside the chats covered by `scopeIds`
+ * One confinement as the host enforces it: inside the chats covered by `unitIds`
  * (a scope and its descendants), the identity reaches exactly `allowedGroupIds`.
  */
 export interface AccessConfinement {
-  scopeId: string;
-  scopeIds: string[];
+  unitId: string;
+  unitIds: string[];
   identityId: string;
   allowedGroupIds: string[];
   pluginId: string;
@@ -25,7 +25,7 @@ export interface AccessConfinement {
 
 export interface RestrictAccessInput {
   pluginId: string;
-  scopeId: string;
+  unitId: string;
   capability: string;
   identityId: string;
   ref: string;
@@ -36,7 +36,7 @@ export interface RestrictAccessInput {
 
 export interface ReleaseAccessInput {
   pluginId: string;
-  scopeId: string;
+  unitId: string;
   capability: string;
   identityId: string;
   ref: string;
@@ -60,7 +60,7 @@ export class AccessRestrictionService {
 
   async restrict(input: RestrictAccessInput): Promise<'recorded' | 'unchanged'> {
     const capability = requireCapability(input.capability);
-    const scopeId = requireText(input.scopeId, 'scopeId');
+    const unitId = requireText(input.unitId, 'unitId');
     const identityId = requireText(input.identityId, 'identityId');
     const ref = requireText(input.ref, 'ref').slice(0, 200);
     const reason = requireText(input.reason, 'reason').slice(0, 500);
@@ -69,12 +69,12 @@ export class AccessRestrictionService {
     }
     const endsAt = input.endsAt ? new Date(input.endsAt) : undefined;
     if (endsAt && Number.isNaN(endsAt.getTime())) throw new Error('Access restriction endsAt is not a date.');
-    await this.assertScopeAndIdentity(scopeId, identityId);
-    const allowedGroupIds = await this.groupIdsInScopeTree(scopeId, input.allowedChatIds);
+    await this.assertScopeAndIdentity(unitId, identityId);
+    const allowedGroupIds = await this.groupIdsInScopeTree(unitId, input.allowedChatIds);
 
     const key = { runtimeBindingId_pluginId_capability_ref: { runtimeBindingId: this.runtimeBindingId, pluginId: input.pluginId, capability, ref } };
     const existing = await this.db.accessRestriction.findUnique({ where: key });
-    if (existing && (existing.scopeId !== scopeId || existing.identityId !== identityId)) {
+    if (existing && (existing.unitId !== unitId || existing.identityId !== identityId)) {
       throw new Error('Access restriction ref already belongs to another identity or scope.');
     }
     if (existing?.active && sameIds(jsonIds(existing.allowedGroupIds), allowedGroupIds)
@@ -84,7 +84,7 @@ export class AccessRestrictionService {
     await this.db.accessRestriction.upsert({
       where: key,
       create: {
-        runtimeBindingId: this.runtimeBindingId, pluginId: input.pluginId, capability, ref, scopeId, identityId,
+        runtimeBindingId: this.runtimeBindingId, pluginId: input.pluginId, capability, ref, unitId, identityId,
         allowedGroupIds, reason, ...(endsAt ? { endsAt } : {})
       },
       update: { allowedGroupIds, reason, endsAt: endsAt ?? null, active: true, endedAt: null }
@@ -99,7 +99,7 @@ export class AccessRestrictionService {
         pluginId: input.pluginId,
         capability: requireCapability(input.capability),
         ref: requireText(input.ref, 'ref'),
-        scopeId: requireText(input.scopeId, 'scopeId'),
+        unitId: requireText(input.unitId, 'unitId'),
         identityId: requireText(input.identityId, 'identityId'),
         active: true
       },
@@ -109,10 +109,10 @@ export class AccessRestrictionService {
   }
 
   /** The plugin's own active restrictions in one scope, as the SDK reader returns them. */
-  async ownForScope(pluginId: string, scopeId: string, filter: { capability?: string | undefined; identityId?: string | undefined } = {}): Promise<PluginAccessRestriction[]> {
+  async ownForScope(pluginId: string, unitId: string, filter: { capability?: string | undefined; identityId?: string | undefined } = {}): Promise<PluginAccessRestriction[]> {
     const rows = await this.db.accessRestriction.findMany({
       where: {
-        runtimeBindingId: this.runtimeBindingId, pluginId, scopeId, active: true,
+        runtimeBindingId: this.runtimeBindingId, pluginId, unitId, active: true,
         ...(filter.capability ? { capability: requireCapability(filter.capability) } : {}),
         ...(filter.identityId ? { identityId: filter.identityId } : {})
       },
@@ -151,8 +151,8 @@ export class AccessRestrictionService {
     const confinements: AccessConfinement[] = [];
     for (const row of rows) {
       confinements.push({
-        scopeId: row.scopeId,
-        scopeIds: await this.scopeTreeIds(row.scopeId),
+        unitId: row.unitId,
+        unitIds: await this.scopeTreeIds(row.unitId),
         identityId: row.identityId,
         allowedGroupIds: jsonIds(row.allowedGroupIds),
         pluginId: row.pluginId,
@@ -163,16 +163,16 @@ export class AccessRestrictionService {
   }
 
   /** The scope and every descendant scope. Bot Profiles v2: the unit alone (units have no parents). */
-  async scopeTreeIds(scopeId: string): Promise<string[]> {
-    return [scopeId];
+  async scopeTreeIds(unitId: string): Promise<string[]> {
+    return [unitId];
   }
 
-  private async groupIdsInScopeTree(scopeId: string, chatIds: readonly string[]): Promise<string[]> {
+  private async groupIdsInScopeTree(unitId: string, chatIds: readonly string[]): Promise<string[]> {
     const wanted = [...new Set(chatIds.map((id) => typeof id === 'string' ? id.trim() : '').filter(Boolean))];
     if (wanted.length === 0) return [];
     const covered = new Map<string, string>();
-    for (const treeScopeId of await this.scopeTreeIds(scopeId)) {
-      for (const group of await this.scopeResolver.resolveGroupsForEffectiveScope(treeScopeId)) {
+    for (const treeUnitId of await this.scopeTreeIds(unitId)) {
+      for (const group of await this.scopeResolver.resolveGroupsForEffectiveScope(treeUnitId)) {
         covered.set(group.groupWid, group.groupId);
       }
     }
@@ -180,14 +180,14 @@ export class AccessRestrictionService {
     const missing = wanted.filter((chatId) => !covered.has(chatId));
     if (missing.length > 0) {
       // Bot Profiles v2: the unit's own chats, as this bot registered them.
-      const unitChats = await this.db.unitChat.findMany({ where: { unitId: scopeId, chatId: { in: missing } }, select: { chatId: true } });
+      const unitChats = await this.db.unitChat.findMany({ where: { unitId: unitId, chatId: { in: missing } }, select: { chatId: true } });
       const groups = unitChats.length ? await this.db.groupRegistry.findMany({
         where: { runtimeBindingId: this.runtimeBindingId, chatId: { in: unitChats.map((row) => row.chatId) } }, select: { id: true, chatId: true }
       }) : [];
       groups.forEach((group) => covered.set(group.chatId, group.id));
     } else if (missing.length > 0) {
       const links = await this.db.chatProfile.findMany({
-        where: { botProfileId: { in: await this.scopeTreeIds(scopeId) }, group: { runtimeBindingId: this.runtimeBindingId, chatId: { in: missing } } },
+        where: { botProfileId: { in: await this.scopeTreeIds(unitId) }, group: { runtimeBindingId: this.runtimeBindingId, chatId: { in: missing } } },
         select: { groupId: true, group: { select: { chatId: true } } }
       });
       links.forEach((link) => covered.set(link.group.chatId, link.groupId));
@@ -196,10 +196,10 @@ export class AccessRestrictionService {
     return [...new Set(wanted.flatMap((chatId) => covered.get(chatId) ?? []))].sort();
   }
 
-  private async assertScopeAndIdentity(scopeId: string, identityId: string): Promise<void> {
+  private async assertScopeAndIdentity(unitId: string, identityId: string): Promise<void> {
     const [scope, identity] = await Promise.all([
       // Bot Profiles v2: the scope is a unit, whichever bot set it up.
-      this.db.unit.findFirst({ where: { id: scopeId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } }),
+      this.db.unit.findFirst({ where: { id: unitId, ...usableUnitWhere(this.whatsAppAccountId) }, select: { id: true } }),
       this.db.waIdentity.findUnique({ where: { id: identityId }, select: { id: true } })
     ]);
     if (!scope) throw new Error('Access restriction scope is not part of this WhatsApp account.');
@@ -224,7 +224,7 @@ export function applyConfinements(
   const allowed = confinements.map((confinement) =>
     new Set(confinement.allowedGroupIds.flatMap((id) => chatIdByGroupId.get(id) ?? [])));
   const governed = confinements.map((confinement) =>
-    new Set(confinement.scopeIds.flatMap((scopeId) => linkedChatsByScope.get(scopeId) ?? [])));
+    new Set(confinement.unitIds.flatMap((unitId) => linkedChatsByScope.get(unitId) ?? [])));
 
   for (const chatId of [...readable]) {
     if (governed.some((chats, index) => chats.has(chatId) && !allowed[index]!.has(chatId))) readable.delete(chatId);
@@ -235,13 +235,13 @@ export function applyConfinements(
  * Per confined scope, the groups still reachable there (the intersection of every confinement
  * covering the scope). An empty set means nothing of the scope is reachable.
  */
-export function confinedScopeGroups(confinements: readonly AccessConfinement[]): Map<string, Set<string>> {
+export function confinedUnitGroups(confinements: readonly AccessConfinement[]): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>();
   for (const confinement of confinements) {
-    for (const scopeId of confinement.scopeIds) {
-      const current = result.get(scopeId);
+    for (const unitId of confinement.unitIds) {
+      const current = result.get(unitId);
       const next = new Set(confinement.allowedGroupIds);
-      result.set(scopeId, current ? new Set([...current].filter((id) => next.has(id))) : next);
+      result.set(unitId, current ? new Set([...current].filter((id) => next.has(id))) : next);
     }
   }
   return result;
@@ -270,12 +270,12 @@ function requireText(value: string, field: string): string {
 export function pluginAccessRestrictionsReader(input: {
   pluginId: string;
   restrictions: Pick<AccessRestrictionService, 'ownForScope'>;
-  enabledFor: (scopeId: string) => Promise<boolean>;
+  enabledFor: (unitId: string) => Promise<boolean>;
 }): import('../../../../packages/plugin-sdk/src/access-restrictions').PluginAccessRestrictionsForScope {
-  return async (scopeId, filter = {}) => {
-    if (!await input.enabledFor(scopeId)) {
+  return async (unitId, filter = {}) => {
+    if (!await input.enabledFor(unitId)) {
       throw new Error('Access restrictions are only readable in scopes where the plugin is enabled.');
     }
-    return input.restrictions.ownForScope(input.pluginId, scopeId, filter);
+    return input.restrictions.ownForScope(input.pluginId, unitId, filter);
   };
 }

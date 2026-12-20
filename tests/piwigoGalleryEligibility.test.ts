@@ -22,7 +22,7 @@ describe('Piwigo gallery host identity capabilities', () => {
 
   it('preserves enabled configuration layer ordering, custom values and logical labels', async () => {
     const identityAccess = access();
-    const membership = { scopeId: 'scope', groupId: 'group', groupWid: 'group@g.us', label: 'Group', scopeLabel: 'Gallery scope',
+    const membership = { unitId: 'scope', groupId: 'group', groupWid: 'group@g.us', label: 'Group', scopeLabel: 'Gallery scope',
       enabledConfigLayers: [{ enabled: true, maxFileBytes: 4096, autoFinalizeMinutes: 9 }, { autoFinalizeMinutes: 17 }] };
     vi.mocked(identityAccess.listEnabledScopeMemberships).mockResolvedValue([membership]);
     const before = JSON.stringify(membership);
@@ -38,7 +38,7 @@ describe('Piwigo gallery host identity capabilities', () => {
     const identityAccess = access();
     await expect(isPiwigoGalleryEligibleIdentity('identity-1', identityAccess)).resolves.toBe(false);
     await expect(assertPiwigoGalleryEligibleIdentity('identity-1', identityAccess)).rejects.toThrow('not a member');
-    vi.mocked(identityAccess.listEnabledScopeMemberships).mockResolvedValue([{ scopeId: 'scope', groupId: 'group', groupWid: 'group@g.us', label: 'Group', enabledConfigLayers: [{ enabled: false }] }]);
+    vi.mocked(identityAccess.listEnabledScopeMemberships).mockResolvedValue([{ unitId: 'scope', groupId: 'group', groupWid: 'group@g.us', label: 'Group', enabledConfigLayers: [{ enabled: false }] }]);
     await expect(listConfiguredPiwigoGalleryEligibleScopes('identity-1', { ...defaults, identityAccess })).resolves.toEqual([]);
   });
 });

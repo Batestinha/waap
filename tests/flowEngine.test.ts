@@ -605,7 +605,7 @@ describe('flow step resolution', () => {
       definition,
       initialPromptTranslator: initialT,
       message: message('/choose'),
-      scopeId: 'scope-pt'
+      unitId: 'scope-pt'
     });
 
     expect(fixture.transport.sentMessages.some((sent) => sent.kind === 'text'
@@ -623,7 +623,7 @@ describe('flow step resolution', () => {
       initialPromptTranslator: (key: string) => key === 'core.flow.startHelp' ? '' : key,
       initialPromptPreface: 'Your suggestion was declined',
       message: message('/choose'),
-      scopeId: 'scope-pt'
+      unitId: 'scope-pt'
     });
     expect(fixture.transport.sentMessages[0]).toMatchObject({ kind: 'text', payload: { text: 'Your suggestion was declined' } });
   });
@@ -1121,7 +1121,7 @@ describe('flow step resolution', () => {
       status: FlowSessionStatus.ACTIVE,
       chatId: 'owner@c.us',
       identityId: 'identity:owner@c.us',
-      scopeId: 'scope-pt',
+      unitId: 'scope-pt',
       stateJson: state,
       expiresAt: new Date(Date.now() + 10 * 60_000)
     };
@@ -1162,7 +1162,7 @@ describe('flow step resolution', () => {
     await engine.handleFlowInput(message(control), control);
 
     expect(resolveSessionTranslator).toHaveBeenCalledWith(expect.objectContaining({
-      session: expect.objectContaining({ id: 'flow-session-1', scopeId: 'scope-pt' })
+      session: expect.objectContaining({ id: 'flow-session-1', unitId: 'scope-pt' })
     }));
     expect(transport.sentMessages).toContainEqual(expect.objectContaining({
       chatId: 'owner@c.us',
@@ -2105,10 +2105,10 @@ function message(body: string, overrides: Partial<NormalizedMessage> = {}): Norm
 describe('assistant-owned flow inputs', () => {
   it('requires a current approval and keeps internal prompts off the transport', async () => {
     const fixture = createChoiceFlowEngineFixture();
-    const owner = { runId: 'task', operationId: 'step', runtimeBindingId: 'runtime-1', scopeId: 'scope-1', actorIdentityId: 'identity:owner@c.us' };
+    const owner = { runId: 'task', operationId: 'step', runtimeBindingId: 'runtime-1', unitId: 'scope-1', actorIdentityId: 'identity:owner@c.us' };
     let approved = false;
     fixture.db.workflowRun = { findFirst: async () => ({ status: approved ? 'running' : 'awaiting_approval', stateJson: {
-      principal: { actorIdentityId: owner.actorIdentityId, scopeId: owner.scopeId },
+      principal: { actorIdentityId: owner.actorIdentityId, unitId: owner.unitId },
       proposalDigest: 'proposal', ...(approved ? { approvedDigest: 'proposal' } : {})
     } }) };
     fixture.db.flowPrompt.upsert = async ({ where, create }: any) => await fixture.db.flowPrompt.findUnique({ where }) ?? fixture.db.flowPrompt.create({ data: create });
@@ -2148,7 +2148,7 @@ function createExpiryRaceFixture() {
     originContext: 'PRIVATE',
     conversationChatId: 'owner@c.us',
     conversationContext: 'PRIVATE',
-    scopeId: null,
+    unitId: null,
     identityId: 'identity:owner@c.us',
     stateJson: structuredClone(state),
     expiresAt: new Date('2026-07-07T12:00:00.000Z'),

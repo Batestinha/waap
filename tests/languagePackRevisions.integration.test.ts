@@ -20,11 +20,11 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
     try {
       await db.whatsAppAccount.createMany({ data: [{ id: account }, { id: foreign }] });
       await db.botProfile.create({ data: { id: parent, name: 'Parent', kind: 'GROUP_BUNDLE', whatsAppAccountId: account } });
-      await db.botProfile.create({ data: { id: child, name: 'Child', kind: 'SINGLE_GROUP', whatsAppAccountId: account, parentScopeId: parent } });
-      for (const [owner, scopeId, value] of [[account,'global','global'],[account,parent,'parent'],[account,child,'child'],[foreign,'global','foreign']] as const) {
-        await db.languagePackInstallation.create({ data: { whatsAppAccountId: owner, scopeKind: scopeId === 'global' ? 'GLOBAL' : 'SCOPE', scopeId,
+      await db.botProfile.create({ data: { id: child, name: 'Child', kind: 'SINGLE_GROUP', whatsAppAccountId: account, parentProfileId: parent } });
+      for (const [owner, unitId, value] of [[account,'global','global'],[account,parent,'parent'],[account,child,'child'],[foreign,'global','foreign']] as const) {
+        await db.languagePackInstallation.create({ data: { whatsAppAccountId: owner, scopeKind: subjectId === 'global' ? 'GLOBAL' : 'SCOPE', subjectId,
           packId: 'fixture', version: '1', locale: 'pt-PT', displayName: 'Português', manifestJson: {},
-          catalogsJson: { 'fixture.seed': { 'fixture.seed.first': value, ...(scopeId === parent && { 'fixture.seed.second': 'inherited' }) } } } });
+          catalogsJson: { 'fixture.seed': { 'fixture.seed.first': value, ...(unitId === parent && { 'fixture.seed.second': 'inherited' }) } } } });
       }
       const defaults = await seedConfiguredPackMessages(db, account, child, plugin, {});
       expect(defaults.messages).toMatchObject({ catalogs: { 'pt-PT': { 'fixture.seed.first': 'child', 'fixture.seed.second': 'inherited' } } });
@@ -34,7 +34,7 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
       const edited = structuredClone(defaults.messages) as typeof saved;
       edited.catalogs['pt-PT']['fixture.seed.first'] = 'personal wording';
       const stored = compactConfiguredMessages({ messages: edited }, defaults.messages, undefined);
-      await db.languagePackInstallation.updateMany({ where: { whatsAppAccountId: account, scopeId: parent },
+      await db.languagePackInstallation.updateMany({ where: { whatsAppAccountId: account, subjectId: parent },
         data: { catalogsJson: { 'fixture.seed': { 'fixture.seed.second': 'new pack wording' } } } });
       expect((await seedConfiguredPackMessages(db, account, child, plugin, stored)).messages)
         .toMatchObject({ catalogs: { 'pt-PT': { 'fixture.seed.first': 'personal wording', 'fixture.seed.second': 'new pack wording' } } });
@@ -56,7 +56,7 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
     try {
       await db.whatsAppAccount.create({ data: { id: accountId } });
       const pack = await db.languagePackInstallation.create({ data: { whatsAppAccountId: accountId,
-        scopeKind: 'SCOPE', scopeId: 'room-' + suffix, source: directory, packId: manifest.packId, locale: manifest.locale,
+        scopeKind: 'SCOPE', subjectId: 'room-' + suffix, source: directory, packId: manifest.packId, locale: manifest.locale,
         version: manifest.version, displayName: manifest.displayName, manifestJson: { ...manifest }, catalogsJson: catalogs, sourceCatalogsJson: catalogs } });
       await scheduleLanguageRevisions(db, accountId, queue);
       const baseline = await db.languagePackInstallation.findUniqueOrThrow({ where: { id: pack.id } });

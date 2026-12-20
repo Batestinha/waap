@@ -19,7 +19,7 @@ import { parseValueTemplate, serializeTemplateMention, templateDirectiveEnd,
   type TemplateMentionReference, type TemplateMentionCapabilities } from '../../../../templates/conditionalTemplate';
 import { templateChipSegments } from './templateChips';
 
-export interface TemplateMentionScope { runtimeBindingId?: string | undefined; scopeId?: string | undefined; pluginId?: string | undefined }
+export interface TemplateMentionScope { runtimeBindingId?: string | undefined; profileId?: string | undefined; pluginId?: string | undefined }
 export const TemplateMentionScopeContext = createContext<TemplateMentionScope>({});
 export const TemplateBuilderCapabilitiesContext = createContext<{ dialect?: 'conditional-values-v2' | undefined; mentions?: TemplateMentionCapabilities | undefined }>({});
 export interface TemplateEditorHandle { insert(source: string, commit?: boolean): void; selectedText(): string }
@@ -400,13 +400,13 @@ function useMentionChoices(capabilities: TemplateMentionCapabilities | undefined
   const [nextOffset, setNextOffset] = useState<number | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { setOffset(0); setRemote([]); setNextOffset(undefined); }, [query, scope.scopeId, scope.runtimeBindingId]);
+  useEffect(() => { setOffset(0); setRemote([]); setNextOffset(undefined); }, [query, scope.profileId, scope.runtimeBindingId]);
   useEffect(() => {
-    if (query === null || !scope.scopeId || !scope.runtimeBindingId || (!capabilities?.people && !capabilities?.groups)) return;
+    if (query === null || !scope.profileId || !scope.runtimeBindingId || (!capabilities?.people && !capabilities?.groups)) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true); setError('');
-      const params = new URLSearchParams({ runtimeBindingId: scope.runtimeBindingId!, scopeId: scope.scopeId!, query, offset: String(offset),
+      const params = new URLSearchParams({ runtimeBindingId: scope.runtimeBindingId!, profileId: scope.profileId!, query, offset: String(offset),
         people: String(Boolean(capabilities?.people)), groups: String(Boolean(capabilities?.groups)) });
       if (scope.pluginId) params.set('pluginId', scope.pluginId);
       api<MentionPage>(`/api/v1/operator-console/template-mentions?${params}`, { signal: controller.signal })
@@ -415,7 +415,7 @@ function useMentionChoices(capabilities: TemplateMentionCapabilities | undefined
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, offset, scope.scopeId, scope.runtimeBindingId, scope.pluginId, capabilities?.people, capabilities?.groups]);
+  }, [query, offset, scope.profileId, scope.runtimeBindingId, scope.pluginId, capabilities?.people, capabilities?.groups]);
   const local: MentionChoice[] = [
     ...(capabilities?.all ? [{ reference: { kind: 'all' as const }, label: 'All members', description: 'Notify everyone in the destination group' }] : []),
     ...(capabilities?.targets ?? []).map(target => ({ reference: { kind: 'target' as const, id: target.id, label: target.label }, label: target.label, ...(target.description ? { description: target.description } : {}) }))
