@@ -97,6 +97,11 @@ export function WhatsAppRemoteViewer(props: {
   const [previewReady, setPreviewReady] = useState(false);
   const pausedRef = useRef(Boolean(props.paused));
   pausedRef.current = Boolean(props.paused);
+  const [tabVisible, setTabVisible] = useState(() => !document.hidden);
+  const [visibilityReady, setVisibilityReady] = useState(false);
+  const viewerVisible = !props.paused && tabVisible;
+  const viewerVisibleRef = useRef(viewerVisible);
+  viewerVisibleRef.current = viewerVisible;
   const pendingFrameRef = useRef<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
   const [streamDisconnected, setStreamDisconnected] = useState(false);
@@ -108,7 +113,8 @@ export function WhatsAppRemoteViewer(props: {
     openPhoneChat: false, openChatPanel: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
   };
   const controlledHere = status?.controllerViewerId === viewerId;
-  const canSendInput = Boolean(connection) && !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
+  const canSendInput = Boolean(connection) && viewerVisible && visibilityReady && mode === 'interactive' &&
+    controlledHere && status?.running === true;
   const canCopyRef = useRef(false);
   canCopyRef.current = canSendInput;
   const [blockedLink, setBlockedLink] = useState('');
@@ -118,6 +124,12 @@ export function WhatsAppRemoteViewer(props: {
 
   const backAvailable = status?.backAvailable ?? status?.chatOpen ?? false;
   useWhatsAppWebBack(viewerId, canSendInput && status?.compactLayout === 'active' && backAvailable, () => sendInput({ kind: 'compactBack' }));
+
+  useEffect(() => {
+    const changed = () => setTabVisible(!document.hidden);
+    document.addEventListener('visibilitychange', changed);
+    return () => document.removeEventListener('visibilitychange', changed);
+  }, []);
 
   const activeDisplay = useRef<WhatsAppWebStatus['display']>(undefined);
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
@@ -160,13 +172,14 @@ export function WhatsAppRemoteViewer(props: {
     const initialSize = viewportSizeFromElement(frameBoxRef.current);
     lastResizeRef.current = initialSize;
     const openingDisplay = requestedDisplay.current;
+    const openingVisible = viewerVisibleRef.current;
     const source = new EventSource(withQueryParams('/api/v1/whatsapp-web/stream', {
       viewerId,
       whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
       display: openingDisplay,
       layout: props.layout ?? 'auto',
-      visible: !props.paused,
+      visible: openingVisible,
       width: initialSize?.width,
       height: initialSize?.height
     }));
@@ -179,6 +192,7 @@ export function WhatsAppRemoteViewer(props: {
       setStreamError('WhatsApp Remote disconnected.');
       setViewerCredential(viewerId);
       setConnection('');
+      setVisibilityReady(false);
     };
     const recover = () => {
       if (!active || pausedRef.current || document.hidden || recovering !== undefined) return;
@@ -214,6 +228,7 @@ export function WhatsAppRemoteViewer(props: {
       heard();
       setViewerCredential(viewerId, credential);
       setConnection(credential);
+      setVisibilityReady(openingVisible && viewerVisibleRef.current);
       setStreamDisconnected(false);
       setStreamError('');
       lastResizeRef.current = null;
@@ -275,7 +290,9 @@ export function WhatsAppRemoteViewer(props: {
       pending = null;
       inFlight = true;
       lastResizeRef.current = size;
-      void viewerInput(viewerId, { kind: 'resize', ...size }).catch(() => {
+      void viewerInput(viewerId, { kind: 'resize', ...size }).then(() => {
+        if (!disposed && size.visible === viewerVisibleRef.current) setVisibilityReady(size.visible);
+      }).catch(() => {
         if (!disposed && lastResizeRef.current === size) lastResizeRef.current = null;
       }).finally(() => { inFlight = false; flush(); });
     };
@@ -283,7 +300,7 @@ export function WhatsAppRemoteViewer(props: {
       animationFrame = 0;
       const nextSize = viewportSizeFromElement(element) ?? lastResizeRef.current;
       if (!nextSize) return;
-      const visible = !pausedRef.current;
+      const visible = viewerVisibleRef.current;
       if (lastResizeRef.current?.layout === layoutRef.current && lastResizeRef.current?.visible === visible && !viewportSizeChanged(lastResizeRef.current, nextSize)) {
         pending = null;
         return;
@@ -298,7 +315,10 @@ export function WhatsAppRemoteViewer(props: {
       animationFrame = window.requestAnimationFrame(sendResize);
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleResize);
-    scheduleResizeRef.current = scheduleResize;
+    scheduleResizeRef.current = () => {
+      if (animationFrame) window.cancelAnimationFrame(animationFrame);
+      sendResize();
+    };
     observer?.observe(element);
     window.addEventListener('resize', scheduleResize);
     scheduleResize();
@@ -314,11 +334,17 @@ export function WhatsAppRemoteViewer(props: {
     };
   }, [viewerId, connection]);
 
-  useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout, props.paused]);
+  useEffect(() => {
+    // Interact can be granted only after the server has seen this viewer return to the foreground.
+    setVisibilityReady(false);
+    scheduleResizeRef.current?.();
+  }, [viewerVisible]);
+  useEffect(() => { scheduleResizeRef.current?.(); }, [props.layout]);
 
   useEffect(() => {
     if (!connection) return;
-    if (mode === 'interactive' && !props.paused) {
+    if (mode === 'interactive' && viewerVisible) {
+      if (!visibilityReady) return;
       void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
         method: 'POST',
         bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
@@ -330,9 +356,9 @@ export function WhatsAppRemoteViewer(props: {
     }
     void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
       method: 'POST',
-      bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: props.paused ? 'view_only' : mode }
+      bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: viewerVisible ? mode : 'view_only' }
     }).then(updateStatus).catch(() => undefined);
-  }, [connection, toast, mode, props.paused, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+  }, [connection, toast, mode, viewerVisible, visibilityReady, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
 
   useEffect(() => {
     pausedRef.current = Boolean(props.paused);
