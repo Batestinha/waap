@@ -95,3 +95,18 @@ cannot undo the changes to column names or plugin data.
 | official.sticky-member-tags | 0.3.0 |
 | official.unit-events | 0.7.0 |
 | official.weather | 0.12.0 |
+
+## Offline storage and restart order
+
+Resolve the persistent storage paths from the deployment volume bindings.
+A Docker local volume with a bind device can lose its mount at the Docker
+mountpoint when the last container stops. Verify that both views identify
+the same files while the service is running. Use the persistent device path
+for the offline snapshot, installer and verification. Refuse an incomplete
+inventory, including an unexpected empty directory.
+
+For an offline cutover keep automatic recovery stopped until the account
+containers have been recreated. Starting recovery against deliberately
+stopped accounts can queue a second reconnect after the lifecycle lock
+is released. Restore the broker and console after the accounts and verify
+provider readiness, the crew relay and the runtime revision.
