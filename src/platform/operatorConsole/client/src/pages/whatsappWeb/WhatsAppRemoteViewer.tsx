@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 
 import { ArrowLeft, Keyboard, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from "../../components/ActionSymbols";
 import { ChevronDown, Menu } from "#ui/icons";
-import { setViewerCredential, viewerApi } from './viewerConnection';
+import { setViewerCredential, viewerApi, viewerInput } from './viewerConnection';
 import { errorMessage, withQueryParams } from '../../api/client';
 import { remotePoint } from './remoteInput';
 import { RemoteTouch } from './remoteTouch';
@@ -24,6 +24,7 @@ import { NativeUiPlacePicker } from './NativeUiPlacePicker';
 import { typedCharacter } from './remoteKeys';
 
 const MODE_STORAGE_KEY = 'operator-console.whatsapp-web.mode';
+const STREAM_IDLE_MS = 35_000;
 const RESIZE_EPSILON_PX = 1;
 const VIEWPORT_LIMITS = {
   minWidth: 240,
@@ -61,9 +62,14 @@ export function WhatsAppRemoteViewer(props: {
 }): ReactElement {
   const { toast } = useFeedback();
   const [handoffBusy, setHandoffBusy] = useState(false);
-  const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`, [props.surface, props.whatsAppSessionId]);
-  // Only the first place is asked for when connecting; later moves go through the place picker.
-  const initialDisplayRef = useRef(props.display ?? 'auto');
+  const [streamAttempt, setStreamAttempt] = useState(0);
+  const viewerId = useMemo(() => `wa-web-${props.surface}-${props.whatsAppSessionId}-${randomId()}`,
+    [props.surface, props.whatsAppSessionId, streamAttempt]);
+  // Reopen the last confirmed place after a lost connection.
+  const requestedDisplay = useRef<'auto' | NativeUiPlace>(props.display ?? 'auto');
+  const liveViewerId = useRef(viewerId);
+  liveViewerId.current = viewerId;
+  const lastAutomaticReconnect = useRef<number | null>(null);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
   const compositionRef = useRef(false);
@@ -72,12 +78,8 @@ export function WhatsAppRemoteViewer(props: {
   const suppressDownUntilRef = useRef(0);
   const lastPointRef = useRef<{ x: number; y: number } | null>(null);
   const touchRef = useRef<{ id: number; started: number; startX: number; startY: number; timer: number } | null>(null);
-  const touchInput = useMemo(() => new RemoteTouch(event => viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
-    method: 'POST', bodyJson: { viewerId, ...event }
-  })), [viewerId]);
-  const commands = useMemo(() => new RemoteCommands(body => viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
-    method: 'POST', bodyJson: { viewerId, ...body }
-  }), () => {
+  const touchInput = useMemo(() => new RemoteTouch(event => viewerInput(viewerId, { ...event })), [viewerId]);
+  const commands = useMemo(() => new RemoteCommands(body => viewerInput(viewerId, body), () => {
     // A failed or backed-up pointer stays in Interact. Dropping to View only
     // makes every later click do nothing until the operator notices the banner.
   }), [viewerId]);
@@ -97,6 +99,7 @@ export function WhatsAppRemoteViewer(props: {
   pausedRef.current = Boolean(props.paused);
   const pendingFrameRef = useRef<WhatsAppWebFrame | null>(null);
   const [streamError, setStreamError] = useState('');
+  const [streamDisconnected, setStreamDisconnected] = useState(false);
   const [mode, setModeState] = useState<WhatsAppWebControlMode>(() => readMode(props.defaultMode));
   const workspaceEvents = useMemo(() => new EventTarget(), [viewerId]);
   const [connection, setConnection] = useState('');
@@ -105,7 +108,7 @@ export function WhatsAppRemoteViewer(props: {
     openPhoneChat: false, openChatPanel: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
   };
   const controlledHere = status?.controllerViewerId === viewerId;
-  const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
+  const canSendInput = Boolean(connection) && !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
   const canCopyRef = useRef(false);
   canCopyRef.current = canSendInput;
   const [blockedLink, setBlockedLink] = useState('');
@@ -118,6 +121,7 @@ export function WhatsAppRemoteViewer(props: {
 
   const activeDisplay = useRef<WhatsAppWebStatus['display']>(undefined);
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
+    if (liveViewerId.current !== viewerId) return;
     setStatus(next);
     if (next.state === 'failed' || next.state === 'stopped' ||
         (activeDisplay.current !== undefined && next.display !== activeDisplay.current)) {
@@ -126,32 +130,70 @@ export function WhatsAppRemoteViewer(props: {
       setPreviewReady(false);
     }
     activeDisplay.current = next.display;
+    if (next.display) requestedDisplay.current = next.display;
     props.onStatus?.(next);
-  }, [props.onStatus]);
+  }, [props.onStatus, viewerId]);
 
   useEffect(() => {
+    requestedDisplay.current = props.display ?? 'auto';
+    lastAutomaticReconnect.current = null;
     activeDisplay.current = undefined;
     pendingFrameRef.current = null;
     setStatus(null);
     setFrame(null);
     setPreviewReady(false);
     setStreamError('');
+    setStreamDisconnected(false);
     lastResizeRef.current = null;
-  }, [props.whatsAppSessionId]);
+  }, [props.display, props.whatsAppSessionId]);
+
+  const reconnect = () => {
+    setFrame(null);
+    pendingFrameRef.current = null;
+    setPreviewReady(false);
+    setStreamError('');
+    setStreamDisconnected(false);
+    setStreamAttempt(attempt => attempt + 1);
+  };
 
   useEffect(() => {
     const initialSize = viewportSizeFromElement(frameBoxRef.current);
     lastResizeRef.current = initialSize;
+    const openingDisplay = requestedDisplay.current;
     const source = new EventSource(withQueryParams('/api/v1/whatsapp-web/stream', {
       viewerId,
       whatsAppSessionId: props.whatsAppSessionId,
       surface: props.surface,
-      display: initialDisplayRef.current,
+      display: openingDisplay,
       layout: props.layout ?? 'auto',
       visible: !props.paused,
       width: initialSize?.width,
       height: initialSize?.height
     }));
+    let active = true;
+    let heardAt = performance.now();
+    let recovering: number | undefined;
+    const heard = () => { heardAt = performance.now(); };
+    const disconnected = () => {
+      setStreamDisconnected(true);
+      setStreamError('WhatsApp Remote disconnected.');
+      setViewerCredential(viewerId);
+      setConnection('');
+    };
+    const recover = () => {
+      if (!active || pausedRef.current || document.hidden || recovering !== undefined) return;
+      const now = performance.now();
+      if (lastAutomaticReconnect.current !== null && now - lastAutomaticReconnect.current < 60_000) return;
+      lastAutomaticReconnect.current = now;
+      source.close();
+      recovering = window.setTimeout(reconnect, 1_000);
+    };
+    source.addEventListener('heartbeat', heard);
+    const watchdog = window.setInterval(() => {
+      if (pausedRef.current || document.hidden || performance.now() - heardAt < STREAM_IDLE_MS) return;
+      disconnected();
+      recover();
+    }, 5_000);
     source.addEventListener('display', event => {
       workspaceEvents.dispatchEvent(new CustomEvent('display', { detail: JSON.parse((event as MessageEvent).data) }));
     });
@@ -169,12 +211,18 @@ export function WhatsAppRemoteViewer(props: {
     source.addEventListener('connection', event => {
       const { credential } = JSON.parse((event as MessageEvent).data);
       if (typeof credential !== 'string') return;
+      heard();
       setViewerCredential(viewerId, credential);
       setConnection(credential);
+      setStreamDisconnected(false);
+      setStreamError('');
       lastResizeRef.current = null;
       scheduleResizeRef.current?.();
     });
-    source.addEventListener('status', (event) => updateStatus(JSON.parse((event as MessageEvent).data) as WhatsAppWebStatus));
+    source.addEventListener('status', (event) => {
+      heard();
+      updateStatus(JSON.parse((event as MessageEvent).data) as WhatsAppWebStatus);
+    });
     source.addEventListener('clipboard', (event) => {
       const copy = JSON.parse((event as MessageEvent).data) as { text: string; at: number };
       if (!canCopyRef.current || typeof copy.text !== 'string' || copy.text.length > 65536 || Date.now() - copy.at > 5000) return;
@@ -182,6 +230,7 @@ export function WhatsAppRemoteViewer(props: {
       void navigator.clipboard.writeText(copy.text).catch(() => { if (canCopyRef.current) setCopyText(copy.text); });
     });
     source.addEventListener('frame', (event) => {
+      heard();
       const next = JSON.parse((event as MessageEvent).data) as WhatsAppWebFrame;
       if (pausedRef.current) {
         pendingFrameRef.current = next;
@@ -198,11 +247,13 @@ export function WhatsAppRemoteViewer(props: {
       // EventSource calls onerror for those reports too: only a lost connection drops the viewer's credential
       // (12-07: after Primary failed to open, Web and Interact answered "Reconnect this WhatsApp viewer.").
       if (event instanceof MessageEvent) return;
-      setStreamError('WhatsApp Remote disconnected.');
-      setViewerCredential(viewerId);
-      setConnection('');
+      disconnected();
+      if (source.readyState === EventSource.CLOSED || requestedDisplay.current !== openingDisplay) recover();
     };
     return () => {
+      active = false;
+      window.clearInterval(watchdog);
+      window.clearTimeout(recovering);
       source.close();
       setViewerCredential(viewerId);
       setConnection('');
@@ -224,9 +275,9 @@ export function WhatsAppRemoteViewer(props: {
       pending = null;
       inFlight = true;
       lastResizeRef.current = size;
-      void viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
-        method: 'POST', bodyJson: { viewerId, kind: 'resize', ...size }
-      }).catch(() => undefined).finally(() => { inFlight = false; flush(); });
+      void viewerInput(viewerId, { kind: 'resize', ...size }).catch(() => {
+        if (!disposed && lastResizeRef.current === size) lastResizeRef.current = null;
+      }).finally(() => { inFlight = false; flush(); });
     };
     const sendResize = () => {
       animationFrame = 0;
@@ -460,7 +511,8 @@ export function WhatsAppRemoteViewer(props: {
       {status?.placementNotice ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={status.placementNotice} /> : null}
       {status?.movedNotice && status.display === 'web' ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={status.movedNotice} /> : null}
       {status?.lastError ? <Alert className="whatsapp-web-alert" tone="error" withIcon title={status.lastError} /> : null}
-      {streamError ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title={streamError} /> : null}
+      {streamError ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title={streamError}
+        action={streamDisconnected ? <Button size="small" onClick={reconnect}>Reconnect</Button> : undefined} /> : null}
       <div
         ref={frameBoxRef}
         className={`whatsapp-web-frame-shell ${canSendInput ? 'interactive' : ''}`}
@@ -711,10 +763,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 async function copyRemoteSelection(viewerId: string, message: MessageNotifier): Promise<void> {
-  const result = await viewerApi<WhatsAppWebInputResponse>(viewerId, '/api/v1/whatsapp-web/input', {
-    method: 'POST',
-    bodyJson: { viewerId, kind: 'copySelection' }
-  }).catch((error) => {
+  const result = await viewerInput<WhatsAppWebInputResponse>(viewerId, { kind: 'copySelection' }).catch((error) => {
     message.error(errorMessage(error));
     return null;
   });
@@ -753,9 +802,8 @@ function buttonBit(button: 'left' | 'middle' | 'right' | 'none'): number {
 function postWheel(viewerId: string, element: HTMLElement, event: globalThis.WheelEvent): Promise<unknown> | void {
   const point = imagePointFromElement(element, event.clientX, event.clientY);
   if (!point) return;
-  return viewerApi(viewerId, '/api/v1/whatsapp-web/input', {
-    method: 'POST',
-    bodyJson: { viewerId, kind: 'wheel', x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY }
+  return viewerInput(viewerId, {
+    kind: 'wheel', x: point.x, y: point.y, deltaX: event.deltaX, deltaY: event.deltaY
   }).catch(() => undefined);
 }
 

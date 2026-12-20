@@ -17,14 +17,20 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
   capabilities: { display: boolean; sound: boolean; microphone: boolean }; controller: boolean; target: HTMLElement | null; events: EventTarget;
 }) {
   const channels = useRef(new Map<Kind, Channel>()).current;
+  const displayStopped = useRef(false);
+  const displayRecovery = useRef<number | undefined>(undefined);
+  const lastDisplayRecovery = useRef<number | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [, revision] = useState(0);
   const [error, setError] = useState('');
   const [videoVisible, showVideo] = useState(false);
   const changed = () => revision(value => value + 1);
-  const request = <T,>(path: string, method: string, body: object = {}, signal?: AbortSignal) =>
-    viewerApi<T>(viewerId, path, { method, bodyJson: { viewerId, ...body }, ...(signal ? { signal } : {}) });
+  const request = <T,>(path: string, method: string, body: object = {}, signal?: AbortSignal) => {
+    const timeout = AbortSignal.timeout(path.endsWith('/answer') ? 24_000 : 9_000);
+    return viewerApi<T>(viewerId, path, { method, bodyJson: { viewerId, ...body },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  };
 
   function disconnectTransport(channel: Channel) {
     window.clearInterval(channel.watch);
@@ -54,21 +60,42 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
     if (channels.get(channel.kind) !== channel) return;
     close(channel);
     setError(reason);
+    if (channel.kind !== 'display' || displayStopped.current || document.hidden) return;
+    const now = performance.now();
+    if (lastDisplayRecovery.current !== null && now - lastDisplayRecovery.current < 60_000) return;
+    lastDisplayRecovery.current = now;
+    displayRecovery.current = window.setTimeout(startDisplay, 1_000);
+  }
+
+  function startDisplay() {
+    window.clearTimeout(displayRecovery.current);
+    if (capabilities.display && !displayStopped.current && !document.hidden && !channels.has('display')) {
+      void toggle('display');
+    }
   }
 
   useLayoutEffect(() => {
     if (!controller) for (const channel of channels.values()) if (channel.kind !== 'display') close(channel);
   }, [controller, channels]);
   useEffect(() => {
-    const clear = () => { for (const channel of channels.values()) close(channel); };
+    const clear = () => {
+      window.clearTimeout(displayRecovery.current);
+      for (const channel of channels.values()) close(channel);
+    };
     const visibility = () => {
       if (document.hidden) clear();
-      else if (capabilities.display && !channels.has('display')) void toggle('display');
+      else startDisplay();
     };
     visibility();
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('pagehide', clear);
-    return () => { document.removeEventListener('visibilitychange', visibility); window.removeEventListener('pagehide', clear); clear(); };
+    window.addEventListener('pageshow', visibility);
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', clear);
+      window.removeEventListener('pageshow', visibility);
+      clear();
+    };
   }, [channels, capabilities.display]);
 
   useEffect(() => {
@@ -80,9 +107,7 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
         window.clearTimeout(restart);
         // Keep the JPEG preview during resize. Giving the new size time to settle
         // avoids spawning and cancelling encoders on every resize observation.
-        restart = window.setTimeout(() => {
-          if (capabilities.display && !document.hidden && !channels.has('display')) void toggle('display');
-        }, 500);
+        restart = window.setTimeout(startDisplay, 500);
       }
     };
     events.addEventListener('display', resize);
@@ -114,7 +139,9 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
     pc.ontrack = event => {
       const element = kind === 'sound' ? audio.current : video.current;
       if (!element || signal.aborted || pc !== channel.pc) return;
-      if (kind === 'display' && 'jitterBufferTarget' in event.receiver) event.receiver.jitterBufferTarget = 0;
+      if (kind === 'display' && 'jitterBufferTarget' in event.receiver) {
+        try { event.receiver.jitterBufferTarget = 0; } catch { /* The browser's default still plays the stream. */ }
+      }
       element.srcObject = new MediaStream([event.track]);
       void element.play().catch(() => { if (kind === 'sound') setError('Press Play to listen.'); });
       if (kind === 'display' && video.current) {
@@ -180,7 +207,13 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
   return <>
     <Popover trigger="click" title="Viewer media" content={<Space direction="vertical">
       {(['sound', 'microphone', 'display'] as const).filter(kind => capabilities[kind]).map(kind => <Button key={kind} aria-label={(channels.has(kind) ? 'Stop ' : 'Start ') + labels[kind]} disabled={kind !== 'display' && !controller}
-        aria-pressed={channels.has(kind)} onClick={() => void toggle(kind)}>
+        aria-pressed={channels.has(kind)} onClick={() => {
+          if (kind === 'display') {
+            displayStopped.current = channels.has('display');
+            window.clearTimeout(displayRecovery.current);
+          }
+          void toggle(kind);
+        }}>
         {channels.has(kind) ? 'Stop ' : 'Start '}{labels[kind]}</Button>)}
       {channels.has('sound') && <Button onClick={() => void audio.current?.play().then(() => setError('')).catch(() => setError('Playback is unavailable.'))}>Play sound</Button>}
       {error && <Alert tone="warning" title={error} />}

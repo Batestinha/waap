@@ -15,3 +15,11 @@ export function viewerHeaders(id: string, source?: HeadersInit) {
 export function viewerApi<T>(id: string, url: string, options: ApiOptions) {
   return api<T>(url, { ...options, headers: viewerHeaders(id, options.headers) });
 }
+
+export function viewerInput<T>(id: string, body: Record<string, unknown>) {
+  return viewerApi<T>(id, '/api/v1/whatsapp-web/input', {
+    method: 'POST',
+    bodyJson: { ...body, viewerId: id },
+    signal: AbortSignal.timeout(8_000)
+  });
+}
