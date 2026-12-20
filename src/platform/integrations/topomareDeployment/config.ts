@@ -24,7 +24,7 @@ export const topomareDeploymentEnvShape = {
   TOPOMARE_CHATARCHIVE_MODE: z.enum(['off', 'active']).default('off'),
   TOPOMARE_CHATARCHIVE_PUBLIC_URL: optionalUrlString,
   TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID: z.string().default(''),
-  TOPOMARE_CHATARCHIVE_SCOPE_IDS: commaSeparatedList,
+  TOPOMARE_CHATARCHIVE_UNIT_IDS: commaSeparatedList,
   TOPOMARE_WABP_PROVIDER_NAMESPACE: z.string().optional().default(''),
   TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: z.string().optional().default(''),
   PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE: z.string().optional().default(''),
@@ -62,7 +62,7 @@ export const TOPOMARE_DEPLOYMENT_ENV_KEYS = [
   'TOPOMARE_CHATARCHIVE_MODE',
   'TOPOMARE_CHATARCHIVE_PUBLIC_URL',
   'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID',
-  'TOPOMARE_CHATARCHIVE_SCOPE_IDS',
+  'TOPOMARE_CHATARCHIVE_UNIT_IDS',
   'TOPOMARE_WABP_PROVIDER_NAMESPACE',
   'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE',
   'PIWIGO_CALENDAR_PUBLICATION_SECRET_FILE',
@@ -82,7 +82,7 @@ export type TopomareDeploymentOptionalKey =
   | 'TOPOMARE_CHATARCHIVE_MODE'
   | 'TOPOMARE_CHATARCHIVE_PUBLIC_URL'
   | 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID'
-  | 'TOPOMARE_CHATARCHIVE_SCOPE_IDS'
+  | 'TOPOMARE_CHATARCHIVE_UNIT_IDS'
   | 'TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY';
 
 export interface TopomareDeploymentSecrets {
@@ -97,7 +97,7 @@ export type TopomareDeploymentConfig = TopomareDeploymentSecrets & {
   TOPOMARE_CHATARCHIVE_MODE?: 'off' | 'active' | undefined;
   TOPOMARE_CHATARCHIVE_PUBLIC_URL?: string | undefined;
   TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID?: string | undefined;
-  TOPOMARE_CHATARCHIVE_SCOPE_IDS?: string[] | undefined;
+  TOPOMARE_CHATARCHIVE_UNIT_IDS?: string[] | undefined;
   TOPOMARE_MFA_WHATSAPP_VIA_CREW_RELAY?: boolean | undefined;
 };
 

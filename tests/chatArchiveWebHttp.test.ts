@@ -6,7 +6,7 @@ import { PiwigoGalleryCallbackAuthenticationError } from '../src/platform/integr
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 describe('archive dedicated internal route', () => {
   it('requires the centrally authorized envelope by default', async () => {
-    const server = Fastify(); const read = vi.fn(async () => ({ kind: 'json', body: { schemaVersion: 1, scopes: [], personal: { available: false } } }));
+    const server = Fastify(); const read = vi.fn(async () => ({ kind: 'json', body: { schemaVersion: 1, units: [], personal: { available: false } } }));
     registerChatArchiveWebRoute(server, { service: { read } as never,
       verifier: { authenticateAuthorizationHeader: async () => ({ issuer: actor.issuer, clientId: 'chatarchive', audience: 'wabp-chatarchive', subject: 'machine' }) } });
     const input = { method: 'POST' as const, url: '/v1/internal/topomare-chatarchive/read', headers: { authorization: 'Bearer valid' } };
@@ -18,8 +18,8 @@ describe('archive dedicated internal route', () => {
   });
   it('serves authenticated crew relay requests through the configured archive authority', async () => {
     const server = Fastify();
-    const direct = vi.fn(async () => ({ kind: 'json' as const, body: { schemaVersion: 1 as const, scopes: [], personal: { available: false } } }));
-    const standby = vi.fn(async () => ({ kind: 'json' as const, body: { schemaVersion: 1 as const, scopes: [], personal: { available: true } } }));
+    const direct = vi.fn(async () => ({ kind: 'json' as const, body: { schemaVersion: 1 as const, units: [], personal: { available: false } } }));
+    const standby = vi.fn(async () => ({ kind: 'json' as const, body: { schemaVersion: 1 as const, units: [], personal: { available: true } } }));
     const crewService = vi.fn(async (): Promise<{ read: typeof standby } | undefined> => ({ read: standby }));
     registerChatArchiveWebRoute(server, { service: { read: direct }, crewService,
       verifier: { authenticateAuthorizationHeader: async header => {

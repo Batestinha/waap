@@ -453,7 +453,7 @@ const baseControls: ControlDescriptor[] = [
   internalBootstrapEnv({ key: 'WABP_ARCHIVE_PUBLIC_URL', reason: 'Origin of WAAP\'s own member archive site; members sign in there with one-time links from the bot.', order: 965.45, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'WABP_DEFAULT_SEARXNG_URL', reason: 'Origin of the private SearXNG that standalone installs bundle; the assistant\'s web search uses it when no search provider is chosen in settings.', order: 965.46, schema: { type: 'string', format: 'url' } }),
   internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID', reason: 'Dedicated archive BFF service client with the wabp-chatarchive audience.', order: 965.5 }),
-  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_SCOPE_IDS', reason: 'Bot Profiles that the archive application can access.', order: 965.6, schema: { type: 'array', items: { type: 'string' } } }),
+  internalBootstrapEnv({ key: 'TOPOMARE_CHATARCHIVE_UNIT_IDS', reason: 'Management units that the archive application can access.', order: 965.6, schema: { type: 'array', items: { type: 'string' } } }),
   internalBootstrapEnv({ key: 'TOPOMARE_REGISTRATION_PROVISIONER_OIDC_CLIENT_ID', reason: 'Dedicated Topomare registration provisioner client accepted by the federated-link boundary.', order: 965.2 }),
   internalBootstrapEnv({ key: 'TOPOMARE_WABP_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace assigned to this WAAP deployment.', order: 966 }),
   internalBootstrapEnv({ key: 'TOPOMARE_PIWIGO_PROVIDER_NAMESPACE', reason: 'Stable Topomare provider namespace expected from the target Piwigo deployment.', order: 967 }),

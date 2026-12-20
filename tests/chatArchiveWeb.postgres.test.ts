@@ -393,7 +393,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await expect(read({ op: 'messages', chatId: other.chat.id })).rejects.toMatchObject({ statusCode: 404 });
     await expect(read({ op: 'messages' }, { ...authorization, unitIds: [other.scope.id] })).rejects.toMatchObject({ statusCode: 404 });
     await expect(read({ op: 'messages' }, { ...authorization, identityIds: [other.identity.id] })).rejects.toMatchObject({ statusCode: 404 });
-    // Centrally granted scopes still require the local member reader to open chats (ce9de9702).
+    // Centrally granted units still require the local member reader to open chats (ce9de9702).
     await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: false } });
     await expect(read({ op: 'messages' })).rejects.toMatchObject({ statusCode: 404 });
     await db.identityAccessRecord.update({ where: { id: f.membership.id }, data: { active: true } });
@@ -410,7 +410,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
 
     const externalAccessOff = f.createService({ externalAccess: false });
     await expect(externalAccessOff.read({ schemaVersion: 1, actor: f.actor, op: 'catalog' }))
-      .resolves.toMatchObject({ body: { scopes: [], personal: { available: false } } });
+      .resolves.toMatchObject({ body: { units: [], personal: { available: false } } });
     await expect(externalAccessOff.read(chats)).rejects.toMatchObject({ statusCode: 404 });
     await expect(externalAccessOff.read(messages)).rejects.toMatchObject({ statusCode: 404 });
 

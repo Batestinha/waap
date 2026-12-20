@@ -37,7 +37,7 @@ export function decision(provider: AccountDeliveryProvider, owner: string, facts
 export function accountPolicy(input: {
   db: PrismaClient; records: LoadedPluginRecord[]; owner: string; pin: string;
   accountId: string; bindingId: string; installationId: string;
-  scopes(): Promise<{unitId:string}[]>;
+  units(): Promise<{unitId:string}[]>;
   eligible(identityId: string): Promise<{unitId:string}[]>;
 }) {
   const { db, owner, pin } = input;
@@ -48,13 +48,13 @@ export function accountPolicy(input: {
         !/^[a-f0-9]{64}$/.test(pin) || selected.verifiedDigest !== pin) return;
     const plugin = selected.plugin as unknown as AccountDeliveryProvider;
     if (typeof plugin.decideAccountOperation !== 'function') return;
-    const [access, installed, denied, scopes, eligible] = await Promise.all([
+    const [access, installed, denied, units, eligible] = await Promise.all([
       botAccess(db, input.accountId, owner),
       db.pluginInstallation.findFirst({where:{pluginId:owner, status:'INSTALLED', removedAt:null,
         installedPath:selected.packageDir, checksumSha256:pin, trustLevel:{ in:['OFFICIAL','VERIFIED'] }},select:{id:true}}),
       identityId ? db.privateChatProfile.findFirst({where:{runtimeBindingId:input.bindingId,
         identityId,botProfileId:null},select:{identityId:true}}) : null,
-      input.scopes(),
+      input.units(),
       identityId && ['link','resolve','registration'].includes(purpose) ? input.eligible(identityId) : []
     ]);
     if (!installed || !access) return;
@@ -62,9 +62,9 @@ export function accountPolicy(input: {
     const independentEnabled = mode === 'enabled';
     const explicitGrant = !!identityId && grants.includes(identityId);
     const result = decision(plugin, owner, { purpose, locale, separate, independentEnabled, explicitGrant,
-      denied:!!denied || mode === 'disabled', scopeEnabled:scopes.length > 0,
-      eligibleMember:eligible.some(e => scopes.some(s => s.unitId === e.unitId)) });
-    return result && { ...result, independentScope: independentEnabled && (!identityId || explicitGrant)
+      denied:!!denied || mode === 'disabled', scopeEnabled:units.length > 0,
+      eligibleMember:eligible.some(e => units.some(s => s.unitId === e.unitId)) });
+    return result && { ...result, independentUnit: independentEnabled && (!identityId || explicitGrant)
       ? { installationId:input.installationId, unitId:'account-unit:'+unitId, label:'Website account access' } : undefined };
   }
   return check;

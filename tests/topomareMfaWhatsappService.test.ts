@@ -32,7 +32,7 @@ const CHALLENGE = 'a'.repeat(43);
 
 describe('Topomare MFA WhatsApp service', () => {
   it('inserts the secret only after policy selection and rechecks authorization before sending', async () => {
-    const authorize = vi.fn(async () => ({ action:'combined', template:'official.integration-manager.otp.loginCode', independentScope:undefined }));
+    const authorize = vi.fn(async () => ({ action:'combined', template:'official.integration-manager.otp.loginCode', independentUnit:undefined }));
     const fixture = serviceFixture({ authorize, renderedText:'Sign in with {code}' });
     await fixture.service.process(validRequest(), CHALLENGE);
     expect(fixture.sendText).toHaveBeenCalledWith(expect.anything(), 'Sign in with ' + CODE, expect.anything());
@@ -43,13 +43,13 @@ describe('Topomare MFA WhatsApp service', () => {
     const revoked = serviceFixture({ renderedText:'Sign in with {code}', authorize:async () => {
       if (!allowed) return;
       allowed = false;
-      return { action:'combined', template:'official.integration-manager.otp.loginCode', independentScope:undefined };
+      return { action:'combined', template:'official.integration-manager.otp.loginCode', independentUnit:undefined };
     } });
     await expect(revoked.service.process(validRequest(), CHALLENGE)).rejects.toThrow();
     expect(revoked.sendText).not.toHaveBeenCalled();
   });
 
-  it('blocks new and replayed sensitive codes once the last participating scope is disabled', async () => {
+  it('blocks new and replayed sensitive codes once the last participating unit is disabled', async () => {
     let enabled = true;
     const fixture = serviceFixture({ websiteAccountAccess: async () => enabled });
     await fixture.service.process(validRequest(), CHALLENGE);
@@ -549,7 +549,7 @@ function serviceFixture(options: {
     },
     receipts, authorize: options.authorize ?? (async (purpose, _id, _locale, separate) =>
       options.withoutExplanationOwner ? undefined : {
-        action: separate ? 'separate' : 'combined', independentScope: undefined,
+        action: separate ? 'separate' : 'combined', independentUnit: undefined,
         template: 'official.integration-manager.otp.' + purpose + (separate ? 'Explanation' : 'Code')
       }), websiteAccountAccess: options.websiteAccountAccess,
     sensitiveMessages: { register: registerSuppression },

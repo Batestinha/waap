@@ -77,7 +77,7 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
   const adapter = useMemo<ArchiveAdapter>(() => ({
     features: { chatWideMediaPagination: true, deferredMedia: true, updateIntervalMs: props.page.refreshIntervalMs ?? 0, arrivalSignal: arrivals },
     async read(body, signal) {
-      if (body.op === 'catalog') return Response.json({ scopes: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
+      if (body.op === 'catalog') return Response.json({ units: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
       if (body.op === 'chats' && conversation.current) return Response.json({ schemaVersion: 1, items: [{ ...conversation.current, kind: conversation.current.id.endsWith('@g.us') ? 'group' : 'personal', retired: false, firstMessageAt: null }], pageInfo: { nextCursor: null, hasNextPage: false } });
       const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
       const accountView = conversation.current && !conversation.current.id.endsWith('@g.us') ? { perspective: 'account' as const } : {};

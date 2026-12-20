@@ -13,20 +13,20 @@ export interface ChatArchiveWebConfig {
   mode: 'topomare' | 'native';
   issuer: string;
   clientId: string;
-  /** Topomare: the explicit allowlist. Native: every non-global scope of the account (refreshed by the runtime). */
+  /** Topomare: the explicit allowlist. Native: every non-global unit of the account (refreshed by the runtime). */
   allowedUnitIds: string[];
   publicUrl: string;
 }
 
 export function chatArchiveWebConfigFromAppConfig(config: Pick<AppConfig,
-  'TOPOMARE_CHATARCHIVE_MODE' | 'TOPOMARE_CHATARCHIVE_PUBLIC_URL' | 'TOPOMARE_CHATARCHIVE_SCOPE_IDS' |
+  'TOPOMARE_CHATARCHIVE_MODE' | 'TOPOMARE_CHATARCHIVE_PUBLIC_URL' | 'TOPOMARE_CHATARCHIVE_UNIT_IDS' |
   'TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID' | 'TOPOMARE_OIDC_ISSUER'> & { WABP_ARCHIVE_PUBLIC_URL?: string | undefined }): ChatArchiveWebConfig | undefined {
   if (config.TOPOMARE_CHATARCHIVE_MODE === 'active') {
     const issuer = parseCanonicalHttpsIssuer(config.TOPOMARE_OIDC_ISSUER ?? '');
     const clientId = config.TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID?.trim() ?? '';
-    const allowedUnitIds = [...new Set(config.TOPOMARE_CHATARCHIVE_SCOPE_IDS ?? [])];
+    const allowedUnitIds = [...new Set(config.TOPOMARE_CHATARCHIVE_UNIT_IDS ?? [])];
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/u.test(clientId) || !allowedUnitIds.length) {
-      throw new Error('Active Chat Archive requires its dedicated service client and explicit scope allowlist.');
+      throw new Error('Active Chat Archive requires its dedicated service client and explicit unit allowlist.');
     }
     const url = new URL(config.TOPOMARE_CHATARCHIVE_PUBLIC_URL ?? '');
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') {

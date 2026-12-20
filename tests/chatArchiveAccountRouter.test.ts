@@ -8,8 +8,8 @@ const envelope = (request: Record<string, unknown>, unitIds = ['unit-mag', 'unit
   request: { schemaVersion: 1, actor, ...request },
   authorization: { installationId: 'wabp-production', identityIds: ['identity-1'], unitIds, expiresAt: new Date(Date.now() + 60_000).toISOString() }
 });
-const catalog = (scopes: Array<{ id: string; name: string }>, personal = false) =>
-  ({ kind: 'json' as const, body: { schemaVersion: 1 as const, scopes, personal: { available: personal } } });
+const catalog = (units: Array<{ id: string; name: string }>, personal = false) =>
+  ({ kind: 'json' as const, body: { schemaVersion: 1 as const, units, personal: { available: personal } } });
 const reader = (answer: () => Promise<unknown>): ChatArchiveReader & { read: ReturnType<typeof vi.fn> } =>
   ({ read: vi.fn(answer) }) as never;
 

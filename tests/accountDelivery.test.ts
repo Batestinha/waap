@@ -32,9 +32,9 @@ describe('account services', () => {
       pluginInstallation:{findFirst:vi.fn().mockResolvedValue({id:'installed'})}
     };
     const plan = {db,owner,pin,accountId:'account',bindingId:'binding',installationId:'workspace',
-      records:[selected],scopes:async()=>[],eligible:async()=>[]};
+      records:[selected],units:async()=>[],eligible:async()=>[]};
     const check = accountPolicy(plan as never);
-    expect(await check('link','person')).toMatchObject({action:'allow',independentScope:{unitId:'account-unit:unit'}});
+    expect(await check('link','person')).toMatchObject({action:'allow',independentUnit:{unitId:'account-unit:unit'}});
     expect(decideAccountOperation).toHaveBeenCalledWith({purpose:'link',locale:'en',scopeEnabled:false,
       eligibleMember:false, independentEnabled:true, explicitGrant:true,denied:false,separate:false,reference:expect.any(String)});
     expect(await check('link','other')).toBeUndefined();
