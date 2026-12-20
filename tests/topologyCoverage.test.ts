@@ -81,6 +81,7 @@ function childDb(input: {
         return {};
       })
     },
+    unitChat: { findUnique: vi.fn(async () => null) },
     groupCommunityMetadata: {
       upsert: vi.fn(async () => ({
         linkedParentChatId: ROOT_CHAT,

@@ -155,7 +155,7 @@ import {
   PrivateManagedTargetResolver,
   type PrivateManagedTarget
 } from '../../adminBot/router/privateManagedTargetResolver';
-import { createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from '../../platform/jobs/queue';
+import { botJobQueueFor, createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from '../../platform/jobs/queue';
 import { createPaceEnqueue } from '../../platform/jobs/paceEnqueue';
 import { createPaceOutlook } from '../../platform/transport/paceOutlook';
 import { createRedisGroupControlBudgetStore } from '../../platform/transport/groupControlBudgetStore';
@@ -686,6 +686,19 @@ async function main(): Promise<void> {
   const topologyCoverageProvider = new TopologyCoverageProviderChoice(prisma, config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
     onGroupUnitCovered: dispatchGroupUnitCovered,
+    requestChildCoverage: async (binding, payload) => {
+      const job = await botJobQueueFor(binding).add('group.communityChild', { type: 'group.communityChild', payload },
+        { jobId: 'community-child-' + payload.groupId, attempts: 3, priority: 1, removeOnComplete: true });
+      // Keep registration (and a racing first request) behind the manager's decision.
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const state = await job.getState();
+        if (state === 'completed') return;
+        if (state === 'failed') break;
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+      throw new Error('Community Governor did not finish subgroup registration in time.');
+    },
     topologyCoverage: createPluginTopologyCoverageProvider({
       db: prisma,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -4029,6 +4042,7 @@ async function main(): Promise<void> {
           logger.warn({ eventId: event.id, error }, 'Could not record account group membership');
         });
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
+        if (event.action === 'membership_request') await groupManager.prepareMembershipRequest(event.chatId, transport);
         await syncParticipantChangeMembership(event);
         await markGroupNewcomers(event);
         await pluginEventDispatcher.dispatchParticipantChange({
