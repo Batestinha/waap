@@ -87,3 +87,8 @@ export function useAccountContext(): AccountContextValue {
   if (!context) throw new Error('Account context is unavailable.');
   return context;
 }
+
+/** Standalone Remote viewers have a session but no console account directory. */
+export function useOptionalAccountDirectory() {
+  return useContext(AccountContext)?.accounts;
+}

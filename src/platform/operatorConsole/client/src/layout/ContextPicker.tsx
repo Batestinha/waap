@@ -1,104 +1,96 @@
-import { cloneElement, useMemo, useRef, useState, type ReactElement } from 'react';
-import { Button, Empty, Popover, Tag, BodyText, SearchField } from '#ui';
-import { Users } from "../components/ActionSymbols";
-import { ChevronDown } from "#ui/icons";
+import { cloneElement, useRef, useState, type ComponentProps, type ReactElement } from 'react';
+import { Empty, Popover, SearchField, Sheet, SheetClose, SheetContent, SheetTitle } from '#ui';
+import { Check, X } from '#ui/icons';
+import { Users } from '../components/ActionSymbols';
 import { AccountAvatar } from '../components/AccountAvatar';
-import { contextCrews, type ContextCrew, type ContextMember } from '../app/accountSelection';
+import { useIsPhone } from '../components/modern';
+import { crewDisplayName, type ContextCrew, type ContextMember } from '../app/accountSelection';
 import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';
-import type { RuntimeContextBot } from '../types';
 
-const STANDING: Record<ContextMember['standing'], string> = { employer: 'Employer', worker: 'Worker', solo: 'Solo bot' };
+const standing = { employer: 'Employer', worker: 'Worker', solo: 'Solo bot' };
 
-/**
- * The header's context selector (USER 12-11): crews with their members nested under them. A crew page ('crew') selects a
- * whole crew; clicking one of its members also selects the crew and hands that member to the page (Chats: "Send as").
- * An account page ('account') selects one member; the crew rows only group them.
- */
-export function ContextPicker(props: {
-  mode: 'crew' | 'account';
-  accounts: WhatsAppAccountGroup[];
-  bots: RuntimeContextBot[];
+type Choice =
+  | { mode: 'crew'; choose: (crew: ContextCrew) => void }
+  | { mode: 'account'; choose: (member: ContextMember) => void; idle: WhatsAppAccountGroup[]; selectAccount: (account: WhatsAppAccountGroup) => void }
+  | { mode: 'remote'; choose: (member: ContextMember) => void };
+
+export function ContextPicker(props: Choice & {
+  crews: ContextCrew[];
   selectedBindingId: string;
-  onSelectCrew: (crew: ContextCrew, member?: ContextMember) => void;
-  onSelectMember: (member: ContextMember) => void;
-  onSelectAccount: (account: WhatsAppAccountGroup) => void;
-  /** The element that opens the list (the crew bar's "All crews"); the default is a header button. */
-  trigger?: ReactElement<{ 'aria-expanded'?: boolean }>;
+  trigger: ReactElement<ComponentProps<'button'>>;
 }): ReactElement {
-  const invoker = useRef<HTMLElement | null>(null);
+  const phone = useIsPhone();
+  const invoker = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const { crews, notRunning } = useMemo(() => contextCrews(props.accounts, props.bots), [props.accounts, props.bots]);
-  const current = crews.find(crew => crew.members.some(member => member.bindingId === props.selectedBindingId));
-  const currentMember = current?.members.find(member => member.bindingId === props.selectedBindingId);
-  const needle = query.trim().toLocaleLowerCase();
-  const visible = crews.map(crew => ({ crew, members: !needle || crew.name.toLocaleLowerCase().includes(needle) ? crew.members
-    : crew.members.filter(member => member.name.toLocaleLowerCase().includes(needle)) })).filter(row => row.members.length);
-  const idle = props.mode === 'account' ? notRunning.filter(account => !needle || account.displayLabel.toLocaleLowerCase().includes(needle)) : [];
-  const close = () => { setOpen(false); setQuery(''); };
-  const crewLabel = props.mode === 'crew' ? 'Choose crew' : 'Choose bot';
-
-  const memberRow = (crew: ContextCrew, member: ContextMember) => {
-    const selected = props.mode === 'account' ? member.bindingId === props.selectedBindingId : false;
-    return <button key={member.bindingId} type="button" aria-pressed={selected}
-      className={`context-member${selected ? ' selected' : ''}`}
-      title={props.mode === 'crew' ? `Select ${crew.name} and prefer ${member.name}` : `Select ${member.name}`}
-      onClick={() => { if (props.mode === 'crew') props.onSelectCrew(crew, member); else props.onSelectMember(member); close(); }}>
-      <AccountAvatar name={member.name} src={member.account.profilePictureUrl} size={28} />
-      <span className="context-member-name">{member.name}</span>
-      <Tag className={`context-standing is-${member.standing}`}>{STANDING[member.standing]}</Tag>
-      <span className={`context-dot${member.running ? ' is-running' : ''}`} aria-label={member.running ? 'Running' : 'Stopped'} />
-    </button>;
+  const change = (next: boolean) => {
+    setOpen(next);
+    if (!next) setQuery('');
   };
-  const panel = <div className="context-picker-panel" role="group" aria-label={crewLabel} onKeyDown={event => {
-    if (event.key === 'Escape') { close(); invoker.current?.focus(); return; }
+  const title = props.mode === 'crew' ? 'Switch Crew' : props.mode === 'remote' ? 'Switch Remote Bot' : 'Switch Bot';
+  const needle = query.trim().toLocaleLowerCase();
+  const matches = (...values: string[]) => values.some(value => value.toLocaleLowerCase().includes(needle));
+  const rows = props.crews.map(crew => ({ crew, members: matches(crew.name, crew.key) ? crew.members :
+    crew.members.filter(m => matches(m.name, m.bindingId, m.account.id)) })).filter(row => row.members.length);
+  const idle = props.mode === 'account' ? props.idle.filter(a => matches(a.displayLabel, a.id)) : [];
+  const option = (key: string, name: string, subtitle: string, icon: ReactElement, selected: boolean, select: () => void) =>
+    <button type="button" className="context-choice" key={key} aria-pressed={selected} title={name}
+      onClick={() => { select(); change(false); }}>
+      {icon}
+      <span className="switch-copy"><strong>{name}</strong><small>{subtitle}</small></span>
+      {selected && <Check size={18} aria-hidden="true" />}
+    </button>;
+  const avatar = (account: WhatsAppAccountGroup) =>
+    <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={28} />;
+  const panel = <div className="context-picker-panel" role="group" aria-label={title} onKeyDown={event => {
+    if (event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation(); change(false); invoker.current?.focus(); return;
+    }
     if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
-    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.context-picker-list button:enabled'));
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.context-choice'));
     if (!buttons.length) return;
     event.preventDefault();
-    const currentIndex = buttons.indexOf(event.target as HTMLButtonElement);
-    const next = event.key === 'ArrowDown' ? currentIndex + 1 : currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1;
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    const next = event.key === 'ArrowDown' ? index + 1 : index <= 0 ? buttons.length - 1 : index - 1;
     buttons[next % buttons.length]?.focus();
   }}>
-    <SearchField autoFocus allowClear size="small" placeholder="Find a crew or bot" aria-label="Find a crew or bot"
+    <SearchField autoFocus={!phone} allowClear placeholder="Find a crew or bot" aria-label="Find a crew or bot"
       value={query} onChange={event => setQuery(event.target.value)} />
-    <BodyText type="secondary" className="context-picker-hint">
-      {props.mode === 'crew' ? 'This page works with a whole crew. Members can override crew assignments. Check Send as in each chat.' : 'This page works with one bot.'}
-    </BodyText>
     <div className="context-picker-list">
-      {visible.map(({ crew, members }) => {
-        const selectedCrew = props.mode === 'crew' && crew.key === current?.key;
-        return <div key={crew.key} className={`context-crew${crew.solo ? ' is-solo' : ''}${selectedCrew ? ' selected' : ''}`}>
-          {crew.solo && props.mode === 'account' ? null : <button type="button" aria-pressed={selectedCrew}
-            className="context-crew-head" disabled={props.mode === 'account'}
-            onClick={() => { props.onSelectCrew(crew); close(); }}>
-            <span className="context-crew-glyph"><Users size={16} /></span>
-            <span className="context-crew-name">{crew.solo ? crew.members[0]!.name : crew.name}</span>
-            <Tag className="context-standing">{crew.solo ? 'Solo bot' : `Crew · ${crew.members.length}`}</Tag>
-          </button>}
-          {crew.solo && props.mode === 'crew' ? null : <div className="context-crew-members">{members.map(member => memberRow(crew, member))}</div>}
+      {rows.map(({crew, members}) => {
+        if (props.mode === 'crew') {
+          const first = crew.members[0]!;
+          const names = crew.members.map(member => member.name);
+          const detail = crew.name === crewDisplayName(names)
+            ? names.length === 1 ? '1 bot' : names.length + ' bots'
+            : names.join(', ');
+          return option(crew.key, crew.solo ? first.name : crew.name,
+            crew.solo ? 'Solo bot' : detail,
+            crew.solo ? avatar(first.account) : <Users size={22} aria-hidden="true" />,
+            crew.members.some(m => m.bindingId === props.selectedBindingId), () => props.choose(crew));
+        }
+        const choose = props.choose;
+        return <div key={crew.key}>
+          {!crew.solo && <h3>{crew.name}</h3>}
+          {members.map(m => option(m.bindingId, m.name, standing[m.standing] + (m.running ? ' · Running' : ' · Stopped'),
+            avatar(m.account), m.bindingId === props.selectedBindingId, () => choose(m)))}
         </div>;
       })}
-      {idle.length ? <div className="context-crew is-idle">
-        <BodyText type="secondary" className="context-crew-caption">Not running</BodyText>
-        {idle.map(account => <button key={account.id} type="button" aria-pressed={false} className="context-member"
-          onClick={() => { props.onSelectAccount(account); close(); }}>
-          <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={28} />
-          <span className="context-member-name">{account.displayLabel}</span>
-        </button>)}
-      </div> : null}
-      {!visible.length && !idle.length ? <Empty compact description="Nothing matches." /> : null}
+      {props.mode === 'account' && idle.length > 0 && <div><h3>Not Running</h3>
+        {idle.map(a => option(a.id, a.displayLabel, 'Account', avatar(a), false, () => props.selectAccount(a)))}
+      </div>}
+      {!rows.length && !idle.length && <Empty compact description={needle ? 'Nothing matches.' : 'No choices available.'} />}
     </div>
   </div>;
-  const label = props.mode === 'crew' ? current?.name : currentMember?.name;
-  return <Popover open={open} onOpenChange={value => { if (value) invoker.current = document.activeElement as HTMLElement; setOpen(value); if (!value) setQuery(''); }} trigger="click" placement="bottomRight"
-    content={panel} overlayClassName="context-picker-popover">
-    {props.trigger ? cloneElement(props.trigger, { 'aria-expanded': open }) : <Button className="operator-context-picker" aria-label={crewLabel} aria-expanded={open}>
-      {props.mode === 'account' && currentMember ? <AccountAvatar name={currentMember.name} src={currentMember.account.profilePictureUrl} size={22} />
-        : <span className="context-crew-glyph is-small"><Users size={14} /></span>}
-      <span className="context-picker-label">{label ?? crewLabel}</span>
-      {props.mode === 'account' && current && !current.solo ? <BodyText type="secondary" className="context-picker-crew">{current.name}</BodyText> : null}
-      <ChevronDown size={14} />
-    </Button>}
-  </Popover>;
+  const trigger = cloneElement(props.trigger, { 'aria-expanded': open, 'aria-haspopup': 'dialog',
+    onClick: event => { invoker.current = event.currentTarget; if (phone) change(true); } });
+  if (phone) return <>{trigger}<Sheet open={open} onOpenChange={change}>
+    <SheetContent className="context-sheet" finalFocus={invoker}>
+      <div className="context-sheet-heading"><SheetTitle>{title}</SheetTitle>
+        <SheetClose aria-label="Close selector"><X size={18} /></SheetClose></div>
+      {panel}
+    </SheetContent>
+  </Sheet></>;
+  return <Popover open={open} onOpenChange={change} trigger="click" placement="bottomRight"
+    title={title} content={panel} overlayClassName="context-picker-popover">{trigger}</Popover>;
 }

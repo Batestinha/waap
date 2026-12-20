@@ -446,18 +446,6 @@
 [data-theme] .operator-frame [data-ui="tag"]:is([data-color="gold"],[data-color="warning"]) { color: var(--console-warning) !important; }
 [data-theme] .operator-header-tools :is(.whatsapp-web-overlay-button-label,.pref-remote-state) { display: none; }
 [data-theme] .pref-account:empty, [data-theme] .pref-account:not(:has(button)) { display: none; }
-[data-theme] .pref-remote .operator-native-ui-button {
-  display: flex;
-  padding: 8px;
-  inline-size: 100%;
-  align-items: center;
-  flex-wrap: wrap;
-  white-space: normal;
-  border-radius: 8px;
-}
-[data-theme] .pref-remote .operator-native-ui-button:hover { background: var(--console-hover); }
-[data-theme] .pref-remote .whatsapp-web-overlay-button-label { display: inline; }
-.pref-remote-state { font-size: var(--operator-caption-size); color: var(--console-text-soft); margin-inline-start: auto; }
 .pref-remote-state.is-error { color: var(--console-critical); }
 .pref-remote-state.is-ok { color: var(--console-ok); }
 [data-theme] .operator-adwaita-sidebar-pages { border: 0; }

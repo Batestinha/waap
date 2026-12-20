@@ -12,22 +12,25 @@ export function CrewBar(props: {
   accounts: WhatsAppAccountGroup[];
   bots: RuntimeContextBot[];
   selectedBindingId: string;
-  senderBindingId?: string | null;
-  onSelectCrew: (crew: ContextCrew, member?: ContextMember) => void;
+  onSelectCrew: (crew: ContextCrew) => void;
   onSelectMember: (member: ContextMember) => void;
   onSelectAccount: (account: WhatsAppAccountGroup) => void;
 }): ReactElement {
-  const { crews } = useMemo(() => contextCrews(props.accounts, props.bots), [props.accounts, props.bots]);
+  const { crews, notRunning } = useMemo(() => contextCrews(props.accounts, props.bots), [props.accounts, props.bots]);
   const current = crews.find(crew => crew.members.some(member => member.bindingId === props.selectedBindingId));
-  const member = current?.members.find(item => item.bindingId === (props.senderBindingId || props.selectedBindingId));
+  const member = current?.members.find(item => item.bindingId === props.selectedBindingId);
   const account = member?.account ?? props.accounts.find(item => item.runtimes.some(runtime => runtime.runtimeBindingId === props.selectedBindingId));
-  const label = props.mode === 'crew' && current && !current.solo ? current.name : account?.displayLabel;
-  return <ContextPicker mode={props.mode} accounts={props.accounts} bots={props.bots} selectedBindingId={props.selectedBindingId}
-    onSelectCrew={props.onSelectCrew} onSelectMember={props.onSelectMember} onSelectAccount={props.onSelectAccount}
-    trigger={<button type="button" className="operator-context-switcher"
-      aria-label={label ? `${label}: choose crew or bot` : 'Choose crew or bot'} title={label ?? 'Choose crew or bot'}>
-      {account ? <AccountAvatar name={label ?? account.displayLabel} src={account.profilePictureUrl} size={28} /> : <Users size={20} aria-hidden="true" />}
-      {label && <span className="operator-context-switcher-label">{label}</span>}
-      <ChevronDown className="operator-window-context-arrow" size={13} aria-hidden="true" />
-    </button>} />;
+  const crew = props.mode === 'crew' && current && !current.solo ? current : null;
+  const label = crew?.name ?? account?.displayLabel;
+  const action = props.mode === 'crew' ? 'Switch Crew' : 'Switch Bot';
+  const trigger = <button type="button" className="operator-context-switcher"
+    aria-label={label ? action + ', ' + label : action} title={label ?? action}>
+    {crew || !account ? <Users size={20} aria-hidden="true" /> :
+      <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={24} />}
+    <span className="switch-copy"><strong>{action}</strong><small>{label ?? 'None selected'}</small></span>
+    <ChevronDown size={14} aria-hidden="true" />
+  </button>;
+  const common = { crews, selectedBindingId: props.selectedBindingId, trigger };
+  return props.mode === 'crew' ? <ContextPicker {...common} mode="crew" choose={props.onSelectCrew} /> :
+    <ContextPicker {...common} mode="account" choose={props.onSelectMember} idle={notRunning} selectAccount={props.onSelectAccount} />;
 }

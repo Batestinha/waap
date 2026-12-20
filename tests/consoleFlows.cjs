@@ -201,7 +201,7 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(process.env.SWITCHER || process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -235,7 +235,7 @@ async function run(browser,width,lang){
     }
     if (process.env.WORKSPACE_SETTINGS && ['deliveryState', 'saveDelivery'].includes(key)) {
       workspaceCalls.push([key, url.searchParams.get('consoleExtension'), url.searchParams.get('target'),
-        url.searchParams.get('targetId'), url.searchParams.get('runtimeBindingId'), url.pathname.split('/')[5]]);
+        url.searchParams.get('targetId'), url.searchParams.get('runtimeBindingId'), url.pathname.split('/')[5], url.searchParams.get('profileId')]);
       if (key === 'saveDelivery') {
         fixtures.deliveryState.blocks[0].text = 'Delivery enabled';
         payload = { notice: 'Saved' };
@@ -325,6 +325,85 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if (process.env.SWITCHER) {
+    fixtures.status = {...fixtures.status,state:'stopped',settings:{overlayEnabled:true,defaultMode:'view_only'}};
+    fixtures.appearance.desktop.theme='dark';
+    const phone = width<992;
+    const visible = selector => page.waitForSelector(selector,{visible:true,timeout:6500});
+    const click = async selector=>{await visible(selector);await page.click(selector);await wait(300)};
+    const snap = async name=>{
+      if(shots) await page.screenshot({path:shots+'/'+width+'-'+name+'.png'});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    };
+    const trigger='.operator-context-switcher';
+    const launch='.remote-launch .operator-native-ui-button';
+    const picker='.context-picker-panel';
+    const closePicker=async()=>{await page.keyboard.press('Escape');await wait()};
+    await go('/chats?inbox=list');
+    if(phone) {await openPageActions();await wait()}
+    await visible(trigger);
+    await snap('sidebar');
+    if(baseline){await browserContext.close();return;}
+    await visible(launch);
+    if(!phone) {
+      const bounds=await page.evaluate(()=>{
+        const footer=document.querySelector('.pref-account');
+        const sidebar=document.querySelector('#operator-sidebar');
+        return [footer.getBoundingClientRect().bottom,sidebar.getBoundingClientRect().bottom,
+          footer.querySelector('svg[data-symbolic=remote-display]')!=null,sidebar.querySelector('a svg[data-symbolic=remote-display]')!=null];
+      });
+      assert(Math.abs(bounds[0]-bounds[1])<=1 && bounds[2] && bounds[3],JSON.stringify(bounds));
+    }
+    await click(trigger);
+    await snap('crews');
+    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
+    await page.type(picker+' input','Birch');
+    await page.keyboard.press('ArrowDown');
+    assert(await page.evaluate(()=>document.activeElement.matches('.context-choice')));
+    await closePicker();
+    assert(await page.evaluate(s=>document.activeElement.matches(s),trigger));
+    const original=page.url();
+    await click('.remote-pick');
+    await snap('bots');
+    await click('.context-choice:last-child');
+    assert.match(await page.$eval(launch,el=>el.innerText),/Birch/);
+    await click(launch);
+    const target='.remote-window-target';
+    await visible(target);
+    assert.equal(await page.$eval(target,el=>el.innerText),'Birch');
+    assert.equal(page.url(),original);
+    await click(target);
+    await snap('window');
+    await click('.context-choice');
+    assert.equal(await page.$eval(target,el=>el.innerText),'Alba');
+    await click(target);
+    await click('.context-choice:last-child');
+    await click('[aria-label="Minimize WhatsApp Remote overlay"]');
+    await go('/operator-notifications');
+    assert.equal(await page.$eval(target,el=>el.innerText),'Birch');
+    await click('[aria-label="Restore WhatsApp Remote overlay"]');
+    await click('[aria-label="Close WhatsApp Remote overlay"]');
+    if(phone){await page.waitForSelector(target,{hidden:true,timeout:1500});await openPageActions();await wait()}
+    await visible(launch);
+    assert.match(await page.$eval(launch,el=>el.innerText),/Alba/);
+    if (!phone) {
+      await go('/operations/work');
+      assert.match(await page.$eval(trigger,el=>el.innerText),/Switch Bot/);
+      await click(trigger);
+      await snap('account');
+      await page.type(picker+' input','missing');
+      assert.match(await page.$eval(picker,el=>el.innerText),/Nothing matches/);
+      await closePicker();
+      await click(trigger);
+      await click('.context-choice:last-child');
+      assert.match(await page.$eval(trigger,el=>el.innerText),/Birch/);
+      assert.match(await page.$eval(launch,el=>el.innerText),/Birch/);
+    }
+    assert.deepEqual(errors,[]);
+    await browserContext.close();
+    console.log('Switcher passed',width);
+    return;
+  }
   if (process.env.HEADER_ALIGNMENT) {
     fixtures.appearance.desktop = { theme: 'dark', density: 'comfortable' };
     for (const hasTouch of [false, true]) {
@@ -672,7 +751,7 @@ async function run(browser,width,lang){
     await go('/sample-settings');
     await page.waitForFunction(() => document.body.innerText.includes('Installation grants'), { timeout: 5000 });
     assert.equal(await page.$$eval('.view-panel', rows => rows.length), 1);
-    await go('/sample-settings?unitId=club&runtimeBindingId=b0');
+    await go('/sample-settings?profileId=club&runtimeBindingId=b0');
     await page.waitForSelector('.plugin-config-editor [data-ui=select] button[aria-hidden=true]', { timeout: 5000 });
     assert.equal(workspaceCalls.length, 0);
     await page.click('.plugin-config-editor [data-ui=select] button[aria-hidden=true]');
@@ -692,7 +771,7 @@ async function run(browser,width,lang){
     assert.equal(await page.$$eval('.plugin-config-editor .view-panel', rows => rows.length), 1);
     assert.equal(writes.filter(row => row.key === 'saveDelivery' && JSON.parse(row.data).enabled).length, 1);
     assert(workspaceCalls.length >= 3);
-    for (const call of workspaceCalls) assert.deepEqual(call.slice(1), ['schedule', 'group', 'club@g.us', 'b0', 'club']);
+    for (const call of workspaceCalls) assert.deepEqual(call.slice(1), ['schedule', 'group', 'club@g.us', 'b0', '_target', 'club']);
     // Profile-first panels open their directory without a second target selection.
     const options = manifest.modules[1].pages.find(page => page.id === 'sample-tool').rendererOptions;
     options.targets = ['profile', 'group'];
@@ -705,7 +784,7 @@ async function run(browser,width,lang){
     await page.reload();
     await page.waitForSelector('.view-directory-title', { visible: true });
     assert.equal(await page.$('[aria-label="Target type"]'), null);
-    assert.deepEqual(workspaceCalls.at(-1).slice(1), ['schedule','profile','club','b0','club']);
+    assert.deepEqual(workspaceCalls.at(-1).slice(1), ['schedule','profile','club','b0','_target','club']);
     await page.type('input[placeholder="Search by unit"]','Riverside');
     await Promise.all([
       page.waitForRequest(request => request.url().includes('item=one'), {timeout:3000}),
@@ -905,7 +984,7 @@ async function run(browser,width,lang){
       }
       for (const [label,path] of [['roster','/crews'],['profiles','/scopes'],['accounts','/whatsapp-accounts-providers'],
         ['plugins',installedPluginsPath],['store',waapsPath],['routing','/ai-routing'],['languages','/installation/language-packs?runtimeBindingId=b0'],
-        ['plugin-settings','/sample-settings?unitId=club&runtimeBindingId=b0'],['remote','/whatsapp-web'],['chats','/chats?inbox=list']]) {
+        ['plugin-settings','/sample-settings?profileId=club&runtimeBindingId=b0'],['remote','/whatsapp-web'],['chats','/chats?inbox=list']]) {
         await go(path);
         await shot(label);
         const sizes = await page.evaluate(()=>{
@@ -931,7 +1010,7 @@ async function run(browser,width,lang){
     assert(Math.abs(fields[0].x-fields[1].x)<1 && Math.abs(fields[0].width-fields[1].width)<1, JSON.stringify(fields));
     assert(fields[0].width <= 180);
     assert(fields[0].row <= 920);
-    const tool='/sample-tool?unitId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us';
+    const tool='/sample-tool?profileId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us';
     const table={type:'table',columns:[{key:'name',label:'Name'},{key:'provider',label:'Provider'}],rows:[],emptyText:'No entries'};
     fixtures.agenda={kind:'console-view.v1',title:'Event profiles',blocks:[
       {type:'actions',items:[{label:'Create event profile',endpoint:'create'}]},table]};
@@ -945,7 +1024,7 @@ async function run(browser,width,lang){
     await visible('.view-item-copy');
     await shot('tool-pairs');
     assert(await page.$eval('.view-item-copy',el=>el.clientWidth>=el.closest('.view-panel').clientWidth-8));
-    await go('/bots/profile-replies?unitId=club&runtimeBindingId=b0');
+    await go('/bots/profile-replies?profileId=club&runtimeBindingId=b0');
     await shot('replies');
     await visible('.profile-reply-preview strong');
     // The old page opens the Replies tab of the profile, inside its unit.
@@ -956,7 +1035,7 @@ async function run(browser,width,lang){
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }));
-    await go('/sample-settings?unitId=club&runtimeBindingId=b0');
+    await go('/sample-settings?profileId=club&runtimeBindingId=b0');
     await shot('plugin-search');
     await visible('.message-search-row');
     if (phone) {

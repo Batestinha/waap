@@ -3,13 +3,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createPortal } from 'react-dom';
 import { Button, ControlScope, ActionMenu, Tooltip } from '#ui';
 import { ExternalLink, Expand, Maximize2, Minimize2, MoreHorizontal, MoveDiagonal, MoveDiagonal2, Monitor, Smartphone } from "../../components/ActionSymbols";
-import { ChevronUp, Minus, X } from "#ui/icons";
+import { ChevronDown, ChevronUp, Minus, X } from "#ui/icons";
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
 import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { pageIdForPath } from '../../app/paths';
 import { WhatsAppRemoteViewer } from './WhatsAppRemoteViewer';
-import { WhatsAppQrIcon } from '../../components/AccountConnectionIcons';
+import { SymbolicIcon } from '../../components/SymbolicIcon';
+import { ContextPicker } from '../../layout/ContextPicker';
+import { contextCrews } from '../../app/accountSelection';
+import { useOptionalAccountDirectory } from '../../app/AccountContext';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
 
@@ -109,44 +112,50 @@ export function useNativeUiOverlay(): NativeUiOverlayControls | null {
 }
 
 export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtimeContext: RuntimeContextSelection; pages?: OperatorConsolePageDescriptor[] | undefined }): ReactElement {
-  const [status, setStatus] = useState<WhatsAppWebStatus | null>(null);
-  const [open, setOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const selectedBot = selectedRuntimeBot(props.runtimeContext);
-  const whatsAppSessionId = selectedBot?.whatsAppSessionId ?? '';
-  const launcherVisible = Boolean(status && selectedBot && whatsAppWebLauncherVisible({
-    pathname: location.pathname,
-    search: location.search,
-    overlayEnabled: status.settings.overlayEnabled,
-    open
-  }));
-
-  useEffect(() => {
-    if (!whatsAppSessionId) {
-      setStatus(null);
-      return;
-    }
-    let cancelled = false;
-    const load = () => {
-      void api<WhatsAppWebStatus>(withQueryParams('/api/v1/whatsapp-web/status', { whatsAppSessionId }))
-        .then((next) => {
-          if (!cancelled) setStatus(next);
-        })
-        .catch(() => {
-          if (!cancelled) setStatus(null);
-        });
-    };
-    load();
-    const interval = window.setInterval(load, 15000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-    };
+  const accounts = useOptionalAccountDirectory();
+  const bots = props.runtimeContext.state?.bots;
+  const { crews } = useMemo(() => contextCrews(accounts ?? [], (bots ?? []).filter(bot => bot.whatsAppSessionId)), [accounts, bots]);
+  // Capture the binding and session together. Neither navigation nor Send as can retarget an open viewer.
+  const [target, setTarget] = useState<RuntimeContextBot | null>(null);
+  const [open, setOpen] = useState(false);
+  const selectedBot = target
+    ? bots?.find(b => b.runtimeBindingId === target.runtimeBindingId && b.whatsAppSessionId === target.whatsAppSessionId)
+    : selectedRuntimeBot(props.runtimeContext);
+  const whatsAppSessionId = selectedBot?.whatsAppSessionId;
+  const [snapshot, setSnapshot] = useState<{ session: string; status: WhatsAppWebStatus | null }>();
+  const [enabled, setEnabled] = useState(false);
+  const status = snapshot?.session === whatsAppSessionId ? snapshot?.status : undefined;
+  const unavailable = !whatsAppSessionId || status === null;
+  const account = selectedBot?.whatsAppAccountDisplayName ?? selectedBot?.whatsAppSessionDisplayName ??
+    selectedBot?.label ?? target?.label ?? 'Choose a bot';
+  const launcherVisible = whatsAppWebLauncherVisible({
+    pathname: location.pathname, search: location.search, overlayEnabled: enabled, open
+  });
+  const close = () => { setOpen(false); setTarget(null); };
+  const updateStatus = useCallback((next: WhatsAppWebStatus) => {
+    if (!whatsAppSessionId) return;
+    setSnapshot(previous => previous?.session === whatsAppSessionId ? { session: whatsAppSessionId, status: next } : previous);
   }, [whatsAppSessionId]);
 
   useEffect(() => {
-    setOpen(false);
+    setSnapshot(undefined);
+    if (!whatsAppSessionId) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const next = await api<WhatsAppWebStatus>(withQueryParams('/api/v1/whatsapp-web/status', { whatsAppSessionId }));
+        if (cancelled) return;
+        setEnabled(next.settings.overlayEnabled);
+        setSnapshot({ session: whatsAppSessionId, status: next });
+      } catch {
+        if (!cancelled) setSnapshot(previous => previous?.status ? previous : { session: whatsAppSessionId, status: null });
+      }
+    };
+    void load();
+    const interval = window.setInterval(load, 15000);
+    return () => { cancelled = true; window.clearInterval(interval); };
   }, [whatsAppSessionId]);
 
   /** The bubble's "Open WhatsApp Remote": remember the page and the window, then open the same viewer in the workspace. */
@@ -154,38 +163,61 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     if (!selectedBot) return;
     const pageId = props.pages ? pageIdForPath(location.pathname, props.pages) : '';
     const page = props.pages?.find(item => item.id === pageId);
-    writeBubbleReturn({ path: location.pathname + location.search, label: page?.navLabel ?? page?.title ?? 'previous page', overlay,
+    const params = new URLSearchParams(location.search);
+    const original = props.runtimeContext.selectedRuntimeBindingId;
+    if (page?.contextPicker && original && original !== selectedBot.runtimeBindingId && !params.has('runtimeBindingId') && !params.has('account')) {
+      params.set('runtimeBindingId', original);
+    }
+    writeBubbleReturn({ path: location.pathname + (params.size ? '?' + params : ''), label: page?.navLabel ?? page?.title ?? 'previous page', overlay,
       runtimeBindingId: selectedBot.runtimeBindingId });
-    setOpen(false);
+    close();
     navigate(whatsAppWebPagePath(selectedBot.runtimeBindingId, { place, fromBubble: true }));
-  }, [location.pathname, location.search, navigate, props.pages, selectedBot]);
+  }, [location.pathname, location.search, navigate, props.pages, props.runtimeContext.selectedRuntimeBindingId, selectedBot]);
 
   const controls = useMemo<NativeUiOverlayControls>(() => ({
     returnToBubble: (back) => {
+      const bot = bots?.find(item => item.runtimeBindingId === back.runtimeBindingId);
+      if (!bot) { writeBubbleReturn(null); navigate(back.path); return; }
+      setTarget(bot);
       writeOverlayState(back.overlay);
       writeBubbleReturn(null);
       navigate(back.path);
       setOpen(true);
     }
-  }), [navigate]);
+  }), [navigate, bots]);
 
   const tone = status ? STATUS_COPY[status.state]?.tone ?? 'off' : 'off';
   // USER 12-14 review: the launcher is a header tool, not a floating button over the page; the floating window stays.
   const headerTools = useHeaderSlot('tools');
   const dismissHeaderMenu = useDismissHeaderMenu();
-  const launcherButton = <Tooltip title={`Open WhatsApp Remote in a floating window (${status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Stopped'})`} placement="bottom">
-    <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'} aria-label="Open WhatsApp Remote overlay"
-      onClick={() => { dismissHeaderMenu?.(); setOpen(true); }}>
-      <span className="whatsapp-web-overlay-button-icon" aria-hidden="true"><Smartphone size={16} /></span>
-      <span className="whatsapp-web-overlay-button-label">WhatsApp Remote</span>
-      <span className={`pref-remote-state is-${tone}`}>{status ? STATUS_COPY[status.state]?.label : null}</span>
+  const stateLabel = unavailable ? 'Unavailable' : status ? STATUS_COPY[status.state]?.label ?? 'Stopped' : 'Loading…';
+  const picker = (inWindow: boolean) => <ContextPicker mode="remote" crews={crews}
+    selectedBindingId={selectedBot?.runtimeBindingId ?? ''}
+    choose={member => {
+      const bot = bots?.find(item => item.runtimeBindingId === member.bindingId);
+      if (bot) setTarget(bot);
+    }}
+    trigger={<button type="button" className={inWindow ? 'remote-window-target' : 'remote-pick'}
+      title={'Switch Remote Bot · ' + account} aria-label={'Switch Remote Bot, ' + account}>
+      {inWindow && <strong>{account}</strong>}<ChevronDown size={14} aria-hidden="true" />
+    </button>} />;
+  const launcherButton = <div className="remote-launch">
+    <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'}
+      aria-label="Open WhatsApp Remote overlay" aria-description={'Open Floating Window, ' + account + ', ' + stateLabel}
+      title={'Open WhatsApp Remote in a floating window · ' + account} disabled={!selectedBot || !status}
+      onClick={() => { if (selectedBot) { dismissHeaderMenu?.(); setTarget(selectedBot); setOpen(true); } }}>
+      <SymbolicIcon name="whatsapp-web" />
+      <span className="switch-copy"><strong>Open Floating Window</strong>
+        <small>{account} · <span className={`pref-remote-state is-${tone}`}>{stateLabel}</span></small>
+      </span>
     </button>
-  </Tooltip>;
+    {accounts && picker(false)}
+  </div>;
   return (
     <OverlayContext.Provider value={controls}><WhatsAppWebBackNavigation>
       {props.children}
-      {launcherVisible && status && selectedBot && !open && headerTools ? createPortal(launcherButton, headerTools) : null}
-      {launcherVisible && status && selectedBot && (open || !headerTools) ? createPortal(
+      {launcherVisible && !open && headerTools ? createPortal(launcherButton, headerTools) : null}
+      {launcherVisible && (open || !headerTools) ? createPortal(
         <div className={`whatsapp-web-overlay-root placement-${whatsAppWebLauncherPlacement(location.pathname)}`}>
           {!open ? (
             <div className="whatsapp-web-overlay-launcher">{launcherButton}</div>
@@ -193,8 +225,10 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
             <WhatsAppWebFloatingWindow
               status={status}
               selectedBot={selectedBot}
-              onClose={() => setOpen(false)}
-              onStatus={setStatus}
+              picker={accounts ? picker(true) : <strong>{account}</strong>}
+              stateLabel={stateLabel}
+              onClose={close}
+              onStatus={updateStatus}
               onOpenInWorkspace={openInWorkspace}
             />
           )}
@@ -206,8 +240,10 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
 }
 
 function WhatsAppWebFloatingWindow(props: {
-  status: WhatsAppWebStatus;
-  selectedBot: RuntimeContextBot;
+  status: WhatsAppWebStatus | null | undefined;
+  selectedBot: RuntimeContextBot | null | undefined;
+  picker: ReactElement;
+  stateLabel: string;
   onClose: () => void;
   onStatus: (status: WhatsAppWebStatus) => void;
   onOpenInWorkspace: (overlay: OverlayState, place: string | undefined) => void;
@@ -218,9 +254,7 @@ function WhatsAppWebFloatingWindow(props: {
   const [restore, setRestore] = useState<OverlayState | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; originX: number; originY: number } | null>(null);
   const resizeRef = useRef<{ startX: number; startY: number; corner: OverlayCorner; origin: OverlayState } | null>(null);
-  const status = STATUS_COPY[props.status.state] ?? STATUS_COPY.stopped;
-  const account = props.selectedBot.whatsAppAccountDisplayName ?? props.selectedBot.whatsAppSessionDisplayName ?? props.selectedBot.label;
-  const mismatched = props.status.identityStatus === 'mismatched';
+  const mismatched = props.status?.identityStatus === 'mismatched';
   const style: CSSProperties = {
     left: overlay.x,
     top: overlay.y,
@@ -318,26 +352,26 @@ function WhatsAppWebFloatingWindow(props: {
           toggleMinimized();
         }}
       >
-        <span className="whatsapp-web-floating-app" aria-hidden="true"><WhatsAppQrIcon size={22} /></span>
+        <span className="whatsapp-web-floating-app" aria-hidden="true"><SymbolicIcon name="whatsapp-web" /></span>
         <span className="whatsapp-web-floating-heading">
-          <strong>{account || 'WhatsApp Remote'}</strong>
+          {props.picker}
           <span className="whatsapp-web-floating-subtitle">
-            <span>WhatsApp Remote · {status.label}</span>
+            <span><span className="remote-app-name">WhatsApp Remote · </span>{props.stateLabel}</span>
             {mismatched ? <span className="whatsapp-web-floating-warning">· different account</span> : null}
           </span>
         </span>
         <div className="whatsapp-web-floating-tools" ref={setToolbarTarget} hidden={overlay.minimized} />
         <div className="whatsapp-web-floating-controls">
-          {!overlay.minimized ? <ActionMenu actions={[
+          {!overlay.minimized && props.status ? <ActionMenu actions={[
             { key: 'layout', icon: overlay.layout === 'phone' ? <Monitor size={16} /> : <Smartphone size={16} />,
               label: overlay.layout === 'phone' ? 'Switch to desktop layout' : 'Switch to mobile layout',
               onClick: () => { setRestore(null); setOverlay(normalizeOverlayState({ ...overlay, layout: overlay.layout === 'phone' ? 'desktop' : 'phone', width: overlay.layout === 'phone' ? 982 : 398, height: overlay.layout === 'phone' ? 640 : 850 })); } },
             { key: 'fit', icon: restore ? <Minimize2 size={16} /> : <Maximize2 size={16} />, label: restore ? 'Restore size' : 'Fit to screen', onClick: toggleFit },
-            { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => props.onOpenInWorkspace(restore ?? overlay, props.status.display) }
+            { key: 'page', icon: <ExternalLink size={16} />, label: 'Open full page', onClick: () => props.onOpenInWorkspace(restore ?? overlay, props.status?.display) }
           ]}>
             <Button variant="text" size="small" className="whatsapp-web-window-control" icon={<MoreHorizontal size={17} />} aria-label="WhatsApp Remote window options" />
           </ActionMenu> : null}
-          {!overlay.minimized ? control('Open full page', <Expand size={16} />, () => props.onOpenInWorkspace(restore ?? overlay, props.status.display), 'workspace',
+          {!overlay.minimized && props.status ? control('Open full page', <Expand size={16} />, () => props.onOpenInWorkspace(restore ?? overlay, props.status?.display), 'workspace',
             'Open in WhatsApp Remote workspace (a shortcut there brings you back here)') : null}
           {control(overlay.minimized ? 'Restore WhatsApp Remote overlay' : 'Minimize WhatsApp Remote overlay', overlay.minimized ? <ChevronUp size={16} /> : <Minus size={16} />, toggleMinimized, '', overlay.minimized ? 'Restore' : 'Minimize (WhatsApp Remote keeps running)')}
           {control('Close WhatsApp Remote overlay', <X size={16} />, props.onClose, 'close', 'Close (the window closes when no other view is open)')}
@@ -345,17 +379,18 @@ function WhatsAppWebFloatingWindow(props: {
       </header>
       {/* Stays mounted while minimized: the server closes the window when its last viewer disconnects. */}
       <div className="whatsapp-web-floating-body" hidden={overlay.minimized}>
-          <WhatsAppRemoteViewer
+          {props.selectedBot && props.status ? <WhatsAppRemoteViewer
+            key={props.selectedBot.runtimeBindingId + ':' + props.selectedBot.whatsAppSessionId}
             surface="overlay"
             runtimeBindingId={props.selectedBot.runtimeBindingId}
             compact
             paused={overlay.minimized}
-            layout={props.status.display === 'primary-device' ? 'auto' : overlay.layout ?? 'desktop'}
+            layout={props.status?.display === 'primary-device' ? 'auto' : overlay.layout ?? 'desktop'}
             toolbarTarget={toolbarTarget}
             whatsAppSessionId={props.selectedBot.whatsAppSessionId}
             defaultMode={props.status.settings.defaultMode}
             onStatus={props.onStatus}
-          />
+          /> : <p role="status">{props.stateLabel === 'Unavailable' ? 'Remote unavailable. Choose another bot above.' : 'Connecting…'}</p>}
       </div>
       {!overlay.minimized ? OVERLAY_CORNERS.map((corner) => (
         <button

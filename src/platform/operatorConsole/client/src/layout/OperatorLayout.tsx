@@ -308,14 +308,10 @@ export function OperatorLayout(props: {
     if (employer.whatsAppAccountId) { next.delete('session'); next.set('account', employer.id); }
     navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
   }, [crewPicker, anchor, selectedBindingId, accounts.accounts, location.pathname, location.search, navigate]);
-  const selectCrew = (employerBindingId: string, sender?: string) => {
+  const selectCrew = (employerBindingId: string) => {
     const employer = accounts.accounts.find(account => account.runtimes.some(runtime => runtime.runtimeBindingId === employerBindingId));
     if (!employer) return;
-    if (employer.id === selected?.id) {
-      const next = new URLSearchParams(location.search);
-      if (sender) next.set('as', sender); else next.delete('as');
-      navigate({ pathname: location.pathname, search: next.toString() });
-    } else accounts.selectAccount(employer, false, sender ? { as: sender } : undefined);
+    if (employer.id !== selected?.id) accounts.selectAccount(employer);
   };
   const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
   const drawer = isMobile && <Sheet open={mobileNav} onOpenChange={setMobileNav}>
@@ -335,8 +331,8 @@ export function OperatorLayout(props: {
     </SheetContent>
   </Sheet>;
   const crewContext = !machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
-    bots={bots} selectedBindingId={selectedBindingId} senderBindingId={crewPicker ? params.get('as') : null}
-    onSelectCrew={(crew, member) => selectCrew(crew.employerBindingId, member?.bindingId)}
+    bots={bots} selectedBindingId={selectedBindingId}
+    onSelectCrew={crew => selectCrew(crew.employerBindingId)}
     onSelectMember={member => accounts.selectAccount(member.account)}
     onSelectAccount={account => accounts.selectAccount(account)} /> : null;
   const pageScope = !machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
@@ -393,10 +389,12 @@ export function OperatorLayout(props: {
           <AdwaitaHeaderBar end={!isMobile && !sidebarHidden && accountMenu} title={
             <div className="operator-sidebar-brand"><WaapMark size={24} /><strong className="operator-product-name">{props.manifest.product.name}</strong></div>
           } />
+          <div className="sidebar-destinations">
           <h2 className="pref-nav-label">Workspaces</h2>
           {workspaceLinks}
           {sidebarPages}
           {extraPages.length > 0 && <><h2 className="pref-nav-label">Other</h2>{otherLinks}</>}
+          </div>
           {!isMobile && !sidebarHidden && <footer className="pref-account">
             {crewContext}
             <div className="pref-remote" ref={setToolsSlot} />
