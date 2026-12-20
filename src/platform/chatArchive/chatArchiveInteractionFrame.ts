@@ -472,6 +472,10 @@ export const CHAT_ARCHIVE_INTERACTION_FRAME_SCRIPT = `
         enhanceMedia(entry);
       },
       reconcileSelection,
+      replaceSelected: (previousId, nextId) => {
+        if (choose.delete(previousId)) choose.add(nextId);
+        if (selectionAnchor === previousId) selectionAnchor = nextId;
+      },
       receive(message, refresh) {
         if (message.type === 'earlier-availability' && typeof message.enabled === 'boolean') {
           if (message.enabled && !earlierEnabled) earlierAsked = false;
