@@ -252,6 +252,40 @@ describe('ChatArchiveExportService', () => {
     });
   });
 
+  it('replaces a crew bot\'s copy of a group message when the preferred copy arrives', async () => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const render = async (id: string, waMsgId: string, text = 'Sent once') => {
+      const row = message(text, { searchDocumentId: id, waMsgId, timestamp: new Date(Date.UTC(2026, 11, 20, 1, 0, 0)) });
+      return (await exporter.exportAuthorizedMessages({
+        chatId: '1@g.us', chatTitle: 'Crew group', format: 'html', presentation: 'embedded', order: 'asc', deferredMedia: true,
+        messages: [row], embeddedOwnMessageIds: new Set([id]), operatorDelivery: new Map(),
+        operatorMessageContexts: new Map([[id, { providerMessageId: waMsgId, fromMe: true, senderName: 'Sender' }]])
+      })).buffer.toString();
+    };
+    const initial = await render('first', 'true_1@g.us_ONE_7@lid', 'Earlier');
+    const worker = await render('worker-copy', 'true_1@g.us_TWO_7@lid');
+    const employer = await render('employer-copy', 'false_1@g.us_TWO_7@lid');
+    const other = await render('other', 'false_1@g.us_THREE_7@lid');
+    await withArchiveHtmlPage(initial, async page => {
+      await page.evaluate(() => window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*'));
+      const append = async (html: string, requestId: number) => {
+        await page.evaluate(({ html, requestId }) => new Promise<void>(resolve => {
+          window.addEventListener('message', function receive(event) {
+            if (event.data?.type !== 'live-appended' || event.data.requestId !== requestId) return;
+            window.removeEventListener('message', receive);
+            resolve();
+          });
+          window.postMessage({ channel: 'topomare.archive', version: 1, type: 'append-live', html, requestId }, '*');
+        }), { html, requestId });
+        return page.$$eval('[data-archive-message-kind="message"]', rows => rows.map(row => row.getAttribute('data-archive-message-id')));
+      };
+      expect(await append(worker, 1)).toEqual(['first', 'worker-copy']);
+      expect(await append(employer, 2)).toEqual(['first', 'employer-copy']);
+      expect(await append(worker, 3)).toEqual(['first', 'employer-copy']);
+      expect(new Set(await append(other, 4))).toEqual(new Set(['first', 'employer-copy', 'other']));
+    });
+  });
+
   it('follows live Chats near the latest edge and after a composer send, while preserving history reading', async () => {
     const exporter = new ChatArchiveExportService({} as never, {} as never);
     const row = (index: number, fromMe = false) => message(`Message ${index}`, {

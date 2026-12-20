@@ -827,6 +827,8 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
     ? 'reaction-event:' + entry.dataset.archiveReactionKey
     : entry.dataset.archiveMessageKind + ':' + entry.dataset.archiveMessageId;
   const knownEntries = new Set(embedded ? entries.map(entryKey) : []);
+  const providerKey = entry => entry.dataset.archiveMenuContext
+    ? stanzaKey(JSON.parse(entry.dataset.archiveMenuContext).providerMessageId) : undefined;
   const avatarSheet = embedded ? document.querySelector('style#archive-avatar-assets')?.sheet : undefined;
   const avatarSelectors = new Set(Array.from(avatarSheet?.cssRules ?? [], rule => rule.selectorText));
   const avatarRule = /^(\\.archive-avatar-[a-f0-9]{64}) [{] background-image: url[(]"${ARCHIVE_AVATAR_DATA_URL.source.slice(1, -1)}"[)]; [}]$/i;
@@ -908,6 +910,11 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
         const refreshRow = source.dataset.archiveLiveTarget === 'refresh';
         const sync = source.dataset.archiveContentSync === '1' || source.dataset.archiveReactionSync === '1';
         if (existing && !earlier && (refresh || refreshRow || sync)) replaced.push({ existing, source });
+        // Crew bots each store a group message. The preferred copy can arrive after the one already shown.
+        const crewKey = mode === 'live' && !existing && !knownEntries.has(key) ? providerKey(source) : undefined;
+        const otherCopy = crewKey && entries.find(entry => entry.isConnected && entry.dataset.archiveMessageKind === 'message'
+          && providerKey(entry) === crewKey);
+        if (otherCopy) { replaced.push({ existing: otherCopy, source }); continue; }
         const previousHead = source.dataset.archiveMessageId === message.previousHeadId;
         if (refresh || (!earlier && refreshRow) || existing || knownEntries.has(key) || (previousHead && source.dataset.archiveLiveTarget !== 'arrival')) continue;
       } else if (kind === 'reaction-event') {
@@ -986,6 +993,7 @@ export const CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT = `(() => {
       const index = entries.indexOf(item.existing);
       if (index >= 0) entries[index] = entry;
       knownEntries.add(entryKey(entry));
+      interaction.replaceSelected(item.existing.dataset.archiveMessageId, entry.dataset.archiveMessageId);
       mounted.push(entry);
     }
     for (const entry of removed) {
