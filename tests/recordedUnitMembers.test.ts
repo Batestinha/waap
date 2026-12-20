@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { recordedScopeMember, recordedScopeMemberIds } from '../src/platform/chatArchive/recordedScopeMembers';
+import { recordedUnitMember, recordedUnitMemberIds } from '../src/platform/chatArchive/recordedUnitMembers';
 
 describe('recorded archive scope members', () => {
   it('reads stored group membership and does not ask WhatsApp', async () => {
     const findMany = vi.fn(async () => [{ identityId: 'bea' }, { identityId: 'ada' }, { identityId: 'ada' }]);
-    const ids = await recordedScopeMemberIds({ identityAccessRecord: { findMany } } as never, 'runtime', 'scope');
+    const ids = await recordedUnitMemberIds({ identityAccessRecord: { findMany } } as never, 'runtime', 'scope');
     expect(ids).toEqual(['ada', 'bea']);
     expect(findMany).toHaveBeenCalledOnce();
     const where = findMany.mock.calls[0]?.[0].where;
@@ -19,7 +19,7 @@ describe('recorded archive scope members', () => {
 
   it('checks one recorded identity and does not ask WhatsApp', async () => {
     const findFirst = vi.fn(async () => ({ identityId: 'ada' }));
-    const member = await recordedScopeMember(
+    const member = await recordedUnitMember(
       { identityAccessRecord: { findFirst } } as never,
       'runtime',
       'scope',

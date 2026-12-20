@@ -188,7 +188,7 @@ export interface PluginRuntimeContext {
   /** One enrolled group. Archived sticker offers use this and do not list every group. */
   archivedCoveredGroup?(unitId: string, groupWid: string): Promise<PluginCoveredGroup | undefined>;
   /** Recorded membership for one identity. Archived sticker offers do not ask WhatsApp. */
-  recordedScopeMember?(unitId: string, identityId: string): Promise<boolean>;
+  recordedUnitMember?(unitId: string, identityId: string): Promise<boolean>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;

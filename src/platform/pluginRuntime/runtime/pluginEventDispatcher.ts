@@ -267,7 +267,7 @@ export interface PluginEventDispatcherDeps {
   /** Lists who holds one of a plugin's own declared permissions in a scope where it is enabled. */
   currentMemberIdentityIdsForUnit?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForUnit']> | undefined;
   archivedCoveredGroup?: NonNullable<PluginRuntimeContext['archivedCoveredGroup']> | undefined;
-  recordedScopeMember?: NonNullable<PluginRuntimeContext['recordedScopeMember']> | undefined;
+  recordedUnitMember?: NonNullable<PluginRuntimeContext['recordedUnitMember']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
@@ -1161,7 +1161,7 @@ export class PluginEventDispatcher {
   }
 
   /** Core API 0.3.45: a scope moved to this account (scopeTransferNotices.ts delivers it, at least once). */
-  async dispatchScopeTransfer(input: {
+  async dispatchUnitTransfer(input: {
     unitId: string; transferId: string; fromRuntimeBindingId: string; toRuntimeBindingId: string;
     fromBotIdentityId?: string | undefined; toBotIdentityId?: string | undefined; transferredAt: Date; receivedAt?: Date | undefined;
   }): Promise<void> {
@@ -1755,7 +1755,7 @@ export class PluginEventDispatcher {
         ? { currentMemberIdentityIdsForUnit: this.deps.currentMemberIdentityIdsForUnit }
         : {}),
       ...(this.deps.archivedCoveredGroup ? { archivedCoveredGroup: this.deps.archivedCoveredGroup } : {}),
-      ...(this.deps.recordedScopeMember ? { recordedScopeMember: this.deps.recordedScopeMember } : {}),
+      ...(this.deps.recordedUnitMember ? { recordedUnitMember: this.deps.recordedUnitMember } : {}),
       ...(this.deps.accessRestrictions
         ? { accessRestrictionsForUnit: pluginAccessRestrictionsReader({
           pluginId,

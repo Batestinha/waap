@@ -982,7 +982,7 @@ describe('PluginEventDispatcher', () => {
       actionExecutor
     });
 
-    await dispatcher.dispatchScopeTransfer({
+    await dispatcher.dispatchUnitTransfer({
       unitId: 'scope-1', transferId: 'transfer-1', fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag',
       fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag',
       transferredAt: new Date('2026-12-01T12:00:00.000Z'), receivedAt: new Date('2026-12-01T12:00:05.000Z')

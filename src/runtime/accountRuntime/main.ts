@@ -52,7 +52,7 @@ import { chatArchiveWebConfigFromAppConfig } from '../../platform/chatArchive/ch
 import { routedChatArchiveReader } from '../../platform/chatArchive/chatArchiveAccountRouter';
 import { ChatArchiveWebService } from '../../platform/chatArchive/chatArchiveWebService';
 import { decideArchivedSticker, type ArchivedStickerHost, type AuthorizedArchivedStickerMedia } from '../../platform/chatArchive/archivedStickerSend';
-import { recordedScopeMember, recordedScopeMemberIds } from '../../platform/chatArchive/recordedScopeMembers';
+import { recordedUnitMember, recordedUnitMemberIds } from '../../platform/chatArchive/recordedUnitMembers';
 import { createChatArchiveWebTokenVerifier, CHAT_ARCHIVE_WEB_AUDIENCE, CHAT_ARCHIVE_CREW_ROLE, internalTokenVerifier } from '../../platform/chatArchive/chatArchiveWebHttp';
 import { mintArchiveSignInLink, NATIVE_ARCHIVE_INSTALLATION_ID } from '../../platform/chatArchive/nativeArchiveAccess';
 import { backfillChatArchiveScopeHistory } from '../../platform/chatArchive/chatArchiveScopeHistory';
@@ -1276,7 +1276,7 @@ async function main(): Promise<void> {
       const group = (await pluginScopeResolver.resolveGroupScopes(archiveChatId)).find((scope) => scope.unitId === unitId);
       return group ? { groupId: group.groupId, groupWid: group.groupWid, managementMode: group.managementMode } : undefined;
     },
-    currentMembers: (unitId) => recordedScopeMemberIds(prisma, config.RUNTIME_BINDING_ID, unitId),
+    currentMembers: (unitId) => recordedUnitMemberIds(prisma, config.RUNTIME_BINDING_ID, unitId),
     async deliveryChatId(identityId) {
       try { return (await identityAddresses.resolveStableIdentityById(identityId)).deliveryChatId; }
       catch { return undefined; }
@@ -1338,7 +1338,7 @@ async function main(): Promise<void> {
       if (unitId) return archiveAccess(unitId, 'websiteNotices');
       for (const id of chatArchiveWebConfig.allowedUnitIds) {
         const policy = await archiveAccess(id, 'websiteNotices');
-        if (policy.allowed && (await recordedScopeMemberIds(prisma, config.RUNTIME_BINDING_ID, id)).includes(actorId)) return policy;
+        if (policy.allowed && (await recordedUnitMemberIds(prisma, config.RUNTIME_BINDING_ID, id)).includes(actorId)) return policy;
       }
       return { allowed: false };
     },
@@ -1744,8 +1744,8 @@ async function main(): Promise<void> {
         managementMode: group.managementMode
       };
     },
-    recordedScopeMember: (unitId, identityId) =>
-      recordedScopeMember(prisma, config.RUNTIME_BINDING_ID, unitId, identityId),
+    recordedUnitMember: (unitId, identityId) =>
+      recordedUnitMember(prisma, config.RUNTIME_BINDING_ID, unitId, identityId),
     accessRestrictions,
     newcomerGuideFor,
     privateTextReceipt: pluginId => pluginTextReceipt(prisma, config.RUNTIME_BINDING_ID, pluginId),
@@ -2438,7 +2438,7 @@ async function main(): Promise<void> {
     bindingId: config.RUNTIME_BINDING_ID,
     dispatch: async (notice) => {
       if (!pluginEventDispatcher) throw new Error('Plugins are not loaded yet');
-      await pluginEventDispatcher.dispatchScopeTransfer(notice);
+      await pluginEventDispatcher.dispatchUnitTransfer(notice);
       await checkArchiveAfterReady(notice.transferredAt.getTime());
     },
     logger
