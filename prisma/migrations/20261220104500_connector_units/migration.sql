@@ -33,7 +33,7 @@ BEGIN
 END $$;
 UPDATE "PluginDataRecord"
 SET "valueJson"=jsonb_set("valueJson",'{session}',
-    ("valueJson"->'session'-'scopeEvidence'-'scopeAllowedCapabilityIds')
+    (("valueJson"->'session')-'scopeEvidence'-'scopeAllowedCapabilityIds')
     || CASE WHEN "valueJson"->'session' ? 'scopeEvidence' THEN jsonb_build_object('unitEvidence',
        CASE WHEN "valueJson"#>>'{session,scopeEvidence,basis}'='managed_scope_membership'
          THEN jsonb_set("valueJson"#>'{session,scopeEvidence}','{basis}','"managed_unit_membership"')
