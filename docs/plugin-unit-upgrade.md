@@ -110,3 +110,12 @@ containers have been recreated. Starting recovery against deliberately
 stopped accounts can queue a second reconnect after the lifecycle lock
 is released. Restore the broker and console after the accounts and verify
 provider readiness, the crew relay and the runtime revision.
+
+Before stopping writers, run the storage check in a candidate container with
+the release database credentials and read-only mounts, on the same Docker
+network the offline installer will use. A database alias can exist on only
+one of the networks shared by the console and PostgreSQL. Rehearse on a copy
+reachable through that alias. Repeat the check on the restored database before
+adopting the packages.
+
+    node scripts/check-unit-storage.cjs EXPECTED_DATABASE /app/data/plugin-databases
