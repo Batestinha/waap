@@ -59,7 +59,7 @@ It never imports an old package to discover its version.
 6. Run `npm run plugins:preflight` from the built removal image with the actual
    database and installed package paths mounted. An error names the package
    and the required upgrade. Return to the transition host and resolve every
-   error first. The removal host requires SDK 0.3.116 or newer, a compatible
+   error first. The removal host requires SDK 0.3.117 or newer, a compatible
    Core API range and consistent package, provenance and bundled SDK versions.
 7. Only then activate the strict registry, removal host and corresponding
    platform pin. The normal migration command repeats the inventory check.
@@ -93,4 +93,5 @@ cannot undo the changes to column names or plugin data.
 | official.rockdb | 0.4.0 |
 | official.sticker-thief | 0.15.0 |
 | official.sticky-member-tags | 0.3.0 |
+| official.unit-events | 0.7.0 |
 | official.weather | 0.12.0 |
