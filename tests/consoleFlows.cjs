@@ -325,6 +325,34 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if (process.env.CHAT_SEARCH) {
+    await go('/chats?inbox=list&query=initial');
+    const field = 'input[aria-label="Search in chats"]';
+    await page.waitForSelector(field, { visible: true, timeout: 6000 });
+    assert.equal(await page.$eval(field, el => el.value), 'initial');
+    await page.focus(field);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    const text = 'Riverside club updates';
+    await page.keyboard.type(text);
+    const value = () => page.$eval(field, el => el.value);
+    assert.equal(await value(), text);
+    await wait(600);
+    assert.equal(await value(), text);
+    assert.equal(new URL(page.url()).searchParams.get('query'), text);
+    await page.keyboard.press('Home');
+    await page.keyboard.type('New ');
+    await wait(600);
+    assert.equal(await value(), 'New ' + text);
+    await page.keyboard.press('Escape');
+    await wait(600);
+    assert.equal(new URL(page.url()).searchParams.has('query'), false);
+    assert.equal(await page.$(field), null);
+    console.log('Rapid chat search passed', width);
+    await browserContext.close();
+    return;
+  }
   if (process.env.SWITCHER) {
     fixtures.status = {...fixtures.status,state:'stopped',settings:{overlayEnabled:true,defaultMode:'view_only'}};
     fixtures.appearance.desktop.theme='dark';

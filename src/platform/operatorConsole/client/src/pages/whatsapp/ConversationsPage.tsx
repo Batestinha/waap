@@ -129,9 +129,27 @@ export function ConversationsPage(props: RoutedPageProps) {
     setParams(next, { replace, preventScrollReset: true, state: location.state });
   };
   const panel = PANEL_ALIASES[params.get('panel') ?? '']?.panel ?? params.get('panel') ?? 'chat';
-  const query = params.get('query') ?? '';
-  const [search, setSearch] = useState(query.trim());
-  useEffect(() => { const timer = window.setTimeout(() => setSearch(query.trim()), 250); return () => window.clearTimeout(timer); }, [query]);
+  // The router can commit a replacement after the next input event. Keep the
+  // controlled value synchronous and debounce only navigation and inbox reads.
+  const urlQuery = params.get('query') ?? '';
+  const [query, setQuery] = useState(urlQuery);
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    // Restore external navigation, but never overwrite newer typing with our own echo.
+    if (submitted.current !== urlQuery) setQuery(urlQuery);
+    submitted.current = null;
+  }, [urlQuery]);
+  useEffect(() => {
+    if (query === urlQuery) return;
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams(params);
+      if (query) next.set('query', query); else next.delete('query');
+      submitted.current = query;
+      setParams(next, { replace: true, preventScrollReset: true, state: location.state });
+    }, query ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [query, urlQuery, params, setParams, location.state]);
+  const search = urlQuery.trim();
   const storedSort = (() => { try { return localStorage.getItem(SORT_KEY) ?? ''; } catch { return ''; } })();
   const sortParam = params.get('sort') ?? storedSort;
   const filters: ChatListFilters = {
@@ -624,7 +642,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
       initialWidth={380} storageKey="wabp-conversation-list-width">
     <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
-      query={query} onQuery={text => update({ query: text }, true)} filters={filters} filterChips={filterChips} profiles={profileOptions}
+      query={query} onQuery={setQuery} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
       messageResults={<CrewMessageResults crewId={crewId} query={query} onAuthLost={props.onAuthLost}
