@@ -276,6 +276,7 @@ import {
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
+import { LiveInputWindow, liveInput, withdrawProposal } from '../../platform/whatsapp/editedInput';
 import { admitInboundMessage } from './inboundMessageAdmission';
 import {
   AccountReadReceiptService,
@@ -1809,6 +1810,7 @@ async function main(): Promise<void> {
     explainPermission: explainPluginPermission
   });
   const messageLedger = new MessageLedger(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const inputs = new LiveInputWindow();
   const accountRouting = new WhatsAppAccountRoutingService(
     prisma,
     config.WHATSAPP_ACCOUNT_ID,
@@ -3694,6 +3696,7 @@ async function main(): Promise<void> {
         const receivedAt = new Date();
         let readReceiptCandidate: ReadReceiptCandidate | undefined;
         const admission = await admitInboundMessage({
+          inputs,
           observation,
           receivedAt,
           classify: (candidate) => accountRouting.classifyMessage(candidate),
@@ -3716,6 +3719,8 @@ async function main(): Promise<void> {
             });
             const actor = await resolveMessageActor(message, identityAddresses, transport);
             const actorMessage = messageWithActor(message, actor);
+            const tracked = liveInput.getStore();
+            if (tracked) tracked.actorId = actor.identityAddress.identityId;
             const actorAddress = requireStableIdentityAddress(actor);
             const dispatchIndependent = (groupProfile?: string) => dispatchConversation({
               db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID,
@@ -3744,6 +3749,81 @@ async function main(): Promise<void> {
               if (!profile) return;
               readReceiptCandidate = { message: actorMessage,
                 sendReceipt: actorMessage.context === 'group' ? profile.groupReadReceipts : profile.privateReadReceipts };
+            }
+            const routeText = () => routeReplyOrCommand({
+              message: actorMessage,
+              actor,
+              commandRouter: router,
+              flowLookup: flowEngine,
+              transport,
+              flowTranslator: async ({ message: flowMessage, actor: flowActor }) => {
+                const locale = await i18n.resolveLocale({ message: flowMessage, actor: flowActor });
+                return i18n.translator(locale.locale, locale.languagePackSubjects);
+              },
+              outbox,
+              queue,
+              pluginActionExecutor,
+              pluginManifests: loadedPluginManifests,
+              privateManagedTargetFlow,
+              answerContinuation: (body, identity, chatId, received, sent) => continuations.answer(body, identity, chatId, received, sent),
+              routeGroupCommand: (message, command, run) => {
+                const registered = router.groupRecoveryCommand(command);
+                const reference = registered && operationalArchiveReference(message, receivedAt);
+                return assignments.command(message.chatId, router.pluginOfCommand(command), crewMessageWorkKey('command', message), run,
+                  registered && reference ? { kind: 'command', ...registered, ...reference } : undefined);
+              },
+              leaveCommandToAnotherBot: async (groupMessage, command) => {
+                try {
+                  const left = await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: groupMessage.chatId });
+                  if (left) logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to the bot that manages the group');
+                  if (left) return true;
+                  // Bot Profiles v2: crew bots acting in this chat answer a command once, by the crew's distribution.
+                  const decision = await crewWork.decide({ chatId: groupMessage.chatId, workKey: crewMessageWorkKey('command', groupMessage),
+                    pluginId: router.pluginOfCommand(command), paceClass: 'groupMessage' });
+                  if (decision === 'theirs') logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to another crew bot');
+                  return decision === 'theirs';
+                } catch (error) {
+                  logger.warn({ error, chatId: groupMessage.chatId }, 'Could not resolve command ownership. Deferring the command.');
+                  throw error;
+                }
+              },
+              textFallback: ({ message, actor: fallbackActor, text }) =>
+                handlePrivateAssistantFallback({ message, actor: fallbackActor, text }),
+              receivedAt
+            });
+            if (tracked?.previous) {
+              const prior = tracked.previous;
+              if (!profileId || prior.actorId !== actorAddress.identityId) return;
+              const notice = async () => {
+                if (actorMessage.context !== 'private') return;
+                const { locale } = await i18n.resolveLocale({ message: actorMessage, actor });
+                const suggestion = prior.namespace && ['edit', 'status'].map(name => '/' + prior.namespace + ' ' + name)
+                  .find(text => router.listCommands().some(c => '/' + c.namespace + ' ' + c.subcommand === text));
+                const text = locale.startsWith('pt')
+                  ? 'Não consegui aplicar a edição. Verifica o resultado anterior antes de enviares um novo pedido.'
+                  : 'I couldn’t apply that edit. Check the previous result before sending a new request.';
+                await transport.sendText(actorMessage.chatId, suggestion ? text + '\n' + suggestion : text);
+              };
+              const command = parseCommand(actorMessage.body);
+              if (prior.sessionId && prior.route === 'consumed') {
+                if (command || !await flowEngine.correctAnswer(actorMessage, { actor }, prior)) return notice();
+                tracked.sessionId = prior.sessionId;
+                tracked.replaced = true;
+                return;
+              }
+              if (!command || !router.recognizes(command)) return;
+              if (prior.route === 'consumed') return;
+              if (prior.route === 'command' || prior.sessionId) {
+                if (!await flowEngine.withdrawCommand(prior, actorAddress.identityId)) return notice();
+              } else if (await flowEngine.hasActiveFlow(actorMessage, { actor })) return notice();
+              if (prior.route === 'assistant' || actorMessage.context === 'group') {
+                const proposal = await withdrawProposal(prisma, config.RUNTIME_BINDING_ID, actorAddress.identityId,
+                  actorMessage.chatId, prior.id);
+                if (proposal === 'blocked') return notice();
+              }
+              // Never broadcast an edit to passive plugin hooks or let it vote on a newer prompt.
+              tracked.replaced = true;
+              return routeText();
             }
             await routeIncomingInteraction({
               message: actorMessage, flowLookup: flowEngine, transport,
@@ -3820,47 +3900,7 @@ async function main(): Promise<void> {
             }
 
             if (kind === 'structured') return;
-            await routeReplyOrCommand({
-              message: actorMessage,
-              actor,
-              commandRouter: router,
-              flowLookup: flowEngine,
-              transport,
-              flowTranslator: async ({ message: flowMessage, actor: flowActor }) => {
-                const locale = await i18n.resolveLocale({ message: flowMessage, actor: flowActor });
-                return i18n.translator(locale.locale, locale.languagePackSubjects);
-              },
-              outbox,
-              queue,
-              pluginActionExecutor,
-              pluginManifests: loadedPluginManifests,
-              privateManagedTargetFlow,
-              answerContinuation: (body, identity, chatId, received, sent) => continuations.answer(body, identity, chatId, received, sent),
-              routeGroupCommand: (message, command, run) => {
-                const registered = router.groupRecoveryCommand(command);
-                const reference = registered && operationalArchiveReference(message, receivedAt);
-                return assignments.command(message.chatId, router.pluginOfCommand(command), crewMessageWorkKey('command', message), run,
-                  registered && reference ? { kind: 'command', ...registered, ...reference } : undefined);
-              },
-              leaveCommandToAnotherBot: async (groupMessage, command) => {
-                try {
-                  const left = await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: groupMessage.chatId });
-                  if (left) logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to the bot that manages the group');
-                  if (left) return true;
-                  // Bot Profiles v2: crew bots acting in this chat answer a command once, by the crew's distribution.
-                  const decision = await crewWork.decide({ chatId: groupMessage.chatId, workKey: crewMessageWorkKey('command', groupMessage),
-                    pluginId: router.pluginOfCommand(command), paceClass: 'groupMessage' });
-                  if (decision === 'theirs') logger.debug({ messageId: groupMessage.id, chatId: groupMessage.chatId }, 'Left a group command to another crew bot');
-                  return decision === 'theirs';
-                } catch (error) {
-                  logger.warn({ error, chatId: groupMessage.chatId }, 'Could not resolve command ownership. Deferring the command.');
-                  throw error;
-                }
-              },
-              textFallback: ({ message, actor: fallbackActor, text }) =>
-                handlePrivateAssistantFallback({ message, actor: fallbackActor, text }),
-              receivedAt
-            });
+            await routeText();
               }
             });
             } finally {

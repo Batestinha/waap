@@ -1,3 +1,4 @@
+import { liveInput } from '../../platform/whatsapp/editedInput';
 import { OutboxDeliveryClass } from '@prisma/client';
 import { parseIncomingMessage } from './commandParser';
 import type { CommandRouter, DelegatedCommand } from './commandRouter';
@@ -86,6 +87,8 @@ export async function routeReplyOrCommand(input: {
   /** When the platform received the message, before plugins handled it. */
   receivedAt?: Date | undefined;
 }): Promise<void> {
+  const tracked = liveInput.getStore();
+  const correction = Boolean(tracked?.previous);
   const actor = input.actor ?? await input.commandRouter.resolveActor(input.message, input.transport);
   const message = messageWithActor(input.message, actor);
   // The plugin event dispatcher has already offered attachments to media consumers.
@@ -102,10 +105,10 @@ export async function routeReplyOrCommand(input: {
     if (prompt?.handled && prompt.locked) await input.flowLookup?.dispatchPromptLock(prompt.lock, input.transport);
     return;
   }
-  if (!message.fromMe && message.context === 'private' && !message.replyTo && !message.isHistoryMessage
+  if (!correction && !message.fromMe && message.context === 'private' && !message.replyTo && !message.isHistoryMessage
     && !message.isEditedAfterReceivedAsHistory && !message.isForwarded && (message.type === 'chat' || message.type === 'text')
     && await input.answerContinuation?.(message.body, actor.identityAddress.identityId, message.chatId, input.receivedAt ?? new Date(), message.timestamp)) return;
-  if (message.replyTo) {
+  if (!correction && message.replyTo) {
     const t = await resolveFlowReplyTranslator();
     const prompt = await input.flowLookup?.observeQuotedReply({
       quotedMessageId: message.replyTo.messageId,
@@ -125,6 +128,7 @@ export async function routeReplyOrCommand(input: {
   }
 
   const hasActiveFlow = (await input.flowLookup?.hasActiveFlow(message, { actor })) ?? false;
+  if (correction && hasActiveFlow) return;
   const parsed = parseIncomingMessage(message, { hasActiveFlow });
 
   if (parsed.type === 'flow_input') {
@@ -155,10 +159,12 @@ export async function routeReplyOrCommand(input: {
         return;
       }
     }
+    if (tracked) tracked.route = 'unused';
     if (parsed.text.startsWith('/')) {
       return;
     }
     if (await input.textFallback?.({ message, actor, text: parsed.text })) {
+      if (tracked) tracked.route = 'assistant';
       return;
     }
     return;
@@ -169,6 +175,10 @@ export async function routeReplyOrCommand(input: {
   }
 
   const command = parsed.command;
+  if (tracked) {
+    tracked.route = 'command';
+    tracked.namespace = command.namespace;
+  }
   const run = async (unitId?: string) => {
     const result = await executeParsedCommand({
       message,
@@ -183,6 +193,7 @@ export async function routeReplyOrCommand(input: {
       ...(input.pluginActionExecutor ? { pluginActionExecutor: input.pluginActionExecutor } : {}),
       ...(input.pluginManifests ? { pluginManifests: input.pluginManifests } : {})
     });
+    if (tracked && result.outcome === 'unhandled') tracked.route = 'unused';
     if (result.privateManagedTargetSelection) {
       if (!input.privateManagedTargetFlow) {
         throw new Error('Private managed target selection flow is not configured.');
@@ -271,6 +282,8 @@ export async function executeParsedCommand(input: {
       metadata: result.metadata,
       ...(result.commandConversation ? { commandConversation: result.commandConversation } : {}),
       response: result.response,
+      ...(input.message.archive?.mutation?.kind === 'edit' && input.message.archive.sourceEventId
+        ? { dedupeKeyPrefix: 'command-edit:' + input.message.archive.sourceEventId } : {}),
       transport: input.transport,
       outbox: input.outbox,
       queue: input.queue,

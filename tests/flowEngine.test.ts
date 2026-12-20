@@ -1,3 +1,4 @@
+import { liveInput, type LiveInput } from '../src/platform/whatsapp/editedInput';
 import { commandConversationExecution } from '../src/adminBot/router/commandConversation';
 import { commandConversationDatabase } from './support/commandConversationDatabase';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -7,9 +8,6 @@ import { FlowEngine, resolveFlowStepInput } from '../src/adminBot/flows/flowEngi
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 import { IdentityAddressTestDouble, testMessageActor } from './identityAddressTestDouble';
-import { parseEventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
-import { createEventFlowDefinition, eventEditFieldIds, eventFlowAnswers, eventInitialFlowData } from '../.cache/official-plugin-tests/community-events/src/flow';
-import { eventsMessages } from '../.cache/official-plugin-tests/community-events/src/messages';
 import { initializeFlowNavigationData, resolveFlowStepInputForEngine } from '../packages/plugin-sdk/src/flow-input';
 import { previewAssistantFlow } from '../packages/plugin-sdk/src/flow-preview';
 
@@ -72,6 +70,37 @@ afterEach(() => {
 });
 
 describe('flow step resolution', () => {
+  it('revises the linked answer, discards dependent answers and rejects an obsolete checkpoint', async () => {
+    const f = createChoiceFlowEngineFixture();
+    const flow: FlowDefinition = { ...definition, initialStepId: 'name', steps: {
+      ...definition.steps, name: { id: 'name', kind: 'text', prompt: 'Where?', nextStepId: 'menu' }
+    } };
+    await f.engine.startFlow({ definition: flow, message: message('/start') });
+    const first: LiveInput = { id: '1', token: 'first', route: 'consumed', actorId: f.session.identityId };
+    const next: LiveInput = { ...first, token: 'second', id: '2' };
+    await liveInput.run(first, () => f.engine.handleFlowInput(message('Sintra'), 'Sintra'));
+    await liveInput.run(next, () => f.engine.handleFlowInput(message('A'), 'A'));
+    expect(f.session.stateJson.currentStepId).toBe('confirm');
+    const edited: LiveInput = { ...first, token: 'corrected', previous: first };
+    expect(await liveInput.run(edited, () => f.engine.correctAnswer(message('Lisboa'), {}, first))).toBe(true);
+    expect(f.session.stateJson.currentStepId).toBe('menu');
+    expect(f.session.stateJson.data.name).toBe('Lisboa');
+    expect(f.session.stateJson.data.menu).toBeUndefined();
+    expect(await liveInput.run(edited, () => f.engine.correctAnswer(message('2'), {}, next))).toBe(false);
+  });
+
+  it('replaces a typed choice while confirmation is pending without confirming it', async () => {
+    const f = createChoiceFlowEngineFixture();
+    await f.engine.startFlow({ definition, message: message('/start') });
+    const first: LiveInput = { id: '1', token: 'first', route: 'consumed', actorId: f.session.identityId };
+    await liveInput.run(first, () => f.engine.handleFlowInput(message('1'), '1'));
+    const edit = { ...first, token: 'second', previous: first };
+    expect(await liveInput.run(edit, () => f.engine.correctAnswer(message('2'), {}, first))).toBe(true);
+    expect(f.session.stateJson.data.menu).toEqual(['b']);
+    expect(f.session.stateJson.currentStepId).toBe('confirm');
+    expect(f.session.status).toBe('ACTIVE');
+  });
+
   it('opens single-destination menus on entry and after a choice, keeping Back on the previous visible menu', async () => {
     const fixture = createChoiceFlowEngineFixture();
     const link = { kind: 'choice' as const, prompt: 'Open submenu', navigation: { singleOption: 'open-submenu' as const },
@@ -893,6 +922,9 @@ describe('flow step resolution', () => {
   });
 
   it('keeps saved event answers with = through delivered menus and supports numbered choices and Back', async () => {
+    const { parseEventsConfig } = await import('../.cache/official-plugin-tests/community-events/src/config');
+    const { createEventFlowDefinition, eventEditFieldIds, eventFlowAnswers, eventInitialFlowData } = await import('../.cache/official-plugin-tests/community-events/src/flow');
+    const { eventsMessages } = await import('../.cache/official-plugin-tests/community-events/src/messages');
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-01T00:00:00Z'));
     const fixture = createChoiceFlowEngineFixture();

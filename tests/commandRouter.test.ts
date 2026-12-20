@@ -141,7 +141,7 @@ describe('CommandRouter', () => {
       .toThrow(`reserved core command namespace: ${namespace}`);
   });
 
-  it('rejects handler-owned private scope authorization without a plugin ID', () => {
+  it('rejects handler-owned private unit authorization without a plugin ID', () => {
     const router = new CommandRouter();
 
     expect(() => router.register('gallery', 'send', {
@@ -150,7 +150,7 @@ describe('CommandRouter', () => {
       privateUnitAuthorization: 'handler',
       mutation: 'durable'
     }, async () => ({ handled: true })))
-      .toThrow('Handler-owned private scope authorization requires a pluginId.');
+      .toThrow('Handler-owned private unit authorization requires a pluginId.');
   });
 
   it('runs a trusted private plugin handler after preserving target parsing', async () => {

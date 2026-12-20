@@ -1,3 +1,4 @@
+import type { LiveInputWindow } from '../../platform/whatsapp/editedInput';
 import type { NormalizedMessage, TransportMessageObservation } from '../../platform/transport/transportTypes';
 import type {
   AccountMessageClassification,
@@ -16,6 +17,7 @@ export interface InboundMessageAdmissionResult {
 }
 
 export interface InboundMessageAdmissionCallbacks {
+  inputs?: LiveInputWindow;
   observation: TransportMessageObservation;
   receivedAt: Date;
   classify: (observation: TransportMessageObservation) => Promise<AccountMessageClassification>;
@@ -46,6 +48,18 @@ export async function admitInboundMessage(
   }
 
   if (classification.disposition === 'archive-only') {
+    if (classification.reason === 'update-event' && classification.accountId && callbacks.observation.kind === 'update'
+      && callbacks.inputs && !operationalSuppressionReason(message, callbacks.receivedAt)) {
+      const accountId = classification.accountId;
+      const handled = await callbacks.inputs.edit(message, callbacks.receivedAt, async edited => {
+        // Keep the actual message id for replies. Each edit has its own durable account receipt.
+        const claim = await callbacks.claim({ ...edited, id: 'edit:' + message.archive!.sourceEventId }, accountId);
+        if (!claim.claimed) return false;
+        await callbacks.operate(edited);
+        return true;
+      });
+      if (handled) return { outcome: 'processed', accountId, archived };
+    }
     return {
       outcome: 'archive-only',
       accountId: classification.accountId,
@@ -84,7 +98,8 @@ export async function admitInboundMessage(
   }
 
   try {
-    await callbacks.operate(message);
+    if (callbacks.inputs) await callbacks.inputs.original(message, () => callbacks.operate(message));
+    else await callbacks.operate(message);
   } catch (operationError) {
     try {
       await callbacks.release(message, claim.accountId);

@@ -194,6 +194,10 @@ export class CommandRouter {
     return this.inventoryGeneration;
   }
 
+  recognizes(command: ParsedCommand): boolean {
+    return commandRouteCandidates(command).some(route => this.handlers.has(commandKey(route.namespace, route.subcommand)));
+  }
+
   /** The plugin that owns the command as written (undefined for core commands and unknown ones). */
   pluginOfCommand(command: ParsedCommand): string | undefined {
     return commandRouteCandidates(command)
@@ -397,7 +401,7 @@ export class CommandRouter {
     const inheritedConversation = commandConversationExecution.getStore();
     if (inheritedConversation && address && inheritedConversation.actorIdentityId !== address.identityId) throw new Error('Command requester differs from its conversation.');
     const commandConversation: CommandConversationContext | undefined = inheritedConversation ?? (registration.metadata.interactionPolicy && address ? {
-      id: commandConversationId(resolveRuntimeBindingId(), `${context.message.id}:${registration.namespace}:${registration.subcommand}`),
+      id: commandConversationId(resolveRuntimeBindingId(), `${context.message.archive?.mutation?.kind === 'edit' ? context.message.archive.sourceEventId ?? context.message.id : context.message.id}:${registration.namespace}:${registration.subcommand}`),
       runtimeBindingId: resolveRuntimeBindingId(),
       actorIdentityId: address.identityId,
       originChatId: origin.chatId,
