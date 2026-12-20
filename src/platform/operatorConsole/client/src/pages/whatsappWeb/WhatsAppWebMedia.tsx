@@ -62,9 +62,11 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
     setError(reason);
     if (channel.kind !== 'display' || displayStopped.current || document.hidden) return;
     const now = performance.now();
-    if (lastDisplayRecovery.current !== null && now - lastDisplayRecovery.current < 60_000) return;
-    lastDisplayRecovery.current = now;
-    displayRecovery.current = window.setTimeout(startDisplay, 1_000);
+    const wait = lastDisplayRecovery.current === null ? 1_000 : Math.max(1_000, 60_000 - (now - lastDisplayRecovery.current));
+    displayRecovery.current = window.setTimeout(() => {
+      lastDisplayRecovery.current = performance.now();
+      startDisplay();
+    }, wait);
   }
 
   function startDisplay() {

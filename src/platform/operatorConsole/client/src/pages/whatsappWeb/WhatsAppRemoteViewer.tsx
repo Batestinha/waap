@@ -281,8 +281,11 @@ export function WhatsAppRemoteViewer(props: {
       return;
     }
     let animationFrame = 0;
+    let retry: number | undefined;
+    let retriedVisibility: boolean | undefined;
     let disposed = false;
     let inFlight = false;
+    let latestSize = lastResizeRef.current;
     let pending: { width: number; height: number; layout: string; visible: boolean } | null = null;
     const flush = () => {
       if (disposed || inFlight || !pending) return;
@@ -290,22 +293,30 @@ export function WhatsAppRemoteViewer(props: {
       pending = null;
       inFlight = true;
       lastResizeRef.current = size;
-      void viewerInput(viewerId, { kind: 'resize', ...size }).then(() => {
+      void viewerInput<{ accepted: boolean }>(viewerId, { kind: 'resize', ...size }).then(({ accepted }) => {
+        if (!accepted) throw new Error('The viewer resize was refused.');
+        retriedVisibility = undefined;
         if (!disposed && size.visible === viewerVisibleRef.current) setVisibilityReady(size.visible);
       }).catch(() => {
-        if (!disposed && lastResizeRef.current === size) lastResizeRef.current = null;
+        if (disposed || lastResizeRef.current !== size) return;
+        lastResizeRef.current = null;
+        if (size.visible === viewerVisibleRef.current && retriedVisibility !== size.visible) {
+          retriedVisibility = size.visible;
+          retry = window.setTimeout(sendResize, 750);
+        }
       }).finally(() => { inFlight = false; flush(); });
     };
     const sendResize = () => {
+      window.clearTimeout(retry);
       animationFrame = 0;
-      const nextSize = viewportSizeFromElement(element) ?? lastResizeRef.current;
-      if (!nextSize) return;
+      latestSize = viewportSizeFromElement(element) ?? latestSize;
+      if (!latestSize) return;
       const visible = viewerVisibleRef.current;
-      if (lastResizeRef.current?.layout === layoutRef.current && lastResizeRef.current?.visible === visible && !viewportSizeChanged(lastResizeRef.current, nextSize)) {
+      if (lastResizeRef.current?.layout === layoutRef.current && lastResizeRef.current?.visible === visible && !viewportSizeChanged(lastResizeRef.current, latestSize)) {
         pending = null;
         return;
       }
-      pending = { ...nextSize, layout: layoutRef.current, visible };
+      pending = { ...latestSize, layout: layoutRef.current, visible };
       flush();
     };
     const scheduleResize = () => {
@@ -325,6 +336,7 @@ export function WhatsAppRemoteViewer(props: {
     return () => {
       disposed = true;
       pending = null;
+      window.clearTimeout(retry);
       scheduleResizeRef.current = null;
       if (animationFrame) {
         window.cancelAnimationFrame(animationFrame);
@@ -456,7 +468,7 @@ export function WhatsAppRemoteViewer(props: {
     { key: 'view_only', icon: <Eye size={15} />, label: 'View only', description: 'Watch without sending input', disabled: false },
     { key: 'interactive', icon: controlLock ? <Lock size={15} /> : <MousePointer2 size={15} />, label: 'Interact',
       description: controlLock ?? 'Click and type in WhatsApp', disabled: Boolean(controlLock) && mode !== 'interactive' },
-    { key: 'locked', icon: <Lock size={15} />, label: 'Locked', description: 'Prevent anyone from interacting', disabled: false }
+    { key: 'locked', icon: <Lock size={15} />, label: 'Locked', description: 'Block input in this viewer', disabled: false }
   ];
   const currentMode = modeOptions.find(option => option.key === mode)!;
   const modeSwitch = (
