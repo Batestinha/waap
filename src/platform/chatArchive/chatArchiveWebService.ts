@@ -15,6 +15,7 @@ import type { MemberReader } from './archiveMemberReader';
 import { isArchiveViewerMessage } from './chatArchiveTranscript';
 import { browserArchivePage } from './chatArchiveBrowserPage';
 import { archiveMessageKey } from './chatArchiveMessageKey';
+import { archiveLiveOverlap } from './chatArchiveLiveWindow';
 import { canonicalArchiveQuery, type ArchiveBindingWindow, type CanonicalArchiveFilters, type CanonicalArchiveQuery } from './chatArchiveWebMessageQuery';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
 import { confinedScopeGroups } from '../governance/access/accessRestrictionService';
@@ -700,9 +701,11 @@ export class ChatArchiveWebService {
       this.project(detail, chat.id, PREVIEW_CHARACTERS, now, viewer, chat.context === 'PRIVATE')) };
     if (request.pageSize !== 1 || cursor || request.query || order !== 'desc') return items;
     const head = page[0];
-    const activity = await this.archiveFor(windows.filter(window => window.chatId === chat.chatId)).latestChatActivity({
+    const chatWindows = windows.filter(window => window.chatId === chat.chatId);
+    const activity = await this.archiveFor(chatWindows).latestChatActivity({
       chatId: chat.chatId,
-      ...(head ? { message: { id: head.id, at: head.paginationTimestamp } } : {})
+      memberVisibility: { windows: chatWindows, documents: documents.base },
+      ...(head ? { message: { id: head.id, at: head.timestamp } } : {})
     });
     return activity ? { ...items, activity } : items;
   }
@@ -722,15 +725,17 @@ export class ChatArchiveWebService {
       ...(since ? { since } : {}),
       ...(until ? { until } : {})
     });
-    if (!targets.length) return documents;
+    if (!targets.length && !since) return documents;
     const { where } = documents;
     const and = Array.isArray(where.AND) ? where.AND.filter((clause) => !clause || !('timestamp' in clause)) : [where];
     const window = { ...(since ? { gte: since } : {}), ...(until ? { lt: until } : {}) };
     return {
-      ...documents, filters: { ...documents.filters, timelineTargetKeys: targets.map(id => archiveMessageKey(chatId, id)) },
+      ...documents, filters: { ...documents.filters, includeLiveArrivals: Boolean(since),
+        timelineTargetKeys: targets.map(id => archiveMessageKey(chatId, id)) },
       where: { AND: [
         ...and,
-        { OR: [{ timestamp: window }, { message: { waMsgId: { in: targets } } }] }
+        { OR: [{ timestamp: window }, ...(since ? [archiveLiveOverlap(since)] : []),
+          ...(targets.length ? [{ message: { waMsgId: { in: targets } } }] : [])] }
       ] }
     };
   }
@@ -860,7 +865,7 @@ export class ChatArchiveWebService {
     });
   }
 
-  private async loadDetails(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], now: Date, until?: string): Promise<Map<string, ChatArchiveSearchResult>> {
+  private async loadDetails(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], now: Date, until?: string, snapshotAt?: Date): Promise<Map<string, ChatArchiveSearchResult>> {
     const groups = new Map<number, { cutoff: Date; rows: typeof rows }>();
     for (const row of rows) {
       const cutoff = this.detailCutoff(row, chat, windows, now, until);
@@ -870,25 +875,22 @@ export class ChatArchiveWebService {
     const byId = new Map<string, ChatArchiveSearchResult>();
     for (const group of groups.values()) {
       for (const detail of await this.archiveFor(windows).getMessageDetails({ chatId: chat.chatId,
-        searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, stateAsOf: group.cutoff })) byId.set(detail.searchDocumentId, detail);
+        searchDocumentIds: group.rows.map(row => row.id), includeExpired: false, includeCommunityRootGroups: true, now, snapshotAt, stateAsOf: group.cutoff, resolveReplyCopies: false, albumWindows: windows })) byId.set(detail.searchDocumentId, detail);
     }
     return byId;
   }
 
   private async details(rows: { id: string; timestamp: Date; runtimeBindingId?: string }[], chat: SelectedChat, windows: Window[], documents: ChatDocuments, now: Date, until?: string, snapshot?: Date): Promise<ChatArchiveSearchResult[]> {
     const chatWindows = windows.filter(window => window.chatId === chat.chatId);
-    const byId = await this.loadDetails(rows, chat, chatWindows, now, until);
+    const byId = await this.loadDetails(rows, chat, chatWindows, now, until, snapshot);
     const ordered = rows.map(row => { const detail = byId.get(row.id); if (!detail) throw notFound(); return detail; });
     const targetIds = [...new Set(ordered.flatMap(detail => detail.replyTo ? [detail.replyTo.messageId] : []))];
     const targetKey = (id: string) => documents.canonical ? archiveMessageKey(chat.chatId, id) : id;
     const targetKeys = [...new Set(targetIds.map(targetKey))];
     const targetRows = !targetKeys.length ? [] : documents.canonical
       ? await documents.canonical.page({ targetKeys, snapshot }, 'asc', targetKeys.length)
-      : (await this.options.db.waMessageSearchDocument.findMany({
-        where: { AND: [documents.base, { chatId: chat.chatId, message: { is: { waMsgId: { in: targetKeys } } } }] },
-        select: { id: true, timestamp: true, message: { select: { waMsgId: true } } }
-      })).map(row => ({ ...row, messageKey: row.message.waMsgId }));
-    const targetDetails = await this.loadDetails(targetRows, chat, chatWindows, now, until);
+      : await this.replyOriginalRows(chat, chatWindows, documents.base, targetKeys, snapshot);
+    const targetDetails = await this.loadDetails(targetRows, chat, chatWindows, now, until, snapshot);
     const targetsById = new Map(targetRows.flatMap(target => {
       const detail = targetDetails.get(target.id);
       return detail ? [[target.messageKey, detail] as const] : [];
@@ -900,6 +902,24 @@ export class ChatArchiveWebService {
         bodyText: publicMessageText(target.bodyText, target.mentions), messageType: target.messageType,
         authorIdentity: target.authorIdentity ?? replyTo.authorIdentity, hasMedia: target.hasMedia } } : safe;
     });
+  }
+
+  private async replyOriginalRows(chat: SelectedChat, windows: Window[], base: Prisma.WaMessageSearchDocumentWhereInput,
+    keys: string[], snapshot?: Date) {
+    const deletionTypes = ['message_deleted', 'revoked'];
+    const rows = await this.options.db.waMessage.findMany({
+      where: { chatId: chat.chatId, runtimeBindingId: { in: windowBindings(windows) }, OR: [
+        { waMsgId: { in: keys }, messageType: { notIn: deletionTypes },
+          OR: [{ archiveViewOnce: null }, { archiveViewOnce: false }],
+          searchDocument: { is: { AND: [base, ...(snapshot ? [{ firstArchivedAt: { lte: snapshot } }] : [])] } } },
+        { messageType: { in: deletionTypes }, reply: { is: { targetWaMsgId: { in: keys } } } }
+      ] },
+      select: { waMsgId: true, messageType: true, runtimeBindingId: true, reply: { select: { targetWaMsgId: true } },
+        searchDocument: { select: { id: true, timestamp: true } } }
+    });
+    const deleted = new Set(rows.filter(row => deletionTypes.includes(row.messageType)).map(row => row.reply?.targetWaMsgId));
+    return rows.flatMap(row => row.searchDocument && !deletionTypes.includes(row.messageType) && !deleted.has(row.waMsgId)
+      ? [{ ...row.searchDocument, runtimeBindingId: row.runtimeBindingId, messageKey: row.waMsgId }] : []);
   }
 
   private detailCutoff(row: { timestamp: Date; runtimeBindingId?: string }, chat: SelectedChat, windows: Window[], now: Date, until?: string): Date {
@@ -1083,13 +1103,15 @@ function sanitizedExportMessage(detail: ChatArchiveSearchResult, chatId: string,
   };
   return { searchDocumentId: detail.searchDocumentId, waMessageId: detail.searchDocumentId,
     waMsgId: detail.searchDocumentId, chatId, authorIdentity: identity, fromMe: detail.fromMe,
-    timestamp: detail.timestamp, messageType: detail.messageType,
+    timestamp: detail.timestamp, firstArchivedAt: detail.firstArchivedAt, messageType: detail.messageType,
+    ...(detail.archiveContent ? { archiveContent: detail.archiveContent } : {}),
     ...(detail.archiveDisposition ? { archiveDisposition: detail.archiveDisposition } : {}),
     bodyText: publicMessageText(detail.bodyText, detail.mentions), mentions: [],
     reactions: detail.reactions.map((reaction, index) => ({ sourceMessageId: `${detail.searchDocumentId}_reaction_${index}`,
       reactorWid: `${detail.searchDocumentId}_reactor_${index}`,
       reactorIdentity: publicIdentity(reaction.reactorIdentity, 'Unknown participant', `${detail.searchDocumentId}_reaction_identity_${index}`),
-      emoji: reaction.emoji, removed: reaction.removed, timestamp: reaction.timestamp })), hasMedia: detail.hasMedia,
+      emoji: reaction.emoji, removed: reaction.removed, timestamp: reaction.timestamp })),
+    ...(detail.reactionsChangedAt ? { reactionsChangedAt: detail.reactionsChangedAt } : {}), hasMedia: detail.hasMedia,
     media: includeUnavailableMedia
       ? (detail.media ?? [])
       : (detail.media ?? []).filter(media => !media.expiresAt || media.expiresAt > now),

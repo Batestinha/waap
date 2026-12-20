@@ -1,8 +1,8 @@
 import { ActionIcon } from '../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, DrawerPanel, Empty, Popover, Space, LoadingIndicator, BodyText } from '#ui';
-import { Bell } from 'lucide-react';
+import { Alert, Button, DrawerPanel, Empty, Popover, Space, LoadingIndicator, BodyText } from '#ui';
+import { Bell } from '../components/ActionSymbols';
 import { useNavigate } from 'react-router-dom';
 import { routeForPage } from '../app/paths';
 import { api, errorMessage } from '../api/client';
@@ -88,7 +88,7 @@ export function NotificationBell(props: { pages: OperatorConsolePageDescriptor[]
     <Button variant="text" aria-label="Notifications" title={props.menuItem ? undefined : 'Notifications'}
       aria-description={summary ? `${unread} unread` : undefined} aria-expanded={open} aria-haspopup="dialog"
       onClick={props.isMobile ? () => changeOpen(true) : undefined} icon={<Bell size={18} />}>
-      {props.menuItem || unread > 0 ? <>{props.menuItem && 'Notifications'}<Badge count={unread} size="small" overflowCount={99} /></> : null}
+      {props.menuItem || unread > 0 ? <>{props.menuItem && 'Notifications'}{unread > 0 && <span className="pref-count"> {unread}</span>}</> : null}
     </Button>
   );
   const heading = (

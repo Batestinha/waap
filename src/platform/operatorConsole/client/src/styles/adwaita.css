@@ -1,4 +1,7 @@
 :root[data-theme] {
+  --operator-browse-width: 1426px;
+  --operator-group-width: 920px;
+  --operator-picker-width: 760px;
   --console-ink: var(--adw-text);
   --console-bg: var(--adw-window);
   --console-surface: var(--adw-view);
@@ -50,6 +53,16 @@
 }
 [data-theme] .operator-content:has(.conversation-workspace) { padding: 0; }
 [data-theme] .operator-shell [data-ui="adwaita-headerbar"] { flex-shrink: 0; }
+/* Keep the split header level when a workspace has fewer actions. */
+.operator-shell[data-workspace-desktop] { --operator-action-height: 40px; }
+@media (pointer: coarse) {
+  .operator-shell[data-workspace-desktop] { --operator-action-height: 44px; }
+}
+[data-theme] .operator-shell[data-workspace-desktop] :is(#operator-sidebar, [data-workspace-area="main"]) > [data-ui="adwaita-headerbar"] {
+  /* Allow for both padding edges and the bottom border. */
+  min-block-size: calc(var(--operator-action-height) + 2 * 5px + 1px);
+  padding-block: 5px;
+}
 [data-theme] .operator-shell .top-context-workspace { display: none; }
 [data-theme] .operator-shell :is(.operator-phone-heading .workspace-title, [data-adwaita-header="title"]) {
   font-size: var(--operator-title-size);
@@ -113,7 +126,6 @@
 [data-theme] .operator-content .m-section { border: 0; background: transparent; padding: 0; }
 [data-theme] .operator-content .m-section-header { padding-inline: 2px; }
 [data-theme] .controls-page .operator-preferences [data-ui="adwaita-preferences-page"] { max-width: none; }
-[data-theme] .controls-page .preference-help { max-inline-size: 66ch; }
 .operator-sidebar-brand {
   display: flex;
   align-items: center;
@@ -130,7 +142,7 @@
   line-height: var(--operator-caption-leading);
   text-wrap: balance;
 }
-[data-theme] .schema-preference-editor [data-ui="input-number"] + span {
+[data-theme] .schema-preference-editor [data-ui="input-group"] > [data-ui="input-number"] + span {
   border: 0; color: var(--console-text-soft); background: transparent; padding-inline: 8px 0;
 }
 [data-theme] .operator-content :is(.m-section-title, [data-ui="card-title"], [data-ui="adwaita-preferences-group"] > h3) {
@@ -208,7 +220,7 @@
 }
 .pref-switcher:empty, [data-adwaita-header="title"] > .pref-switcher:not(:empty) ~ * { display: none; }
 .pref-switcher { min-inline-size: 0; max-inline-size: 100%; }
-[data-theme] .pref-toggle[data-ui="segmented"] {
+[data-theme] [data-ui="segmented"] {
   display: inline-flex;
   gap: 2px;
   border: none;
@@ -216,22 +228,60 @@
   padding: 3px;
   background: var(--console-surface-2);
 }
-[data-theme] .pref-toggle [role="radio"] {
+[data-theme] [data-ui="segmented"] [role="radio"] {
   border: none;
   border-radius: 8px;
   padding-inline: 10px;
   background: transparent;
   color: inherit;
 }
-[data-theme] .pref-toggle [aria-checked="true"] {
+[data-theme] [data-ui="segmented"] [aria-checked="true"] {
   background: var(--adw-card);
   box-shadow: var(--adw-card-shadow);
   font-weight: 600;
 }
-[data-theme] .operator-content :is(.pref-page, .attention-page, .attention-health, .controls-page) {
-  inline-size: min(100%, 760px);
+/* Constrain the contents, leaving the scroll pane and split views full size. */
+[data-theme] .operator-content > :is(.m-page, .access-page, .crew-page, .statistics-page):not(:has(.whatsapp-web-workspace)):not(.whatsapp-web-workspace, .activity-browser-page),
+[data-theme] .operator-content :is(.pref-page, .attention-page, .attention-health, .m-page-narrow, .plugin-config-page) {
+  inline-size: min(100%, var(--operator-browse-width));
   margin-inline: auto;
   min-inline-size: 0;
+}
+
+/* Two 648px groups and a 24px gutter fit at 1320px of available space.
+   Auto-fit collapses the unused track when there is only one group. */
+[data-theme] :is(.operator-groups, .diagnostics-sections, .language-page, .ai-panel:has(> .ai-limits),
+    .operator-preferences [data-ui="adwaita-preferences-page"]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 648px), 1fr));
+  gap: 18px 24px;
+  align-items: start;
+}
+[data-theme] :is(.operator-groups, .diagnostics-sections, .language-page, .ai-panel:has(> .ai-limits),
+    .operator-preferences [data-ui="adwaita-preferences-page"]) > * {
+  inline-size: min(100%, var(--operator-group-width));
+  min-inline-size: 0;
+  margin-inline: auto;
+  margin-block-start: 0;
+}
+[data-theme] .ai-panel:has(> .ai-limits) > :not(.ai-limits, .ai-accounts) {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+}
+.operator-group-column {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+[data-theme] .controls-page > .m-section-box,
+[data-theme] .plugin-config-page [data-ui="adwaita-preferences-page"] {
+  inline-size: min(100%, var(--operator-group-width));
+  max-width: var(--operator-group-width);
+  margin-inline: auto;
+}
+[data-theme] .operator-content :is(.m-row-subtitle, .preference-help) {
+  max-inline-size: 66ch;
+  overflow-wrap: anywhere;
 }
 [data-theme] .operator-content .m-section-box:has(> :is(.m-row,.m-setting-row,.pref-button)) {
   gap: 0;
@@ -295,22 +345,17 @@
   padding: 8px 8px max(8px, env(safe-area-inset-bottom));
 }
 .pref-actions { position: sticky; bottom: 0; z-index: 2; }
-[data-workspace-area="body"]:has(> .pref-bottom:not(:empty)) { flex-direction: column; }
+.pref-selection-slot:empty { display: none; }
+.pref-selection-slot { flex: none; }
+[data-workspace-area="body"]:has(> :is(.pref-selection-slot,.pref-bottom):not(:empty)) { flex-direction: column; }
 .pref-bottom { flex: none; }
 .pref-bottom .pref-toggle { width: 100%; }
-[data-theme] .plugin-directory-entry .plugin-description-preview {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: normal;
-}
-[data-theme] .controls-page .schema-preference-editor [data-ui="input-number"] + span {
-  inline-size: 5rem;
+[data-theme] .controls-page .schema-preference-editor [data-ui="input-group"] > [data-ui="input-number"] + span {
+  inline-size: var(--operator-unit-width);
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 480px) {
-  [data-theme] .pref-toggle [role="radio"] { padding-inline: 6px; }
+  [data-theme] [data-ui="segmented"] [role="radio"] { padding-inline: 6px; }
   .pref-page .m-row-subtitle { display: block; overflow-wrap: anywhere; }
 }
 .pref-account { margin-block-start: auto; padding: 8px; border-block-start: 1px solid var(--console-divider); }
@@ -346,6 +391,117 @@
 }
 [data-theme] .conversation-main .conversation-settings .whatsapp-info-name > h3 { display: none; }
 [data-theme] .controls-page .section-toggle { justify-content: space-between; inline-size: 100%; }
-[data-theme] .controls-page .schema-preference-editor [data-ui="input-number"]:only-child {
-  margin-inline-end: min(5rem, 12vw);
+/* Keep counts and durations aligned, including when the editor stacks below its label. */
+.controls-page {
+  --operator-number-width: 10rem;
+  --operator-unit-width: 5rem;
 }
+[data-theme] .controls-page .operator-preferences [data-ui="preference-row"][data-preference-kind="spin"] .preference-editor {
+  inline-size: calc(var(--operator-number-width) + var(--operator-unit-width));
+  max-inline-size: 100%;
+}
+[data-theme] .controls-page .operator-preferences [data-ui="preference-row"][data-preference-kind="spin"] .schema-preference-editor > [data-ui="input-number"] {
+  max-inline-size: var(--operator-number-width);
+}
+
+/* Keep controls sized to their value and aligned to the trailing edge. */
+[data-theme] .pref-combo { min-inline-size: 0; max-inline-size: 100%; }
+[data-theme] .pref-combo :is([role="combobox"], [data-ui="combobox"], button) {
+  max-inline-size: 100%;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  text-align: end;
+}
+.pref-entry {
+  display: grid;
+  padding: 8px 16px;
+  min-inline-size: 0;
+  gap: 2px;
+  color: var(--console-text-soft);
+  font-size: var(--operator-caption-size);
+}
+.pref-entry:focus-within { outline: 2px solid var(--console-accent); outline-offset: -2px; }
+[data-theme] .pref-entry input { border: 0; background: transparent; padding-inline: 0; box-shadow: none; }
+[data-theme] .m-section-box:has(> .pref-entry) { gap: 0; padding: 0; }
+[data-theme] .pref-button button { padding-inline: 12px; }
+[data-theme] .pref-count { font-variant-numeric: tabular-nums; font-size: var(--operator-caption-size); }
+[data-theme] .m-status { font-size: var(--operator-caption-size); white-space: normal; overflow-wrap: anywhere; }
+[data-theme] .operator-frame [data-ui="tag"]:not(:has(button)),
+[data-theme] .operator-frame [data-ui="badge-count"] {
+  display: inline;
+  height: auto;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent !important;
+  color: var(--console-text-soft);
+  box-shadow: none;
+  font-size: var(--operator-caption-size);
+  white-space: normal;
+}
+[data-theme] .operator-frame [data-ui="tag"]:is([data-color="red"],[data-color="error"]) { color: var(--console-critical) !important; }
+[data-theme] .operator-frame [data-ui="tag"]:is([data-color="green"],[data-color="success"]) { color: var(--console-ok) !important; }
+[data-theme] .operator-frame [data-ui="tag"]:is([data-color="gold"],[data-color="warning"]) { color: var(--console-warning) !important; }
+[data-theme] .operator-header-tools :is(.whatsapp-web-overlay-button-label,.pref-remote-state) { display: none; }
+[data-theme] .pref-account:empty, [data-theme] .pref-account:not(:has(button)) { display: none; }
+[data-theme] .pref-remote .operator-native-ui-button {
+  display: flex;
+  padding: 8px;
+  inline-size: 100%;
+  align-items: center;
+  flex-wrap: wrap;
+  white-space: normal;
+  border-radius: 8px;
+}
+[data-theme] .pref-remote .operator-native-ui-button:hover { background: var(--console-hover); }
+[data-theme] .pref-remote .whatsapp-web-overlay-button-label { display: inline; }
+.pref-remote-state { font-size: var(--operator-caption-size); color: var(--console-text-soft); margin-inline-start: auto; }
+.pref-remote-state.is-error { color: var(--console-critical); }
+.pref-remote-state.is-ok { color: var(--console-ok); }
+[data-theme] .operator-adwaita-sidebar-pages { border: 0; }
+[data-theme] .operator-chrome-actions:empty, [data-theme] .operator-header-search-action:empty { display: none; }
+[data-theme] .operator-header-search-action:not(:empty) { display: flex; align-items: center; }
+[data-theme] .pref-routes > li + li,
+[data-theme] .pref-route-children > * { border-block-start: 1px solid var(--console-divider); }
+.pref-route-children > * { display: block; padding-block: 10px; margin-block: 0; }
+[data-theme] .conversation-rail .chat-row-heading { flex-wrap: wrap; gap: 2px 6px; }
+[data-theme] .conversation-rail .chat-row-heading strong { flex-basis: 100%; }
+[data-theme] .conversation-rail :is(.chat-row-tag,.chat-row-role,.chat-row-members,.chat-row-size) {
+  font-size: var(--operator-caption-size);
+  line-height: var(--operator-caption-leading);
+  color: var(--console-text-soft);
+}
+[data-theme] .conversation-rail .chat-row-state-icon:has(~ .chat-row-state-icon) { display: none; }
+[data-theme] .conversation-rail .chat-row-unread [data-ui="badge-count"] { position: static; transform: none; color: var(--console-text) !important; }
+[data-theme] .whatsapp-info-row-copy .whatsapp-info-value { padding: 0; background: transparent; white-space: normal; overflow-wrap: anywhere; }
+[data-theme] .conversation-rail .chat-row-main { min-inline-size: 0; }
+[data-theme] .chat-list-filter-panel { inline-size: min(320px, 80vw); }
+@media (max-width: 480px) {
+  [data-theme] [data-ui="segmented"] [role="radio"] { padding-inline: 6px; }
+  .pref-account { padding: 4px; }
+}
+
+/* Dialogs mount outside .operator-content. Give fields a shrinkable track
+   and put the padding on each row instead of nesting two padded cards. */
+[data-theme] .pref-entry { grid-template-columns: minmax(0, 1fr); }
+[data-theme] .pref-entry > * { min-inline-size: 0; max-inline-size: 100%; }
+[data-theme] .pref-entry :is(input, .ui-field) { inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
+[data-theme] [data-ui="modal-body"] .m-section:has(> .m-section-box) {
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+[data-theme] [data-ui="modal-body"] .m-section-box {
+  padding: 0;
+  gap: 0;
+  overflow-wrap: anywhere;
+}
+[data-theme] [data-ui="modal-body"] .m-section-box > :is(.m-setting-row,.pref-button) {
+  padding: 10px 16px;
+  min-block-size: 52px;
+}
+[data-theme] [data-ui="modal-body"] .m-section-box > * + * { border-block-start: 1px solid var(--console-divider); }
+[data-theme] .pref-combo > * { max-inline-size: 100%; }

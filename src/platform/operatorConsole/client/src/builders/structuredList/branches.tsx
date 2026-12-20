@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Button, ConfirmAction, ComboBox, Space, Switch, BodyText, Heading, BodyParagraph } from '#ui';
-import { ArrowDown, ArrowUp, GitBranch } from "lucide-react";
+import { ArrowDown, ArrowUp, GitBranch } from "../../components/ActionSymbols";
 import { Plus, Trash2 } from "#ui/icons";
 import {
   STRUCTURED_BRANCH_LIMITS, structuredBranchArmIds, structuredBranchPath, structuredSlug,

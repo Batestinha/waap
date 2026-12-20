@@ -24,7 +24,7 @@ export function pageIdForPath(pathname: string, pages: OperatorConsolePageDescri
 
 export function inboxListSearch(params: URLSearchParams): URLSearchParams {
   const list = new URLSearchParams(params);
-  for (const key of ['chatId', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit', 'pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement']) list.delete(key);
+  for (const key of ['chatId', 'panel', 'chatSearch', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot', 'info', 'unit', 'pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement']) list.delete(key);
   list.set('inbox', 'list');
   return list;
 }

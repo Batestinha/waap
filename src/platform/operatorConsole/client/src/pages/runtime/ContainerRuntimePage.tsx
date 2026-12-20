@@ -3,7 +3,7 @@ import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 
-import { Play, RotateCw, Server, Square } from "lucide-react";
+import { Play, RotateCw, Server, Square } from "../../components/ActionSymbols";
 import { Settings } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { usePageData } from '../../app/hooks';

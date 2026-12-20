@@ -6,7 +6,7 @@ import { TemplateMentionScopeContext, TemplateBuilderCapabilitiesContext } from 
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Accordion, Empty, Input, Radio, Space, Tooltip } from '#ui';
-import { ShieldAlert, Upload } from "lucide-react";
+import { ShieldAlert, Upload } from "../components/ActionSymbols";
 import { Search } from "#ui/icons";
 import { AssistantPersonalityPanel } from './AssistantPersonalityPanel';
 import { AssistantReplyMode } from './AssistantReplyMode';

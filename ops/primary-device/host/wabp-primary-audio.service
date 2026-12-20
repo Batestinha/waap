@@ -13,7 +13,9 @@ Slice=wabpdevice.slice
 RuntimeDirectory=wabp-primary-audio
 RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
-Environment=PULSE_RUNTIME_PATH=/run/wabp-primary-audio PULSE_SERVER=unix:/run/wabp-primary-audio/native
+Environment=PULSE_RUNTIME_PATH=/run/wabp-primary-audio/pulse PULSE_SERVER=unix:/run/wabp-primary-audio/native
+# PulseAudio makes its runtime directory private. Keep that state below the directory shared with the media service.
+ExecStartPre=/usr/bin/install -d -m 0700 /run/wabp-primary-audio/pulse
 # Waydroid bind mounts the path in its private runtime. The media service sees only the socket directory.
 ExecStartPre=/usr/bin/ln -sfn /run/wabp-primary-audio/native /run/wabp-primary/pulse/native
 ExecStart=/usr/bin/pulseaudio --daemonize=no --exit-idle-time=-1 --use-pid-file=no --disallow-module-loading=yes --disallow-exit=yes -n "--load=module-native-protocol-unix socket=/run/wabp-primary-audio/native auth-anonymous=1" "--load=module-null-sink sink_name=playback rate=48000" "--load=module-null-sink sink_name=injection rate=48000" "--load=module-remap-source master=injection.monitor source_name=microphone"

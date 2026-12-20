@@ -12,6 +12,8 @@ import {
   VIEWPORT_MESSAGE,
   VIEWPORT_STREAM_TYPE,
   type Slot,
+  type ViewportChatPanel,
+  type ViewportChatTarget,
   type ViewportDisplayRequest,
   type ViewportInput,
   type ViewportSession,
@@ -523,6 +525,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class Viewport {
   private session: Session | null = null;
   private inputChain: Promise<unknown> = Promise.resolve();
+  private navigating: Session | undefined;
   private readonly display: DeviceDisplay;
   private bridgeUp = false;
   /** A journey asked for the device while a person's control was being granted. */
@@ -577,7 +580,7 @@ export class Viewport {
       resizable: this.bridge.resizable,
       ...(this.bridge.video ? { video: true } : {}),
       ...(this.files ? { files: true } : {}),
-      ...(this.navigation ? { navigation: true } : {}),
+      ...(this.navigation ? { navigation: true, navigationPanels: true } : {}),
       session: this.session ? this.view(this.session) : null
     };
   }
@@ -859,25 +862,42 @@ export class Viewport {
     }
   }
 
-  async openChat(id: string, phone: string): Promise<{ reached: 'chat' }> {
+  openChat(id: string, target: { phone: string } | ViewportChatTarget): Promise<{ reached: ViewportChatPanel }> {
     const session = this.find(id);
     const app = session.app;
-    if (!this.navigation || !session.control || session.state !== 'shown' || !app || !session.lock) {
+    const lock = session.lock;
+    const navigation = this.navigation;
+    if (!navigation || !session.control || session.state !== 'shown' || !app || !lock) {
       throw new ViewportError(403, 'unavailable', 'Control of the Android viewer is required.');
     }
-    const before = await this.device.appLock.foreground();
+    if (this.navigating) {
+      throw new ViewportError(409, 'busy', 'The Android viewer is already opening a chat.');
+    }
+    const task = lock.task;
     const pkg = app.app === 'business' ? 'com.whatsapp.w4b' : 'com.whatsapp';
-    if (!before || before.user !== app.androidUser || before.pkg !== pkg || before.task !== session.lock?.task ||
-        this.session !== session || !session.control || session.state !== 'shown') {
-      throw new ViewportError(409, 'not-shown', 'Switch to the verified WhatsApp screen first.');
-    }
-    await this.navigation.openChat(app.androidUser, pkg, phone);
-    const after = await this.device.appLock.foreground();
-    if (this.session !== session || !session.control || after?.pkg !== pkg || after.user !== app.androidUser || after.task !== before.task) {
-      throw new ViewportError(409, 'not-shown', 'WhatsApp could not open this chat inside the controlled screen.');
-    }
-    this.touchIdle(session);
-    return { reached: 'chat' };
+    const check = async () => {
+      const front = await this.device.appLock.foreground();
+      if (this.session !== session || !session.control || session.state !== 'shown' || session.lock !== lock ||
+          lock.task !== task || front?.pkg !== pkg || front.user !== app.androidUser || front.task !== task ||
+          (front.lock !== 'pinned' && front.lock !== 'locked')) {
+        throw new ViewportError(409, 'not-shown', 'Switch to the verified WhatsApp screen first.');
+      }
+      return front.component;
+    };
+    this.navigating = session;
+    return this.enqueueInput(async () => {
+      await check();
+      this.touchIdle(session);
+      let reached: ViewportChatPanel = 'chat';
+      if ('phone' in target) {
+        await navigation.openChat(app.androidUser, pkg, target.phone);
+      } else {
+        const display = { width: this.bridge.width || this.display.size.width, height: this.bridge.height || this.display.size.height };
+        reached = await navigation.openPanel(app.androidUser, pkg, target, display, check);
+      }
+      await check();
+      return { reached };
+    }).finally(() => { this.navigating = undefined; });
   }
 
   filesAccess(id: string): { user: number; app: string } {
@@ -1083,9 +1103,13 @@ export class Viewport {
   /** Input only from the session in control, in order. */
   input(id: string, events: ViewportInput[]): Promise<{ accepted: boolean }> {
     const session = this.find(id);
-    if (!session.control || session.state !== 'shown') return Promise.resolve({ accepted: false });
+    if (!session.control || session.state !== 'shown' || this.navigating === session) return Promise.resolve({ accepted: false });
     this.touchIdle(session);
-    const run = this.inputChain.then(() => this.dispatch(session, events));
+    return this.enqueueInput(() => this.dispatch(session, events));
+  }
+
+  private enqueueInput<T>(effect: () => Promise<T>): Promise<T> {
+    const run = this.inputChain.then(effect);
     this.inputChain = run.catch(() => undefined);
     return run;
   }

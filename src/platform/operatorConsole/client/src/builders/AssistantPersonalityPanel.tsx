@@ -1,7 +1,7 @@
 import { ActionIcon } from '../components/ActionIcon';
 import { useEffect, useId, useState } from 'react';
 import { Alert, Button, Accordion, Input, ConfirmAction, ComboBox, Skeleton, Space, Switch, BodyText, ButtonGroup } from '#ui';
-import { History, RotateCcw } from "lucide-react";
+import { History, RotateCcw } from "../components/ActionSymbols";
 import { Settings, Trash2 } from "#ui/icons";
 import { PERSONALITY_HISTORY_GROUP_LIMIT, type ConsolePersonalityState } from '../../../types';
 import { api, errorMessage, withQueryParams } from '../api/client';

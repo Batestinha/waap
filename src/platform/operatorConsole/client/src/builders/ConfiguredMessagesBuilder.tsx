@@ -2,7 +2,7 @@ import { ActionIcon } from '../components/ActionIcon';
 import type { WhatsAppTextSurface } from '../../../../../../packages/plugin-sdk/src/text-surfaces';
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, Button, RecordList, ComboBox, Space, Tag, BodyText, ListRow, SearchField } from '#ui';
-import { ArrowLeft, ListFilter } from 'lucide-react';
+import { ArrowLeft, ListFilter } from '../components/ActionSymbols';
 import type { TemplateMentionCapabilities } from '../../../../../../packages/plugin-sdk/src/templates';
 import { isLocalizedText, savedText } from '../../../../../../packages/plugin-sdk/src/configuration';
 import { BuilderTokenTemplateInput, type BuilderTemplateVariable } from '../components/GuidedBuilder';

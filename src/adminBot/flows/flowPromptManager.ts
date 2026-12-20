@@ -6,7 +6,7 @@ import { formatDescribedFlowChoice } from './flowPromptText';
 import { executeNativeOnce } from '../../platform/operatorConsole/nativeOperationReceipt';
 import { parseSerializedWhatsAppMessageId, type WhatsAppMessageKeyParts } from '../../platform/transport/messageIds';
 import { FLOW_COMPLETION_APPROVAL } from './flowCompletion';
-import { nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
+import { inlineAnswers, nativeFlowPrompt, nativeFlowStanza, nativeRequestKey, nativeReplySelection, savedFlowReply, type HostFlowPromptInput } from './nativeFlowPrompt';
 import { DEFAULT_NATIVE_CONTROL_POLICY, nativeControlType, type NativeControlPolicy } from '../../platform/whatsappControls/nativeControlPolicy';
 import { randomUUID } from 'node:crypto';
 import { CommandConversationService, commandConversationExecution } from '../router/commandConversation';
@@ -686,15 +686,14 @@ export class FlowPromptManager {
   }
 
   /**
-   * WhatsApp Web answers an inline form without quoting it. The answer belongs to the sender's open form in this
+   * Some clients answer an inline form without quoting it. The answer belongs to the sender's open form in this
    * private chat that has every field it answers; with none, or more than one, it is left to the typed-reply path.
    */
   private async unquotedFormParent(incoming: NormalizedMessage): Promise<WhatsAppMessageKeyParts | undefined> {
     const content = incoming.nativeContent;
     const binding = this.runtimeBindingId;
     if (!binding || content?.kind !== 'form-response' || content.form !== 'form_message' || content.parentId || incoming.context !== 'private') return undefined;
-    const keys = Object.keys(content.answers);
-    if (!keys.length) return undefined;
+    if (!Object.keys(content.answers).length) return undefined;
     const voter = await this.identityAddresses.resolveStableIdentity(incoming.senderWid);
     const open = await this.db.flowPrompt.findMany({ where: {
       nativeBindingId: binding, nativeRecipientIdentityId: voter.identityId, nativeStanzaId: { not: null },
@@ -704,7 +703,8 @@ export class FlowPromptManager {
       const part = parseFlowPromptDeliveryPlan(prompt.deliveryPlanJson)?.primaryParts.find((p) => p.messageKind === 'native');
       const fields = part?.messageKind === 'native' && part.content.prompt.kind === 'inline-form'
         ? part.content.prompt.fields : undefined;
-      return part && fields && prompt.nativeStanzaId && keys.every((key) => fields.some((field) => field.id === key))
+      const answers = fields && inlineAnswers(content.answers, fields);
+      return part && fields && answers && prompt.nativeStanzaId && Object.keys(answers).every((key) => fields.some((field) => field.id === key))
         ? [{ fromMe: true, remoteChatId: part.chatId, stanzaId: prompt.nativeStanzaId }] : [];
     });
     return matches.length === 1 ? matches[0] : undefined;

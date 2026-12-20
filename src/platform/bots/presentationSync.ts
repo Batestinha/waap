@@ -12,6 +12,7 @@ const stateSchema = z.object({
   namePending: z.boolean(),
   picturePending: z.boolean(),
   managesPicture: z.boolean(),
+  pictureSyncedAt: z.number().optional(),
   retryAt: z.number().optional(),
   failed: z.boolean().optional()
 });
@@ -44,7 +45,9 @@ export async function queuePresentation(db: PresentationDb, accountId: string, b
     generation: randomUUID(),
     namePending: Boolean(changes.name || current?.namePending),
     picturePending: Boolean(changes.picture || current?.picturePending),
-    managesPicture: Boolean(changes.picture || changes.importedPicture || current?.managesPicture)
+    managesPicture: Boolean(changes.picture || changes.importedPicture || current?.managesPicture),
+    ...(current?.pictureSyncedAt !== undefined || changes.importedPicture
+      ? { pictureSyncedAt: current?.pictureSyncedAt ?? Date.now() } : {})
   };
   const key = settingKey(accountId);
   await db.runtimeSetting.upsert({
@@ -61,6 +64,8 @@ export async function syncBotPresentation(input: {
   transport: Pick<TransportAdapter, 'setAccountDisplayName' | 'operateNativeAccount'>;
   ready: () => boolean;
   now?: () => number;
+  storePicture?: (picture: string | null, syncedAt: Date) => Promise<void>;
+  repairPicture?: boolean;
 }) {
   const { db, accountId, transport, ready } = input;
   if (!ready()) return;
@@ -84,7 +89,11 @@ export async function syncBotPresentation(input: {
     state = initial;
   }
   const now = input.now ?? Date.now;
-  if (state.failed || (state.retryAt ?? 0) > now() || (!state.namePending && !state.picturePending)) return;
+  if (state.failed || (state.retryAt ?? 0) > now()) return;
+  if (input.repairPicture && state.managesPicture && !state.picturePending && saved) {
+    await input.storePicture?.(bot.avatar, new Date(state.pictureSyncedAt ?? saved.updatedAt.getTime()));
+  }
+  if (!state.namePending && !state.picturePending) return;
   const pending: State = { ...state };
   delete pending.retryAt;
   delete pending.failed;
@@ -94,6 +103,7 @@ export async function syncBotPresentation(input: {
   };
   const current = async () => ready() && Boolean(await db.runtimeSetting.findFirst({ where, select: { id: true } }));
   const update = (value: State) => db.runtimeSetting.updateMany({ where, data: { valueJson: value } });
+  let acceptedAt: Date | undefined;
   try {
     if (pending.namePending && await current()) {
       await transport.setAccountDisplayName(bot.name);
@@ -105,11 +115,14 @@ export async function syncBotPresentation(input: {
       if (bot.avatar === null) await transport.operateNativeAccount({ kind: 'profile.picture.clear' });
       else await transport.operateNativeAccount({ kind: 'profile.picture.set', picture: bot.avatar.split(',')[1]! });
       pending.picturePending = false;
+      pending.pictureSyncedAt = now();
       await update(pending);
+      acceptedAt = new Date(pending.pictureSyncedAt);
     }
   } catch (error) {
     await update(error instanceof PrivateMessageHeldError
       ? { ...pending, retryAt: error.retryAt.getTime() }
       : { ...pending, failed: true });
   }
+  if (acceptedAt) await input.storePicture?.(bot.avatar, acceptedAt);
 }

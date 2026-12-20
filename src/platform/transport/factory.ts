@@ -1,3 +1,4 @@
+import type { ChatStateObserver } from './chatStateEvents';
 import type { PrismaClient } from '@prisma/client';
 import { automationHold, observeRestriction, type RestrictionNotice } from './accountRestrictions';
 import type { CompanionBinding } from '../whatsapp/companion';
@@ -26,15 +27,20 @@ import {
 import { logger } from '../logging/logger';
 import { NativeGroupMutationPacer } from './nativeGroupMutationPacer';
 import { createPacedTransport, PaceGate } from './paceGate';
-import { createRedisGroupSnapshotCache } from './groupSnapshotCache';
+import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from './groupSnapshotCache';
 import type { ReadArchivedGroupHistory } from './groupHistoryBundle';
+import type { ResolveSendQuote } from './sendQuote';
 
 export interface CreateRuntimeTransportOptions {
   restrictionDb?: PrismaClient;
   companion?: CompanionBinding | undefined;
   expectedAccountPhoneNumber?: string | undefined;
   createNewWhatsmeowDevice?: boolean | undefined;
+  chatStateObserver?: ChatStateObserver | undefined;
+  onPictureChanged?: ((wid: string, removedAt?: Date) => Promise<void>) | undefined;
   isIngressOpen?: (() => boolean) | undefined;
+  /** Allows cache-only reads by the account runtime. The transport closes this cache on shutdown. */
+  groupSnapshots?: GroupSnapshotCache;
   groupControlPolicy: () => GroupControlGovernorPolicy | Promise<GroupControlGovernorPolicy>;
   /** Account-wide message limits. Without them the transport refuses every message (pace gate: nothing goes unpaced). */
   privateMessagePolicy?: (() => PrivateMessageSafetyPolicy | Promise<PrivateMessageSafetyPolicy>) | undefined;
@@ -46,6 +52,7 @@ export interface CreateRuntimeTransportOptions {
   privateChatAliases?: ((chatId: string) => Promise<readonly string[]>) | undefined;
   /** The chat archive, for native history shares after a restart emptied the live sessions' caches. */
   readArchivedGroupHistory?: ReadArchivedGroupHistory | undefined;
+  resolveSendQuote?: ResolveSendQuote | undefined;
   identityAddresses: Pick<
     IdentityAddressService,
     | 'resolveDeliveryAddress'
@@ -109,9 +116,12 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     createNewDevice: options.createNewWhatsmeowDevice,
     nativeGroupMutationPolicy,
     isIngressOpen: options.isIngressOpen,
+    chatStateObserver: options.chatStateObserver,
+    onPictureChanged: options.onPictureChanged,
     identityAddresses: options.identityAddresses,
     nativeGroupMutationPacer: featureNativeGroupMutations,
     readArchivedGroupHistory: options.readArchivedGroupHistory,
+    resolveSendQuote: options.resolveSendQuote,
     onReachoutTimelock: async lock => {
       const kind = lock.temporary ? 'temporary' : lock.enforcementType === 'RESTRICT_ALL_COMPANIONS' ? 'linked' : 'reachout';
       if (kind === 'reachout') await privateMessageSafety?.noteReachoutTimelock(lock);
@@ -123,7 +133,7 @@ export function createRuntimeTransport(config: AppConfig, options: CreateRuntime
     identityAddresses: options.identityAddresses,
     closeNativeGroupMutationPacer: () => featureNativeGroupMutations.close()
   });
-  const snapshots = createRedisGroupSnapshotCache(config.REDIS_URL);
+  const snapshots = options.groupSnapshots ?? createRedisGroupSnapshotCache(config.REDIS_URL);
   const gate = new PaceGate({
     accountId: config.WHATSAPP_ACCOUNT_ID,
     governor: groupControlGovernor,

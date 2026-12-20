@@ -4134,3 +4134,154 @@ GRANT SELECT ON TABLE public.wabp_lifecycle_runtime_bindings_v1 TO wabp_lifecycl
 
 
 RESET check_function_bodies;
+
+-- 20261218130000_chat_delivery_state (empty database)
+BEGIN;
+
+CREATE TABLE "WaMessageDelivery" (
+    "runtimeBindingId" TEXT NOT NULL,
+    "waMsgId" TEXT NOT NULL,
+    "chatId" TEXT NOT NULL,
+    "deliveredAt" TIMESTAMP(3),
+    "readAt" TIMESTAMP(3),
+    "playedAt" TIMESTAMP(3),
+    "recipientCount" INTEGER,
+    "deliveredCount" INTEGER NOT NULL DEFAULT 0,
+    "readCount" INTEGER NOT NULL DEFAULT 0,
+    "playedCount" INTEGER NOT NULL DEFAULT 0,
+    "recipients" JSONB NOT NULL,
+    CONSTRAINT "WaMessageDelivery_pkey" PRIMARY KEY ("runtimeBindingId", "waMsgId"),
+    CONSTRAINT "WaMessageDelivery_runtimeBindingId_fkey" FOREIGN KEY ("runtimeBindingId")
+        REFERENCES "RuntimeBinding"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE "WaChatState" (
+    "runtimeBindingId" TEXT NOT NULL,
+    "chatId" TEXT NOT NULL,
+    "readThroughAt" TIMESTAMP(3),
+    "markedUnread" BOOLEAN,
+    "markedUnreadAt" TIMESTAMP(3),
+    "seededUnread" INTEGER,
+    "seededUnreadAt" TIMESTAMP(3),
+    "pinnedAt" TIMESTAMP(3),
+    "pinObservedAt" TIMESTAMP(3),
+    "mutedUntil" TIMESTAMP(3),
+    "muteObservedAt" TIMESTAMP(3),
+    "archived" BOOLEAN,
+    "archiveObservedAt" TIMESTAMP(3),
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "WaChatState_pkey" PRIMARY KEY ("runtimeBindingId", "chatId"),
+    CONSTRAINT "WaChatState_runtimeBindingId_fkey" FOREIGN KEY ("runtimeBindingId")
+        REFERENCES "RuntimeBinding"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE "WaChatOrganization" (
+    "runtimeBindingId" TEXT NOT NULL,
+    "collection" TEXT NOT NULL,
+    "state" JSONB NOT NULL,
+    CONSTRAINT "WaChatOrganization_pkey" PRIMARY KEY ("runtimeBindingId", "collection"),
+    CONSTRAINT "WaChatOrganization_runtimeBindingId_fkey" FOREIGN KEY ("runtimeBindingId")
+        REFERENCES "RuntimeBinding"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+COMMIT;
+
+-- 20261219010000_operator_composer_drafts (empty database)
+-- CreateTable
+CREATE TABLE "OperatorComposerDraft" (
+    "operatorId" TEXT NOT NULL,
+    "whatsAppAccountId" TEXT NOT NULL,
+    "chatId" TEXT NOT NULL,
+    "contentJson" JSONB,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "OperatorComposerDraft_pkey" PRIMARY KEY ("operatorId","whatsAppAccountId","chatId")
+);
+
+-- CreateIndex
+CREATE INDEX "OperatorComposerDraft_updatedAt_idx" ON "OperatorComposerDraft"("updatedAt");
+
+-- 20261219120000_archive_album_association (empty database)
+ALTER TABLE "WaMessage" ADD COLUMN "albumParentStanzaId" TEXT,
+ADD COLUMN "albumItemIndex" INTEGER;
+
+-- 20261219120100_archive_album_items_index (empty database)
+CREATE INDEX "WaMessage_album_items_idx"
+ON "WaMessage" ("runtimeBindingId", "chatId", "albumParentStanzaId")
+WHERE "albumParentStanzaId" IS NOT NULL;
+
+-- 20261219120200_archive_album_parent_index (empty database)
+-- Parent envelopes lack a search document. Look up only album rows by their provider stanza.
+CREATE INDEX "WaMessage_album_parent_stanza_idx"
+ON "WaMessage" ("runtimeBindingId", "chatId", (
+  CASE WHEN split_part("waMsgId", '_', 2) = "chatId" AND "waMsgId" ~ '^(true|false)_[^_]+_[^_]+(_.+)?$'
+    THEN split_part("waMsgId", '_', 3) ELSE "waMsgId" END
+))
+WHERE "messageType" = 'album' AND "archiveDisposition" = 'technical_hidden';
+
+-- 20261219121000_message_menu_state (empty database)
+ALTER TABLE "WaMessage" ADD COLUMN "archivePinExpiresAt" TIMESTAMP(3);
+
+CREATE TABLE "WaMessageStar" (
+    "runtimeBindingId" TEXT NOT NULL,
+    "chatId" TEXT NOT NULL,
+    "stanzaId" TEXT NOT NULL,
+    "fromMe" BOOLEAN NOT NULL,
+    "starred" BOOLEAN NOT NULL,
+    "observedAt" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "WaMessageStar_pkey" PRIMARY KEY ("runtimeBindingId", "chatId", "stanzaId", "fromMe"),
+    CONSTRAINT "WaMessageStar_runtimeBindingId_fkey" FOREIGN KEY ("runtimeBindingId")
+        REFERENCES "RuntimeBinding"("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- 20261219121100_message_reply_stanza_index (empty database)
+CREATE INDEX "WaMessageReply_targetStanza_idx" ON "WaMessageReply" ((
+    CASE WHEN "targetWaMsgId" ~ '^(true|false)_[^_]+_[^_]+'
+        THEN split_part("targetWaMsgId", '_', 3) ELSE "targetWaMsgId" END
+));
+
+-- 20261219122000_avatar_removals_and_operator_retry (empty database)
+ALTER TABLE "WaArchiveAvatar" ADD COLUMN "confirmedAbsent" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "OutboxMessage" ADD COLUMN "operatorRetrySafe" BOOLEAN NOT NULL DEFAULT false;
+
+-- 20261219122100_outbox_transcript_delivery_index (empty database)
+CREATE INDEX "OutboxMessage_transcript_delivery_idx" ON "OutboxMessage"("runtimeBindingId", "chatId", "status", "createdAt");
+
+-- 20261219123000_chats_archive_content (empty database)
+ALTER TABLE "WaMessage" ADD COLUMN "archiveContentJson" JSONB;
+
+-- 20261219123100_chats_message_stanza_index (empty database)
+CREATE INDEX "WaMessage_binding_chat_stanza_idx"
+ON "WaMessage" ("runtimeBindingId", "chatId", (
+  CASE WHEN "waMsgId" ~ '^(true|false)_[^_]+_[^_]+'
+    THEN split_part("waMsgId", '_', 3) ELSE "waMsgId" END
+), "fromMe");
+
+-- 20261219123200_chats_pin_notice_index (empty database)
+CREATE INDEX "WaMessage_chat_pin_notice_idx"
+ON "WaMessage" ("runtimeBindingId", "chatId", "timestamp" DESC, "id" DESC)
+WHERE "messageType" = 'pin_in_chat' AND "archivePinExpiresAt" IS NOT NULL;
+
+-- 20261219123300_chats_starred_index (empty database)
+CREATE INDEX "WaMessageStar_binding_observed_idx"
+ON "WaMessageStar" ("runtimeBindingId", "observedAt" DESC, "chatId" DESC, "stanzaId" DESC, "fromMe" DESC)
+WHERE "starred";
+
+-- 20261219123400_chats_poll_voter_index (empty database)
+CREATE INDEX "WaObjectStateEvent_poll_target_actor_idx"
+ON "WaObjectStateEvent" ("targetWaMessageId", "actorWid", "occurredAt" DESC)
+WHERE "eventKind" = 'POLL_VOTE';
+
+-- 20261219123500_chats_reaction_target_stanza_index (empty database)
+CREATE INDEX "WaMessageReaction_binding_target_stanza_idx"
+ON "WaMessageReaction" ("runtimeBindingId", (
+  CASE WHEN "targetWaMsgId" ~ '^(true|false)_[^_]+_[^_]+'
+    THEN split_part("targetWaMsgId", '_', 3) ELSE "targetWaMsgId" END
+), "reactedAt" DESC, "id" DESC);
+
+-- 20261219152000_chat_search_extension (empty database)
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+-- 20261219152100_chat_search_trigram (empty database)
+CREATE INDEX "WaMessageSearchDocument_searchText_trgm_idx"
+ON "WaMessageSearchDocument" USING GIN ("searchText" gin_trgm_ops);

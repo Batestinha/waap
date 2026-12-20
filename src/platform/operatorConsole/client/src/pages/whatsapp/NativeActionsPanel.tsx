@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../../api/client';
 import type { ControlSchemaMetadata } from '../../types';
 import { SchemaValueInput, defaultForSchema } from '../../components/SchemaForm';
-import { Paperclip } from 'lucide-react';
+import { Paperclip } from '../../components/ActionSymbols';
 import type { ChatSurfaceComposerTool } from '../../../../chatSurfacesContract';
 import { ComposerToolIconView } from './PluginComposerTool';
 import { authoredInlineForm, newInlineForm, InlineFormEditor } from './InlineFormEditor';
@@ -41,8 +41,6 @@ export function NativeActionsPanel(props: {
   const [controls, setControls] = useState<Control[]>([]);
   const [selected, setSelected] = useState('');
   const [draft, setDraft] = useState<Record<string, unknown>>({});
-  const [albumFiles, setAlbumFiles] = useState<File[]>([]);
-  const albumUploads = useRef<string[]>([]);
   const [asset, setAsset] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -55,8 +53,6 @@ export function NativeActionsPanel(props: {
     let active = true;
     setControls([]);
     setSelected('');
-    setAlbumFiles([]);
-    albumUploads.current = [];
     setFailure('');
     setResult(null);
     setBusy(false);
@@ -68,7 +64,7 @@ export function NativeActionsPanel(props: {
       .then((v) => {
         if (!active) return;
         const applicable = v.controls.filter(c => props.event ? c.id === props.event.action
-          : props.chatId ? c.location === 'composer' && !c.id.startsWith('event.') : props.cloudOnly ? c.location === 'cloud' : c.location !== 'composer' && c.location !== 'cloud');
+          : props.chatId ? c.location === 'composer' && !c.id.startsWith('event.') && (c.id !== 'album' || Boolean(props.attachments)) : props.cloudOnly ? c.location === 'cloud' : c.location !== 'composer' && c.location !== 'cloud');
         setControls(applicable);
         if (props.event && applicable[0]) selectControl(applicable[0]);
       })
@@ -89,7 +85,7 @@ export function NativeActionsPanel(props: {
   function selectControl(c:Control) {
     setSelected(key(c));
     change(c.id === 'inline-form' ? newInlineForm() : {...defaultForSchema(c.schema) as object,...(props.event ? {messageId:props.event.messageId}:{})});
-    setFailure(''); setAsset(null); setAlbumFiles([]); albumUploads.current=[];
+    setFailure(''); setAsset(null);
   }
   async function run() {
     if (!control?.enabled || busy) return;
@@ -121,34 +117,6 @@ export function NativeActionsPanel(props: {
           );
         data.asset = JSON.parse(await asset.text());
       }
-      if (control.id === 'album') {
-        if (
-          albumFiles.length < 2 ||
-          albumFiles.length > 10 ||
-          albumFiles.some((file) => file.size > 8 * 1024 * 1024)
-        )
-          throw new Error(
-            label(
-              'Choose 2–10 images or videos, up to 8 MiB each.',
-              'Escolhe 2 a 10 imagens ou vídeos, até 8 MiB cada.'
-            )
-          );
-        for (const file of albumFiles.slice(albumUploads.current.length)) {
-          const query = new URLSearchParams({
-            runtimeBindingId: props.runtimeBindingId,
-            filename: file.name,
-            mimeType: file.type
-          });
-          const stored = await api<{ id: string }>('/api/v1/whatsapp/attachments?' + query, {
-            method: 'POST',
-            headers: { 'content-type': 'application/octet-stream' },
-            body: file
-          });
-          if (currentScope.current !== savedScope) return;
-          albumUploads.current.push(stored.id);
-        }
-        data.attachmentIds = [...albumUploads.current];
-      }
       const action = control.id === 'inline-form' ? authoredInlineForm(draft as unknown as InlineForm) : { ...data, kind: control.id };
       if (control.id === 'inline-form' && !nativePromptSchema.safeParse(action).success)
         throw new Error(label('Enter a title, instructions, and text for every question and option.', 'Preenche o título, as instruções, as perguntas e as opções.'));
@@ -173,9 +141,7 @@ export function NativeActionsPanel(props: {
                   runtimeBindingId: props.runtimeBindingId,
                   requestId,
                   chatId: props.chatId,
-                  content: control.id === 'album'
-                    ? action
-                    : { kind: 'native-prompt', prompt: action }
+                  content: { kind: 'native-prompt', prompt: action }
                 }
               : { runtimeBindingId: props.runtimeBindingId, requestId, operation: action };
       const response = await api<unknown>(route, { method: 'POST', bodyJson: body });
@@ -235,20 +201,6 @@ export function NativeActionsPanel(props: {
                       }}
                     />
                   )}
-                  {control.id === 'album' && (
-                    <Input
-                      type="file"
-                      multiple
-                      accept="image/jpeg,image/png,video/mp4"
-                      disabled={busy}
-                      aria-label={control.label}
-                      onChange={(event) => {
-                        intent.current = null;
-                        albumUploads.current = [];
-                        setAlbumFiles(Array.from(event.target.files ?? []));
-                      }}
-                    />
-                  )}
                   <Button onClick={submit} busy={busy} destructive={control.dangerous}>
                     {control.label}
                   </Button>
@@ -280,7 +232,7 @@ export function NativeActionsPanel(props: {
           children: pluginTools.filter(tool => tool.pluginId === pluginId && tool.placement !== 'paperclip').map(tool => ({ key: toolKey(tool),
             icon: <span className="composer-tools-icon"><ComposerToolIconView icon={tool.icon} size={15} /></span>,
             label: <span className="composer-tools-item"><span>{tool.label}</span>{tool.description ? <small>{tool.description}</small> : null}</span> })) }))
-      ] : native} onAction={(id)=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c) selectControl(c); else attachments.choose(id);}}><Button variant="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></ActionMenu>
+      ] : native} onAction={(id)=>{const tool=pluginTools.find(item=>toolKey(item)===id); if(tool){props.plugins?.choose(tool);return;} const c=controls.find(item=>key(item)===id); if(c?.id === 'album') attachments.choose(c.id); else if(c) selectControl(c); else attachments.choose(id);}}><Button variant="text" aria-label={label('Attachments and tools','Anexos e ferramentas')} icon={<Paperclip size={22}/>} disabled={attachments.disabled}/></ActionMenu>
     <DialogPanel open={Boolean(control)} title={control?.label} onDismiss={()=>{if(!busy)setSelected('');}}>{editor}</DialogPanel></>;
   }
   return <Accordion sections={[{key:'native',label:props.chatId ? label('Interactive messages','Mensagens interativas') : props.cloudOnly ? label('Meta Cloud Flows and templates','Flows e modelos da Meta Cloud') : label('WhatsApp Account and Channels','Conta WhatsApp e canais'),

@@ -200,6 +200,9 @@ func (cli *Client) collectEventsToDispatch(
 	for _, mutation := range mutations {
 		if eventsToDispatch != nil && mutation.Operation == waServerSync.SyncdMutation_SET {
 			*eventsToDispatch = append(*eventsToDispatch, &events.AppState{Index: mutation.Index, SyncActionValue: mutation.Action})
+		} else if eventsToDispatch != nil && mutation.Operation == waServerSync.SyncdMutation_REMOVE &&
+			len(mutation.Index) == 2 && mutation.Index[0] == appstate.IndexQuickReply {
+			*eventsToDispatch = append(*eventsToDispatch, &events.AppState{Index: mutation.Index, Removed: true})
 		}
 		evt := cli.dispatchAppState(ctx, name, mutation, fullSync)
 		if eventsToDispatch != nil && evt != nil {

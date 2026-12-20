@@ -9,6 +9,7 @@
     "vendor/topomare-ui/**"
   ],
   "shared": [
+    "src/platform/operatorConsole/composerStickerRetention.ts",
     "src/platform/operatorConsole/controlCatalog/define.ts",
     "src/platform/operatorConsole/controlCatalog/installedPluginPanels.ts",
     "src/platform/operatorConsole/controlCatalog/pluginControlCoverage.ts",

@@ -3,7 +3,7 @@ import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 
-import { ScanLine, Smartphone, Unplug } from "lucide-react";
+import { ScanLine, Smartphone, Unplug } from "../../components/ActionSymbols";
 import { ChevronRight } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { useAccountContext } from '../../app/AccountContext';

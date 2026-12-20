@@ -8,7 +8,7 @@ import type { ReactElement } from 'react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-import { Bell, MessageSquare, Smartphone } from "lucide-react";
+import { Bell, MessageSquare, Smartphone } from "../../components/ActionSymbols";
 import { ChevronRight } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';

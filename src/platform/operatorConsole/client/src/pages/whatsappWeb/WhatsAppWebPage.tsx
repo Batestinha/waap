@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, ComboBox, Switch, BodyText } from '#ui';
-import { ArrowLeft, Info, Square } from 'lucide-react';
+import { ArrowLeft, Info, Square } from '../../components/ActionSymbols';
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
@@ -51,8 +51,8 @@ export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
 /**
  * The WhatsApp Remote of one account: Primary, the primary device's own screen, or Web, its
  * WhatsApp Web workspace. Web starts a real browser on the server, so nothing opens until
- * the operator asks, not when the tab is shown. A panel handoff needs WhatsApp Web's tools, so it
- * opens Web.
+ * the operator asks, not when the tab is shown. An automatic panel shortcut opens Web. The
+ * operator can choose Primary to use the available Android chat controls.
  */
 export function WhatsAppWebPanel(props: { whatsAppSessionId: string; runtimeBindingId?: string | undefined; label: string; refreshKey: number; onAuthLost: () => void; autoOpen?: boolean | undefined; openAt?: NativeUiPlace | undefined; linkedOnly?: boolean; handoff?: { chatId: string; panel: NativeChatPanel } | undefined; toolbarHost?: HTMLElement | null | undefined }): ReactElement {
   /** Where the operator opened the window: a place, `auto` for the recommended one, or null while closed. */

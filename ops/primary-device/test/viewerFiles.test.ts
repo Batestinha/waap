@@ -66,3 +66,30 @@ test('lifting control cancels a partial Primary upload', async () => {
   assert.equal(streams[0]!.signal.aborted, true);
   assert.equal(commands.some(args => args.includes('publish')), false);
 });
+
+test('the link reader renews the same Android file lease while control lasts', async context => {
+  let now = 180_000;
+  context.mock.method(Date, 'now', () => now);
+  const operations: { method: string; token: string }[] = [];
+  let reads = 0;
+  const adb = {
+    shell: async (args: string[]) => {
+      operations.push({ method: args[args.indexOf('--method') + 1]!, token: args[args.indexOf('--arg') + 1]! });
+      return { stdout: 'Result: Bundle[{accepted=true}]', stderr: '', code: 0 };
+    },
+    binaryShell: () => ({
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      done: Promise.resolve().then(async () => {
+        if (++reads === 2) await files.close('viewer');
+        now += 120_000;
+      }),
+      stop() {}
+    })
+  } as unknown as Adb;
+  const files = new AndroidViewerFiles(adb);
+  await files.listen('viewer', 10, 'com.whatsapp.w4b', () => assert.fail('Unexpected link'));
+  assert.equal(reads, 2);
+  assert.deepEqual(operations.map(({ method }) => method), ['open', 'open', 'end']);
+  assert.equal(new Set(operations.map(({ token }) => token)).size, 1);
+});

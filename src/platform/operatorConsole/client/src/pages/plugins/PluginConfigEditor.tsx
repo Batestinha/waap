@@ -5,7 +5,7 @@ import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../..
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
-import { Play, ShieldAlert } from "lucide-react";
+import { Play, ShieldAlert } from "../../components/ActionSymbols";
 import { Search } from "#ui/icons";
 import { sentenceCase, useIsPhone } from '../../components/modern';
 import { pluginSettingsPages, pluginSettingsSections } from '../../../../pluginSettingsLayout';
@@ -271,7 +271,12 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
             field?.scrollIntoView({ block: 'start' });
           })} />
       </div>}
-      {items.map(item => <section key={item.key}>{heading(item) ? <Heading level={5}>{item.label}</Heading> : null}{item.children}</section>)}
+      <div className="operator-groups">
+        {items.map(item => <section key={item.key}>
+          {heading(item) ? <Heading level={5}>{item.label}</Heading> : null}
+          {item.children}
+        </section>)}
+      </div>
     </Space> }];
   });
   // A link may name a page, a section inside one, or a section's title.

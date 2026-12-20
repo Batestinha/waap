@@ -36,6 +36,7 @@ import { ProtocolIqError } from '../../src/platform/transport/protocol/protocolS
 import { daemonCommunityMutationLedgerStore } from '../../src/platform/transport/protocol/communityLedgerStores';
 import { fakeProtocolDaemon, groupMetadataResultNode, type FakeProtocolDaemon } from '../support/fakeProtocolDaemon';
 import { IdentityAddressTestDouble } from '../identityAddressTestDouble';
+import { logger } from '../../src/platform/logging/logger';
 
 const REQUIRED_CREATOR_EVIDENCE = buildGroupParticipantIdentityEvidence({
   identityId: 'identity-123',
@@ -59,6 +60,17 @@ const REQUIRED_CREATOR_PROVIDER_OBSERVATION = {
 describe('WhatsmeowRpcAdapter', () => {
   const profileName = 'Perfil de ensaio';
 
+  it('surfaces quick-reply app-state rate limits on the paced lookup', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
+      JSON.stringify({ code: 'rate_overlimit', outcome: 'rejected', message: 'provider rate limit' }), { status: 429 }
+    ));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    await expect(adapter.listQuickReplies()).rejects.toMatchObject({ method: 'listQuickReplies', source: 'provider' });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      'http://127.0.0.1:32145/v1/business/quick-replies', expect.objectContaining({ method: 'GET' })
+    );
+  });
+
   it('uses the membership error code without interpreting arbitrary forbidden responses', async () => {
     for (const code of ['group_not_member', undefined]) {
       const fetchImpl = vi.fn<typeof fetch>(async () => new Response(
@@ -71,6 +83,25 @@ describe('WhatsmeowRpcAdapter', () => {
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     }
   });
+  it('serializes album member caption mentions and the parent reply', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'sent' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const chatId = 'fixture@g.us';
+    const requestId = 'request';
+    const quotedMessageId = 'false_fixture@g.us_original_123@lid';
+    await adapter.sendNativeAlbumPart(chatId, requestId,
+      { kind: 'parent', images: 2, videos: 0, quotePolicy: requiredQuotePolicy(quotedMessageId, chatId) });
+    await adapter.sendNativeAlbumPart(chatId, requestId, { kind: 'item', index: 0, caption: 'Hi @123',
+      mentionedWids: ['123@lid', '123@lid'], mentionAll: true, filename: 'trail.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fake') });
+
+    expect(fetchImpl.mock.calls.map(([url, init]) => [String(url), JSON.parse(String(init?.body))])).toEqual([
+      ['http://127.0.0.1:32145/v1/send/album-part', { chatId, requestId, kind: 'parent', images: 2, videos: 0,
+        quotedMessageId, quoteRequired: true }],
+      ['http://127.0.0.1:32145/v1/send/album-part', { chatId, requestId, kind: 'item', index: 0, caption: 'Hi @123',
+        mentionedWids: ['123@lid'], mentionAll: true, filename: 'trail.jpg', mimeType: 'image/jpeg', dataBase64: 'ZmFrZQ==' }]
+    ]);
+  });
+
   it('deletes a conversation through the native app-state RPC', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -86,10 +117,10 @@ describe('WhatsmeowRpcAdapter', () => {
     const startsAt = new Date('2026-12-20T09:00:00Z');
     const body = (call: number) => JSON.parse(String(fetchImpl.mock.calls[call]![1]!.body)) as Record<string, unknown>;
     await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon' });
-    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true });
+    await adapter.sendScheduledEvent('fixture@g.us', { title: 'Climb', startsAt, timezone: 'Europe/Lisbon', call: 'video', extraGuestsAllowed: true }, 'console:event-1');
     expect(fetchImpl.mock.calls[0]![0]).toBe('http://127.0.0.1:32145/v1/send/event');
     expect(body(0)).toEqual({ chatId: 'fixture@g.us', title: 'Climb', startsAt: startsAt.toISOString(), call: 'none' });
-    expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true });
+    expect(body(1)).toMatchObject({ call: 'video', extraGuestsAllowed: true, idempotencyKey: 'console:event-1' });
 
     await adapter.sendNativeWebMessage('fixture@g.us', { kind: 'event.edit', messageId: 'true_fixture@g.us_EVENT1', title: 'Climb', startsAt: startsAt.toISOString() });
     await adapter.sendNativeWebMessage('fixture@g.us', {
@@ -1716,6 +1747,16 @@ describe('WhatsmeowRpcAdapter', () => {
     }));
   });
 
+  it('passes the core caption-edit option through the adapter', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const messageId = 'true_group@g.us_image';
+    await adapter.editMessage(messageId, 'Updated caption', { editCaption: true });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:32145/v1/messages/edit', expect.objectContaining({
+      body: JSON.stringify({ messageId, text: 'Updated caption', editCaption: true })
+    }));
+  });
+
   it('pins and unpins messages through the daemon RPC API', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
@@ -1732,6 +1773,101 @@ describe('WhatsmeowRpcAdapter', () => {
       method: 'POST',
       body: JSON.stringify({ messageId })
     }));
+  });
+
+  it.each(['star', 'unstar', 'pin-message', 'unpin-message', 'keep', 'unkeep'] as const)(
+    'records the accepted %s receipt before returning success and reports a recording failure as unknown', async action => {
+      const chatId = 'group@g.us';
+      const messageId = 'false_group@g.us_stanza_123@lid';
+      const at = '2026-12-19T12:00:00Z';
+      const pinExpiresAt = '2026-12-20T12:00:00Z';
+      const messageStar = { chatId, stanzaId: 'stanza', fromMe: false, starred: action === 'star', at };
+      const notice = {
+        type: 'message', messageKind: 'system', sourceEventId: 'accepted-action',
+        normalizedMessage: {
+          id: 'true_group@g.us_notice', chatId, fromMe: true, timestamp: at,
+          type: action.includes('pin') ? 'pin_in_chat' : `${action}_in_chat`,
+          body: 'Action notice', hasMedia: false, links: [], mentions: [], context: 'group',
+          replyTo: { messageId },
+          archive: { version: 1, disposition: 'semantic_system', ...(action === 'pin-message' ? { pinExpiresAt } : {}) }
+        }
+      };
+      const starAction = action === 'star' || action === 'unstar';
+      const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse(starAction
+        ? { completed: true, messageStar }
+        : { ok: true, completed: true, notice }));
+      const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+      const onMessageStar = vi.fn(async (_star: unknown) => write());
+      const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl,
+        chatStateObserver: { onMessageStar, onReceipts: vi.fn(), onGroupMessageSent: vi.fn(), onState: vi.fn() }
+      });
+      const onMessage = vi.fn(async (observation: TransportMessageObservation) => {
+        await write();
+        observation.archived = true;
+      });
+      Object.assign(adapter, { handlers: { onMessage } });
+      const submit = () => {
+        if (action === 'pin-message') return adapter.pinMessage(messageId, 86_400, { reportState: true });
+        if (action === 'unpin-message') return adapter.unpinMessage(messageId, { reportState: true });
+        return adapter.operateChat(chatId, { kind: 'message', action, messageId });
+      };
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+      const stateWarning = 'WhatsApp accepted a message action but its state could not be recorded';
+      const stateWarnings = () => warn.mock.calls.filter(([, message]) => message === stateWarning);
+      try {
+        let finishRecording!: () => void;
+        write.mockReturnValueOnce(new Promise<void>(resolve => { finishRecording = resolve; }));
+        const answered = vi.fn();
+        const pending = submit().then(answered);
+        await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+        expect(answered).not.toHaveBeenCalled();
+        if (starAction) {
+          expect(onMessageStar).toHaveBeenCalledWith(messageStar);
+        } else {
+          expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            message: expect.objectContaining({
+              replyTo: { messageId },
+              archive: expect.objectContaining({
+                sourceEventId: 'accepted-action', ...(action === 'pin-message' ? { pinExpiresAt } : {})
+              })
+            })
+          }));
+        }
+        finishRecording();
+        await pending;
+        expect(answered).toHaveBeenCalledWith({ completed: true, state: 'recorded' });
+        expect(stateWarnings()).toEqual([]);
+
+        write.mockRejectedValueOnce(new Error('archive write failed'));
+        await expect(submit()).resolves.toEqual({ completed: true, state: 'unknown' });
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(stateWarnings()).toEqual([[{ action, error: expect.any(Error) }, stateWarning]]);
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
+
+  it('acknowledges an accepted star even when a newer phone event was recorded first', async () => {
+    const chatId = '123@lid';
+    const messageStar = { chatId, stanzaId: 'stanza', fromMe: false, starred: true, at: '2026-12-19T12:00:00Z' };
+    const phoneStar = { ...messageStar, starred: false, at: '2026-12-19T12:00:01Z' };
+    let latest = messageStar;
+    const onMessageStar = vi.fn(async (star: typeof messageStar) => {
+      if (star.at > latest.at) latest = star;
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), {
+      spawnDaemon: false,
+      fetchImpl: vi.fn<typeof fetch>(async () => {
+        await onMessageStar(phoneStar);
+        return jsonResponse({ completed: true, messageStar });
+      }),
+      chatStateObserver: { onMessageStar, onReceipts: vi.fn(), onGroupMessageSent: vi.fn(), onState: vi.fn() }
+    });
+    await expect(adapter.operateChat(chatId, { kind: 'message', action: 'star', messageId: `false_${chatId}_stanza` }))
+      .resolves.toEqual({ completed: true, state: 'recorded' });
+    expect(onMessageStar).toHaveBeenNthCalledWith(2, messageStar);
+    expect(latest).toEqual(phoneStar);
   });
 
   it('creates only standalone groups through the daemon RPC API', async () => {
@@ -1855,6 +1991,25 @@ describe('WhatsmeowRpcAdapter', () => {
     const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
     await expect(adapter.getKnownChats()).rejects.toThrow('complete linked-device chat list');
     await expect(adapter.getKnownChats()).resolves.toEqual([{ chatId: 'test@g.us', context: 'group', lastMessageAt: new Date('2026-12-04T00:00:00Z') }]);
+  });
+
+  it('reads archive recovery references from the local inbound record', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({
+      messages: [{ chatId: 'test@g.us', id: 'target', timestamp: '2026-12-04T00:00:01Z' }],
+      nextCursor: '2026-12-04T00:00:01.123456Z/42'
+    }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const from = new Date('2026-12-04T00:00:00Z');
+    const until = new Date('2026-12-04T00:01:00Z');
+    const cursor = '2026-12-04T00:00:00.123456Z/32';
+    await expect(adapter.getArchiveRecoveryMessages({ from: +from, until: +until, cursor })).resolves.toEqual({
+      messages: [{ chatId: 'test@g.us', id: 'target', timestamp: new Date('2026-12-04T00:00:01Z') }],
+      nextCursor: '2026-12-04T00:00:01.123456Z/42'
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const url = new URL(String(fetchImpl.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe('/v1/messages/archive-recovery');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ from: from.toISOString(), until: until.toISOString(), cursor });
   });
 
   it('derives bounded compound RPC timeouts from every planned primitive mutation', () => {
@@ -2294,6 +2449,18 @@ describe('WhatsmeowRpcAdapter', () => {
         forceDocument: true
       })
     }));
+  });
+
+  it.each(['media', 'document'])('includes caption mentions in the %s RPC context', async kind => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ messageId: 'sent' }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl });
+    const file = { filename: 'trail.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('image') };
+    const options = { caption: 'Hello @123', mentionedWids: ['123@lid'], mentionAll: true };
+    if (kind === 'media') await adapter.sendMedia('group@g.us', file, options);
+    else await adapter.sendDocument('group@g.us', file, options);
+
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(`http://127.0.0.1:32145/v1/send/${kind}`);
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject(options);
   });
 
   it('sends WebP stickers through the media RPC with the sticker flag', async () => {
@@ -3005,6 +3172,81 @@ describe('WhatsmeowRpcAdapter', () => {
       ...fields,
       normalizedMessage: rpcMessage({ id: 'false_group@g.us_msg-1_member@lid' })
     })).rejects.toThrow(expectedField);
+  });
+
+  it('passes person and group picture changes to the archive queue without downloading', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const onPictureChanged = vi.fn(async () => {});
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, onPictureChanged });
+    const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent.bind(adapter);
+    await handle({ type: 'picture', chatId: '123@lid', at: '2026-12-18T23:53:00Z' });
+    await handle({ type: 'picture', chatId: '123@g.us', pictureRemoved: true, at: '2026-12-18T23:53:00Z' });
+    await handle({ type: 'picture', chatId: 'status@broadcast' });
+    expect(onPictureChanged.mock.calls).toEqual([
+      ['123@lid', undefined], ['123@g.us', new Date('2026-12-18T23:53:00Z')]
+    ]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('passes accepted group send totals through to the account observer', async () => {
+    const onGroupMessageSent = vi.fn(async () => {});
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl: vi.fn<typeof fetch>(),
+      chatStateObserver: { onGroupMessageSent, onReceipts: vi.fn(), onState: vi.fn() } });
+    const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent.bind(adapter);
+    const sent = { chatId: '123@g.us', messageId: 'stanza', recipientCount: 0 };
+    await handle({ type: 'group_message_sent', groupMessageSent: sent });
+    expect(onGroupMessageSent).toHaveBeenCalledExactlyOnceWith(sent);
+  });
+
+  it('persists organization events and verified Settings readbacks through the account observer', async () => {
+    const onOrganization = vi.fn(async () => {});
+    const action = { kind: 'favorites', at: 123, chats: ['123@g.us'] };
+    const organization = { collection: 'favorites', version: '2', startedAt: 125, actions: [action] };
+    const fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ complete: true, favorite: true, organization }));
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl,
+      chatStateObserver: { onOrganization, onGroupMessageSent: vi.fn(), onReceipts: vi.fn(), onState: vi.fn() } });
+    const handle = (adapter as unknown as { handleEvent(event: unknown): Promise<void> }).handleEvent.bind(adapter);
+    await handle({ type: 'chat_organization', chatOrganization: [action] });
+    expect(onOrganization).toHaveBeenNthCalledWith(1, [action]);
+    await expect(adapter.operateNativeChatSettings('123@g.us', { kind: 'set-chat-favorite', enabled: true }))
+      .resolves.toEqual({ complete: true, favorite: true });
+    expect(onOrganization).toHaveBeenNthCalledWith(2, organization);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it('reconciles local chat settings on each SSE connection', async () => {
+    let connections = 0;
+    let closeFirst: (() => void) | undefined;
+    const at = '2026-12-18T12:00:00.000Z';
+    const onState = vi.fn(async () => {});
+    const onReceipts = vi.fn(async () => {});
+    const onGroupMessageSent = vi.fn(async () => {});
+    const health = { providerId: 'whatsmeow', ready: true, connected: true, userJid: 'bot@s.whatsapp.net' };
+    const fetchImpl = vi.fn<typeof fetch>(async url => {
+      const path = String(url);
+      if (path.endsWith('/v1/chats/state')) {
+        return jsonResponse([{ chatId: 'group@g.us', at, snapshot: true, fromFullSync: false, pinned: connections === 1 }]);
+      }
+      if (!path.endsWith('/v1/events')) return jsonResponse(health);
+      connections++;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(': connected\n\n: heartbeat\n\n'));
+          if (connections === 1) closeFirst = () => controller.close();
+        }
+      }));
+    });
+    const adapter = new WhatsmeowRpcAdapter(config(), { spawnDaemon: false, fetchImpl, chatStateObserver: { onState, onReceipts, onGroupMessageSent } });
+    try {
+      await adapter.start({});
+      await vi.waitFor(() => expect(onState).toHaveBeenCalledWith([expect.objectContaining({ pinned: true })]));
+      closeFirst?.();
+      await vi.waitFor(() => expect(onState).toHaveBeenCalledWith([expect.objectContaining({ pinned: false })]), { timeout: 2_500 });
+      expect(fetchImpl.mock.calls.filter(([url]) => String(url).endsWith('/v1/chats/state'))).toHaveLength(3);
+      expect(onReceipts).not.toHaveBeenCalled();
+    } finally {
+      await adapter.stop();
+    }
   });
 
   it('reconnects daemon event streams after an unexpected close', async () => {

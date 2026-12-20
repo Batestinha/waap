@@ -19,9 +19,12 @@ import {
   type TransportFile
 } from '../transport/transportTypes';
 import type { ChatArchiveService } from './chatArchiveService';
+import type { ChatEventPublisher } from '../chatEvents/chatEvents';
+import { archiveLiveMessage } from '../chatEvents/liveArchive';
 
 export interface ChatArchiveTransportOptions {
   archive: ChatArchiveService;
+  chatEvents?: Pick<ChatEventPublisher, 'publish'>;
   now?: (() => Date) | undefined;
 }
 
@@ -77,6 +80,7 @@ class ChatArchiveTransportCapture {
         : sendOptions;
       lastResult = await this.transport.sendText(chatId, chunk, chunkOptions);
       const delivery = outboundDelivery(lastResult, chatId, chunk, chunkOptions?.mentionedWids);
+      const quote = deliveredQuote(lastResult, chunkOptions);
       await this.capture(lastResult, {
         chatId: delivery.chatId,
         type: 'chat',
@@ -84,9 +88,7 @@ class ChatArchiveTransportCapture {
         hasMedia: false,
         privacy: NOT_VIEW_ONCE,
         mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
-        ...(quotedMessageId(chunkOptions)
-          ? { replyTo: { messageId: quotedMessageId(chunkOptions) as string } }
-          : {})
+        ...(quote ? { replyTo: { messageId: quote } } : {})
       });
     }
     return lastResult;
@@ -132,7 +134,9 @@ class ChatArchiveTransportCapture {
     sendOptions?: SendMediaOptions
   ): Promise<OutboundSendResult> {
     const result = await this.transport.sendMedia(chatId, file, sendOptions);
-    await this.captureMedia(result, chatId, file, sendOptions, sendOptions?.sticker ? 'sticker' : mediaMessageType(file.mimeType));
+    const type = mediaMessageType(file.mimeType);
+    await this.captureMedia(result, chatId, file, sendOptions,
+      sendOptions?.sticker ? 'sticker' : type === 'audio' && sendOptions?.voice ? 'ptt' : type);
     return result;
   }
 
@@ -146,11 +150,9 @@ class ChatArchiveTransportCapture {
     return result;
   }
 
-  async sendScheduledEvent(
-    chatId: string,
-    event: ScheduledEventInput
-  ): Promise<OutboundSendResult | null> {
-    const result = await this.transport.sendScheduledEvent(chatId, event);
+  async sendScheduledEvent(...input: Parameters<TransportAdapter['sendScheduledEvent']>): Promise<OutboundSendResult | null> {
+    const [chatId, event] = input;
+    const result = await this.transport.sendScheduledEvent(...input);
     if (result) {
       await this.capture(result, {
         chatId: outboundChatId(result, chatId),
@@ -174,13 +176,14 @@ class ChatArchiveTransportCapture {
   ): Promise<void> {
     const caption = sendOptions?.caption ?? '';
     const delivery = outboundDelivery(result, requestedChatId, caption, sendOptions?.mentionedWids);
+    const quote = deliveredQuote(result, sendOptions);
     await this.capture(result, {
       chatId: delivery.chatId,
       type,
       body: delivery.body,
       hasMedia: true,
-      // The send itself says whether it was view-once. Archived photos without this record never reach a history share.
-      privacy: { viewOnce: !!sendOptions && 'viewOnce' in sendOptions && sendOptions.viewOnce === true },
+      // Record view-once for history sharing. The daemon ignores this option on non-PTT audio.
+      privacy: { viewOnce: type !== 'audio' && !!sendOptions && 'viewOnce' in sendOptions && sendOptions.viewOnce === true },
       media: {
         filename: file.filename,
         mimeType: file.mimeType,
@@ -188,9 +191,7 @@ class ChatArchiveTransportCapture {
       },
       mediaMimeType: file.mimeType,
       mentions: mentionsFromWids(delivery.mentionedWids, delivery.body),
-      ...(quotedMessageId(sendOptions)
-        ? { replyTo: { messageId: quotedMessageId(sendOptions) as string } }
-        : {})
+      ...(quote ? { replyTo: { messageId: quote } } : {})
     }, async (messageId) => {
       if (file.buffer) {
         return {
@@ -225,7 +226,8 @@ class ChatArchiveTransportCapture {
         links: [],
         context: observation.chatId.endsWith('@g.us') ? 'group' : 'private'
       };
-      await this.options.archive.archiveMessageIfEligible(
+      await archiveLiveMessage(
+        this.options.archive,
         message,
         {
           ...(downloadMedia ? { downloadMedia } : {}),
@@ -235,7 +237,8 @@ class ChatArchiveTransportCapture {
                   this.transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null)
               }
             : {})
-        }
+        },
+        this.options.chatEvents
       );
     } catch (error) {
       logger.warn({
@@ -285,8 +288,9 @@ function outboundDelivery(
       };
 }
 
-function quotedMessageId(options?: SendTextOptions | undefined): string | undefined {
-  return options?.quotedMessageId ?? quotedMessageIdFromQuotePolicy(options?.quotePolicy);
+function deliveredQuote(result: OutboundSendResult, options?: SendTextOptions): string | undefined {
+  if ('quoteDropped' in result && result.quoteDropped === true) return undefined;
+  return options?.quotePolicy ? quotedMessageIdFromQuotePolicy(options.quotePolicy) : options?.quotedMessageId;
 }
 
 function mediaMessageType(mimeType: string): string {

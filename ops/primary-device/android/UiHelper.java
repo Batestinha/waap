@@ -63,11 +63,11 @@ public final class UiHelper {
     }
 
     private static String run(String[] args) throws Exception {
-        if (args.length == 1 && "snapshot".equals(args[0])) {
+        if (args.length == 1 && ("snapshot".equals(args[0]) || "snapshot-active".equals(args[0]))) {
             UiAutomation automation = connect();
-            return snapshot(automation);
+            return snapshot(automation, "snapshot-active".equals(args[0]));
         }
-        if (args.length == 5 && "act".equals(args[0])) {
+        if (args.length == 5 && ("act".equals(args[0]) || "act-active".equals(args[0]))) {
             String kind = args[2];
             String action = args[4];
             if (!kind.equals("id") && !kind.equals("desc") && !kind.equals("text")) {
@@ -77,9 +77,9 @@ public final class UiHelper {
                 throw new Refusal(1, "usage", "Action must be inspect, click or set.");
             }
             UiAutomation automation = connect();
-            return act(automation, args[1], kind, args[3], action);
+            return act(automation, args[1], kind, args[3], action, "act-active".equals(args[0]));
         }
-        throw new Refusal(1, "usage", "Usage: snapshot | act <package> <id|desc|text> <value> <inspect|click|set>");
+        throw new Refusal(1, "usage", "Usage: snapshot[-active] | act[-active] <package> <id|desc|text> <value> <inspect|click|set>");
     }
 
     private static UiAutomation connect() throws Exception {
@@ -100,14 +100,16 @@ public final class UiHelper {
         return automation;
     }
 
-    private static List<AccessibilityNodeInfo> roots(UiAutomation automation) throws Exception {
+    private static List<AccessibilityNodeInfo> roots(UiAutomation automation, boolean activeOnly) throws Exception {
         List<AccessibilityNodeInfo> roots = new ArrayList<>();
         for (int attempt = 0; attempt < 20 && roots.isEmpty(); attempt++) {
-            for (AccessibilityWindowInfo window : automation.getWindows()) {
-                // Input methods and system bars are not app controls.
-                if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-                AccessibilityNodeInfo root = window.getRoot();
-                if (root != null) roots.add(root);
+            if (!activeOnly) {
+                for (AccessibilityWindowInfo window : automation.getWindows()) {
+                    // Input methods and system bars are not app controls.
+                    if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                    AccessibilityNodeInfo root = window.getRoot();
+                    if (root != null) roots.add(root);
+                }
             }
             if (roots.isEmpty()) {
                 AccessibilityNodeInfo active = automation.getRootInActiveWindow();
@@ -119,10 +121,10 @@ public final class UiHelper {
         return roots;
     }
 
-    private static String snapshot(UiAutomation automation) throws Exception {
+    private static String snapshot(UiAutomation automation, boolean activeOnly) throws Exception {
         StringBuilder out = new StringBuilder("{\"ok\":true,\"nodes\":[");
         int[] count = {0};
-        for (AccessibilityNodeInfo root : roots(automation)) appendNode(root, out, 0, count);
+        for (AccessibilityNodeInfo root : roots(automation, activeOnly)) appendNode(root, out, 0, count);
         out.append("]}");
         return out.toString();
     }
@@ -149,10 +151,10 @@ public final class UiHelper {
         for (int i = 0; i < node.getChildCount(); i++) appendNode(node.getChild(i), out, depth + 1, count);
     }
 
-    private static String act(UiAutomation automation, String pkg, String kind, String value, String action) throws Exception {
+    private static String act(UiAutomation automation, String pkg, String kind, String value, String action, boolean activeOnly) throws Exception {
         List<AccessibilityNodeInfo> matches = new ArrayList<>();
         int[] count = {0};
-        for (AccessibilityNodeInfo root : roots(automation)) collect(root, pkg, kind, value, matches, 0, count);
+        for (AccessibilityNodeInfo root : roots(automation, activeOnly)) collect(root, pkg, kind, value, matches, 0, count);
         if (matches.isEmpty()) throw new Refusal(2, "no-match", "Nothing on screen matches.");
         if (matches.size() > 1) throw new Refusal(3, "ambiguous", matches.size() + " nodes match.");
         AccessibilityNodeInfo node = matches.get(0);

@@ -5,6 +5,7 @@ import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../pl
 import type { Readable } from 'node:stream';
 import { WHATSAPP_WEB_FILE_LIMIT } from './whatsappWebFiles';
 import { OPERATOR_UPLOAD_LIMIT } from './operatorAttachmentStore';
+import { createOperatorLinkPreview } from './operatorLinkPreview';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { machineReadApiAllowed, machineReadManifest, machineReadPluginStore, machineReadablePlugins } from './machineRead';
 import { TRAFFIC_PRESET_ACTION } from './trafficPolicy';
@@ -12,6 +13,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { CHAT_EVENT_STREAM_PATH, createChatEventStream } from './chatEventStream';
+import type { ChatEventSubscriber } from '../chatEvents/chatEvents';
 import type { OperatorConsoleConfig, OperatorConsoleFrontendStatus } from './types';
 import {
   OperatorConsoleAuthenticationError,
@@ -81,6 +84,7 @@ export interface OperatorConsoleServerDeps {
   workspaceOrder?: OperatorWorkspaceOrderService | undefined;
   whatsappLinks?: OperatorConsoleWhatsAppLinkService | undefined;
   whatsappWeb?: OperatorConsoleWhatsAppWebSessionService | undefined;
+  chatEvents?: ChatEventSubscriber | undefined;
   controlCatalog?: ControlCatalogService | undefined;
   pluginPages?: OperatorConsolePluginPageProvider | undefined;
   notifications?: OperatorConsoleNotificationCenterProvider | undefined;
@@ -105,6 +109,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   const controlReads = createControlReadCoordinator(catalog);
   const whatsappLinks = deps.whatsappLinks ?? new OperatorConsoleWhatsAppLinkService(deps.config, deps.accountRuntimes);
   const whatsappWeb = deps.whatsappWeb ?? new OperatorConsoleWhatsAppWebSessionService(deps.config);
+  const chatEventStream = deps.chatEvents && createChatEventStream(deps.chatEvents);
+  server.addHook('preClose', async () => { chatEventStream?.close(); });
   const pluginPages = deps.pluginPages ?? new OperatorConsolePluginPageService();
   const notifications = deps.notifications ?? new OperatorConsoleNotificationCenterService({ accountRuntimes: deps.accountRuntimes, operations: deps.operations });
   // 12-09: saved text is translated in the background once editing pauses; a finished translation changes stored settings.
@@ -112,6 +118,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.addHook('onReady', async () => { deps.notifications?.start?.(); deps.operations.startMaintenance?.(); void catalog.startBackgroundWork?.(); });
   server.addHook('onClose', async () => { await deps.notifications?.stop?.(); await deps.operations.stopMaintenance?.(); catalog.stopBackgroundWork?.(); });
   const authenticatedPrincipals = new WeakMap<FastifyRequest, OperatorConsolePrincipal>();
+  const linkPreview = createOperatorLinkPreview();
 
   server.addHook('onRequest', async (request, reply) => {
     const requestOrigin = deps.auth.originForHost(request.headers.host);
@@ -142,11 +149,11 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         deps.auth.requireCsrf(request);
       }
       authenticatedPrincipals.set(request, principal);
+      const pathname = new URL(request.url, requestOrigin).pathname;
+      if (!principalAllowsApi(principal, request.method, pathname)) {
+        return reply.code(403).send({ error: 'Machine browser reader cannot access this API.' });
+      }
       if (principal.authorizationKind === 'machine-e2e' && !principal.permissions.full) {
-        const pathname = new URL(request.url, requestOrigin).pathname;
-        if (!machineReadApiAllowed(request.method, pathname)) {
-          return reply.code(403).send({ error: 'Machine browser reader cannot access this API.' });
-        }
         if (pathname === '/api/v1/operator-console/session') return reply.send(principal);
         if (pathname === APPEARANCE_PATH) return;
         if (pathname === '/api/v1/operator-console/manifest') {
@@ -234,7 +241,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     }
     return deps.operations.botDirectory.read();
   });
-  server.post('/api/v1/bots', async (request, reply) => {
+  // Profile edits carry up to 500,000 base64 characters plus the data URL and JSON fields.
+  server.post('/api/v1/bots', { bodyLimit: 512 * 1024 }, async (request, reply) => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
     if (!principal.permissions.full) return reply.code(403).send();
     const body = request.body as Record<string, unknown> | null;
@@ -301,13 +309,24 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
+  server.get('/api/v1/whatsapp/message-search', (request, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    if (!principal.permissions.full) return reply.code(403).send({ error: 'Operator access is required.' });
+    reply.header('cache-control', 'no-store');
+    return deps.operations.operatorMessageSearch(request.query);
+  });
   server.get('/api/v1/whatsapp/message-menu',request=>deps.operations.operatorMessageMenu(request.query));
   server.get('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSendOffer(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.post('/api/v1/whatsapp/sticker-send', request => deps.operations.operatorStickerSend(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.get('/api/v1/whatsapp/quick-replies', request => deps.operations.operatorQuickReplies(request.query));
+  server.get('/api/v1/whatsapp/stickers/recent', request =>
+    deps.operations.operatorRecentStickers(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.get('/api/v1/whatsapp/stickers/favorites',request=>deps.operations.operatorFavoriteStickers(request.query));
   server.get('/api/v1/whatsapp/stickers/favorites/:stickerId/image',async(request,reply)=>{
     const image=await deps.operations.operatorFavoriteStickerImage({...request.query as object,...request.params as object});
-    return reply.header('cache-control','private, max-age=300').type(image.mimeType).send(image.buffer);
+    if (image.cacheHit) reply.header('x-favorite-sticker-cache', 'hit');
+    return reply.header('cache-control', 'private, max-age=31536000, immutable')
+      .header('vary', 'Cookie, Authorization').type(image.mimeType).send(image.buffer);
   });
   server.post('/api/v1/whatsapp/stickers/favorites/:stickerId/attachment',request=>deps.operations.operatorFavoriteStickerAttachment({...request.body as object,...request.params as object}));
   server.get('/api/v1/whatsapp/contact-access',request=>deps.operations.operatorContactAccessDetail(request.query));
@@ -315,7 +334,32 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post('/api/v1/whatsapp/contact-actions', request => deps.operations.operatorContactAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.post('/api/v1/whatsapp/chat-actions', request => deps.operations.operatorChatAction(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.post('/api/v1/whatsapp/messages', request => deps.operations.operatorSend(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
-  server.get('/api/v1/whatsapp/delivery', request => deps.operations.operatorDelivery(request.query));
+  server.post('/api/v1/whatsapp/link-preview', request =>
+    linkPreview(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.get('/api/v1/whatsapp/composer-draft', (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    return deps.operations.operatorComposerDraft(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId);
+  });
+  server.put('/api/v1/whatsapp/composer-draft', request =>
+    deps.operations.saveOperatorComposerDraft(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  const chatNotificationPreferencesPath = '/api/v1/operator-console/chat-notification-preferences';
+  const chatNotificationOwner = (request: FastifyRequest) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    return JSON.stringify([principal.provider, principal.operatorId]);
+  };
+  server.get(chatNotificationPreferencesPath, request =>
+    deps.operations.operatorChatNotificationPreferences(chatNotificationOwner(request)));
+  server.patch(chatNotificationPreferencesPath, { bodyLimit: 512 }, request =>
+    deps.operations.operatorChatNotificationPreferences(chatNotificationOwner(request), request.body ?? {}));
+  server.post('/api/v1/whatsapp/composer-presence', request => deps.operations.operatorComposerPresence(request.body));
+  server.get('/api/v1/whatsapp/presence', request => deps.operations.operatorChatPresence(request.query));
+  server.post('/api/v1/whatsapp/presence', request => deps.operations.operatorChatPresence(request.body, true));
+  server.get('/api/v1/whatsapp/opening-unread', request => deps.operations.operatorOpeningUnread(request.query));
+  server.get('/api/v1/whatsapp/incoming-notice', request => deps.operations.operatorIncomingNotice(request.query));
+  server.get('/api/v1/whatsapp/delivery', request =>
+    deps.operations.operatorDelivery(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.post('/api/v1/whatsapp/delivery/retry', request =>
+    deps.operations.operatorRetryDelivery(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
   server.addContentTypeParser('application/octet-stream', (_request,payload,done) => done(null,payload));
   server.post('/api/v1/whatsapp/attachments',{bodyLimit:OPERATOR_UPLOAD_LIMIT},request => deps.operations.operatorUpload(request.query,request.body as Readable));
   server.get('/api/v1/whatsapp/attachments/:attachmentId', async (request, reply) => {
@@ -478,6 +522,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
       }
       return catalog.executeDockerLifecycleAction(actionId, request.body ?? {});
     }
+    if (actionId === 'crew.inbox') {
+      const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+      return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {}, principal.permissions.full ? principal.operatorId : undefined);
+    }
     return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {});
   });
 
@@ -489,6 +537,22 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     return whatsappWeb.stream(req, reply, owner, deps.auth.viewerSessionKey(req), async () => {
       const principal = await deps.auth.authenticateRequest(req);
       return principal.permissions.full && principal.operatorId === owner;
+    });
+  });
+  server.get(CHAT_EVENT_STREAM_PATH, { exposeHeadRoute: false }, (req, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, req);
+    if (!chatEventStream) return reply.code(503).send({ error: 'Chat event stream is unavailable.' });
+    let opening = true;
+    return chatEventStream.open(req, reply, principal.operatorId, async crewId => {
+      const current = opening ? principal : await deps.auth.authenticateRequest(req);
+      opening = false;
+      if (current.operatorId !== principal.operatorId || !principalAllowsApi(current, req.method, CHAT_EVENT_STREAM_PATH)) return null;
+      if (crewId === undefined) {
+        if (!current.permissions.full) return null;
+        const preferences = await deps.operations.operatorChatNotificationPreferences(JSON.stringify([current.provider, current.operatorId]));
+        return preferences.enabled ? deps.operations.operatorChatNotificationBindings() : null;
+      }
+      return deps.operations.crewInboxEventBindings(crewId);
     });
   });
   server.post('/api/v1/whatsapp-web/control', req => { requireViewer(req, req.body); return whatsappWeb.setControl(req.body); });
@@ -779,6 +843,14 @@ function assertTrustedOrigin(
   ) {
     throw Object.assign(new Error('Cross-site requests are not allowed.'), { statusCode: 403 });
   }
+}
+
+function principalAllowsApi(principal: OperatorConsolePrincipal, method: string, pathname: string): boolean {
+  if (principal.authorizationKind !== 'machine-e2e' || principal.permissions.full) return true;
+  // EventSource performs a GET under the same read authorization as the inbox action.
+  return pathname === CHAT_EVENT_STREAM_PATH
+    ? machineReadApiAllowed('POST', '/api/v1/operator-console/actions/crew.inbox')
+    : machineReadApiAllowed(method, pathname);
 }
 
 function isMutationRequest(request: FastifyRequest): boolean {

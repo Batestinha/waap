@@ -33,6 +33,15 @@ export async function readRuntimeAccountIdentityMatcher(
   db: Pick<PrismaClient, 'runtimeBinding'>,
   bindingIds: readonly string[]
 ): Promise<(identityId: string | undefined, observedWids: readonly string[]) => boolean> {
+  const { identityIds, knownWids } = await readRuntimeAccountIdentityEvidence(db, bindingIds);
+  return (identityId, observedWids) => (identityId !== undefined && identityIds.has(identityId))
+    || observedWids.some(wid => knownWids.has(normalizeDeviceWid(wid).toLowerCase()));
+}
+
+export async function readRuntimeAccountIdentityEvidence(
+  db: Pick<PrismaClient, 'runtimeBinding'>,
+  bindingIds: readonly string[]
+) {
   const bindings = await db.runtimeBinding.findMany({
     where: { id: { in: [...bindingIds] } },
     select: {
@@ -46,8 +55,7 @@ export async function readRuntimeAccountIdentityMatcher(
   const knownWids = new Set(normalizedAliases(bindings.flatMap(({ account, whatsAppSession }) => [
     account.wid, whatsAppSession.wid, account.identity?.wid, ...(account.identity?.aliases.map(alias => alias.wid) ?? []),
   ]).map(wid => wid?.toLowerCase())));
-  return (identityId, observedWids) => (identityId !== undefined && identityIds.has(identityId))
-    || observedWids.some(wid => knownWids.has(normalizeDeviceWid(wid).toLowerCase()));
+  return { identityIds, knownWids };
 }
 
 /**

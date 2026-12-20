@@ -6397,7 +6397,8 @@ function migratedLanguageDb(input: {
     'BotSetting',
     'LanguagePackInstallation',
     'WaMessageSearchDocument',
-    'WaMessageMedia'
+    'WaMessageMedia',
+    'OperatorComposerDraft'
   ].map((table_name) => ({ table_name }));
   return {
     $queryRaw: vi.fn(async () => tableRows),

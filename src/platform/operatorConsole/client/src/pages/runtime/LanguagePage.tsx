@@ -3,7 +3,7 @@ import { useFormController } from "#ui";
 import { Field } from "#ui";
 import { useState, type ReactElement } from 'react';
 import { Alert, Button, Checkbox, DrawerPanel, Form, Input, DialogPanel, ComboBox, Space, Switch, WorkspaceCollection } from '#ui';
-import { FileCog, PackageCheck } from "lucide-react";
+import { FileCog, PackageCheck } from "../../components/ActionSymbols";
 import { Plus, Trash2 } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useOptionalPageData } from '../../app/hooks';

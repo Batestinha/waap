@@ -1,3 +1,5 @@
+import { operateOperatorChat } from '../src/platform/operatorConsole/whatsappOperations';
+import { withBotSendOrigin } from '../src/platform/delivery/sendOrigin';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -68,24 +70,43 @@ function harness(policyOverrides: Partial<GroupControlGovernorPolicy> = {}, opti
   const extra = adapter as unknown as Record<string, unknown>;
   extra.markMessageRead = vi.fn(async () => undefined);
   extra.operateChat = vi.fn(async () => ({ completed: true }));
+  const votes = vi.fn(async (_chatId: string, _id: string, _options: string[], _max: number) => ({ at: now }));
+  extra.voteInPoll = async (chatId: string, id: string, selections: string[], max: number) => {
+    await votes(chatId, id, selections, max);
+    return true;
+  };
+  extra.subscribeChatPresence = vi.fn(async () => undefined);
   const transport = createTestPacedTransport([{
     id: 'whatsmeow',
     adapter,
     capabilities: transportCapabilitySet(['start', 'stop', 'sendText', 'downloadMedia', 'markMessageRead', 'operateChat',
-      'getGroupMetadataSnapshot', 'getKnownChats', 'requestPairingCode'])
+      'getGroupMetadataSnapshot', 'getKnownChats', 'requestPairingCode', 'subscribeChatPresence', 'voteInPoll'])
   }], { governor, privateMessageSafety, budgetStore, policy, now: clock.now, sleep: clock.sleep });
-  return { transport, adapter, sleeps, advance: (ms: number) => { now += ms; }, now: () => now };
+  return { transport, adapter, votes, sleeps, advance: (ms: number) => { now += ms; }, now: () => now };
 }
 
 const rateLimited = (method: string) => new TransportRateLimitError({ providerId: 'whatsmeow', method, source: 'provider', outcome: 'unknown' });
 
 describe('pace gate: every call has a lane', () => {
+  it('paces native poll votes and their clears in the message lane', async () => {
+    const { transport, votes } = harness({}, { known: true });
+    const chatId = '123@g.us';
+    const operation = { kind: 'message', action: 'vote', messageId: 'false_123@g.us_POLL' } as const;
+    await operateOperatorChat(transport, chatId, { ...operation, options: ['First'] });
+    await operateOperatorChat(transport, chatId, { ...operation, options: [] });
+    const acceptedAt = await Promise.all(votes.mock.results.map(result => result.value));
+    expect(acceptedAt[1]!.at).toBeGreaterThan(acceptedAt[0]!.at);
+    expect(votes.mock.calls).toEqual([[chatId, operation.messageId, ['First'], 1], [chatId, operation.messageId, [], 1]]);
+    await transport.stop();
+  });
+
   it('covers every routed method, keeps the governor\'s queue and the message pace, and names what each local call reads', () => {
     expect(Object.keys(TRANSPORT_PACE_RULES).sort()).toEqual([...TRANSPORT_METHOD_NAMES].sort());
     for (const method of TRANSPORT_METHOD_NAMES as readonly RoutedTransportMethodName[]) {
       const governed = TRANSPORT_GROUP_CONTROL_POLICIES[method].lane === 'group_control';
       const lane = TRANSPORT_PACE_RULES[method].lane;
-      if (governed) expect([method, lane]).toEqual([method, method === 'operateChat' ? 'by-arguments' : 'governed']);
+      if (governed) expect([method, lane]).toEqual([method,
+        ['operateChat', 'operateNativeChatSettings'].includes(method) ? 'by-arguments' : 'governed']);
       else expect([method, lane]).not.toEqual([method, 'governed']);
     }
     const messages = Object.entries(TRANSPORT_PACE_RULES).filter(([, rule]) => rule.lane === 'message').map(([method]) => method).sort();
@@ -95,10 +116,12 @@ describe('pace gate: every call has a lane', () => {
     // A call becomes local only by review: this list changes with the code that answers it.
     const local = Object.entries(TRANSPORT_PACE_RULES).filter(([, rule]) => rule.lane === 'local');
     expect(local.map(([method]) => method).sort()).toEqual(['acknowledgeObjectStateUpdates', 'canSendGroupHistoryBundle', 'claimRequiredGroupCreatorAdd',
-      'deleteArchiveShadows', 'getAppStateStatus', 'getChatHistoryForArchive', 'getChatMessages', 'getContactAliases', 'getCurrentBotWid',
+      'deleteArchiveShadows', 'getAppStateStatus', 'getArchiveRecoveryMessages', 'getChatHistoryForArchive', 'getChatMessages', 'getContactAliases', 'getCurrentBotWid',
       'getKnownChats', 'getKnownContacts', 'getPendingObjectStateUpdates', 'getPollSendReceipt', 'getPollVotes', 'getPrivateProbeStatuses',
       'isKnownContact', 'pruneArchiveShadows', 'reactivatePollSendHistoryOwner', 'releasePollSendReceipt', 'releasePollSendReceiptsByOwner', 'stop']);
     for (const [, rule] of local) expect((rule as { reads: string }).reads.length).toBeGreaterThan(3);
+    expect(TRANSPORT_PACE_RULES.listQuickReplies).toEqual(TRANSPORT_PACE_RULES.listFavoriteStickers);
+    expect(TRANSPORT_PACE_RULES.listQuickReplies).toEqual({ lane: 'flow', paceClass: 'lookup' });
   });
 
   it('decides chat operations by what they do', () => {
@@ -160,13 +183,15 @@ describe('pace gate: lanes', () => {
     expect(download).toHaveBeenCalledTimes(3);
   });
 
-  it('paces read receipts and "typing…" as their own classes', async () => {
+  it('paces read receipts and skips presence immediately when its bucket is full', async () => {
     const { transport, sleeps } = harness({ receiptIntervalMs: 1_000, receiptBurst: 1, presenceIntervalMs: 2_000, presenceBurst: 1 });
     await transport.markMessageRead!('m1', new Date(T0));
     await transport.markMessageRead!('m2', new Date(T0));
     await transport.operateChat!('a@lid', { kind: 'typing' });
-    await transport.operateChat!('a@lid', { kind: 'typing' });
-    expect(sleeps).toEqual([1_000, 2_000]);
+    await expect(transport.subscribeChatPresence!('a@lid')).rejects.toMatchObject({ outcome: 'not_attempted' });
+    await expect(transport.operateChat!('a@lid', { kind: 'clear-presence' })).rejects.toMatchObject({ outcome: 'not_attempted' });
+    await transport.sendText('123@g.us', 'message');
+    expect(sleeps).toEqual([1_000]);
   });
 
   it('refuses messages when the process has no message pace', async () => {
@@ -313,6 +338,13 @@ describe('pace gate: "typing…" before sends (step 3)', () => {
     await transport.sendText('120363000000000001@g.us', 'one');
     await transport.sendText('120363000000000001@g.us', 'two');
     expect(calls).toEqual(['typing', 'send', 'send']);
+  });
+
+  it('does not simulate typing again for a console send', async () => {
+    const { transport, calls, sleeps } = typingAccount();
+    await withBotSendOrigin({ kind: 'operator' }, () => transport.sendText('123@g.us', 'message'));
+    expect(calls).toEqual(['send']);
+    expect(sleeps).toEqual([]);
   });
 
   it('skips typing for critical sends', async () => {

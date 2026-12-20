@@ -1,3 +1,13 @@
+import { archiveAvatarHintId } from '../../platform/chatEvents/chatEventContract';
+import { canEditArchivedMessage, canForwardArchivedMessage, editCaptionTypes, isPairedMessageAction, messageActionPair, pairedMessageAction, readMessageActionState } from '../../platform/chatState/messageActionState';
+import { chatAddresses } from '../../platform/chatState/chatAddresses';
+import { createRedisGroupSnapshotCache, type GroupSnapshotCache } from '../../platform/transport/groupSnapshotCache';
+import { sendComposerPresence } from './composerPresence';
+import { missingChatOrganization } from '../../platform/chatState/chatOrganizationStore';
+import { createChatOrganizationSeed } from './chatOrganizationSeed';
+import { ChatStateStore } from '../../platform/chatState/chatStateStore';
+import { createRedisChatEventPublisher, type ChatEventPublisher } from '../../platform/chatEvents/chatEvents';
+import { archiveLiveMessage } from '../../platform/chatEvents/liveArchive';
 import { bindConversationProvider } from '../../platform/pluginRuntime/runtime/conversationProvider';
 import { recoverHistory, scheduleRecovery } from '../../platform/chatArchive/historyRecovery';
 import { dispatchConversation } from '../../platform/bots/conversations';
@@ -25,7 +35,7 @@ import { createHash as favoriteStickerHash } from 'node:crypto';
 import { createHostPollCapabilities } from '../../platform/polls/hostPolls';
 import { operatorGroupControls,operatorGroupJoinSchema } from '../../platform/operatorConsole/whatsappOperations';
 import { matchesOperatorMessageEcho } from '../../platform/outbox/operatorMessageEcho';
-import { operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities, operateOperatorChat } from '../../platform/operatorConsole/whatsappOperations';
+import { composerPresenceKind, operatorChatIdSchema, chatOperationSchema, contactOperationSchema, operatorContactControls, operatorChatControlsForStatus, operatorAttachmentControls, operatorGroupCapabilities, operateOperatorChat } from '../../platform/operatorConsole/whatsappOperations';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { pluginCancellationSummary } from './pluginCancellationResults';
 import type { PluginCancellationResult } from '../../../packages/plugin-sdk/src/cancellations';
@@ -34,6 +44,7 @@ import { registerSubscriptions } from '../../adminBot/commands/subscriptions';
 import { archiveCourier, authorizeArrivalArchive, deliveryPlanner } from '../../platform/chatArchive/archiveCourier';
 import { archivedGroupHistoryReader, countArchivedGroupHistory } from '../../platform/chatArchive/archivedGroupHistory';
 import type { ReadArchivedGroupHistory } from '../../platform/transport/groupHistoryBundle';
+import { archiveSendQuoteResolver } from '../../platform/chatArchive/archiveSendQuote';
 import { chatArchiveNavigationUrl, createChatArchiveGroupUrlResolver } from '../../platform/chatArchive/chatArchiveGroupUrl';
 import { ChatArchiveNoticeService, chatArchiveScopeName } from '../../platform/chatArchive/chatArchiveNotice';
 import { SensitiveMessageSuppressionService } from '../../platform/chatArchive/sensitiveMessageSuppression';
@@ -373,8 +384,17 @@ async function main(): Promise<void> {
   const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
+  const chatEvents = createRedisChatEventPublisher(config.REDIS_URL, config.RUNTIME_BINDING_ID);
+  const avatarChanged = () => chatEvents.publish(archiveAvatarHintId, 'state');
+  const chatState = new ChatStateStore(prisma, config.RUNTIME_BINDING_ID, chatEvents);
+  const groupSnapshots = createRedisGroupSnapshotCache(config.REDIS_URL);
   const runtimeTransport = createRuntimeTransport(config, {
     restrictionDb: prisma,
+    groupSnapshots,
+    chatStateObserver: chatState,
+    onPictureChanged: async (wid, removedAt) => {
+      if (await chatArchive.requestChangedAvatar(wid, currentBotWid, removedAt)) avatarChanged();
+    },
     companion: await reserveCompanion(prisma, config.WHATSAPP_ACCOUNT_ID, config.WHATSAPP_SESSION_ID),
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     isIngressOpen: () => inboundIngress.isOpen(),
@@ -386,6 +406,7 @@ async function main(): Promise<void> {
     privateChatAliases,
     // Native history shares read the archive when this process's caches do not reach back far enough.
     readArchivedGroupHistory: async (group, window) => readArchivedGroupHistory ? readArchivedGroupHistory(group, window) : [],
+    resolveSendQuote: archiveSendQuoteResolver(prisma, config.RUNTIME_BINDING_ID),
     identityAddresses
   });
   identityAddresses.bindSource(runtimeTransport);
@@ -426,7 +447,7 @@ async function main(): Promise<void> {
   // Join requests WhatsApp reported or this bot approved: plugins are told an approved request from an add (arrivalKind.ts).
   const arrivalRequests = createRedisArrivalRequests(config.REDIS_URL);
   const transport: TransportAdapter = withApprovedRequestMemory(withPromotionPolicy(() => pluginEventDispatcher, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(originRecordingTransport, {
-    archive: chatArchive,
+    archive: chatArchive, chatEvents,
   }), {
     db: prisma,
     runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -445,8 +466,7 @@ async function main(): Promise<void> {
   });
   const queue = createJobQueue(config);
   const checkArchiveAfterReady = async (since: number) => {
-    await scheduleRecovery(queue, { kind: 'discover', session: config.WHATSAPP_SESSION_ID,
-      from: since, until: Date.now() });
+    await scheduleRecovery(queue, { kind: 'discover', session: config.WHATSAPP_SESSION_ID, from: since });
   };
   const lastSession = await prisma.whatsAppSession.findUnique({
     where: { id: config.WHATSAPP_SESSION_ID }, select: { disconnectedAt: true, readyAt: true }
@@ -799,7 +819,8 @@ async function main(): Promise<void> {
         body: sent.action.text,
         hasMedia: false,
         links: [],
-        ...(quotedMessageId ? { replyTo: { messageId: quotedMessageId } } : {}),
+        ...(quotedMessageId && !('quoteDropped' in sent.result && sent.result.quoteDropped === true)
+          ? { replyTo: { messageId: quotedMessageId } } : {}),
         mentions: [],
         context: chatId.endsWith('@g.us') ? 'group' : 'private'
       };
@@ -1846,22 +1867,26 @@ async function main(): Promise<void> {
   let outboxWorker: Awaited<ReturnType<typeof createOutboxDeliveryWorker>> | undefined;
   let runtimeDraining = false;
   let refreshingConversationAvatars = false;
-  const canRefreshConversationAvatars = () => !runtimeDraining && runtimeStatus.whatsappReady;
+  const canRefreshConversationAvatars = () => !runtimeDraining && !presentationInFlight && runtimeStatus.whatsappReady;
   const conversationAvatarTimer = setInterval(() => {
     const read = runtimeTransport.readProfilePicture?.bind(runtimeTransport);
     if (!read || refreshingConversationAvatars || !canRefreshConversationAvatars()) return;
     refreshingConversationAvatars = true;
-    void chatArchive.refreshRequestedAvatars(read, canRefreshConversationAvatars)
+    void chatArchive.refreshRequestedAvatars(read, canRefreshConversationAvatars, avatarChanged)
       .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Conversation avatar refresh deferred'))
       .finally(() => { refreshingConversationAvatars = false; });
   }, 30_000).unref();
   let presentationTimer: ReturnType<typeof setInterval> | undefined;
   let presentationInFlight = false;
-  const syncPresentation = () => {
+  const syncPresentation = (repairPicture = false) => {
     const ready = () => !runtimeDraining && runtimeStatus.whatsappReady && currentBotIdentityId !== undefined;
     if (!ready() || presentationInFlight) return;
     presentationInFlight = true;
-    void syncBotPresentation({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, transport, ready })
+    return syncBotPresentation({ db: prisma, accountId: config.WHATSAPP_ACCOUNT_ID, transport, ready, repairPicture,
+      storePicture: async (picture, syncedAt) => {
+        if (currentBotWid && await chatArchive.storeAccountAvatar(currentBotWid, picture, syncedAt)) avatarChanged();
+      }
+    })
       .catch(error => logger.warn({ error: describeRuntimeError(error) }, 'WhatsApp profile sync failed'))
       .finally(() => { presentationInFlight = false; });
   };
@@ -1903,6 +1928,9 @@ async function main(): Promise<void> {
       }
     }),
     runtimeActions: createRuntimeAdminActions({
+      groupSnapshots,
+      chatEvents,
+      chatState,
       groups: groupManager,
       accounts: accountManager,
       accountSession,
@@ -2014,6 +2042,13 @@ async function main(): Promise<void> {
     }
   };
 
+  const chatOrganizationSeed = createChatOrganizationSeed({
+    missing: () => missingChatOrganization(prisma, config.RUNTIME_BINDING_ID),
+    transport: runtimeTransport,
+    isReady: () => runtimeStatus.whatsappReady && !runtimeDraining,
+    onError: error => logger.warn({ error: describeRuntimeError(error) }, 'WhatsApp organization seed did not complete')
+  });
+
   const handleTransportReady = async (botWid: string, source: string, info?: TransportReadyInfo | undefined): Promise<void> => {
     if (runtimeDraining) {
       return;
@@ -2040,20 +2075,18 @@ async function main(): Promise<void> {
       }
       currentBotWid = normalizedBotWid;
       currentBotIdentityId = (await identityAddresses.resolveStableIdentity(normalizedBotWid)).identityId;
-      if (runtimeTransport.downloadProfilePicture) {
-        void chatArchive.refreshAccountProfilePicture(normalizedBotWid, wid => runtimeTransport.downloadProfilePicture!(wid))
-          .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Account profile picture refresh unavailable'));
-      }
       runtimeStatus.whatsappReady = true;
       runtimeStatus.state = 'ready';
+      chatOrganizationSeed.ready(normalizedBotWid);
       runtimeStatus.botWid = normalizedBotWid;
       runtimeStatus.lastReadyAt = new Date().toISOString();
       delete runtimeStatus.pairingCode;
       delete runtimeStatus.qrCode;
       delete runtimeStatus.lastError;
       flowEngine.markTransportReady();
-      syncPresentation();
-      presentationTimer ??= setInterval(syncPresentation, 30_000).unref();
+      void syncPresentation(true)?.then(() => chatArchive.queueAccountAvatar(normalizedBotWid))
+        .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Account profile picture refresh unavailable'));
+      presentationTimer ??= setInterval(() => { void syncPresentation(); }, 30_000).unref();
       const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
       if (runReadyHooks || source === 'ready-event') {
         void checkArchiveAfterReady(runtimeStatus.lastDisconnectedAt ? Date.parse(runtimeStatus.lastDisconnectedAt) : interruptedAt)
@@ -2490,7 +2523,9 @@ async function main(): Promise<void> {
     try {
       const result = await chatArchive.recoverPendingObjectStateUpdates(
         transport,
-        OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE
+        OBJECT_STATE_ARCHIVE_RECOVERY_BATCH_SIZE,
+        undefined,
+        chatId => chatEvents.publish(chatId, 'message')
       );
       if (result.supported && result.fetched > 0) {
         logger.info({ reason, ...result }, 'Recovered pending WhatsApp object state archive updates');
@@ -2545,13 +2580,13 @@ async function main(): Promise<void> {
     receivedAt?: Date
   ): Promise<ChatArchiveEligibleWriteResult | undefined> => {
     try {
-      return await chatArchive.archiveMessageIfEligible(message, {
+      return await archiveLiveMessage(chatArchive, message, {
         ...(receivedAt ? { receivedAt } : {}),
         downloadMedia: (messageId) => transport.downloadMedia(messageId),
         ...(transport.downloadProfilePicture
           ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
           : {})
-      });
+      }, chatEvents);
     } catch (error) {
       logger.warn({
         error,
@@ -3615,6 +3650,7 @@ async function main(): Promise<void> {
         await handleTransportReady(botWid, "ready-event", info);
       },
       onDisconnected: async (reason) => {
+        chatOrganizationSeed.cancel();
         currentBotWid = undefined;
         currentBotIdentityId = undefined;
         runtimeStatus.whatsappReady = false;
@@ -3649,6 +3685,12 @@ async function main(): Promise<void> {
         // Provider history and alternate event sources must be filtered before
         // admission, assistant memory, or any message ledger can persist bytes.
         if (!await sensitiveMessages.sanitize(message)) return;
+        if (observation.kind === 'content' && message.fromMe && message.fromPrimaryPhone) {
+          const addresses = await privateChatAliases(message.chatId);
+          const chatId = addresses.find(address => address.endsWith('@c.us')) ?? message.chatId;
+          await chatState.primaryPhoneMessage({ ...message, chatId: chatId.replace(/@s\.whatsapp\.net$/u, '@c.us') })
+            .catch(error => logger.warn({ error }, 'Could not record the primary phone read marker'));
+        }
         const receivedAt = new Date();
         let readReceiptCandidate: ReadReceiptCandidate | undefined;
         const admission = await admitInboundMessage({
@@ -3826,6 +3868,7 @@ async function main(): Promise<void> {
             }
           })
         });
+        observation.archived = admission.archived ?? false;
         observation.processingReceiptStatus = admission.outcome === 'processed' ? 'completed' : 'suppressed';
         observation.processingReceiptReason = admission.reason;
         if (admission.outcome !== 'processed') {
@@ -3875,6 +3918,8 @@ async function main(): Promise<void> {
           }, 'Poll vote was not eligible for the chat archive');
         }
         if (archiveResult?.archived) {
+          chatEvents.publish(archiveResult.chatId, 'message');
+          if (vote.fromMe === true) chatEvents.publish(archiveResult.chatId, 'message-state');
           await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, 'poll_vote');
         }
         if (routeDecision.disposition !== 'process') {
@@ -3935,6 +3980,7 @@ async function main(): Promise<void> {
           }, 'WhatsApp object state update was not eligible for the chat archive');
         }
         if (archiveResult?.archived) {
+          chatEvents.publish(archiveResult.chatId, 'message');
           await acknowledgeArchivedObjectStateUpdate(archiveResult.sourceWaMsgId, update.payload.kind);
         }
       },
@@ -4008,7 +4054,9 @@ async function main(): Promise<void> {
         await worker?.close();
         await assistantWorker?.close();
         await outboxWorker?.close();
+        chatOrganizationSeed.cancel();
         await transport.stop();
+        await chatOrganizationSeed.settled();
         await stopCrewContactDelivery();
         await pluginEventDispatcher?.shutdown();
         await queue.close();
@@ -4021,6 +4069,7 @@ async function main(): Promise<void> {
         await crewGroupPace.close();
         await crewGroupCooldown.close();
         await pluginEphemeralStores.close();
+        chatEvents.close();
         await botSendOrigins.close();
         await arrivalRequests.close();
         for (const registry of pluginDatabaseRegistries) {
@@ -4176,6 +4225,9 @@ const runtimeActionSchemas = {
 };
 
 function createRuntimeAdminActions(input: {
+  groupSnapshots: GroupSnapshotCache;
+  chatState: ChatStateStore;
+  chatEvents: ChatEventPublisher;
   groups: GroupManager;
   accounts: AccountManager;
   accountSession: AccountSessionBinding;
@@ -4207,6 +4259,7 @@ function createRuntimeAdminActions(input: {
   }): Promise<DismantleManagedGroupResult>;
   markWhatsappUnpaired: () => void;
 }): RuntimeAdminActionRegistry {
+  const pendingMessages = new Set<string>();
   return {
     async execute(actionId, body, onProgress) {
       switch (actionId) {
@@ -4219,7 +4272,13 @@ function createRuntimeAdminActions(input: {
           const chatControls=operatorChatControlsForStatus(status,supports);
           const messageKinds=['text','media','document','sticker','poll',...(supports('sendScheduledEvent')?['event']:[]),...(input.transport.sendStickerPack ? ['sticker-pack'] : []),...(input.transport.operateChat ? ['location','contacts'] : [])];
           const nativeProviders = (status?.components ?? []).filter(component => component.state !== 'unavailable' && (component.ready || component.state === 'idle')).map(component => ({providerId:component.providerId,ready:component.ready,methods:component.capabilities ?? []}));
-          return {nativeProviders,mentionOptions,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds,attachmentControls:operatorAttachmentControls.filter(control=>messageKinds.includes(control.messageKind))};
+          const quickReplies = supports('listQuickReplies') && status?.components.some(component =>
+            component.accountFeatures?.quickReplies === true);
+          return {nativeProviders,mentionOptions,quickReplies,refreshIntervalMs:5000,contactControls:operatorContactControls,chatControls,messageActions:chatControls.map(control=>control.id),groupControls:group?.canApproveMembers ? operatorGroupControls : [],canSend:group?.canSend ?? true,group,contactActions:Boolean(input.transport.operateContact),chatActions:supports('operateChat'),messageKinds,attachmentControls:operatorAttachmentControls.filter(control=>messageKinds.includes(control.messageKind))};
+        }
+        case 'operator.quickReplies': {
+          if (!input.transport.listQuickReplies) throw httpError(501, 'Quick replies are unavailable.');
+          return input.transport.listQuickReplies();
         }
         case 'operator.favoriteStickers': {
           const {offset}=z.object({offset:z.number().int().min(0).default(0)}).parse(body);
@@ -4242,13 +4301,35 @@ function createRuntimeAdminActions(input: {
           if (!input.transport.operateNativeAccount) throw httpError(501, 'Native account operations are unavailable.');
           return input.transport.operateNativeAccount(operation);
         }
+        case 'operator.presenceRead':
+        case 'operator.presenceSubscribe': {
+          const { chatId } = z.object({ chatId: operatorChatIdSchema }).parse(body);
+          const isGroup = chatId.endsWith('@g.us');
+          const identity = isGroup ? undefined : (await input.identityAddresses.resolvePersistedStableIdentities([chatId]))[0]?.resolution;
+          const addresses = [chatId, ...(identity?.aliases ?? [])];
+          if (actionId === 'operator.presenceSubscribe') {
+            if (isGroup || !input.transport.subscribeChatPresence) return {};
+            await input.chatState.presence.subscribe(addresses, () => input.transport.subscribeChatPresence!(identity?.deliveryChatId ?? chatId));
+            return {};
+          }
+          const presence = input.chatState.presence.read(addresses);
+          if (!isGroup || !presence.length) return presence;
+          const names = new Map((await input.identityAddresses.resolvePersistedStableIdentities(
+            presence.map(value => value.participant), 'whatsmeow', { skipConflicts: true }
+          )).map(match => [match.wid, match.resolution.displayName]));
+          return presence.map(value => ({ ...value, name: names.get(value.participant) }));
+        }
+        case 'operator.composerPresence': {
+          const { chatId, kind } = z.object({ chatId: operatorChatIdSchema, kind: composerPresenceKind }).parse(body);
+          await sendComposerPresence(input, chatId, kind);
+          return {};
+        }
         case 'operator.canSend': {
           const {chatId} = z.object({chatId:operatorChatIdSchema}).parse(body);
-          if(chatId.endsWith('@g.us')) {
-            const capability = await input.transport.getGroupCapabilities(chatId);
-            if(!capability.canSend) throw new Error('This WhatsApp account cannot send messages to this group.');
+          if (chatId.endsWith('@g.us') && !(await input.transport.getGroupCapabilities(chatId)).canSend) {
+            throw new Error('This WhatsApp account cannot send messages to this group.');
           }
-          return {allowed:true};
+          return { allowed: true, supportsRequiredQuotes: true };
         }
         case 'operator.contact': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:contactOperationSchema}).parse(body);
@@ -4272,6 +4353,10 @@ function createRuntimeAdminActions(input: {
           if (input.transport.operateNativeContact) {
             const profile = await input.transport.operateNativeContact(chatId, operation.kind);
             if (operation.kind === 'remove') await input.accounts.forgetSavedContact(chatId);
+            if (operation.kind === 'block' || operation.kind === 'unblock') {
+              if (typeof profile.blocked === 'boolean') input.chatEvents.publish(chatId, 'state');
+              return profile;
+            }
             if (operation.kind !== 'inspect') return profile;
             const commonGroups = await input.transport.operateContact?.(chatId, { kind: 'common-groups' }).catch(() => undefined);
             return { ...profile, ...(Array.isArray(commonGroups) ? { commonGroups } : {}) };
@@ -4283,6 +4368,9 @@ function createRuntimeAdminActions(input: {
         }
         case 'operator.chat': {
           const {chatId,operation} = z.object({chatId:operatorChatIdSchema,operation:chatOperationSchema}).parse(body);
+          if (operation.kind === 'typing' || operation.kind === 'recording' || operation.kind === 'clear-presence') {
+            throw httpError(400, 'Use the composer presence action.');
+          }
           if (operation.kind === 'past-members') {
             return operateGroupAdministration({
               transport: input.transport,
@@ -4300,6 +4388,13 @@ function createRuntimeAdminActions(input: {
               return input.transport.operateNativeChatSettings(chatId, { kind: 'inspect' });
             }
             return operateOperatorChat(input.transport, chatId, { kind: 'inspect' });
+          }
+          if (operation.kind === 'disappearing' && chatId.endsWith('@g.us')) {
+            if (!(await input.transport.getGroupCapabilities(chatId)).canChangeInfo) {
+              throw httpError(403, 'The WhatsApp account cannot change this group’s settings.');
+            }
+            await input.transport.setGroupDisappearingMessages(chatId, operation.durationSeconds);
+            return { completed: true };
           }
           if (operation.kind === 'direct-privacy' || operation.kind === 'disappearing' || operation.kind === 'mute' || operation.kind === 'unmute') {
             if (input.transport.operateNativeChatSettings) {
@@ -4368,48 +4463,102 @@ function createRuntimeAdminActions(input: {
           // Reactions and pins are read from the archive, which records every reaction and pin notice.
           if(operation.kind === 'pinned-messages') return input.chatArchive.getPinnedMessages(chatId);
           if(operation.kind === 'message') {
-            const archived = await input.db.waMessage.findFirst({where:{runtimeBindingId:input.config.RUNTIME_BINDING_ID,chatId,waMsgId:operation.messageId}});
-            if(!archived) throw new Error('Select a message recorded in this conversation.');
-            if(operation.action === 'reactions') return input.chatArchive.getMessageReactions(chatId, operation.messageId);
-            if (operation.action === 'react') {
-              const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
-              if (archived.fromMe && chatId.endsWith('@g.us')) {
-                const receipt = z.object({ reactionMessageId: z.string().min(1) }).safeParse(result);
-                // Only an authenticated console operation with an exact new provider receipt
-                // can mark an observation from a companion as manually sent.
-                const reactionId = receipt.success ? receipt.data.reactionMessageId : null;
-                if (reactionId || !operation.emoji || !['😂', '🤣'].includes(operation.emoji.replace(/\uFE0F/gu, ''))) {
-                  await input.db.waMessage.update({ where: { id: archived.id }, data: { operatorReactionId: reactionId, processedAt: new Date() } });
-                }
+            const aliases = chatId.endsWith('@g.us') ? undefined : await input.identityAddresses.savedPrivateAddresses(chatId);
+            const { expectedState, ...messageOperation } = operation;
+            const addresses = chatAddresses({ chatId, aliases: aliases ?? [] });
+            const archived = await input.db.waMessage.findFirst({ where: {
+              runtimeBindingId: input.config.RUNTIME_BINDING_ID, chatId: { in: addresses }, waMsgId: operation.messageId
+            }, include: { searchDocument: { select: { bodyText: true, redactedAt: true } } } });
+            if (!archived) throw httpError(404, 'Select a message recorded in this conversation.');
+            if (pendingMessages.has(archived.id)) throw httpError(409, 'A message action is already in progress.');
+            pendingMessages.add(archived.id);
+            try {
+              const disappearing = archived.archiveDisappearing === true;
+              const target = { runtimeBindingId: input.config.RUNTIME_BINDING_ID, addresses, waMsgId: archived.waMsgId, fromMe: archived.fromMe, disappearing };
+              const state = await readMessageActionState(input.db, target);
+              if (operation.action !== 'delete-local' && (state.deleted || archived.archiveDisposition !== 'user_content' ||
+                  archived.searchDocument?.redactedAt)) {
+                throw httpError(409, 'The message content is unavailable.');
               }
-              return result;
-            }
-            if(operation.action === 'vote') return operateOperatorChat(input.transport, chatId, {
-              kind: 'message', action: 'vote', messageId: operation.messageId, options: operation.options ?? []
-            }, archived.payloadJson);
-            if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
-              if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
-              if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
-              // The provider's in-memory message journal is empty after a restart.
-              // Retained archive media remains subject to its visibility/expiry checks.
-              const stored=await input.chatArchive.getVisibleStickerMessageDownload(chatId,operation.messageId);
-              const media=stored ? {filename:stored.media.filename ?? 'sticker.webp',mimeType:stored.media.mimeType ?? 'image/webp',buffer:stored.buffer} : await input.transport.downloadMedia(operation.messageId);
-              if(!media)throw new Error('Sticker media is unavailable.');
-              return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
-            }
-            if(operation.action === 'edit') {
-              if(!archived.fromMe) throw new Error('Only messages sent by this account can be edited.');
-              if(!input.transport.editMessage) throw new Error('Message editing is unavailable.');
-              await input.transport.editMessage(operation.messageId,operation.text!);return {completed:true};
-            }
-            if(operation.action === 'pin-message') {await input.transport.pinMessage(operation.messageId,operation.durationSeconds ?? 86400);return {completed:true};}
-            if(operation.action === 'unpin-message') {await input.transport.unpinMessage(operation.messageId);return {completed:true};}
-            if(operation.action === 'delete-everyone') {
-              if(!archived.fromMe && (!chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(chatId)).canDeleteMessages)) throw new Error('This account cannot delete that message for everyone.');
-              return input.transport.deleteMessage(operation.messageId);
+              if (operation.action === 'report-to-admins') {
+                if (!chatId.endsWith('@g.us') || archived.fromMe) throw httpError(400, 'Choose a received group message.');
+                await operateGroupAdministration({
+                  transport: input.transport,
+                  hasArchivedMessage: (groupId, messageId) => hasRuntimeArchivedMessage(input.db, input.config.RUNTIME_BINDING_ID, groupId, messageId)
+                }, chatId, { kind: 'report', messageId: archived.waMsgId });
+                return { completed: true };
+              }
+              if (isPairedMessageAction(operation.action)) {
+                const pair = messageActionPair[operation.action];
+                if (pair === 'pin' && !archived.chatId.endsWith('@g.us')) throw httpError(400, 'Message pinning is available only in group chats.');
+                if (pair === 'keep' && !disappearing) throw httpError(400, 'Only disappearing messages can be kept.');
+                if (expectedState !== undefined && (expectedState !== state.revisions[pair] ||
+                    pairedMessageAction(state, pair) !== operation.action)) {
+                  throw httpError(409, 'The message state changed. Open the message menu again.');
+                }
+                if (pair === 'pin') {
+                  const result = operation.action === 'pin-message'
+                    ? await input.transport.pinMessage(operation.messageId, operation.durationSeconds ?? 86400, { reportState: true })
+                    : await input.transport.unpinMessage(operation.messageId, { reportState: true });
+                  if (result) return result;
+                  logger.warn({ action: operation.action }, 'WhatsApp accepted a message action without a recording result');
+                  return { completed: true, state: 'unknown' };
+                }
+                return await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
+              }
+              if (operation.action === 'forward' && !canForwardArchivedMessage(archived)) {
+                throw httpError(409, 'This kind of message cannot be forwarded.');
+              }
+              if(operation.action === 'reactions') return input.chatArchive.getMessageReactions(archived.chatId, operation.messageId);
+              if (operation.action === 'react') {
+                const result = await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
+                if (archived.fromMe && archived.chatId.endsWith('@g.us')) {
+                  const receipt = z.object({ reactionMessageId: z.string().min(1) }).safeParse(result);
+                  // Only an authenticated console operation with an exact new provider receipt
+                  // can mark an observation from a companion as manually sent.
+                  const reactionId = receipt.success ? receipt.data.reactionMessageId : null;
+                  if (reactionId || !operation.emoji || !['😂', '🤣'].includes(operation.emoji.replace(/\uFE0F/gu, ''))) {
+                    await input.db.waMessage.update({ where: { id: archived.id }, data: { operatorReactionId: reactionId, processedAt: new Date() } });
+                  }
+                }
+                return result;
+              }
+              if(operation.action === 'vote') return operateOperatorChat(input.transport, archived.chatId, {
+                kind: 'message', action: 'vote', messageId: operation.messageId, options: operation.options ?? []
+              }, archived.payloadJson);
+              if(operation.action === 'favorite-sticker' || operation.action === 'unfavorite-sticker') {
+                if(!input.transport.setFavoriteStickers)throw new Error('Sticker favorites are unavailable.');
+                if(archived.messageType !== 'sticker')throw new Error('Select a sticker message.');
+                // The provider's in-memory message journal is empty after a restart.
+                // Retained archive media remains subject to its visibility/expiry checks.
+                const stored=await input.chatArchive.getVisibleStickerMessageDownload(archived.chatId,operation.messageId);
+                const media=stored ? {filename:stored.media.filename ?? 'sticker.webp',mimeType:stored.media.mimeType ?? 'image/webp',buffer:stored.buffer} : await input.transport.downloadMedia(operation.messageId);
+                if(!media)throw new Error('Sticker media is unavailable.');
+                return input.transport.setFavoriteStickers([{filename:media.filename ?? 'sticker.webp',mimeType:media.mimeType,buffer:media.buffer}],operation.action === 'favorite-sticker');
+              }
+              if(operation.action === 'edit') {
+                if (!canEditArchivedMessage(archived, archived.searchDocument?.bodyText ?? '')) {
+                  throw httpError(409, 'Only recent text or captions sent by this account can be edited.');
+                }
+                if(!input.transport.editMessage) throw new Error('Message editing is unavailable.');
+                await input.transport.editMessage(operation.messageId, operation.text!,
+                  editCaptionTypes.includes(archived.messageType) ? { editCaption: true } : undefined);
+                return { completed: true };
+              }
+              if(operation.action === 'delete-everyone') {
+                if(!archived.fromMe && (!archived.chatId.endsWith('@g.us') || !(await input.transport.getGroupCapabilities(archived.chatId)).canDeleteMessages)) throw new Error('This account cannot delete that message for everyone.');
+                return await input.transport.deleteMessage(operation.messageId);
+              }
+              return await operateOperatorChat(input.transport, archived.chatId, messageOperation as ChatOperation);
+            } finally {
+              pendingMessages.delete(archived.id);
             }
           }
-          return operateOperatorChat(input.transport,chatId,operation as ChatOperation);
+          const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
+          if ((operation.kind === 'clear' || operation.kind === 'delete') && objectValue(result).completed === true) {
+            input.chatEvents.publish(chatId, 'state');
+          }
+          return result;
         }
         case 'operator.archivedStickerOffer':
         case 'operator.archivedStickerSend': {
@@ -4590,9 +4739,13 @@ function createRuntimeAdminActions(input: {
         case 'group.leaveLive': {
           const parsed = runtimeActionSchemas.groupChat.parse(body);
           const startedAt = new Date();
+          if (!(await input.transport.getGroupCapabilities(parsed.chatId)).botIsMember) {
+            throw httpError(403, 'The WhatsApp account is no longer in this group.');
+          }
           await input.transport.leaveGroup(parsed.chatId);
           await input.groups.recordWhatsAppMembership(parsed.chatId, startedAt, 'LEFT');
           await input.groups.markLeft(parsed.chatId);
+          input.chatEvents.publish(parsed.chatId, 'state');
           return { chatId: parsed.chatId, left: true };
         }
         case 'group.dismantle': {
@@ -4737,7 +4890,9 @@ function createRuntimeAdminActions(input: {
         }
         case 'chatArchive.delete': {
           const parsed = runtimeActionSchemas.chatArchiveDelete.parse(body);
-          return input.chatArchive.deleteChat(parsed.chatId);
+          const deleted = await input.chatArchive.deleteChat(parsed.chatId);
+          if (deleted.deletedMessages || deleted.deletedChat) input.chatEvents.publish(deleted.chatId, 'message');
+          return deleted;
         }
         case 'account.refreshContacts':
           return { count: await input.accounts.refreshContacts(input.transport) };

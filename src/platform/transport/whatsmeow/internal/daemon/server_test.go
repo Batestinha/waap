@@ -154,6 +154,31 @@ func TestAddedByMemberWithoutAddressIsNeverTheSender(t *testing.T) {
 	}
 }
 
+func TestPictureChangedEventPreservesAddressAndRemoval(t *testing.T) {
+	at := time.Date(2026, 12, 18, 23, 53, 0, 0, time.UTC)
+	for _, test := range []struct {
+		server string
+		want   string
+		remove bool
+	}{
+		{types.DefaultUserServer, "123@c.us", false},
+		{types.HiddenUserServer, "123@lid", true},
+		{types.GroupServer, "123@g.us", true},
+		{types.BroadcastServer, "", false},
+	} {
+		got := pictureChangedEvent(&events.Picture{JID: types.NewJID("123", test.server), Timestamp: at, Remove: test.remove})
+		if test.want == "" {
+			if got != nil {
+				t.Fatalf("unexpected picture event for %s: %+v", test.server, got)
+			}
+			continue
+		}
+		if got == nil || got.Type != "picture" || got.ChatID != test.want || got.PictureRemoved != test.remove || got.At != at.Format(time.RFC3339Nano) {
+			t.Fatalf("unexpected picture event for %s: %+v", test.server, got)
+		}
+	}
+}
+
 func TestEventsStreamFlushesInitialComment(t *testing.T) {
 	server := NewServer(Config{})
 	httpServer := httptest.NewServer(server.Handler())

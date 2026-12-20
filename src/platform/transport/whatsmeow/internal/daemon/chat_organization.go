@@ -2,24 +2,70 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
+
+	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
+type chatOrganizationBatch struct {
+	mu      sync.Mutex
+	pending []rpc.ChatOrganizationAction
+	timer   *time.Timer
+}
+
+func (s *Server) queueChatOrganization(action rpc.ChatOrganizationAction) {
+	batch := &s.chatOrganizationBatch
+	batch.mu.Lock()
+	defer batch.mu.Unlock()
+	batch.pending = append(batch.pending, action)
+	if len(batch.pending) >= chatObservationBatchSize {
+		s.flushChatOrganizationLocked()
+	} else if batch.timer == nil {
+		batch.timer = time.AfterFunc(50*time.Millisecond, s.flushChatOrganization)
+	}
+}
+
+func (s *Server) flushChatOrganization() {
+	batch := &s.chatOrganizationBatch
+	batch.mu.Lock()
+	defer batch.mu.Unlock()
+	s.flushChatOrganizationLocked()
+}
+
+func (s *Server) flushChatOrganizationLocked() {
+	batch := &s.chatOrganizationBatch
+	if batch.timer != nil {
+		batch.timer.Stop()
+		batch.timer = nil
+	}
+	if len(batch.pending) != 0 {
+		s.publish(rpc.Event{Type: "chat_organization", ChatOrganization: batch.pending})
+		batch.pending = nil
+	}
+}
+
 type nativeOrganizationSnapshot struct {
-	version   uint64
-	favorites []types.JID
-	lists     map[string]*waSyncAction.LabelEditAction
-	members   map[string]map[types.JID]bool
+	businessLabels *bool
+	version        uint64
+	startedAt      int64
+	actions        []rpc.ChatOrganizationAction
+	favorites      []types.JID
+	lists          map[string]*waSyncAction.LabelEditAction
+	members        map[string]map[types.JID]bool
 }
 
 type nativeOrganizationRequest struct {
@@ -28,6 +74,16 @@ type nativeOrganizationRequest struct {
 	ListID  string
 	Name    string
 	Enabled *bool
+}
+
+func writeOrganizationError(w http.ResponseWriter, err error) {
+	if errors.Is(err, whatsmeow.ErrAppStateRateLimited) {
+		writeJSON(w, http.StatusTooManyRequests, rpc.ErrorResponse{
+			Message: err.Error(), Code: "rate_overlimit", Outcome: "not_attempted",
+		})
+		return
+	}
+	writeProviderError(w, err)
 }
 
 func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, client *whatsmeow.Client, jid types.JID, request nativeOrganizationRequest) {
@@ -46,13 +102,13 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 	favorite := request.Kind == "chat-favorites" || request.Kind == "set-chat-favorite"
 	snapshot, err := s.readNativeOrganization(ctx, client, favorite)
 	if err != nil {
-		writeProviderError(w, err)
+		writeOrganizationError(w, err)
 		return
 	}
 
 	switch request.Kind {
 	case "chat-favorites":
-		writeJSON(w, http.StatusOK, map[string]any{"favorite": slices.Contains(snapshot.favorites, jid), "complete": true})
+		writeJSON(w, http.StatusOK, map[string]any{"favorite": slices.Contains(snapshot.favorites, jid), "complete": true, "organization": organizationSnapshot(snapshot, true)})
 	case "set-chat-favorite":
 		if request.Enabled == nil {
 			writeError(w, http.StatusBadRequest, "a favorite selection is required")
@@ -68,18 +124,23 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 			}
 			s.chatFavoritesSnapshot = nil
 			if err := client.SetChatFavoritesAtVersion(ctx, favorites, snapshot.version); err != nil {
-				writeProviderError(w, err)
+				writeOrganizationError(w, err)
 				return
 			}
 			fresh, err := s.readNativeOrganization(ctx, client, true)
-			if err != nil || !slices.Equal(fresh.favorites, favorites) {
+			if err != nil {
+				writeOrganizationError(w, err)
+				return
+			}
+			if !slices.Equal(fresh.favorites, favorites) {
 				writeError(w, http.StatusConflict, "WhatsApp did not return the expected favorites order")
 				return
 			}
+			snapshot = fresh
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"favorite": *request.Enabled, "complete": true})
+		writeJSON(w, http.StatusOK, map[string]any{"favorite": *request.Enabled, "complete": true, "organization": organizationSnapshot(snapshot, true)})
 	case "chat-lists":
-		writeJSON(w, http.StatusOK, map[string]any{"items": organizationListsForChat(snapshot, jid), "complete": true})
+		writeJSON(w, http.StatusOK, map[string]any{"items": organizationListsForChat(snapshot, jid), "complete": true, "organization": organizationSnapshot(snapshot, false)})
 	case "set-chat-list-member":
 		if request.Enabled == nil || !isPersonalChatList(snapshot.lists[request.ListID]) {
 			writeError(w, http.StatusBadRequest, "choose a current personal chat list and membership")
@@ -88,16 +149,21 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 		if snapshot.members[request.ListID][jid] != *request.Enabled {
 			s.chatListsSnapshot = nil
 			if err := client.SendAppStateAtVersion(ctx, appstate.BuildLabelChat(jid, request.ListID, *request.Enabled), snapshot.version); err != nil {
-				writeProviderError(w, err)
+				writeOrganizationError(w, err)
 				return
 			}
 			fresh, err := s.readNativeOrganization(ctx, client, false)
-			if err != nil || fresh.members[request.ListID][jid] != *request.Enabled {
+			if err != nil {
+				writeOrganizationError(w, err)
+				return
+			}
+			if fresh.members[request.ListID][jid] != *request.Enabled {
 				writeError(w, http.StatusConflict, "WhatsApp did not confirm the requested list membership")
 				return
 			}
+			snapshot = fresh
 		}
-		writeGroupSettingsMutationOK(w)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "organization": organizationSnapshot(snapshot, false)})
 	case "create-chat-list", "rename-chat-list", "delete-chat-list":
 		id, action, err := prepareChatListEdit(snapshot, request)
 		if err != nil {
@@ -106,16 +172,20 @@ func (s *Server) handleChatOrganization(w http.ResponseWriter, r *http.Request, 
 		}
 		s.chatListsSnapshot = nil
 		if err := client.EditChatListAtVersion(ctx, id, action, snapshot.version); err != nil {
-			writeProviderError(w, err)
+			writeOrganizationError(w, err)
 			return
 		}
 		fresh, err := s.readNativeOrganization(ctx, client, false)
-		if err != nil || (action.GetDeleted() && isPersonalChatList(fresh.lists[id])) ||
+		if err != nil {
+			writeOrganizationError(w, err)
+			return
+		}
+		if (action.GetDeleted() && isPersonalChatList(fresh.lists[id])) ||
 			(!action.GetDeleted() && (!isPersonalChatList(fresh.lists[id]) || fresh.lists[id].GetName() != action.GetName())) {
 			writeError(w, http.StatusConflict, "WhatsApp did not confirm the requested list change")
 			return
 		}
-		writeGroupSettingsMutationOK(w)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "organization": organizationSnapshot(fresh, false)})
 	}
 }
 
@@ -133,15 +203,25 @@ func (s *Server) readNativeOrganization(ctx context.Context, client *whatsmeow.C
 		return *cache, nil
 	}
 
+	startedAt := time.Now().UnixMilli()
 	events, version, err := client.ReadChatOrganization(ctx, favorites)
 	if err != nil {
 		return nil, err
 	}
 	state := &nativeOrganizationSnapshot{
-		version: version, lists: make(map[string]*waSyncAction.LabelEditAction),
+		version: version, startedAt: startedAt, actions: make([]rpc.ChatOrganizationAction, 0), lists: make(map[string]*waSyncAction.LabelEditAction),
 		members: make(map[string]map[types.JID]bool),
 	}
+	if !favorites {
+		state.businessLabels = proto.Bool(isBusinessAccount(client))
+	}
 	for _, event := range events {
+		if action := mapChatOrganizationAction(event); action != nil && (action.Kind == "favorites") == favorites {
+			if !isBusinessAccount(client) {
+				action.BusinessLabel = nil
+			}
+			state.actions = append(state.actions, *action)
+		}
 		switch {
 		case len(event.Index) == 1 && event.Index[0] == "favorites" && event.GetFavoritesAction() != nil:
 			state.favorites = nil
@@ -170,6 +250,55 @@ func (s *Server) readNativeOrganization(ctx context.Context, client *whatsmeow.C
 	return state, nil
 }
 
+func mapChatOrganizationAction(event *events.AppState) *rpc.ChatOrganizationAction {
+	action := &rpc.ChatOrganizationAction{At: max(event.GetTimestamp(), 0)}
+	switch {
+	case len(event.Index) == 1 && event.Index[0] == "favorites" && event.GetFavoritesAction() != nil:
+		chats := make([]string, 0, len(event.GetFavoritesAction().GetFavorites()))
+		for _, favorite := range event.GetFavoritesAction().GetFavorites() {
+			jid, err := types.ParseJID(favorite.GetID())
+			if err != nil || jid.IsEmpty() {
+				return nil
+			}
+			chats = append(chats, jid.ToNonAD().String())
+		}
+		action.Kind, action.Chats = "favorites", &chats
+	case len(event.Index) == 2 && event.Index[0] == appstate.IndexLabelEdit && event.GetLabelEditAction() != nil:
+		action.Kind, action.ID = "list", event.Index[1]
+		label := event.GetLabelEditAction()
+		if isPersonalChatList(label) {
+			action.Name = proto.String(label.GetName())
+		} else if isBusinessChatLabel(label) {
+			action.BusinessLabel = &rpc.ChatOrganizationBusinessLabel{Name: label.GetName(), Color: label.Color}
+		}
+	case len(event.Index) >= 3 && event.Index[0] == appstate.IndexLabelAssociationChat && event.GetLabelAssociationAction() != nil:
+		jid, err := types.ParseJID(event.Index[2])
+		if err != nil || jid.IsEmpty() || event.GetLabelAssociationAction().Labeled == nil {
+			return nil
+		}
+		action.Kind, action.ID, action.ChatID = "membership", event.Index[1], jid.ToNonAD().String()
+		action.Member = event.GetLabelAssociationAction().Labeled
+	default:
+		return nil
+	}
+	return action
+}
+
+func organizationSnapshot(snapshot *nativeOrganizationSnapshot, favorites bool) map[string]any {
+	collection := "lists"
+	if favorites {
+		collection = "favorites"
+	}
+	result := map[string]any{
+		"collection": collection, "version": strconv.FormatUint(snapshot.version, 10),
+		"startedAt": snapshot.startedAt, "actions": snapshot.actions,
+	}
+	if snapshot.businessLabels != nil {
+		result["businessLabels"] = *snapshot.businessLabels
+	}
+	return result
+}
+
 func organizationListsForChat(snapshot *nativeOrganizationSnapshot, chat types.JID) []map[string]any {
 	rows := make([]map[string]any, 0)
 	for id, action := range snapshot.lists {
@@ -181,6 +310,20 @@ func organizationListsForChat(snapshot *nativeOrganizationSnapshot, chat types.J
 		return strings.Compare(left["name"].(string), right["name"].(string))
 	})
 	return rows
+}
+
+func isBusinessChatLabel(action *waSyncAction.LabelEditAction) bool {
+	if action == nil || action.GetDeleted() || strings.TrimSpace(action.GetName()) == "" {
+		return false
+	}
+	switch action.GetType() {
+	case waSyncAction.LabelEditAction_BUSINESS:
+		return true
+	case waSyncAction.LabelEditAction_NONE, waSyncAction.LabelEditAction_PREDEFINED:
+		return action.Color != nil || action.PredefinedID != nil
+	default:
+		return false
+	}
 }
 
 func isPersonalChatList(action *waSyncAction.LabelEditAction) bool {

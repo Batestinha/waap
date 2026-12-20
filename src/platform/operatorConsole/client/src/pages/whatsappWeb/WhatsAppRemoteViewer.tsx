@@ -6,7 +6,7 @@ import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { ArrowLeft, Keyboard, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Keyboard, Eye, Lock, MonitorOff, MousePointer2, TriangleAlert } from "../../components/ActionSymbols";
 import { ChevronDown, Menu } from "#ui/icons";
 import { setViewerCredential, viewerApi } from './viewerConnection';
 import { errorMessage, withQueryParams } from '../../api/client';
@@ -102,7 +102,7 @@ export function WhatsAppRemoteViewer(props: {
   const [connection, setConnection] = useState('');
   const linkedMedia = Boolean(status?.mediaAvailable);
   const capabilities = status?.viewerCapabilities ?? {
-    openPhoneChat: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
+    openPhoneChat: false, openChatPanel: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
   };
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = !props.paused && mode === 'interactive' && controlledHere && status?.running === true;
@@ -403,7 +403,7 @@ export function WhatsAppRemoteViewer(props: {
         ? <WhatsAppWebMedia key={'media:' + viewerId + connection + status?.display} viewerId={viewerId} controller={canSendInput}
             capabilities={{ ...capabilities, display: capabilities.display && previewReady }} target={frameBoxRef.current} events={workspaceEvents} /> : null}
       {status?.running && connection && !props.paused && <WhatsAppWebTools key={'tools:' + viewerId + connection + status.display}
-        viewerId={viewerId} controller={canSendInput} imageClipboard={capabilities.imageClipboard}
+        viewerId={viewerId} controller={canSendInput} imageClipboard={capabilities.imageClipboard} android={onDevice}
         surface={frameBoxRef.current} />}
       <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput}
         android={onDevice && capabilities.fileDrop} />
@@ -437,7 +437,7 @@ export function WhatsAppRemoteViewer(props: {
       ) : props.toolbarTarget ? createPortal(modeSwitch, props.toolbarTarget) : null}
       {status?.compactLayout === 'unavailable' ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title="Compact layout needs an update; showing desktop layout." /> : null}
       {props.handoff ? <div className="whatsapp-web-native-handoff">
-        {onDevice && (!capabilities.openPhoneChat || props.handoff.panel !== 'chat' ||
+        {onDevice && !capabilities.openChatPanel && (!capabilities.openPhoneChat || props.handoff.panel !== 'chat' ||
             !/^[1-9]\d{6,14}@(s\.whatsapp\.net|c\.us)$/.test(props.handoff.chatId))
           ? <BodyText type="secondary">This shortcut is unavailable on the Primary device. Choose Web to open it.</BodyText>
           : <>
@@ -449,7 +449,7 @@ export function WhatsAppRemoteViewer(props: {
               method: 'POST', bodyJson: { action: 'open-chat-panel', viewerId, ...props.handoff }
             }).then(result => {
               if (result.reached === 'info' && props.handoff?.panel !== 'info') {
-                void toast.info('Group or contact info is open. The requested control may depend on the linked client.');
+                void toast.info('Group or contact info is open. The requested control depends on the active WhatsApp app.');
               }
             }).catch(error => toast.error(errorMessage(error))).finally(() => setHandoffBusy(false));
           }}>Open requested WhatsApp panel</Button>
@@ -464,6 +464,7 @@ export function WhatsAppRemoteViewer(props: {
       <div
         ref={frameBoxRef}
         className={`whatsapp-web-frame-shell ${canSendInput ? 'interactive' : ''}`}
+        data-display={onDevice ? 'primary-device' : 'web'}
         tabIndex={0}
         onContextMenu={(event) => { if (canSendInput) event.preventDefault(); }}
         onPointerDown={(event) => {
@@ -763,17 +764,20 @@ function imagePoint(event: MouseEvent<HTMLElement>): { x: number; y: number } | 
 }
 
 function imagePointFromElement(element: HTMLElement, clientX: number, clientY: number): { x: number; y: number } | null {
-  const video = element.querySelector<HTMLVideoElement>('video.whatsapp-web-media-video.decoded');
-  if (video?.videoWidth && video.videoHeight) {
-    return remotePoint(video.getBoundingClientRect(), { width: video.videoWidth, height: video.videoHeight }, { x: clientX, y: clientY });
-  }
   const image = element.querySelector<HTMLImageElement>('img.whatsapp-web-frame');
-  if (!image) return null;
-  const rect = image.getBoundingClientRect();
-  return remotePoint(rect, {
+  const previewViewport = image ? {
     width: Number(image.dataset.viewportWidth) || image.naturalWidth,
     height: Number(image.dataset.viewportHeight) || image.naturalHeight
-  }, {x:clientX, y:clientY});
+  } : null;
+  const client = { x: clientX, y: clientY };
+  const video = element.querySelector<HTMLVideoElement>('video.whatsapp-web-media-video.decoded');
+  if (video?.videoWidth && video.videoHeight) {
+    const raster = { width: video.videoWidth, height: video.videoHeight };
+    // Web reuses the CSS viewport reported in the JPEG preview. Primary's raw video tracks the device pixels.
+    const viewport = element.dataset.display === 'web' && previewViewport ? previewViewport : raster;
+    return remotePoint(video.getBoundingClientRect(), viewport, client, raster);
+  }
+  return image && previewViewport ? remotePoint(image.getBoundingClientRect(), previewViewport, client) : null;
 }
 
 function mouseButton(button: number): 'left' | 'middle' | 'right' {

@@ -9,7 +9,7 @@ export type TransportMethodName = {
 /** Native operations of the whatsmeow daemon (it once shared some with the retired WhatsApp Web provider). */
 const WHATSMEOW_NATIVE_METHODS = [
   'sendNativeAlbumPart', 'sendNativePrompt', 'operateNativeAccount', 'operateNativeContact', 'operateNativeChatSettings',
-  'operateNativeGroupSettings', 'canRenderNativeCarousel', 'sendNativeWebMessage', 'operateContact', 'operateChat'
+  'operateNativeGroupSettings', 'canRenderNativeCarousel', 'sendNativeWebMessage', 'operateContact', 'operateChat', 'subscribeChatPresence'
 ] as const;
 
 export const TRANSPORT_METHOD_NAMES = [
@@ -35,6 +35,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'syncChatHistory',
   'prepareChatHistoryForArchive',
   'getChatMessages',
+  'getArchiveRecoveryMessages',
   'getChatHistoryForArchive',
   'getPendingObjectStateUpdates',
   'acknowledgeObjectStateUpdates',
@@ -65,6 +66,7 @@ export const TRANSPORT_METHOD_NAMES = [
   'saveContactToAddressBook',
   'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
   'getAppStateStatus',
+  'listQuickReplies',
   'createGroup',
   'createCommunitySubgroupCandidate',
   'createCommunity',
@@ -169,11 +171,12 @@ export const OPTIONAL_TRANSPORT_METHOD_NAMES = [
   'getQuotedMessageChain',
   'getKnownChats',
   'deleteArchiveShadows',
+  'getArchiveRecoveryMessages',
   'pruneArchiveShadows',
   'sendStickerPack',
   'sendContacts',
   'setFavoriteStickers', 'listFavoriteStickers', 'getFavoriteSticker',
-  'getAppStateStatus'
+  'getAppStateStatus', 'listQuickReplies'
 ] as const satisfies readonly TransportMethodName[];
 
 export const TRANSPORT_LIFECYCLE_METHOD_NAMES = [

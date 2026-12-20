@@ -1,3 +1,9 @@
+import { archiveLinkPreviewSchema } from '../transport/archiveMessageContent';
+import type { MessageMarks } from '../chatState/messageMarkerReads';
+import { archiveAvatarToken } from './archiveAvatarChoice';
+import type { DeliveryTick } from '../chatState/chatStateStore';
+import { ARCHIVE_DELIVERY_FRAME_HASH, ARCHIVE_DELIVERY_FRAME_SCRIPT } from './chatArchiveDeliveryFrame';
+import { archiveDeliveryLabels } from './chatArchivePendingFrame';
 import { createHash } from 'node:crypto';
 import { archiveCopy } from '@topomare/archive-ui/copy';
 import { whatsAppFormattingCss, whatsAppTextHtml } from '@topomare/archive-ui/whatsapp-format';
@@ -257,7 +263,19 @@ export function isChatArchiveExportPartLimitError(error: unknown): error is Chat
 }
 
 /** Owner-console extension; never supplied to public archive exports. */
-export interface OperatorArchiveMessageContext { providerMessageId:string; sender?:string; senderName:string; fromMe:boolean }
+type OperatorDeliveryTicks = ReadonlyMap<string, { documentId: string; status: DeliveryTick | undefined }>;
+export interface OperatorPollCard {
+  maximum: number;
+  closed: boolean;
+  options: ReadonlyMap<string, { name: string; selected: boolean }>;
+}
+interface OperatorArchiveRowState {
+  documentId: string;
+  marks: MessageMarks;
+  poll?: OperatorPollCard | undefined;
+  ownReaction?: string | undefined;
+}
+export interface OperatorArchiveMessageContext { providerMessageId:string; providerKey?: string | undefined; requestId?: string | undefined; sender?:string | undefined; senderName:string; fromMe:boolean }
 export class ChatArchiveExportService {
   constructor(
     private readonly archive: ChatArchiveService,
@@ -269,6 +287,8 @@ export class ChatArchiveExportService {
   /** Render an already authorized, sanitized selection. This path performs no archive
    * selection or identity authorization and cannot broaden the supplied rows. */
   async exportAuthorizedMessages(input: {
+    operatorDelivery?: ReadonlyMap<string, DeliveryTick> | undefined;
+    operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
     operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
     chatId: string; chatTitle: string; format: 'html' | 'pdf';
     messages: ChatArchiveSearchResult[]; maxBytes?: number | undefined;
@@ -340,11 +360,27 @@ export class ChatArchiveExportService {
     const filename = input.snippet ? `${safeFilename(input.chatTitle)}-archive-snippet.${input.format}` : coverage.completeness === 'partial'
       ? `${safeFilename(input.chatTitle)}-archive-partial.${input.format}`
       : `${safeFilename(input.chatTitle)}-archive.${input.format}`;
+    const operatorDelivery = input.format === 'html' && input.presentation === 'embedded' && !input.mediaBrowser
+      && input.operatorMessageContexts && input.operatorDelivery
+      ? new Map(messages.flatMap(message => {
+          const documentId = message.searchDocumentId;
+          const context = input.operatorMessageContexts?.get(documentId);
+          if (!context?.fromMe) return [];
+          const status = input.operatorDelivery?.get(documentId) ?? (context.requestId ? 'sent' : undefined);
+          return [[input.deferredMedia ? documentId : message.waMsgId, { documentId, status }] as const];
+        }))
+      : undefined;
     const prepared: PreparedChatArchiveExport = {
       renderInput: { format: input.format, chatTitle: input.chatTitle, chatId: input.chatId, actorWid: '',
         snippet: input.snippet,
         order: input.order, presentation: input.presentation, locale: input.locale, mediaBrowser: input.mediaBrowser,
         viewerIdentityIds, privateViewerPerspective: input.privateViewerPerspective,
+        operatorDelivery,
+        operatorRowState: input.format === 'html' && input.presentation === 'embedded' && !input.mediaBrowser
+          && input.operatorMessageContexts && input.operatorDelivery && input.operatorRowState ? new Map(messages.flatMap(message => {
+            const state = input.operatorRowState?.get(message.searchDocumentId);
+            return state ? [[input.deferredMedia ? message.searchDocumentId : message.waMsgId, state] as const] : [];
+          })) : undefined,
         operatorMessageContexts: input.operatorMessageContexts, generatedAt: input.generatedAt ?? new Date(), messageCount: messages.length, coverage, messages: transcript, embeddedMedia,
         ...(input.offerStickerSend === false ? { offerStickerSend: false } : {}),
         ...(deferred ? { linkedMediaUrlForId: (id: string) => `archive-deferred:${id}` } : {}) },
@@ -390,7 +426,7 @@ export class ChatArchiveExportService {
       return this.exportChat({ ...input, query: undefined, fullTranscript: true });
     }
     const rows = await this.archive.getMessageDetails({
-      chatId: input.chatId, searchDocumentIds: selection.searchDocumentIds, stateAsOf: input.snapshotAt
+      chatId: input.chatId, searchDocumentIds: selection.searchDocumentIds, stateAsOf: input.snapshotAt, snapshotAt: input.snapshotAt
     });
     const byId = new Map(rows.map(row => [row.searchDocumentId, row]));
     const messages = selection.searchDocumentIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
@@ -1274,6 +1310,8 @@ interface ArchiveRenderPart extends ChatArchiveExportDocumentPart {
 }
 
 interface ArchiveRenderInput {
+  operatorDelivery?: OperatorDeliveryTicks | undefined;
+  operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   snippet?: ArchiveSnippetPresentation | undefined;
   order?: 'asc' | 'desc' | undefined;
@@ -1524,7 +1562,10 @@ function renderTextExport(input: ArchiveRenderInput): string {
     const formText=native?.kind==='form-offer'?[native.prompt.title,native.prompt.body,...native.prompt.fields.map(f=>f.label+' — '+f.choices.map(c=>c.title).join(', ')),native.prompt.footer].filter(Boolean).join('\n')
       :native?.kind==='form-response'?formAnswerRows(native).map(row=>row.label+' — '+row.value).join('\n'):undefined;
     const object = formText===undefined ? renderObjectViewText(message) : '';
-    return `[${archiveDate(message.timestamp, input.locale)}] ${message.author.name}: ${formText??text}${object}${reply}${media}${reactions}`;
+    const forwarded = forwardedLabel(message, input.locale);
+    const preview = message.archiveContent?.linkPreview;
+    const link = preview ? '\n  ' + [preview.title, preview.description, preview.url].filter(Boolean).join(' · ') : '';
+    return `[${archiveDate(message.timestamp, input.locale)}] ${message.author.name}: ${forwarded ? forwarded + '\n  ' : ''}${formText??text}${link}${object}${reply}${media}${reactions}`;
   });
   return `${header.join('\n')}\n\n${body.join('\n')}`;
 }
@@ -1552,7 +1593,9 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
   const messagePage = new Map(messagePages.flatMap((messages, pageIndex) =>
     messages.map((message) => [message, pageIndex + 1] as const)
   ));
-  const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy({ mediaBlobs: embedded });
+  const contentSecurityPolicy = chatArchiveHtmlContentSecurityPolicy({
+    mediaBlobs: embedded, additionalScriptHash: input.operatorDelivery ? ARCHIVE_DELIVERY_FRAME_HASH : undefined
+  });
   return `<!doctype html>
 <html lang="${input.locale ?? 'en'}" data-archive-embedded="${embedded}" data-archive-media-browser="${input.mediaBrowser === true}" data-archive-show-messages="${text.showMessages}" data-archive-page-label="${text.page}" data-archive-return-page="${text.returnPage}" data-archive-preview-unavailable="${text.previewUnavailable}" data-archive-initial-order="${input.order ?? 'desc'}">
 <head>
@@ -1567,6 +1610,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     body { font-family: "Segoe UI", "Liberation Sans", Arial, sans-serif; margin: 0; color: var(--text); background: var(--app); }
     main { max-width: 1000px; min-height: 100vh; margin: 0 auto; padding: 0 24px 32px; background-color: var(--chat); background-image: radial-gradient(circle at 18px 18px, rgba(161,184,171,.045) 1.2px, transparent 1.4px), radial-gradient(circle at 4px 42px, rgba(161,184,171,.03) 1px, transparent 1.3px); background-size: 52px 52px, 64px 64px; }
     html[data-archive-embedded="true"] main { max-width: none; padding: 8px; }
+    html.archive-following-latest { overflow-anchor: none; }
     body { font-family: Inter, system-ui, sans-serif; }
     header { position: static; margin: 0 -24px 20px; padding: 18px 24px; background: #1c2e25; border-bottom: 1px solid var(--line); }
     h1 { font-size: 22px; margin: 0 0 6px; }
@@ -1584,6 +1628,7 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .system .message { max-width: min(100%, 340px); background: #1c2e25; border: 1px solid var(--line); }
     .avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 50%; object-fit: cover; background: #294737; }
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
+    .archive-live-avatar { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 12px; font-weight: 700; }
     .message-menu-button { display:none; position:absolute; top:2px; right:2px; width:24px; height:24px; padding:0; border:0; border-radius:5px; color:var(--muted); background:var(--incoming); font:20px system-ui; cursor:pointer; opacity:0; }
     .archive-icon-tooltip { position:fixed; z-index:200; max-width:calc(100vw - 8px); padding:4px 8px; border-radius:4px; background:var(--text); color:var(--app); font:13px/20px Inter,system-ui,sans-serif; pointer-events:none; }
@@ -1617,7 +1662,31 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .archive-hosted-controls .message-menu-button { display:block; }
     .message:hover .message-menu-button,.message-menu-button:focus-visible { opacity:1; }
     .archive-hosted-controls .message { padding: 6px; }
+    .archive-react-button { position:absolute; inset-inline-start:calc(100% + 4px); inset-block-start:4px; min-width:24px; min-height:24px; padding:0; border:0; border-radius:6px; color:var(--text); background:var(--incoming); font:18px system-ui; cursor:pointer; opacity:0; }
+    .outgoing .archive-react-button { inset-inline:auto calc(100% + 4px); }
+    .archive-selecting :is(.archive-react-button, .message-menu-button) { display:none; }
+    .message-row:hover .archive-react-button, .message-row:focus-within .archive-react-button { opacity:1; }
+    button.reaction, .archive-visual [role="button"] { cursor:pointer; }
+    .reaction.archive-own-reaction { outline:1px solid var(--accent); outline-offset:-1px; }
+    .reaction.archive-own-reaction::after { content:" ✓"; }
+    .archive-selecting .message-row { cursor:pointer; position:relative; padding-inline-start:32px; user-select:none; }
+    .archive-selecting .message-row > .archive-run-content, .archive-selecting .message-row > .message { pointer-events:none; }
+    .archive-select-message { position:absolute; inset-inline-start:0; inset-block-start:5px; width:24px; height:24px; padding:0; border:1px solid var(--muted); border-radius:50%; color:transparent; background:var(--incoming); cursor:pointer; }
+    .archive-select-message[aria-pressed="true"] { color:var(--text); background:var(--outgoing); border-color:var(--accent); }
+    .archive-selection-notice:not(:empty) { position:fixed; z-index:200; inset:auto 8px 8px; width:fit-content; margin-inline:auto; padding:8px 12px; border:1px solid var(--line); border-radius:8px; color:var(--text); background:var(--notice); }
+    .object-option label { display:flex; align-items:center; gap:6px; cursor:pointer; }
+    .object-option input { accent-color:var(--accent); }
+    .archive-poll-submit, .archive-poll-clear { margin:4px 4px 0 0; padding:4px 8px; border:1px solid var(--line); border-radius:6px; color:var(--text); background:var(--incoming); cursor:pointer; }
+    :is(.archive-react-button, button.reaction, .archive-select-message, .archive-poll-submit, .archive-poll-clear, .archive-visual [role="button"]):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+    @media(hover:none) { .archive-react-button { display:none; } }
+    @media(max-width:480px) { .archive-react-button, .outgoing .archive-react-button { inset-inline:auto 30px; inset-block-start:2px; } }
     @media(hover:none) { .message-menu-button { opacity:1; } }
+    .archive-forwarded { color: currentColor; opacity: .8; font-size: .85em; font-style: italic; margin-bottom: 4px; }
+    a.archive-link-preview { display: flex; align-items: center; gap: 8px; max-width: 24rem; width: 100%; padding: 6px; margin-bottom: 5px; background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 6px; color: inherit; text-decoration: none; white-space: normal; }
+    a.archive-link-preview:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .archive-link-preview img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; }
+    .archive-link-preview span { display: block; min-width: 0; overflow-wrap: anywhere; }
+    .archive-link-preview small { display: block; opacity: .85; }
     .message-head { display: flex; gap: 10px; align-items: baseline; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
     .author { color: #87d7b4; font-weight: 600; }
     .outgoing .author { color: #d5f1e1; }
@@ -1638,7 +1707,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
     .reaction-event-emoji { margin-top: 7px; text-align: center; font-family: "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif; font-size: 22px; }
     .object-event-transition { margin-top: 7px; color: #a1b8ab; font-size: 12px; }
     .object-event-value { margin-top: 7px; text-align: center; font-weight: 600; }
-    .object-card { margin-top: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: #162b21; }
+    .object-card { margin-top: 7px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: #162b21; white-space: normal; }
+    .object-card > div:not([class]) { white-space: pre-wrap; }
     .quote .object-card { width: 100%; margin-top: 7px; white-space: normal; }
     .object-title { font-weight: 700; margin-bottom: 5px; }
     .object-option { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; border-top: 1px solid var(--line); }
@@ -1765,7 +1835,26 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       html:not(.archive-enhanced) main #archive-view-media:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-newest:target ~ #media-panel, html:not(.archive-enhanced) main #archive-view-media-oldest:target ~ #media-panel { display: block !important; }
     }
   </style>
-  <style id="archive-avatar-assets">${renderAvatarAssetCss(avatarAssets)}</style>
+  ${input.operatorRowState ? `<style>
+    .archive-message-marks { display: inline-flex; gap: 3px; align-items: center; }
+    .archive-message-marks svg { display: block; width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .archive-message-marks [hidden] { display: none; }
+  </style>` : ''}
+  ${input.operatorDelivery ? `<style>
+    .archive-delivery:not([hidden]) { display: inline-block; inline-size: 1.5em; text-align: center; color: var(--muted); line-height: 1; user-select: none; }
+    .archive-delivery::before { content: "✓✓"; letter-spacing: -.3em; padding-inline-end: .3em; }
+    .archive-delivery[data-status="sent"]::before { content: "✓"; letter-spacing: normal; padding-inline-end: 0; }
+    .archive-delivery[data-status="read"] { color: #51c7f0; }
+    .message > .archive-delivery:not([hidden]) { display: block; block-size: 1em; margin-inline-start: auto; }
+    .archive-pending-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .35rem; margin-block-start: .2rem; color: var(--muted); font-size: .75rem; }
+    .archive-pending-clock { position: relative; }
+    .archive-delivery.archive-pending-clock::before { content: ""; position: absolute; inset: 50% auto auto 50%; translate: -50% -50%; box-sizing: border-box; inline-size: .8rem; block-size: .8rem; border: 1px solid currentColor; border-radius: 50%; padding: 0; }
+    .archive-pending-clock::after { content: ""; position: absolute; inset: 24% 32% 48% 48%; border-inline-start: 1px solid currentColor; border-block-end: 1px solid currentColor; }
+    .archive-pending-status:empty { display: none; }
+    [data-archive-pending-status="failed"] .archive-pending-status { justify-content: flex-start; }
+    .archive-pending-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+    .archive-pending-actions button { padding: .2rem .45rem; border: 1px solid currentColor; border-radius: .35rem; font: inherit; color: inherit; background: transparent; cursor: pointer; }
+  </style>` : ''}<style id="archive-avatar-assets">${renderAvatarAssetCss(avatarAssets)}</style>
 </head>
 <body>
   <main>
@@ -1790,6 +1879,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       ${renderSnippetGap(input, 'before')}
       <div class="archive-message-pages" id="archive-message-pages" data-page-size="${DEFAULT_CHAT_ARCHIVE_HTML_TIMELINE_ENTRIES_PER_PAGE}">
       ${messagePages.map((messages, index) => renderHtmlMessagePage({
+        operatorDelivery: input.operatorDelivery,
+        operatorRowState: input.operatorRowState,
         operatorMessageContexts: input.operatorMessageContexts,
         messages,
         pageNumber: index + 1,
@@ -1818,7 +1909,8 @@ function renderHtmlExport(input: ArchiveRenderInput): string {
       )).join('\n')}</div>
     </section>
   </main>
-  <script>${CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT}</script>
+  <script>${CHAT_ARCHIVE_HTML_ENHANCEMENT_SCRIPT}</script>${input.operatorDelivery ? `
+  <script>${ARCHIVE_DELIVERY_FRAME_SCRIPT}</script>` : ''}
 </body>
 </html>`;
 }
@@ -1871,6 +1963,8 @@ function renderHtmlAgeOrderControls(timelineEntryCount: number, locale?: 'en' | 
 }
 
 function renderHtmlMessagePage(input: {
+  operatorDelivery?: OperatorDeliveryTicks | undefined;
+  operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   locale?: 'en' | 'pt-PT' | undefined;
   messages: ChatArchiveTranscriptMessage[];
@@ -1893,6 +1987,8 @@ function renderHtmlMessagePage(input: {
     ${navigation}
     <div class="archive-message-page-entries">
       ${input.messages.map((message, pageIndex) => renderHtmlTimelineEntry({
+        operatorDelivery: input.operatorDelivery,
+        operatorRowState: input.operatorRowState,
         operatorMessageContexts: input.operatorMessageContexts,
         message,
         showDay: pageIndex === 0
@@ -1911,6 +2007,8 @@ function renderHtmlMessagePage(input: {
 }
 
 function renderHtmlTimelineEntry(input: {
+  operatorDelivery?: OperatorDeliveryTicks | undefined;
+  operatorRowState?: ReadonlyMap<string, OperatorArchiveRowState> | undefined;
   operatorMessageContexts?: ReadonlyMap<string,OperatorArchiveMessageContext> | undefined;
   message: ChatArchiveTranscriptMessage;
   showDay: boolean;
@@ -1922,17 +2020,25 @@ function renderHtmlTimelineEntry(input: {
   locale?: 'en' | 'pt-PT' | undefined;
 }): string {
   const day = input.message.timestamp.toISOString().slice(0, 10);
-  const operatorContext=input.message.kind==='message'?input.operatorMessageContexts?.get(input.message.id):undefined;
+  const operatorContext = input.message.kind === 'message' ? input.operatorMessageContexts?.get(input.message.id) : undefined;
+  const deletion = input.operatorRowState?.has(input.message.id) && ['message_deleted', 'revoked'].includes(input.message.type);
+  const deletedMessage = deletion ? input.message.reply?.messageId : undefined;
   const domId = input.message.kind === 'reaction-event' && input.message.reactionEvent?.lineKey
     ? input.message.reactionEvent.lineKey
     : input.message.id;
   const reactionTarget = input.message.reactionEvent?.lineTargetId;
-  const liveAttrs = `${input.message.liveRefresh ? ' data-archive-live-target="refresh"' : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
+  const objectEvent = input.message.objectStateEvent?.event;
+  const stateOrder = objectEvent ? ` data-archive-state-kind="${objectEvent.eventKind}" data-archive-state-source="${escapeHtml(objectEvent.sourceWaMsgId)}"${
+    objectEvent.receivedAt ? ` data-archive-state-received="${objectEvent.receivedAt.getTime()}"` : ''
+  }` : '';
+  const liveTarget = input.message.liveArrival ? 'arrival' : input.message.liveRefresh ? 'refresh' : undefined;
+  const liveAttrs = `${liveTarget ? ` data-archive-live-target="${liveTarget}"` : ''}${input.message.contentSync ? ' data-archive-content-sync="1"' : ''}${input.message.reactionSync ? ' data-archive-reaction-sync="1"' : ''}${reactionTarget ? ` data-archive-reaction-key="${escapeHtml(input.message.reactionEvent?.lineKey ?? domId)}" data-archive-reaction-target="${escapeHtml(reactionTarget)}"` : ''}`;
   const speakerKey = input.message.speakerIdentityId ?? input.message.author.reference
     ?? (input.message.author.name || input.message.id);
-  const speaker = !input.linkedMediaUrlForId || input.message.direction === 'system' ? '' : createHash('sha256')
+  const speaker = !input.linkedMediaUrlForId || input.message.direction === 'system' ? ''
+    : operatorContext?.fromMe ? 'own' : createHash('sha256')
     .update(speakerKey).digest('hex').slice(0, 12);
-  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
+  return `<div class="archive-timeline-entry"${input.linkedMediaUrlForId ? ` data-archive-message-id="${escapeHtml(domId)}" data-archive-message-kind="${input.message.kind}"${domId !== input.message.id ? ` data-archive-sort-id="${escapeHtml(input.message.id)}"` : ''}${stateOrder}${speaker ? ` data-archive-speaker="${speaker}"` : ''}${liveAttrs}${deletion && !deletedMessage ? ' data-archive-deleted=""' : ''}${deletedMessage ? ` data-archive-deleted-message="${escapeHtml(deletedMessage)}"` : ''}${operatorContext ? ` data-archive-menu-context="${escapeHtml(JSON.stringify(operatorContext))}"` : ''}${input.message.kind === 'message' ? ` data-archive-copy-text="${escapeHtml(input.message.text)}"` : ''}` : ''}${input.message.kind === 'message' ? ` data-archive-message-type="${escapeHtml(input.message.type)}"` : ''} data-archive-index="${input.timelineIndex}" data-archive-timestamp="${input.message.timestamp.getTime()}" data-archive-day="${day}" tabindex="-1">
     <div class="day"${input.showDay ? '' : ' hidden'}>${escapeHtml(archiveDate(new Date(`${day}T00:00:00Z`), input.locale, true))}</div>
     ${renderHtmlMessage(
       input.message,
@@ -1940,7 +2046,9 @@ function renderHtmlTimelineEntry(input: {
       input.linkedMediaUrlForId,
       input.avatarAssets,
       input.locale,
-      input.offerStickerSend, Boolean(operatorContext)
+      input.offerStickerSend, Boolean(operatorContext),
+      input.message.kind === 'message' ? input.operatorDelivery?.get(input.message.id) : undefined,
+      input.message.kind === 'message' ? input.operatorRowState?.get(input.message.id) : undefined
     )}
   </div>`;
 }
@@ -2009,6 +2117,12 @@ function renderPdfHtmlExport(input: ArchiveRenderInput): string {
     .avatar-image { background-position: center; background-repeat: no-repeat; background-size: cover; }
     .avatar-fallback { display: grid; place-items: center; color: #c5d9d0; font-size: 11pt; font-weight: 700; }
     ${renderAvatarAssetCss(avatarAssets)}
+    .archive-forwarded { color: currentColor; opacity: .8; font-size: .85em; font-style: italic; margin-bottom: 4px; }
+    a.archive-link-preview { display: flex; align-items: center; gap: 8px; max-width: 24rem; width: 100%; padding: 6px; margin-bottom: 5px; background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 6px; color: inherit; text-decoration: none; white-space: normal; }
+    a.archive-link-preview:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    .archive-link-preview img { width: 48px; height: 48px; object-fit: cover; border-radius: 4px; }
+    .archive-link-preview span { display: block; min-width: 0; overflow-wrap: anywhere; }
+    .archive-link-preview small { display: block; opacity: .85; }
     .message-head { break-after: avoid; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: #a1b8ab; font-size: 11pt; margin-bottom: 3px; }
     .author { color: #87d7b4; font-weight: 700; }
     .outgoing .author { color: #d5f1e1; }
@@ -2092,7 +2206,9 @@ function renderHtmlMessage(
   avatarAssets: Map<string, string>,
   locale?: 'en' | 'pt-PT',
   offerStickerSend?: boolean,
-  operatorForm = false
+  operatorForm = false,
+  delivery?: { documentId: string; status: DeliveryTick | undefined },
+  operatorState?: OperatorArchiveRowState
 ): string {
   if (message.reactionEvent) {
     return renderReactionEvent(message, avatarAssets, Boolean(linkedMediaUrlForId), locale);
@@ -2100,15 +2216,51 @@ function renderHtmlMessage(
   if (message.objectStateEvent) {
     return renderObjectStateEvent(message, avatarAssets, Boolean(linkedMediaUrlForId));
   }
-  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale, offerStickerSend, operatorForm);
+  const body = renderHtmlMessageBody(message, embeddedMedia, linkedMediaUrlForId, locale, offerStickerSend, operatorForm, operatorState?.poll);
   const article = `<article class="message">
     ${renderSearchMatch(message, locale)}
-    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
+    <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}${operatorState ? renderMessageMarks(operatorState, locale) : ''}</div>
+    ${renderForwardedLabel(message, locale)}
     ${renderReply(message, Boolean(linkedMediaUrlForId))}
     <div class="body">${body}</div>
-    ${renderReactions(message)}
+    ${renderReactions(message, operatorState?.ownReaction)}${delivery ? renderDeliveryTick(delivery.documentId, delivery.status, locale) : ''}
   </article>`;
   return renderBubbleRow(message.direction, message.author, article, avatarAssets);
+}
+
+function forwardedLabel(message: ChatArchiveTranscriptMessage, locale?: ArchiveLocale): string {
+  const many = (message.archiveContent?.forwardingScore ?? 0) >= 4;
+  if (!many && !message.archiveContent?.forwarded) return '';
+  if (locale === 'pt-PT') return many ? 'Reencaminhada muitas vezes' : 'Reencaminhada';
+  return many ? 'Forwarded many times' : 'Forwarded';
+}
+
+function renderForwardedLabel(message: ChatArchiveTranscriptMessage, locale?: ArchiveLocale): string {
+  const label = forwardedLabel(message, locale);
+  return label ? `<div class="archive-forwarded">${label}</div>` : '';
+}
+
+function renderLinkPreview(message: ChatArchiveTranscriptMessage): string {
+  const preview = archiveLinkPreviewSchema.safeParse(message.archiveContent?.linkPreview).data;
+  if (!preview) return '';
+  return `<a class="archive-link-preview" href="${escapeHtml(preview.url)}" target="_blank" rel="noreferrer">${preview.thumbnailJpeg
+    ? `<img alt="" src="data:image/jpeg;base64,${escapeHtml(preview.thumbnailJpeg)}">` : ''}<span>${preview.title
+    ? `<strong>${escapeHtml(preview.title)}</strong>` : ''}${preview.description
+    ? `<small>${escapeHtml(preview.description)}</small>` : ''}<small>${escapeHtml(new URL(preview.url).host)}</small></span></a>`;
+}
+
+function renderMessageMarks(state: OperatorArchiveRowState, locale?: ArchiveLocale): string {
+  const pt = locale === 'pt-PT';
+  const expiry = state.marks.pinExpiresAt;
+  return `<span class="archive-message-marks" data-archive-marks="${escapeHtml(state.documentId)}">
+    <span role="img" aria-label="${pt ? 'Com estrela' : 'Starred'}" data-archive-star${state.marks.starred ? '' : ' hidden'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"/></svg></span>
+    <span role="img" aria-label="${pt ? 'Afixada' : 'Pinned'}" data-archive-pin="${expiry ?? ''}"${expiry ? '' : ' hidden'}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M5 17h14v-2l-3-3V5h2V3H6v2h2v7l-3 3Z"/></svg></span>
+  </span>`;
+}
+
+function renderDeliveryTick(id: string, tick: DeliveryTick | undefined, locale?: 'en' | 'pt-PT'): string {
+  const attributes = tick ? `data-status="${tick}" role="img" aria-label="${archiveDeliveryLabels[locale ?? 'en'][tick]}"` : 'role="img" hidden';
+  return `<span class="archive-delivery" data-archive-delivery="${escapeHtml(id)}" ${attributes}></span>`;
 }
 
 import { formAnswerRows } from '../whatsappControls/nativeContent';
@@ -2175,7 +2327,8 @@ function renderHtmlMessageBody(
   linkedMediaUrlForId: ((mediaId: string) => string) | undefined,
   locale?: 'en' | 'pt-PT',
   offerStickerSend?: boolean,
-  operatorForm = false
+  operatorForm = false,
+  operatorPoll?: OperatorPollCard
 ): string {
   const form=renderNativeForm(message,locale==='pt-PT',operatorForm);
   const blocks = form ? [form] : message.text
@@ -2183,8 +2336,10 @@ function renderHtmlMessageBody(
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
+  const preview = renderLinkPreview(message);
+  if (preview) blocks.unshift(preview);
   if (!form && message.objectView && !(message.objectView.kind === 'interactive_response' && message.text)) {
-    blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId), offerStickerSend }));
+    blocks.push(renderObjectViewHtml(message, 'defer', { locale, hosted: Boolean(linkedMediaUrlForId), offerStickerSend, operatorPoll }));
   }
   const claimed = claimedArchiveMediaIds(message.objectView);
   for (const media of mediaForMessage(message)) {
@@ -2212,6 +2367,7 @@ function renderPdfMessage(
   const article = `<article class="message">
     ${renderSearchMatch(message, locale)}
     <div class="message-head"><span class="author">${escapeHtml(message.author.name)}</span>${archiveTime(message.timestamp, locale)}</div>
+    ${renderForwardedLabel(message, locale)}
     ${renderReply(message)}
     <div class="body">${body}</div>
     ${renderReactions(message)}
@@ -2226,6 +2382,8 @@ function renderPdfMessageBody(message: ChatArchiveTranscriptMessage, embeddedMed
     : message.media.length === 0
       ? [`<span class="message-kind">${escapeHtml(message.typeLabel)}</span>`]
       : [];
+  const preview = renderLinkPreview(message);
+  if (preview) blocks.unshift(preview);
   if (!form && message.objectView && !(message.objectView.kind === 'interactive_response' && message.text)) {
     blocks.push(renderObjectViewHtml(message, 'omit'));
   }
@@ -2240,8 +2398,9 @@ function renderReply(message: ChatArchiveTranscriptMessage, hosted = false): str
     return '';
   }
   const author = message.reply.author?.name ?? 'Original message';
-  const tag = hosted ? 'button' : 'div';
-  const attributes = hosted
+  const linked = hosted && !message.reply.unavailable;
+  const tag = linked ? 'button' : 'div';
+  const attributes = linked
     ? ` type="button" class="quote quote-link" data-archive-host-action="show-message" data-archive-message-id="${escapeHtml(message.reply.messageId)}"`
     : ' class="quote"';
   return `<${tag}${attributes}>
@@ -2433,7 +2592,7 @@ function renderStickerPackSummaryHtml(
 function renderObjectViewHtml(
   message: ChatArchiveTranscriptMessage,
   images: ArchiveCardImageMode = 'defer',
-  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined; offerStickerSend?: boolean | undefined } = {}
+  options: { locale?: 'en' | 'pt-PT' | undefined; hosted?: boolean | undefined; offerStickerSend?: boolean | undefined; operatorPoll?: OperatorPollCard | undefined } = {}
 ): string {
   const view = message.objectView;
   if (!view) {
@@ -2442,27 +2601,31 @@ function renderObjectViewHtml(
   if (view.kind === 'sticker_pack') {
     return renderStickerPackHtml(message, view, images, options);
   }
-  return renderObjectViewValueHtml(view, images);
+  return renderObjectViewValueHtml(view, images, options.operatorPoll);
 }
 
 type ArchiveCardImageMode = 'defer' | 'omit';
 
 function renderObjectViewValueHtml(
   view: Exclude<NonNullable<ChatArchiveTranscriptMessage['objectView']>, { kind: 'sticker_pack' }>,
-  images: ArchiveCardImageMode = 'defer'
+  images: ArchiveCardImageMode = 'defer',
+  operatorPoll?: OperatorPollCard
 ): string {
   switch (view.kind) {
     case 'poll': {
       const options = view.options.map((option) => {
         const voters = option.voters.map((voter) => voter.displayName ?? voter.wid).join(', ');
-        return `<div class="object-option"${voters ? ` title="${escapeHtml(voters)}"` : ''}><span>${option.ordinal}. ${escapeHtml(option.name)}</span><strong>${option.voteCount}</strong></div>`;
+        const choice = operatorPoll?.options.get(option.id);
+        const attributes = choice ? ` data-archive-poll-option-key="${escapeHtml(option.id)}" data-archive-poll-option-name="${escapeHtml(choice.name)}" data-archive-poll-selected="${choice.selected}" data-archive-poll-option-ordinal="${option.ordinal}"` : '';
+        return `<div class="object-option"${attributes}${voters ? ` title="${escapeHtml(voters)}"` : ''}><span>${option.ordinal}. ${escapeHtml(option.name)}</span><strong>${option.voteCount}</strong></div>`;
       }).join('');
       const selectionRule = view.selectableOptionsCount === 1
         ? 'Choose one option'
         : view.selectableOptionsCount > 1
           ? `Choose up to ${view.selectableOptionsCount}`
           : 'Multiple selections allowed';
-      return `<section class="object-card">
+      const attributes = operatorPoll ? ` data-archive-poll-max="${operatorPoll.maximum}" data-archive-poll-multiple="${operatorPoll.maximum !== 1}" data-archive-poll-closed="${operatorPoll.closed}"` : '';
+      return `<section class="object-card"${attributes}>
         <div class="object-title">Poll · ${escapeHtml(view.question)}</div>
         <div class="meta">${escapeHtml(selectionRule)} · ${view.totalVoters} voter${view.totalVoters === 1 ? '' : 's'}${view.endsAt ? ` · Ends ${escapeHtml(view.endsAt)}` : ''}</div>
         ${options}
@@ -2680,11 +2843,12 @@ function renderBubbleRow(
 
 function renderAvatar(identity: ChatArchiveTranscriptIdentity, avatarAssets: Map<string, string>): string {
   const avatarClass = identity.avatarDataUrl ? avatarAssets.get(identity.avatarDataUrl) : undefined;
-  if (avatarClass) {
-    return `<span class="avatar avatar-image ${avatarClass}" role="img" aria-label="${escapeHtml(`${identity.name} profile picture`)}"></span>`;
-  }
   const initial = Array.from(identity.name.trim())[0]?.toLocaleUpperCase() ?? '?';
-  return `<span class="avatar avatar-fallback" aria-label="${escapeHtml(identity.name)}">${escapeHtml(initial)}</span>`;
+  const live = identity.avatarIdentityId ? ` data-archive-avatar-key="${archiveAvatarToken(identity.avatarIdentityId)}" data-archive-avatar-initial="${escapeHtml(initial)}"` : '';
+  if (avatarClass) {
+    return `<span class="avatar avatar-image ${avatarClass}"${live} role="img" aria-label="${escapeHtml(`${identity.name} profile picture`)}"></span>`;
+  }
+  return `<span class="avatar avatar-fallback"${live} aria-label="${escapeHtml(identity.name)}">${escapeHtml(initial)}</span>`;
 }
 
 function collectAvatarAssets(messages: ChatArchiveTranscriptMessage[]): Map<string, string> {
@@ -2725,13 +2889,13 @@ function replyText(reply: NonNullable<ChatArchiveTranscriptMessage['reply']>): s
   return 'Original message unavailable';
 }
 
-function renderReactions(message: ChatArchiveTranscriptMessage): string {
+function renderReactions(message: ChatArchiveTranscriptMessage, ownReaction?: string): string {
   if (message.reactions.length === 0) {
     return '';
   }
   const chips = message.reactions.map((reaction) => {
     const reactors = reaction.reactors.map(identityName).join(', ');
-    return `<span class="reaction" title="${escapeHtml(reactors)}"><span class="reaction-emoji">${escapeHtml(reaction.emoji)}</span> ${reaction.reactors.length}</span>`;
+    return `<span class="reaction"${ownReaction === reaction.emoji ? ' data-archive-own-reaction="true"' : ''} title="${escapeHtml(reactors)}"><span class="reaction-emoji">${escapeHtml(reaction.emoji)}</span> ${reaction.reactors.length}</span>`;
   });
   return `<div class="reactions">${chips.join('')}</div>`;
 }
@@ -2880,7 +3044,7 @@ function renderHtmlMediaItem(
     <div class="message-head"><span class="author">${escapeHtml(entry.message.author.name)}</span>${archiveTime(entry.message.timestamp, locale)}</div>
     <div>${escapeHtml(mediaDisplayName(entry.media))}</div>
     <div class="media-actions">${showMessage}${download}</div>
-    ${entry.message.text ? `<div class="meta">${text.caption}: ${whatsAppTextHtml(entry.message.text, { inline: true })}</div>` : ''}
+    ${entry.message.text ? `<div class="meta">${text.caption}: <span data-archive-media-caption>${whatsAppTextHtml(entry.message.text, { inline: true })}</span></div>` : ''}
   </article>`;
 }
 

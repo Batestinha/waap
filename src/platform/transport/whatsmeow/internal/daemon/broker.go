@@ -56,6 +56,9 @@ func (b *Broker) Publish(event rpc.Event) bool {
 		case ch <- event:
 			accepted = true
 		default:
+			if event.Type == "chat_presence" {
+				continue
+			}
 			delete(b.subscribers, id)
 			close(ch)
 		}
@@ -63,7 +66,7 @@ func (b *Broker) Publish(event rpc.Event) bool {
 	if accepted {
 		return true
 	}
-	if len(b.backlog) >= brokerBacklogCapacity {
+	if event.Type == "chat_presence" || len(b.backlog) >= brokerBacklogCapacity {
 		return false
 	}
 	b.backlog = append(b.backlog, event)

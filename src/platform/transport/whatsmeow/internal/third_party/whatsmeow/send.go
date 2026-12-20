@@ -130,6 +130,10 @@ type SendResponse struct {
 
 	// The chat JID the message was actually sent to.
 	Chat types.JID
+
+	// WABP: the number of people targeted by a group send, excluding this account.
+	// Nil means no reliable total is available.
+	RecipientCount *int
 }
 
 // SendRequestExtra contains the optional parameters for SendMessage.
@@ -193,6 +197,12 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
 		err = ErrClientIsNil
 		return
 	}
+	// WABP: report accepted sends after releasing the send lock.
+	defer func() {
+		if err == nil && resp.RecipientCount != nil {
+			cli.dispatchEvent(&events.GroupMessageSent{Chat: resp.Chat, ID: resp.ID, RecipientCount: *resp.RecipientCount})
+		}
+	}()
 	var req SendRequestExtra
 	if len(extra) > 1 {
 		err = errors.New("only one extra parameter may be provided to SendMessage")
@@ -302,6 +312,7 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
 		}
 	}
 
+	groupRecipientCount := -1 // WABP: unknown until the group encryption targets are available.
 	var groupParticipants []types.JID
 	var cachedData *groupMetaCache
 	if to.Server == types.GroupServer || to.Server == types.BroadcastServer {
@@ -313,6 +324,7 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
 				return
 			}
 			groupParticipants = cachedData.Members
+			extraParams.groupRecipientCount = &groupRecipientCount
 			// TODO this is fairly hacky, is there a proper way to determine which identity the message is sent with?
 			if cachedData.AddressingMode == types.AddressingModeLID {
 				ownID = cli.getOwnLID()
@@ -484,6 +496,9 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
 			delete(cli.userDevicesCache, to)
 			cli.userDevicesCacheLock.Unlock()
 		}
+	}
+	if err == nil && groupRecipientCount >= 0 {
+		resp.RecipientCount = &groupRecipientCount
 	}
 	return
 }
@@ -761,11 +776,12 @@ func (cli *Client) sendNewsletter(
 }
 
 type nodeExtraParams struct {
-	botNode         *waBinary.Node
-	metaNode        *waBinary.Node
-	additionalNodes *[]waBinary.Node
-	addressingMode  types.AddressingMode
-	peerRecipientPN types.JID
+	botNode             *waBinary.Node
+	metaNode            *waBinary.Node
+	additionalNodes     *[]waBinary.Node
+	addressingMode      types.AddressingMode
+	peerRecipientPN     types.JID
+	groupRecipientCount *int // WABP: optional observation for SendResponse.
 }
 
 func (cli *Client) sendGroup(
@@ -838,6 +854,18 @@ func (cli *Client) sendGroup(
 	timings.Send = time.Since(start)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to send message node: %w", err)
+	}
+	if extraParams.groupRecipientCount != nil {
+		if targets, ok := node.GetOptionalChildByTag("participants"); ok {
+			devices := make([]types.JID, 0, len(targets.GetChildren()))
+			for _, target := range targets.GetChildren() {
+				jid, _ := target.Attrs["jid"].(types.JID)
+				devices = append(devices, jid)
+			}
+			*extraParams.groupRecipientCount = countGroupRecipients(devices, cli.getOwnID(), cli.getOwnLID(), func(pns []types.JID) (map[types.JID]types.JID, error) {
+				return cli.Store.LIDs.GetManyLIDsForPNs(ctx, pns)
+			})
+		}
 	}
 	return phash, data, nil
 }

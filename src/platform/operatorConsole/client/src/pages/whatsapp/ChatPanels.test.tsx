@@ -15,23 +15,23 @@ const host: PanelHost = {
 };
 
 function panels(query: string) {
-  return renderToStaticMarkup(element(MemoryRouter, { initialEntries: ['/chats?' + query] },
+  const html = renderToStaticMarkup(element(MemoryRouter, { initialEntries: ['/chats?' + query] },
     element(ChatPanelList, { host, slots: host.panels })));
+  return Array.from(html.matchAll(/<button [^>]*aria-expanded="(true|false)"[^>]*>(.*?)<\/button>/gs),
+    ([, expanded, content = '']) => [content.replace(/<[^>]+>/g, ''), expanded === 'true']);
 }
 
 describe('chat tool links', () => {
   beforeAll(() => vi.stubGlobal('React', React));
   afterAll(() => vi.unstubAllGlobals());
   it('opens only the requested child of a shared heading, even when the heading was renamed', () => {
-    const html = panels('pluginSection=Old&linkedPlacement=events&linkedPlugin=second&linkedTool=manage');
-    expect(html).toContain('id="collapse-second_list"');
-    expect(html).not.toContain('id="collapse-first_list"');
+    const states = panels('pluginSection=Old&linkedPlacement=events&linkedPlugin=second&linkedTool=manage');
+    expect(states).toEqual([['Schedule', true], ['first', false], ['second', true]]);
   });
 
   it('keeps old title-only links usable and never substitutes another plugin for a missing tool', () => {
-    expect(panels('pluginSection=Schedule')).toContain('id="collapse-Schedule"');
-    expect(panels('pluginSection=Schedule&linkedPlacement=events&linkedPlugin=missing&linkedTool=manage'))
-      .not.toContain('id="collapse-Schedule"');
+    expect(panels('pluginSection=Schedule')[0]?.[1]).toBe(true);
+    expect(panels('pluginSection=Schedule&linkedPlacement=events&linkedPlugin=missing&linkedTool=manage')[0]?.[1]).toBe(false);
   });
 
   it('exposes an explicit load action only when join requests are available', () => {

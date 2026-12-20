@@ -21,6 +21,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"whatsapp-bot-platform/src/platform/transport/whatsmeow/internal/rpc"
 )
 
 // Conversation and message operations that WhatsApp Web used to provide to the
@@ -43,8 +44,9 @@ type chatOperationRequest struct {
 	LabelIDs          []string `json:"labelIds"`
 	IdempotencyKey    string   `json:"idempotencyKey"`
 	// A location or contact card sent as a reply quotes like every other send.
-	QuotedMessageID string `json:"quotedMessageId"`
-	QuoteRequired   bool   `json:"quoteRequired"`
+	QuotedMessageID string                 `json:"quotedMessageId"`
+	QuoteRequired   bool                   `json:"quoteRequired"`
+	QuoteSnapshot   *rpc.SendQuoteSnapshot `json:"quoteSnapshot,omitempty"`
 }
 
 // The console reports at most this many receipts per message.
@@ -153,6 +155,32 @@ func (l *messageReceiptLedger) info(id types.MessageID) map[string]any {
 		// Receipts that arrived before this session started are not known.
 		"complete": false,
 	}
+}
+
+func (s *Server) handlePresenceSubscription(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		ChatID string `json:"chatId"`
+	}
+	if err := decodeRequiredJSON(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "A private chat is required.")
+		return
+	}
+	client, chat, ok := s.clientAndChat(w, request.ChatID)
+	if !ok {
+		return
+	}
+	if legacy := pnLookupJID(chat); !legacy.IsEmpty() {
+		chat = legacy
+	}
+	if chat.Server != types.DefaultUserServer && chat.Server != types.HiddenUserServer {
+		writeError(w, http.StatusBadRequest, "A private chat is required.")
+		return
+	}
+	if err := client.SubscribePresence(r.Context(), chat.ToNonAD()); err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
 }
 
 func (s *Server) handleChatOperation(w http.ResponseWriter, r *http.Request) {
@@ -291,19 +319,35 @@ func (s *Server) applyChatState(ctx context.Context, w http.ResponseWriter, clie
 	writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
 }
 
-func (s *Server) chatLabels(ctx context.Context, client *whatsmeow.Client, address types.JID) ([]string, *nativeOrganizationSnapshot, error) {
+func (s *Server) chatLabels(ctx context.Context, client *whatsmeow.Client, address types.JID) (map[string][]types.JID, *nativeOrganizationSnapshot, error) {
 	snapshot, err := s.readNativeOrganization(ctx, client, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	labels := []string{}
+	addresses := jidAliases(address)
+	if isSaveableContactJID(address) {
+		alias, err := verifiedPNLIDAlias(ctx, client, address)
+		if err != nil {
+			return nil, nil, err
+		}
+		addresses = appendUniqueJIDAliases(addresses, alias)
+	}
+	return businessLabelMemberships(snapshot, addresses), snapshot, nil
+}
+
+func businessLabelMemberships(snapshot *nativeOrganizationSnapshot, addresses []types.JID) map[string][]types.JID {
+	labels := make(map[string][]types.JID)
 	for id, members := range snapshot.members {
-		if members[address] {
-			labels = append(labels, id)
+		if !isBusinessChatLabel(snapshot.lists[id]) {
+			continue
+		}
+		for _, address := range addresses {
+			if members[address] {
+				labels[id] = append(labels[id], address)
+			}
 		}
 	}
-	slices.Sort(labels)
-	return labels, snapshot, nil
+	return labels
 }
 
 func (s *Server) setChatLabels(ctx context.Context, w http.ResponseWriter, client *whatsmeow.Client, chat types.JID, requested []string) {
@@ -322,7 +366,7 @@ func (s *Server) setChatLabels(ctx context.Context, w http.ResponseWriter, clien
 	wanted := map[string]bool{}
 	for _, id := range requested {
 		id = strings.TrimSpace(id)
-		if _, known := snapshot.lists[id]; !known || snapshot.lists[id].GetDeleted() {
+		if !isBusinessChatLabel(snapshot.lists[id]) {
 			writeError(w, http.StatusBadRequest, "unknown WhatsApp label: "+id)
 			return
 		}
@@ -330,13 +374,15 @@ func (s *Server) setChatLabels(ctx context.Context, w http.ResponseWriter, clien
 	}
 	patch := appstate.PatchInfo{Type: appstate.WAPatchRegular}
 	for id := range wanted {
-		if !slices.Contains(current, id) {
+		if len(current[id]) == 0 {
 			patch.Mutations = append(patch.Mutations, appstate.BuildLabelChat(address, id, true).Mutations...)
 		}
 	}
-	for _, id := range current {
+	for id, addresses := range current {
 		if !wanted[id] {
-			patch.Mutations = append(patch.Mutations, appstate.BuildLabelChat(address, id, false).Mutations...)
+			for _, memberAddress := range addresses {
+				patch.Mutations = append(patch.Mutations, appstate.BuildLabelChat(memberAddress, id, false).Mutations...)
+			}
 		}
 	}
 	if len(patch.Mutations) > 0 {
@@ -380,10 +426,17 @@ func (s *Server) inspectChat(ctx context.Context, w http.ResponseWriter, client 
 		result["readOnly"] = false
 	}
 	if labels, _, err := s.chatLabels(ctx, client, address); err == nil {
-		result["labels"] = labels
+		ids := make([]string, 0, len(labels))
+		for id := range labels {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		result["labels"] = ids
 	}
 	writeJSON(w, http.StatusOK, result)
 }
+
+var vCardNameEscapes = strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\N`, "\n", `\,`, ",", `\;`, ";")
 
 // vCardDisplayName reads the formatted name from a vCard, as WhatsApp shows it on the card.
 func vCardDisplayName(card string) string {
@@ -394,7 +447,7 @@ func vCardDisplayName(card string) string {
 		}
 		field := strings.ToUpper(strings.TrimSpace(strings.SplitN(name, ";", 2)[0]))
 		if field == "FN" {
-			return strings.TrimSpace(value)
+			return vCardNameEscapes.Replace(strings.TrimSpace(value))
 		}
 	}
 	return ""
@@ -462,9 +515,9 @@ func (s *Server) sendChatContent(ctx context.Context, w http.ResponseWriter, cli
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	contextInfo, err = s.hydrateSendQuote(ctx, chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	setChatContentContext(message, contextInfo)
@@ -555,6 +608,7 @@ func (s *Server) operateChatMessage(ctx context.Context, w http.ResponseWriter, 
 			writeSendError(w, err)
 			return
 		}
+		s.observeAcceptedMessageMutation(target, receipt, message)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"completed":         true,
 			"reactionMessageId": s.outboundSendResponse(target.chat, receipt).MessageID,
@@ -571,15 +625,16 @@ func (s *Server) operateChatMessage(ctx context.Context, w http.ResponseWriter, 
 			KeepType:    keepType.Enum(),
 			TimestampMS: proto.Int64(time.Now().UnixMilli()),
 		}}
-		if _, err := s.mutateTextSend(ctx, client, target.chat, message, whatsmeow.SendRequestExtra{}); err != nil {
+		receipt, err := s.mutateTextSend(ctx, client, target.chat, message, whatsmeow.SendRequestExtra{})
+		if err != nil {
 			writeSendError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
+		writeJSON(w, http.StatusOK, map[string]any{"completed": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 	case "star", "unstar":
 		address := appStateChatAddress(ctx, client, target.chat)
 		starred := request.Action == "star"
-		patch := appstate.PatchInfo{Type: appstate.WAPatchRegularHigh, Mutations: []appstate.MutationInfo{{
+		patch := appstate.PatchInfo{Type: appstate.WAPatchRegularHigh, Timestamp: time.Now(), Mutations: []appstate.MutationInfo{{
 			Index:     messageAppStateIndex(appstate.IndexStar, address, target),
 			Version:   2,
 			Operation: waServerSync.SyncdMutation_SET,
@@ -589,7 +644,12 @@ func (s *Server) operateChatMessage(ctx context.Context, w http.ResponseWriter, 
 			writeProviderError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"completed": true})
+		star := s.mapMessageStar(&events.Star{
+			ChatJID: address, MessageID: target.stanzaID, IsFromMe: target.fromMe,
+			Timestamp: patch.Timestamp, Action: &waSyncAction.StarAction{Starred: &starred},
+		})
+		s.publish(rpc.Event{Type: "message_star", MessageStar: star})
+		writeJSON(w, http.StatusOK, map[string]any{"completed": true, "messageStar": star})
 	case "delete-local":
 		address := appStateChatAddress(ctx, client, target.chat)
 		action := &waSyncAction.DeleteMessageForMeAction{DeleteMedia: proto.Bool(false)}
@@ -675,7 +735,10 @@ func forwardableMessage(raw *waE2E.Message) (*waE2E.Message, error) {
 				previous = info.GetForwardingScore()
 			}
 		}
-		info := &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(previous + 1)}
+		if previous < ^uint32(0) {
+			previous++
+		}
+		info := &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(previous)}
 		content.Set(contextField, protoreflect.ValueOfMessage(info.ProtoReflect()))
 		forwarded = true
 		return false

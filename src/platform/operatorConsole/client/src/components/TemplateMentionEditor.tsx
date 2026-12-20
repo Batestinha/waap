@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Input, Popover, Space, BodyText } from '#ui';
-import { AtSign } from 'lucide-react';
+import { AtSign } from './ActionSymbols';
 import {
   $getNearestNodeFromDOMNode, $createParagraphNode, $createTextNode, $createLineBreakNode, $createRangeSelection, $getNodeByKey, $getRoot, $getSelection, $setSelection,
   $isRangeSelection, $isElementNode, $isLineBreakNode, TextNode, KEY_ENTER_COMMAND, COMMAND_PRIORITY_HIGH,

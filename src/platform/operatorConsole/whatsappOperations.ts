@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { normalizedMessagePayloadSchema, type GroupCapabilities, type TransportAdapter, type TransportStatusSnapshot } from '../transport/transportTypes';
 import type { ChatOperation } from '../../../packages/plugin-sdk/src/operator-whatsapp';
 import { isTransportGroupNotFoundError, isTransportGroupNotMemberError } from '../transport/transportErrors';
+import { messagePreviewLimits, messagePreviewUrls, parsePreviewUrl } from '../whatsappControls/messagePreviewUrl';
 
 // Discovered community children need not include this account as a member.
 // Absent/inaccessible groups can also retain local chats to clear or delete.
@@ -34,14 +35,15 @@ export async function operateOperatorChat(
     if (payload.success && payload.data.kind !== 'poll') throw new Error('Select a poll message.');
     const poll = payload.success && payload.data.kind === 'poll' ? payload.data.poll : undefined;
     const options = operation.options ?? [];
-    if (!options.length || new Set(options).size !== options.length) throw new Error('Choose distinct poll options.');
+    if (new Set(options).size !== options.length) throw new Error('Choose distinct poll options.');
+    if (poll?.endsAt && new Date(poll.endsAt) <= new Date()) throw new Error('This poll is closed.');
     if (poll && options.some(name => !poll.options.some(option => option.name === name))) {
       throw new Error('Choose options offered by this poll.');
     }
     const maximum = poll?.selectableOptionsCount;
     if (maximum && options.length > maximum) throw new Error('Too many options selected for this poll.');
     // A single selection works on older archived polls without a recorded selection limit.
-    if (maximum !== undefined || options.length === 1) {
+    if (maximum !== undefined || options.length <= 1) {
       if (await transport.voteInPoll(chatId, operation.messageId, options, maximum ?? 1)) return { completed: true };
     }
     if (!transport.operateChat) throw new Error('This account cannot vote in the selected poll with its available providers.');
@@ -85,33 +87,69 @@ export const chatOperationSchema = z.discriminatedUnion('kind', [
   z.object({kind:z.literal('direct-privacy'), enabled:z.boolean()}).strict(),
   z.object({kind:z.literal('disappearing'), durationSeconds:z.union([z.literal(0), z.literal(86400), z.literal(604800), z.literal(7776000)])}).strict(),
   z.object({kind:z.literal('labels'),labelIds:z.array(z.string().min(1)).max(100)}).strict(),
-  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','keep','unkeep','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote']),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string()).optional()}).strict()
+  z.object({kind:z.literal('message'),messageId:z.string().min(1),action:z.enum(['react','forward','star','unstar','keep','unkeep','info','reactions','delete-local','delete-everyone','edit','pin-message','unpin-message','favorite-sticker','unfavorite-sticker','vote','report-to-admins']),expectedState:z.string().max(200).nullable().optional(),text:z.string().max(65000).optional(),durationSeconds:z.number().int().positive().optional(),emoji:z.string().max(32).optional(),destinationChatId:operatorChatIdSchema.optional(),options:z.array(z.string().min(1).max(1000)).max(32).optional()}).strict()
 ]).superRefine((operation,ctx) => {
   if(operation.kind !== 'message') return;
   if(operation.action === 'edit' && !operation.text) ctx.addIssue({code:'custom',message:'Enter the new text.',path:['text']});
   if(operation.action === 'react' && operation.emoji === undefined) ctx.addIssue({code:'custom',message:'Choose a reaction.',path:['emoji']});
   if(operation.action === 'forward' && !operation.destinationChatId) ctx.addIssue({code:'custom',message:'Choose a destination.',path:['destinationChatId']});
-  if(operation.action === 'vote' && !operation.options?.length) ctx.addIssue({code:'custom',message:'Choose a poll option.',path:['options']});
+  if(operation.action === 'vote' && operation.options === undefined) ctx.addIssue({code:'custom',message:'Provide the poll selections.',path:['options']});
 });
 import { nativeWebMessageSchema } from '../whatsappControls/nativeWebMessages';
 import { formAnswersSchema } from '../whatsappControls/nativeContent';
 import { nativePromptSchema } from '../whatsappControls/nativePrompts';
 
+const operatorQuoteFields = {
+  quotedMessageId: z.string().optional(),
+  quotedChatId: operatorChatIdSchema.optional()
+};
+const operatorMentionFields = {
+  mentionedWids: z.array(z.string().min(1)).max(1024).optional(),
+  mentionAll: z.boolean().optional()
+};
+const operatorAlbumCaption = z.object({ caption: z.string().max(4000).optional(), ...operatorMentionFields })
+  .strict()
+  .refine(value => (value.mentionedWids === undefined && value.mentionAll === undefined) || Boolean(value.caption?.trim()),
+    { path: ['caption'], message: 'Mentions require a media caption.' });
+export const operatorUrlPreviewSchema = z.object({
+  url: z.string().max(messagePreviewLimits.url).refine(value => Boolean(parsePreviewUrl(value))),
+  title: z.string().min(1).max(messagePreviewLimits.title).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.title),
+  description: z.string().max(messagePreviewLimits.description).refine(value => Buffer.byteLength(value) <= messagePreviewLimits.description)
+}).strict();
+
 export const operatorContentSchema = z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('album'),attachmentIds:z.array(z.string().uuid()).min(2).max(10).refine(ids=>new Set(ids).size===ids.length)}).strict(),
+  z.object({kind:z.literal('album'),attachmentIds:z.array(z.string().uuid()).min(2).max(10).refine(ids=>new Set(ids).size===ids.length),
+    itemCaptions:z.array(operatorAlbumCaption).min(2).max(10).optional(),...operatorQuoteFields}).strict(),
   z.object({kind:z.literal('native-web-message'),operation:nativeWebMessageSchema}).strict(),
   z.object({kind:z.literal('native-form-response'),parentMessageId:z.string().min(1).max(250),answers:formAnswersSchema}).strict(),
   z.object({kind:z.literal('native-prompt'),prompt:nativePromptSchema}).strict(),
-  z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional(),mentionedWids:z.array(z.string().min(1)).max(1024).optional(),mentionAll:z.boolean().optional()}).strict(),
-  z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),quotedMessageId:z.string().optional(),quotedChatId:operatorChatIdSchema.optional()}).strict(),
-  z.object({kind:z.literal('sticker-pack'),attachmentIds:z.array(z.string().uuid()).min(1).max(60),name:z.string().trim().min(1).max(128)}).strict(),
+  z.object({kind:z.literal('text'),text:z.string().min(1).max(65000),urlPreview:operatorUrlPreviewSchema.optional(),...operatorQuoteFields,...operatorMentionFields}).strict(),
+  z.object({kind:z.enum(['media','document','sticker']),attachmentId:z.string().uuid(),voice:z.boolean().optional(),gif:z.boolean().optional(),viewOnce:z.boolean().optional(),caption:z.string().max(4000).optional(),...operatorQuoteFields,...operatorMentionFields}).strict(),
+  z.object({kind:z.literal('sticker-pack'),attachmentIds:z.array(z.string().uuid()).min(1).max(60),name:z.string().trim().min(1).max(128),...operatorQuoteFields}).strict(),
   z.object({kind:z.literal('poll'),question:z.string().min(1).max(1000),options:z.array(z.string().min(1)).min(2).max(12),allowMultipleAnswers:z.boolean().optional()}).strict(),
-  z.object({kind:z.literal('event'),title:z.string().trim().min(1).max(1000),description:z.string().max(5000).optional(),location:z.string().max(1000).optional(),startsAt:z.string().datetime(),endsAt:z.string().datetime().optional(),timezone:z.string().min(1).max(100)}).strict(),
-  z.object({kind:z.literal('location'),latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),name:z.string().optional(),address:z.string().optional()}).strict(),
-  z.object({kind:z.literal('contacts'),vcards:z.array(z.string().min(1).max(32000)).min(1).max(20)}).strict()
-]);
+  z.object({kind:z.literal('event'),title:z.string().trim().min(1).max(1000),description:z.string().max(5000).optional(),location:z.string().max(1000).optional(),startsAt:z.string().datetime(),endsAt:z.string().datetime().optional(),timezone:z.string().min(1).max(100),call:z.enum(['none','voice','video']).optional()}).strict(),
+  z.object({kind:z.literal('location'),latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),name:z.string().optional(),address:z.string().optional(),...operatorQuoteFields}).strict(),
+  z.object({kind:z.literal('contacts'),vcards:z.array(z.string().min(1).max(32000)).min(1).max(20),...operatorQuoteFields}).strict()
+]).refine(content => content.kind !== 'album' || !content.itemCaptions || content.itemCaptions.length === content.attachmentIds.length,
+  { path: ['itemCaptions'], message: 'Provide one caption entry per album attachment.' })
+.refine(content => !('attachmentId' in content) ||
+  (content.mentionedWids === undefined && content.mentionAll === undefined) ||
+  (content.kind !== 'sticker' && Boolean(content.caption?.trim())),
+{ path: ['caption'], message: 'Mentions require a media or document caption.' })
+.refine(content => !('attachmentId' in content) || content.kind === 'media' || (!content.voice && !content.viewOnce),
+  { path: ['kind'], message: 'Voice and view once require a media message.' })
+.refine(content => content.kind !== 'text' || !content.urlPreview || [...messagePreviewUrls(content.text)].includes(content.urlPreview.url),
+  { path: ['urlPreview', 'url'], message: 'The preview URL must appear in the message.' });
 export type OperatorContent = z.infer<typeof operatorContentSchema>;
-export const operatorSendSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema,requestId:z.string().uuid(),content:operatorContentSchema}).strict();
+export const draftUpdatedAtSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+export const operatorSendSchema = z.object({
+  runtimeBindingId: z.string().min(1), chatId: operatorChatIdSchema, requestId: z.string().uuid(),
+  content: operatorContentSchema, draftUpdatedAt: draftUpdatedAtSchema.optional(), retryFailedVoice: z.literal(true).optional(), retryFailedMedia: z.literal(true).optional()
+}).strict().refine(body => !body.retryFailedVoice || (body.content.kind === 'media' && body.content.voice === true),
+  { path: ['retryFailedVoice'], message: 'Only voice notes can be retried from the voice recorder.' })
+  .refine(body => !body.retryFailedMedia || body.content.kind === 'album' || body.content.kind === 'document' ||
+    (body.content.kind === 'media' && !body.content.voice),
+  { path: ['retryFailedMedia'], message: 'Choose a photo, video or document to retry.' });
 export const operatorTargetSchema = z.object({runtimeBindingId:z.string().min(1),chatId:operatorChatIdSchema});
 
 export const operatorAttachmentControls = [
@@ -161,3 +199,6 @@ export function operatorChatControlsForStatus(status: TransportStatusSnapshot | 
       }
     } : control);
 }
+
+export const composerPresenceKind = z.enum(['typing', 'recording', 'clear-presence']);
+export const chatPresenceTarget = operatorTargetSchema.extend({ crewId: z.string().min(1) });

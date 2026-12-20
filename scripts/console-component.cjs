@@ -10,8 +10,9 @@
  *
  *   console-component.cjs contract [--root DIR | --repo DIR --rev REV]
  *       The contract fingerprint of a tree: an /app directory of an image, or a commit.
- *   console-component.cjs ownership [--root DIR | --repo DIR --rev REV]
+ *   console-component.cjs ownership [--root DIR | --repo DIR [--rev REV]]
  *       Proves that no file the console owns is loaded by the bots, the worker or a plugin.
+ *       Without --rev, checks the current files in the checkout.
  *   console-component.cjs change --repo DIR --base REV [--head REV]
  *       Whether BASE..HEAD can go out as a console release: only owned files changed (and documentation or tests,
  *       which no image runs), and every contract is equal. Exit status 3 when it cannot.
@@ -321,10 +322,11 @@ function change(repo, baseRev, headRev = 'HEAD') {
   };
 }
 
-function treeFromArguments(options) {
+function treeFromArguments(options, defaultRevision) {
   if (options['--root']) return directoryTree(options['--root']);
-  if (options['--repo']) return gitTree(options['--repo'], options['--rev'] ?? 'HEAD');
-  return directoryTree(process.cwd());
+  const revision = options['--rev'] ?? defaultRevision;
+  if (options['--repo'] && revision) return gitTree(options['--repo'], revision);
+  return directoryTree(options['--repo'] ?? process.cwd());
 }
 
 function parse(argv) {
@@ -342,7 +344,7 @@ function parse(argv) {
 
 function main(argv) {
   const { command, options } = parse(argv);
-  if (command === 'contract') return contract(treeFromArguments(options));
+  if (command === 'contract') return contract(treeFromArguments(options, 'HEAD'));
   if (command === 'ownership') return ownership(treeFromArguments(options));
   if (command === 'change') {
     if (!options['--repo'] || !options['--base']) fail('change needs --repo and --base');

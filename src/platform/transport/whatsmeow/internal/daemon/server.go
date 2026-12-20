@@ -82,6 +82,7 @@ var supportedMethods = []string{
 	"syncChatHistory",
 	"prepareChatHistoryForArchive",
 	"getChatMessages",
+	"getArchiveRecoveryMessages",
 	"getChatHistoryForArchive",
 	"getPendingObjectStateUpdates",
 	"acknowledgeObjectStateUpdates",
@@ -96,7 +97,7 @@ var supportedMethods = []string{
 	"operateNativeContact",
 	"operateNativeChatSettings",
 	"operateNativeGroupSettings",
-	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker",
+	"setFavoriteStickers", "listFavoriteStickers", "getFavoriteSticker", "listQuickReplies",
 	"setAccountDisplayName",
 	"getGroupMetadataSnapshot",
 	"getGroupParticipants",
@@ -160,6 +161,8 @@ type StartOptions struct {
 const healthDisplayNameFallbackTimeout = 250 * time.Millisecond
 
 type Server struct {
+	chatReceiptBatch       chatReceiptBatch
+	chatOrganizationBatch  chatOrganizationBatch
 	startMu                sync.Mutex
 	companionStore         *sql.DB
 	companion              *companionDevice
@@ -168,8 +171,9 @@ type Server struct {
 	inboundPrunedAt        atomic.Int64 // when settled inbound rows were last pruned (unix nanoseconds)
 	favoriteStickerMu      sync.Mutex
 	favoriteStickerLoadMu  sync.Mutex
-	favoriteStickers       map[string]*waSyncAction.StickerAction
+	favoriteStickers       map[string]favoriteSticker
 	favoriteStickersLoaded bool
+	quickReplyLoad         quickReplyLoader
 
 	connectionContext context.Context
 	cancelConnections context.CancelFunc
@@ -268,8 +272,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/health", s.handleHealth)
 	mux.HandleFunc("GET /v1/capabilities", s.handleCapabilities)
 	mux.HandleFunc("GET /v1/events", s.handleEvents)
+	mux.HandleFunc("GET /v1/chats/state", s.handleChatStateSnapshot)
 	mux.HandleFunc("GET /v1/messages/pending", s.handlePendingMessages)
 	mux.HandleFunc("GET /v1/messages/review", s.handleReviewMessages)
+	mux.HandleFunc("GET /v1/messages/archive-recovery", s.handleArchiveRecoveryMessages)
 	mux.HandleFunc("POST /v1/messages/start", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/messages/requeue", s.handleInboundReceipt)
 	mux.HandleFunc("POST /v1/messages/ack", s.handleInboundReceipt)
@@ -322,6 +328,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/contacts/settings", s.handleNativeContactSettings)
 	mux.HandleFunc("POST /v1/chats/settings", s.handleNativeChatSettings)
 	mux.HandleFunc("POST /v1/chats/operate", s.handleChatOperation)
+	mux.HandleFunc("POST /v1/chats/presence-subscription", s.handlePresenceSubscription)
 	mux.HandleFunc("POST /v1/send/event", s.handleSendEvent)
 	mux.HandleFunc("POST /v1/events/respond", s.handleEventResponse)
 	mux.HandleFunc("POST /v1/events/edit", s.handleEventEdit)
@@ -333,6 +340,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/stickers/favorites/{stickerId}", s.handleFavoriteStickerImage)
 	mux.HandleFunc("POST /v1/app-state/recover", s.handleAppStateRecover)
 	mux.HandleFunc("GET /v1/app-state/status", s.handleAppStateStatus)
+	mux.HandleFunc("GET /v1/business/quick-replies", s.handleQuickReplies)
 	mux.HandleFunc("POST /v1/account/display-name", s.handleSetAccountDisplayName)
 	mux.HandleFunc("GET /v1/groups/{jid}/metadata", s.handleGroupMetadata)
 	mux.HandleFunc("GET /v1/groups/{jid}/participants", s.handleGroupParticipants)
@@ -540,7 +548,7 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 	}
 	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs, request.MentionAll, request.GroupMentions)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	if request.QuotedMessageText != "" {
@@ -565,9 +573,9 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		contextInfo.QuotedMessage = &waE2E.Message{Conversation: proto.String(request.QuotedMessageText)}
 		contextInfo.RemoteJID = nil
 	} else {
-		contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+		contextInfo, err = s.hydrateSendQuote(r.Context(), chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 			return
 		}
 	}
@@ -613,7 +621,14 @@ func (s *Server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+	if request.SensitiveContent == "" && request.QuotedMessageText == "" {
+		if request.URLPreview != nil {
+			s.observeAcceptedNativePrompt(chat, response, message)
+		} else {
+			s.journalAcceptedSend(chat, response, message)
+		}
+	}
+	writeJSON(w, http.StatusOK, s.quotedSendResponse(chat, response, request.QuotedMessageID, contextInfo))
 }
 
 func (s *Server) textSendDeadlineExpired(notAfter *time.Time) bool {
@@ -865,6 +880,9 @@ func (s *Server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	outbound := s.outboundSendResponse(chat, response)
 	normalized.ID = outbound.MessageID
 	normalized.ChatID = outbound.RemoteChatID
+	if !response.Sender.IsEmpty() {
+		normalized.AuthorWID = response.Sender.ToNonAD().String()
+	}
 	if err := s.registerPollCreation(r.Context(), normalized, nil, message); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -976,6 +994,9 @@ func (s *Server) sendPollWithHistoryOwnerGuard(
 			outbound = s.outboundSendResponse(chat, response)
 			normalized.ID = outbound.MessageID
 			normalized.ChatID = outbound.RemoteChatID
+			if !response.Sender.IsEmpty() {
+				normalized.AuthorWID = response.Sender.ToNonAD().String()
+			}
 			if err := s.registerPollCreation(ctx, normalized, nil, message); err != nil {
 				return err
 			}
@@ -1365,11 +1386,13 @@ func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
 			sender = messageID.sender
 		}
 	}
-	if _, err := client.SendMessage(r.Context(), messageID.chat, client.BuildRevoke(messageID.chat, sender, types.MessageID(messageID.stanzaID))); err != nil {
+	message := client.BuildRevoke(messageID.chat, sender, types.MessageID(messageID.stanzaID))
+	receipt, err := s.mutateTextSend(r.Context(), client, messageID.chat, message, whatsmeow.SendRequestExtra{})
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "status": "submitted", "notice": s.acceptedChatNotice(messageID, receipt, message)})
 }
 
 func (s *Server) handleMarkMessageRead(w http.ResponseWriter, r *http.Request) {
@@ -1468,11 +1491,12 @@ func (s *Server) handlePinMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
+	receipt, err := client.SendMessage(r.Context(), target.chat, message)
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 }
 
 func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
@@ -1506,11 +1530,12 @@ func (s *Server) handleUnpinMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if _, err = client.SendMessage(r.Context(), target.chat, message); err != nil {
+	receipt, err := client.SendMessage(r.Context(), target.chat, message)
+	if err != nil {
 		writeSendError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "notice": s.acceptedChatNotice(target, receipt, message)})
 }
 
 func (s *Server) handleDownloadMedia(w http.ResponseWriter, r *http.Request) {
@@ -2879,7 +2904,7 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	client.EmitAppStateEventsOnFullSync = true
 	s.favoriteStickerLoadMu.Lock()
 	s.favoriteStickerMu.Lock()
-	s.favoriteStickers = make(map[string]*waSyncAction.StickerAction)
+	s.favoriteStickers = make(map[string]favoriteSticker)
 	s.favoriteStickersLoaded = false
 	s.favoriteStickerMu.Unlock()
 	s.favoriteStickerLoadMu.Unlock()
@@ -2887,6 +2912,9 @@ func (s *Server) Start(ctx context.Context, options ...StartOptions) error {
 	client.AddEventHandler(func(evt any) {
 		if contact, ok := evt.(*events.Contact); ok {
 			s.observeContactSyncFlag(client, contact)
+		}
+		if state, ok := evt.(*events.AppState); ok {
+			s.observeQuickReply(client, polls, state)
 		}
 		catalog.observe(evt)
 		s.handleWhatsmeowEvent(evt)
@@ -2951,6 +2979,8 @@ func selectWhatsmeowDevice(devices []*store.Device, phoneNumber string, createNe
 }
 
 func (s *Server) Stop() {
+	s.flushChatReceipts()
+	s.flushChatOrganization()
 	s.mu.Lock()
 	client := s.client
 	qrCancel := s.qrCancel
@@ -3187,11 +3217,20 @@ func (s *Server) health(ctx context.Context) rpc.HealthResponse {
 }
 
 func (s *Server) observeWhatsAppMessage(event *events.Message) {
+	s.observeMessage(event, messageObservationLive)
+}
+
+func (s *Server) observeMessage(event *events.Message, origin messageObservationOrigin) {
 	if s.sensitiveObservationExcluded(event) {
 		return
 	}
 	// A copy the primary device resent for a forward or a carousel card is not a new message.
 	if s.takePrimaryFetch(event) {
+		return
+	}
+	event, err := s.withDecryptedReaction(event)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Unable to decrypt incoming reaction")
 		return
 	}
 	s.observeConversationPreferenceMessage(event)
@@ -3207,7 +3246,7 @@ func (s *Server) observeWhatsAppMessage(event *events.Message) {
 			return
 		}
 	}
-	ingested := s.ingestMessageObservation(event, messageObservationLive)
+	ingested := s.ingestMessageObservation(event, origin)
 	if ingested.action != messageIngestEmit {
 		return
 	}
@@ -3265,6 +3304,12 @@ func (s *Server) observeWhatsAppMessage(event *events.Message) {
 		MessageKind:       ingested.messageKind,
 		NormalizedMessage: &normalized,
 	}
+	if origin == messageObservationLive && !normalized.FromPrimaryPhone && normalized.FromMe {
+		lids, _ := s.chatStateIdentity()
+		if state := primaryPhonePrivateChatState(event, ingested, lids, s.currentBotAliasJIDs); state != nil {
+			messageEvent.ChatStates = []rpc.ChatState{*state}
+		}
+	}
 	if !isSensitiveInboundMessage(normalized) {
 		messageEvent.DeliveryID = ingested.sourceEventID + ":" + ingested.revision
 		if err := s.persistInbound(messageEvent); err != nil {
@@ -3316,7 +3361,16 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 	case *events.ClientOutdated:
 		s.publish(rpc.Event{Type: "disconnected", Reason: "WhatsApp rejected the client version (405); restart the runtime to refresh it"})
 	case *events.AppState:
-		s.noteFavoriteSticker(event.Index, event.GetStickerAction())
+		s.noteFavoriteSticker(event.Index, event.GetStickerAction(), event.GetTimestamp())
+		if organization := mapChatOrganizationAction(event); organization != nil && organization.At > 0 {
+			s.mu.Lock()
+			business := isBusinessAccount(s.client)
+			s.mu.Unlock()
+			if !business {
+				organization.BusinessLabel = nil
+			}
+			s.queueChatOrganization(*organization)
+		}
 	case *events.AppStateSyncComplete:
 		s.noteAppStateSync(event)
 	case *events.AppStateSyncError:
@@ -3325,10 +3379,62 @@ func (s *Server) handleWhatsmeowEvent(evt any) {
 		s.publish(rpc.Event{Type: "disconnected", Reason: event.Reason.String()})
 	case *events.Message:
 		s.observeWhatsAppMessage(event)
+	case *events.Picture:
+		if picture := pictureChangedEvent(event); picture != nil {
+			s.publish(*picture)
+		}
+	case *events.ChatPresence:
+		if event.IsFromMe || event.Chat.IsEmpty() || event.Sender.IsEmpty() {
+			return
+		}
+		kind := "paused"
+		if event.State == types.ChatPresenceComposing {
+			kind = "typing"
+			if event.Media == types.ChatPresenceMediaAudio {
+				kind = "recording"
+			}
+		}
+		s.publish(rpc.Event{Type: "chat_presence", ChatPresence: &rpc.ChatPresence{
+			ChatID: event.Chat.ToNonAD().String(), Participant: event.Sender.ToNonAD().String(), Kind: kind,
+		}})
+	case *events.Presence:
+		if event.From.IsEmpty() {
+			return
+		}
+		from := event.From.ToNonAD().String()
+		observation := &rpc.ChatPresence{ChatID: from, Participant: from, Kind: "online"}
+		if event.Unavailable {
+			observation.Kind = "offline"
+			if !event.LastSeen.IsZero() {
+				observation.LastSeen = stateTime(event.LastSeen)
+			}
+		}
+		s.publish(rpc.Event{Type: "chat_presence", ChatPresence: observation})
+	case *events.GroupMessageSent:
+		if event.Chat.Server == types.GroupServer && !event.Chat.IsEmpty() && event.ID != "" && event.RecipientCount >= 0 {
+			s.publish(rpc.Event{Type: "group_message_sent", GroupMessageSent: &rpc.GroupMessageSent{
+				ChatID: event.Chat.ToNonAD().String(), MessageID: event.ID, RecipientCount: event.RecipientCount,
+			}})
+		}
 	case *events.Receipt:
 		s.receipts.note(event)
-		s.publish(rpc.Event{Type: "raw", RawType: reflect.TypeOf(evt).String()})
+		receipt, state := s.mapChatReceipt(event)
+		if receipt != nil {
+			s.queueChatReceipt(*receipt)
+		}
+		if state != nil {
+			s.publish(rpc.Event{Type: "chat_state", ChatStates: []rpc.ChatState{*state}})
+		}
+	case *events.Star:
+		if star := s.mapMessageStar(event); star != nil {
+			s.publish(rpc.Event{Type: "message_star", MessageStar: star})
+		}
+	case *events.Pin, *events.Mute, *events.Archive, *events.MarkChatAsRead:
+		if state := s.mapChatAppState(evt); state != nil {
+			s.publish(rpc.Event{Type: "chat_state", ChatStates: []rpc.ChatState{*state}})
+		}
 	case *events.HistorySync:
+		s.publishHistoryUnread(event)
 		s.storeHistorySync(event)
 		s.publish(rpc.Event{Type: "history_sync", RawType: "history_sync"})
 	case *events.TemporaryBan:
@@ -3436,7 +3542,9 @@ func (s *Server) currentBotAliasStrings() []string {
 }
 
 func (s *Server) publish(event rpc.Event) bool {
-	event.At = time.Now().UTC().Format(time.RFC3339Nano)
+	if event.Type != "picture" || event.At == "" {
+		event.At = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	return s.broker.Publish(event)
 }
 
@@ -4131,63 +4239,6 @@ func sendContextInfo(quotedMessageID string, quoteRequired bool, mentionedWIDs [
 	return contextInfo, nil
 }
 
-// A same-chat reply carries the original message and participant. RemoteJID
-// describes a cross-chat quote; setting it for PM replies makes clients render
-// a conversation/group reference instead of the quoted message.
-func (s *Server) hydrateSendQuote(chat types.JID, info *waE2E.ContextInfo, messageID string, required bool) (*waE2E.ContextInfo, error) {
-	if strings.TrimSpace(messageID) == "" || info == nil {
-		return info, nil
-	}
-	parsed, err := parseSerializedMessageID(messageID)
-	crossChat := err == nil && parsed.chat.ToNonAD() != chat.ToNonAD()
-	if crossChat && !s.privateQuoteDestinationMatches(parsed, chat) {
-		return nil, fmt.Errorf("quoted message must belong to the destination chat or its original group sender")
-	}
-	entry, found, lookupErr := s.journalMessageByID(messageID)
-	if err != nil || lookupErr != nil || !found || entry.raw == nil {
-		if required {
-			return nil, fmt.Errorf("required quoted message is unavailable")
-		}
-		info.StanzaID, info.RemoteJID, info.Participant, info.QuotedMessage = nil, nil, nil, nil
-		if proto.Size(info) == 0 {
-			return nil, nil
-		}
-		return info, nil
-	}
-	sender := entry.info.Sender.ToNonAD()
-	if sender.IsEmpty() {
-		sender = parsed.sender.ToNonAD()
-	}
-	if sender.IsEmpty() && !parsed.fromMe && chat.Server != types.GroupServer {
-		sender = chat.ToNonAD()
-	}
-	if parsed.fromMe && s.client != nil && s.client.Store != nil {
-		if chat.Server == types.HiddenUserServer && !s.client.Store.LID.IsEmpty() {
-			sender = s.client.Store.LID.ToNonAD()
-		} else if s.client.Store.ID != nil {
-			sender = s.client.Store.ID.ToNonAD()
-		}
-	}
-	if sender.IsEmpty() {
-		if required {
-			return nil, fmt.Errorf("quoted message participant is unavailable")
-		}
-		info.StanzaID, info.RemoteJID, info.Participant, info.QuotedMessage = nil, nil, nil, nil
-		if proto.Size(info) == 0 {
-			return nil, nil
-		}
-		return info, nil
-	}
-	info.Participant = proto.String(sender.String())
-	info.QuotedMessage = proto.Clone(entry.raw).(*waE2E.Message)
-	if !crossChat {
-		info.RemoteJID = nil
-	} else {
-		info.RemoteJID = proto.String(parsed.chat.String())
-	}
-	return info, nil
-}
-
 func (s *Server) storeOutboundMessage(
 	chat types.JID,
 	messageID types.MessageID,
@@ -4267,7 +4318,12 @@ func (s *Server) storeParsedHistoryMessages(messages []*events.Message) {
 		if mutableObjectStateMessage(parsed) {
 			continue
 		}
-		s.ingestMessageObservation(parsed, messageObservationHistory)
+		decoded, err := s.withDecryptedReaction(parsed)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Unable to decrypt history reaction")
+			continue
+		}
+		s.ingestMessageObservation(decoded, messageObservationHistory)
 	}
 	for _, parsed := range messages {
 		if !mutableObjectStateMessage(parsed) {
@@ -5079,6 +5135,12 @@ func normalizeMessageWithTargetResolver(
 	payload := normalizedMessagePayload(event)
 	media, mediaMimeType := normalizedMessageMedia(event)
 	contextInfo := normalizedMessageContextInfo(event)
+	var preview *rpc.NormalizedLinkPreview
+	for _, candidate := range eventMessageCandidates(event) {
+		if preview = archivedLinkPreview(candidate); preview != nil {
+			break
+		}
+	}
 	messageID := serializeMessageID(event.Info.IsFromMe, chatID, string(event.Info.ID), senderWid)
 	var protocolReply *rpc.NormalizedMessageReply
 	if protocol := firstProtocolMessage(event); protocol != nil {
@@ -5094,7 +5156,13 @@ func normalizeMessageWithTargetResolver(
 				media, mediaMimeType = messageMedia(edited)
 				payload = normalizedMessagePayloadForMessage(edited)
 				contextInfo = messageContextInfo(edited)
+				preview = archivedLinkPreview(edited)
 				messageID = targetID
+				if isPrivateMessageKeyChat(event.Info.Chat) {
+					if target, err := parseSerializedMessageID(targetID); err == nil {
+						chatID = target.chat.String()
+					}
+				}
 			}
 		case waE2E.ProtocolMessage_REVOKE:
 			payload = nil
@@ -5154,10 +5222,12 @@ func normalizeMessageWithTargetResolver(
 		IsHistoryMessage:  history,
 		MediaMimeType:     mediaMimeType,
 		ReplyTo:           firstNormalizedReply(protocolReply, normalizedMessageReply(contextInfo, chatID, currentBotWids)),
+		AlbumAssociation:  normalizedAlbumAssociation(event, messageType),
 		Mentions:          normalizedMessageMentions(body, contextInfo, currentBotWids, event.IsBotInvoke),
 		Reaction:          normalizedMessageReaction(event, chatID, targetResolver),
 		Context:           context,
 		Privacy:           normalizedMessagePrivacy(event, contextInfo),
+		ArchiveContent:    archivedMessageContent(contextInfo, preview, messageType),
 	}
 }
 
@@ -5221,17 +5291,52 @@ func protocolMessage(message *waE2E.Message) *waE2E.ProtocolMessage {
 }
 
 func (s *Server) resolveMessageKeyTargetID(event *events.Message, key *waCommon.MessageKey, fallbackChatID string) string {
-	if key == nil || strings.TrimSpace(key.GetID()) == "" {
+	if event == nil || key == nil || strings.TrimSpace(key.GetID()) == "" {
 		return ""
 	}
-	chatID := firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
-	if canonicalID := s.journalCanonicalMessageID(chatID, key.GetID()); canonicalID != "" {
-		return canonicalID
+	chatID := messageKeyTargetChat(event, key, fallbackChatID)
+	if !event.Info.IsGroup && isPrivateMessageKeyChat(event.Info.Chat) {
+		var fromMe *bool
+		if key.FromMe != nil {
+			relative := event.Info.IsFromMe == key.GetFromMe()
+			fromMe = &relative
+		}
+		if id := s.journalMessageID(chatID, key.GetID(), fromMe); id != "" {
+			return id
+		}
+		alternate := event.Info.SenderAlt
+		if event.Info.IsFromMe {
+			alternate = event.Info.RecipientAlt
+		}
+		if isPrivateMessageKeyChat(alternate) && alternate.Server != event.Info.Chat.Server {
+			if id := s.journalMessageID(alternate.ToNonAD().String(), key.GetID(), fromMe); id != "" {
+				return id
+			}
+		}
+	} else if id := s.journalCanonicalMessageID(chatID, key.GetID()); id != "" {
+		return id
 	}
 	return resolveMessageKeyTargetID(event, key, fallbackChatID, s.currentBotWid(), s.currentBotAliasStrings())
 }
 
+func isPrivateMessageKeyChat(chat types.JID) bool {
+	return chat.Server == types.DefaultUserServer || chat.Server == types.LegacyUserServer || chat.Server == types.HiddenUserServer
+}
+
+func messageKeyTargetChat(event *events.Message, key *waCommon.MessageKey, fallbackChatID string) string {
+	// In private chats the key's remote address is the peer from the actor's perspective.
+	// The message envelope already names the conversation from this account's perspective.
+	if !event.Info.IsGroup && isPrivateMessageKeyChat(event.Info.Chat) {
+		return event.Info.Chat.ToNonAD().String()
+	}
+	return firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
+}
+
 func (s *Server) journalCanonicalMessageID(chatID string, stanzaID string) string {
+	return s.journalMessageID(chatID, stanzaID, nil)
+}
+
+func (s *Server) journalMessageID(chatID string, stanzaID string, fromMe *bool) string {
 	chatID = strings.TrimSpace(chatID)
 	stanzaID = strings.TrimSpace(stanzaID)
 	if chatID == "" || stanzaID == "" {
@@ -5242,6 +5347,9 @@ func (s *Server) journalCanonicalMessageID(chatID string, stanzaID string) strin
 	entries := s.messages[chatID]
 	for idx := len(entries) - 1; idx >= 0; idx-- {
 		entry := entries[idx]
+		if fromMe != nil && entry.message.FromMe != *fromMe {
+			continue
+		}
 		if strings.TrimSpace(string(entry.info.ID)) == stanzaID {
 			return entry.message.ID
 		}
@@ -5263,7 +5371,7 @@ func resolveMessageKeyTargetID(
 	if event == nil || key == nil || strings.TrimSpace(key.GetID()) == "" {
 		return ""
 	}
-	chatID := firstNonEmpty(key.GetRemoteJID(), fallbackChatID)
+	chatID := messageKeyTargetChat(event, key, fallbackChatID)
 	if chatID == "" {
 		return ""
 	}
@@ -6107,7 +6215,16 @@ func quotedMessageID(contextInfo *waE2E.ContextInfo, chatID string, currentBotWi
 	}
 	remoteChatID := firstNonEmpty(contextInfo.GetRemoteJID(), chatID)
 	participant := strings.TrimSpace(contextInfo.GetParticipant())
-	fromMe := containsString(currentBotWids, participant)
+	fromMe := false
+	if sender, err := parseJID(participant); err == nil {
+		for _, wid := range currentBotWids {
+			own, parseErr := parseJID(wid)
+			if parseErr == nil && quoteAddress(sender) == quoteAddress(own) {
+				fromMe = true
+				break
+			}
+		}
+	}
 	return serializeMessageID(fromMe, remoteChatID, contextInfo.GetStanzaID(), participant)
 }
 
@@ -6134,6 +6251,44 @@ func normalizedMessageReply(
 		Media:     media,
 	}
 	return reply
+}
+
+func encryptedReactionMessage(message *waE2E.Message) *waE2E.EncReactionMessage {
+	if encrypted := message.GetEncReactionMessage(); encrypted != nil {
+		return encrypted
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if encrypted := encryptedReactionMessage(wrapped); encrypted != nil {
+			return encrypted
+		}
+	}
+	return nil
+}
+
+func (s *Server) withDecryptedReaction(event *events.Message) (*events.Message, error) {
+	if event == nil || !isPrivateMessageKeyChat(event.Info.Chat) || event.Message.GetReactionMessage() != nil {
+		return event, nil
+	}
+	for _, candidate := range eventMessageCandidates(event) {
+		encrypted := encryptedReactionMessage(candidate)
+		if encrypted == nil {
+			continue
+		}
+		client, err := s.requireClient()
+		if err != nil {
+			return nil, err
+		}
+		copy := *event
+		copy.Message = &waE2E.Message{EncReactionMessage: encrypted}
+		reaction, err := client.DecryptReaction(context.Background(), &copy)
+		if err != nil {
+			return nil, err
+		}
+		reaction.Key = encrypted.GetTargetMessageKey()
+		copy.Message = &waE2E.Message{ReactionMessage: reaction}
+		return &copy, nil
+	}
+	return event, nil
 }
 
 func normalizedMessageReaction(event *events.Message, chatID string, targetResolver messageKeyTargetResolver) *rpc.NormalizedMessageReaction {
@@ -7055,12 +7210,12 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 	}
 	contextInfo, err := sendContextInfo(request.QuotedMessageID, request.QuoteRequired, request.MentionedWIDs, request.MentionAll, request.GroupMentions)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
-	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	contextInfo, err = s.hydrateSendQuote(r.Context(), chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	message, err := buildMediaMessage(r.Context(), client, request, data, forceDocument || request.ForceDocument, contextInfo)
@@ -7073,8 +7228,9 @@ func (s *Server) handleSendMediaRequest(w http.ResponseWriter, r *http.Request, 
 		writeSendError(w, err)
 		return
 	}
+	s.journalAcceptedSend(chat, response, message)
 	s.observeSentImage(r.Context(), client, chat, response.ID, message)
-	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+	writeJSON(w, http.StatusOK, s.quotedSendResponse(chat, response, request.QuotedMessageID, contextInfo))
 }
 
 func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
@@ -7111,9 +7267,9 @@ func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	contextInfo, err = s.hydrateSendQuote(chat, contextInfo, request.QuotedMessageID, request.QuoteRequired)
+	contextInfo, err = s.hydrateSendQuote(r.Context(), chat, contextInfo, request.QuotedMessageID, request.QuoteRequired, request.QuoteSnapshot)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCodedError(w, http.StatusBadRequest, "quote_unavailable", err.Error())
 		return
 	}
 	if _, err := buildStickerPackArchive(input); err != nil {
@@ -7138,7 +7294,7 @@ func (s *Server) handleSendStickerPack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.observeAcceptedStickerPack(chat, response, message)
-	writeJSON(w, http.StatusOK, s.outboundSendResponse(chat, response))
+	writeJSON(w, http.StatusOK, s.quotedSendResponse(chat, response, request.QuotedMessageID, contextInfo))
 }
 
 func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rpc.SendMediaRequest, data []byte, forceDocument bool, contextInfo *waE2E.ContextInfo) (*waE2E.Message, error) {
@@ -7151,11 +7307,13 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 		return buildAudioMessage(ctx, client.Upload, request, data, contextInfo)
 	}
 	if !forceDocument && strings.HasPrefix(request.MimeType, "image/") {
+		width, height, thumbnail := photoMetadata(data, request.MimeType, request.ViewOnce)
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaImage)
 		if err != nil {
 			return nil, err
 		}
 		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+			Width: width, Height: height, JPEGThumbnail: thumbnail,
 			ViewOnce:      proto.Bool(request.ViewOnce),
 			URL:           proto.String(upload.URL),
 			Mimetype:      proto.String(request.MimeType),
@@ -7169,11 +7327,16 @@ func buildMediaMessage(ctx context.Context, client *whatsmeow.Client, request rp
 		}}, nil
 	}
 	if !forceDocument && strings.HasPrefix(request.MimeType, "video/") {
+		var width, height, seconds *uint32
+		if request.MimeType == "video/mp4" && !request.Gif {
+			width, height, seconds = mp4Metadata(data)
+		}
 		upload, err := client.Upload(ctx, data, whatsmeow.MediaVideo)
 		if err != nil {
 			return nil, err
 		}
 		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+			Width: width, Height: height, Seconds: seconds,
 			ViewOnce:      proto.Bool(request.ViewOnce),
 			GifPlayback:   proto.Bool(request.Gif),
 			URL:           proto.String(upload.URL),
@@ -7491,6 +7654,16 @@ func jidAliases(jid types.JID) []types.JID {
 		aliases = appendUniqueJID(aliases, types.NewJID(jid.User, types.DefaultUserServer))
 	}
 	return aliases
+}
+
+func pictureChangedEvent(event *events.Picture) *rpc.Event {
+	switch event.JID.Server {
+	case types.DefaultUserServer, types.LegacyUserServer, types.HiddenUserServer, types.GroupServer:
+		if event.JID.User != "" {
+			return &rpc.Event{Type: "picture", ChatID: platformUserWid(event.JID), PictureRemoved: event.Remove, At: event.Timestamp.UTC().Format(time.RFC3339Nano)}
+		}
+	}
+	return nil
 }
 
 func platformUserWid(jid types.JID) string {

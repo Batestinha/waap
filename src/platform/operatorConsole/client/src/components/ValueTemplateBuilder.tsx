@@ -2,7 +2,7 @@ import { createContext, Fragment, useContext, useMemo, useRef, useState, type Re
 import { StandInText } from './StandInText';
 import { markStandIn, standsIn, withoutStandInMarks } from './standIn';
 import { Alert, Button, Checkbox, DrawerPanel, Input, Space, BodyText, useBreakpoint } from '#ui';
-import { Braces } from "lucide-react";
+import { Braces } from "./ActionSymbols";
 import { Plus } from "#ui/icons";
 import { useOperatorDraftActivity } from '../app/editActivity';
 import { ConfiguredTextContext } from './ConfiguredTextContext';

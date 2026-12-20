@@ -6,7 +6,7 @@ import { attachWhatsAppWebClipboard } from './whatsappWebClipboard';
 import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from './whatsappWebCompact';
 import { WhatsAppWebFiles, type WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
-import { planRemoteMouse, type RemoteMouseState } from './whatsappWebMouse';
+import { planRemoteMouse, WHATSAPP_CLICK_MIN_MS, type RemoteMouseState } from './whatsappWebMouse';
 import { copyClipboardImage, openWhatsAppWebChat } from './whatsappWebPageTools';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
 import type { ViewerAction } from '../../../packages/web-viewer-protocol/src';
@@ -36,7 +36,7 @@ export type EngineInput = {
   key?: string | undefined; code?: string | undefined; text?: string | undefined; modifiers?: number | undefined;
 };
 export type EngineAction =
-  | Extract<ViewerAction, { action: 'open-chat-panel' }>
+  | (Extract<ViewerAction, { action: 'open-chat-panel' }> & { primaryTitle?: string })
   | { action: 'image' | 'screenshot' }
   | { action: 'drop'; x: number; y: number };
 
@@ -629,7 +629,6 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
       if (this.cdp !== cdp || !this.current(epoch)) return;
       const planned = planRemoteMouse(this.mouse, input, Date.now());
       for (const event of planned.events) {
-        if (event.waitBefore > 0) await new Promise(resolve => setTimeout(resolve, event.waitBefore));
         if (this.cdp !== cdp || !this.current(epoch)) return;
         const x = Math.round(input.x ?? this.mousePoint.x);
         const y = Math.round(input.y ?? this.mousePoint.y);
@@ -656,7 +655,8 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
             await this.page.mouse.move(x, y);
             const rowClick = await this.noteChatRow(this.page, x, y);
             if (!this.current(epoch)) return;
-            await this.page.mouse.click(x, y, { delay: 40, button, clickCount: event.clickCount || 1 });
+            // Chromium holds this press itself. A separate wait would also delay the press.
+            await this.page.mouse.click(x, y, { delay: WHATSAPP_CLICK_MIN_MS, button, clickCount: event.clickCount || 1 });
             // A community drawer stays above the conversation it just opened.
             // Hide it only when that conversation's header matches the clicked row.
             if (rowClick === 'drawer') await this.revealChatRow(this.page);
@@ -671,6 +671,8 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
             });
           }
         }
+        if (event.waitBefore > 0) await new Promise(resolve => setTimeout(resolve, event.waitBefore));
+        if (this.cdp !== cdp || !this.current(epoch)) return;
         await cdp.send('Input.dispatchMouseEvent', {
           type: event.type, x, y, button: event.button, buttons: event.buttons, modifiers: 0,
           ...(event.type === 'mouseMoved' ? {} : { clickCount: event.clickCount })

@@ -10,8 +10,6 @@ if (out)
     try {
         require('esbuild').buildSync({ entryPoints: ['src/platform/webCompatibility/workspaceFixture.jsx'], bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, outfile: path.join(root, 'client.js'), loader: { '.svg': 'dataurl', '.css': 'text' } });
         fs.writeFileSync(path.join(root, 'client.css'), require('node:child_process').execFileSync(process.execPath, ['scripts/console-css.mjs'], { maxBuffer: 64 * 1024 * 1024 }));
-        for (const stylesheet of ['palettes', 'ai-routing', 'shell', 'mobile', 'adwaita'])
-            fs.appendFileSync(path.join(root, 'client.css'), fs.readFileSync('src/platform/operatorConsole/client/src/styles/' + stylesheet + '.css'));
         fs.copyFileSync('tests/fixtures/whatsapp-web-workspace-api.js', path.join(root, 'client-fixture.js'));
         fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/client.css"><div id="root"></div><script src="/client-fixture.js"></script><script src="/client.js"></script>');
         browser = await puppeteer.launch({ browser: firefox ? 'firefox' : 'chrome', headless: true, userDataDir: path.join(root, 'profile'), ...(process.env.PUPPETEER_EXECUTABLE_PATH ? { executablePath: process.env.PUPPETEER_EXECUTABLE_PATH } : firefox ? { executablePath: '/usr/bin/firefox' } : {}), args: firefox ? [] : ['--no-sandbox'] });

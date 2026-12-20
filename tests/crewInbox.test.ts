@@ -1,3 +1,5 @@
+import { InboxContactBlocks, readInboxOrganization } from '../src/platform/operatorConsole/inboxOrganization';
+import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConsoleChat, CrewChats } from '../src/platform/governance/units/crewConsole';
 
@@ -54,16 +56,19 @@ function deps(relations = vi.fn(async () => [{ pluginId: 'gov', label: 'Retired'
   };
 }
 
-function db() {
+function dbFixtures() {
   return {
+    $queryRaw: vi.fn(async () => []),
     waChat: { findMany: vi.fn(async () => [{ runtimeBindingId: 'giz', chatId: '1234@lid' }, { runtimeBindingId: 'mag', chatId: '351910000002@s.whatsapp.net' }]) },
     groupCommunityMetadata: { findMany: vi.fn(async () => [{ group: { chatId: 'ann@g.us' } }]) },
     dismantledChat: { findMany: vi.fn(async () => [
       { chatId: 'ev@g.us', formerParentChatId: 'root@g.us', formerUnitId: 'u-walk', formerRelationOwner: 'gov', dismantledAt: new Date('2026-12-01T10:00:00.000Z') },
       { chatId: 'photo@g.us', formerParentChatId: null, formerUnitId: 'u-walk', formerRelationOwner: null, dismantledAt: new Date('2026-12-02T10:00:00.000Z') }]) },
     groupRegistry: { findMany: vi.fn(async () => [{ chatId: 'ign@g.us', displayName: 'Spam group', runtimeBindingId: 'mag' }]) }
-  } as never;
+  };
 }
+
+function db() { return dbFixtures() as never; }
 
 describe('crew.inbox', () => {
   beforeEach(() => { crewChatsMock.mockReset(); crewChatsMock.mockResolvedValue(base()); });
@@ -84,6 +89,25 @@ describe('crew.inbox', () => {
     const standalone = inbox.items.flatMap(item => item.type === 'chat' ? [item.chat.id] : []);
     expect(standalone).not.toContain('ev@g.us');
     expect(standalone).not.toContain('photo@g.us');
+  });
+
+  it('takes unread, settings and ticks from the default reader of each chat in the crew', async () => {
+    const archive = deps();
+    const facts = vi.fn(async (chats: Array<{ chatId: string; bindingId: string }>) =>
+      new Map(chats.map(chat => [chat.chatId, { unreadCount: chat.bindingId === 'giz' ? 7 : 2 }])));
+    const inbox = await crewInbox(db(), { crewId: 'crew-1', fixtures: 'both', when: 'both', chatId: 'old@g.us' }, {
+      ...archive, archive: { ...archive.archive, accountFacts: facts }
+    });
+    const requested = facts.mock.calls[0]![0];
+    expect(requested).toEqual(expect.arrayContaining([
+      expect.objectContaining({ chatId: '351910000001@s.whatsapp.net', bindingId: 'giz', aliases: ['1234@lid'] }),
+      expect.objectContaining({ chatId: 'book@g.us', bindingId: 'mag' }),
+      expect.objectContaining({ chatId: 'old@g.us', bindingId: 'mag' }),
+      expect.objectContaining({ chatId: '351910000003@s.whatsapp.net', bindingId: 'mag' })
+    ]));
+    expect(inbox.items).toContainEqual(expect.objectContaining({ chat: expect.objectContaining({
+      id: '351910000001@s.whatsapp.net', unreadCount: 7
+    }) }));
   });
 
   it('lists every person, with or without messages, matching archived chats by alias', async () => {
@@ -122,11 +146,225 @@ describe('crew.inbox', () => {
     expect(archive.archive.avatars).toHaveBeenCalledTimes(1);
   });
 
+  it('uses the crew bots’ membership for archive-only groups before paging', async () => {
+    const archive = deps();
+    const chatIds = ['discovered', 'absent', 'left', 'departed', 'outside', 'retired', 'later', 'focused'].map(id => `${id}@g.us`);
+    archive.archive.chats.mockResolvedValue(chatIds.map((chatId, index) => ({
+      chatId, private: false, title: `Archived ${index}`, retired: chatId === 'retired@g.us',
+      lastMessageAt: '2026-12-10T11:00:00.000Z', messageCount: 1
+    })));
+    const member = { enrollmentStatus: 'DISCOVERED', whatsAppDeparture: null, botIsMember: true };
+    const $queryRaw = vi.fn(async () => [
+      { ...member, chatId: 'discovered@g.us', runtimeBindingId: 'giz' },
+      { ...member, chatId: 'absent@g.us', runtimeBindingId: 'mag', botIsMember: false },
+      { ...member, chatId: 'left@g.us', runtimeBindingId: 'mag', enrollmentStatus: 'LEFT' },
+      { ...member, chatId: 'departed@g.us', runtimeBindingId: 'mag', whatsAppDeparture: 'REMOVED' },
+      { ...member, chatId: 'outside@g.us', runtimeBindingId: 'other-crew' },
+      { ...member, chatId: 'later@g.us', runtimeBindingId: 'giz' },
+      { ...member, chatId: 'focused@g.us', runtimeBindingId: 'giz', enrollmentStatus: 'ENROLLED', botIsMember: null },
+      { ...member, chatId: 'focused@g.us', runtimeBindingId: 'mag' }
+    ]);
+    const listState = vi.fn(async () => new Map());
+    const accountFacts = vi.fn(async () => new Map());
+    const inbox = await crewInbox({ ...dbFixtures(), $queryRaw } as never, {
+      crewId: 'crew-1', query: 'Archived', when: 'both', sort: 'az', pageSize: 6, chatId: 'focused@g.us'
+    }, { ...archive, archive: { ...archive.archive, listState, accountFacts } });
+
+    const chats = inbox.items.flatMap(item => item.type === 'chat' ? [item.chat] : []);
+    const missing = { bindingId: 'mag', present: false, acts: false };
+    expect(chats[0]).toMatchObject({ id: 'discovered@g.us', defaultSender: 'giz', actionBindingId: 'giz' });
+    expect(chats[0]?.bots).toEqual([missing, { bindingId: 'giz', present: true, acts: false }]);
+    expect(chats[0]?.departure).toBeUndefined();
+    expect(chats.slice(1).map(chat => chat.id)).toEqual(chatIds.slice(1, 6));
+    for (const chat of chats.slice(1)) {
+      expect(chat.bots).toEqual([missing, { ...missing, bindingId: 'giz' }]);
+      expect(chat.defaultSender).toBeUndefined();
+    }
+    expect(chats[5]).toMatchObject({ former: true, departure: 'unknown' });
+    expect(inbox.focus?.chat).toMatchObject({ id: 'focused@g.us', defaultSender: 'mag' });
+    expect(inbox.focus?.chat.bots.map(bot => bot.present)).toEqual([true, true]);
+    expect($queryRaw).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['mag', 'giz'], chatIds.filter(id => id !== 'retired@g.us'));
+    expect(listState).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ chatId: 'later@g.us', bindingId: 'giz' })
+    ]), false);
+    expect(accountFacts).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ chatId: 'discovered@g.us', bindingId: 'giz' })
+    ]), true);
+  });
+
   it('works without plugin relations: dismantled groups fold under "Former groups"', async () => {
     const inbox = await crewInbox(db(), { crewId: 'crew-1', filter: 'community' }, deps(vi.fn(async () => { throw new Error('plugin down'); })));
     const block = inbox.items[0];
     if (block?.type !== 'community') throw new Error('expected a community');
     expect(block.community.former.map(group => group.label)).toEqual(['Former groups']);
     expect(block.community.former[0]!.chats.map(chat => chat.id).sort()).toEqual(['ev@g.us', 'old@g.us', 'photo@g.us']);
+  });
+});
+
+describe('live list state before paging', () => {
+  beforeEach(() => {
+    crewChatsMock.mockReset();
+    crewChatsMock.mockResolvedValue(base());
+  });
+
+  async function twoPages(input: Omit<import('../src/platform/operatorConsole/crewInboxContract').CrewInboxQuery, 'crewId'>,
+    archive: import('../src/platform/governance/units/crewInbox').InboxArchive,
+    organization?: Parameters<typeof crewInbox>[2]['organization']) {
+    const query = { crewId: 'crew-1', pageSize: 2, ...input };
+    const dependencies = { archive, ...(organization ? { organization } : {}) };
+    const first = await crewInbox(db(), query, dependencies);
+    expect(first.nextCursor).toBe(`o${query.pageSize}`);
+    const second = await crewInbox(db(), { ...query, cursor: first.nextCursor! }, dependencies);
+    return [first, second].map(page => page.items.map(item => item.type === 'chat' ? item.chat.id : item.community.root.id));
+  }
+
+  it('keeps the existing pin and name ordering when archived chats come with the first page', async () => {
+    const listState = vi.fn(async () => new Map([
+      ['999@s.whatsapp.net', { pinned: true }],
+      ['351910000002@s.whatsapp.net', { archived: true }]
+    ]));
+    const accountFacts = vi.fn(async () => new Map());
+    const archive = { ...deps().archive, listState, accountFacts };
+    // Recent promotes the older pinned person over the newer unpinned person. A–Z keeps name order.
+    expect(await twoPages({ filter: 'people' }, archive)).toEqual([
+      ['999@s.whatsapp.net', '351910000001@s.whatsapp.net', '351910000002@s.whatsapp.net'], ['351910000003@s.whatsapp.net']
+    ]);
+    expect(await twoPages({ filter: 'people', sort: 'az' }, archive)).toEqual([
+      ['351910000001@s.whatsapp.net', '999@s.whatsapp.net', '351910000002@s.whatsapp.net'], ['351910000003@s.whatsapp.net']
+    ]);
+    expect(listState).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ chatId: 'sat@g.us' })]), false);
+    expect(accountFacts).toHaveBeenCalledWith([expect.anything(), expect.anything(), expect.anything()], true);
+  });
+
+  it('includes archived community chats on the first page and keeps the remaining community together', async () => {
+    const archive = { ...deps().archive, listState: async () => new Map([
+      ['root@g.us', { archived: true }], ['sat@g.us', { archived: true }]
+    ]) };
+    const first = await crewInbox(db(), { crewId: 'crew-1', filter: 'community', pageSize: 1 }, { archive });
+    expect(first.items).toMatchObject([
+      { type: 'community', community: { root: { openable: false }, children: [{ id: 'ann@g.us' }] } },
+      { chat: { id: 'sat@g.us', archived: true } }, { chat: { id: 'root@g.us', archived: true } }
+    ]);
+    expect(first.total).toBe(3);
+    expect(first.nextCursor).toBeNull();
+  });
+
+  it('applies the unread filter to archived chats and keeps the total across pages', async () => {
+    const listState = vi.fn(async () => new Map([
+      ['book@g.us', { unreadCount: 0, archived: true }],
+      ['1234@lid', { unreadCount: null }],
+      ['999@s.whatsapp.net', { unreadCount: null }],
+      ['351910000001@s.whatsapp.net', { unreadCount: 2 }],
+      ['351910000002@s.whatsapp.net', { unreadCount: null, markedUnread: true }],
+      ['351910000003@s.whatsapp.net', { unreadCount: 0, markedUnread: true, archived: true }],
+      ['gone@g.us', { unreadCount: 20, markedUnread: true }]
+    ]));
+    // Archive state seen later during enrichment must not move a row out of its page.
+    const accountFacts = vi.fn(async () => new Map([['351910000001@s.whatsapp.net', { archived: true }]]));
+    const archive = { ...deps().archive, listState, accountFacts };
+    const query = { crewId: 'crew-1', filter: 'unread', pageSize: 1 } as const;
+    const first = await crewInbox(db(), query, { archive });
+    expect(first.items).toMatchObject([
+      { chat: { id: '351910000001@s.whatsapp.net' } }, { chat: { id: '351910000003@s.whatsapp.net', archived: true } }
+    ]);
+    expect(first.items[0]?.type === 'chat' && first.items[0].chat.archived).toBeFalsy();
+    expect(first.total).toBe(3);
+    expect(first.nextCursor).toBe('o1');
+    const second = await crewInbox(db(), { ...query, cursor: first.nextCursor! }, { archive });
+    expect(second.items).toMatchObject([{ chat: { id: '351910000002@s.whatsapp.net' } }]);
+    expect(second.total).toBe(first.total);
+    expect(second.nextCursor).toBeNull();
+    expect(first.pageRevision).toEqual(expect.any(String));
+    expect(second.pageRevision).toBe(first.pageRevision);
+    expect(listState).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ chatId: 'book@g.us' })]), true);
+    expect(accountFacts).toHaveBeenCalledWith(expect.any(Array), false);
+  });
+
+  it('filters persisted favorites and list membership across pages with a fresh console reader', async () => {
+    const mag = ['book@g.us', '351910000002@c.us', '351910000003@c.us'];
+    const giz = ['book@g.us', '1234@lid', '351910000003@c.us'];
+    const list = (runtimeBindingId: string, name: string, chats: string[]) => ({
+      runtimeBindingId, collection: 'lists', state: {
+        snapshot: { version: '2', startedAt: 5 },
+        actions: [{ kind: 'list', id: '17', name, at: 2 },
+          ...chats.map(chatId => ({ kind: 'membership', chatId, id: '17', member: true, at: 3 }))]
+      }
+    });
+    const query = vi.fn(async () => [
+      list('mag', 'Trips', mag), list('giz', 'Clubs', giz),
+      { runtimeBindingId: 'mag', collection: 'favorites', state: { actions: [{ kind: 'favorites', at: 3, chats: mag }] } },
+      { runtimeBindingId: 'giz', collection: 'favorites', state: { actions: [{ kind: 'favorites', at: 3, chats: ['1234@lid'] }] } }
+    ]);
+    const database = { $queryRaw: query } as never;
+    const organization = (ids: string[], listKey?: string) => readInboxOrganization(database, new InboxContactBlocks(), ids, listKey);
+    expect(await twoPages({ filter: 'favourites' }, deps().archive, organization)).toEqual([
+      ['351910000001@s.whatsapp.net', 'book@g.us'], ['351910000002@s.whatsapp.net', '351910000003@s.whatsapp.net']
+    ]);
+    expect(await twoPages({ listKey: JSON.stringify(['mag', '17']) }, deps().archive, organization)).toEqual([
+      ['book@g.us', '351910000002@s.whatsapp.net'], ['351910000003@s.whatsapp.net']
+    ]);
+    expect(await twoPages({ listKey: JSON.stringify(['giz', '17']) }, deps().archive, organization)).toEqual([
+      ['351910000001@s.whatsapp.net', 'book@g.us'], ['351910000003@s.whatsapp.net']
+    ]);
+    expect(query).toHaveBeenCalledTimes(6);
+  });
+
+  it('uses the selected bot only for the focused chat’s actions', async () => {
+    const archive = deps();
+    const accountFacts = vi.fn(async (reads: Array<{ chatId: string; bindingId: string }>) =>
+      new Map(reads.map(read => [read.chatId, { unreadCount: read.bindingId === 'giz' ? 4 : 1 }])));
+    const inbox = await crewInbox(db(), { crewId: 'crew-1', chatId: 'book@g.us', focusBindingId: 'giz' }, {
+      ...archive, archive: { ...archive.archive, accountFacts }
+    });
+    expect(inbox.focus?.chat).toMatchObject({ actionBindingId: 'giz', unreadCount: 4 });
+    expect(inbox.items).toContainEqual(expect.objectContaining({ chat: expect.objectContaining({
+      id: 'book@g.us', actionBindingId: 'mag', unreadCount: 1
+    }) }));
+  });
+
+  it('keeps Business labels and their aliased chat memberships separate from personal lists', async () => {
+    const actions = [
+      { kind: 'list', id: '17', name: 'Trips', at: 2 },
+      { kind: 'list', id: '18', name: null, businessLabel: { name: 'Paid', color: 2 }, at: 2 },
+      { kind: 'membership', chatId: '1234@lid', id: '18', member: true, at: 3 },
+      { kind: 'membership', chatId: '351910000001@c.us', id: '18', member: false, at: 4 }
+    ];
+    const state = (businessLabels: boolean) => ({ snapshot: { version: '2', startedAt: 5, businessLabels }, actions });
+    const database = { $queryRaw: vi.fn(async () => [
+      { runtimeBindingId: 'mag', collection: 'lists', state: state(true) },
+      { runtimeBindingId: 'giz', collection: 'lists', state: state(false) }
+    ]) } as never;
+    const organization = await readInboxOrganization(database, new InboxContactBlocks(), ['mag', 'giz']);
+    expect(organization.summary.businessLabels).toEqual({ mag: [{ id: '18', name: 'Paid', color: 2 }] });
+    expect(organization.summary.lists.map(list => list.name)).toEqual(['Trips', 'Trips']);
+    expect(organization.labels('351910000001@s.whatsapp.net', ['1234@lid'])).toEqual({ mag: ['18'] });
+    expect(organization.labels('351910000001@s.whatsapp.net', [])).toEqual({});
+  });
+
+  it('keeps the normal inbox entry point on local reads, including thumbnails', async () => {
+    const conversationAvatarDataUrls = vi.fn(async () => new Map());
+    const bridge = vi.fn();
+    const provider = vi.fn();
+    const database = Object.assign(dbFixtures(), { $queryRaw: vi.fn(async () => []) });
+    database.dismantledChat.findMany.mockResolvedValue([]);
+    const service: { executeImplementedOperatorConsoleAction(id: string, input: unknown): Promise<unknown> } = Object.assign(
+      Object.create(OperatorConsoleOperationsService.prototype), {
+        db: database,
+        resolveCrewInbox: async () => ({ context: {}, employer: 'mag' }),
+        crewArchiveReader: async () => ({
+          key: 'crew-1',
+          service: { inboxChatHeads: async () => [], inboxMessagePreviews: async () => [], getProfilePicture: provider }
+        }),
+        crewInboxAvatarArchive: async () => ({ conversationAvatarDataUrls, getProfilePicture: provider }),
+        crewInboxCounts: { get: async () => new Map() },
+        inboxContactBlocks: new InboxContactBlocks(),
+        executeRuntimeBridgeActionForBinding: bridge
+      });
+    await service.executeImplementedOperatorConsoleAction('crew.inbox', { crewId: 'crew-1', filter: 'favourites' });
+    await service.executeImplementedOperatorConsoleAction('crew.inbox', { crewId: 'crew-1', filter: 'people', pageSize: 2 });
+    expect(conversationAvatarDataUrls).toHaveBeenCalledExactlyOnceWith(expect.any(Array));
+    expect(database.$queryRaw).toHaveBeenCalledTimes(5);
+    expect(bridge).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
   });
 });

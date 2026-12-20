@@ -5,7 +5,7 @@ import {
 import { ActionIcon } from '../../components/ActionIcon';
 import { useMemo, useState, type ReactElement } from 'react';
 
-import { ArrowRightLeft, Eye, Undo2 } from 'lucide-react';
+import { ArrowRightLeft, Eye, Undo2 } from '../../components/ActionSymbols';
 import type { RoutedPageProps } from '../../app/routes';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';

@@ -17,6 +17,7 @@ import {
   type ChatArchiveExportSummary,
   type ChatArchiveSearchResult
 } from '../src/platform/chatArchive';
+import { enableComposerFileBridge } from '../src/platform/operatorConsole/client/src/pages/whatsapp/composerFiles';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
 
 describe('ChatArchiveExportService', () => {
@@ -94,12 +95,380 @@ describe('ChatArchiveExportService', () => {
     });
   });
 
+  it.each(['asc', 'desc'] as const)('inserts late messages chronologically in %s order without losing the reading anchor', async order => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const start = Date.UTC(2026, 11, 18, 23, 55);
+    const rows = (items: Array<[string, number]>) => items.map(([id, minute]) => message(`${id}\n`.repeat(24), {
+      searchDocumentId: id, waMsgId: id, authorWid: '9001@lid',
+      timestamp: new Date(start + minute * 60_000)
+    }));
+    const render = async (items: Array<[string, number]>) => (await exporter.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Late archive rows', format: 'html', presentation: 'embedded',
+      order, deferredMedia: true, messages: rows(items)
+    })).buffer.toString('utf8');
+    const initial = (await render([['a', 0], ['c', 2], ['e', 5], ['g', 6], ['i', 7]]))
+      .replace('<html ', `<html data-archive-follow-latest="true" data-archive-unread-marker="${start + 5 * 60_000}" data-archive-unread-count="2" `);
+    const arrivals = await render([['b', 1], ['d', 2], ['f', 5], ['j', 8]]);
+    await withArchiveHtmlPage(initial, async page => {
+      await page.setViewport({ width: 900, height: 600 });
+      const readAnchor = await page.evaluate(async () => {
+        window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const entry = document.querySelector('[data-archive-message-id="e"]')!;
+        window.scrollTo(0, window.scrollY + entry.getBoundingClientRect().top + 8);
+        return entry.getBoundingClientRect().top;
+      });
+      await page.evaluate(html => window.postMessage({
+        channel: 'topomare.archive', version: 1, type: 'append-live', requestId: 1, html, previousHeadId: 'i'
+      }, '*'), arrivals);
+      await page.waitForSelector('[data-archive-message-id="j"]');
+      const observed = await page.evaluate(() => ({
+        ids: [...document.querySelectorAll<HTMLElement>('.archive-message-page-entries [data-archive-message-id]')]
+          .map(node => node.dataset.archiveMessageId),
+        anchor: document.querySelector('[data-archive-message-id="e"]')!.getBoundingClientRect().top,
+        days: [...document.querySelectorAll('.archive-timeline-entry .day:not([hidden])')].length,
+        grouped: !document.querySelector('[data-archive-message-id="d"] .archive-message-row')?.hasAttribute('data-run-first')
+          || !document.querySelector('[data-archive-message-id="c"] .archive-message-row')?.hasAttribute('data-run-first'),
+        unread: document.querySelector('[role="separator"]')?.textContent,
+        live: [...document.querySelectorAll('.archive-live-divider')].some(node => node.textContent === 'New messages')
+      }));
+      const expected = 'abcdefghij'.replace('h', '').split('');
+      expect(observed.ids).toEqual(order === 'asc' ? expected : expected.reverse());
+      expect(Math.abs(observed.anchor - readAnchor)).toBeLessThan(2);
+      expect(observed.days).toBe(2);
+      expect(observed.grouped).toBe(true);
+      expect(observed.unread).toBe('New messages (2)');
+      expect(observed.live).toBe(true);
+    });
+  });
+
+  it('replaces an optimistic bubble by its exact request ID as the archive arrives', async () => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const render = async (id: string, requestId?: string) => (await exporter.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Pending message', format: 'html', presentation: 'embedded', order: 'asc', deferredMedia: true,
+      messages: [message('*Same* <text>', { searchDocumentId: id, waMsgId: 'provider-' + id, fromMe: true })],
+      embeddedOwnMessageIds: new Set([id]),
+      operatorMessageContexts: new Map([[id, { fromMe: true, senderName: 'Bot', providerMessageId: 'provider-' + id, requestId }]])
+    })).buffer.toString('utf8');
+    const initial = (await render('old')).replace('<html ', '<html data-archive-follow-latest="true" ');
+    const archived = await render('real', 'first');
+    await withArchiveHtmlPage(initial, async page => {
+      const row = { status: 'pending', kind: 'text', createdAt: Date.now() - 3100, textHtml: ' <strong>Same</strong> &lt;text&gt;',
+        quote: { author: 'Ana', textHtml: '\nQuoted message content' } };
+      await page.evaluate(row => {
+        window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*');
+        window.postMessage({ channel: 'wabp.archive-pending', type: 'pending', bot: 'restarting',
+          rows: [{ ...row, requestId: 'first' }, { ...row, requestId: 'second' }] }, '*');
+      }, row);
+      const pending = '[data-archive-pending="first"]';
+      await page.waitForSelector(pending);
+      expect(await page.$eval(pending + ' .archive-pending-wait', node => node.textContent)).toBe('Waiting for the bot to restart');
+      expect(await page.$eval(pending + ' .body', node => node.textContent)).toBe(' Same <text>');
+      expect(await page.$eval(pending + ' .quote-text', node => node.textContent)).toBe('\nQuoted message content');
+      await page.evaluate(html => window.postMessage({
+        channel: 'topomare.archive', version: 1, type: 'append-live', html, requestId: 1, previousHeadId: 'old'
+      }, '*'), archived);
+      await page.waitForSelector('[data-archive-message-id="real"]');
+      expect(await page.$(pending)).toBeNull();
+      expect(await page.$$eval('[data-archive-pending]', nodes => nodes.map(node => node.getAttribute('data-archive-pending')))).toEqual(['second']);
+      await page.evaluate(row => window.postMessage({ channel: 'wabp.archive-pending', type: 'pending', bot: 'ready',
+        rows: [{ ...row, requestId: 'first' }, { ...row, requestId: 'second', status: 'failed', reason: 'WhatsApp refused the message' }]
+      }, '*'), row);
+      await page.waitForSelector('[data-archive-pending-status="failed"]');
+      expect(await page.$(pending)).toBeNull();
+      expect(await page.$$eval('.archive-pending-actions button', nodes => nodes.map(node => node.textContent))).toEqual(['Dismiss']);
+    });
+  });
+
+  it.each([
+    ['asc', false], ['asc', true], ['desc', false], ['desc', true]
+  ] as const)('opens at unread and jumps to latest in %s order (host restore: %s)', async (order, restore) => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const timestamp = (index: number) => new Date(Date.UTC(2026, 11, 18, 12, 0, index));
+    const html = (await exporter.exportAuthorizedMessages({
+      chatId: '123@lid', chatTitle: 'Opening unread', format: 'html', presentation: 'embedded', order, deferredMedia: true,
+      messages: Array.from({ length: 10 }, (_, index) => message(`Message ${index}\n`.repeat(24), {
+        searchDocumentId: `doc-${index}`, waMsgId: `msg-${index}`, timestamp: timestamp(index)
+      }))
+    })).buffer.toString().replace('<html ', `<html data-archive-follow-latest="true" data-archive-unread-position="true" data-archive-unread-marker="${timestamp(7).getTime()}" data-archive-unread-count="2" `);
+    const latest = order === 'asc' ? Number.MAX_SAFE_INTEGER : 0;
+    await withArchiveHtmlPage(html, async page => {
+      await page.waitForFunction(() => {
+        const divider = document.querySelector('.archive-live-divider')?.getBoundingClientRect();
+        return divider && Math.abs(divider.top + divider.height / 2 - innerHeight / 2) <= 1;
+      }, { timeout: 2000 });
+      // The frame hides its own toolbar on host-ready, so compare the place on screen, not scrollY.
+      const start = await page.$eval('.archive-live-divider', node => node.getBoundingClientRect().top);
+      expect(await page.$eval('.archive-live-divider', node => node.textContent)).toBe('New messages (2)');
+      const opening = await page.evaluate(({ latest, restore }) => new Promise<number>(resolve => {
+        const channel = { channel: 'topomare.archive', version: 1 };
+        window.postMessage({ ...channel, type: 'host-ready' }, '*');
+        if (restore) window.postMessage({ ...channel, type: 'restore-scroll', scrollTop: latest }, '*');
+        window.addEventListener('message', function receive(event) {
+          if (event.data?.type !== (restore ? 'restore-scroll' : 'host-ready')) return;
+          window.removeEventListener('message', receive);
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(
+            document.querySelector('.archive-live-divider')!.getBoundingClientRect().top)));
+        });
+      }), { latest, restore });
+      expect(Math.abs(opening - start)).toBeLessThanOrEqual(1);
+      await page.evaluate(latest => window.postMessage({ channel: 'topomare.archive', version: 1,
+        type: 'restore-scroll', scrollTop: latest }, '*'), latest);
+      await page.waitForFunction(order => scrollY === (order === 'asc'
+        ? document.documentElement.scrollHeight - document.documentElement.clientHeight : 0), { timeout: 2000 }, order);
+    });
+  });
+
+  it.each(['asc', 'desc'] as const)('marks only incoming live entries as unread in %s order', async order => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const render = async (indexes: number[], own: number[] = []) => (await exporter.exportAuthorizedMessages({
+      chatId: '123@lid', chatTitle: 'Live archive', format: 'html', presentation: 'embedded', order, deferredMedia: true,
+      embeddedOwnMessageIds: new Set(own.map(index => `doc-${index}`)),
+      messages: indexes.map(index => message(`Message ${index}\n`.repeat(24), {
+        searchDocumentId: `doc-${index}`, waMsgId: `msg-${index}`,
+        timestamp: new Date(Date.UTC(2026, 11, 18, 12, 0, index))
+      }))
+    })).buffer.toString();
+    const initial = await render([0, 1, 2, 3, 4, 5]);
+    const own = await render([6], [6]);
+    const mixed = await render([7, 8, 9], [7, 9]);
+    await withArchiveHtmlPage(initial, async page => {
+      await page.evaluate(() => window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*'));
+      const append = (html: string, requestId: number) => page.evaluate(({ html, requestId }) => new Promise(resolve => {
+        window.addEventListener('message', function receive(event) {
+          if (event.data?.type !== 'live-appended' || event.data.requestId !== requestId) return;
+          window.removeEventListener('message', receive);
+          resolve({ count: event.data.count, unread: event.data.unread });
+        });
+        window.postMessage({ channel: 'topomare.archive', version: 1, type: 'append-live', html, requestId }, '*');
+      }), { html, requestId });
+      expect.soft(await append(own, 1)).toEqual({ count: 1, unread: false });
+      expect.soft(await page.$('.archive-live-divider')).toBeNull();
+      expect(await append(mixed, 2)).toEqual({ count: 3, unread: true });
+      expect(await page.$eval('.archive-live-divider', node => [
+        (node.previousElementSibling as HTMLElement)?.dataset.archiveMessageId,
+        (node.nextElementSibling as HTMLElement)?.dataset.archiveMessageId
+      ])).toEqual(order === 'asc' ? ['doc-7', 'doc-8'] : ['doc-8', 'doc-7']);
+    });
+  });
+
+  it('replaces a crew bot\'s copy of a group message when the preferred copy arrives', async () => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const render = async (id: string, waMsgId: string, text = 'Sent once') => {
+      const row = message(text, { searchDocumentId: id, waMsgId, timestamp: new Date(Date.UTC(2026, 11, 20, 1, 0, 0)) });
+      return (await exporter.exportAuthorizedMessages({
+        chatId: '1@g.us', chatTitle: 'Crew group', format: 'html', presentation: 'embedded', order: 'asc', deferredMedia: true,
+        messages: [row], embeddedOwnMessageIds: new Set([id]), operatorDelivery: new Map(),
+        operatorMessageContexts: new Map([[id, { providerMessageId: waMsgId, fromMe: true, senderName: 'Sender' }]])
+      })).buffer.toString();
+    };
+    const initial = await render('first', 'true_1@g.us_ONE_7@lid', 'Earlier');
+    const worker = await render('worker-copy', 'true_1@g.us_TWO_7@lid');
+    const employer = await render('employer-copy', 'false_1@g.us_TWO_7@lid');
+    const other = await render('other', 'false_1@g.us_THREE_7@lid');
+    await withArchiveHtmlPage(initial, async page => {
+      await page.evaluate(() => window.postMessage({ channel: 'topomare.archive', version: 1, type: 'host-ready' }, '*'));
+      const append = async (html: string, requestId: number) => {
+        await page.evaluate(({ html, requestId }) => new Promise<void>(resolve => {
+          window.addEventListener('message', function receive(event) {
+            if (event.data?.type !== 'live-appended' || event.data.requestId !== requestId) return;
+            window.removeEventListener('message', receive);
+            resolve();
+          });
+          window.postMessage({ channel: 'topomare.archive', version: 1, type: 'append-live', html, requestId }, '*');
+        }), { html, requestId });
+        return page.$$eval('[data-archive-message-kind="message"]', rows => rows.map(row => row.getAttribute('data-archive-message-id')));
+      };
+      expect(await append(worker, 1)).toEqual(['first', 'worker-copy']);
+      expect(await append(employer, 2)).toEqual(['first', 'employer-copy']);
+      expect(await append(worker, 3)).toEqual(['first', 'employer-copy']);
+      expect(new Set(await append(other, 4))).toEqual(new Set(['first', 'employer-copy', 'other']));
+    });
+  });
+
+  it('follows live Chats near the latest edge and after a composer send, while preserving history reading', async () => {
+    const exporter = new ChatArchiveExportService({} as never, {} as never);
+    const row = (index: number, fromMe = false) => message(`Message ${index}`, {
+      searchDocumentId: `doc-${index}`, waMsgId: `msg-${index}`, fromMe,
+      timestamp: new Date(Date.UTC(2026, 11, 18, 12, 0, index))
+    });
+    const render = async (messages: ChatArchiveSearchResult[], operator = true) => (await exporter.exportAuthorizedMessages({
+      chatId: '123@lid', chatTitle: 'Live Chats', format: 'html', presentation: 'embedded', order: 'asc', deferredMedia: true,
+      messages, ...(operator ? { operatorDelivery: new Map(), operatorMessageContexts: new Map(messages.map(message => [message.searchDocumentId, {
+        providerMessageId: message.waMsgId, fromMe: message.fromMe, senderName: 'Sender'
+      }])) } : {})
+    })).buffer.toString();
+    const recent = await render(Array.from({ length: 30 }, (_, index) => row(index)));
+    const first = await render([row(30)]);
+    const second = await render([row(31)]);
+    const own = await render([row(32, true)]);
+    const position = (page: Page) => page.evaluate(() => {
+      const { scrollHeight, clientHeight } = document.documentElement;
+      return { top: scrollY, bottomGap: scrollHeight - clientHeight - scrollY, scrollHeight };
+    });
+    const append = (page: Page, html: string, index: number) => page.evaluate(({ html, index }) => new Promise<boolean>(resolve => {
+      const channel = { channel: 'topomare.archive', version: 1 };
+      const receive = (event: MessageEvent) => {
+        if (event.data?.type !== 'live-appended' || event.data.requestId !== index) return;
+        window.removeEventListener('message', receive);
+        resolve(event.data.unread);
+      };
+      window.addEventListener('message', receive);
+      window.postMessage({ ...channel, type: 'host-ready' }, '*');
+      window.postMessage({ ...channel, type: 'append-live', requestId: index, html, previousHeadId: `doc-${index - 1}` }, '*');
+    }), { html, index });
+    const atBottom = () => document.documentElement.scrollHeight - document.documentElement.clientHeight === scrollY;
+    await withArchiveHtmlPage(recent.replace('<html ', '<html data-archive-follow-latest="true" '), async page => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight - document.documentElement.clientHeight - 12));
+      expect((await position(page)).bottomGap).toBe(12);
+      expect(await append(page, first, 30)).toBe(false);
+      expect((await position(page)).bottomGap).toBe(0);
+
+      await page.setViewport({ width: 800, height: 420 });
+      await page.waitForFunction(atBottom, { timeout: 2000 });
+      expect((await position(page)).bottomGap).toBe(0);
+
+      await page.evaluate(() => window.scrollTo(0, 100));
+      expect(await append(page, second, 31)).toBe(true);
+      expect((await position(page)).top).toBe(100);
+
+      await page.evaluate(() => window.postMessage({ channel: 'topomare.archive', version: 1, type: 'composer-queued' }, '*'));
+      await page.waitForFunction(atBottom, { timeout: 2000 });
+      expect(await append(page, own, 32)).toBe(false);
+      const pending = await position(page);
+      expect(pending.bottomGap).toBe(0);
+      expect(await page.$eval('[data-archive-delivery="doc-32"]', node => getComputedStyle(node).display)).toBe('none');
+      await page.evaluate(() => {
+        const request = { channel: 'wabp.archive-delivery', requestId: 1 };
+        window.postMessage({ ...request, type: 'request' }, '*');
+        window.postMessage({ ...request, type: 'patch', delivery: { 'doc-32': 'sent' } }, '*');
+      });
+      await page.waitForFunction(previousHeight => document.documentElement.scrollHeight > previousHeight
+        && document.documentElement.scrollHeight - document.documentElement.clientHeight === scrollY, { timeout: 2000 }, pending.scrollHeight);
+    });
+    await withArchiveHtmlPage(await render(Array.from({ length: 30 }, (_, index) => row(index)), false), async page => {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      expect(await append(page, first, 30)).toBe(true);
+      expect((await position(page)).bottomGap).toBeGreaterThan(0);
+    });
+  });
+
   it('attaches operator context only when the owner renderer explicitly supplies it',async()=>{
     const service=new ChatArchiveExportService({} as never,{} as never);const row=message('Owner context',{searchDocumentId:'doc-owner'});
     const base={chatId:'group@g.us',chatTitle:'Menu',format:'html' as const,presentation:'embedded' as const,deferredMedia:true,messages:[row]};
     const publicHtml=(await service.exportAuthorizedMessages(base)).buffer.toString();expect(publicHtml).not.toContain('data-archive-menu-context=');
     const html=(await service.exportAuthorizedMessages({...base,operatorMessageContexts:new Map([['doc-owner',{providerMessageId:'private-provider-id',sender:'private-person@lid',senderName:'Ana',fromMe:false}]])})).buffer.toString();
     await withArchiveHtmlPage(html,async page=>{expect(await page.$eval('[data-archive-menu-context]',node=>JSON.parse(node.getAttribute('data-archive-menu-context')!))).toMatchObject({providerMessageId:'private-provider-id',senderName:'Ana'});});
+  });
+
+  it('keeps delivery ticks and their frame script exclusive to the operator transcript', async () => {
+    const pdf = vi.fn(async (html: string) => Buffer.from(html));
+    const service = new ChatArchiveExportService({} as never, {} as never, pdf);
+    const own = message('Own', { searchDocumentId: 'own', fromMe: true });
+    const pending = message('Pending', { searchDocumentId: 'pending', fromMe: true });
+    const echoed = message('Echoed', { searchDocumentId: 'echoed', fromMe: true });
+    const inbound = message('Inbound', { searchDocumentId: 'inbound' });
+    const base = { chatId: 'group@g.us', chatTitle: 'Delivery', format: 'html' as const,
+      locale: 'pt-PT' as const, generatedAt: new Date('2026-12-18T12:00:00Z'), messages: [own, pending, echoed, inbound] };
+    const member = { ...base, presentation: 'embedded' as const, deferredMedia: true };
+    const ticks = new Map([['own', 'read'], ['inbound', 'read']] as const);
+    const context = new Map([
+      ['own', { providerMessageId: own.waMsgId, fromMe: true, senderName: 'Own' }],
+      ['pending', { providerMessageId: pending.waMsgId, fromMe: true, senderName: 'Own' }],
+      ['echoed', { providerMessageId: echoed.waMsgId, fromMe: true, senderName: 'Own', requestId: 'send-request' }],
+      ['inbound', { providerMessageId: inbound.waMsgId, fromMe: false, senderName: 'Inbound' }]
+    ]);
+    const html = (await service.exportAuthorizedMessages({
+      ...member, embeddedOwnMessageIds: new Set(['own', 'pending', 'echoed']), operatorMessageContexts: context, operatorDelivery: ticks
+    })).buffer.toString();
+    expect(html).toContain('data-archive-delivery="own" data-status="read" role="img" aria-label="Lida"');
+    expect(html).toContain('data-archive-delivery="pending" role="img" hidden');
+    expect(html).toContain('data-archive-delivery="echoed" data-status="sent" role="img" aria-label="Enviada"');
+    expect(html).not.toContain('data-archive-delivery="inbound"');
+    expect(html).toContain('wabp.archive-delivery');
+    await expect(service.exportAuthorizedMessages({ ...member, operatorDelivery: ticks }))
+      .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(member)).buffer });
+    await expect(service.exportAuthorizedMessages({ ...base, operatorDelivery: ticks, operatorMessageContexts: context }))
+      .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(base)).buffer });
+    const pdfInput = { ...base, format: 'pdf' as const };
+    await expect(service.exportAuthorizedMessages({ ...pdfInput, operatorDelivery: ticks, operatorMessageContexts: context }))
+      .resolves.toMatchObject({ buffer: (await service.exportAuthorizedMessages(pdfInput)).buffer });
+  });
+
+  it('keeps forwards and link previews in member exports and limits marks and poll choices to Chats', async () => {
+    const pdf = vi.fn(async (html: string) => Buffer.from(html));
+    const service = new ChatArchiveExportService({} as never, {} as never, pdf);
+    const link = message('https://example.test/a', { searchDocumentId: 'link',
+      reactions: [{ sourceMessageId: 'own-reaction', reactorWid: 'alice@c.us', emoji: '👍', removed: false,
+        timestamp: new Date('2026-11-06T18:42:00Z') }],
+      archiveContent: { forwarded: true, forwardingScore: 4, linkPreview: {
+        url: 'https://example.test/a?x=1&y=2', title: '<Headline>', description: 'A short description', thumbnailJpeg: '/9j/2Q=='
+      } } });
+    const text = message('other text', { archiveContent: { forwarded: true, forwardingScore: 3,
+      linkPreview: { url: 'http://example.test/text', title: 'No picture', description: '' } } });
+    const poll = message('Pick one', { searchDocumentId: 'poll', messageType: 'poll_creation', objectView: {
+      kind: 'poll', question: 'Pick one', selectableOptionsCount: 1, totalVoters: 1,
+      allowAddOption: false, hideParticipantName: true,
+      options: [{ id: 'key-1', name: 'A & B', ordinal: 1, voteCount: 1, voters: [] }]
+    } });
+    const removed = message('Message deleted', { searchDocumentId: 'removed', messageType: 'message_deleted' });
+    const base = { chatId: 'group@g.us', chatTitle: 'Chat', format: 'html' as const, messages: [link, text, poll, removed] };
+    const operatorRowState = new Map([
+      ['removed', { documentId: 'removed', marks: { starred: false, pinExpiresAt: null } }],
+      ['link', { documentId: 'link', ownReaction: '👍', marks: { starred: true, pinExpiresAt: '2027-01-01T00:00:00.000Z' } }],
+      ['poll', { documentId: 'poll', marks: { starred: false, pinExpiresAt: null },
+        poll: { maximum: 1, closed: true, options: new Map([['key-1', { name: 'A & B', selected: true }]]) } }]
+    ]);
+    const embedded = { ...base, presentation: 'embedded' as const, deferredMedia: true };
+    const operator = (await service.exportAuthorizedMessages({ ...embedded, operatorRowState, operatorDelivery: new Map(),
+      operatorMessageContexts: new Map(base.messages.map(row => [row.searchDocumentId, {
+        providerMessageId: row.waMsgId, fromMe: false, senderName: 'Alice'
+      }])) })).buffer.toString();
+    expect(operator).toContain('data-archive-own-reaction="true"');
+    expect(operator).toMatch(/data-archive-message-id="removed"[^>]+data-archive-deleted=""/u);
+    expect(operator).toContain('data-archive-star><svg');
+    expect(operator).toContain('data-archive-pin="2027-01-01T00:00:00.000Z"');
+    expect(operator).toContain('data-archive-poll-max="1" data-archive-poll-multiple="false" data-archive-poll-closed="true"');
+    expect(operator).toContain('data-archive-poll-option-key="key-1" data-archive-poll-option-name="A &amp; B" data-archive-poll-selected="true"');
+
+    for (const input of [embedded, base, { ...base, format: 'pdf' as const }]) {
+      const html = (await service.exportAuthorizedMessages({ ...input, operatorRowState })).buffer.toString();
+      expect(html).toContain('Forwarded many times</div>');
+      expect(html).toContain('Forwarded</div>');
+      expect(html).toContain('href="https://example.test/a?x=1&amp;y=2" target="_blank" rel="noreferrer"');
+      expect(html).toContain('&lt;Headline&gt;');
+      expect(html).toContain('src="data:image/jpeg;base64,/9j/2Q=="');
+      expect(html).toContain('rel="noreferrer"><span><strong>No picture</strong>');
+      const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gu, '');
+      expect(markup).not.toMatch(/data-archive-(marks|star|pin|poll|menu-context|own-reaction|deleted)/u);
+      expect(markup).not.toMatch(/business-labels|search-this-chat|crew-message-results|report-to-admins/u);
+      expect(html).not.toContain('wabp.archive-delivery');
+    }
+    const portuguese = (await service.exportAuthorizedMessages({ ...base, locale: 'pt-PT' })).buffer.toString();
+    expect(portuguese).toContain('Reencaminhada muitas vezes');
+  });
+
+  it('authorizes all three inline scripts after adding the composer bridge to an operator transcript', async () => {
+    const service = new ChatArchiveExportService({} as never, {} as never);
+    const row = message('Own', { searchDocumentId: 'own', fromMe: true });
+    const transcript = await service.exportAuthorizedMessages({
+      chatId: 'group@g.us', chatTitle: 'Operator transcript', format: 'html', presentation: 'embedded', deferredMedia: true,
+      messages: [row],
+      operatorDelivery: new Map([['own', 'sent']]),
+      operatorMessageContexts: new Map([['own', { providerMessageId: row.waMsgId, fromMe: true, senderName: 'Own' }]])
+    });
+    const html = enableComposerFileBridge(transcript.buffer.toString('utf8'));
+    const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/u.exec(html)?.[1];
+    const scriptSources = csp?.split(';').map(directive => directive.trim().split(/\s+/u))
+      .find(([name]) => name === 'script-src');
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/giu)];
+    expect(scripts).toHaveLength(3);
+    for (const [, script] of scripts) {
+      const hash = createHash('sha256').update(script!).digest('base64');
+      expect(scriptSources).toContain(`'sha256-${hash}'`);
+    }
   });
 
   it('uses embedded ownership and distinct speaker identities without changing downloaded direction', async () => {
@@ -3245,7 +3614,7 @@ function assertHashedArchiveEnhancement(html: string): void {
   expect(html).toContain(`script-src 'sha256-${digest}'`);
   expect(html).toContain("script-src-attr 'none'");
   expect(html).toContain("connect-src 'none'");
-  expect(script).not.toMatch(/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function|innerHTML|outerHTML|localStorage|sessionStorage)\b/);
+  expect(script).not.toMatch(/\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function|innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage)\b/);
 }
 
 function htmlInputAccessibleText(html: string, inputTag: string): string {

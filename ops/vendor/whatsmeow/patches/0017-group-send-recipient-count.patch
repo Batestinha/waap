@@ -1,0 +1,213 @@
+diff --git a/send.go b/send.go
+index d7a77d97b..c9df55255 100644
+--- a/send.go
++++ b/send.go
+@@ -130,6 +130,10 @@ type SendResponse struct {
+ 
+ 	// The chat JID the message was actually sent to.
+ 	Chat types.JID
++
++	// WABP: the number of people targeted by a group send, excluding this account.
++	// Nil means no reliable total is available.
++	RecipientCount *int
+ }
+ 
+ // SendRequestExtra contains the optional parameters for SendMessage.
+@@ -193,6 +197,12 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
+ 		err = ErrClientIsNil
+ 		return
+ 	}
++	// WABP: report accepted sends after releasing the send lock.
++	defer func() {
++		if err == nil && resp.RecipientCount != nil {
++			cli.dispatchEvent(&events.GroupMessageSent{Chat: resp.Chat, ID: resp.ID, RecipientCount: *resp.RecipientCount})
++		}
++	}()
+ 	var req SendRequestExtra
+ 	if len(extra) > 1 {
+ 		err = errors.New("only one extra parameter may be provided to SendMessage")
+@@ -302,6 +312,7 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
+ 		}
+ 	}
+ 
++	groupRecipientCount := -1 // WABP: unknown until the group encryption targets are available.
+ 	var groupParticipants []types.JID
+ 	var cachedData *groupMetaCache
+ 	if to.Server == types.GroupServer || to.Server == types.BroadcastServer {
+@@ -313,6 +324,7 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
+ 				return
+ 			}
+ 			groupParticipants = cachedData.Members
++			extraParams.groupRecipientCount = &groupRecipientCount
+ 			// TODO this is fairly hacky, is there a proper way to determine which identity the message is sent with?
+ 			if cachedData.AddressingMode == types.AddressingModeLID {
+ 				ownID = cli.getOwnLID()
+@@ -485,6 +497,9 @@ func (cli *Client) SendMessage(ctx context.Context, to types.JID, message *waE2E
+ 			cli.userDevicesCacheLock.Unlock()
+ 		}
+ 	}
++	if err == nil && groupRecipientCount >= 0 {
++		resp.RecipientCount = &groupRecipientCount
++	}
+ 	return
+ }
+ 
+@@ -761,11 +776,12 @@ func (cli *Client) sendNewsletter(
+ }
+ 
+ type nodeExtraParams struct {
+-	botNode         *waBinary.Node
+-	metaNode        *waBinary.Node
+-	additionalNodes *[]waBinary.Node
+-	addressingMode  types.AddressingMode
+-	peerRecipientPN types.JID
++	botNode             *waBinary.Node
++	metaNode            *waBinary.Node
++	additionalNodes     *[]waBinary.Node
++	addressingMode      types.AddressingMode
++	peerRecipientPN     types.JID
++	groupRecipientCount *int // WABP: optional observation for SendResponse.
+ }
+ 
+ func (cli *Client) sendGroup(
+@@ -839,6 +855,18 @@ func (cli *Client) sendGroup(
+ 	if err != nil {
+ 		return "", nil, fmt.Errorf("failed to send message node: %w", err)
+ 	}
++	if extraParams.groupRecipientCount != nil {
++		if targets, ok := node.GetOptionalChildByTag("participants"); ok {
++			devices := make([]types.JID, 0, len(targets.GetChildren()))
++			for _, target := range targets.GetChildren() {
++				jid, _ := target.Attrs["jid"].(types.JID)
++				devices = append(devices, jid)
++			}
++			*extraParams.groupRecipientCount = countGroupRecipients(devices, cli.getOwnID(), cli.getOwnLID(), func(pns []types.JID) (map[types.JID]types.JID, error) {
++				return cli.Store.LIDs.GetManyLIDsForPNs(ctx, pns)
++			})
++		}
++	}
+ 	return phash, data, nil
+ }
+ 
+diff --git a/types/events/events.go b/types/events/events.go
+index a273127ea..f8df27080 100644
+--- a/types/events/events.go
++++ b/types/events/events.go
+@@ -451,6 +451,13 @@ type Receipt struct {
+ 	MessageSender types.JID
+ }
+ 
++// GroupMessageSent is emitted for an accepted group send with a known recipient total (WABP).
++type GroupMessageSent struct {
++	Chat           types.JID
++	ID             types.MessageID
++	RecipientCount int
++}
++
+ // ChatPresence is emitted when a chat state update (also known as typing notification) is received.
+ //
+ // Note that WhatsApp won't send you these updates unless you mark yourself as online:
+diff --git a/group_recipient_count.go b/group_recipient_count.go
+new file mode 100644
+--- /dev/null
++++ b/group_recipient_count.go
+@@ -0,0 +1,52 @@
++// This Source Code Form is subject to the terms of the Mozilla Public
++// License, v. 2.0. If a copy of the MPL was not distributed with this
++// file, You can obtain one at http://mozilla.org/MPL/2.0/.
++
++package whatsmeow
++
++import "go.mau.fi/whatsmeow/types"
++
++// WABP: count distinct people from the actual encrypted recipient nodes. In a
++// mixed-address send, an unlinked PN could duplicate a LID, so leave the total unknown.
++func countGroupRecipients(devices []types.JID, ownPN, ownLID types.JID, lookup func([]types.JID) (map[types.JID]types.JID, error)) int {
++	phones := make(map[types.JID]struct{})
++	lids := make(map[types.JID]struct{})
++	for _, device := range devices {
++		jid := device.ToNonAD()
++		if jid.IsEmpty() || jid.User == "" {
++			return -1
++		}
++		if jid == ownPN.ToNonAD() || jid == ownLID.ToNonAD() {
++			continue
++		}
++		switch jid.Server {
++		case types.DefaultUserServer:
++			phones[jid] = struct{}{}
++		case types.HiddenUserServer:
++			lids[jid] = struct{}{}
++		default:
++			return -1
++		}
++	}
++	if len(phones) == 0 || len(lids) == 0 {
++		return len(phones) + len(lids)
++	}
++	pns := make([]types.JID, 0, len(phones))
++	for pn := range phones {
++		pns = append(pns, pn)
++	}
++	mappings, err := lookup(pns)
++	if err != nil {
++		return -1
++	}
++	for _, pn := range pns {
++		lid := mappings[pn].ToNonAD()
++		if lid.IsEmpty() {
++			return -1
++		}
++		if lid != ownLID.ToNonAD() {
++			lids[lid] = struct{}{}
++		}
++	}
++	return len(lids)
++}
+diff --git a/group_recipient_count_test.go b/group_recipient_count_test.go
+new file mode 100644
+--- /dev/null
++++ b/group_recipient_count_test.go
+@@ -0,0 +1,42 @@
++package whatsmeow
++
++import (
++	"testing"
++
++	"go.mau.fi/whatsmeow/types"
++)
++
++func TestWABPGroupRecipientCount(t *testing.T) {
++	phone := func(user string, device uint16) types.JID {
++		return types.JID{User: user, Server: types.DefaultUserServer, Device: device}
++	}
++	lid := func(user string, device uint16) types.JID {
++		return types.JID{User: user, Server: types.HiddenUserServer, Device: device}
++	}
++	lookup := func(pns []types.JID) (map[types.JID]types.JID, error) {
++		t.Helper()
++		for _, pn := range pns {
++			if pn.Device != 0 {
++				t.Fatal("address resolution must operate on people")
++			}
++		}
++		return map[types.JID]types.JID{phone("2", 0): lid("20", 0)}, nil
++	}
++	for _, test := range []struct {
++		name    string
++		devices []types.JID
++		want    int
++	}{
++		{"duplicate devices and both own addresses", []types.JID{phone("1", 0), phone("1", 5), lid("10", 2), phone("2", 0), phone("2", 4), phone("2", 4)}, 1},
++		{"known PN and LID are one person", []types.JID{phone("2", 4), lid("20", 1), lid("30", 0)}, 2},
++		{"unlinked mixed addresses are ambiguous", []types.JID{phone("3", 1), lid("30", 1)}, -1},
++		{"alone in the group", []types.JID{phone("1", 5), lid("10", 0)}, 0},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			got := countGroupRecipients(test.devices, phone("1", 2), lid("10", 3), lookup)
++			if got != test.want {
++				t.Fatalf("got %d recipients, want %d", got, test.want)
++			}
++		})
++	}
++}

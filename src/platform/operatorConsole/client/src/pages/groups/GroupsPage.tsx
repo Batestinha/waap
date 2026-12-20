@@ -1,3 +1,4 @@
+import { confirmExitGroup, exitGroupLabel, exitGroupSuccess, postExitGroup } from '../whatsapp/conversationActions';
 import {
   useFormController, Field, useFeedback, Alert, Avatar, Badge, Button, Accordion, DrawerPanel, Empty, Form, Input, ConfirmAction,
   Segmented, ComboBox, Space, Switch, QRCode, Tooltip, BodyText, Heading, TextArea, SearchField,
@@ -15,7 +16,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { DangerRow, EntityRow, sentenceCase } from '../../components/modern';
-import { Bell, GitBranch, Link2, MessageSquare, Play, Shield, ShieldAlert, Users } from "lucide-react";
+import { Bell, GitBranch, Link2, MessageSquare, Play, Shield, ShieldAlert, Users } from "../../components/ActionSymbols";
 import { Pencil, Plus, Settings, Trash2 } from "#ui/icons";
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -187,6 +188,12 @@ function NativeControlsPanel(props: {
       (!included.size || included.has(descriptor.section)) &&
       (!props.ids || props.ids.includes(descriptor.id)) && !props.excludeIds?.includes(descriptor.id)
     )
+    .filter(({ descriptor }) => {
+      const roleChange = descriptor.memberOptionRules?.some(rule =>
+        !rule.when && (rule.eligibility === 'non-admin-participants' || rule.eligibility === 'admin-participants'));
+      return !roleChange || props.live?.participants === undefined ||
+        memberOptionPathsForNativeControl(descriptor).some(path => memberOptionsForNativeControl(descriptor, props.live, undefined, path).length > 0);
+    })
     .sort((left, right) => left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order);
   if (!props.nativeControls) {
     return (
@@ -786,13 +793,6 @@ function DangerTab(props: {
   dialogs: ReturnType<typeof useFeedback>['dialogs'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
-  const confirm = (title: string, content: string, work: () => Promise<unknown>, success: string) => {
-    props.dialogs.confirm({
-      title,
-      content,
-      confirm: { label: title, destructive: true, onPress: () => props.run(work, success) },
-    });
-  };
   const canLeave = props.kind !== 'community' && props.live?.capabilities?.botIsMember === true;
   const hasLifecycleAction = props.live?.nativeControls?.controls.some(control =>
     control.availability.visible && LIFECYCLE_CONTROLS.includes(control.descriptor.id)
@@ -800,12 +800,11 @@ function DangerTab(props: {
   if (!canLeave && !hasLifecycleAction) return <></>;
   return (
     <Space direction="vertical" size="middle" className="full-width">
-      {canLeave ? <DangerRow title="Exit group" description="The bot's WhatsApp account leaves the group." action={<Button destructive disabled={Boolean(props.operationPending)} icon={<Trash2 size={15} />} onClick={() => confirm(
-        'Exit group',
-        'The bot\'s WhatsApp account leaves this group. You can add it back from WhatsApp.',
-        () => api(`/api/v1/groups/${encodeURIComponent(props.group.chatId)}/leave`, { method: 'POST', bodyJson: { runtimeBindingId: props.runtimeBindingId } }),
-        'Group left.'
-      )}>Exit group</Button>} /> : null}
+      {canLeave ? <DangerRow title={exitGroupLabel} description="The bot's WhatsApp account leaves the group."
+        action={<Button destructive disabled={Boolean(props.operationPending)} icon={<Trash2 size={15} />}
+          onClick={() => confirmExitGroup(props.dialogs, () => props.run(() => postExitGroup(props.group.chatId, props.runtimeBindingId), exitGroupSuccess))}>
+          {exitGroupLabel}
+        </Button>} /> : null}
       {props.live?.nativeControls ? <NativeControlsPanel
         chatId={props.group.chatId}
         runtimeBindingId={props.runtimeBindingId}

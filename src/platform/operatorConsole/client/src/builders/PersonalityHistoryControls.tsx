@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Alert, Button, Checkbox, Input, RecordList, ConfirmAction, Space, Tag, BodyText, ListRow } from '#ui';
-import { Undo2 } from "lucide-react";
+import { Undo2 } from "../components/ActionSymbols";
 import { Search } from "#ui/icons";
 import type { ConsolePersonalityState, PersonalityHistoryCursor, PersonalitySeedExample, PersonalitySeedPreview } from '../../../types';
 import { api, errorMessage } from '../api/client';

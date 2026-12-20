@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { ExternalLink, RotateCw, ShieldAlert, Square } from 'lucide-react';
+import { ExternalLink, RotateCw, ShieldAlert, Square } from '../../components/ActionSymbols';
 import { useOptionalPageData } from '../../app/hooks';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AsyncBoundary } from '../../components/AsyncState';

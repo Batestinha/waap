@@ -31,7 +31,75 @@ type HealthResponse struct {
 	BusinessAccount        bool   `json:"businessAccount,omitempty"`
 }
 
+type ChatReceipt struct {
+	ChatID           string   `json:"chatId"`
+	MessageIDs       []string `json:"messageIds"`
+	Participant      string   `json:"participant"`
+	ParticipantAlias string   `json:"participantAlias,omitempty"`
+	Type             string   `json:"type"`
+	At               string   `json:"at"`
+}
+
+type ChatPresence struct {
+	ChatID      string `json:"chatId"`
+	Participant string `json:"participant"`
+	Kind        string `json:"kind"`
+	LastSeen    string `json:"lastSeen,omitempty"`
+}
+
+type GroupMessageSent struct {
+	ChatID         string `json:"chatId"`
+	MessageID      string `json:"messageId"`
+	RecipientCount int    `json:"recipientCount"`
+}
+
+type ChatState struct {
+	ChatID        string  `json:"chatId"`
+	At            string  `json:"at"`
+	FromFullSync  bool    `json:"fromFullSync"`
+	Snapshot      bool    `json:"snapshot,omitempty"`
+	ReadThroughAt string  `json:"readThroughAt,omitempty"`
+	MarkedUnread  *bool   `json:"markedUnread,omitempty"`
+	SeededUnread  *uint32 `json:"seededUnread,omitempty"`
+	Pinned        *bool   `json:"pinned,omitempty"`
+	// nil omits the fact. A pointer to nil represents an explicit unmute.
+	MutedUntil **string `json:"mutedUntil,omitempty"`
+	Archived   *bool    `json:"archived,omitempty"`
+}
+
+type ChatOrganizationBusinessLabel struct {
+	Name  string `json:"name"`
+	Color *int32 `json:"color"`
+}
+
+type ChatOrganizationAction struct {
+	Kind          string                         `json:"kind"`
+	At            int64                          `json:"at"`
+	Chats         *[]string                      `json:"chats,omitempty"`
+	ID            string                         `json:"id,omitempty"`
+	Name          *string                        `json:"name"`
+	BusinessLabel *ChatOrganizationBusinessLabel `json:"businessLabel,omitempty"`
+	ChatID        string                         `json:"chatId,omitempty"`
+	Member        *bool                          `json:"member,omitempty"`
+}
+
+type MessageStar struct {
+	ChatID   string `json:"chatId"`
+	StanzaID string `json:"stanzaId"`
+	FromMe   bool   `json:"fromMe"`
+	Starred  bool   `json:"starred"`
+	At       string `json:"at"`
+}
+
 type Event struct {
+	PictureRemoved   bool                     `json:"pictureRemoved,omitempty"`
+	MessageStar      *MessageStar             `json:"messageStar,omitempty"`
+	ChatOrganization []ChatOrganizationAction `json:"chatOrganization,omitempty"`
+	GroupMessageSent *GroupMessageSent        `json:"groupMessageSent,omitempty"`
+	Receipts         []ChatReceipt            `json:"receipts,omitempty"`
+	ChatPresence     *ChatPresence            `json:"chatPresence,omitempty"`
+	ChatStates       []ChatState              `json:"chatStates,omitempty"`
+
 	Type               string                            `json:"type"`
 	At                 string                            `json:"at"`
 	DeliveryID         string                            `json:"deliveryId,omitempty"`
@@ -116,19 +184,30 @@ type URLPreview struct {
 	Description string `json:"description,omitempty"`
 }
 
+type SendQuoteSnapshot struct {
+	MessageID   string `json:"messageId"`
+	ChatID      string `json:"chatId"`
+	AuthorWID   string `json:"authorWid"`
+	FromMe      bool   `json:"fromMe"`
+	MessageType string `json:"messageType"`
+	Body        string `json:"body"`
+	HasMedia    bool   `json:"hasMedia"`
+}
+
 type SendTextRequest struct {
-	SensitiveContent  string         `json:"sensitiveContent,omitempty"`
-	URLPreview        *URLPreview    `json:"urlPreview,omitempty"`
-	ChatID            string         `json:"chatId"`
-	Text              string         `json:"text"`
-	IdempotencyKey    string         `json:"idempotencyKey,omitempty"`
-	NotAfter          string         `json:"notAfter,omitempty"`
-	QuotedMessageID   string         `json:"quotedMessageId,omitempty"`
-	QuotedMessageText string         `json:"quotedMessageText,omitempty"`
-	QuoteRequired     bool           `json:"quoteRequired,omitempty"`
-	MentionedWIDs     []string       `json:"mentionedWids,omitempty"`
-	MentionAll        bool           `json:"mentionAll,omitempty"`
-	GroupMentions     []GroupMention `json:"groupMentions,omitempty"`
+	SensitiveContent  string             `json:"sensitiveContent,omitempty"`
+	URLPreview        *URLPreview        `json:"urlPreview,omitempty"`
+	ChatID            string             `json:"chatId"`
+	Text              string             `json:"text"`
+	IdempotencyKey    string             `json:"idempotencyKey,omitempty"`
+	NotAfter          string             `json:"notAfter,omitempty"`
+	QuotedMessageID   string             `json:"quotedMessageId,omitempty"`
+	QuotedMessageText string             `json:"quotedMessageText,omitempty"`
+	QuoteRequired     bool               `json:"quoteRequired,omitempty"`
+	QuoteSnapshot     *SendQuoteSnapshot `json:"quoteSnapshot,omitempty"`
+	MentionedWIDs     []string           `json:"mentionedWids,omitempty"`
+	MentionAll        bool               `json:"mentionAll,omitempty"`
+	GroupMentions     []GroupMention     `json:"groupMentions,omitempty"`
 }
 
 type SendPollRequest struct {
@@ -142,22 +221,23 @@ type SendPollRequest struct {
 }
 
 type SendMediaRequest struct {
-	Voice           bool           `json:"voice,omitempty"`
-	Gif             bool           `json:"gif,omitempty"`
-	ViewOnce        bool           `json:"viewOnce,omitempty"`
-	ChatID          string         `json:"chatId"`
-	IdempotencyKey  string         `json:"idempotencyKey,omitempty"`
-	Filename        string         `json:"filename"`
-	MimeType        string         `json:"mimeType"`
-	DataBase64      string         `json:"dataBase64"`
-	Caption         string         `json:"caption,omitempty"`
-	ForceDocument   bool           `json:"forceDocument,omitempty"`
-	Sticker         bool           `json:"sticker,omitempty"`
-	QuotedMessageID string         `json:"quotedMessageId,omitempty"`
-	QuoteRequired   bool           `json:"quoteRequired,omitempty"`
-	MentionedWIDs   []string       `json:"mentionedWids,omitempty"`
-	MentionAll      bool           `json:"mentionAll,omitempty"`
-	GroupMentions   []GroupMention `json:"groupMentions,omitempty"`
+	Voice           bool               `json:"voice,omitempty"`
+	Gif             bool               `json:"gif,omitempty"`
+	ViewOnce        bool               `json:"viewOnce,omitempty"`
+	ChatID          string             `json:"chatId"`
+	IdempotencyKey  string             `json:"idempotencyKey,omitempty"`
+	Filename        string             `json:"filename"`
+	MimeType        string             `json:"mimeType"`
+	DataBase64      string             `json:"dataBase64"`
+	Caption         string             `json:"caption,omitempty"`
+	ForceDocument   bool               `json:"forceDocument,omitempty"`
+	Sticker         bool               `json:"sticker,omitempty"`
+	QuotedMessageID string             `json:"quotedMessageId,omitempty"`
+	QuoteRequired   bool               `json:"quoteRequired,omitempty"`
+	QuoteSnapshot   *SendQuoteSnapshot `json:"quoteSnapshot,omitempty"`
+	MentionedWIDs   []string           `json:"mentionedWids,omitempty"`
+	MentionAll      bool               `json:"mentionAll,omitempty"`
+	GroupMentions   []GroupMention     `json:"groupMentions,omitempty"`
 }
 
 type SendStickerPackSticker struct {
@@ -177,6 +257,7 @@ type SendStickerPackRequest struct {
 	Stickers        []SendStickerPackSticker `json:"stickers"`
 	QuotedMessageID string                   `json:"quotedMessageId,omitempty"`
 	QuoteRequired   bool                     `json:"quoteRequired,omitempty"`
+	QuoteSnapshot   *SendQuoteSnapshot       `json:"quoteSnapshot,omitempty"`
 }
 
 type FavoriteSticker struct {
@@ -348,6 +429,7 @@ type CreateCommunityRequest struct {
 }
 
 type OutboundSendResponse struct {
+	QuoteDropped bool   `json:"quoteDropped,omitempty"`
 	MessageID    string `json:"messageId,omitempty"`
 	RemoteChatID string `json:"remoteChatId,omitempty"`
 	AddressMode  string `json:"addressMode,omitempty"`
@@ -725,6 +807,7 @@ type NormalizedMessageReaction struct {
 }
 
 type NormalizedMessageArchiveMetadata struct {
+	PinExpiresAt        string                            `json:"pinExpiresAt,omitempty"`
 	Version             int                               `json:"version"`
 	Disposition         string                            `json:"disposition"`
 	Reason              string                            `json:"reason,omitempty"`
@@ -772,7 +855,27 @@ type NativeMessageContent struct {
 	Tables   [][]NativeTableRow `json:"tables,omitempty"`
 }
 
+type AlbumAssociation struct {
+	ParentStanzaID string `json:"parentStanzaId"`
+	ItemIndex      *int32 `json:"itemIndex,omitempty"`
+}
+
+type NormalizedLinkPreview struct {
+	URL           string `json:"url"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	ThumbnailJPEG []byte `json:"thumbnailJpeg,omitempty"`
+}
+
+type NormalizedMessageContent struct {
+	Forwarded       *bool                  `json:"forwarded,omitempty"`
+	ForwardingScore *uint32                `json:"forwardingScore,omitempty"`
+	LinkPreview     *NormalizedLinkPreview `json:"linkPreview,omitempty"`
+}
+
 type NormalizedMessage struct {
+	ArchiveContent    *NormalizedMessageContent         `json:"archiveContent,omitempty"`
+	AlbumAssociation  *AlbumAssociation                 `json:"albumAssociation,omitempty"`
 	FromPrimaryPhone  bool                              `json:"fromPrimaryPhone,omitempty"`
 	NativeContent     *NativeMessageContent             `json:"nativeContent,omitempty"`
 	ID                string                            `json:"id"`

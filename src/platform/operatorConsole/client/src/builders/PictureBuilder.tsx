@@ -1,12 +1,13 @@
+import { PicturePicker } from '../components/PicturePicker';
 import { useFeedback, Alert, Button, Card, Empty, DialogPanel, Space, LoadingIndicator, Tooltip, BodyText, SearchField } from "#ui";
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 
-import { ImageUp, Shapes, Undo2 } from 'lucide-react';
+import { Shapes, Undo2 } from '../components/ActionSymbols';
 import { api, errorMessage, withQueryParams } from '../api/client';
 import { asRecord, stringValue, type JsonRecord } from '../components/value';
 import type { OperatorControlBuilderProps } from './operatorControlBuilderRegistry';
 import {
-  ENCODINGS, MAX_IMAGE_BASE64, base64Length, centreSquare, iconLabel, iconPreviewUrl, parsePictureCatalog, pictureValue,
+  iconLabel, iconPreviewUrl, parsePictureCatalog, pictureValue,
   searchIcons, type PictureCatalog
 } from './pictureModel';
 
@@ -37,40 +38,6 @@ function withValue(config: JsonRecord, path: string, value: string): JsonRecord 
   return next;
 }
 
-async function blobBase64(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  return btoa(binary);
-}
-
-/** The photo's centred square as a JPEG small enough for one request. */
-async function squarePhoto(file: File): Promise<string> {
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error('This image can’t be read here. Use a JPEG or PNG photo.');
-  }
-  try {
-    const { sx, sy, side } = centreSquare(bitmap.width, bitmap.height);
-    for (const { size, quality } of ENCODINGS) {
-      const canvas = document.createElement('canvas');
-      canvas.width = size; canvas.height = size;
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('This browser can’t prepare the photo.');
-      context.fillStyle = '#E4E4E4';
-      context.fillRect(0, 0, size, size);
-      context.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
-      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
-      if (blob && base64Length(blob.size) <= MAX_IMAGE_BASE64) return blobBase64(blob);
-    }
-  } finally {
-    bitmap.close();
-  }
-  throw new Error('This photo is too detailed to send. Try a simpler or smaller photo.');
-}
-
 function Preview(props: { url: string | null; label: string; loading?: boolean }): ReactElement {
   return <div style={{ width: 96, height: 96, borderRadius: 12, overflow: 'hidden', background: '#E4E4E4', flex: 'none',
     display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -96,7 +63,6 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!iconsUrl) return;
@@ -149,11 +115,10 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
       // The editor reports the error.
     }
   };
-  const upload = async (file: File) => {
+  const upload = async (image: string) => {
     if (!endpoints.upload) return;
     setBusy(true);
     try {
-      const image = await squarePhoto(file);
       const result = await api<{ value?: unknown }>(endpointUrl(endpoints.upload, props.context), {
         method: 'POST', bodyJson: { path, image, profileId: stringValue(props.context.profileId), runtimeBindingId: stringValue(props.context.runtimeBindingId) }
       });
@@ -164,7 +129,6 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
       toast.error(errorMessage(error));
     } finally {
       setBusy(false);
-      if (fileInput.current) fileInput.current.value = '';
     }
   };
 
@@ -180,11 +144,10 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
         {catalogError ? <Alert tone="warning" withIcon title={`The icons could not be loaded: ${catalogError}`} /> : null}
         <Space wrap>
           <Button icon={<Shapes size={15} />} disabled={!catalog || busy} onClick={() => { setQuery(''); setPicking(true); }}>Choose an icon</Button>
-          {endpoints.upload ? <Button icon={<ImageUp size={15} />} busy={busy} onClick={() => fileInput.current?.click()}>Upload a photo</Button> : null}
+          {endpoints.upload ? <PicturePicker label="Upload a photo" disabled={busy}
+            onApply={({ base64 }) => void upload(base64)} /> : null}
           {!isDefault ? <Button icon={<Undo2 size={15} />} disabled={busy} onClick={() => void save(defaultValue, 'Default picture restored.').catch(() => undefined)}>Use the default</Button> : null}
         </Space>
-        <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" hidden
-          onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); }} />
       </Space>
     </Space>
     <DialogPanel open={picking} title="Choose an icon" width={720} onDismiss={() => setPicking(false)} unmountOnClose>

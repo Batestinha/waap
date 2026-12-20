@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { archiveLiveOverlap } from './chatArchiveLiveWindow';
 
 export interface ArchiveBindingWindow {
   chatId: string;
@@ -16,6 +17,7 @@ export interface CanonicalArchiveFilters {
   query?: string | undefined;
   titleMatches?: readonly string[] | undefined;
   timelineTargetKeys?: readonly string[] | undefined;
+  includeLiveArrivals?: boolean | undefined;
   targetKeys?: readonly string[] | undefined;
   mediaOnly?: boolean | undefined;
   seek?: { at: Date; id: string; direction: 'lt' | 'gt' } | undefined;
@@ -103,7 +105,7 @@ export class CanonicalArchiveQuery {
         })))}::jsonb) AS w(chat text, binding text, starts timestamp, ends timestamp)
       ), eligible AS (
         SELECT d.id, d."chatId", d."runtimeBindingId", d.timestamp, d."paginationTimestamp",
-               d."firstArchivedAt", d."searchText", m."hasMedia", m."fromMe",
+               d."firstArchivedAt", d."searchText", m."hasMedia", m."fromMe", m."messageType", m."archiveViewOnce",
                CASE WHEN split_part(btrim(m."waMsgId"), '_', 2) = d."chatId"
                       AND btrim(m."waMsgId") ~ '^(true|false)_[^_]+_[^_]+(_.+)?$'
                     THEN split_part(btrim(m."waMsgId"), '_', 3)
@@ -135,9 +137,16 @@ export class CanonicalArchiveQuery {
     if (filters.since) dates.push(Prisma.sql`timestamp >= ${utcTimestamp(new Date(filters.since))}`);
     if (filters.until) dates.push(Prisma.sql`timestamp < ${utcTimestamp(new Date(filters.until))}`);
     if (dates.length) {
-      const window = Prisma.join(dates, ' AND ');
-      conditions.push(filters.timelineTargetKeys?.length
-        ? Prisma.sql`(${window} OR "messageKey" = ANY(${filters.timelineTargetKeys}::text[]))` : window);
+      const windows = [Prisma.join(dates, ' AND ')];
+      if (filters.timelineTargetKeys?.length) {
+        windows.push(Prisma.sql`"messageKey" = ANY(${filters.timelineTargetKeys}::text[])`);
+      }
+      if (filters.includeLiveArrivals && filters.since) {
+        const { timestamp, firstArchivedAt } = archiveLiveOverlap(new Date(filters.since));
+        windows.push(Prisma.sql`timestamp BETWEEN ${utcTimestamp(timestamp.gte)} AND ${utcTimestamp(timestamp.lte)}
+          AND "firstArchivedAt" BETWEEN ${utcTimestamp(firstArchivedAt.gte)} AND ${utcTimestamp(firstArchivedAt.lte)}`);
+      }
+      conditions.push(Prisma.sql`(${Prisma.join(windows, ' OR ')})`);
     }
     if (filters.query) {
       const matches = Prisma.sql`"searchText" ILIKE ${'%' + filters.query + '%'}`;
@@ -145,7 +154,20 @@ export class CanonicalArchiveQuery {
         ? Prisma.sql`(${matches} OR "chatId" = ANY(${filters.titleMatches}::text[]))` : matches);
     }
     if (filters.mediaOnly) conditions.push(Prisma.sql`"hasMedia"`);
-    if (filters.targetKeys) conditions.push(Prisma.sql`"messageKey" = ANY(${filters.targetKeys}::text[])`);
+    if (filters.targetKeys) conditions.push(Prisma.sql`
+      "messageKey" = ANY(${filters.targetKeys}::text[])
+      AND "archiveViewOnce" IS NOT TRUE AND "messageType" NOT IN ('message_deleted', 'revoked')
+      AND NOT EXISTS (
+        SELECT 1 FROM "WaMessage" notice
+        JOIN "WaMessageReply" reply ON reply."waMessageId" = notice.id
+        WHERE notice."chatId" = canonical."chatId"
+          AND notice."runtimeBindingId" IN (SELECT binding FROM windows WHERE chat = canonical."chatId")
+          AND notice."messageType" IN ('message_deleted', 'revoked')
+          AND (CASE WHEN split_part(reply."targetWaMsgId", '_', 2) = canonical."chatId"
+                     AND reply."targetWaMsgId" ~ '^(true|false)_[^_]+_[^_]+(_.+)?$'
+                    THEN split_part(reply."targetWaMsgId", '_', 3)
+                    ELSE reply."targetWaMsgId" END) = canonical."messageKey"
+      )`);
     if (filters.seek) {
       const { at, id, direction } = filters.seek;
       const comparison = direction === 'lt' ? Prisma.sql`<` : Prisma.sql`>`;

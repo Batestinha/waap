@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -685,6 +686,7 @@ func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(
 					Type:              test.action.Enum(),
 					SenderTimestampMS: proto.Int64(1_754_000_000_000),
 				},
+				MessageContextInfo: &waE2E.MessageContextInfo{MessageAddOnDurationInSecs: proto.Uint32(86400)},
 			})
 
 			projection := server.projectMessageObservation(event, false)
@@ -700,10 +702,42 @@ func TestMessageObservationNormalizesPinActionsAsFriendlySemanticSystemMessages(
 			if projection.message.Archive == nil || projection.message.Archive.Disposition != "semantic_system" {
 				t.Fatalf("pin action archive metadata = %#v", projection.message.Archive)
 			}
+			wantExpiry := ""
+			if test.action == waE2E.PinInChatMessage_PIN_FOR_ALL {
+				wantExpiry = stateTime(event.Info.Timestamp.Add(24 * time.Hour))
+			}
+			if got := projection.message.Archive.PinExpiresAt; got != wantExpiry {
+				t.Fatalf("pin expires at %q, want %q", got, wantExpiry)
+			}
+
 			if result := server.ingestMessageObservation(event, messageObservationLive); result.action != messageIngestEmit || result.messageKind != rpc.MessageKindSystem {
 				t.Fatalf("pin action ingest = %#v", result)
 			}
 		})
+	}
+}
+
+func TestKeepNoticesArchiveTheTargetAndAction(t *testing.T) {
+	s := newMessageObservationTestServer()
+	for kind, want := range map[waE2E.KeepType]string{
+		waE2E.KeepType_KEEP_FOR_ALL:      "keep_in_chat",
+		waE2E.KeepType_UNDO_KEEP_FOR_ALL: "unkeep_in_chat",
+	} {
+		event := groupObservationEvent(want, "protocol", &waE2E.Message{
+			KeepInChatMessage: &waE2E.KeepInChatMessage{
+				Key: &waCommon.MessageKey{
+					RemoteJID:   proto.String("120363000000000013@g.us"),
+					Participant: proto.String("10000000000026@lid"),
+					ID:          proto.String("original"),
+				},
+				KeepType: kind.Enum(),
+			},
+		})
+		got := s.projectMessageObservation(event, false)
+		if got.decodeClass != messageDecodeComplete || got.messageKind != rpc.MessageKindSystem ||
+			got.message.Type != want || got.message.ReplyTo == nil || !strings.Contains(got.message.ReplyTo.MessageID, "_original") {
+			t.Fatalf("keep notice projection = %#v", got)
+		}
 	}
 }
 
@@ -1055,4 +1089,50 @@ func (r *flakyPollRegistry) RegisterCreation(ctx context.Context, creation pollC
 		return errors.New("transient poll persistence failure")
 	}
 	return r.pollRegistry.RegisterCreation(ctx, creation)
+}
+
+func TestAlbumObservationRetainsTheProviderAssociation(t *testing.T) {
+	photo := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("Album item")}}
+	association := &waE2E.MessageAssociation{
+		AssociationType:  waE2E.MessageAssociation_MEDIA_ALBUM.Enum(),
+		ParentMessageKey: &waCommon.MessageKey{ID: proto.String("album-parent")},
+		MessageIndex:     proto.Int32(0),
+	}
+
+	for _, own := range []bool{false, true} {
+		server := newMessageObservationTestServer()
+		event := groupObservationEvent("album-item", "media", photo)
+		event.Info.IsFromMe = own
+		origin := messageObservationLive
+		if own {
+			origin = messageObservationAccepted
+		}
+		first := server.ingestMessageObservation(event, origin)
+		if first.action != messageIngestEmit || first.message.AlbumAssociation != nil {
+			t.Fatalf("observation without association: %#v", first)
+		}
+		server.acknowledgeMessageEmission(first)
+
+		// The association can arrive in the raw envelope on a later observation.
+		event.RawMessage = &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{MessageAssociation: association}}
+		second := server.ingestMessageObservation(event, origin)
+		link := second.message.AlbumAssociation
+		if second.action != messageIngestEmit || link == nil || link.ParentStanzaID != "album-parent" ||
+			link.ItemIndex == nil || *link.ItemIndex != 0 {
+			t.Fatalf("observation with association: %#v", second)
+		}
+		server.acknowledgeMessageEmission(second)
+
+		event.RawMessage = nil
+		if third := server.ingestMessageObservation(event, messageObservationLive); third.action == messageIngestEmit {
+			t.Fatalf("echo without association should not erase it: %#v", third)
+		}
+	}
+
+	event := groupObservationEvent("album-item", "media", photo)
+	event.RawMessage = &waE2E.Message{MessageContextInfo: &waE2E.MessageContextInfo{MessageAssociation: association}}
+	association.ParentMessageKey.RemoteJID = proto.String("different@g.us")
+	if link := normalizedAlbumAssociation(event, "image"); link != nil {
+		t.Fatalf("association for a different chat: %#v", link)
+	}
 }

@@ -10,6 +10,63 @@ import type { NormalizedMessage, NormalizedMessagePayload, ObjectStateUpdate, Po
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 describe('ChatArchiveService', () => {
+  it('lists legacy pins for 30 days and respects the latest notice and recorded expiry', async () => {
+    const now = new Date('2026-12-19T12:00:00Z');
+    const chatId = '123@g.us';
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    const notice = (id: string, days: number, archivePinExpiresAt: Date | null, bodyText = 'Pinned a message') => ({
+      timestamp: daysAgo(days), archivePinExpiresAt, reply: { targetWaMsgId: id }, searchDocument: { bodyText }
+    });
+    const findMany = vi.fn().mockResolvedValue([
+      notice(`false_${chatId}_removed`, 1, null, 'Unpinned a message'),
+      notice('legacy', 2, null),
+      notice('removed', 3, null),
+      notice('dated', 4, daysAgo(-1)),
+      notice('shorter', 5, daysAgo(1)),
+      notice('elapsed', 30, null)
+    ]);
+    const archive = new ChatArchiveService({
+      waMessage: { findMany },
+      waMessageSearchDocument: { findMany: vi.fn().mockResolvedValue([{ bodyText: 'A prior pin', message: { waMsgId: 'legacy' } }]) }
+    } as never, 'sender', { runtimeBindingId: 'runtime' });
+    await expect(archive.getPinnedMessages(chatId, now)).resolves.toEqual([
+      { id: 'legacy', body: 'A prior pin', pinnedAt: daysAgo(2).toISOString() },
+      { id: 'dated', body: '', pinnedAt: daysAgo(4).toISOString() }
+    ]);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ chatId, timestamp: { gte: daysAgo(30) } }),
+      orderBy: [{ timestamp: 'desc' }, { id: 'desc' }]
+    }));
+  });
+
+  it('fills missing reply copies in one batch before resolving author identities', async () => {
+    const chatId = '123@lid';
+    const target = `false_${chatId}_original`;
+    const makeReply = (id: string, copiedText: string | null) => {
+      const row = pageArchiveRow({ id, chatId, waMsgId: `true_${chatId}_${id}` });
+      return { ...row, runtimeBindingId: 'runtime', mentions: [], message: { ...row.message, reply: {
+        targetWaMsgId: target, targetBodyText: copiedText, targetAuthorWid: null, targetMessageType: null, targetHasMedia: null
+      } } };
+    };
+    const findOriginals = vi.fn(async () => [{
+      chatId, runtimeBindingId: 'runtime', waMsgId: target, authorWid: chatId, messageType: 'chat', hasMedia: false,
+      searchDocument: { bodyText: 'Archived original' }, reply: null
+    }]);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany: vi.fn(async () => [makeReply('first', null), makeReply('second', 'Sent snapshot')]) },
+      waMessage: { findMany: findOriginals },
+      waMessageReaction: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findMany: vi.fn(async () => []) }
+    } as never, 'runtime', { runtimeBindingId: 'runtime',
+      identityAddresses: new IdentityAddressTestDouble([{ wid: chatId, displayName: 'Ana' }]) });
+    const details = await service.getMessageDetails({ chatId, searchDocumentIds: ['first', 'second'] });
+    expect(findOriginals).toHaveBeenCalledOnce();
+    expect(details.map(detail => detail.replyTo)).toMatchObject([
+      { messageId: target, bodyText: 'Archived original', messageType: 'chat', hasMedia: false, authorIdentity: { displayName: 'Ana' } },
+      { messageId: target, bodyText: 'Sent snapshot', messageType: 'chat', hasMedia: false }
+    ]);
+  });
+
   it('reads private history and quote targets across persisted phone/LID aliases within one runtime', async () => {
     const findMany = vi.fn(async () => [{ id: 'document', message: { waMsgId: 'message' } }]);
     const identities = new IdentityAddressTestDouble([{ wid: '351900000001@c.us',
@@ -272,6 +329,26 @@ describe('ChatArchiveService', () => {
     expect(written().create).not.toHaveProperty('archiveViewOnce');
     expect(written().update).not.toHaveProperty('archiveViewOnce');
     expect(written().update).not.toHaveProperty('archiveDisappearing');
+  });
+
+  it('persists an explicit album association and preserves it when replay omits it', async () => {
+    const tx = transactionHarness();
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      $transaction: vi.fn(async callback => callback(tx))
+    } as never, 'test-bot', { runtimeBindingId: 'test-bot' });
+    const item = message({ type: 'image', body: 'Album photo', hasMedia: true });
+    const options = { groupId: 'group-1' };
+    const association = { albumParentStanzaId: 'album-parent', albumItemIndex: 0 };
+    await service.archiveMessage({ ...item, albumAssociation: { parentStanzaId: 'album-parent', itemIndex: 0 } }, options);
+    expect(tx.waMessage.upsert).toHaveBeenLastCalledWith(expect.objectContaining({
+      create: expect.objectContaining(association), update: expect.objectContaining(association)
+    }));
+    await service.archiveMessage(item, options);
+    const [replay] = tx.waMessage.upsert.mock.lastCall as unknown as [{ update: Record<string, unknown> }];
+    expect(replay.update).not.toHaveProperty('albumParentStanzaId');
+    expect(replay.update).not.toHaveProperty('albumItemIndex');
   });
 
   it('enriches an empty archived observation when decoded content arrives later', async () => {
@@ -1370,6 +1447,7 @@ describe('ChatArchiveService', () => {
     const archivePollVote = vi.spyOn(service, 'archivePollVote').mockResolvedValue({
       archived: true,
       eventId: 'state-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'poll-update-1',
       targetWaMsgId: 'poll-1'
     });
@@ -1481,6 +1559,7 @@ describe('ChatArchiveService', () => {
       return {
         archived: true,
         eventId: update.sourceWaMsgId,
+        chatId: update.chatId,
         sourceWaMsgId: update.sourceWaMsgId,
         targetWaMsgId: update.targetWaMsgId
       };
@@ -1490,6 +1569,7 @@ describe('ChatArchiveService', () => {
       return {
         archived: true,
         eventId: update.sourceWaMsgId ?? '',
+        chatId: 'group@g.us',
         sourceWaMsgId: update.sourceWaMsgId ?? '',
         targetWaMsgId: update.pollWaMsgId
       };
@@ -1545,6 +1625,7 @@ describe('ChatArchiveService', () => {
       .mockResolvedValueOnce({
         archived: true,
         eventId: 'state-1',
+        chatId: 'group@g.us',
         sourceWaMsgId: vote.sourceWaMsgId,
         targetWaMsgId: vote.pollWaMsgId
       });
@@ -1619,6 +1700,7 @@ describe('ChatArchiveService', () => {
       : {
           archived: true,
           eventId: 'state-valid',
+          chatId: 'group@g.us',
           sourceWaMsgId: vote.sourceWaMsgId ?? '',
           targetWaMsgId: vote.pollWaMsgId
         });
@@ -1786,6 +1868,7 @@ describe('ChatArchiveService', () => {
       return {
         archived: true,
         eventId: update.sourceWaMsgId,
+        chatId: update.chatId,
         sourceWaMsgId: update.sourceWaMsgId,
         targetWaMsgId: update.targetWaMsgId
       };
@@ -1872,7 +1955,7 @@ describe('ChatArchiveService', () => {
       buffer: Buffer.from(`avatar:${wid}`),
       mimeType: 'image/jpeg'
     }));
-    const avatarUpsert = vi.fn(async () => ({ id: 'avatar-row' }));
+    const createAvatars = vi.fn(async () => ({ count: 1 }));
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupCommunityMetadata: { findFirst: vi.fn(async () => ({ linkedParentChatId: 'community@g.us' })) },
       waMessage: {
@@ -1890,7 +1973,7 @@ describe('ChatArchiveService', () => {
       },
       waArchiveAvatar: {
         findUnique: vi.fn(async () => null),
-        upsert: avatarUpsert
+        createMany: createAvatars
       }
     } as never, 'test-bot', {
       runtimeBindingId: 'test-bot',
@@ -1931,13 +2014,14 @@ describe('ChatArchiveService', () => {
       'carol@lid',
       'david@c.us'
     ]);
-    expect(avatarUpsert).toHaveBeenCalledTimes(6);
+    expect(createAvatars).toHaveBeenCalledTimes(6);
   });
 
-  it('indexes retained avatars by stable identity id without probing sibling addresses', async () => {
+  it('indexes retained avatars by stable identity ID and probes only verified sibling addresses', async () => {
     const avatarFindMany = vi.fn(async () => [{
       wid: 'alice@c.us',
       mimeType: 'image/jpeg',
+      refreshedAt: new Date(1), binding: { account: { wid: null, identityId: null } },
       storageKey: 'test-bot/avatar-alice.bin'
     }]);
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
@@ -1977,7 +2061,7 @@ describe('ChatArchiveService', () => {
       ['identity-alice', `data:image/jpeg;base64,${Buffer.from('alice-avatar').toString('base64')}`]
     ]));
     expect(avatarFindMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ wid: { in: ['alice@c.us'] } })
+      where: expect.objectContaining({ wid: { in: ['alice@c.us', 'alice@s.whatsapp.net', 'alice-device@lid'] } })
     }));
   });
 
@@ -1992,10 +2076,12 @@ describe('ChatArchiveService', () => {
         findMany: vi.fn(async () => [{
           wid: 'alice@c.us',
           mimeType: 'image/jpeg',
+          refreshedAt: new Date(1), binding: { account: { wid: null, identityId: null } },
           storageKey: 'test-bot/avatar-alice.bin'
         }, {
           wid: 'bob@c.us',
           mimeType: 'image/jpeg',
+          refreshedAt: new Date(1), binding: { account: { wid: null, identityId: null } },
           storageKey: 'test-bot/avatar-bob.bin'
         }])
       }
@@ -3039,6 +3125,29 @@ describe('ChatArchiveService', () => {
     expect(hashed?.key).toMatch(/^state:[a-f0-9]{32}$/);
     expect(hashed?.key).not.toContain('vote');
     expect(hashed?.at).toBe('2026-06-12T12:00:00.000Z');
+  });
+
+  it('uses the same persisted private aliases for console reactions and edits as for the message page', async () => {
+    const phone = '351900000001@c.us';
+    const lid = '123@lid';
+    const reactionAt = new Date('2026-06-12T10:01:00Z');
+    const editAt = new Date('2026-06-12T10:02:00Z');
+    const findReaction = vi.fn(async ({ where }: { where: { message: { chatId: { in: string[] } } } }) =>
+      where.message.chatId.in?.includes(lid) ? { id: 'reaction', reactedAt: reactionAt } : null);
+    const findState = vi.fn(async ({ where }: { where: { targetMessage: { chatId: { in: string[] } } } }) =>
+      where.targetMessage.chatId.in?.includes(lid) ? { sourceWaMsgId: 'edit', occurredAt: editAt } : null);
+    const service = new ChatArchiveService({
+      waMessageReaction: { findFirst: findReaction },
+      waObjectStateEvent: { findFirst: findState }
+    } as never, 'runtime', { runtimeBindingId: 'runtime',
+      identityAddresses: new IdentityAddressTestDouble([{ wid: phone, aliases: [phone, lid] }]) });
+
+    findState.mockResolvedValueOnce(null);
+    const input = { chatId: phone, resolveChatAliases: true };
+    await expect(service.latestChatActivity(input)).resolves.toEqual({ at: reactionAt.toISOString(), key: 'reaction:reaction' });
+    await expect(service.latestChatActivity(input)).resolves.toEqual({ at: editAt.toISOString(), key: 'state:edit' });
+    expect(findReaction.mock.calls[0]?.[0].where.message.chatId).toEqual({ in: [phone, lid] });
+    await expect(service.latestChatActivity({ chatId: phone })).resolves.toBeNull();
   });
 
   it('counts archived messages without loading rows or identities', async () => {

@@ -4,7 +4,7 @@ import { UnitWorkspace } from '../groups/UnitWorkspace';
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Alert, Empty, ComboBox, Button, Space, LoadingIndicator, Tag, Tooltip, BodyText, BodyParagraph } from '#ui';
-import { Bot, KeyRound, Languages, Puzzle } from 'lucide-react';
+import { Bot, KeyRound, Languages, Puzzle } from '../../components/ActionSymbols';
 import { withQueryParams } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import type { WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';

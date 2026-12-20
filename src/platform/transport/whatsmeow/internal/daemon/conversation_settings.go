@@ -142,11 +142,12 @@ func (s *Server) handleNativeContactSettings(w http.ResponseWriter, r *http.Requ
 			writeProviderError(w, err)
 			return
 		}
-		if list == nil || contactIsBlocked(list, jid, pn, lid) != (action == events.BlocklistChangeActionBlock) {
+		blocked := action == events.BlocklistChangeActionBlock
+		if list == nil || contactIsBlocked(list, jid, pn, lid) != blocked {
 			writeError(w, http.StatusConflict, "WhatsApp did not confirm the requested block status")
 			return
 		}
-		writeGroupSettingsMutationOK(w)
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "blocked": blocked})
 	default:
 		writeError(w, http.StatusBadRequest, "unknown contact setting")
 	}

@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 import { Alert, Button } from '#ui';
-import { Link2 } from 'lucide-react';
+import { Link2 } from '../../components/ActionSymbols';
 import { api, ApiError, errorMessage } from '../../api/client';
 
 interface WorkspaceLink {

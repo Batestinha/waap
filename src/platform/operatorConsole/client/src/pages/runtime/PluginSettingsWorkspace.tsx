@@ -4,7 +4,7 @@ import { ProfilePicker } from '../../components/ProfilePicker';
 import { ConsoleExtensionPicker, InstallationExtensionPage } from '../plugins/ConsoleExtensions';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
 import { Alert, Button, DialogPanel, ComboBox, Space, BodyText, Heading } from '#ui';
-import { Package, Settings2 } from "lucide-react";
+import { Package, Settings2 } from "../../components/ActionSymbols";
 import { ChevronLeft } from "#ui/icons";
 import type { ReactElement } from 'react';
 import { useEffect, useRef, useState } from 'react';

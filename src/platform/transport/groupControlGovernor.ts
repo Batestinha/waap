@@ -39,6 +39,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   unpair: BYPASS,
   sendNativePrompt: BYPASS,
   sendNativeAlbumPart: BYPASS,
+  subscribeChatPresence: BYPASS,
   sendText: BYPASS,
   sendPoll: BYPASS,
   getPollSendReceipt: BYPASS,
@@ -80,6 +81,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   getKnownContacts: BYPASS,
   getBusinessCatalog: GROUP_READ,
   getKnownChats: BYPASS,
+  getArchiveRecoveryMessages: BYPASS,
   isKnownContact: BYPASS,
   // Account changes (app state) are changes like group ones: human pace.
   saveContactToAddressBook: GROUP_MUTATION,
@@ -87,6 +89,7 @@ export const TRANSPORT_GROUP_CONTROL_POLICIES = {
   listFavoriteStickers: BYPASS,
   getFavoriteSticker: BYPASS,
   getAppStateStatus: BYPASS,
+  listQuickReplies: BYPASS,
   // Asks WhatsApp's servers about people whose names it doesn't know yet (usync): a lookup, human pace.
   getUserProfileNames: GROUP_READ,
   createGroup: GROUP_MUTATION,

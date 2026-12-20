@@ -6,7 +6,7 @@ import { RequiresGate } from '../../components/PluginRequirements';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp } from "../../components/ActionSymbols";
 import { Plus, Trash2 } from "#ui/icons";
 import {
   structuredGet, structuredSet, structuredTemplate, type StructuredField, type StructuredFieldGroup, type StructuredItem

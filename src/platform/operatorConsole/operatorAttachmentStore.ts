@@ -7,7 +7,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import sharp from 'sharp';
 import type { PrismaClient } from '@prisma/client';
+import { OPERATOR_ATTACHMENT_TTL_MS } from './composerStickerRetention';
 
 export const OPERATOR_UPLOAD_LIMIT = 100 * 1024 * 1024;
 export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:string, stream:Readable, filename:string, mimeType:string, convertVoice=false, asSticker=false, durable=false) {
@@ -23,7 +25,7 @@ export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:
     if(sizeBytes > OPERATOR_UPLOAD_LIMIT) return done(Object.assign(new Error('Attachment exceeds 100 MiB.'),{statusCode:413}));
     hash.update(chunk);done(null,chunk);
   }});
-  const expiresAt=durable ? new Date('2099-01-01T00:00:00.000Z') : new Date(Date.now()+24*60*60*1000);
+  const expiresAt=durable ? new Date('2099-01-01T00:00:00.000Z') : new Date(Date.now()+OPERATOR_ATTACHMENT_TTL_MS);
   await db.operatorConsoleAttachment.create({data:{id,runtimeBindingId,path:destination,filename:path.basename(filename).slice(0,255),mimeType,sizeBytes:0,sha256:'',expiresAt}});
   try {
     await pipeline(stream,counter,createWriteStream(destination,{flags:'wx',mode:0o600}));
@@ -36,9 +38,17 @@ export async function storeOperatorAttachment(db:PrismaClient, runtimeBindingId:
     }
     if(asSticker) {
       if(!mimeType.startsWith('image/') || sizeBytes > 16*1024*1024)throw Object.assign(new Error('Choose an image of at most 16 MiB for a sticker.'),{statusCode:413});
-      const sticker=await conformStickerForPack(await readFile(destination));
-      if(!sticker.withinLimit)throw new Error('This image cannot fit WhatsApp sticker limits.');
-      await writeFile(destination,sticker.buffer);sizeBytes=sticker.buffer.length;mimeType='image/webp';filename=`${path.parse(path.basename(filename)).name}.webp`;
+      let sticker = await conformStickerForPack(await readFile(destination));
+      // Conformance can pass through an image that already fits the dimensions and size.
+      if (sticker.buffer.toString('latin1', 0, 4) !== 'RIFF' || sticker.buffer.toString('latin1', 8, 12) !== 'WEBP') {
+        const webp = await sharp(sticker.buffer, { animated: true }).webp().toBuffer();
+        sticker = await conformStickerForPack(webp);
+      }
+      if (!sticker.withinLimit) throw new Error('This image cannot fit WhatsApp sticker limits.');
+      await writeFile(destination, sticker.buffer);
+      sizeBytes = sticker.buffer.length;
+      mimeType = 'image/webp';
+      filename = `${path.parse(path.basename(filename)).name}.webp`;
     }
     const finalHash = createHash('sha256');for await(const chunk of createReadStream(destination))finalHash.update(chunk);
     const row = await db.operatorConsoleAttachment.update({where:{id},data:{filename:path.basename(filename).slice(0,255),mimeType,sizeBytes,sha256:finalHash.digest('hex')}});
@@ -79,13 +89,18 @@ export async function openOperatorAttachment(db: PrismaClient, runtimeBindingId:
 }
 
 export async function cleanupOperatorAttachments(db:PrismaClient) {
-  const expired = await db.operatorConsoleAttachment.findMany({where:{expiresAt:{lt:new Date()}},take:100,orderBy:{expiresAt:'asc'}});
+  const cutoff = new Date();
+  const expired = await db.operatorConsoleAttachment.findMany({where:{expiresAt:{lt:cutoff}},take:100,orderBy:{expiresAt:'asc'}});
   const root = path.resolve('tmp/operator-uploads');
   for(const row of expired) {
     if(await db.outboxMessage.findFirst({where:{runtimeBindingId:row.runtimeBindingId,status:{in:['PENDING','RETRYING']},OR:[{payloadJson:{path:['content','attachmentId'],equals:row.id}},{payloadJson:{path:['content','attachmentIds'],array_contains:[row.id]}}]},select:{id:true}}))continue;
     if(row.path !== path.join(root,row.id) || !/^[a-f0-9-]{36}$/i.test(row.id))continue;
-    await rm(row.path,{force:true});
-    await rm(`${row.path}.ogg`,{force:true});
-    await db.operatorConsoleAttachment.delete({where:{id:row.id}});
+    await db.$transaction(async tx => {
+      // Recheck the expiry after inspecting the outbox in case an accepted send extended it.
+      const removed = await tx.operatorConsoleAttachment.deleteMany({ where: { id: row.id, expiresAt: { lt: cutoff } } });
+      if (!removed.count) return;
+      await rm(row.path,{force:true});
+      await rm(`${row.path}.ogg`,{force:true});
+    });
   }
 }

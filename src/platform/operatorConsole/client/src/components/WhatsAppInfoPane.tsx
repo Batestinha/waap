@@ -1,7 +1,7 @@
 import { ActionIcon } from './ActionIcon';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Button, ActionMenu, Heading, BodyParagraph } from '#ui';
-import { ArrowLeft, Info, Puzzle, Smartphone, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Info, Puzzle, Smartphone, type ActionSymbol } from "./ActionSymbols";
 import { ChevronRight } from "#ui/icons";
 import { PluginContribution } from './PluginContribution';
 import { WaapMark } from './WaapMark';
@@ -10,7 +10,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 export interface WhatsAppInfoPage {
   id: string;
   title: string;
-  icon: LucideIcon;
+  icon: ActionSymbol;
   detail?: ReactNode;
   toolbar?: ReactNode;
   content: ReactNode;
@@ -84,12 +84,12 @@ export function WhatsAppInfoPane(props: {
     if (id) {
       savedScroll.current = root.current?.closest('.conversation-settings')?.scrollTop ?? 0;
       next.set('info', id);
-      setParams(next, { preventScrollReset: true, state: { whatsappInfoBack: true } });
-    } else if (location.state?.whatsappInfoBack) {
+      setParams(next, { preventScrollReset: true, state: { ...location.state, whatsappInfoBack: true } });
+    } else if (location.state?.whatsappInfoBack && !root.current?.closest('#panel-settings')) {
       navigate(-1);
     } else {
       next.delete('info');
-      setParams(next, { replace: true, preventScrollReset: true });
+      setParams(next, { replace: true, preventScrollReset: true, state: location.state });
     }
   };
 

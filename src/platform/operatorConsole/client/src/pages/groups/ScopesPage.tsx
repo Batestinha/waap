@@ -15,7 +15,7 @@ import {
   Alert, Button, Card, DirectoryItem, DrawerPanel, Empty, Form, RecordList, ListSearch, ComboBox, Space, Switch, ViewTabs, Tag,
   Tree, WorkspaceCollection, BodyText, ListRowContent, ListRow, SearchField,
 } from '#ui';
-import { Eye, Puzzle } from "lucide-react";
+import { Eye, Puzzle } from "../../components/ActionSymbols";
 import { Copy, Pencil, Plus, Settings, Trash2 } from "#ui/icons";
 import { DangerRow, DangerZone, DetailBody, DetailHeader, EmptyState, EntityRow, FactList, RailHeader, RailList, SplitWorkspace, useIsPhone } from '../../components/modern';
 import type { RoutedPageProps } from '../../app/routes';

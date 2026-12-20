@@ -87,8 +87,8 @@ func carouselCardImage(raw *waE2E.Message) *waE2E.ImageMessage {
 	return card
 }
 
-// observeSentImage keeps the media reference of an image this account just sent. The journal does not record own
-// media sends and forgets everything on restart; a plugin's staged image must still head a carousel card later.
+// observeSentImage keeps the media reference of an image this account just sent.
+// A plugin's staged image must still head a carousel card after a restart empties the journal.
 func (s *Server) observeSentImage(ctx context.Context, client *whatsmeow.Client, chat types.JID, stanzaID types.MessageID, message *waE2E.Message) {
 	card := carouselCardImage(message)
 	if card == nil || stanzaID == "" {
@@ -202,7 +202,7 @@ func invalidEvent(format string, args ...any) error {
 
 // eventMessage builds the event a request describes. An edit passes the event it replaces:
 // the call link, extra guests and reminder carry over unless the request sets them.
-func (s *Server) eventMessage(ctx context.Context, client *whatsmeow.Client, request eventDetailsRequest, previous *waE2E.EventMessage) (*waE2E.EventMessage, error) {
+func (s *Server) eventMessage(ctx context.Context, client *whatsmeow.Client, request eventDetailsRequest, previous *waE2E.EventMessage, stanzaID string) (*waE2E.EventMessage, error) {
 	title := strings.TrimSpace(request.Title)
 	if title == "" || utf8.RuneCountInString(title) > 1000 {
 		return nil, invalidEvent("an event title of up to 1000 characters is required")
@@ -262,7 +262,14 @@ func (s *Server) eventMessage(ctx context.Context, client *whatsmeow.Client, req
 			event.JoinLink = proto.String(previous.GetJoinLink())
 			break
 		}
-		link, err := createCallLink(ctx, client, media, start)
+		create := func(ctx context.Context) (string, error) { return createCallLink(ctx, client, media, start) }
+		var link string
+		var err error
+		if stanzaID != "" {
+			link, err = s.createEventCallLinkOnce(ctx, eventCallLinkKey{stanzaID: stanzaID}, media, start.Unix(), create)
+		} else {
+			link, err = create(ctx)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -276,6 +283,8 @@ func (s *Server) eventMessage(ctx context.Context, client *whatsmeow.Client, req
 func writeEventError(w http.ResponseWriter, err error) {
 	var invalid eventRequestError
 	switch {
+	case errors.Is(err, errEventCallLinkUnresolved):
+		writeCodedError(w, http.StatusConflict, "delivery_outcome_unknown", err.Error())
 	case errors.As(err, &invalid):
 		writeCodedError(w, http.StatusBadRequest, "event_invalid", invalid.message)
 	case errors.Is(err, whatsmeow.ErrOriginalMessageSecretNotFound):
@@ -361,7 +370,7 @@ func (s *Server) handleSendEvent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	event, err := s.eventMessage(ctx, client, request.eventDetailsRequest, nil)
+	event, err := s.eventMessage(ctx, client, request.eventDetailsRequest, nil, string(extra.ID))
 	if err != nil {
 		writeEventError(w, err)
 		return
@@ -504,7 +513,7 @@ func (s *Server) handleEventEdit(w http.ResponseWriter, r *http.Request) {
 		}
 		event = proto.Clone(previous).(*waE2E.EventMessage)
 		event.IsCanceled = proto.Bool(true)
-	} else if event, err = s.eventMessage(ctx, client, request.eventDetailsRequest, previous); err != nil {
+	} else if event, err = s.eventMessage(ctx, client, request.eventDetailsRequest, previous, ""); err != nil {
 		writeEventError(w, err)
 		return
 	}

@@ -356,6 +356,16 @@ describe('chat archive object state', () => {
       .toBe(true);
   });
 
+  it('marks a message when its only reaction was removed', () => {
+    const archived = { ...pollMessage([], pollStateAt([], new Date('2026-08-01T10:02:30.000Z'))),
+      reactions: [], reactionsChangedAt: new Date('2026-08-01T10:02:10.000Z') };
+    const window = { since: new Date('2026-08-01T10:01:30.000Z'), until: new Date('2026-08-01T10:02:30.000Z') };
+    expect(buildChatArchiveTranscript([archived], window).messages).toEqual([]);
+    expect(buildChatArchiveTranscript([archived], { ...window, liveEventTargets: true }).messages).toEqual([
+      expect.objectContaining({ kind: 'message', liveRefresh: true, contentSync: true, reactionSync: true, reactions: [] })
+    ]);
+  });
+
   it('archives poll changes idempotently by their update-message id', async () => {
     const upsert = vi.fn(async () => ({ id: 'state-event-1' }));
     const tx = {
@@ -403,6 +413,7 @@ describe('chat archive object state', () => {
     await expect(service.archivePollVote(vote)).resolves.toEqual({
       archived: true,
       eventId: 'state-event-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'vote-update-1',
       targetWaMsgId: 'poll-1'
     });
@@ -435,6 +446,7 @@ describe('chat archive object state', () => {
     const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
       archived: true,
       eventId: 'state-event-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'vote-update-1',
       targetWaMsgId: 'poll-1'
     });
@@ -547,6 +559,7 @@ describe('chat archive object state', () => {
     const archiveObjectStateEvent = vi.spyOn(service, 'archiveObjectStateEvent').mockResolvedValue({
       archived: true,
       eventId: 'state-event-1',
+      chatId: 'group@g.us',
       sourceWaMsgId: 'update-1',
       targetWaMsgId: 'object-1'
     });

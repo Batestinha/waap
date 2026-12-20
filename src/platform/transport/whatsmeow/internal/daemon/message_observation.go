@@ -30,7 +30,12 @@ const (
 	messageObservationLive messageObservationOrigin = iota
 	messageObservationHistory
 	messageObservationOutbound
+	messageObservationAccepted
 )
+
+func (origin messageObservationOrigin) emits() bool {
+	return origin == messageObservationLive || origin == messageObservationAccepted
+}
 
 type messageDecodeClass uint8
 
@@ -95,16 +100,23 @@ type messageIngestResult struct {
 // A decrypted live group or self-chat envelope identifies the sender device. The outbox and
 // history projections normalize the same account address and cannot prove manual origin.
 func primaryPhoneObservation(event *events.Message, origin messageObservationOrigin, decoded messageDecodeClass, ownAliases func() []types.JID) bool {
-	if origin != messageObservationLive || decoded != messageDecodeComplete || !event.Info.IsFromMe ||
-		event.Info.Sender.IsEmpty() || event.Info.Sender.Device != 0 {
+	if origin != messageObservationLive || decoded != messageDecodeComplete {
 		return false
+	}
+	self, ok := ownPrimaryPhoneEnvelope(event, ownAliases)
+	return ok && (event.Info.Chat.Server == types.GroupServer || event.Info.Chat == self)
+}
+
+func ownPrimaryPhoneEnvelope(event *events.Message, ownAliases func() []types.JID) (types.JID, bool) {
+	if !event.Info.IsFromMe || event.Info.Sender.IsEmpty() || event.Info.Sender.Device != 0 {
+		return types.EmptyJID, false
 	}
 	for _, own := range ownAliases() {
 		if event.Info.Sender == own.ToNonAD() {
-			return event.Info.Chat.Server == types.GroupServer || event.Info.Chat == own.ToNonAD()
+			return own.ToNonAD(), true
 		}
 	}
-	return false
+	return types.EmptyJID, false
 }
 
 func (s *Server) ingestMessageObservation(event *events.Message, origin messageObservationOrigin) messageIngestResult {
@@ -137,7 +149,7 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 
 	if projection.decodeClass != messageDecodeComplete {
 		awaitingEnrichment := false
-		if projection.decodeClass == messageDecodeIncomplete && (!state.hasBest || (origin == messageObservationLive && !state.hasLiveEmission)) {
+		if projection.decodeClass == messageDecodeIncomplete && (!state.hasBest || (origin.emits() && !state.hasLiveEmission)) {
 			state.pending = true
 			awaitingEnrichment = true
 			if origin == messageObservationLive && !projection.message.FromMe && s.client != nil && now.Sub(state.lastRequestAt) >= messageEnrichmentRequestInterval {
@@ -155,7 +167,15 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		return messageIngestResult{action: messageIngestIgnore, sourceEventID: projection.sourceEventID}
 	}
 
+	if state.bestMessage.AlbumAssociation != nil && projection.message.AlbumAssociation == nil {
+		projection.message.AlbumAssociation = state.bestMessage.AlbumAssociation
+	}
 	revision := semanticMessageRevision(projection.message)
+	if ownImmutableMessageMutation(projection.message) {
+		// A receipt and its echo can use different account/device addresses and display names.
+		// A reaction or revoke stanza represents one immutable mutation in either envelope.
+		revision = stringHash([]byte(projection.sourceEventID))
+	}
 	quality := normalizedMessageQuality(projection.message)
 	candidate := projection.message
 	mutation := projection.mutation
@@ -177,6 +197,12 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 		if keepBest {
 			candidate = state.bestMessage
 			revision = state.bestRevision
+			if candidate.AlbumAssociation == nil && projection.message.AlbumAssociation != nil {
+				candidate.AlbumAssociation = projection.message.AlbumAssociation
+				revision = semanticMessageRevision(candidate)
+				state.bestMessage = candidate
+				state.bestRevision = revision
+			}
 			quality = state.bestQuality
 			mutation = state.bestMutation
 			mutationAt = state.bestMutationAt
@@ -205,10 +231,8 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 	}
 	state.pending = false
 
-	if origin == messageObservationLive {
+	if origin.emits() {
 		candidate.IsHistoryMessage = false
-	}
-	if origin == messageObservationLive {
 		if state.lastEmittedRevision == revision {
 			s.mu.Unlock()
 			return messageIngestResult{action: messageIngestIgnore, sourceEventID: projection.sourceEventID}
@@ -235,7 +259,7 @@ func (s *Server) ingestMessageObservation(event *events.Message, origin messageO
 	}
 	state.lastStoredRevision = revision
 
-	if origin != messageObservationLive {
+	if !origin.emits() {
 		s.mu.Unlock()
 		return messageIngestResult{
 			action:        messageIngestStoreOnly,
@@ -364,6 +388,21 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		messageKind = rpc.MessageKindSystem
 	}
 
+	if keep := firstKeepInChatMessage(event); keep != nil {
+		targetID := s.resolveMessageKeyTargetID(event, keep.GetKey(), normalized.ChatID)
+		switch keep.GetKeepType() {
+		case waE2E.KeepType_KEEP_FOR_ALL:
+			normalized.Type, normalized.Body = "keep_in_chat", "Kept a message"
+		case waE2E.KeepType_UNDO_KEEP_FOR_ALL:
+			normalized.Type, normalized.Body = "unkeep_in_chat", "Stopped keeping a message"
+		}
+		if targetID != "" && (normalized.Type == "keep_in_chat" || normalized.Type == "unkeep_in_chat") {
+			normalized.ReplyTo = &rpc.NormalizedMessageReply{MessageID: targetID}
+			mutation = messageMutationSystem
+			messageKind = rpc.MessageKindSystem
+		}
+	}
+
 	if protocol := firstProtocolMessage(event); protocol != nil {
 		switch protocol.GetType() {
 		case waE2E.ProtocolMessage_MESSAGE_EDIT:
@@ -395,6 +434,17 @@ func (s *Server) projectMessageObservation(event *events.Message, history bool) 
 		mutation,
 		mutationAt,
 	)
+
+	if pin := firstPinInChatMessage(event); normalized.Type == "pin_in_chat" && pin.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL {
+		for _, message := range eventMessageCandidates(event) {
+			if duration := pinDurationSeconds(message); duration > 0 && duration <= 30*86400 {
+				if at, err := time.Parse(time.RFC3339Nano, normalized.Timestamp); err == nil {
+					normalized.Archive.PinExpiresAt = stateTime(at.Add(time.Duration(duration) * time.Second))
+				}
+				break
+			}
+		}
+	}
 
 	return messageObservationProjection{
 		sourceEventID: sourceEventID,
@@ -466,6 +516,8 @@ func isSemanticArchiveSystemMessageType(messageType string) bool {
 		"ephemeral_setting_change",
 		"message_deleted",
 		"pin",
+		"keep_in_chat",
+		"unkeep_in_chat",
 		"pin_in_chat",
 		"pin_in_chat_message",
 		"pin_message",
@@ -656,9 +708,18 @@ func isKnownSystemMessageType(messageType string) bool {
 	}
 }
 
+func ownImmutableMessageMutation(message rpc.NormalizedMessage) bool {
+	return message.FromMe && (message.Reaction != nil || message.Type == "message_deleted")
+}
+
 func sourceMessageEventID(event *events.Message, normalized rpc.NormalizedMessage) string {
 	if event == nil {
 		return ""
+	}
+	if ownImmutableMessageMutation(normalized) {
+		if id := firstNonEmpty(event.SourceWebMsg.GetKey().GetID(), string(event.Info.ID)); id != "" {
+			return "own-mutation:" + id
+		}
 	}
 	if key := event.SourceWebMsg.GetKey(); key != nil && strings.TrimSpace(key.GetID()) != "" {
 		return serializeMessageID(
@@ -704,7 +765,7 @@ func (s *Server) upsertJournalMessageLocked(
 			if message.FromPrimaryPhone {
 				existing[idx].message.FromPrimaryPhone = true
 			}
-			if origin == messageObservationLive && !entry.liveEmitted {
+			if origin.emits() && !entry.liveEmitted {
 				return true, entry.everLiveEmitted
 			}
 			return false, entry.everLiveEmitted
@@ -757,6 +818,9 @@ func (s *Server) upsertJournalMessageLocked(
 
 func semanticMessageRevision(message rpc.NormalizedMessage) string {
 	semantic := struct {
+		AlbumAssociation  *rpc.AlbumAssociation         `json:",omitempty"`
+		ArchiveContent    *rpc.NormalizedMessageContent `json:",omitempty"`
+		PinExpiresAt      string                        `json:",omitempty"`
 		ID                string
 		ChatID            string
 		AuthorWID         string
@@ -774,6 +838,8 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 		Reaction          *rpc.NormalizedMessageReaction
 		Context           string
 	}{
+		AlbumAssociation:  message.AlbumAssociation,
+		ArchiveContent:    message.ArchiveContent,
 		ID:                message.ID,
 		ChatID:            message.ChatID,
 		AuthorWID:         message.AuthorWID,
@@ -790,6 +856,9 @@ func semanticMessageRevision(message rpc.NormalizedMessage) string {
 		Mentions:          message.Mentions,
 		Reaction:          message.Reaction,
 		Context:           message.Context,
+	}
+	if message.Archive != nil {
+		semantic.PinExpiresAt = message.Archive.PinExpiresAt
 	}
 	encoded, _ := json.Marshal(semantic)
 	return stringHash(encoded)
@@ -810,6 +879,9 @@ func normalizedMessageQuality(message rpc.NormalizedMessage) int {
 	}
 	if message.Payload != nil {
 		quality += 80
+	}
+	if message.ArchiveContent != nil {
+		quality += 5
 	}
 	if message.HasMedia || message.Media != nil {
 		quality += 80
@@ -944,6 +1016,42 @@ func pinInChatMessage(message *waE2E.Message) *waE2E.PinInChatMessage {
 		}
 	}
 	return message.GetPinInChatMessage()
+}
+
+func pinDurationSeconds(message *waE2E.Message) uint32 {
+	if message == nil {
+		return 0
+	}
+	if message.GetPinInChatMessage() != nil {
+		return message.GetMessageContextInfo().GetMessageAddOnDurationInSecs()
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if duration := pinDurationSeconds(wrapped); duration != 0 {
+			return duration
+		}
+	}
+	return 0
+}
+
+func firstKeepInChatMessage(event *events.Message) *waE2E.KeepInChatMessage {
+	for _, message := range eventMessageCandidates(event) {
+		if keep := keepInChatMessage(message); keep != nil {
+			return keep
+		}
+	}
+	return nil
+}
+
+func keepInChatMessage(message *waE2E.Message) *waE2E.KeepInChatMessage {
+	if message == nil {
+		return nil
+	}
+	for _, wrapped := range wrappedMessages(message) {
+		if keep := keepInChatMessage(wrapped); keep != nil {
+			return keep
+		}
+	}
+	return message.GetKeepInChatMessage()
 }
 
 func authoritativeMessageMutationTimestamp(event *events.Message, mutation messageMutationKind) time.Time {

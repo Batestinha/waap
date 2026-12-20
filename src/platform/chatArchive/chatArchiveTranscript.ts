@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isOverlappingArchiveArrival } from './chatArchiveLiveWindow';
 import {
   chatArchiveMessageTypeLabel,
   formatChatArchiveAuthor,
@@ -25,6 +26,7 @@ export interface ChatArchiveTranscript {
 }
 
 export interface ChatArchiveTranscriptMessage {
+  archiveContent?: ChatArchiveSearchResult['archiveContent'];
   formState?: import('../whatsappControls/formReply').FormState | undefined;
   nativeContent?: import('../whatsappControls/nativeContent').NativeContent;
   /** Presentation-only annotation for a single-match search export. */
@@ -53,6 +55,7 @@ export interface ChatArchiveTranscriptMessage {
   }>;
   /** Bubble is already on an earlier page. The live edge must not insert a second copy. */
   liveRefresh?: boolean | undefined;
+  liveArrival?: boolean | undefined;
   /** Replace the bubble already on screen. Chips and edited text come from this copy. */
   contentSync?: boolean | undefined;
   /** The reaction lines in this delta are the full current set for this message. */
@@ -95,6 +98,7 @@ export interface ChatArchiveTranscriptMessage {
 }
 
 export interface ChatArchiveTranscriptIdentity {
+  avatarIdentityId?: string | undefined;
   name: string;
   reference?: string | undefined;
   avatarDataUrl?: string | undefined;
@@ -130,14 +134,18 @@ export function buildChatArchiveTranscript(
       options.privateViewerPerspective,
       options.embeddedOwnMessageIds
     );
-    const live = options.liveEventTargets === true && options.since !== undefined;
+    const liveSince = options.liveEventTargets === true ? options.since : undefined;
+    const live = liveSince !== undefined;
+    const arrival = message.firstArchivedAt && { timestamp: message.timestamp, firstArchivedAt: message.firstArchivedAt };
+    const liveArrival = liveSince && arrival && isOverlappingArchiveArrival(arrival, liveSince)
+      && (!options.until || message.timestamp < options.until);
     const messageInWindow = timestampInTranscriptWindow(message.timestamp, options);
-    const reactionsInWindow = message.reactions
-      .filter((reaction) => timestampInTranscriptWindow(reaction.timestamp, options));
+    const reactionsTouched = message.reactions.some((reaction) => timestampInTranscriptWindow(reaction.timestamp, options))
+      || (live && message.reactionsChangedAt !== undefined && timestampInTranscriptWindow(message.reactionsChangedAt, options));
     const stateInWindow = (message.objectStateEvents ?? [])
       .some((event) => timestampInTranscriptWindow(event.occurredAt, options));
-    const touched = reactionsInWindow.length > 0 || stateInWindow;
-    const reactionEvents = (live && reactionsInWindow.length > 0
+    const touched = reactionsTouched || stateInWindow;
+    const reactionEvents = (live && reactionsTouched
       ? message.reactions.filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
       : message.reactions
         .filter((reaction) => !reaction.removed && Boolean(reaction.emoji))
@@ -230,13 +238,14 @@ export function buildChatArchiveTranscript(
           media: []
         }];
       });
-    const includeBubble = live ? messageInWindow || touched : messageInWindow;
+    const includeBubble = messageInWindow || liveArrival || (live && touched);
     return [
       ...(includeBubble ? [{
         ...archivedMessage,
-        ...(live && touched && !messageInWindow ? { liveRefresh: true } : {}),
+        ...(liveArrival ? { liveArrival: true } : {}),
+        ...(live && touched && !messageInWindow && !liveArrival ? { liveRefresh: true } : {}),
         ...(live && touched ? { contentSync: true } : {}),
-        ...(live && reactionsInWindow.length > 0 ? { reactionSync: true } : {})
+        ...(live && reactionsTouched ? { reactionSync: true } : {})
       }] : []),
       ...reactionEvents,
       ...objectStateEvents
@@ -362,6 +371,7 @@ function transcriptMessage(
     type: message.messageType,
     typeLabel: chatArchiveMessageTypeLabel(message.messageType),
     text: displayMentions(message.bodyText, message.mentions),
+    ...(message.archiveContent ? { archiveContent: message.archiveContent } : {}),
     ...(message.formState ? {formState:message.formState}:{}),
     ...(message.nativeContent ? {nativeContent:message.nativeContent}:{}),
     ...(message.replyTo
@@ -589,6 +599,7 @@ export function transcriptIdentity(
   return {
     name,
     ...(reference && reference !== name ? { reference } : {}),
+    ...(identity?.identityId ? { avatarIdentityId: identity.identityId } : {}),
     ...(avatar ? { avatarDataUrl: avatar } : {})
   };
 }

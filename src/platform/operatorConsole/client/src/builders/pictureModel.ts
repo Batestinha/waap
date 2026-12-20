@@ -15,9 +15,6 @@ export interface PictureCatalog {
 export type PictureValue = { kind: 'default' } | { kind: 'icon'; name: string } | { kind: 'photo'; value: string };
 
 const PHOTO = /^photo:[0-9a-f]{16}$/u;
-/** What one request may carry: the console's body limit is 64 KiB. */
-export const MAX_IMAGE_BASE64 = 60_000;
-export const PICTURE_SIZE = 640;
 const BACKGROUND = '#E4E4E4';
 
 export function pictureValue(raw: unknown): PictureValue {
@@ -78,17 +75,3 @@ export function iconPreviewUrl(svg: string): string {
     + `<g fill="#000">${svg}</g></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(document)}`;
 }
-
-/** The centred square of an image, as a source rectangle. */
-export function centreSquare(width: number, height: number): { sx: number; sy: number; side: number } {
-  const side = Math.min(width, height);
-  return { sx: Math.round((width - side) / 2), sy: Math.round((height - side) / 2), side };
-}
-
-/** The encodings tried, best first, until one fits MAX_IMAGE_BASE64 (WhatsApp shows group pictures at 640x640). */
-export const ENCODINGS: ReadonlyArray<{ size: number; quality: number }> = [
-  { size: 640, quality: 0.9 }, { size: 640, quality: 0.82 }, { size: 640, quality: 0.74 }, { size: 640, quality: 0.66 },
-  { size: 640, quality: 0.58 }, { size: 640, quality: 0.5 }, { size: 512, quality: 0.6 }, { size: 480, quality: 0.5 }
-];
-
-export const base64Length = (bytes: number): number => Math.ceil(bytes / 3) * 4;

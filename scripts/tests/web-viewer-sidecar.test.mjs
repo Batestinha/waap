@@ -57,8 +57,8 @@ test('a stop leaves Chromium time to save its settings', () => {
 
 test('the image installs every package the runtime inside WABP uses; versions may differ', () => {
   const names = (file) => new Set([...read(file).matchAll(/^ {4}([a-z0-9.+-]+)=\S+/gm)].map((match) => match[1]));
-  // Core also needs these, for backups, media conversion and its own memory use.
-  const coreOnly = ['ffmpeg', 'libjemalloc2', 'redis-tools'];
+  // The core image has its own packages for media conversion, backups, memory tuning and the runtime inventory.
+  const coreOnly = ['ffmpeg', 'libjemalloc2', 'python3-xlib', 'redis-tools'];
   const viewerNames = names('ops/web-viewer/Dockerfile');
   assert.deepEqual([...names('Dockerfile')].filter((name) => !viewerNames.has(name)).sort(), coreOnly);
 });
