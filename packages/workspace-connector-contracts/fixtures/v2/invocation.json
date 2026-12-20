@@ -4,12 +4,12 @@
   "catalogRevision": 7,
   "catalogDigestSha256": "32371b919ddf1a155677d4cf4c9500d834ce558039c4b3d4af20c59b7f319ffb",
   "capabilityId": "gallery.media.upload.v1",
-  "unitId": "scope-a",
+  "unitId": "unit-a",
   "origin": { "chatId": "120363000000000000@g.us", "surface": "group" },
   "current": { "chatId": "120363000000000000@g.us", "surface": "group" },
-  "scopeEvidence": {
+  "unitEvidence": {
     "kind": "group_membership",
-    "unitId": "scope-a",
+    "unitId": "unit-a",
     "groupChatId": "120363000000000000@g.us",
     "actorIsCurrentMember": true,
     "checkedAt": "2026-08-26T10:00:00.000Z"

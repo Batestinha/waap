@@ -2,8 +2,8 @@
   "protocolVersion": 2,
   "deliveryId": "delivery-1",
   "target": {
-    "kind": "scope_chat",
-    "unitId": "scope-a",
+    "kind": "unit_chat",
+    "unitId": "unit-a",
     "chatId": "120363000000000000@g.us"
   },
   "action": {
