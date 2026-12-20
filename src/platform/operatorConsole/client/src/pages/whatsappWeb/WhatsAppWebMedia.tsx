@@ -88,14 +88,15 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
       if (document.hidden) clear();
       else startDisplay();
     };
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) visibility(); };
     visibility();
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener('pagehide', clear);
-    window.addEventListener('pageshow', visibility);
+    window.addEventListener('pageshow', restored);
     return () => {
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pagehide', clear);
-      window.removeEventListener('pageshow', visibility);
+      window.removeEventListener('pageshow', restored);
       clear();
     };
   }, [channels, capabilities.display]);
