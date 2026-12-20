@@ -43,7 +43,7 @@ function validateDescriptor(input: ControlDescriptor): void {
   if (input.configurable && !input.auditAction && !input.auditExemptReason) {
     throw new Error(`Mutating control ${input.id} must declare auditAction or auditExemptReason.`);
   }
-  if (input.storage.kind === 'plugin-scope-config' && !input.ui.helpText?.trim()) {
+  if (input.storage.kind === 'plugin-profile-config' && !input.ui.helpText?.trim()) {
     throw new Error(`Plugin control ${input.id} must declare ui.helpText for operator-console tooltips.`);
   }
   if (looksSensitive(input.id) && !input.sensitivity.sensitive) {

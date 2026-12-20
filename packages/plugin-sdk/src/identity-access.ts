@@ -18,13 +18,13 @@ export interface VerifiedFederatedSubject {
   revokedAt: null;
 }
 
-export interface PluginIdentityScopeMembership {
+export interface PluginIdentityUnitMembership {
   profileId?: string | undefined;
   unitId: string;
   groupId: string;
   groupWid: string;
   managementMode?: 'OBSERVE' | 'ASSIST' | 'MANAGE' | undefined;
-  scopeLabel?: string | undefined;
+  unitLabel?: string | undefined;
   label: string;
   /** Raw enabled instance layers in inheritance order, for existing plugin-owned merge contracts. */
   enabledConfigLayers: Record<string, unknown>[];
@@ -32,7 +32,7 @@ export interface PluginIdentityScopeMembership {
 
 /** Host-bound account, runtime and plugin access. This provides no address lookup or database handle. */
 export interface PluginIdentityAccess {
-  listEnabledScopeMemberships(identityId: string): Promise<PluginIdentityScopeMembership[]>;
+  listEnabledUnitMemberships(identityId: string): Promise<PluginIdentityUnitMembership[]>;
   resolveSubjectForIdentity(input: { issuer: string; identityId: string }): Promise<VerifiedFederatedSubject>;
   /** Core API 0.3.25: whether the identity has a verified, unrevoked sign-in link with the runtime's own issuer. */
   hasLinkedAccount?(identityId: string): Promise<boolean>;

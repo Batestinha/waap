@@ -1,17 +1,17 @@
 import type { z } from 'zod';
 
 export const PLUGIN_EXTERNAL_ACTION_ACCESS = ['read', 'mutation'] as const;
-export const PLUGIN_EXTERNAL_ACTION_SCOPES = ['account', 'scope'] as const;
+export const PLUGIN_EXTERNAL_ACTION_BINDINGS = ['account', 'unit'] as const;
 
 export const PLUGIN_EXTERNAL_ACTION_ID_PATTERN = /^[a-z][a-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*)+$/;
 
 export type PluginExternalActionAccess = (typeof PLUGIN_EXTERNAL_ACTION_ACCESS)[number];
-export type PluginExternalActionScope = (typeof PLUGIN_EXTERNAL_ACTION_SCOPES)[number];
+export type PluginExternalActionBinding = (typeof PLUGIN_EXTERNAL_ACTION_BINDINGS)[number];
 
 export interface PluginExternalActionDeclaration {
   actionId: string;
   access: PluginExternalActionAccess;
-  scope: PluginExternalActionScope;
+  binding: PluginExternalActionBinding;
   description?: string | undefined;
   timeoutMs?: number | undefined;
 }
@@ -20,7 +20,7 @@ export interface PluginExternalActionCallContext {
   pluginId: string;
   actionId: string;
   access: PluginExternalActionAccess;
-  scope: PluginExternalActionScope;
+  binding: PluginExternalActionBinding;
   profileId?: string | undefined;
   unitId?: string | undefined;
   signal: AbortSignal;

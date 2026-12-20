@@ -15,6 +15,6 @@ export interface ArchiveHookPluginContext extends PluginHookContext {
   i18n: Partial<PluginTranslationService> & { translatorForIdentity(identityId: string, unitId?: string | undefined): Promise<TranslateFn> };
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;
-  /** Core API 0.3.72: what a native history share could carry from the archive. Refused for a chat outside the scope. */
+  /** Core API 0.3.72: what a native history share could carry from the archive. Refused for a chat outside the unit. */
   countNativeHistory?(input: PluginNativeHistoryCountInput): Promise<ChatArchiveNativeHistoryCount>;
 }

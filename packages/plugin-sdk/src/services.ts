@@ -12,9 +12,9 @@ export interface PluginAssistantReadDeclaration {
   /** Unique tool name, prefixed with the owning plugin ID. */
   name: string;
   descriptionKey: string;
-  /** Effective-scope membership is required. When true it can also grant access. */
-  allowScopeMembers: boolean;
-  membership?: 'effective_scope' | 'current_group' | undefined;
+  /** Effective-unit membership is required. When true it can also grant access. */
+  allowUnitMembers: boolean;
+  membership?: 'effective_unit' | 'current_group' | undefined;
 }
 
 export interface PluginServiceMethodDeclaration {

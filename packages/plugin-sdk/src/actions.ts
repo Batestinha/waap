@@ -391,7 +391,7 @@ export type PluginAction =
     }
   | {
       /**
-       * Core API 0.3.24: record a moderation standing for an identity in the executing plugin's scope.
+       * Core API 0.3.24: record a moderation standing for an identity in the executing plugin's unit.
        * Emit it before removing the identity from groups; a suspension captures the groups the identity
        * belongs to at that moment. The host decides what each standing means for its own features.
        */
@@ -414,7 +414,7 @@ export type PluginAction =
   | {
       /**
        * Core API 0.3.36: confine an identity's access to a host capability inside the executing
-       * plugin's scope tree to exactly `allowedChatIds`. Replaying the same `ref` updates it.
+       * plugin's unit tree to exactly `allowedChatIds`. Replaying the same `ref` updates it.
        */
       type: 'access.restrict';
       capability: import('./access-restrictions').HostAccessCapability;

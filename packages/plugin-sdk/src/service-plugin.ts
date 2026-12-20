@@ -1,5 +1,5 @@
 import type { PluginAuthorization } from './access-types';
-import type { ScopeClock, ScopeClockContext } from './clock';
+import type { UnitClock, UnitClockContext } from './clock';
 import type { PluginManifest } from './manifest';
 import type { PluginEphemeralStore } from './ephemeral-store';
 import type { PluginServiceCaller, PluginServiceRegistration } from './services';
@@ -8,7 +8,7 @@ export interface ServicePluginContext {
   unitId?: string | undefined;
   profileId?: string | undefined;
   ai?: import('./ai').PluginAi | undefined;
-  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: UnitClockContext): Promise<UnitClock>;
   pluginId: string;
   manifest: PluginManifest;
   services?: PluginServiceCaller | undefined;

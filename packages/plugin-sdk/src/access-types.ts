@@ -1,5 +1,5 @@
 export type AccessPlane = 'bot_admin' | 'group_admin' | 'group_member';
-export type CurrentManagedGroupMembershipMode = 'current_group' | 'effective_scope';
+export type CurrentManagedGroupMembershipMode = 'current_group' | 'effective_unit';
 export type KnownAccountType = 'bot_admin' | 'bot_group' | 'bot_contact';
 
 /** Called only for this plugin's own actions. Admin status applies to the specific group, never the entire unit. */
@@ -15,7 +15,7 @@ export interface PluginAuthorization {
     /** Profile settings of the action owner, without identity overrides. */
     profileConfig: unknown;
     /** Current membership of at least one group that this bot serves in the unit. */
-    scopeMember: boolean;
+    unitMember: boolean;
     groupMember: boolean;
     groupAdmin: boolean;
     databases?: import('./database').PluginDatabaseRegistry | undefined;

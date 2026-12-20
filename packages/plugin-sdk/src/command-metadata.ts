@@ -7,7 +7,7 @@ export type InvocationMode = 'private_only' | 'group_only' | 'either';
 export type CommandPrincipal = 'bot_admin' | 'bound_owner' | 'active_subowner';
 export type CommandMutation = 'none' | 'cache' | 'durable';
 export type CommandTargetKind =
-  | 'scope'
+  | 'unit'
   | 'group'
   | 'identity'
   | 'plugin'
@@ -15,7 +15,7 @@ export type CommandTargetKind =
   | 'role'
   | 'record'
   | 'languageSubject';
-export type CommandTargetFallback = 'current_scope' | 'current_group' | 'sender';
+export type CommandTargetFallback = 'current_unit' | 'current_group' | 'sender';
 export type ConversationMode =
   | 'same_chat'
   | 'private_chat'
@@ -95,7 +95,7 @@ export interface PrivateManagedTargetSpec {
   collapseCommunities?: boolean | undefined;
   qualifyWithCommunity?: boolean | undefined;
   /**
-   * Core API 0.3.39: also offer scopes this plugin granted the actor through a
+   * Core API 0.3.39: also offer units this plugin granted the actor through a
    * `private-commands` access restriction, without current group membership.
    */
   acceptsGrantedReach?: boolean | undefined;
@@ -141,12 +141,12 @@ export interface CommandMetadata {
   conversation?: ConversationMode | undefined;
   pluginId?: string | undefined;
   /**
-   * Lets a trusted plugin handler resolve and authorize its effective scope for
+   * Lets a trusted plugin handler resolve and authorize its effective unit for
    * private invocations. The command guard still parses targets and enforces
-   * every non-scope authorization check. Group invocations always use the
+   * every non-unit authorization check. Group invocations always use the
    * normal guard path.
    */
-  privateScopeAuthorization?: 'handler' | undefined;
+  privateUnitAuthorization?: 'handler' | undefined;
   permission?: string | undefined;
   /**
    * Core API 0.3.77: who holds `permission` when nobody was granted it.
@@ -229,8 +229,8 @@ const CORE_HELP_HIERARCHY: Readonly<Record<string, { featureId: string; topicId:
 
 export function resolveCommandMetadata(metadata: CommandMetadata): ResolvedCommandMetadata {
   if (metadata.interactionPolicy) commandInteractionPolicySchema.parse(metadata.interactionPolicy);
-  if (metadata.privateScopeAuthorization === 'handler' && !metadata.pluginId?.trim()) {
-    throw new Error('Handler-owned private scope authorization requires a pluginId.');
+  if (metadata.privateUnitAuthorization === 'handler' && !metadata.pluginId?.trim()) {
+    throw new Error('Handler-owned private unit authorization requires a pluginId.');
   }
   const profile = metadata.interaction ? INTERACTION_PROFILES[metadata.interaction] : undefined;
   const help = resolveCoreHelpHierarchy(metadata.help);

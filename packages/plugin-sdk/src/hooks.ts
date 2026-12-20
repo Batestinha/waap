@@ -81,7 +81,7 @@ export type PluginPrivateMessageRoute =
       groupId?: string | undefined;
     }
   | {
-      /** Handler-authorized direct scope, bound to the exact originating chat. */
+      /** Handler-authorized direct unit, bound to the exact originating chat. */
       profileId?: string | undefined;
       unitId: `direct:${string}`;
       privateChatId: string;
@@ -149,7 +149,7 @@ export interface PluginParticipantChangeEvent extends PluginBaseEvent {
   requestMethod?: string | undefined;
 }
 
-export interface PluginGroupScopeCoveredEvent extends PluginBaseEvent {
+export interface PluginGroupUnitCoveredEvent extends PluginBaseEvent {
   chatId: string;
   groupDisplayName?: string | undefined;
   source: 'community-inheritance';
@@ -195,8 +195,8 @@ export interface PluginTopologyCoverageEnvelope {
     chatId: string;
     displayName?: string | undefined;
     managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE';
-    /** Scopes the operator attached explicitly to the root. Only these can be derived. */
-    attachedScopes: Array<{ unitId: string; name: string; collectionKind: string;
+    /** Units the operator attached explicitly to the root. Only these can be derived. */
+    attachedUnits: Array<{ unitId: string; name: string; collectionKind: string;
       /** Core API 0.3.46: people in any of its groups count as its members. Prefer it to `collectionKind`. */
       memberCollection?: boolean | undefined }>;
   };
@@ -204,9 +204,9 @@ export interface PluginTopologyCoverageEnvelope {
 }
 
 /**
- * A plugin's request for derived links. The host verifies every scope against
- * the root's explicit scopes, refuses ignored or departed groups, and records
- * the plugin as the source. Returning nothing, or no scopes, withdraws this
+ * A plugin's request for derived links. The host verifies every unit against
+ * the root's explicit units, refuses ignored or departed groups, and records
+ * the plugin as the source. Returning nothing, or no units, withdraws this
  * plugin's derived links for the child.
  */
 export interface PluginTopologyCoverageDecision {
@@ -273,13 +273,13 @@ export interface PluginGroupDismantledEvent extends PluginBaseEvent {
 }
 
 /**
- * Core API 0.3.45, subscription `scope.transferred`: the scope moved to this bot account ("Move a community",
+ * Core API 0.3.45, subscription `unit.transferred`: the unit moved to this bot account ("Move a community",
  * a takeover). Delivered on the RECEIVING account, once the transfer is applied, and on its next start if it
- * was not running then. Delivery is at least once: handle a repeated `transferId` as a no-op. The scope ID is
+ * was not running then. Delivery is at least once: handle a repeated `transferId` as a no-op. The unit ID is
  * unchanged; host rows keyed by it already follow the new account. Use it for plugin-owned state that names
  * or depends on the bot (for example a group named after the bot).
  */
-export interface PluginScopeTransferredEvent extends PluginBaseEvent {
+export interface PluginUnitTransferredEvent extends PluginBaseEvent {
   transferId: string;
   fromRuntimeBindingId: string;
   toRuntimeBindingId: string;
@@ -304,17 +304,17 @@ export interface PluginRuntimeHooks {
     envelope: PluginPrivatePollVoteRoutingEnvelope
   ): Promise<PluginPrivatePollVoteRoute | void> | PluginPrivatePollVoteRoute | void;
   onMessage?(event: PluginMessageEvent): Promise<PluginAction[] | void> | PluginAction[] | void;
-  /** A subscribed plugin with policy in this scope can veto a WhatsApp promotion before it is sent. */
+  /** A subscribed plugin with policy in this unit can veto a WhatsApp promotion before it is sent. */
   authorizeParticipantPromotion?(input: { unitId: string; groupWid: string; participantWid: string }): Promise<boolean> | boolean;
   onParticipantChange?(
     event: PluginParticipantChangeEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
-  onGroupScopeCovered?(
-    event: PluginGroupScopeCoveredEvent
+  onGroupUnitCovered?(
+    event: PluginGroupUnitCoveredEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
-  /** Core API 0.3.45, subscription `scope.transferred` (see PluginScopeTransferredEvent). */
-  onScopeTransfer?(
-    event: PluginScopeTransferredEvent
+  /** Core API 0.3.45, subscription `unit.transferred` (see PluginUnitTransferredEvent). */
+  onUnitTransfer?(
+    event: PluginUnitTransferredEvent
   ): Promise<PluginAction[] | void> | PluginAction[] | void;
   /** Pre-routing coverage decision for subscription `group.topology`. Bounded by a host timeout. */
   resolveTopologyCoverage?(

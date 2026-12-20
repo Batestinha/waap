@@ -175,9 +175,9 @@ export interface PluginNativeHistoryCountInput {
 }
 
 /**
- * Archived sticker messages a plugin may read for a chat in one of its scopes.
+ * Archived sticker messages a plugin may read for a chat in one of its units.
  * The host returns only stored, unredacted, unexpired, user-visible stickers
- * and verifies that the chat belongs to the requested plugin scope.
+ * and verifies that the chat belongs to the requested plugin unit.
  */
 export interface PluginArchivedSticker {
   /** Archive media id; pass it to `stage`. Results are ordered by this id. */

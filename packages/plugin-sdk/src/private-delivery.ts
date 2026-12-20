@@ -20,7 +20,7 @@ export type PrivateDeliveryState =
   | 'fell-back'
   /** Passed `deliverBy` while held, with no fallback: dropped. */
   | 'expired'
-  /** No message with that key from this plugin in this scope. */
+  /** No message with that key from this plugin in this unit. */
   | 'unknown';
 
 export interface PrivateDeliveryStatus {
@@ -32,7 +32,7 @@ export interface PrivateDeliveryStatus {
   sentAt?: string | undefined;
 }
 
-/** Statuses for the plugin's own idempotency keys in a scope where it is enabled (at most 500). */
+/** Statuses for the plugin's own idempotency keys in a unit where it is enabled (at most 500). */
 export type PluginPrivateDeliveryStatus = (unitId: string, idempotencyKeys: readonly string[]) => Promise<PrivateDeliveryStatus[]>;
 
 /**
@@ -73,5 +73,5 @@ export interface PrivateDeliveryEstimate {
   pausedUntil?: string | undefined;
 }
 
-/** At most 500 recipients, in a scope where the plugin is enabled. */
+/** At most 500 recipients, in a unit where the plugin is enabled. */
 export type PluginPrivateDeliveryEstimate = (unitId: string, recipients: readonly PrivateDeliveryEstimateRecipient[]) => Promise<PrivateDeliveryEstimate>;

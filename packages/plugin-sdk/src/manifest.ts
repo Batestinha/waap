@@ -4,7 +4,7 @@ import { validatePluginConsoleOperations, type PluginConsoleOperationDeclaration
 import { validatePluginConfigurationMetadata, type PluginConfigurationMetadata } from './configuration';
 import { validatePluginAiTasks, type PluginAiTask } from './ai';
 import { validateMemberSubscriptions } from './member-subscriptions';
-import { scopeClockMetadataSchema, type ScopeClockMetadata } from './clock';
+import { unitClockMetadataSchema, type UnitClockMetadata } from './clock';
 
 /** A plugin's request for queue priority (PluginManifest.queuePriority). */
 export const pluginQueuePriorityDeclarationSchema = z.object({ reason: z.string().trim().min(1).max(300) }).strict();
@@ -23,10 +23,10 @@ import {
 import {
   PLUGIN_EXTERNAL_ACTION_ACCESS,
   PLUGIN_EXTERNAL_ACTION_ID_PATTERN,
-  PLUGIN_EXTERNAL_ACTION_SCOPES,
+  PLUGIN_EXTERNAL_ACTION_BINDINGS,
   type PluginExternalActionDeclaration
 } from './external-actions';
-export type CurrentManagedGroupMembershipMode = 'current_group' | 'effective_scope';
+export type CurrentManagedGroupMembershipMode = 'current_group' | 'effective_unit';
 import {
   PLUGIN_OWNED_DATA_RESOURCES,
   type PluginOwnedDataDeclaration
@@ -41,14 +41,14 @@ export const PLUGIN_EVENT_SUBSCRIPTIONS = [
   /** Core API 0.3.78: private messages in the person's Bot Profile contexts whose profile enables the plugin. */
   'private.profile.message',
   'participant.change',
-  'group.scope.covered',
+  'group.unit.covered',
   'group.topology',
   'delivery.authorize',
   'participant.promotion.authorize',
   'poll.vote',
   'plugin.job',
   'group.dismantled',
-  'scope.transferred'
+  'unit.transferred'
 ] as const;
 
 export type PluginEventSubscription = (typeof PLUGIN_EVENT_SUBSCRIPTIONS)[number];
@@ -270,16 +270,16 @@ export interface PluginHelpMetadata {
 }
 
 export const PLUGIN_CANCELLATION_MODES = ['core-flow', 'core-owned', 'plugin-handler', 'not-cancellable'] as const;
-export const PLUGIN_CANCELLATION_SCOPES = ['actor-chat', 'actor-scope', 'chat', 'scope'] as const;
+export const PLUGIN_CANCELLATION_BINDINGS = ['actor-chat', 'actor-unit', 'chat', 'unit'] as const;
 
 export type PluginCancellationMode = (typeof PLUGIN_CANCELLATION_MODES)[number];
-export type PluginCancellationScope = (typeof PLUGIN_CANCELLATION_SCOPES)[number];
+export type PluginCancellationBinding = (typeof PLUGIN_CANCELLATION_BINDINGS)[number];
 
 export interface PluginCancellationWorkflow {
   id: string;
   description: string;
   mode: PluginCancellationMode;
-  scope: PluginCancellationScope;
+  binding: PluginCancellationBinding;
   commands?: string[] | undefined;
   cancellableStates?: string[] | undefined;
   terminalStates?: string[] | undefined;
@@ -295,7 +295,7 @@ export interface PluginCancellationManifest {
 export interface PluginDatabaseManifest {
   name: string;
   engine: 'sqlite';
-  scope: 'account';
+  binding: 'account';
   migrations: string;
   /**
    * Migration filenames that normal runtime startup must verify but never
@@ -304,13 +304,13 @@ export interface PluginDatabaseManifest {
   operatorMigrations?: string[] | undefined;
 }
 
-/** A scope-assignable role owned by one plugin. Its grants cannot exceed that plugin's permissions. */
+/** A unit-assignable role owned by one plugin. Its grants cannot exceed that plugin's permissions. */
 export interface PluginRoleDeclaration {
   key: string;
   labelKey: string;
   descriptionKey: string;
   permissions: string[];
-  /** Core API 0.3.47: holders of this role count as administrators of the scope (e.g. on the Access page). */
+  /** Core API 0.3.47: holders of this role count as administrators of the unit (e.g. on the Access page). */
   administrator?: boolean | undefined;
   /** Only people may receive this delegated role. */
   humanOnly?: boolean | undefined;
@@ -332,9 +332,9 @@ export interface PluginOperationPermission {
   description: string;
   titleKey?: string | undefined;
   descriptionKey?: string | undefined;
-  allowScopeMembersConfigPath?: string | undefined;
-  requiresScopeMembership?: boolean | undefined;
-  defaultAccess: 'scope-member' | 'bot-admin' | 'resource-visibility' | 'explicit';
+  allowUnitMembersConfigPath?: string | undefined;
+  requiresUnitMembership?: boolean | undefined;
+  defaultAccess: 'unit-member' | 'bot-admin' | 'resource-visibility' | 'explicit';
 }
 
 export interface PluginManifest {
@@ -345,7 +345,7 @@ export interface PluginManifest {
   consoleOperations?: PluginConsoleOperationDeclaration[] | undefined;
   configuration?: PluginConfigurationMetadata | undefined;
   aiTasks?: PluginAiTask[] | undefined;
-  scopeClock?: ScopeClockMetadata | undefined;
+  unitClock?: UnitClockMetadata | undefined;
   /**
    * Core API 0.3.79: asks for queue priority. Work this plugin starts (hooks, jobs, actions, outbox messages) then skips
    * the account's pace: it never waits for it, though it still counts against it and WhatsApp's rate-limit pause still
@@ -419,7 +419,7 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
   }
   validatePluginConsoleOperations(manifest);
   validatePluginConfigurationMetadata(manifest);
-  if (manifest.scopeClock) scopeClockMetadataSchema.parse(manifest.scopeClock);
+  if (manifest.unitClock) unitClockMetadataSchema.parse(manifest.unitClock);
   if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(manifest.pluginId)) {
     throw new Error(`Invalid pluginId: ${manifest.pluginId}`);
   }
@@ -535,8 +535,8 @@ export function validatePluginManifest(manifest: PluginManifest): PluginManifest
     if (database.engine !== 'sqlite') {
       throw new Error(`Invalid database engine for ${manifest.pluginId}: ${database.engine}`);
     }
-    if (database.scope !== 'account') {
-      throw new Error(`Invalid database scope for ${manifest.pluginId}: ${database.scope}`);
+    if (database.binding !== 'account') {
+      throw new Error(`Invalid database binding for ${manifest.pluginId}: ${database.binding}`);
     }
     if (!database.migrations.trim() || database.migrations.startsWith('/') || database.migrations.includes('..')) {
       throw new Error(`Invalid database migrations path for ${manifest.pluginId}: ${database.migrations}`);
@@ -656,8 +656,8 @@ function validateCancellationManifest(manifest: PluginManifest): void {
     if (!(PLUGIN_CANCELLATION_MODES as readonly string[]).includes(workflow.mode)) {
       throw new Error(`Invalid cancellation mode for ${manifest.pluginId}: ${workflow.mode}`);
     }
-    if (!(PLUGIN_CANCELLATION_SCOPES as readonly string[]).includes(workflow.scope)) {
-      throw new Error(`Invalid cancellation scope for ${manifest.pluginId}: ${workflow.scope}`);
+    if (!(PLUGIN_CANCELLATION_BINDINGS as readonly string[]).includes(workflow.binding)) {
+      throw new Error(`Invalid cancellation binding for ${manifest.pluginId}: ${workflow.binding}`);
     }
     if (workflow.mode === 'not-cancellable' && !workflow.notCancellableReason?.trim()) {
       throw new Error(`Plugin ${manifest.pluginId} cancellation workflow ${workflow.id} must explain why it is not cancellable.`);
@@ -722,8 +722,8 @@ function validateExternalActionDeclarations(manifest: PluginManifest): void {
     if (!(PLUGIN_EXTERNAL_ACTION_ACCESS as readonly string[]).includes(action.access)) {
       throw new Error(`Invalid external action access for ${manifest.pluginId}: ${action.actionId}`);
     }
-    if (!(PLUGIN_EXTERNAL_ACTION_SCOPES as readonly string[]).includes(action.scope)) {
-      throw new Error(`Invalid external action scope for ${manifest.pluginId}: ${action.actionId}`);
+    if (!(PLUGIN_EXTERNAL_ACTION_BINDINGS as readonly string[]).includes(action.binding)) {
+      throw new Error(`Invalid external action binding for ${manifest.pluginId}: ${action.actionId}`);
     }
     if (action.description !== undefined && !action.description.trim()) {
       throw new Error(`External action ${action.actionId} for ${manifest.pluginId} has an empty description.`);

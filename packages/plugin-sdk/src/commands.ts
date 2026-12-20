@@ -115,7 +115,7 @@ export interface PluginCommandRouter {
 }
 
 export function requireUnitId(context: Pick<CommandContext, 'targets' | 'unitId'>): string {
-  const unitId = context.unitId ?? context.targets?.scope?.id;
-  if (!unitId) throw new Error('This plugin command requires a managed group scope.');
+  const unitId = context.unitId ?? context.targets?.unit?.id;
+  if (!unitId) throw new Error('This plugin command requires a managed group unit.');
   return unitId;
 }

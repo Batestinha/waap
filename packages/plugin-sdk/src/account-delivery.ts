@@ -3,7 +3,7 @@ export interface AccountOperation {
   readonly reference: string;
   readonly purpose: 'login' | 'recovery' | 'registration' | 'link' | 'resolve' | 'readiness';
   readonly locale: string;
-  readonly scopeEnabled: boolean;
+  readonly unitEnabled: boolean;
   readonly eligibleMember: boolean;
   readonly independentEnabled: boolean;
   readonly explicitGrant: boolean;

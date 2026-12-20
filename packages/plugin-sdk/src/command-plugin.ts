@@ -1,7 +1,7 @@
 import type { PluginAuthorization } from './access-types';
 import type { PluginTranslationService } from './i18n';
 import type { PluginCommandRouter } from './commands';
-import type { ScopeClock, ScopeClockContext } from './clock';
+import type { UnitClock, UnitClockContext } from './clock';
 import type { TranslateFn } from './i18n';
 import type { PluginManifest } from './manifest';
 import type { PluginServiceCaller, PluginServiceRegistration } from './services';
@@ -20,7 +20,7 @@ export interface PluginCommandContext {
   i18n: Partial<PluginTranslationService> & { translator(locale: string): TranslateFn };
   logger?: PluginDiagnosticLogger | undefined;
   services?: PluginServiceCaller | undefined;
-  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: UnitClockContext): Promise<UnitClock>;
 }
 
 export interface CommandPlugin<C extends PluginCommandContext = PluginCommandContext, S extends ServicePluginContext = ServicePluginContext> extends PluginAuthorization {

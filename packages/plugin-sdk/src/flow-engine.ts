@@ -94,8 +94,8 @@ export interface FlowStartOptions {
   initialPromptPrefaceMentions?: TemplateMessageMentions | undefined;
   profileId?: string | undefined;
   unitId?: string | undefined;
-  /** Validated opaque choice ids for callers that already resolved a scope. */
-  preselectedScopeChoiceIds?: string[] | undefined;
+  /** Validated opaque choice ids for callers that already resolved a unit. */
+  preselectedUnitChoiceIds?: string[] | undefined;
   initialData?: Record<string, unknown> | undefined;
   initialHistory?: string[] | undefined;
   privateDeliveryFallback?: PrivateDeliveryFallback | undefined;
@@ -140,7 +140,7 @@ export interface EventAnnouncementCard {
   /** ISO 8601 with an offset. */
   startsAt: string;
   endsAt?: string | undefined;
-  /** IANA time zone the times are shown in when the event goes out as text. Default: the scope's time zone. */
+  /** IANA time zone the times are shown in when the event goes out as text. Default: the unit's time zone. */
   timezone?: string | undefined;
   location?: string | undefined;
   /** Add a WhatsApp call link to the event; WhatsApp creates the link. */
@@ -150,7 +150,7 @@ export interface EventAnnouncementCard {
 }
 
 /**
- * Announce an event in one enrolled group of the scope. Say what the announcement consists of; waap decides how it
+ * Announce an event in one enrolled group of the unit. Say what the announcement consists of; waap decides how it
  * appears and keeps it matching the event: call it again with the new details after every change.
  */
 export interface EventAnnouncementInput {

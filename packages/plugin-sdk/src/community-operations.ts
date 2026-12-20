@@ -92,7 +92,7 @@ export interface CommunityCommandPluginContext extends StatefulPluginCommandCont
   unitId?: string | undefined;
   profileId?: string | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<GroupCapabilities | undefined>;
-  communityGroupWidForScope?(unitId: string): Promise<string | undefined>;
+  communityGroupWidForUnit?(unitId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
 }

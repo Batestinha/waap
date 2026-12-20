@@ -1,4 +1,4 @@
-/** Account-bound contact operations. Every operation is authorized against an enabled plugin scope. */
+/** Account-bound contact operations. Every operation is authorized against an enabled plugin unit. */
 export interface PluginContactSnapshot {
   identityId: string;
   wid: string;

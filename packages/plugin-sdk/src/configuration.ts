@@ -9,7 +9,7 @@ export const pluginConfigurationMetadataSchema = z.object({
   configuredMessages: z.boolean().optional(),
   localizedText: z.boolean().optional(),
   changedActionId: z.string().min(1).optional(),
-  scopeEnabledOperationId: z.string().min(1).optional(),
+  profileEnabledOperationId: z.string().min(1).optional(),
   permissionDeclarations: z.array(z.object({
     arrayPath: configPath,
     prefix: z.string().regex(/^[a-z][a-z0-9.-]*\.$/),
@@ -27,15 +27,15 @@ export function validatePluginConfigurationMetadata(
   if (metadata.changedActionId) {
     const declaration = manifest.externalActions?.find(action => action.actionId === metadata.changedActionId);
     if (!metadata.changedActionId.startsWith(`${manifest.pluginId}.`) ||
-      !declaration || declaration.access !== 'mutation' || declaration.scope !== 'account') {
+      !declaration || declaration.access !== 'mutation' || declaration.binding !== 'account') {
       throw new Error('Configuration changes require an owned, declared account mutation action.');
     }
   }
-  if (metadata.scopeEnabledOperationId) {
-    const declaration = manifest.consoleOperations?.find(operation => operation.operationId === metadata.scopeEnabledOperationId);
-    if (!metadata.scopeEnabledOperationId.startsWith(`${manifest.pluginId}.`) ||
+  if (metadata.profileEnabledOperationId) {
+    const declaration = manifest.consoleOperations?.find(operation => operation.operationId === metadata.profileEnabledOperationId);
+    if (!metadata.profileEnabledOperationId.startsWith(`${manifest.pluginId}.`) ||
       !declaration || declaration.access !== 'mutation' || declaration.authorization !== 'operator') {
-      throw new Error('Scope enablement requires an owned, declared operator mutation operation.');
+      throw new Error('Profile enablement requires an owned, declared operator mutation operation.');
     }
   }
 }

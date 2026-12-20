@@ -51,13 +51,13 @@ export interface PluginAiStructuredPrompt extends PluginAiPrompt {
   schema: Record<string, unknown>;
 }
 export type PluginAiUnavailable = { kind: 'unavailable'; reason:
-  'undeclared' | 'scope' | 'invalid-input' | 'cancelled' | 'no-route' | 'budget' };
+  'undeclared' | 'unit' | 'invalid-input' | 'cancelled' | 'no-route' | 'budget' };
 export type PluginAiResult = { kind: 'text'; text: string } | { kind: 'structured'; value: unknown } | PluginAiUnavailable;
 export interface PluginAi {
   run(taskId: string, input: PluginAiPrompt | PluginAiStructuredPrompt | PluginTextTranslationInput): Promise<PluginAiResult>;
 }
 
-/** Published revisions visible in the currently executing scope. Keys are stable component IDs. */
+/** Published revisions visible in the currently executing unit. Keys are stable component IDs. */
 export interface PluginReleaseCheckpoint { since: string; revision?: string }
 export interface PluginReleaseEvidence {
   component: string; version: string; url: string; notes: string;
@@ -68,7 +68,7 @@ export interface PluginReleaseEvidence {
   partial?: true;
 }
 /**
- * Core API 0.3.74: how the executing scope is set up, for writing member news. Each fact is one plain-English sentence
+ * Core API 0.3.74: how the executing unit is set up, for writing member news. Each fact is one plain-English sentence
  * about an optional waap feature (for example which archive website, if any, serves the community, or whether the AI
  * assistant answers its members), and says which kinds of change do not reach the members when the feature is off or
  * served by something else.
@@ -78,6 +78,6 @@ export interface PluginReleaseContext {
   unitId?: string | undefined;
   profileId?: string | undefined;
   read(input: { since: string; checkpoints: Record<string, PluginReleaseCheckpoint>; signal?: AbortSignal }): Promise<PluginReleaseEvidence[]>;
-  /** Core API 0.3.74 (absent before): the executing scope's setup. */
+  /** Core API 0.3.74 (absent before): the executing unit's setup. */
   setup?(input?: { signal?: AbortSignal }): Promise<PluginCommunitySetup>;
 }
