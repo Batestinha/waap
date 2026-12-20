@@ -1,6 +1,6 @@
 # Upgrading plugins before Core API 0.3.106
 
-**Update every installed plugin while the host still runs Core API 0.3.105.**
+**Stage every replacement before taking the transition host offline.**
 Disabling an old package leaves it installed. The removal release checks every
 installation, including disabled plugins, before changing the database. It stops
 on missing, inconsistent or old build metadata and on unresolved installations.
@@ -14,7 +14,7 @@ It never imports an old package to discover its version.
 2. Install the transition host at `16ef6e9ff9313fd61e3b54f694f50147826aeac5`
    (SDK 0.3.116 and Core API 0.3.105). Complete its database migrations. Use
    the matching platform pin and the registry with the warning policy.
-3. Wait for the new immutable WAAPS releases. Verify each archive against
+3. Stage immutable WAAPS releases. Verify each archive against
    the SHA-256 from its release workflow. The table below lists the intended
    minimum versions, not a record of publication.
 4. For plugins that ship `migrations/unit-ownership.cjs`, quiesce writers and
@@ -53,7 +53,7 @@ It never imports an old package to discover its version.
    The first command previews and rolls back. Investigate any unexpected
    count or error before applying. Repeat the preview and require zero
    pending records before continuing.
-5. Update all installed packages on the transition host. Install dependency
+5. Keep all writers stopped. Use the candidate package verifier for archives requiring 0.3.106 and the predecessor database client for installation metadata. Never start the transition host with these archives. Install dependency
    providers before consumers. Check settings, data, scheduled jobs and
    continuations using a unit and a Bot Profile with different identifiers.
 6. Run `npm run plugins:preflight` from the built removal image with the actual
