@@ -310,7 +310,7 @@ export class GroupManager {
 
     const where: Prisma.GroupRegistryWhereInput = filter.filter?.kind === 'status'
         ? { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: filter.filter.status }
-        : filter.filter?.kind === 'scope'
+        : filter.filter?.kind === 'unit'
           ? { runtimeBindingId: this.runtimeBindingId, chatProfiles: { some: { botProfileId: filter.filter.unitId } } }
           : { runtimeBindingId: this.runtimeBindingId };
     if (options.includeInactive !== true && filter.filter?.kind !== 'status') {

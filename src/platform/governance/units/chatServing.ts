@@ -10,7 +10,7 @@ import type { ChatServing, ServingCrew, ServingMember, ServingProfile } from '..
 
 type Db = PrismaClient;
 
-const LANGUAGE_SOURCE = { GROUP: 'chat', IDENTITY: 'person', SCOPE: 'profile', GLOBAL: 'account' } as const;
+const LANGUAGE_SOURCE = { GROUP: 'chat', IDENTITY: 'person', PROFILE: 'profile', GLOBAL: 'account' } as const;
 
 /**
  * The language preference a bot has stored for this chat, in the order its runtime reads them (group or person, then

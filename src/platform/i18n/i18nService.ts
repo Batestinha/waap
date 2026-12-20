@@ -348,13 +348,13 @@ export class I18nService {
       // Only scopes with their own language-pack text need an initial override.
       // Other conversations use package and language pack defaults until the profile is edited.
       for (const [key, catalogs] of this.catalogs) {
-        if (!key.startsWith('SCOPE:')) continue;
+        if (!key.startsWith('PROFILE:')) continue;
         const scopeSeeds: MessageCatalogSeeds = {};
         for (const [locale, catalog] of catalogs) {
           const entries = [...catalog].filter(([messageKey]) => messageKey.startsWith(`${namespace}.`));
           if (entries.length) scopeSeeds[locale] = Object.fromEntries(entries);
         }
-        if (Object.keys(scopeSeeds).length) await service.initialize(namespace, seeds, key.slice('SCOPE:'.length), scopeSeeds);
+        if (Object.keys(scopeSeeds).length) await service.initialize(namespace, seeds, key.slice('PROFILE:'.length), scopeSeeds);
       }
     }
     await this.loadSavedCatalogs([]);
