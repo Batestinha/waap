@@ -315,8 +315,8 @@ describe('Piwigo gallery scoped contract', () => {
     expect(galleryUpload?.metadata).toMatchObject({
       invocation: 'either',
       conversation: 'same_chat',
-      privateScopeAuthorization: 'handler',
-      targets: [{ kind: 'scope' }]
+      privateUnitAuthorization: 'handler',
+      targets: [{ kind: 'unit' }]
     });
     expect(galleryUpload?.metadata.privateManagedTarget).toBeUndefined();
     expect(gallerySignup).toBeUndefined();
@@ -866,7 +866,7 @@ describe('Piwigo gallery scoped contract', () => {
       unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      currentManagedGroupMembershipMode: 'effective_scope'
+      currentManagedGroupMembershipMode: 'effective_unit'
     }));
     expect(result.pluginActions).toEqual([
       expect.objectContaining({
@@ -1213,7 +1213,7 @@ describe('Piwigo gallery scoped contract', () => {
       unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
-      currentManagedGroupMembershipMode: 'effective_scope'
+      currentManagedGroupMembershipMode: 'effective_unit'
     }));
     expect(deleteMedia).toHaveBeenCalledWith('media-private-cancel');
   });
@@ -2225,7 +2225,7 @@ describe('Piwigo gallery scoped contract', () => {
       groupId: groupWid,
       groupWid,
       managementMode,
-      scopeLabel: unitId === 'scope-topo' ? 'Topo & Maré' : 'Testing',
+      unitLabel: unitId === 'scope-topo' ? 'Topo & Maré' : 'Testing',
       label,
       config: parsePiwigoGalleryConfig({ enabled: true }),
       connection: galleryConnection()
@@ -2257,7 +2257,7 @@ describe('Piwigo gallery scoped contract', () => {
       candidate: {
         unitId: 'scope-topo',
         groupWid: 'cordas@g.us',
-        scopeLabel: 'Topo & Maré'
+        unitLabel: 'Topo & Maré'
       },
       actor: {
         principal: { topomareUserId: TEST_TOPOMARE_USER_ID },
@@ -2550,7 +2550,7 @@ function piwigoTestI18n(
     getDefaultLocale: () => 'en',
     translator,
     translatorForIdentity: vi.fn(async () => translator()),
-    translatorForScope: vi.fn(async () => translator())
+    translatorForUnit: vi.fn(async () => translator())
   } as never;
 }
 

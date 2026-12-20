@@ -7,7 +7,7 @@ import type { AccessConfinement } from '../src/platform/governance/access/access
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
 function harness(
-  currentMemberIdentityIdsForScope?: (unitId: string) => Promise<readonly string[]>,
+  currentMemberIdentityIdsForUnit?: (unitId: string) => Promise<readonly string[]>,
   access: {
     readable?: string[];
     windows?: Array<Record<string, unknown>>;
@@ -49,7 +49,7 @@ function harness(
   const service = new ChatArchiveWebService({
     externalAccess: async () => true,
     memberReader: async () => new Set(access.readable ?? (access.windows ?? [{chatId:'retired@g.us'}]).map(row => String(row.chatId))),
-    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedUnitIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
+    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedUnitIds: ['scope'], currentMemberIdentityIdsForUnit, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {

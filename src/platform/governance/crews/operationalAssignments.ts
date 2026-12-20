@@ -2,7 +2,7 @@ import { chatPool, type AuthorityReader } from '../units/authority';
 import { blockingRestriction } from '../../transport/accountRestrictions';
 import { Prisma, type OperationalAssignment, type OperationalWork, type PrismaClient } from '@prisma/client';
 import type { PaceOutlookReader } from '../../transport/paceOutlook';
-import { withScopeClockContext } from '../scopes/scopeClockContext';
+import { withUnitClockContext } from '../scopes/unitClockContext';
 import { CREWS_SETTING_KEY, crewRolesOf, crewRoleOf, readCrews, type CrewDocument } from './crewRegistry';
 import { crewMembers, rankCrewBots, CREW_CLAIM_STEP_MS } from './crewWork';
 import { operationalRecoverySchema, type OperationalRecovery } from './operationalWorkRecovery';
@@ -272,7 +272,7 @@ export class OperationalAssignments {
     const lease = await this.lease(route, workKey, input, recovering);
     if (!lease || !await this.begin(route, lease, recovering)) return;
     try {
-      await withScopeClockContext({ unitId: route.unitId, botProfileId: route.botProfileId, groupWid: route.groupWid }, run);
+      await withUnitClockContext({ unitId: route.unitId, botProfileId: route.botProfileId, groupWid: route.groupWid }, run);
     } catch (error) {
       await this.finish(lease, 'UNCERTAIN');
       throw error;

@@ -81,8 +81,8 @@ import type {
 } from './flowTypes';
 import {
   flowScopeBinding,
-  initialFlowScopeSelection
-} from './scopeDisambiguation';
+  initialFlowUnitSelection
+} from './unitDisambiguation';
 import { resolveRuntimeBindingId } from '../../platform/tenancy/accountTenant';
 import { CommandConversationService, commandConversationExecution, commandConversationId, conversationAudienceChat } from '../router/commandConversation';
 import type { CommandConversationContext } from '../../../packages/plugin-sdk/src/command-interaction';
@@ -1603,8 +1603,8 @@ export class FlowEngine {
       conversationContext: input.conversationContext ?? input.message.context,
       identityId: actorAddress.identityId,
       ...(input.unitId ? { unitId: input.unitId } : {}),
-      ...(input.preselectedScopeChoiceIds
-        ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+      ...(input.preselectedUnitChoiceIds
+        ? { preselectedUnitChoiceIds: input.preselectedUnitChoiceIds }
         : {}),
       ...(input.initialData ? { initialData: input.initialData } : {}),
       ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -1719,8 +1719,8 @@ export class FlowEngine {
         identityId: input.actorIdentityId,
         externalIdempotencyKey: input.externalIdempotencyKey,
         ...(input.unitId ? { unitId: input.unitId } : {}),
-        ...(input.preselectedScopeChoiceIds
-          ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+        ...(input.preselectedUnitChoiceIds
+          ? { preselectedUnitChoiceIds: input.preselectedUnitChoiceIds }
           : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -1793,8 +1793,8 @@ export class FlowEngine {
         conversationContext: 'private',
         identityId: recipientAddress.identityId,
         ...(input.unitId ? { unitId: input.unitId } : {}),
-        ...(input.preselectedScopeChoiceIds
-          ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+        ...(input.preselectedUnitChoiceIds
+          ? { preselectedUnitChoiceIds: input.preselectedUnitChoiceIds }
           : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -1948,12 +1948,12 @@ export class FlowEngine {
         ...(conversation ? { __commandConversationId: conversation.id } : {}), ...(owner ? { [ASSISTANT_FLOW_OWNER]: owner } : {}) }),
       navigationStack: []
     };
-    const initialScope = initialFlowScopeSelection({
+    const initialScope = initialFlowUnitSelection({
       definition: input.definition,
       state: baseState,
       requestedStartStepId,
-      ...(input.preselectedScopeChoiceIds
-        ? { preselectedChoiceIds: input.preselectedScopeChoiceIds }
+      ...(input.preselectedUnitChoiceIds
+        ? { preselectedChoiceIds: input.preselectedUnitChoiceIds }
         : {})
     });
     const entryState = initialScope?.state ?? baseState;
@@ -3455,7 +3455,7 @@ export class FlowEngine {
     const definition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
     const owner = definition && (this.flowTypeOwners.get(definition.flowType) ?? this.resolvedOwners.get(definition));
     if (owner !== session.ownerPluginId || !definition?.crewContinuation || !definition.steps[state.currentStepId]
-      || definition.context === 'group' || definition.scopeDisambiguation || definition.completionAction || definition.completionOutput
+      || definition.context === 'group' || definition.unitDisambiguation || definition.completionAction || definition.completionOutput
       || Object.values(definition.steps).some(step => step.introduction || step.promptSendOptionsForState)) return false;
     if (!session.commandConversationId) return true;
     const conversation = await new CommandConversationService(this.db).load(session.commandConversationId, session.runtimeBindingId);

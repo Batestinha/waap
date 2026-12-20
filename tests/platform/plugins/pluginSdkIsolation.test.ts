@@ -178,18 +178,18 @@ describe('independently bundled plugin SDK', () => {
     const plugin = await isolatedBundle(`
       import { z } from 'zod';
       export const input = z.object({ value: z.string().min(1) }).strict();
-      export { canonicalTimezone, scopeClockMetadataSchema } from './packages/plugin-sdk/src/clock';
+      export { canonicalTimezone, unitClockMetadataSchema } from './packages/plugin-sdk/src/clock';
     `) as {
       input: z.ZodTypeAny;
       canonicalTimezone: (value: string) => string;
-      scopeClockMetadataSchema: z.ZodTypeAny;
+      unitClockMetadataSchema: z.ZodTypeAny;
     };
     const result = plugin.input.safeParse({ value: 1 });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).not.toBeInstanceOf(z.ZodError);
     expect(plugin.input.parse({ value: 'ready' })).toEqual({ value: 'ready' });
     expect(plugin.canonicalTimezone(' Europe/Lisbon ')).toBe('Europe/Lisbon');
-    expect(plugin.scopeClockMetadataSchema.safeParse({ timezoneConfigPaths: ['__proto__.timezone'] }).success).toBe(false);
+    expect(plugin.unitClockMetadataSchema.safeParse({ timezoneConfigPaths: ['__proto__.timezone'] }).success).toBe(false);
   });
 
   it('bundles member-tag hooks with only their own source and the SDK, preserving inherited scope settings', async () => {
@@ -200,7 +200,7 @@ describe('independently bundled plugin SDK', () => {
       ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
       enabledFor: async () => true,
       configFor: async unitId => unitId === 'child-scope' ? { memberTag: 'Child customization' } : { memberTag: 'Parent customization' },
-      coveredGroupsForScope: async () => [
+      coveredGroupsForUnit: async () => [
         { unitId: 'child-scope', groupId: 'child', groupWid: 'child@g.us', managementMode: 'MANAGE' },
         { unitId: 'parent-scope', groupId: 'parent', groupWid: 'parent@g.us', managementMode: 'MANAGE' }
       ]

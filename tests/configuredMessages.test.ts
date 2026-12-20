@@ -17,11 +17,11 @@ describe('community-owned wording', () => {
     } as unknown as PrismaClient;
     const i18n = new I18nService({ db, whatsAppAccountId: 'account' });
     i18n.registerDefaultCatalog('en', 'example.events', { 'example.events.reply': 'Bundled', 'example.events.missing': 'Should never leak' });
-    const t = await i18n.translatorForScope('community');
+    const t = await i18n.translatorForUnit('community');
     expect(t('example.events.reply', { name: 'Ana' })).toBe('Hello Ana');
     expect(t('example.events.missing')).toBe('example.events.missing');
-    const locale = await i18n.resolveScopeLocale('community');
-    expect(i18n.translator('pt-PT', locale.languagePackScopes)('example.events.help')).toBe('Saved help');
+    const locale = await i18n.resolveUnitLocale('community');
+    expect(i18n.translator('pt-PT', locale.languagePackSubjects)('example.events.help')).toBe('Saved help');
     i18n.registerDefaultCatalog('en', 'example.events', { 'example.events.reply': 'New package' });
     messages.catalogs.en['example.events.reply'] = 'Edited {name}';
     expect((await i18n.translatorForIdentity('organizer', 'community'))('example.events.reply', { name: 'Ana' })).toBe('Edited Ana');

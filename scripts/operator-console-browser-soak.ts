@@ -1800,7 +1800,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
   return page.evaluate(({ selector: selectorText, scope: scopeName, includeHidden }) => {
     const state = window as typeof window & { __operatorConsoleSoakSeq?: number };
     state.__operatorConsoleSoakSeq ??= 0;
-    const roots = rootsForScope(scopeName as InteractionScope);
+    const roots = rootsForUnit(scopeName as InteractionScope);
     const elements = uniqueDomElements(roots.flatMap((root) => Array.from(root.querySelectorAll(selectorText))));
     return elements
       .filter((element): element is HTMLElement => element instanceof HTMLElement)
@@ -1845,7 +1845,7 @@ async function collectElements(page: Page, selector: string, scope: InteractionS
         };
       });
 
-    function rootsForScope(currentScope: InteractionScope): HTMLElement[] {
+    function rootsForUnit(currentScope: InteractionScope): HTMLElement[] {
       const selectors = currentScope === 'page'
         ? ['.operator-content']
         : currentScope === 'overlay'

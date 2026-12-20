@@ -3,7 +3,7 @@ import { buildScopeNewcomerGuideMessages, type ScopeNewcomerGuideInput } from '.
 
 export interface NewcomerGuideDeps {
   enabledFor?(pluginId: string, unitId: string): Promise<boolean>;
-  listEnabledScopes(pluginId: string): Promise<Array<{ unitId: string }>>;
+  listEnabledUnits(pluginId: string): Promise<Array<{ unitId: string }>>;
   commands(): ScopeNewcomerGuideInput['commands'];
   translatorForIdentity(identityId: string, unitId: string): Promise<ScopeNewcomerGuideInput['t']>;
   catalog?: ScopeNewcomerGuideInput['catalog'] | undefined;
@@ -18,7 +18,7 @@ export interface NewcomerGuideDeps {
 export function createNewcomerGuideFor(deps: NewcomerGuideDeps): (pluginId: string) => PluginNewcomerGuideFor {
   const build = deps.build ?? buildScopeNewcomerGuideMessages;
   return (pluginId) => async (input) => {
-    const enabled = deps.enabledFor ? await deps.enabledFor(pluginId, input.unitId) : (await deps.listEnabledScopes(pluginId)).some(scope => scope.unitId === input.unitId);
+    const enabled = deps.enabledFor ? await deps.enabledFor(pluginId, input.unitId) : (await deps.listEnabledUnits(pluginId)).some(scope => scope.unitId === input.unitId);
     if (!enabled) {
       throw new Error('The newcomer guide is only available in scopes where the plugin is enabled.');
     }

@@ -1,6 +1,6 @@
 import { chatPool, serving, type AuthorityReader } from './authority';
 import { resolveRuntimeBindingId } from '../../tenancy/accountTenant';
-import { currentScopeClockContext } from '../scopes/scopeClockContext';
+import { currentUnitClockContext } from '../scopes/unitClockContext';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 
 type ResolverDb = AuthorityReader & Pick<PrismaClient, 'groupRegistry' | 'unitChat' | 'unit' | 'chatProfile'>;
@@ -111,7 +111,7 @@ export class UnitResolver {
    */
   async profileInContext(unitId: string): Promise<string | null> {
 
-    const context = currentScopeClockContext(unitId);
+    const context = currentUnitClockContext(unitId);
     if (context.botProfileId && this.db.unitAuthority) {
       const active = await this.db.unitAuthority.findUnique({ where: { unitId }, select: { unitId: true } });
       if (active) return this.profileForUnit(unitId, context.groupWid);
@@ -133,7 +133,7 @@ export class UnitResolver {
  * For a bot runtime's language lookups: the profile this bot uses for a unit, in the given chat or the chat of the
  * operation in progress.
  */
-export function runtimeProfileForScope(db: ResolverDb, runtimeBindingId: string = resolveRuntimeBindingId()) {
+export function runtimeProfileForUnit(db: ResolverDb, runtimeBindingId: string = resolveRuntimeBindingId()) {
   const units = new UnitResolver(db, runtimeBindingId);
   return (unitId: string, chatId?: string | undefined) => chatId ? units.profileForUnit(unitId, chatId) : units.profileInContext(unitId);
 }

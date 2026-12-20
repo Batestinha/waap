@@ -73,7 +73,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Labels only (a Bot Profile is settings); kept for listEnabledScopes/listEnabledProfiles.
+/// Labels only (a Bot Profile is settings); kept for listEnabledUnits/listEnabledProfiles.
 enum BotProfileKind {
   GLOBAL
   GROUP_BUNDLE
@@ -161,7 +161,7 @@ enum KnownAccessSourceKind {
 
 enum LocalePreferenceSubjectKind {
   GLOBAL
-  SCOPE
+  PROFILE @map("SCOPE")
   GROUP
   IDENTITY
 }

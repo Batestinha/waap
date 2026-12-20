@@ -15,10 +15,10 @@ import type { CommandContext, CommandResult } from '../router/commandRouter';
 import type { FlowDefinition, FlowState } from '../flows/flowTypes';
 import type { FlowEngine, FlowPromptLock } from '../flows/flowEngine';
 import { assistantFlowExecution } from '../flows/assistantFlow';
-import { flowScopeSelection, withFlowScopeDisambiguation } from '../flows/scopeDisambiguation';
+import { flowUnitSelection, withFlowUnitDisambiguation } from '../flows/unitDisambiguation';
 
 export const CHAT_ARCHIVE_FLOW_TYPE = 'core.chatarchive.v2';
-const SCOPE_STEP_ID = 'scope';
+const SCOPE_STEP_ID = 'unit';
 const CHATS_STEP_ID = 'chats';
 const ACTION_STEP_ID = 'action';
 const QUERY_STEP_ID = 'query';
@@ -120,7 +120,7 @@ export interface ChatArchiveFlowCandidate {
   title: string;
   label: string;
 }
-export interface ChatArchiveFlowScopeChoice {
+export interface ChatArchiveFlowUnitChoice {
   unitId: string;
   label: string;
   chatIds: string[];
@@ -139,7 +139,7 @@ export interface ChatArchiveFlowServices {
 export interface StartChatArchiveFlowInput {
   context: CommandContext;
   candidates: ChatArchiveFlowCandidate[];
-  scopeChoices: ChatArchiveFlowScopeChoice[];
+  scopeChoices: ChatArchiveFlowUnitChoice[];
   searchQuery?: string | undefined;
   selectOneChat?: boolean | undefined;
   chooseScope?: boolean | undefined;
@@ -476,7 +476,7 @@ export function chatArchiveFlowDefinition(
       }
     }
   };
-  const scoped = withFlowScopeDisambiguation(definition, {
+  const scoped = withFlowUnitDisambiguation(definition, {
     stepId: SCOPE_STEP_ID,
     prompt: fallback.scopePrompt,
     promptForState: (state) => copyForState(state, fallback).scopePrompt,
@@ -484,7 +484,7 @@ export function chatArchiveFlowDefinition(
       id: scope.unitId,
       label: scope.label,
       unitIds: scope.unitId === CHAT_ARCHIVE_OTHER_SCOPE_ID ? [] : [scope.unitId],
-      ...(scope.unitId === CHAT_ARCHIVE_OTHER_SCOPE_ID ? { includesUnscoped: true } : {})
+      ...(scope.unitId === CHAT_ARCHIVE_OTHER_SCOPE_ID ? { includesUnmanaged: true } : {})
     })),
     selection: 'multiple',
     allOption: { id: ALL_SCOPES_ID, label: fallback.allLabel },
@@ -688,10 +688,10 @@ async function completeChatArchiveFlow(
       : renderTemplate(pending.copy.failed, { archives: failures.join(', ') });
   await transport.sendText(responseChatId, summary, { idempotencyKey: `chatarchive:${snapshot.id}:summary` });
   if (sent && pending.searchShortcut) await selectedArchiveNotice(services, snapshot);
-  const scopeSelection = flowScopeSelection(definition, snapshot.state);
+  const scopeSelection = flowUnitSelection(definition, snapshot.state);
   await services.audit?.record({
     actorIdentityId: snapshot.identityId,
-    ...(scopeSelection && !scopeSelection.includesUnscoped && scopeSelection.unitIds.length === 1
+    ...(scopeSelection && !scopeSelection.includesUnmanaged && scopeSelection.unitIds.length === 1
       ? { unitId: scopeSelection.unitIds[0] }
       : {}),
     action: 'chat.archive.download.complete',
@@ -700,7 +700,7 @@ async function completeChatArchiveFlow(
       action: selectedAction(snapshot.state),
       content: contentValue(snapshot.state)?.content ?? 'full',
       unitIds: scopeSelection?.unitIds ?? [],
-      includesUnscoped: scopeSelection?.includesUnscoped ?? false,
+      includesUnmanaged: scopeSelection?.includesUnmanaged ?? false,
       sent,
       failed: failures.length,
       flowSessionId: snapshot.id

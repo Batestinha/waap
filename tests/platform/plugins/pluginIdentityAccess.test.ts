@@ -34,8 +34,8 @@ afterEach(() => vi.restoreAllMocks());
 describe('host-bound plugin identity access', () => {
   it('binds current membership to the runtime and returns only the owning account and plugin layers', async () => {
     const { access, db, lineage } = fixture();
-    const result = await access.listEnabledScopeMemberships('identity-1');
-    expect(result).toEqual([{ unitId: 'scope-1', groupId: 'group-1', groupWid: 'fixture@g.us', label: 'Fixture group', scopeLabel: 'Fixture scope',
+    const result = await access.listEnabledUnitMemberships('identity-1');
+    expect(result).toEqual([{ unitId: 'scope-1', groupId: 'group-1', groupWid: 'fixture@g.us', label: 'Fixture group', unitLabel: 'Fixture scope',
       managementMode: 'MANAGE', enabledConfigLayers: [{ enabled: true, value: 'parent' }, { value: 'child' }] }]);
     expect(db.identityAccessRecord.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ runtimeBindingId: 'runtime-1', identityId: 'identity-1', active: true,
       sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] }, group: { is: { runtimeBindingId: 'runtime-1', enrollmentStatus: 'ENROLLED' } } }) }));
@@ -45,7 +45,7 @@ describe('host-bound plugin identity access', () => {
 
   it('has no address lookup path and does not return a subject after membership disappears or the issuer changes', async () => {
     const { access, db, links } = fixture();
-    await expect(access.listEnabledScopeMemberships('actor@lid')).rejects.toThrow('stable identity');
+    await expect(access.listEnabledUnitMemberships('actor@lid')).rejects.toThrow('stable identity');
     expect(db.identityAccessRecord.findMany).not.toHaveBeenCalled();
     await expect(access.resolveSubjectForIdentity({ issuer: 'https://other.example', identityId: 'identity-1' })).rejects.toThrow('issuer');
     expect(links.resolveSubjectForIdentity).not.toHaveBeenCalled();
@@ -60,7 +60,7 @@ describe('host-bound plugin identity access', () => {
     links.resolveSubjectForIdentity.mockRejectedValue(new Error('Revoked subject'));
     await expect(access.resolveSubjectForIdentity({ issuer, identityId: 'identity-1' })).rejects.toThrow('Revoked subject');
     lineage.mockRejectedValue(new Error('Invalid scope ownership'));
-    await expect(access.listEnabledScopeMemberships('identity-1')).rejects.toThrow('Invalid scope ownership');
+    await expect(access.listEnabledUnitMemberships('identity-1')).rejects.toThrow('Invalid scope ownership');
   });
   it('reports a linked account only for a verified, unrevoked link with the runtime issuer', async () => {
     const findFirst = vi.fn(async ({ where }: { where: { identityId: string; issuer: string } }) =>

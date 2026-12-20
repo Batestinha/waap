@@ -49,7 +49,7 @@ describe('scope job move', () => {
   });
 
   it('gives a job the queue named itself a new id on the target', async () => {
-    const numbered = job('1550931', { pluginId: 'vendor.welcome', jobName: 'scope.help.changed', unitId: 'scope-a' },
+    const numbered = job('1550931', { pluginId: 'vendor.welcome', jobName: 'profile.help.changed', unitId: 'scope-a' },
       { opts: { attempts: 3, delay: 60_000 } });
     const source = queue({ delayed: [numbered] });
     const target = queue();

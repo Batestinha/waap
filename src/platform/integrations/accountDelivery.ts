@@ -20,13 +20,13 @@ export function parseAccess(value: unknown): AccountAccess {
 
 // Pass only primitive policy facts. No plugin gets request, transport, destination or credentials.
 export function decision(provider: AccountDeliveryProvider, owner: string, facts: Omit<AccountOperation, 'reference'>) {
-  const { purpose, locale, scopeEnabled, eligibleMember, independentEnabled, explicitGrant, denied, separate } = facts;
-  const request = Object.freeze({ purpose, locale, scopeEnabled, eligibleMember, independentEnabled,
+  const { purpose, locale, unitEnabled, eligibleMember, independentEnabled, explicitGrant, denied, separate } = facts;
+  const request = Object.freeze({ purpose, locale, unitEnabled, eligibleMember, independentEnabled,
     explicitGrant, denied, separate, reference: randomUUID() });
-  if (purpose !== 'readiness' && !scopeEnabled && !explicitGrant) return;
-  if (request.denied || !(request.independentEnabled || request.scopeEnabled)) return;
+  if (purpose !== 'readiness' && !unitEnabled && !explicitGrant) return;
+  if (request.denied || !(request.independentEnabled || request.unitEnabled)) return;
   if (['link','resolve','registration'].includes(request.purpose)
-    && !(request.scopeEnabled && request.eligibleMember || request.independentEnabled && request.explicitGrant)) return;
+    && !(request.unitEnabled && request.eligibleMember || request.independentEnabled && request.explicitGrant)) return;
   const { action, template } = provider.decideAccountOperation(request) as {action:string;template?:string};
   if (['readiness','link','resolve'].includes(request.purpose)) return action === 'allow' ? { action } : undefined;
   const expected = owner + '.otp.' + request.purpose + (request.separate ? 'Explanation' : 'Code');
@@ -62,7 +62,7 @@ export function accountPolicy(input: {
     const independentEnabled = mode === 'enabled';
     const explicitGrant = !!identityId && grants.includes(identityId);
     const result = decision(plugin, owner, { purpose, locale, separate, independentEnabled, explicitGrant,
-      denied:!!denied || mode === 'disabled', scopeEnabled:units.length > 0,
+      denied:!!denied || mode === 'disabled', unitEnabled:units.length > 0,
       eligibleMember:eligible.some(e => units.some(s => s.unitId === e.unitId)) });
     return result && { ...result, independentUnit: independentEnabled && (!identityId || explicitGrant)
       ? { installationId:input.installationId, unitId:'account-unit:'+unitId, label:'Website account access' } : undefined };

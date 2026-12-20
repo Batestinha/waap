@@ -75,7 +75,7 @@ describe('I18nService', () => {
     i18n.registerCatalog('es', 'core', {
       'router.unknownCommand': 'Comando desconocido.'
     });
-    await i18n.setLocalePreference('SCOPE', 'scope-1', 'es');
+    await i18n.setLocalePreference('PROFILE', 'scope-1', 'es');
     await i18n.setLocalePreference('IDENTITY', USER_IDENTITY_ID, 'pt');
 
     const resolved = await i18n.resolveLocale({
@@ -115,7 +115,7 @@ describe('I18nService', () => {
       source: 'GROUP',
       subjectId: 'group@g.us'
     });
-    expect(i18n.translate(resolved.locale, 'core.router.unknownCommand', {}, resolved.languagePackScopes))
+    expect(i18n.translate(resolved.locale, 'core.router.unknownCommand', {}, resolved.languagePackSubjects))
       .toBe('Comando desconhecido.');
   });
 
@@ -126,7 +126,7 @@ describe('I18nService', () => {
       'router.unknownCommand': 'Unbekannter Befehl.'
     });
 
-    await i18n.setLocalePreference('SCOPE', 'scope-1', 'de');
+    await i18n.setLocalePreference('PROFILE', 'scope-1', 'de');
 
     expect(isNaturalDateParserReadyForLocale('de')).toBe(true);
   });
@@ -143,8 +143,8 @@ describe('I18nService', () => {
       }
     });
 
-    await i18n.installFromDirectory(sourcePath, { kind: 'SCOPE', subjectId: 'scope-1' });
-    await i18n.setLocalePreference('SCOPE', 'scope-1', 'pt');
+    await i18n.installFromDirectory(sourcePath, { kind: 'PROFILE', subjectId: 'scope-1' });
+    await i18n.setLocalePreference('PROFILE', 'scope-1', 'pt');
 
     const t = await i18n.translatorForIdentity(MEMBER_IDENTITY_ID, 'scope-1');
     expect(t('core.router.unknownCommand')).toBe('Comando desconhecido.');
@@ -162,12 +162,12 @@ describe('I18nService', () => {
       }
     });
 
-    await i18n.installFromDirectory(sourcePath, { kind: 'SCOPE', subjectId: 'scope-1' });
-    await i18n.setLocalePreference('SCOPE', 'scope-1', 'pt');
+    await i18n.installFromDirectory(sourcePath, { kind: 'PROFILE', subjectId: 'scope-1' });
+    await i18n.setLocalePreference('PROFILE', 'scope-1', 'pt');
 
-    const resolved = await i18n.resolveScopeLocale('scope-1');
-    const t = await i18n.translatorForScope('scope-1');
-    expect(resolved).toMatchObject({ locale: 'pt', source: 'SCOPE', subjectId: 'scope-1' });
+    const resolved = await i18n.resolveUnitLocale('scope-1');
+    const t = await i18n.translatorForUnit('scope-1');
+    expect(resolved).toMatchObject({ locale: 'pt', source: 'PROFILE', subjectId: 'scope-1' });
     expect(t('core.router.unknownCommand')).toBe('Comando desconhecido.');
   });
 
@@ -395,14 +395,14 @@ describe('I18nService', () => {
       locale: 'pt',
       source: 'IDENTITY'
     });
-    expect(i18n.translate(privateLocale.locale, 'core.router.unknownCommand', {}, privateLocale.languagePackScopes))
+    expect(i18n.translate(privateLocale.locale, 'core.router.unknownCommand', {}, privateLocale.languagePackSubjects))
       .toBe('Comando desconhecido.');
     expect(groupLocale).toMatchObject({
       locale: 'es',
       source: 'GROUP',
       subjectId: 'group@g.us'
     });
-    expect(i18n.translate(groupLocale.locale, 'core.router.unknownCommand', {}, groupLocale.languagePackScopes))
+    expect(i18n.translate(groupLocale.locale, 'core.router.unknownCommand', {}, groupLocale.languagePackSubjects))
       .toBe('Comando desconocido.');
   });
 

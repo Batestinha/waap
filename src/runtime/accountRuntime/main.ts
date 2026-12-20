@@ -20,8 +20,8 @@ import { OperationalAssignments } from '../../platform/governance/crews/operatio
 import { operationalArchiveReference, readOperationalArchive } from '../../platform/governance/crews/operationalWorkRecovery';
 import { nativeAccountOperation } from '../../platform/whatsappControls/accountOperations';
 import { crewPluginDataHome, scopedRegistry } from '../../platform/governance/crews/crewPluginData';
-import { PluginScopeSettings } from '../../platform/governance/units/pluginScopeSettings';
-import { UnitResolver, runtimeProfileForScope } from '../../platform/governance/units/unitResolver';
+import { PluginUnitSettings } from '../../platform/governance/units/pluginUnitSettings';
+import { UnitResolver, runtimeProfileForUnit } from '../../platform/governance/units/unitResolver';
 import { createRedisActionIntents } from '../../platform/pluginRuntime/runtime/actionIntents';
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
@@ -62,7 +62,7 @@ import { startCrewContactDelivery } from '../../platform/pluginRuntime/runtime/c
 import { createPluginContactCapabilities } from '../../platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { AccountPluginIdentityAccess } from '../../platform/pluginRuntime/runtime/pluginIdentityAccess';
 import { createPluginWorkflowTransport } from '../../platform/pluginRuntime/runtime/pluginWorkflowTransport';
-import type { ScopeClockContext } from '../../platform/governance/scopes/scopeClock';
+import type { UnitClockContext } from '../../platform/governance/scopes/unitClock';
 import { createPluginGroupTimezoneResolver } from '../../platform/pluginRuntime/runtime/pluginGroupTimezones';
 import { z } from 'zod';
 import {
@@ -146,7 +146,7 @@ import { PrivateManagedTargetFlow } from '../../adminBot/router/privateManagedTa
 import { PrivateContextFlow } from '../../adminBot/router/privateContextFlow';
 import { PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
 import { contextForAssistantTarget, expandAssistantTargetsByProfile, rememberedAssistantTarget } from '../../platform/governance/units/assistantProfiles';
-import { withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
+import { withUnitClockContext } from '../../platform/governance/scopes/unitClockContext';
 import { assistantFlowExecution } from '../../adminBot/flows/assistantFlow';
 import { isAttachmentMessage, routeIncomingInteraction } from '../../adminBot/router/incomingInteractionRouter';
 import { HelpNavigationPrompt } from '../../adminBot/router/helpNavigationPrompt';
@@ -177,7 +177,7 @@ import { collectCommandOperationProblems } from '../../adminBot/router/commandOp
 import { collectHelpCoverageProblems, formatHelpCoverageProblems } from '../../adminBot/router/helpCoverage';
 import { AccountSessionBinding } from '../../platform/governance/accounts/accountSessionBinding';
 import { AccountManager } from '../../platform/governance/accounts/accountManager';
-import { GroupManager, type GroupScopeCoveredEvent } from '../../platform/governance/groups/groupManager';
+import { GroupManager, type GroupUnitCoveredEvent } from '../../platform/governance/groups/groupManager';
 import {
   markDismantledGroupsLeftForArchiveLineage,
   type DismantleManagedGroupResult
@@ -573,7 +573,7 @@ async function main(): Promise<void> {
   }, 2 * 60_000);
   crewReclaimTimer.unref?.();
   const i18n = new I18nService({ db: prisma, whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID,
-    profileForScope: runtimeProfileForScope(prisma, config.RUNTIME_BINDING_ID),
+    profileForUnit: runtimeProfileForUnit(prisma, config.RUNTIME_BINDING_ID),
     onPackEnabled: () => scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue) });
   const chatArchiveAccess = new ChatArchiveAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, undefined, chatReadConfinements,
     (ids, unit) => memberReader(config.RUNTIME_BINDING_ID, scopeSettings)(ids, unit));
@@ -628,7 +628,7 @@ async function main(): Promise<void> {
   declaresQueuePriority = (pluginId) => Boolean(pluginManager.getManifest(pluginId)?.queuePriority);
   await pluginManager.prepareSourceBackedDatabases();
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
-  const scopeSettings = new PluginScopeSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
+  const scopeSettings = new PluginUnitSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
     plugins: loadedPlugins,
     enabledConfig: async (pluginId, unitId, groupWid) => {
@@ -666,8 +666,8 @@ async function main(): Promise<void> {
   const accountSession = new AccountSessionBinding(config, prisma, new PrismaAuditLogger(prisma), identityAddresses);
   const accountManager = new AccountManager(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   let pluginEventDispatcher: PluginEventDispatcher | undefined;
-  const dispatchGroupScopeCovered = async (event: GroupScopeCoveredEvent) => {
-    await pluginEventDispatcher?.dispatchGroupScopeCovered({
+  const dispatchGroupUnitCovered = async (event: GroupUnitCoveredEvent) => {
+    await pluginEventDispatcher?.dispatchGroupUnitCovered({
       unitId: event.unitId,
       groupId: event.groupId,
       groupWid: event.groupWid,
@@ -684,7 +684,7 @@ async function main(): Promise<void> {
   };
   const topologyCoverageProvider = new TopologyCoverageProviderChoice(prisma, config.RUNTIME_BINDING_ID);
   const groupManager = new GroupManager(prisma, new PrismaAuditLogger(prisma), config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
-    onGroupScopeCovered: dispatchGroupScopeCovered,
+    onGroupUnitCovered: dispatchGroupUnitCovered,
     topologyCoverage: createPluginTopologyCoverageProvider({
       db: prisma,
       runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -773,7 +773,7 @@ async function main(): Promise<void> {
     authorizeArrivalArchive: authorizeArrivalArchive({ plugins: pluginManager,
       covers: async (unitId, chatId) => (await pluginScopeResolver.resolveGroupScopes(chatId)).some(scope => scope.unitId === unitId),
       identityId: async wid => (await identityAddresses.resolveStableIdentity(wid)).identityId,
-      memberScope: unitId => pluginScopeResolver.memberScopeFor(unitId, id => scopeSettings.isEnabled(historyCourierId(loadedPlugins.map((plugin) => plugin.manifest)) ?? '', id)),
+      memberScope: unitId => pluginScopeResolver.memberUnitFor(unitId, id => scopeSettings.isEnabled(historyCourierId(loadedPlugins.map((plugin) => plugin.manifest)) ?? '', id)),
       canRead: canReadArchive, planner: deliveryPlanner(() => pluginEventDispatcher) }),
     transport,
     queue,
@@ -1017,7 +1017,7 @@ async function main(): Promise<void> {
   // Core API 0.3.25: the member guide a plugin may send to newcomers, from the same help data as /help.
   const newcomerGuideFor = createNewcomerGuideFor({
     enabledFor: (pluginId, unitId) => scopeSettings.isEnabled(pluginId, unitId),
-    listEnabledScopes: (pluginId) => scopeSettings.listEnabledScopes(pluginId),
+    listEnabledUnits: (pluginId) => scopeSettings.listEnabledUnits(pluginId),
     commands: () => router.listCommands(),
     translatorForIdentity: (identityId, unitId) => i18n.translatorForIdentity(identityId, unitId),
     catalog: assistantCatalog,
@@ -1060,7 +1060,7 @@ async function main(): Promise<void> {
     const catalog = await buildHelpCatalog({
       commands: router.listCommands(),
       manifests: loadedPluginManifests,
-      t: i18n.translator(locale.locale, locale.languagePackScopes),
+      t: i18n.translator(locale.locale, locale.languagePackSubjects),
       availability: {
         surface: input.surface,
         knownType: classification.type,
@@ -1392,7 +1392,7 @@ async function main(): Promise<void> {
           actor,
           ...(session.unitId ? { unitId: session.unitId } : {})
         });
-        return i18n.translator(locale.locale, locale.languagePackScopes);
+        return i18n.translator(locale.locale, locale.languagePackSubjects);
       }
       return i18n.translatorForIdentity(session.identityId, session.unitId);
     },
@@ -1506,7 +1506,7 @@ async function main(): Promise<void> {
         command: invocation.command,
         actor: input.actor!,
         selection,
-        t: i18n.translator(locale.locale, locale.languagePackScopes)
+        t: i18n.translator(locale.locale, locale.languagePackSubjects)
       });
     }
     const responseText = commandResponseText(result.response);
@@ -1577,7 +1577,7 @@ async function main(): Promise<void> {
           actor: input.actor,
           command: input.command,
           selection: result.privateManagedTargetSelection,
-          t: i18n.translator(locale.locale, locale.languagePackScopes)
+          t: i18n.translator(locale.locale, locale.languagePackSubjects)
         });
       }
     },
@@ -1598,7 +1598,7 @@ async function main(): Promise<void> {
     logger: logger.child({ pluginId: plugin.manifest.pluginId }),
     ephemeralStore: pluginEphemeralStores.create(plugin.manifest.pluginId),
     enabledFor: (unitId) => scopeSettings.isEnabled(plugin.manifest.pluginId, unitId),
-    coveredGroupsForScope: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
+    coveredGroupsForUnit: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     getCurrentBotWid: () => transport.getCurrentBotWid(),
@@ -1617,7 +1617,7 @@ async function main(): Promise<void> {
     privateContexts,
     askPrivateContext: async (input) => {
       const locale = await i18n.resolveLocale({ message: input.message, actor: input.actor });
-      await privateContextFlow.ask({ ...input, t: i18n.translator(locale.locale, locale.languagePackScopes) });
+      await privateContextFlow.ask({ ...input, t: i18n.translator(locale.locale, locale.languagePackSubjects) });
     },
     arrivalRequests,
     privateDeliveryStatusFor: (pluginId) => createPrivateDeliveryStatus({ db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID,
@@ -1730,8 +1730,8 @@ async function main(): Promise<void> {
     },
     resolveIdentityAddress: (wid) => identityAddresses.resolveStableIdentity(wid),
     resolveStableIdentityById: (identityId) => identityAddresses.resolveStableIdentityById(identityId),
-    coveredGroupsForScope: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
-    currentMemberIdentityIdsForScope: (unitId) =>
+    coveredGroupsForUnit: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
+    currentMemberIdentityIdsForUnit: (unitId) =>
       freshScopeMembers(unitId),
     archivedCoveredGroup: async (unitId, groupWid) => {
       const group = (await pluginScopeResolver.resolveGroupScopes(groupWid)).find((scope) => scope.unitId === unitId);
@@ -1790,8 +1790,8 @@ async function main(): Promise<void> {
         } : null;
       }
     },
-    communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
-    communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+    communityGroupWidForUnit: pluginCommunityOperations.communityGroupWidForUnit,
+    communityAnnouncementGroupWidForUnit: pluginCommunityOperations.communityAnnouncementGroupWidForUnit,
     resolveCommunitySuggestionTarget:
       pluginCommunityOperations.resolveCommunitySuggestionTarget,
     listCommunityGroupSuggestions: (communityJid, joinedSubgroupHintJid) =>
@@ -2432,7 +2432,7 @@ async function main(): Promise<void> {
     topologyCoverageDrainTimer.unref();
   };
 
-  // Core API 0.3.45: tell this account's plugins about scopes moved to it (onScopeTransfer), at ready and every 2 min.
+  // Core API 0.3.45: tell this account's plugins about scopes moved to it (onUnitTransfer), at ready and every 2 min.
   const scopeTransferNotices = new ScopeTransferNotices({
     db: prisma,
     bindingId: config.RUNTIME_BINDING_ID,
@@ -2654,7 +2654,7 @@ async function main(): Promise<void> {
         actor: input.actor,
         ...(target.targets[0]?.unitId ? { unitId: target.targets[0].unitId } : {})
       });
-      const t = i18n.translator(locale.locale, locale.languagePackScopes);
+      const t = i18n.translator(locale.locale, locale.languagePackSubjects);
       const labels = privateManagedTargetLabels(target.targets);
       await privateAssistantScopeFlow.start({
         message: input.message,
@@ -2695,7 +2695,7 @@ async function main(): Promise<void> {
         actor: input.actor,
         unitId: target.target.unitId
       });
-      const t = i18n.translator(locale.locale, locale.languagePackScopes);
+      const t = i18n.translator(locale.locale, locale.languagePackSubjects);
       await transport.sendText(input.message.chatId, t('official.nl-assistant.questionTooLong', {
         limit: String(assistantConfig.maxQuestionLength)
       }), { ...assistantReplyQuoteOptions(input.message, 'assistant-private-question-too-long'), messageSlot: { key: 'official.nl-assistant.questionTooLong' } });
@@ -2759,8 +2759,8 @@ async function main(): Promise<void> {
           });
         },
         resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
-        resolveScopeLocale: (unitId) => i18n.resolveScopeLocale(unitId),
-        translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
+        resolveUnitLocale: (unitId) => i18n.resolveUnitLocale(unitId),
+        translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackSubjects)
       },
       ...(quotedTarget ? { isQuoteReplyToBot: true } : {})
     });
@@ -2821,7 +2821,7 @@ async function main(): Promise<void> {
     };
     // Settings, clock and language come from the chosen profile, not from whichever one the unit's main group uses.
     return chosenProfileId
-      ? withScopeClockContext({ unitId: target.target.unitId, botProfileId: chosenProfileId }, answer)
+      ? withUnitClockContext({ unitId: target.target.unitId, botProfileId: chosenProfileId }, answer)
       : answer();
   };
   // Private replies come from the assistant even though they skip the plugin hook.
@@ -2931,7 +2931,7 @@ async function main(): Promise<void> {
     return expandAssistantTargetsByProfile({
       targets: managed,
       contexts,
-      usable: (target, context) => withScopeClockContext({ unitId: context.unitId, botProfileId: context.botProfileId }, async () =>
+      usable: (target, context) => withUnitClockContext({ unitId: context.unitId, botProfileId: context.botProfileId }, async () =>
         await scopeSettings.isEnabled(assistantManifest.pluginId, context.unitId) && await usableHere(target))
     });
   };
@@ -2955,7 +2955,7 @@ async function main(): Promise<void> {
         });
         await transport.sendText(
           selection.message.chatId,
-          i18n.translator(locale.locale, locale.languagePackScopes)('official.nl-assistant.failed'),
+          i18n.translator(locale.locale, locale.languagePackSubjects)('official.nl-assistant.failed'),
           assistantReplyQuoteOptions(selection.message, 'assistant-private-selected-target-unavailable')
         );
       }
@@ -3062,7 +3062,7 @@ async function main(): Promise<void> {
       ? await i18n.translatorForIdentity(actorIdentityId)
       : await (async () => {
         const locale = await i18n.resolveLocale({ message, actor, ...(unitId ? { unitId } : {}) });
-        return i18n.translator(locale.locale, locale.languagePackScopes);
+        return i18n.translator(locale.locale, locale.languagePackSubjects);
       })();
     const pluginSummary = pluginCancellationSummary(pluginCancellationResults);
     const responseTexts = [
@@ -3113,7 +3113,7 @@ async function main(): Promise<void> {
       }),
       ...hostPollsFor(plugin),
       identityAccess: new AccountPluginIdentityAccess(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, pluginId, config.TOPOMARE_OIDC_ISSUER),
-      clockFor: (unitId: string, context?: ScopeClockContext) => scopeSettings.clockFor(unitId, context),
+      clockFor: (unitId: string, context?: UnitClockContext) => scopeSettings.clockFor(unitId, context),
       configFor: async (unitId: string, actorIdentityId?: string | undefined) => (await scopeSettings.resolveConfig(pluginId, unitId, actorIdentityId)).config,
       enabledFor: (unitId: string) => scopeSettings.isEnabled(pluginId, unitId),
       catalog: assistantCatalog,
@@ -3139,16 +3139,16 @@ async function main(): Promise<void> {
         });
       },
       protectedWidsForActions: async () => [await accountSession.connectedWid()].filter((wid): wid is string => Boolean(wid)),
-      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
-      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      communityGroupWidForUnit: pluginCommunityOperations.communityGroupWidForUnit,
+      communityAnnouncementGroupWidForUnit: pluginCommunityOperations.communityAnnouncementGroupWidForUnit,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
-      coveredGroupsForScope: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
-      listEnabledScopes: () => scopeSettings.listEnabledScopes(pluginId),
-      memberScopeFor: unitId => pluginScopeResolver.memberScopeFor(unitId, id => scopeSettings.isEnabled(pluginId, id)),
-      currentMemberIdentityIdsForScope: (unitId) =>
+      coveredGroupsForUnit: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
+      listEnabledUnits: () => scopeSettings.listEnabledUnits(pluginId),
+      memberUnitFor: unitId => pluginScopeResolver.memberUnitFor(unitId, id => scopeSettings.isEnabled(pluginId, id)),
+      currentMemberIdentityIdsForUnit: (unitId) =>
         freshScopeMembers(unitId),
-      accessRestrictionsForScope: pluginAccessRestrictionsReader({
+      accessRestrictionsForUnit: pluginAccessRestrictionsReader({
         pluginId, restrictions: accessRestrictions,
         enabledFor: unitId => scopeSettings.isEnabled(pluginId, unitId)
       }),
@@ -3226,7 +3226,7 @@ async function main(): Promise<void> {
       enqueuePluginJob: (input) => enqueuePluginJob(queue, { ...input, pluginId }),
       ai: pluginAi(plugin.manifest, i18n, config, pluginManager),
       i18n: pluginLanguageService(i18n, pluginId, config, pluginManager),
-      clockFor: (unitId: string, context?: ScopeClockContext) => scopeSettings.clockFor(unitId, context),
+      clockFor: (unitId: string, context?: UnitClockContext) => scopeSettings.clockFor(unitId, context),
       configFor: async (unitId: string, actorIdentityId?: string | undefined) =>
         (await serviceSettings(pluginId, unitId).resolveConfig(pluginId, unitId, actorIdentityId)).config,
       enabledFor: (unitId: string) => scopeSettings.isEnabled(pluginId, unitId),
@@ -3245,15 +3245,15 @@ async function main(): Promise<void> {
       resolveStableIdentityById: (identityId: string) => identityAddresses.resolveStableIdentityById(identityId),
       protectedWidsForActions: async () => [await accountSession.connectedWid()].filter((wid): wid is string => Boolean(wid)),
     pollVoteReadbackFor: (pollWaMsgId, options) => transport.getPollVotes(pollWaMsgId, options),
-      communityGroupWidForScope: pluginCommunityOperations.communityGroupWidForScope,
-      communityAnnouncementGroupWidForScope: pluginCommunityOperations.communityAnnouncementGroupWidForScope,
+      communityGroupWidForUnit: pluginCommunityOperations.communityGroupWidForUnit,
+      communityAnnouncementGroupWidForUnit: pluginCommunityOperations.communityAnnouncementGroupWidForUnit,
       communityParentGroupWidForGroup: pluginCommunityOperations.communityParentGroupWidForGroup,
       isCommunityChildGroup: pluginCommunityOperations.isCommunityChildGroup,
-      coveredGroupsForScope: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
-      memberScopeFor: unitId => pluginScopeResolver.memberScopeFor(unitId, id => scopeSettings.isEnabled(pluginId, id)),
-      currentMemberIdentityIdsForScope: (unitId) =>
+      coveredGroupsForUnit: (unitId) => pluginScopeResolver.resolveGroupsForEffectiveScope(unitId),
+      memberUnitFor: unitId => pluginScopeResolver.memberUnitFor(unitId, id => scopeSettings.isEnabled(pluginId, id)),
+      currentMemberIdentityIdsForUnit: (unitId) =>
         freshScopeMembers(unitId),
-      accessRestrictionsForScope: pluginAccessRestrictionsReader({
+      accessRestrictionsForUnit: pluginAccessRestrictionsReader({
         pluginId, restrictions: accessRestrictions,
         enabledFor: unitId => scopeSettings.isEnabled(pluginId, unitId)
       }),
@@ -3419,7 +3419,7 @@ async function main(): Promise<void> {
       });
       return {
         locale: locale.locale,
-        t: i18n.translator(locale.locale, locale.languagePackScopes)
+        t: i18n.translator(locale.locale, locale.languagePackSubjects)
       };
     },
     resolveNaturalLanguageHelp: async (input) => {
@@ -3462,8 +3462,8 @@ async function main(): Promise<void> {
           explainPermission: explainPluginPermission,
           runRegistry: assistantRunRegistry,
           resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
-          resolveScopeLocale: (unitId) => i18n.resolveScopeLocale(unitId),
-          translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
+          resolveUnitLocale: (unitId) => i18n.resolveUnitLocale(unitId),
+          translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackSubjects)
         }
       });
       if (result.pluginActions.length > 0) {
@@ -3488,7 +3488,7 @@ async function main(): Promise<void> {
   const memberSubscriptions = new MemberSubscriptions({ plugins: pluginManager, services: pluginServiceRegistry,
     targets: privateManagedTargetResolver,
     isMember: async (unitId, actor) => identityAddresses.isParticipantInRoster(actor, await freshParticipants(unitId)),
-    memberScope: (unitId, id) => pluginScopeResolver.memberScopeFor(unitId, s => scopeSettings.isEnabled(id, s)) });
+    memberScope: (unitId, id) => pluginScopeResolver.memberUnitFor(unitId, s => scopeSettings.isEnabled(id, s)) });
   registerSubscriptions(router, memberSubscriptions, input => helpNavigationPrompt.start(input));
   registerChatArchiveCommands(router, {
     options: archiveCourier({ plugins: pluginManager, actions: pluginExternalActionRegistry,
@@ -3729,7 +3729,7 @@ async function main(): Promise<void> {
               },
               translator: async () => {
                 const locale = await i18n.resolveLocale({ message: actorMessage, actor });
-                return i18n.translator(locale.locale, locale.languagePackScopes);
+                return i18n.translator(locale.locale, locale.languagePackSubjects);
               }
             });
             if (actorMessage.fromMe) {
@@ -3750,7 +3750,7 @@ async function main(): Promise<void> {
               botOwnMessage: actorMessage.fromMe,
               resolveTranslator: async () => {
                 const locale = await i18n.resolveLocale({ message: actorMessage, actor });
-                return i18n.translator(locale.locale, locale.languagePackScopes);
+                return i18n.translator(locale.locale, locale.languagePackSubjects);
               },
               dispatchPromptLock: lock => dispatchFlowPromptLock(lock),
               onUnclaimed: async (kind) => {
@@ -3765,7 +3765,7 @@ async function main(): Promise<void> {
                 message: actorMessage,
                 actor
               });
-              const t = i18n.translator(locale.locale, locale.languagePackScopes);
+              const t = i18n.translator(locale.locale, locale.languagePackSubjects);
               if (await flowEngine.handleNavigationCommand(actorMessage, { actor, t })) {
                 return;
               }
@@ -3828,7 +3828,7 @@ async function main(): Promise<void> {
               transport,
               flowTranslator: async ({ message: flowMessage, actor: flowActor }) => {
                 const locale = await i18n.resolveLocale({ message: flowMessage, actor: flowActor });
-                return i18n.translator(locale.locale, locale.languagePackScopes);
+                return i18n.translator(locale.locale, locale.languagePackSubjects);
               },
               outbox,
               queue,

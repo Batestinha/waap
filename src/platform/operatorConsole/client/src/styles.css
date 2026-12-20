@@ -4208,8 +4208,6 @@ button.conversation-preview-message {
 .template-run .template-editor-multiline { min-height: 42px; max-height: 30dvh; }
 .template-run:not(.is-active):not(:focus-within) > .template-local-tools { display: none; }
 .template-run > .template-local-tools, .template-chip-actions, .template-branch-actions, .branch-local-head, .branch-local-actions, .template-rule-buttons {
-  position: sticky;
-  z-index: 3;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -4217,8 +4215,9 @@ button.conversation-preview-message {
   padding: 6px;
   background: var(--console-surface);
 }
+.template-run > .template-local-tools, .template-chip-actions, .branch-local-head, .branch-local-actions, .template-rule-buttons { position: sticky; z-index: 3; }
 .template-local-tools, .template-chip-actions, .template-rule-buttons { bottom: 0; }
-.branch-local-head, .branch-local-actions, .template-branch-actions { top: 0; }
+.branch-local-head, .branch-local-actions { top: 0; }
 .branch-local-head .structured-branch-head { flex: 1; min-width: 0; }
 .template-condition-block summary { overflow-wrap: anywhere; }
 .template-condition-block .template-condition-block { padding-inline-start: 5px; }

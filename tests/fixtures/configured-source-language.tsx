@@ -9,7 +9,7 @@ const original = 'Abonne-toi au calendrier {url}';
 const initial = { profiles: [{ id: 'trip', hint: { defaultLocale: 'en', $text: { en: original, fr: 'Texte reformulé {url}' } } }] };
 const fixture = { requests: [] as any[], fail: false, config: initial };
 (window as any).fixture = fixture;
-const control = { descriptor: { id: 'example.profiles', configurable: true, storage: { kind: 'plugin-scope-config', path: 'profiles' } } } as ControlValueResponse;
+const control = { descriptor: { id: 'example.profiles', configurable: true, storage: { kind: 'plugin-profile-config', path: 'profiles' } } } as ControlValueResponse;
 const drafts = new Map();
 function Fixture() {
   const [config, setConfig] = useState(initial);

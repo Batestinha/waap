@@ -194,7 +194,7 @@ describe('plugin install lifecycle', () => {
     const declarations = [{
       name: 'catalog',
       engine: 'sqlite' as const,
-      scope: 'account' as const,
+      binding: 'account' as const,
       migrations: 'migrations/catalog'
     }];
     createPluginPackage(sourceDir, {
@@ -747,7 +747,7 @@ function removalDatabaseDeclarations(): PluginDatabaseManifest[] {
   return [{
     name: 'catalog',
     engine: 'sqlite',
-    scope: 'account',
+    binding: 'account',
     migrations: 'migrations/catalog'
   }];
 }

@@ -13,19 +13,19 @@ export async function consoleScopeExists(db: Pick<PrismaClient, 'botProfile' | '
 export class PluginConsoleScopeDirectory {
   constructor(private readonly db: Pick<PrismaClient, 'botProfile' | 'unit'>, private readonly accountId: string, private readonly domainId?: string) {}
 
-  async assertScope(unitId: string): Promise<void> {
+  async assertUnit(unitId: string): Promise<void> {
     if (!await consoleScopeExists(this.db, this.accountId, unitId, this.domainId === unitId)) {
       throw Object.assign(new Error(`Bot Profile not found: ${unitId}`), { statusCode: 404 });
     }
   }
 
   async lineage(unitId: string): Promise<string[]> {
-    await this.assertScope(unitId);
+    await this.assertUnit(unitId);
     return [unitId];
   }
 
   async descendants(unitId: string): Promise<string[]> {
-    await this.assertScope(unitId);
+    await this.assertUnit(unitId);
     return [unitId];
   }
 }

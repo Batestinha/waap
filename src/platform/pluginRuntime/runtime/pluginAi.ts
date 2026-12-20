@@ -5,7 +5,7 @@ import type { PluginAi, PluginAiResult } from '../../../../packages/plugin-sdk/s
 import type { PluginManifest } from '../manifest';
 import type { AppConfig } from '../../config/runtimeConfig';
 import { prisma } from '../../db/prisma';
-import { currentInvocationUnitId } from '../../governance/scopes/scopeClockContext';
+import { currentInvocationUnitId } from '../../governance/scopes/unitClockContext';
 import type { I18nService } from '../../i18n/i18nService';
 import { AssistantAccountsExhaustedError, assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAccountRouteStore } from '../../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore } from '../../nlAssistant/aiBudget';
@@ -31,7 +31,7 @@ export function pluginAi(manifest: PluginManifest, i18n: I18nService, config: Ap
     // Conversation providers use metered turns and separate account-consent checks.
     if (!task || manifest.hostContracts?.some(item => item.contract === 'host.conversation.v1')) return { kind: 'unavailable', reason: 'undeclared' };
     const unitId = currentInvocationUnitId();
-    if (!unitId || !await manager.isEnabled(pluginId, unitId)) return { kind: 'unavailable', reason: 'scope' };
+    if (!unitId || !await manager.isEnabled(pluginId, unitId)) return { kind: 'unavailable', reason: 'unit' };
     if (input?.signal?.aborted) return { kind: 'unavailable', reason: 'cancelled' };
     if (task.operation === 'translation') {
       const parsed = translationSchema.safeParse(input);

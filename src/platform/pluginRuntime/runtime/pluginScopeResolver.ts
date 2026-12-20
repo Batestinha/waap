@@ -88,7 +88,7 @@ export class PluginScopeResolver {
     return [unitId];
   }
 
-  async memberScopeFor(unitId: string, enabled: (unitId: string) => Promise<boolean>): Promise<{ id: string; name: string }> {
+  async memberUnitFor(unitId: string, enabled: (unitId: string) => Promise<boolean>): Promise<{ id: string; name: string }> {
     // A unit is its own member collection: a community's members are the people in the chats it owns.
     const unit = await this.db.unit.findUnique({ where: { id: unitId }, select: { id: true, name: true } });
     if (!unit) throw new Error('Unknown member scope.');
@@ -99,7 +99,7 @@ export class PluginScopeResolver {
     return this.servingUnitChats(unitId);
   }
 
-  async resolveCommunityInheritanceScopesForScope(unitId: string): Promise<string[]> {
+  async resolveCommunityInheritanceScopesForUnit(unitId: string): Promise<string[]> {
     // Bot Profiles v2: Community Governor writes each chat's profile; the host layers none.
     return [];
   }

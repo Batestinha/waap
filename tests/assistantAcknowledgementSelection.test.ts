@@ -8,7 +8,7 @@ describe('assistant acknowledgement variants', () => {
     const config = parseAssistantConfig({ acknowledgement: { text: 'Configured first text' } });
     expect(config.acknowledgement.texts).toEqual([]);
     expect(selectAcknowledgementText(config, 'single-scope', 'request-1')).toBe('Configured first text');
-    expect(nlAssistantControls.find((control) => control.storage.kind === 'plugin-scope-config'
+    expect(nlAssistantControls.find((control) => control.storage.kind === 'plugin-profile-config'
       && control.storage.path === 'acknowledgement.texts')).toMatchObject({
       schema: { type: 'array', max: 19, items: { type: 'string', max: 500 } },
       ui: { multiline: true, templateDialect: 'conditional-values-v2' }

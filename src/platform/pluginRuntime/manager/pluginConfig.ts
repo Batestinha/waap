@@ -7,7 +7,7 @@ import { type PluginLoadPolicy } from './pluginTrust';
 
 export function pluginManagerOptionsFromConfig(config: AppConfig): PluginManagerOptions {
   return {
-    async enqueueScopeConfigurationChange(pluginId, profileId, jobName = 'scope.configuration.changed') {
+    async enqueueProfileConfigurationChange(pluginId, profileId, jobName = 'profile.configuration.changed') {
       const queue = createJobQueue(config);
       try {
         const chats = await new UnitResolver(prisma, config.RUNTIME_BINDING_ID).actingChats();

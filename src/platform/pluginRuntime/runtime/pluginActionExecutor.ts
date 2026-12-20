@@ -1,5 +1,5 @@
 import { combineResolvedTemplate, type TemplateMessageMentions } from '../../../../packages/plugin-sdk/src/templates';
-import { runtimeProfileForScope } from '../../governance/units/unitResolver';
+import { runtimeProfileForUnit } from '../../governance/units/unitResolver';
 import { settingAlreadyInEffect, settingPatch } from './groupSettingsInEffect';
 import { randomUUID } from 'node:crypto';
 import { CommandConversationService, commandConversationExecution } from '../../../adminBot/router/commandConversation';
@@ -349,7 +349,7 @@ export class PluginActionExecutor {
         && 'chatId' in resolvedInput.action && !resolvedInput.action.chatId.endsWith('@g.us')) {
         if (conversation.originContext === 'group') {
           await new CommandConversationService().beforePrivateDelivery(conversation, resolvedInput.action.chatId,
-            this.deps.transport, await new I18nService({ db: prisma, profileForScope: runtimeProfileForScope(prisma) }).translatorForIdentity(conversation.actorIdentityId, input.unitId));
+            this.deps.transport, await new I18nService({ db: prisma, profileForUnit: runtimeProfileForUnit(prisma) }).translatorForIdentity(conversation.actorIdentityId, input.unitId));
         }
         if ('privateDeliveryFallback' in resolvedInput.action) {
           const { privateDeliveryFallback: _removed, ...action } = resolvedInput.action;

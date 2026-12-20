@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
+import { withUnitClockContext } from '../src/platform/governance/scopes/unitClockContext';
 import { componentEvidence, scopedReleaseContext } from '../src/platform/pluginRuntime/runtime/releaseContext';
 import { journalEvidence, releaseJournal } from '../src/platform/pluginRuntime/runtime/releaseJournal';
 import { communitySetupFacts } from '../src/platform/pluginRuntime/runtime/communitySetup';
@@ -57,7 +57,7 @@ describe('edition release evidence', () => {
       version: snapshot.version, installedPath: null, sourceUri: 'file:///local/archive.tgz' }] } };
     const context = scopedReleaseContext(manager as never, db as never, undefined);
     await expect(context.read({ ...before, checkpoints: {} })).rejects.toThrow('scope');
-    const rows = await withScopeClockContext({ unitId: 'room' }, () => context.read({ ...before, checkpoints: {} }));
+    const rows = await withUnitClockContext({ unitId: 'room' }, () => context.read({ ...before, checkpoints: {} }));
     expect(rows.map(r => r.component)).toEqual(['WABP', 'official.address-book-sync']);
     // Core API 0.3.74: each source carries its display name.
     expect(rows.map(r => r.name)).toEqual(['WAAP', 'Address Book Sync']);
@@ -74,7 +74,7 @@ describe('edition release evidence', () => {
     const rows = async (installedPath: string | null, name?: string) => {
       const manager = { listManifests: () => [{ pluginId: 'official.address-book-sync', ...(name && { name }), version: snapshot.version }], isEnabled: async () => true };
       const db = { pluginInstallation: { findMany: async () => [{ pluginId: 'official.address-book-sync', version: snapshot.version, installedPath, sourceUri: 'file:///a.tgz' }] } };
-      return withScopeClockContext({ unitId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).read({ ...before, checkpoints: {} }));
+      return withUnitClockContext({ unitId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).read({ ...before, checkpoints: {} }));
     };
     expect((await rows(dir)).map(r => r.name)).toEqual(['WAAP', 'Address Book Sync']);
     // The package's name first, as the console shows it; an unreadable package falls back to the manifest's, or none.
@@ -114,9 +114,9 @@ describe('edition release evidence', () => {
     const manager = { listManifests: () => [], isEnabled: async () => true };
     const db = { pluginInstallation: { findMany: async () => [] } };
     await expect(scopedReleaseContext(manager as never, db as never, undefined).setup!()).rejects.toThrow('scope');
-    expect(await withScopeClockContext({ unitId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).setup!())).toEqual({ facts: [] });
+    expect(await withUnitClockContext({ unitId: 'room' }, () => scopedReleaseContext(manager as never, db as never, undefined).setup!())).toEqual({ facts: [] });
     const withSetup = scopedReleaseContext(manager as never, db as never, undefined, sources('separate', true, 'members'));
-    expect((await withScopeClockContext({ unitId: 'room' }, () => withSetup.setup!())).facts).toHaveLength(2);
+    expect((await withUnitClockContext({ unitId: 'room' }, () => withSetup.setup!())).facts).toHaveLength(2);
   });
 
   // The generator (scripts/edition-release-journal.py) is tested in editionReleaseJournalScript.test.ts: this file runs in

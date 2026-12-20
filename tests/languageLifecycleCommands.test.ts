@@ -176,7 +176,7 @@ function createI18nDb(seed: {
   packs?: Array<{
     id?: string;
     whatsAppAccountId?: string;
-    scopeKind: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
+    scopeKind: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
     unitId: string;
     packId: string;
     version: string;
@@ -188,7 +188,7 @@ function createI18nDb(seed: {
     catalogsJson: unknown;
   }>;
   preferences?: Array<{
-    subjectKind: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
+    subjectKind: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
     subjectId: string;
     locale: string;
   }>;
@@ -223,7 +223,7 @@ function createI18nDb(seed: {
           where?: {
             whatsAppAccountId?: string;
             enabled?: boolean;
-            scopeKind?: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
+            scopeKind?: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
             unitId?: string;
             locale?: string;
             source?: { not?: null };
@@ -266,7 +266,7 @@ function createI18nDb(seed: {
         }),
         updateMany: vi.fn(async ({ where, data }: {
           where: {
-            scopeKind: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
+            scopeKind: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
             unitId: string;
             locale: string;
           };
@@ -283,7 +283,7 @@ function createI18nDb(seed: {
         }),
         deleteMany: vi.fn(async ({ where }: {
           where: {
-            scopeKind: 'GLOBAL' | 'SCOPE' | 'GROUP' | 'IDENTITY';
+            scopeKind: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
             unitId: string;
             locale: string;
           };

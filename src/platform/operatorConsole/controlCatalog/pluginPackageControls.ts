@@ -1,4 +1,4 @@
-import type { ScopeClockMetadata } from '../../governance/scopes/scopeClock';
+import type { UnitClockMetadata } from '../../governance/scopes/unitClock';
 import { defineControl } from './define';
 import type { ControlDescriptor } from './types';
 import type {
@@ -10,9 +10,9 @@ export function pluginPackageControlDescriptors(input: {
   pluginId: string;
   pluginName: string;
   operatorConsole: PluginOperatorConsoleMetadata;
-  scopeClock?: ScopeClockMetadata | undefined;
+  unitClock?: UnitClockMetadata | undefined;
 }): ControlDescriptor[] {
-  return input.operatorConsole.controls.filter((control) => !input.scopeClock?.timezoneConfigPaths.includes(control.path)).map((control) =>
+  return input.operatorConsole.controls.filter((control) => !input.unitClock?.timezoneConfigPaths.includes(control.path)).map((control) =>
     pluginPackageControlDescriptor(input.pluginId, input.pluginName, control)
   );
 }
@@ -27,13 +27,13 @@ function pluginPackageControlDescriptor(
     id: control.id ?? `plugin.${effectivePluginId}.${control.path}`,
     label: control.label,
     description: control.description,
-    plane: 'plugin-scope-config',
+    plane: 'plugin-profile-config',
     domain: 'plugin-management',
     section: control.section ?? pluginName,
     order: control.order,
     visibility: 'bot_admin',
     configurable: control.configurable ?? true,
-    storage: { kind: 'plugin-scope-config', pluginId: effectivePluginId, path: control.path },
+    storage: { kind: 'plugin-profile-config', pluginId: effectivePluginId, path: control.path },
     schema: control.schema,
     ui: control.ui,
     restartRequirement: 'NO_RESTART',

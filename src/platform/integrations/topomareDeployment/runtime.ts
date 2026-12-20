@@ -138,10 +138,10 @@ export async function createTopomareDeployment(
   const { config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n,
     pluginManager, pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded } = input;
   const { mfaTransport, mfaSendPathReady } = prepared as { mfaTransport: ReturnType<typeof sealMfaTransport> | undefined; mfaSendPathReady: boolean };
-    const unitsOf = (manager: Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig'>, bindingId: string) => configuredRegistrationUnits({
+    const unitsOf = (manager: Pick<PluginManager, 'listEnabledProfiles' | 'resolveConfig'>, bindingId: string) => configuredRegistrationUnits({
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       pluginLoaded: loadedPluginIds.has(connectionOwnerId),
-      listProfiles: () => manager.listEnabledScopes(connectionOwnerId),
+      listProfiles: () => manager.listEnabledProfiles(connectionOwnerId),
       actingChats: () => new UnitResolver(prisma, bindingId).actingChats(),
       resolveConfig: async unitId => {
         const { config: settings } = await manager.resolveConfig(connectionOwnerId, unitId);

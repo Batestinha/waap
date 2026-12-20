@@ -299,18 +299,18 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   const priorItem = prior?.item ?? (savedItem && savedIndex === selected ? savedItem : undefined);
   const priorCaps = prior?.map ?? props.savedCapabilities;
   // A wording edit (same scope) keeps the answer it has: only a different rule, sample, structure or profile waits.
-  const waitingForScope = Boolean(layout.draftSamples && draftEndpoint && !ownDraftCaps && draftCaps?.scope !== scope
+  const waitingForUnit = Boolean(layout.draftSamples && draftEndpoint && !ownDraftCaps && draftCaps?.scope !== scope
     && (!sameSavedScope || !props.savedCapabilities.size));
   const pendingAnswers = useMemo(() => {
-    if (!waitingForScope || !priorItem || !requestItem) return [];
+    if (!waitingForUnit || !priorItem || !requestItem) return [];
     const retained = unchangedTimelineAnswers(layout, structuredPrune(priorItem, allFields), requestItem, prior?.samples ?? {}, sampleAnswers);
     return itemVariables(fieldSites(layout, priorItem, selected, configPath), priorCaps).filter(variable => retained.has(variable.token));
-  }, [waitingForScope, priorItem, requestItem, requestSignature, layout, allFields, prior, selected, configPath, priorCaps]);
+  }, [waitingForUnit, priorItem, requestItem, requestSignature, layout, allFields, prior, selected, configPath, priorCaps]);
   // Keep the prompt toolbar and its earlier-answer chips on the same row while its rule refreshes.
   // Picker options and record-specific fields still come from the matching response.
   const pendingFields = useMemo((): Capabilities => {
     const texts: Capabilities = new Map();
-    if (!waitingForScope || !priorItem) return texts;
+    if (!waitingForUnit || !priorItem) return texts;
     const tokens = new Set(pendingAnswers.map(variable => variable.token));
     const previousSites = new Map(fieldSites(layout, priorItem, selected, configPath).map(site => [capabilityKey(site.dataPath), site]));
     for (const site of sites) {
@@ -341,8 +341,8 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
         mentions: caps.mentions, dialect: caps.dialect, activation: caps.activation, maxLength: caps.maxLength, surface: caps.surface });
     }
     return texts;
-  }, [waitingForScope, priorItem, pendingAnswers, layout, selected, configPath, sites, priorCaps]);
-  const availableVariables = waitingForScope ? pendingAnswers : variables;
+  }, [waitingForUnit, priorItem, pendingAnswers, layout, selected, configPath, sites, priorCaps]);
+  const availableVariables = waitingForUnit ? pendingAnswers : variables;
   const display = useMemo(() => {
     const sampleFields = sampleVariables.length ? sampleVariables : availableVariables;
     const label = sampleVariableLabeler(sampleFields, sample);
@@ -463,7 +463,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   };
   const variablesList = layout.item.variables;
   const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities: display.capabilities, issues: issueMap, focus,
-    ...(waitingForScope ? { pendingAnswers: display.pendingAnswers, pendingFields: display.pendingFields } : {}),
+    ...(waitingForUnit ? { pendingAnswers: display.pendingAnswers, pendingFields: display.pendingFields } : {}),
     ...(heldFields.size ? { heldFields: display.heldFields } : {}),
     ...(layout.draftSamples && draftEndpoint && !trusted ? {
       loadingFields: capabilityError !== requestSignature,

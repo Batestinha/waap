@@ -26,7 +26,7 @@ export interface TopologyCoverageRoot {
   chatId: string;
   displayName: string | null;
   managementMode: ManagementMode;
-  attachedScopes: Array<{ id: string; name: string; kind: string; memberCollection: boolean }>;
+  attachedUnits: Array<{ id: string; name: string; kind: string; memberCollection: boolean }>;
 }
 
 /**
@@ -108,7 +108,7 @@ export function validateTopologyCoverageDecision(
   if (unique.length > TOPOLOGY_COVERAGE_MAX_SCOPES) {
     return { ok: false, reason: `at most ${TOPOLOGY_COVERAGE_MAX_SCOPES} scopes may be derived` };
   }
-  const allowed = new Set(input.root.attachedScopes.map((scope) => scope.id));
+  const allowed = new Set(input.root.attachedUnits.map((scope) => scope.id));
   const foreign = unique.filter((unitId) => !allowed.has(unitId));
   if (foreign.length > 0) {
     return { ok: false, reason: `scopes are not explicit scopes of the root: ${foreign.join(', ')}` };

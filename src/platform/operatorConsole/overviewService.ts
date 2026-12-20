@@ -507,7 +507,7 @@ function overviewAuditEvent(event: AuditEventRecord): OperatorConsoleOverviewAud
     action: event.action,
     actorLabel: event.actorDisplayName?.trim() || event.actorWid?.trim() || 'system',
     targetLabel: targetLabel(event.targetJson),
-    scopeLabel: event.scopeName?.trim() || event.unitId?.trim() || null,
+    unitLabel: event.scopeName?.trim() || event.unitId?.trim() || null,
     groupLabel: event.groupDisplayName?.trim() || event.groupChatId?.trim() || event.groupId?.trim() || null
   };
 }

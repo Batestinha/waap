@@ -197,7 +197,7 @@ describe('IdentityAccessService', () => {
       unitId: 'scope-community',
       groupId: 'group-current',
       groupWid: 'current@g.us',
-      mode: 'effective_scope'
+      mode: 'effective_unit'
     })).resolves.toBe(true);
     expect(effectiveGroups).toHaveBeenCalledWith('scope-community');
     expect(findAccessRecords).toHaveBeenLastCalledWith(expect.objectContaining({

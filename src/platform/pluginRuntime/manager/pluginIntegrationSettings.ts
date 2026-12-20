@@ -39,7 +39,7 @@ export function pluginIntegrationSections(input: {
         && isDeepStrictEqual(other.feature, feature)))) continue;
     const ids = feature.controlIds.filter(id => {
       const control = controls.get(id);
-      return control?.storage.kind === 'plugin-scope-config' && control.storage.pluginId === feature.settingsOwner;
+      return control?.storage.kind === 'plugin-profile-config' && control.storage.pluginId === feature.settingsOwner;
     });
     if (!ids.length) continue;
     const section = sections.get(row.pluginId) ?? {

@@ -539,9 +539,9 @@ describe('operator-console central authorization boundary', () => {
 
   it('reads only the selected plugin controls and keeps their cache separate', async () => {
     const descriptors = [
-      { id: 'plugin.vendor.alpha.option', ui: { widget: 'text' }, plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.alpha' } },
-      { id: 'plugin.vendor.alpha.panel', ui: { widget: 'text' }, plane: 'plugin-scope-config', storage: { kind: 'internal' } },
-      { id: 'plugin.vendor.beta.option', ui: { widget: 'text' }, plane: 'plugin-scope-config', storage: { kind: 'plugin-scope-config', pluginId: 'vendor.beta' } },
+      { id: 'plugin.vendor.alpha.option', ui: { widget: 'text' }, plane: 'plugin-profile-config', storage: { kind: 'plugin-profile-config', pluginId: 'vendor.alpha' } },
+      { id: 'plugin.vendor.alpha.panel', ui: { widget: 'text' }, plane: 'plugin-profile-config', storage: { kind: 'internal' } },
+      { id: 'plugin.vendor.beta.option', ui: { widget: 'text' }, plane: 'plugin-profile-config', storage: { kind: 'plugin-profile-config', pluginId: 'vendor.beta' } },
       { id: 'bootstrap.option', ui: { widget: 'text' }, plane: 'compose-bootstrap', storage: { kind: 'compose-env' } }
     ];
     const readControl = vi.fn(async (descriptor) => ({ descriptor }));

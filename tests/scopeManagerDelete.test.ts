@@ -84,10 +84,10 @@ describe('ScopeManager.deleteScope', () => {
     expect(tx.permissionOverride.deleteMany).not.toHaveBeenCalled();
     expect(tx.actionRateLimit.deleteMany).not.toHaveBeenCalled();
     expect(tx.languagePackInstallation.deleteMany).toHaveBeenCalledWith({
-      where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: unitIds } }
+      where: { scopeKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: unitIds } }
     });
     expect(tx.localePreference.deleteMany).toHaveBeenCalledWith({
-      where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: unitIds } }
+      where: { subjectKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: unitIds } }
     });
     expect(tx.runtimeSetting.update).not.toHaveBeenCalled();
     expect(tx.botProfile.deleteMany).toHaveBeenCalledWith({ where: { id: { in: unitIds }, kind: { not: BotProfileKind.GLOBAL } } });

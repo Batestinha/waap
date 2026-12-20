@@ -119,7 +119,7 @@ export function createPluginCommunityOperations(
 ): PluginCommunityOperations {
   const runtimeBindingId = deps.runtimeBindingId ?? deps.config.RUNTIME_BINDING_ID;
   const reconcileParentCommunityPolicy = parentCommunityPolicyReconciler(deps.transport);
-  const communityGroupWidForScope = async (unitId: string): Promise<string | undefined> => {
+  const communityGroupWidForUnit = async (unitId: string): Promise<string | undefined> => {
     const group = await deps.db.groupRegistry.findFirst({
       where: {
         runtimeBindingId,
@@ -260,12 +260,12 @@ export function createPluginCommunityOperations(
   };
 
   return {
-    communityGroupWidForScope(unitId) {
-      return communityGroupWidForScope(unitId);
+    communityGroupWidForUnit(unitId) {
+      return communityGroupWidForUnit(unitId);
     },
 
-    async communityAnnouncementGroupWidForScope(unitId) {
-      const communityGroupWid = await communityGroupWidForScope(unitId);
+    async communityAnnouncementGroupWidForUnit(unitId) {
+      const communityGroupWid = await communityGroupWidForUnit(unitId);
       if (!communityGroupWid) {
         return undefined;
       }

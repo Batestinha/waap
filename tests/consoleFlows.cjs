@@ -104,7 +104,7 @@ async function run(browser,width,lang){
     const panel = {pluginId:'sample0',pluginName:'Club Calendar',id:'agenda',title:'Events',placement:'events',order:10,
       contexts:[{key:'club',label:'Riverside club',profileId:'club',target:'group'}],controlIds:[],toolId:'schedule',panelIds:['plugin.sample0.agenda']};
     const setting = (path, label) => ({ effectiveValue:false, validationWarnings:[], descriptor:{ id:'plugin.sample0.'+path, label, order:1,
-      section:'History', configurable:true, sensitivity:{sensitive:false}, storage:{kind:'plugin-scope-config',pluginId:'sample0',path},
+      section:'History', configurable:true, sensitivity:{sensitive:false}, storage:{kind:'plugin-profile-config',pluginId:'sample0',path},
       schema:{type:'boolean'}, ui:{widget:'toggle'},restartRequirement:'NO_RESTART' } });
     const settings = [setting('notices','Send archive notices'),setting('more','Additional notice option')];
     surfaces.panels = [panel,{...panel,id:'memberChecks',title:'Member checks',placement:'members'},

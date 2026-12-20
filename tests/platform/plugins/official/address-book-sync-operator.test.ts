@@ -20,7 +20,7 @@ function fixture() {
   const operator = { transport, executeActions, readExecutedActions, getCurrentBotIdentityId: () => 'bot-identity',
     resolveCoveredGroup: async (unitId: string, groupWid: string) => unitId === group.unitId && groupWid === group.groupWid ? group : undefined } as unknown as PluginOperatorCapabilities;
   const context = runtimeContext({ pluginId: addressBookSyncManifest.pluginId, manifest: addressBookSyncManifest,
-    config: { enabled: true, suffix: '(Preserved)' }, coveredGroupsForScope: async () => [group],
+    config: { enabled: true, suffix: '(Preserved)' }, coveredGroupsForUnit: async () => [group],
     resolveIdentityAddress: async reference => identityAddressResolution(reference) });
   const registry = new PluginExternalActionRegistry({ logger, audit: context.audit,
     isPluginLoaded: () => true, pluginManager: { isEnabled: async () => false } });

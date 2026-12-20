@@ -12,7 +12,7 @@ import { identityAddressResolution } from '../../identityAddressTestDouble';
 
 describe('PluginServiceRegistry', () => {
   it('binds the boolean writer to the requesting member and rejects ordinary plugin calls to member offers', async () => {
-    const offer: MemberSubscription = { kind: 'internal', id: 'news', labelKey: 'provider.plugin.news', scope: 'current',
+    const offer: MemberSubscription = { kind: 'internal', id: 'news', labelKey: 'provider.plugin.news', binding: 'current',
       serviceId: 'provider.plugin.news.v1', booleanSetting: 'updates', choices: ['on', 'off'].map(id => ({ id, labelKey: 'provider.plugin.' + id })) };
     const write = vi.fn().mockResolvedValue(undefined);
     const registry = new PluginServiceRegistry({ pluginManager: managerMock({ 'provider.plugin': true, 'caller.plugin': true }),
@@ -40,7 +40,7 @@ describe('PluginServiceRegistry', () => {
     registry.register({ manifest: manifest({
       services: [{ serviceId: 'provider.plugin.v1', methods: [{
         name: 'echo', access: 'read', assistantRead: {
-          name: 'provider.plugin.echo', descriptionKey: 'provider.plugin.read', allowScopeMembers: true
+          name: 'provider.plugin.echo', descriptionKey: 'provider.plugin.read', allowUnitMembers: true
         }
       }] }],
       defaultMessages: { 'provider.plugin.read': 'Read community records' }
@@ -54,7 +54,7 @@ describe('PluginServiceRegistry', () => {
     await expect(tool.authorize?.(context)).resolves.toMatchObject({ allowed: true });
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       action: 'provider.plugin.echo', unitId: 'garden', groupWid: 'garden@g.us',
-      requiresCurrentManagedGroupMembership: true, currentManagedGroupMembershipMode: 'effective_scope'
+      requiresCurrentManagedGroupMembership: true, currentManagedGroupMembershipMode: 'effective_unit'
     }));
     explainPermission.mockResolvedValue({ allowed: false, reasons: ['Membership revoked'] });
     await expect(tool.run(context, {})).rejects.toThrow('Permission denied');

@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { assertPackageBuild, assertSupportedBuild } from '../src/platform/pluginRuntime/manager/pluginSdkFloor';
 import upgrades from '../src/platform/pluginRuntime/manager/upgradeVersions.json';
 
-const weather = { pluginId: 'official.weather', version: upgrades['official.weather'], sdkVersion: '0.3.117', coreApiRange: '^0.3.105' };
+const weather = { pluginId: 'official.weather', version: upgrades['official.weather'], sdkVersion: '0.4.0', coreApiRange: '^0.4.0' };
 
 test('all official packages give the operator a specific upgrade target before loading', () => {
   for (const [pluginId, version] of Object.entries(upgrades)) {
-    for (const sdkVersion of [undefined, '0.3.115', '0.3.116', '0.3.117-rc', 'invalid']) {
+    for (const sdkVersion of [undefined, '0.3.115', '0.3.116', '0.3.117', '0.4.0-rc', 'invalid']) {
       assert.throws(() => assertSupportedBuild({ ...weather, pluginId, version: '0.0.1', sdkVersion }),
         (error: Error) => error.message.includes(pluginId) && error.message.includes('Upgrade to ' + version));
     }

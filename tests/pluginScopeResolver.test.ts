@@ -6,8 +6,8 @@ describe('PluginScopeResolver', () => {
     const unit = { findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
       where.id === 'community-A' ? { id: where.id, name: 'Community A' } : null) };
     const resolver = new PluginScopeResolver({ unit } as never, 'sender', 'binding');
-    await expect(resolver.memberScopeFor('community-A', async () => true)).resolves.toEqual({ id: 'community-A', name: 'Community A' });
-    await expect(resolver.memberScopeFor('shared-profile', async () => true)).rejects.toThrow('Unknown member scope');
+    await expect(resolver.memberUnitFor('community-A', async () => true)).resolves.toEqual({ id: 'community-A', name: 'Community A' });
+    await expect(resolver.memberUnitFor('shared-profile', async () => true)).rejects.toThrow('Unknown member scope');
     await expect(resolver.resolveEffectiveUnitIds('community-A')).resolves.toEqual(['community-A']);
   });
 

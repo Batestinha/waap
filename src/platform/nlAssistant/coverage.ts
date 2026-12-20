@@ -59,7 +59,7 @@ export function assertAssistantCoverage(input: AssistantCoverageInput): void {
 function controlsByPluginId(controls: readonly ControlDescriptor[]): Map<string, ControlDescriptor[]> {
   const byPlugin = new Map<string, ControlDescriptor[]>();
   for (const control of controls) {
-    if (control.storage.kind !== 'plugin-scope-config') {
+    if (control.storage.kind !== 'plugin-profile-config') {
       continue;
     }
     const existing = byPlugin.get(control.storage.pluginId) ?? [];

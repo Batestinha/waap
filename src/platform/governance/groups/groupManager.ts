@@ -210,7 +210,7 @@ export type CommunityInheritancePolicyMutationResult =
   | { kind: 'not-found'; chatId: string }
   | { kind: 'updated'; policy: CommunityInheritancePolicySummary };
 
-export interface GroupScopeCoveredEvent {
+export interface GroupUnitCoveredEvent {
   unitId: string;
   groupId: string;
   groupWid: string;
@@ -228,7 +228,7 @@ export interface GroupScopeCoveredEvent {
 }
 
 export interface GroupManagerOptions {
-  onGroupScopeCovered?: ((event: GroupScopeCoveredEvent) => Promise<void> | void) | undefined;
+  onGroupUnitCovered?: ((event: GroupUnitCoveredEvent) => Promise<void> | void) | undefined;
   /**
    * Present only where plugins are loaded (the account runtime). Elsewhere a
    * plugin-owned root change is queued for the runtime.
@@ -1804,7 +1804,7 @@ export class GroupManager {
       chatId: communityGroup.chatId,
       displayName: communityGroup.displayName,
       managementMode: communityGroup.managementMode,
-      attachedScopes: (communityGroup.chatProfiles ?? [])
+      attachedUnits: (communityGroup.chatProfiles ?? [])
         .map((link) => ({ id: link.botProfile.id, name: link.botProfile.name, kind: link.botProfile.kind, memberCollection: link.botProfile.memberCollection }))
     };
     const child = { ...group, isCommunityAnnounce: metadata.isCommunityAnnounce };
@@ -1844,14 +1844,14 @@ export class GroupManager {
     derivedByPluginId: string
   ): Promise<void> {
     const chatId = group.chatId;
-    const allowedUnitIds = new Set(root.attachedScopes.map((scope) => scope.id));
-    const inheritedScopes = root.attachedScopes.filter((scope) =>
+    const allowedUnitIds = new Set(root.attachedUnits.map((scope) => scope.id));
+    const inheritedScopes = root.attachedUnits.filter((scope) =>
       decision.unitIds.includes(scope.id) && allowedUnitIds.has(scope.id)
     );
     // B.2 (12-10): the community's unit is shared by every bot, so only a bot that manages the community's main group
     // with a profile there may move chats in or out of it. An observer's decision (no profile at the root: it covers
     // nothing) changed only its own links; 12-10 09:33Z GIZ's took a linked group out of Topo & Maré for every bot.
-    const governsUnit = communityGroup.managementMode === ManagementMode.MANAGE && root.attachedScopes.length > 0;
+    const governsUnit = communityGroup.managementMode === ManagementMode.MANAGE && root.attachedUnits.length > 0;
     if (inheritedScopes.length === 0) {
       await this.reconcileInheritedScopeLinks(group.id, communityGroup.id, [], derivedByPluginId);
       if (governsUnit) await this.reconcileCommunityUnit(group, communityGroup, false, derivedByPluginId);
@@ -1908,7 +1908,7 @@ export class GroupManager {
         });
       }
       if (shouldEnroll || newlyInherited) {
-        await this.options.onGroupScopeCovered?.({
+        await this.options.onGroupUnitCovered?.({
           unitId: communityScope.id,
           groupId: group.id,
           groupWid: group.chatId,
@@ -2101,7 +2101,7 @@ export class GroupManager {
   }
 
   private async resolveListFilter(filterInput?: string | undefined): Promise<
-    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'scope'; unitId: string } | undefined }
+    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'unit'; unitId: string } | undefined }
     | { ok: false; filter: string; statuses: string[] }
   > {
     const filter = filterInput?.trim();
@@ -2120,7 +2120,7 @@ export class GroupManager {
       select: { id: true }
     });
     if (scope) {
-      return { ok: true, filter: { kind: 'scope', unitId: scope.id } };
+      return { ok: true, filter: { kind: 'unit', unitId: scope.id } };
     }
 
     return { ok: false, filter, statuses: GROUP_ENROLLMENT_STATUSES };

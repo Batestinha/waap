@@ -25,7 +25,7 @@ async function storedLanguage(db: Db, input: { bindingId: string; group: boolean
   const candidates: Array<{ account: string; kind: keyof typeof LANGUAGE_SOURCE; subjectId: string }> = [
     ...(input.group ? [{ account: binding.whatsAppAccountId, kind: 'GROUP' as const, subjectId: input.chatId }]
       : input.identityId ? [{ account: binding.whatsAppAccountId, kind: 'IDENTITY' as const, subjectId: input.identityId }] : []),
-    ...(input.profileId && profileAccount ? [{ account: profileAccount, kind: 'SCOPE' as const, subjectId: input.profileId }] : []),
+    ...(input.profileId && profileAccount ? [{ account: profileAccount, kind: 'PROFILE' as const, subjectId: input.profileId }] : []),
     { account: binding.whatsAppAccountId, kind: 'GLOBAL', subjectId: 'global' }
   ];
   for (const candidate of candidates) {

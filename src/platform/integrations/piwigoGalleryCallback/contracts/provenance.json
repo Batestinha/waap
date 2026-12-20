@@ -2,22 +2,22 @@
   "schemaVersion": 1,
   "purpose": "Host callback and coordinated release validation share the Gallery upload-only protocol. Optional plugin implementation is not imported.",
   "upstreamRepository": "https://github.com/Batestinha/wabp-plugin-piwigo-gallery",
-  "upstreamCommit": "b40d0330c8bc555f7e17e91e0b71e836ae38b20c",
+  "upstreamCommit": "91b105d4614cfc9260973d2ff56bf3fc5d1a2b9e",
   "files": [
     {
-      "sourcePath": "src/uploadOnlyBoundary.ts",
+      "sourcePath": "contracts/uploadOnlyBoundary.ts",
       "path": "uploadOnlyBoundary.ts",
-      "upstreamSha256": "c399db5478064d6d11d22e58c4088cdf17f6e8b17db3531bd2b73f8a9d75aed4",
-      "vendoredSha256": "92172366bfaef2b72012bd0075c47be1401aafcd4713684b94e5868183d67ce4",
+      "upstreamSha256": "35aa815f008487ae5e2fe828c53f9d048ecf3295cf9e97c3ac2d83bc6230d4f3",
+      "vendoredSha256": "85951909b6b18e21427463abf0cfb76c415f979ece47f38cd3640c37739c9217",
       "importReplacements": [
         {
-          "from": "from '@wabs/plugin-sdk/manifest'",
+          "from": "from '@waaps/plugin-sdk/manifest'",
           "to": "from '../../../../../packages/plugin-sdk/src/manifest'"
         }
       ]
     },
     {
-      "sourcePath": "src/upload-only-boundary.v1.json",
+      "sourcePath": "contracts/upload-only-boundary.v1.json",
       "path": "upload-only-boundary.v1.json",
       "upstreamSha256": "52f397aef8628da7c9c5df8644c89225694e47e75fb7164d7291d97b4eaad5fd",
       "vendoredSha256": "52f397aef8628da7c9c5df8644c89225694e47e75fb7164d7291d97b4eaad5fd",

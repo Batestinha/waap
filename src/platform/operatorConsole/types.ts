@@ -623,7 +623,7 @@ export interface OperatorConsoleOverviewAuditEvent {
   action: string;
   actorLabel: string;
   targetLabel: string | null;
-  scopeLabel: string | null;
+  unitLabel: string | null;
   groupLabel: string | null;
 }
 

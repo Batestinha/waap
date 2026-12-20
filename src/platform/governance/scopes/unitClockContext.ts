@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ScopeClockContext } from './scopeClock';
+import type { UnitClockContext } from './unitClock';
 
-const operationClockContext = new AsyncLocalStorage<ScopeClockContext>();
-export function withScopeClockContext<T>(context: ScopeClockContext, operation: () => T): T {
+const operationClockContext = new AsyncLocalStorage<UnitClockContext>();
+export function withUnitClockContext<T>(context: UnitClockContext, operation: () => T): T {
   return operationClockContext.run(context, operation);
 }
 
-export function currentScopeClockContext(unitId: string): ScopeClockContext {
+export function currentUnitClockContext(unitId: string): UnitClockContext {
   const context = operationClockContext.getStore();
   return context && (!context.unitId || context.unitId === unitId) ? context : {};
 }

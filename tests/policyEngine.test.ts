@@ -16,20 +16,20 @@ function setup(plugins: Partial<BotPlugin>[], enabled = true, config: unknown = 
 describe('Plugin action decisions', () => {
   it('requires a current membership or verified resource for the matching declared operation', async () => {
     const member = vi.spyOn(IdentityAccessService.prototype, 'hasCurrentManagedGroupMembershipForIdentity').mockResolvedValue(false);
-    const plugin = (defaultAccess: string, allowScopeMembersConfigPath?: string) => ({
-      manifest: { pluginId: request.pluginId, operationPermissions: [{ action: request.action, defaultAccess, allowScopeMembersConfigPath }] }
+    const plugin = (defaultAccess: string, allowUnitMembersConfigPath?: string) => ({
+      manifest: { pluginId: request.pluginId, operationPermissions: [{ action: request.action, defaultAccess, allowUnitMembersConfigPath }] }
     } as unknown as BotPlugin);
     try {
-      expect((await setup([plugin('scope-member')]).explainIdentity(request)).allowed).toBe(false);
+      expect((await setup([plugin('unit-member')]).explainIdentity(request)).allowed).toBe(false);
       member.mockResolvedValue(true);
-      expect((await setup([plugin('scope-member')]).explainIdentity(request)).allowed).toBe(true);
+      expect((await setup([plugin('unit-member')]).explainIdentity(request)).allowed).toBe(true);
       expect((await setup([plugin('bot-admin')]).explainIdentity(request)).allowed).toBe(false);
       expect((await setup([plugin('explicit', 'access.member')]).explainIdentity(request)).allowed).toBe(false);
       expect((await setup([plugin('explicit', 'access.member')], true, { access: { member: true } }).explainIdentity(request)).allowed).toBe(true);
       const resource = setup([plugin('resource-visibility')]);
       expect((await resource.explainIdentity(request)).allowed).toBe(false);
       expect((await resource.explainIdentity({ ...request, resourceVisibilityGrantsAccess: true })).allowed).toBe(true);
-      const veto = setup([{ ...plugin('scope-member'), authorizeAction: () => false }]);
+      const veto = setup([{ ...plugin('unit-member'), authorizeAction: () => false }]);
       expect((await veto.explainIdentity(request)).allowed).toBe(false);
     } finally { member.mockRestore(); }
   });
@@ -37,7 +37,7 @@ describe('Plugin action decisions', () => {
   it('only accepts an explicit decision by the owning, enabled plugin', async () => {
     const authorizeAction = vi.fn(async () => true);
     expect((await setup([{authorizeAction}]).explainIdentity(request)).allowed).toBe(true);
-    expect(authorizeAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'edit', groupAdmin: true, groupMember: true, scopeMember: false }));
+    expect(authorizeAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'edit', groupAdmin: true, groupMember: true, unitMember: false }));
     expect((await setup([{authorizeAction}]).explainIdentity({ ...request, pluginId: 'someone.else' })).allowed).toBe(false);
     expect((await setup([{authorizeAction}], false).explainIdentity(request)).allowed).toBe(false);
     expect((await setup([{authorizeAction}, {authorizeAction}]).explainIdentity(request)).allowed).toBe(false);

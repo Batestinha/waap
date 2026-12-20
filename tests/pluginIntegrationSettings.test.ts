@@ -14,7 +14,7 @@ const announce: PluginFeatureSettings = {
   defaultEnabled: false, controlIds: [`plugin.${events}.albumAnnouncementsEnabled`]
 };
 const control = (feature: PluginFeatureSettings) => ({
-  id: feature.controlIds[0], storage: { kind: 'plugin-scope-config', pluginId: feature.settingsOwner }
+  id: feature.controlIds[0], storage: { kind: 'plugin-profile-config', pluginId: feature.settingsOwner }
 }) as ControlDescriptor;
 const manifest = (name: string, pluginId: string, features: PluginFeatureSettings[]): IntegrationManifest => ({
   name, version: '1.0.0', integrations: features.map(feature => ({

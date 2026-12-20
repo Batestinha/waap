@@ -74,7 +74,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     await db.pluginDataMigration.create({ data: { whatsAppAccountId: 'fixture-account', pluginId: adopted.packageManifest.pluginId, toDataVersion: '5', status: 'APPLIED' } });
     await db.languagePackInstallation.create({ data: { id: 'preserved-pack', whatsAppAccountId: 'fixture-account', packId: 'fixture.pt-pt', version: '0.1',
       locale: 'pt-PT', displayName: 'Fixture Portuguese', enabled: false, manifestJson: {}, catalogsJson: { 'official.geocoder': { custom: 'Preservar' } } } });
-    await db.localePreference.create({ data: { whatsAppAccountId: 'fixture-account', subjectKind: 'SCOPE', subjectId: 'fixture-scope', locale: 'pt-PT' } });
+    await db.localePreference.create({ data: { whatsAppAccountId: 'fixture-account', subjectKind: 'PROFILE', subjectId: 'fixture-scope', locale: 'pt-PT' } });
     await db.botSetting.create({ data: { key: 'fixture.trust-policy', valueJson: { preserve: true } } });
     await db.runtimeSetting.create({ data: { key: 'fixture.runtime-policy', whatsAppAccountId: 'fixture-account', valueJson: { preserve: true } } });
   });

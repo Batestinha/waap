@@ -232,7 +232,7 @@ export class ScopeDuplicationService {
         const installations = await tx.languagePackInstallation.findMany({
           where: {
             whatsAppAccountId: transactionSource.whatsAppAccountId,
-            scopeKind: LocalePreferenceSubjectKind.SCOPE,
+            scopeKind: LocalePreferenceSubjectKind.PROFILE,
             subjectId: transactionSource.id
           },
           select: {
@@ -253,7 +253,7 @@ export class ScopeDuplicationService {
           const copied = await tx.languagePackInstallation.createMany({
             data: installations.map((installation) => ({
               whatsAppAccountId: this.whatsAppAccountId,
-              scopeKind: LocalePreferenceSubjectKind.SCOPE,
+              scopeKind: LocalePreferenceSubjectKind.PROFILE,
               subjectId: destination.id,
               packId: installation.packId,
               version: installation.version,
@@ -274,7 +274,7 @@ export class ScopeDuplicationService {
         const localePreferences = await tx.localePreference.findMany({
           where: {
             whatsAppAccountId: transactionSource.whatsAppAccountId,
-            subjectKind: LocalePreferenceSubjectKind.SCOPE,
+            subjectKind: LocalePreferenceSubjectKind.PROFILE,
             subjectId: transactionSource.id
           },
           select: {
@@ -285,7 +285,7 @@ export class ScopeDuplicationService {
           const copied = await tx.localePreference.createMany({
             data: localePreferences.map((preference) => ({
               whatsAppAccountId: this.whatsAppAccountId,
-              subjectKind: LocalePreferenceSubjectKind.SCOPE,
+              subjectKind: LocalePreferenceSubjectKind.PROFILE,
               subjectId: destination.id,
               locale: preference.locale
             }))

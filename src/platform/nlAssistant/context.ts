@@ -690,7 +690,7 @@ export function createControlDrivenPluginConfigSummarizer(
 ): AssistantPluginConfigSummarizer {
   return ({ pluginId, config }) => {
     const pluginControls = controls
-      .filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === pluginId)
+      .filter((control) => control.storage.kind === 'plugin-profile-config' && control.storage.pluginId === pluginId)
       .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id));
     if (pluginControls.length === 0) {
       return fallback(config);
@@ -706,7 +706,7 @@ export function summarizePluginConfigFromControls(
   const flags: Record<string, boolean | number | string> = {};
   const summary: string[] = [];
   for (const control of controls) {
-    if (control.storage.kind !== 'plugin-scope-config') {
+    if (control.storage.kind !== 'plugin-profile-config') {
       continue;
     }
     const value = valueAtPath(config, control.storage.path);
@@ -815,7 +815,7 @@ function flagValue(value: unknown, control: ControlDescriptor): boolean | number
 }
 
 function shouldExposeStringValue(control: ControlDescriptor): boolean {
-  return /(^|\.)(timezone|defaultTimezone)$/.test(control.storage.kind === 'plugin-scope-config' ? control.storage.path : '');
+  return /(^|\.)(timezone|defaultTimezone)$/.test(control.storage.kind === 'plugin-profile-config' ? control.storage.path : '');
 }
 
 function configuredState(value: unknown): string {

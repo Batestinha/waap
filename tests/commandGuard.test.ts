@@ -110,7 +110,7 @@ describe('CommandGuard permission authorization', () => {
         allowCurrentManagedGroupMemberConfigPath: 'allowMemberCreation',
         requiresManagedGroup: true,
         requiresCurrentManagedGroupMembership: true,
-        currentManagedGroupMembershipMode: 'effective_scope',
+        currentManagedGroupMembershipMode: 'effective_unit',
         mutation: 'none'
       });
 
@@ -149,7 +149,7 @@ describe('CommandGuard permission authorization', () => {
         permission: 'plugin.weather.use',
         requiresManagedGroup: true,
         requiresCurrentManagedGroupMembership: true,
-        currentManagedGroupMembershipMode: 'effective_scope' as const,
+        currentManagedGroupMembershipMode: 'effective_unit' as const,
         mutation: 'none' as const
       };
 
@@ -287,7 +287,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
     const guard = new CommandGuard(db as never, 'test-bot', 'test-bot', undefined, undefined, source);
     const metadata = (pluginId: string, acceptsGrantedReach?: boolean) => resolveCommandMetadata({ plane: 'group_operation', interaction: 'either_same_chat',
       pluginId, requiresManagedGroup: true, requiresCurrentManagedGroupMembership: true,
-      currentManagedGroupMembershipMode: 'effective_scope',
+      currentManagedGroupMembershipMode: 'effective_unit',
       privateManagedTarget: { mode: 'infer_group_or_community', ...(acceptsGrantedReach ? { acceptsGrantedReach } : {}) },
       mutation: 'durable' });
     return { guard, source, metadata };
@@ -380,7 +380,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
         groupWid: 'alpha@g.us',
         managementMode: 'MANAGE',
         targets: {
-          scope: { id: 'scope-alpha', source: 'current_scope' }
+          scope: { id: 'scope-alpha', source: 'current_unit' }
         },
         remainingArgs: ['relay', 'text']
       });
@@ -584,7 +584,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       groupWid: 'beta@g.us',
       targets: {
         chat: { id: 'Beta Group', source: 'flag' },
-        scope: { id: 'scope-beta', source: 'current_scope' }
+        scope: { id: 'scope-beta', source: 'current_unit' }
       },
       remainingArgs: ['payload']
     });
@@ -928,7 +928,7 @@ function privatePluginNamedTargetMetadata() {
     },
     targets: [
       { kind: 'group', name: 'chat', flag: 'chat' },
-      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' }
+      { kind: 'unit', flag: ['unit', 'unit-id'], fallback: 'current_unit' }
     ],
     mutation: 'durable'
   });
@@ -941,7 +941,7 @@ function handlerAuthorizedPrivatePluginMetadata(
     plane: 'group_operation',
     interaction: 'either_same_chat',
     pluginId: 'official.relay',
-    privateScopeAuthorization: 'handler',
+    privateUnitAuthorization: 'handler',
     permission: 'relay.send',
     requiresManagedGroup: true,
     requiresCurrentManagedGroupMembership: true,

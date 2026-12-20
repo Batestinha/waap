@@ -87,7 +87,7 @@ export function runtimeContext(input: {
   commandInventory?: (() => RegisteredCommand[]) | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   configFor?: PluginRuntimeContext['configFor'] | undefined;
-  coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
+  coveredGroupsForUnit?: PluginRuntimeContext['coveredGroupsForUnit'] | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<PluginGroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: PluginRuntimeContext['getGroupParticipants'] | undefined;
   getUserProfileNames?: PluginRuntimeContext['getUserProfileNames'] | undefined;
@@ -116,7 +116,7 @@ export function runtimeContext(input: {
     ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet } : {}),
     ...(input.commandInventory ? { commandInventory: input.commandInventory } : {}),
     ...(input.catalog ? { catalog: input.catalog } : {}),
-    ...(input.coveredGroupsForScope ? { coveredGroupsForScope: input.coveredGroupsForScope } : {}),
+    ...(input.coveredGroupsForUnit ? { coveredGroupsForUnit: input.coveredGroupsForUnit } : {}),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
     ...(input.getGroupParticipants ? { getGroupParticipants: input.getGroupParticipants } : {}),
     ...(input.getUserProfileNames ? { getUserProfileNames: input.getUserProfileNames } : {}),
@@ -166,7 +166,7 @@ export function commandHarness(
     ephemeralStore,
     configFor: async () => config,
     enabledFor: async () => true,
-    communityGroupWidForScope: async () => 'community@g.us',
+    communityGroupWidForUnit: async () => 'community@g.us',
     getCurrentBotWid: identityOverrides.getCurrentBotWid ?? (async () => 'bot@mock'),
     resolveIdentityAddress: identityOverrides.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid)),
     getGroupInviteCode: async () => 'mock-invite-code',

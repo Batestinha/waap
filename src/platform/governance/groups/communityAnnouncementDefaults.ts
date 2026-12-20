@@ -1,11 +1,11 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 
-export async function defaultCommunityAnnouncementGroupWidForScope(input: {
+export async function defaultCommunityAnnouncementGroupWidForUnit(input: {
   db: PrismaClient;
   runtimeBindingId: string;
   unitId: string;
 }): Promise<string | undefined> {
-  const communityGroupWid = await communityGroupWidForScope(input);
+  const communityGroupWid = await communityGroupWidForUnit(input);
   if (!communityGroupWid) {
     return undefined;
   }
@@ -26,7 +26,7 @@ export async function defaultCommunityAnnouncementGroupWidForScope(input: {
   return announcementGroup?.chatId;
 }
 
-async function communityGroupWidForScope(input: {
+async function communityGroupWidForUnit(input: {
   db: PrismaClient;
   runtimeBindingId: string;
   unitId: string;

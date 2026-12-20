@@ -16,9 +16,9 @@ const CHAT_TARGET: CommandTargetSpec = {
 };
 
 const SCOPE_TARGET: CommandTargetSpec = {
-  kind: 'scope',
-  flag: ['scope', 'scope-id'],
-  fallback: 'current_scope'
+  kind: 'unit',
+  flag: ['unit', 'unit-id'],
+  fallback: 'current_unit'
 };
 
 export const DOAS_ACTIONS = [
@@ -1213,7 +1213,7 @@ async function parentCommunityInput(
   if (actionName !== 'unlink-community') {
     return {};
   }
-  const parentCommunityWid = await context.communityGroupWidForScope?.(unitId);
+  const parentCommunityWid = await context.communityGroupWidForUnit?.(unitId);
   return parentCommunityWid ? { parentCommunityWid } : {};
 }
 

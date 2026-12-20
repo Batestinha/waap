@@ -14,9 +14,9 @@ const local: AssistantAccountRecord = { id: 'local', label: 'Local', provider: '
   endpoint: 'http://localhost:11434/api/chat', position: 2, encryptedCredential: null, enabled: true, health: 'ready', cooldownUntil: null, consecutiveFailures: 0 };
 const cloud: AssistantAccountRecord = { ...local, id: 'cloud', provider: 'openai', position: 1, endpoint: null };
 const request = { system: 'translate', data: '[]', schema: { type: 'object' }, inputBytes: 1024, outputTokens: 64 };
-function router(assertScope: () => Promise<void>, reservations: string[], locality: AssistantTaskLocality = 'local-first') {
+function router(assertUnit: () => Promise<void>, reservations: string[], locality: AssistantTaskLocality = 'local-first') {
   return new FailoverAssistantModel({ store: { listActive: async () => [cloud, local], recordFailure: vi.fn(async () => {}), recordSuccess: vi.fn(async () => {}) },
-    task: { pluginId: 'official.example', locality }, assertScope, attemptTimeoutMs: 2000,
+    task: { pluginId: 'official.example', locality }, assertUnit, attemptTimeoutMs: 2000,
     createModel: account => ({ decide: async () => { throw new Error('conversation'); },
       classify: async () => { reservations.push(account.id); return { text: account.id === 'local' ? 'bad' : '{"value":1}', inputTokens: 3 }; } }) });
 }
@@ -88,7 +88,7 @@ describe('routed translation', () => {
     const service = new I18nService();
     const input = { text: 'a', sourceLocale: 'pt-PT', targetLocale: 'pt-PT' };
     const translate = (value: typeof input & { signal?: AbortSignal }) => service.translateText(value, { pluginId: 'sample', unitId: 'room', config: {} as AppConfig });
-    expect(await service.translateText(input)).toEqual({ kind: 'unavailable', reason: 'scope' });
+    expect(await service.translateText(input)).toEqual({ kind: 'unavailable', reason: 'unit' });
     expect(await translate(input)).toEqual({ kind: 'translated', text: 'a' });
     expect(await translate({ ...input, signal: AbortSignal.abort() })).toMatchObject({ reason: 'cancelled' });
     expect(await translate({ ...input, text: 'a'.repeat(16_385) })).toMatchObject({ reason: 'invalid-input' });

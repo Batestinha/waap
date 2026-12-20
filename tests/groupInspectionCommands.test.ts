@@ -21,7 +21,7 @@ function inheritingCoverage(): TopologyCoverageProvider {
     decide: vi.fn(async ({ root }) => ({
       kind: 'decided' as const,
       pluginId: COVERAGE_PLUGIN,
-      decision: { unitIds: root.attachedScopes.map((scope) => scope.id), enroll: true, managementMode: 'inherit-root' as const }
+      decision: { unitIds: root.attachedUnits.map((scope) => scope.id), enroll: true, managementMode: 'inherit-root' as const }
     })),
     readPolicy: vi.fn(async () => ({ enabled: true, authorized: true, pluginId: COVERAGE_PLUGIN })),
     changePolicy: vi.fn(async ({ enabled }) => ({ enabled, authorized: enabled, pluginId: COVERAGE_PLUGIN }))
@@ -1056,8 +1056,8 @@ describe('group inspection commands', () => {
         }
       }
     );
-    const onGroupScopeCovered = vi.fn();
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { onGroupScopeCovered, topologyCoverage: inheritingCoverage() });
+    const onGroupUnitCovered = vi.fn();
+    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { onGroupUnitCovered, topologyCoverage: inheritingCoverage() });
 
     await manager.discover(transport);
 
@@ -1092,7 +1092,7 @@ describe('group inspection commands', () => {
         mode: ManagementMode.MANAGE
       })
     }));
-    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
+    expect(onGroupUnitCovered).toHaveBeenCalledWith(expect.objectContaining({
       unitId: 'scope-community',
       groupId: 'child-group',
       groupWid: GROUP_CHAT_ID,

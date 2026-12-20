@@ -222,7 +222,7 @@ function ControlField(props: {
         }}
       >
         <TemplateMentionScopeContext.Provider value={{ runtimeBindingId: props.runtimeBindingId, profileId: props.profileId,
-          pluginId: descriptor.storage.kind === 'plugin-scope-config' ? descriptor.storage.pluginId : undefined }}>
+          pluginId: descriptor.storage.kind === 'plugin-profile-config' ? descriptor.storage.pluginId : undefined }}>
           {renderControlInput({ control: props.control, draft, disabled, setDraft, save, compact: props.preferenceRow === true && !stackPreference })}
         </TemplateMentionScopeContext.Provider>
         <span className="sr-only" role="status" aria-atomic="true">

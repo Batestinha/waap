@@ -12,7 +12,7 @@ import { asRecord, stringValue } from './value';
 export function ConfiguredTextControl({ control }: { control: ControlValueResponse }) {
   const context = useContext(ConfiguredTextContext);
   const storage = control.descriptor.storage;
-  if (!context || storage.kind !== 'plugin-scope-config') return null;
+  if (!context || storage.kind !== 'plugin-profile-config') return null;
   const path = storage.path.split('.');
   const value = textAt(context.config, path);
   if (!isLocalizedText(value)) return <Alert tone="error" title="This field has no saved source text." />;
@@ -57,7 +57,7 @@ export function ConfiguredTextSlot(props: { owners: ControlValueResponse[]; sect
 function CatalogTextEditor({ control, definition }: { control: ControlValueResponse; definition: PluginTextDefinition }) {
   const context = useContext(ConfiguredTextContext)!;
   const storage = control.descriptor.storage;
-  if (storage.kind !== 'plugin-scope-config') return null;
+  if (storage.kind !== 'plugin-profile-config') return null;
   const root = storage.path.split('.');
   const messages = asRecord(textAt(context.config, root));
   const locale = stringValue(messages.defaultLocale, 'en');
@@ -86,7 +86,7 @@ function SavedTextEditor(props: { id: string; label: string; control: ControlVal
     if (!dirty || pending.current || error && !retry) return;
     pending.current = true; setSaving(true);
     const storage = props.control.descriptor.storage;
-    if (storage.kind !== 'plugin-scope-config') return;
+    if (storage.kind !== 'plugin-profile-config') return;
     const rootLength = storage.path.split('.').length;
     const fieldGuards = props.path.flatMap((part, index) => {
       if (typeof part !== 'number') return [];

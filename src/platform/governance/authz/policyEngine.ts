@@ -57,13 +57,13 @@ export class PolicyEngine {
       if (!settings) return denied;
       const actor = { identityId: actorIdentityId, unitId, groupId, groupWid };
       let effectiveMember: boolean | undefined;
-      const scopeMember = async () => effectiveMember ??= await this.access.hasCurrentManagedGroupMembershipForIdentity({
-        ...actor, mode: 'effective_scope'
+      const unitMember = async () => effectiveMember ??= await this.access.hasCurrentManagedGroupMembershipForIdentity({
+        ...actor, mode: 'effective_unit'
       });
-      if (operation?.requiresScopeMembership && !await scopeMember()) return denied;
+      if (operation?.requiresUnitMembership && !await unitMember()) return denied;
       if (input.requiresCurrentManagedGroupMembership) {
-        const member = input.currentManagedGroupMembershipMode === 'effective_scope'
-          ? await scopeMember()
+        const member = input.currentManagedGroupMembershipMode === 'effective_unit'
+          ? await unitMember()
           : await this.access.hasCurrentManagedGroupMembershipForIdentity({ ...actor, mode: input.currentManagedGroupMembershipMode });
         if (!member) return denied;
       }
@@ -73,14 +73,14 @@ export class PolicyEngine {
         if (operation?.defaultAccess === 'resource-visibility' && input.resourceVisibilityGrantsAccess === true) {
           return { allowed: true, reasons: [] };
         }
-        if (operation?.defaultAccess !== 'scope-member' && !(operation?.defaultAccess === 'explicit'
-            && operation.allowScopeMembersConfigPath && configuredMemberAccess(settings.config, operation.allowScopeMembersConfigPath))) return denied;
-        return await scopeMember() ? { allowed: true, reasons: [] } : denied;
+        if (operation?.defaultAccess !== 'unit-member' && !(operation?.defaultAccess === 'explicit'
+            && operation.allowUnitMembersConfigPath && configuredMemberAccess(settings.config, operation.allowUnitMembersConfigPath))) return denied;
+        return await unitMember() ? { allowed: true, reasons: [] } : denied;
       }
       const planes = await this.access.getAccessPlanesForIdentity(actor);
       const allowed = await owner.authorizeAction({
         actorIdentityId, action, unitId, groupId, groupWid, targetWid,
-        profileConfig: settings.config, scopeMember: await scopeMember(),
+        profileConfig: settings.config, unitMember: await unitMember(),
         groupMember: planes.includes('group_member'), groupAdmin: Boolean(groupId) && planes.includes('group_admin'),
         databases: this.providers.databases(owner)
       });

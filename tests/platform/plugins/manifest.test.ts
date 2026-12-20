@@ -43,18 +43,18 @@ describe('plugin manifest v0.2 validation', () => {
       externalActions: [{
         actionId: 'test.callback.received',
         access: 'mutation',
-        scope: 'scope',
+        binding: 'unit',
         timeoutMs: 15_000
       }]
     }))).not.toThrow();
 
     expect(() => validatePluginManifest(manifest({
-      externalActions: [{ actionId: 'Invalid callback', access: 'read', scope: 'account' }]
+      externalActions: [{ actionId: 'Invalid callback', access: 'read', binding: 'account' }]
     }))).toThrow('Invalid external action id');
     expect(() => validatePluginManifest(manifest({
       externalActions: [
-        { actionId: 'test.callback.received', access: 'read', scope: 'account' },
-        { actionId: 'test.callback.received', access: 'mutation', scope: 'scope' }
+        { actionId: 'test.callback.received', access: 'read', binding: 'account' },
+        { actionId: 'test.callback.received', access: 'mutation', binding: 'unit' }
       ]
     }))).toThrow('Duplicate external action');
   });

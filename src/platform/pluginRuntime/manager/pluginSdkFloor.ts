@@ -4,7 +4,7 @@ import { compareSemver, satisfiesSemverRange } from '../semver';
 import { PLUGIN_CORE_API_VERSION } from '../coreApiVersion';
 import versions from './upgradeVersions.json';
 
-export const minimumSdkVersion = '0.3.117';
+export const minimumSdkVersion = '0.4.0';
 const releases: Readonly<Record<string, string>> = versions;
 type Build = { pluginId: string; version: string; sdkVersion?: string | undefined; coreApiRange: string };
 const stable = /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/;

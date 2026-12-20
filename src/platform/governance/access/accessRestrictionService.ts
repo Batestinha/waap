@@ -109,7 +109,7 @@ export class AccessRestrictionService {
   }
 
   /** The plugin's own active restrictions in one scope, as the SDK reader returns them. */
-  async ownForScope(pluginId: string, unitId: string, filter: { capability?: string | undefined; identityId?: string | undefined } = {}): Promise<PluginAccessRestriction[]> {
+  async ownForUnit(pluginId: string, unitId: string, filter: { capability?: string | undefined; identityId?: string | undefined } = {}): Promise<PluginAccessRestriction[]> {
     const rows = await this.db.accessRestriction.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId, pluginId, unitId, active: true,
@@ -269,13 +269,13 @@ function requireText(value: string, field: string): string {
 /** Plugin-facing reader: the calling plugin's own restrictions, only in scopes where it is enabled. */
 export function pluginAccessRestrictionsReader(input: {
   pluginId: string;
-  restrictions: Pick<AccessRestrictionService, 'ownForScope'>;
+  restrictions: Pick<AccessRestrictionService, 'ownForUnit'>;
   enabledFor: (unitId: string) => Promise<boolean>;
-}): import('../../../../packages/plugin-sdk/src/access-restrictions').PluginAccessRestrictionsForScope {
+}): import('../../../../packages/plugin-sdk/src/access-restrictions').PluginAccessRestrictionsForUnit {
   return async (unitId, filter = {}) => {
     if (!await input.enabledFor(unitId)) {
       throw new Error('Access restrictions are only readable in scopes where the plugin is enabled.');
     }
-    return input.restrictions.ownForScope(input.pluginId, unitId, filter);
+    return input.restrictions.ownForUnit(input.pluginId, unitId, filter);
   };
 }

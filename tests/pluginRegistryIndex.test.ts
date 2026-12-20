@@ -19,7 +19,7 @@ describe('plugin registry index', () => {
 
   it('loads a local registry index and selects the newest compatible version', async () => {
     const file = registryFile(registryIndex({
-      versions: [versionEntry({ version: '2.0.0' }), versionEntry({ sdkVersion: '0.3.117' })]
+      versions: [versionEntry({ version: '2.0.0' }), versionEntry({ sdkVersion: '0.4.0' })]
     }));
     const index = await loadPluginRegistryIndex(file);
 

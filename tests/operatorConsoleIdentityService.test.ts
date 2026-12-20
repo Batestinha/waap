@@ -50,8 +50,8 @@ describe('operator-console authoritative Topomare actor identity', () => {
     await operations.auditOperatorConsoleControlChange({
       auditAction: 'operator_console.plugin_config.update',
       controlId: 'plugin.example.secret',
-      plane: 'plugin-scope-config',
-      storageKind: 'plugin-scope-config',
+      plane: 'plugin-profile-config',
+      storageKind: 'plugin-profile-config',
       runtimeBindingId: 'runtime-1',
       unitId: 'scope-1',
       clear: true,
@@ -65,8 +65,8 @@ describe('operator-console authoritative Topomare actor identity', () => {
         action: 'operator_console.plugin_config.update',
         targetJson: {
           controlId: 'plugin.example.secret',
-          plane: 'plugin-scope-config',
-          storageKind: 'plugin-scope-config',
+          plane: 'plugin-profile-config',
+          storageKind: 'plugin-profile-config',
           runtimeBindingId: 'runtime-1',
           unitId: 'scope-1'
         },

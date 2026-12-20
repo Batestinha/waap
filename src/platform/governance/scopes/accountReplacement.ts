@@ -266,8 +266,8 @@ export async function removeScopeCopy(db: PrismaClient, input: { copyUnitId: str
   const covered = await db.chatProfile.count({ where: { botProfileId: into.id, groupId: { in: copyGroups.map((row) => row.groupId) } } });
   if (covered < copyGroups.length) throw new Error(`${copyGroups.length - covered} groups in the copy are missing from the original Bot Profile; attach them first.`);
   await db.$transaction(async (tx) => {
-    await tx.localePreference.deleteMany({ where: { subjectKind: 'SCOPE', subjectId: copy.id } });
-    await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'SCOPE', subjectId: copy.id } });
+    await tx.localePreference.deleteMany({ where: { subjectKind: 'PROFILE', subjectId: copy.id } });
+    await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'PROFILE', subjectId: copy.id } });
     await tx.chatProfile.deleteMany({ where: { botProfileId: copy.id } });
     await tx.botProfile.delete({ where: { id: copy.id } });
     await tx.auditLog.create({ data: { action: 'scope.copy_removed', targetJson: { copyUnitId: copy.id, intoUnitId: into.id } as Prisma.InputJsonValue,

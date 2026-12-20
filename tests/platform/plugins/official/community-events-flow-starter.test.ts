@@ -20,7 +20,7 @@ describe('community-events creation flow starter', () => {
       groupId: 'group-1',
       groupWid: 'announce@g.us',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-1'
+      externalIdempotencyKey: 'unit-member:transition-1'
     })).resolves.toMatchObject({
       kind: 'ready',
       actor: { identityId: 'identity-creator' },
@@ -33,11 +33,11 @@ describe('community-events creation flow starter', () => {
       action: 'events.create.climbing',
       unitId: 'scope-1',
       requiresCurrentManagedGroupMembership: true,
-      currentManagedGroupMembershipMode: 'effective_scope'
+      currentManagedGroupMembershipMode: 'effective_unit'
     }));
     expect(fixture.inspectIdentityFlowStart).toHaveBeenCalledWith({
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-1'
+      externalIdempotencyKey: 'unit-member:transition-1'
     });
   });
 
@@ -74,7 +74,7 @@ describe('community-events creation flow starter', () => {
       groupWid: 'announce@g.us',
       actorIdentityId: 'identity-creator',
       actorLabel: 'Alice',
-      externalIdempotencyKey: 'scope-member:transition-1',
+      externalIdempotencyKey: 'unit-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' }
     })).resolves.toMatchObject({
       kind: 'started',
@@ -101,7 +101,7 @@ describe('community-events creation flow starter', () => {
     await expect(fixture.starter.startAutomatic({
       unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-1',
+      externalIdempotencyKey: 'unit-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' }
     })).resolves.toEqual({
       kind: 'started',
@@ -126,7 +126,7 @@ describe('community-events creation flow starter', () => {
     await expect(fixture.starter.startAutomatic({
       unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-1',
+      externalIdempotencyKey: 'unit-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' },
       includeSuggestionRefusalNotice: true
     })).resolves.toEqual({
@@ -150,7 +150,7 @@ describe('community-events creation flow starter', () => {
     await expect(fixture.starter.startAutomatic({
       unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:raced-transition',
+      externalIdempotencyKey: 'unit-member:raced-transition',
       origin: { chatId: 'announce@g.us', context: 'group' },
       includeSuggestionRefusalNotice: true
     })).resolves.toEqual({
@@ -174,7 +174,7 @@ describe('community-events creation flow starter', () => {
     await expect(fixture.starter.startAutomatic({
       unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-1',
+      externalIdempotencyKey: 'unit-member:transition-1',
       origin: { chatId: 'announce@g.us', context: 'group' }
     })).resolves.toEqual({
       kind: 'started',
@@ -201,7 +201,7 @@ describe('community-events creation flow starter', () => {
     await expect(fixture.starter.startAutomatic({
       unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-completed',
+      externalIdempotencyKey: 'unit-member:transition-completed',
       origin: { chatId: 'announce@g.us', context: 'group' }
     })).resolves.toEqual({
       kind: 'started',
@@ -224,7 +224,7 @@ describe('community-events creation flow starter', () => {
     await expect(fixture.starter.preflightAutomatic({
       unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-2'
+      externalIdempotencyKey: 'unit-member:transition-2'
     })).resolves.toEqual({
       kind: 'unavailable',
       reason: 'active_private_flow',
@@ -290,7 +290,7 @@ describe('community-events creation flow starter', () => {
     vi.spyOn(localized.i18n, 'resolveIdentityLocale').mockResolvedValue({
       locale: 'pt-PT',
       source: 'DEFAULT',
-      languagePackScopes: []
+      languagePackSubjects: []
     });
     vi.spyOn(localized.i18n, 'translator').mockReturnValue((key, params) =>
       key === 'official.community-events.subgroupSuggestionConversion.preFlowNotice.template'
@@ -353,7 +353,7 @@ describe('community-events creation flow starter', () => {
     await fixture.starter.startAutomatic({
       unitId: 'scope-1',
       actorIdentityId: 'identity-creator',
-      externalIdempotencyKey: 'scope-member:transition-recovered',
+      externalIdempotencyKey: 'unit-member:transition-recovered',
       origin: { chatId: 'announce@g.us', context: 'group' }
     });
     const draft = await dataStore.get<EventDraft>(
@@ -443,7 +443,7 @@ function createFixture(options: {
     configFor: vi.fn(async () => options.config ?? ({ enabled: true, timezone: 'Europe/Lisbon' })),
     enabledFor: vi.fn(async () => true),
     resolveStableIdentityById: vi.fn(async () => actor),
-    communityAnnouncementGroupWidForScope: vi.fn(async () => 'announce@g.us'),
+    communityAnnouncementGroupWidForUnit: vi.fn(async () => 'announce@g.us'),
     explainPermission
   }, registerCompletionHandlers);
   return {

@@ -3,12 +3,12 @@ import { accountPolicy, decision, parseAccess } from '../src/platform/integratio
 
 const owner = 'test.website';
 const pin = 'a'.repeat(64);
-const facts = { purpose:'login' as const, locale:'en', scopeEnabled:true, eligibleMember:false,
+const facts = { purpose:'login' as const, locale:'en', unitEnabled:true, eligibleMember:false,
   independentEnabled:false, explicitGrant:false, denied:false, separate:false };
 describe('account services', () => {
   it('strips extra fields and requires an independent grant before login', () => {
     const decideAccountOperation = vi.fn(() => ({action:'deny' as const}));
-    const input = {...facts, scopeEnabled:false, independentEnabled:true, code:'private'};
+    const input = {...facts, unitEnabled:false, independentEnabled:true, code:'private'};
     decision({decideAccountOperation},owner,input);
     expect(decideAccountOperation).not.toHaveBeenCalled();
     decision({decideAccountOperation},owner,{...input,explicitGrant:true});
@@ -35,7 +35,7 @@ describe('account services', () => {
       records:[selected],units:async()=>[],eligible:async()=>[]};
     const check = accountPolicy(plan as never);
     expect(await check('link','person')).toMatchObject({action:'allow',independentUnit:{unitId:'account-unit:unit'}});
-    expect(decideAccountOperation).toHaveBeenCalledWith({purpose:'link',locale:'en',scopeEnabled:false,
+    expect(decideAccountOperation).toHaveBeenCalledWith({purpose:'link',locale:'en',unitEnabled:false,
       eligibleMember:false, independentEnabled:true, explicitGrant:true,denied:false,separate:false,reference:expect.any(String)});
     expect(await check('link','other')).toBeUndefined();
     db.privateChatProfile.findFirst.mockResolvedValueOnce({identityId:'person'});

@@ -260,7 +260,7 @@ function PluginQuotaUsageList(props: { profileId: string; rows: JsonRecord[] }):
   );
 }
 
-function ScopeTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+function UnitTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const [value, setValue] = useState<string | null>(stringValue(props.scope.configuredTimezone ?? props.scope.timezone) || null);
   const [resolution, setResolution] = useState(props.scope);
   const [saving, setSaving] = useState(false);
@@ -321,9 +321,9 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
         value={currentLocale || undefined}
         style={{ minWidth: 280 }}
         options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
-        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'SCOPE', subjectId: profileId, locale }, confirm: true, successMessage: 'Language saved.' })}
+        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'PROFILE', subjectId: profileId, locale }, confirm: true, successMessage: 'Language saved.' })}
       />
-      <ScopeTimezoneSetting key={profileId} scope={props.scope} runAction={props.runAction} />
+      <UnitTimezoneSetting key={profileId} scope={props.scope} runAction={props.runAction} />
       <ResourceList
         rows={sourcePacks}
         preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}
@@ -335,7 +335,7 @@ function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord
               disabled={!profileId || pack.valid === false}
               onClick={() => void props.runAction({
                 actionId: 'language.install',
-                body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'SCOPE', subjectId: profileId } },
+                body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'PROFILE', subjectId: profileId } },
                 confirm: true,
                 successMessage: 'Language pack installed for this Bot Profile.'
               })}
@@ -441,7 +441,7 @@ function languageChoices(data: JsonRecord): Array<{ locale: string; label: strin
 function scopeCurrentLocale(scope: JsonRecord, languageData: JsonRecord): string {
   const profileId = stringValue(scope.id);
   const preference = asArray(scope.localePreferences).map(asRecord).find((row) => stringValue(row.subjectId) === profileId || stringValue(row.profileId) === profileId)
-    ?? asArray(languageData.preferences).map(asRecord).find((row) => stringValue(row.subjectKind) === 'SCOPE' && stringValue(row.subjectId) === profileId);
+    ?? asArray(languageData.preferences).map(asRecord).find((row) => stringValue(row.subjectKind) === 'PROFILE' && stringValue(row.subjectId) === profileId);
   return stringValue(preference?.locale ?? languageData.defaultLocale);
 }
 

@@ -641,6 +641,6 @@ function recoveryContext(input: {
       call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
         input.serviceCall(request) as Promise<Output>
     },
-    communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+    communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
   });
 }

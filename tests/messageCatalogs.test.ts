@@ -110,8 +110,8 @@ describe('host-owned editable bot messages', () => {
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });
     i18n.registerDefaultCatalog('en', h.edit.namespace, seeds.en);
     i18n.registerCatalog('pt-PT', h.edit.namespace, seeds['pt-PT']);
-    i18n.registerScopedCatalog({ kind: 'SCOPE', subjectId: 'scope-a' }, 'pt-PT', h.edit.namespace, { 'example.plugin.reply': 'A nossa resposta {name}' });
-    i18n.registerScopedCatalog({ kind: 'SCOPE', subjectId: 'scope-a' }, 'en', 'core', CORE_EN_MESSAGES);
+    i18n.registerScopedCatalog({ kind: 'PROFILE', subjectId: 'scope-a' }, 'pt-PT', h.edit.namespace, { 'example.plugin.reply': 'A nossa resposta {name}' });
+    i18n.registerScopedCatalog({ kind: 'PROFILE', subjectId: 'scope-a' }, 'en', 'core', CORE_EN_MESSAGES);
     const manifests = [{ messageNamespace: h.edit.namespace }, { messageNamespace: 'events', configuration: { configuredMessages: true, permissionDeclarations: [] } }];
     await i18n.initializeMessageCatalogs(manifests);
     expect(h.provider.translateBatch).not.toHaveBeenCalled();
@@ -152,8 +152,8 @@ describe('host-owned editable bot messages', () => {
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });
     i18n.registerDefaultCatalog('en', h.edit.namespace, seeds.en);
     const locale = await i18n.resolveGlobalLocale();
-    expect(locale.languagePackScopes).toEqual([{ kind: 'GLOBAL', subjectId: 'global' }]);
-    expect(i18n.translator(locale.locale, locale.languagePackScopes)('example.plugin.reply', { name: 'Sam' })).toBe('Hello Sam');
+    expect(locale.languagePackSubjects).toEqual([{ kind: 'GLOBAL', subjectId: 'global' }]);
+    expect(i18n.translator(locale.locale, locale.languagePackSubjects)('example.plugin.reply', { name: 'Sam' })).toBe('Hello Sam');
   });
 
   it('rejects arbitrary keys, locales and variables', async () => {
@@ -195,21 +195,21 @@ describe('host-owned editable bot messages', () => {
     await h.service.save({ ...h.edit, value: 'Community {name}' });
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a' });
     i18n.registerDefaultCatalog('en', h.edit.namespace, { ...seeds.en, 'example.plugin.new': 'New package key' });
-    expect((await i18n.translatorForScope('scope-a'))('example.plugin.reply', { name: 'Ana' })).toBe('Community Ana');
-    expect((await i18n.translatorForScope('scope-b'))('example.plugin.reply', { name: 'Ana' })).toBe('Bot Ana');
-    expect((await i18n.translatorForScope('scope-a'))('example.plugin.new')).toBe('New package key');
+    expect((await i18n.translatorForUnit('scope-a'))('example.plugin.reply', { name: 'Ana' })).toBe('Community Ana');
+    expect((await i18n.translatorForUnit('scope-b'))('example.plugin.reply', { name: 'Ana' })).toBe('Bot Ana');
+    expect((await i18n.translatorForUnit('scope-a'))('example.plugin.new')).toBe('New package key');
     await h.service.save({ ...h.edit, expectedValue: 'Community {name}', value: 'Edited {name}' });
     expect((await i18n.translatorForIdentity('person', 'scope-a'))('example.plugin.reply', { name: 'Ana' })).toBe('Edited Ana');
     const other = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-b' });
     other.registerDefaultCatalog('en', h.edit.namespace, seeds.en);
-    expect((await other.translatorForScope('scope-a'))('example.plugin.reply', { name: 'Ana' })).toBe('Hello Ana');
+    expect((await other.translatorForUnit('scope-a'))('example.plugin.reply', { name: 'Ana' })).toBe('Hello Ana');
   });
 
   it('prepares a newly selected language and commits it with the saved catalogs', async () => {
     const h = harness(); await h.service.save(h.edit);
     const i18n = new I18nService({ db: h.prisma, whatsAppAccountId: 'account-a', translationProvider: h.provider });
     i18n.registerCatalog('fr', 'core', { test: 'Texte' });
-    await i18n.setLocalePreference('SCOPE', 'scope-a', 'fr');
+    await i18n.setLocalePreference('PROFILE', 'scope-a', 'fr');
     expect(h.db.$transaction).toHaveBeenCalledTimes(1);
     expect(h.db.localePreference.upsert).toHaveBeenCalledTimes(1);
     expect((await h.service.read(h.edit.namespace, seeds, 'scope-a')).messages.catalogs.fr!['example.plugin.reply']).toBe('Welcome {name}');

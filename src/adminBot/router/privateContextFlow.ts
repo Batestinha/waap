@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { FlowSessionStatus } from '@prisma/client';
 import { FlowEngine, type FlowPromptLock } from '../flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../flows/flowTypes';
-import { flowScopeSelection, withFlowScopeDisambiguation } from '../flows/scopeDisambiguation';
+import { flowUnitSelection, withFlowUnitDisambiguation } from '../flows/unitDisambiguation';
 import { persistedFlowMessageSchema, restoreFlowMessage, serializeMessage } from './privateManagedTargetFlow';
 import { messageActorSchema, type MessageActor } from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
@@ -108,7 +108,7 @@ function definition(t: TranslateFn): FlowDefinition {
     completionReply: false,
     steps: { 'deferred-message': { id: 'deferred-message', kind: 'text', prompt: fallbackPrompt, privateOnly: true } }
   };
-  return withFlowScopeDisambiguation(base, {
+  return withFlowUnitDisambiguation(base, {
     stepId: STEP_ID,
     prompt: fallbackPrompt,
     promptForState: (state) => pendingFrom(state)?.question ?? fallbackPrompt,
@@ -126,6 +126,6 @@ function pendingFrom(state: FlowState): Pending | undefined {
 }
 
 function chosenContext(pending: Pending, state: FlowState): PrivateContext | undefined {
-  const selected = flowScopeSelection(definition(() => ''), state)?.choiceIds[0];
+  const selected = flowUnitSelection(definition(() => ''), state)?.choiceIds[0];
   return pending.contexts.find((context) => context.key === selected);
 }

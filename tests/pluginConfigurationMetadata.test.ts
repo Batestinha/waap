@@ -12,7 +12,7 @@ function fixture() {
     kind: 'managed_group', version: '1.0.0', coreApiRange: '^0.3.3', entrypoint: 'dist/index.js',
     messageNamespace: 'fixture.garden', descriptionKey: 'fixture.garden.description',
     commands: ['/garden'], cancellation: { workflows: [] },
-    externalActions: [{ actionId: 'fixture.garden.refresh', access: 'mutation', scope: 'account', description: 'Refresh fixture' }],
+    externalActions: [{ actionId: 'fixture.garden.refresh', access: 'mutation', binding: 'account', description: 'Refresh fixture' }],
     configuration: { changedActionId: 'fixture.garden.refresh', permissionDeclarations: [
       { arrayPath: 'beds', prefix: 'garden.plant.', valuePaths: ['permissionSuffix', 'id'] }
     ] },
@@ -29,13 +29,13 @@ function fixture() {
 describe('plugin configuration metadata', () => {
   it('binds scope enablement to the installed provider\'s declared operator mutation', () => {
     const packaged = fixture();
-    const operation = { operationId: 'fixture.garden.scopeEnabled', access: 'mutation', authorization: 'operator', description: 'Prepare garden' };
+    const operation = { operationId: 'fixture.garden.unitEnabled', access: 'mutation', authorization: 'operator', description: 'Prepare garden' };
     const candidate = { ...packaged, consoleOperations: [operation],
-      configuration: { ...packaged.configuration, scopeEnabledOperationId: operation.operationId } };
+      configuration: { ...packaged.configuration, profileEnabledOperationId: operation.operationId } };
     expect(() => pluginPackageManifestSchema.parse(candidate)).not.toThrow();
-    for (const scopeEnabledOperationId of ['other.plugin.scopeEnabled', 'fixture.garden.undeclared']) {
+    for (const profileEnabledOperationId of ['other.plugin.unitEnabled', 'fixture.garden.undeclared']) {
       expect(() => pluginPackageManifestSchema.parse({ ...candidate,
-        configuration: { ...candidate.configuration, scopeEnabledOperationId } })).toThrow('owned, declared');
+        configuration: { ...candidate.configuration, profileEnabledOperationId } })).toThrow('owned, declared');
     }
     for (const overrides of [{ access: 'read' }, { authorization: 'resource-token' }]) {
       expect(() => pluginPackageManifestSchema.parse({ ...candidate, consoleOperations: [{ ...operation, ...overrides }] })).toThrow();
@@ -50,7 +50,7 @@ describe('plugin configuration metadata', () => {
       expect(() => pluginPackageManifestSchema.parse({ ...packaged,
         configuration: { ...packaged.configuration, changedActionId } })).toThrow('owned, declared');
     }
-    for (const declaration of [{ access: 'read', scope: 'account' }, { access: 'mutation', scope: 'scope' }]) {
+    for (const declaration of [{ access: 'read', binding: 'account' }, { access: 'mutation', binding: 'unit' }]) {
       expect(() => pluginPackageManifestSchema.parse({ ...packaged,
         externalActions: [{ ...packaged.externalActions[0], ...declaration }] })).toThrow();
     }

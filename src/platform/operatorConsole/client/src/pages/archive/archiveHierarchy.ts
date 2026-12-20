@@ -68,9 +68,9 @@ export function managedArchiveGroups(tree: GroupTreeState | null): ManagedArchiv
       displayName: displayNameForGroup(group),
       kind,
       section,
-      scopes: scopeLabels(group),
-      scoped: scopeLabels(group).length > 0,
-      category: scopeLabels(group).length > 0 ? 'scoped' : 'unscoped-managed'
+      scopes: unitLabels(group),
+      scoped: unitLabels(group).length > 0,
+      category: unitLabels(group).length > 0 ? 'scoped' : 'unscoped-managed'
     });
   };
 
@@ -294,7 +294,7 @@ function archiveEntryForGroup(
     displayName: displayNameForGroup(group),
     kind,
     chat,
-    scopes: scopeLabels(group),
+    scopes: unitLabels(group),
     group
   };
 }
@@ -321,7 +321,7 @@ function historyCandidateFromRecord(candidate: Record<string, unknown>): Managed
   }
   const category = stringFromUnknown(candidate.category).trim();
   const context = stringFromUnknown(candidate.context).trim().toLowerCase();
-  const scopes = scopeLabelsFromCandidate(candidate.scopes);
+  const scopes = unitLabelsFromCandidate(candidate.scopes);
   const scoped = candidate.scoped === true || scopes.length > 0;
   return {
     chatId,
@@ -379,13 +379,13 @@ function displayNameForArchivedChat(chat: Record<string, unknown>, chatId: strin
   ).trim() || chatId || 'Archived chat';
 }
 
-function scopeLabels(group: GroupSummary): string[] {
+function unitLabels(group: GroupSummary): string[] {
   return (group.scopes ?? [])
     .map((scope) => scope.name?.trim() || scope.id?.trim() || '')
     .filter(Boolean);
 }
 
-function scopeLabelsFromCandidate(value: unknown): string[] {
+function unitLabelsFromCandidate(value: unknown): string[] {
   return arrayFromUnknown(value)
     .map(recordFromUnknown)
     .map((scope) => stringFromUnknown(scope.name).trim() || stringFromUnknown(scope.id).trim())

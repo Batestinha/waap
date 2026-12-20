@@ -18,7 +18,7 @@ function declaredPanelDescriptor(manifest: PluginPackageManifest, panel: Operato
     id: `plugin.${manifest.pluginId}.${panel.id}`,
     label: panel.label,
     description: panel.description,
-    plane: 'plugin-scope-config',
+    plane: 'plugin-profile-config',
     domain: 'plugin-management',
     section: panel.section ?? manifest.name,
     order: panel.order,

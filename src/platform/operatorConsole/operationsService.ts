@@ -63,7 +63,7 @@ import { FavoriteStickerImages, favoriteStickerId, readArchivedSticker } from '.
 import { UnitResolver } from '../governance/units/unitResolver';
 import { createPluginConsoleContext } from './pluginConsoleContext';
 import { validatePluginConfigurationMetadata } from '../../../packages/plugin-sdk/src/configuration';
-import { scopeTimezoneSchema } from '../governance/scopes/scopeClock';
+import { unitTimezoneSchema } from '../governance/scopes/unitClock';
 import type { Dirent } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { AccountProfilePictureService } from './accountProfilePicture';
@@ -135,7 +135,7 @@ import type {
   GenerateLanguagePackTranslationOptions,
   LanguagePackGenerationResult,
   LanguagePackPlaceholderMode,
-  LanguagePackScope,
+  LanguagePackSubject,
   LocalePreferenceSubjectKind,
   MessageCatalog,
   ObsoleteKeyStrategy
@@ -243,7 +243,7 @@ const groupChatIdSchema = z.string()
   .transform((value) => value.toLowerCase());
 
 const languageScopeSchema = z.object({
-  kind: z.enum(['GLOBAL', 'SCOPE', 'GROUP', 'IDENTITY']),
+  kind: z.enum(['GLOBAL', 'PROFILE', 'GROUP', 'IDENTITY']),
   subjectId: z.string().min(1)
 });
 
@@ -532,7 +532,7 @@ const actionSchemas = {
     scope: languageScopeSchema.optional()
   }),
   languageSet: z.object({
-    subjectKind: z.enum(['GLOBAL', 'SCOPE', 'GROUP', 'IDENTITY']),
+    subjectKind: z.enum(['GLOBAL', 'PROFILE', 'GROUP', 'IDENTITY']),
     subjectId: z.string().trim().min(1),
     locale: z.string().trim().min(1)
   }),
@@ -601,9 +601,9 @@ const actionSchemas = {
     profileId: z.string().trim().min(1),
     confirm: z.boolean().optional()
   }),
-  scopeTimezone: z.object({
+  unitTimezone: z.object({
     profileId: z.string().trim().min(1),
-    timezone: scopeTimezoneSchema.nullable(),
+    timezone: unitTimezoneSchema.nullable(),
     runtimeBindingId: z.string().trim().min(1).optional()
   }).strict(),
   scopeRename: z.object({
@@ -2648,11 +2648,11 @@ export class OperatorConsoleOperationsService {
     const result = await this.pluginStore.enable(input.pluginId, input.profileId, context);
     const configurationEffect = await this.runPluginConfigurationAction(context.runtimeBindingId, input.pluginId);
     const loaded = await this.pluginStore.consolePlugin(input.pluginId, context);
-    const operationId = loaded?.source.plugin.manifest.configuration?.scopeEnabledOperationId;
-    const scopeEnabledResult = loaded && operationId ? await this.invokeLoadedPluginConsoleOperation(loaded, context,
+    const operationId = loaded?.source.plugin.manifest.configuration?.profileEnabledOperationId;
+    const unitEnabledResult = loaded && operationId ? await this.invokeLoadedPluginConsoleOperation(loaded, context,
       operationId, { profileId: input.profileId, runtimeBindingId: context.runtimeBindingId }, 'operator') : undefined;
     return { ...result, ...(configurationEffect !== undefined ? { configurationEffect } : {}),
-      ...(scopeEnabledResult !== undefined ? { scopeEnabledResult } : {}) };
+      ...(unitEnabledResult !== undefined ? { unitEnabledResult } : {}) };
   }
 
   async disablePluginScope(input: { pluginId: string; profileId: string; runtimeBindingId?: string | undefined }) {
@@ -2992,7 +2992,7 @@ export class OperatorConsoleOperationsService {
         }
       }
       case 'scope.timezone': {
-        const input = actionSchemas.scopeTimezone.parse(body);
+        const input = actionSchemas.unitTimezone.parse(body);
         const context = await this.runtimeContextFromBody(input);
         const result = await this.scopeManagerForRuntime(context).setTimezone(input.profileId, input.timezone);
         if (!result) throw httpError(404, `Bot Profile not found: ${input.profileId}`);
@@ -3219,7 +3219,7 @@ export class OperatorConsoleOperationsService {
     const scope = languageScope(input.scope);
     return {
       provider: new RoutedTranslationProvider(this.db, this.configForRuntime(context), { feature: PACK_TRANSLATION_TASK,
-        accountId: context.whatsAppAccountId, unitId: scope.kind === 'SCOPE' ? scope.subjectId : undefined,
+        accountId: context.whatsAppAccountId, unitId: scope.kind === 'PROFILE' ? scope.subjectId : undefined,
         localOnly: scope.kind === 'GROUP' || scope.kind === 'IDENTITY', provider: input.provider, model: input.translationModel }),
       sourceLocale: input.sourceLocale, translateExisting: input.translateExisting,
       translateStale: input.translateStale, batchSize: input.translationBatchSize
@@ -4751,7 +4751,7 @@ export class OperatorConsoleOperationsService {
         localeFor: async unitId => {
           const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
           await i18n.loadInstalledLanguagePacks();
-          return (await i18n.resolveScopeLocale(unitId)).locale;
+          return (await i18n.resolveUnitLocale(unitId)).locale;
         },
         // Answers before the public gateway gives up on the request (about 100 s), so a long change is
         // reported as still running rather than as a gateway error.
@@ -5300,7 +5300,7 @@ export class OperatorConsoleOperationsService {
   }
 }
 
-function languageScope(scope?: { kind: LocalePreferenceSubjectKind; subjectId: string } | undefined): LanguagePackScope {
+function languageScope(scope?: { kind: LocalePreferenceSubjectKind; subjectId: string } | undefined): LanguagePackSubject {
   return scope ?? { kind: 'GLOBAL', subjectId: 'global' };
 }
 

@@ -94,7 +94,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, unitI
       people: practice.people, days: practice.days, score: practice.score }];
   });
   const groups = await personalitySources(db, unitId, runtimeBindingId);
-  const historyGroupIdsForScope = await selectedPersonalitySources(db, identityId ? { botIdentityId: identityId, unitId } : undefined,
+  const historyGroupIdsForUnit = await selectedPersonalitySources(db, identityId ? { botIdentityId: identityId, unitId } : undefined,
     scope.whatsAppAccountId, groups);
   const setting = profile && identityId && await db.runtimeSetting.findUnique({
     where: { whatsAppAccountId_key: conversationSetting(scope.whatsAppAccountId, unitId, identityId) }, select: { valueJson: true }
@@ -103,7 +103,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, unitI
   const conversationLearning = learning?.profileId === (profile || undefined)?.id ? learning : undefined;
   if (includeLabels && profile && key) {
     const keys = practices.filter(p => p.key.startsWith('humour|reference|') || p.key.startsWith('humour|subject|')).map(p => p.key);
-    const labels = await humourLabels(db, runtimeBindingId, key, profile.id, keys, historyGroupIdsForScope, new Date(conversationLearning?.since ?? 0));
+    const labels = await humourLabels(db, runtimeBindingId, key, profile.id, keys, historyGroupIdsForUnit, new Date(conversationLearning?.since ?? 0));
     for (const practice of practices) {
       const phrase = labels.get(practice.key);
       if (phrase) practice.label = humourCard(practice.key, phrase)!.label;
@@ -118,7 +118,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, unitI
     key, label: field.label, options: field.options.map(([value, label]) => ({ value, label })) })) } } : {}),
     bot: { identityId, label: displayName || runtimeBinding?.displayName || runtimeBindingId },
     scope: { id: scope.id, name: scope.name }, mode: profile ? profile.mode : 'OFF',
-    expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups, historyGroupIds: historyGroupIdsForScope,
+    expected: profile ? { id: profile.id, generation: profile.generation } : null, practices, groups, historyGroupIds: historyGroupIdsForUnit,
     ...(includeLabels && identityId && { semanticHumour: await semanticHumourState(db, runtimeBindingId, scope.whatsAppAccountId, unitId,
       identityId, profile ? profile.id : undefined, Boolean(conversationLearning && profile && profile.mode !== 'PAUSED')) }),
     conversationLearning: conversationLearning ? { scanned: conversationLearning.scanned, since: conversationLearning.since } : null,

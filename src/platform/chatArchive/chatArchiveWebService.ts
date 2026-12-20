@@ -86,7 +86,7 @@ export class ChatArchiveWebService {
     /** WABP's own archive site: allowedUnitIds is a live list the runtime refreshes, possibly empty at first. */
     liveUnitIds?: boolean | undefined;
     now?: (() => Date) | undefined;
-    currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<readonly string[]>) | undefined;
+    currentMemberIdentityIdsForUnit?: ((unitId: string) => Promise<readonly string[]>) | undefined;
     /** Recorded confinements: a confined viewer reaches only the allowed groups of the confined units. */
     confinements?: ChatReadConfinementSource | undefined;
     /** The retired-subgroups provider (host contract): which of these former chats are retired subgroups of their former community. */
@@ -387,9 +387,9 @@ export class ChatArchiveWebService {
       ...(!authorization ? { identityIds } : {}) });
     const privateAddresses = new Map((await Promise.all(identityIds.map(async id => [id, await this.identityAddresses.privateArchiveChatIds(id)] as const)))
       .filter(([, addresses]) => addresses.length));
-    if (authorization || !this.options.currentMemberIdentityIdsForScope) return { units, privateAddresses, identityIds };
+    if (authorization || !this.options.currentMemberIdentityIdsForUnit) return { units, privateAddresses, identityIds };
     const identities = new Set(identityIds);
-    const current = await Promise.all(units.map(async unit => ({ unit, members: await this.options.currentMemberIdentityIdsForScope!(unit.id) })));
+    const current = await Promise.all(units.map(async unit => ({ unit, members: await this.options.currentMemberIdentityIdsForUnit!(unit.id) })));
     return { units: current.filter(item => item.members.some(id => identities.has(id))).map(item => item.unit), privateAddresses, identityIds };
   }
 

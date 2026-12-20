@@ -9,10 +9,10 @@ import type { PluginManifest } from '../packages/plugin-sdk/src/manifest';
 import { MemberSubscriptions } from '../src/platform/pluginRuntime/runtime/memberSubscriptions';
 
 const pluginId = 'example.garden';
-const internal: MemberSubscription = { id: 'news', kind: 'internal', scope: 'current',
+const internal: MemberSubscription = { id: 'news', kind: 'internal', binding: 'current',
   labelKey: pluginId + '.news', serviceId: pluginId + '.news.v1',
   choices: ['off', 'weekly'].map(id => ({ id, labelKey: pluginId + '.' + id })) };
-const external: MemberSubscription = { id: 'feed', kind: 'external', scope: 'community',
+const external: MemberSubscription = { id: 'feed', kind: 'external', binding: 'community',
   labelKey: pluginId + '.feed', serviceId: pluginId + '.feed.v1' };
 function fixture(targets: import('../src/adminBot/router/privateManagedTargetResolver').PrivateManagedTarget[] = []) {
   const offers = [internal, external];

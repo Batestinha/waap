@@ -30,7 +30,7 @@ function assistantBotSetting(input: {
     id: input.id,
     label: input.label,
     description: input.description,
-    plane: 'plugin-scope-config',
+    plane: 'plugin-profile-config',
     domain: 'official-plugin-settings',
     section: 'Web search',
     order: input.order,

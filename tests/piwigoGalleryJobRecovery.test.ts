@@ -469,7 +469,7 @@ describe('Piwigo gallery worker recovery', () => {
       newAlbumAnnouncementsEnabled: true,
       announcementGroupWid: 'announcements@g.us'
     }, {
-      coveredGroupsForScope: vi.fn(async () => [{
+      coveredGroupsForUnit: vi.fn(async () => [{
         unitId: 'scope-1',
         groupId: 'remaining-group',
         groupWid: 'remaining@g.us',
@@ -1080,7 +1080,7 @@ function createHooks(
       getDefaultLocale: () => 'en',
       translator,
       translatorForIdentity: vi.fn(async () => translator()),
-      translatorForScope: vi.fn(async () => translator())
+      translatorForUnit: vi.fn(async () => translator())
     } as never,
     configFor: vi.fn(async () => pluginConfig),
     enabledFor: vi.fn(async () => true),

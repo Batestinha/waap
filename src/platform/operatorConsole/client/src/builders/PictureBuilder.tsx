@@ -22,7 +22,7 @@ function endpointUrl(template: string, context: JsonRecord, query: Record<string
 
 function configPath(props: OperatorControlBuilderProps): string {
   const storage = asRecord(props.control.descriptor.storage);
-  return stringValue(storage.kind) === 'plugin-scope-config' ? stringValue(storage.path) : '';
+  return stringValue(storage.kind) === 'plugin-profile-config' ? stringValue(storage.path) : '';
 }
 
 function withValue(config: JsonRecord, path: string, value: string): JsonRecord {

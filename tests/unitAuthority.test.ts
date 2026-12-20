@@ -1,5 +1,5 @@
 import { scopedRegistry, crewPluginDataHome } from '../src/platform/governance/crews/crewPluginData';
-import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
+import { withUnitClockContext } from '../src/platform/governance/scopes/unitClockContext';
 import type { PluginDatabaseRegistry } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 import { pluginCrewCollection } from '../src/platform/pluginRuntime/runtime/pluginCrewCollection';
 import { changeAccount } from '../src/platform/bots/botService';
@@ -141,8 +141,8 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
         open: () => ({ prepare: () => ({ get: () => ({ owner: home.owner }) }) })
       } as unknown as PluginDatabaseRegistry)).open('plugin').prepare('SELECT owner');
       expect(() => handle.get()).toThrow('assigned unit');
-      expect(withScopeClockContext({ unitId: 'one' }, () => handle.get())).toEqual({ owner: 'first' });
-      expect(withScopeClockContext({ unitId: 'two' }, () => handle.get())).toEqual({ owner: 'second' });
+      expect(withUnitClockContext({ unitId: 'one' }, () => handle.get())).toEqual({ owner: 'first' });
+      expect(withUnitClockContext({ unitId: 'two' }, () => handle.get())).toEqual({ owner: 'second' });
       const collection = (binding: string) => pluginCrewCollection(db, binding, 'schedule', async () => true);
       expect(await collection('b').put('one', 'same', 'first', 0)).toBe(true);
       expect(await collection('b').put('two', 'same', 'second', 0)).toBe(true);

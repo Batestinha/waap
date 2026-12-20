@@ -165,7 +165,7 @@ export class IdentityAccessService {
     );
   }
 
-  async currentManagedGroupMemberIdentityIdsForScope(unitId: string): Promise<string[]> {
+  async currentManagedGroupMemberIdentityIdsForUnit(unitId: string): Promise<string[]> {
     const normalizedUnitId = unitId.trim();
     if (!normalizedUnitId) return [];
     const effectiveGroups = await this.scopeResolver.resolveGroupsForEffectiveScope(normalizedUnitId);
@@ -227,7 +227,7 @@ export class IdentityAccessService {
       return false;
     }
 
-    const effectiveScopeMembership = input.mode === 'effective_scope' && Boolean(input.unitId);
+    const effectiveScopeMembership = input.mode === 'effective_unit' && Boolean(input.unitId);
     const records = await this.db.identityAccessRecord.findMany({
       where: {
         runtimeBindingId: this.runtimeBindingId,

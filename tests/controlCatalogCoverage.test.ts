@@ -118,7 +118,7 @@ describe('operator console control catalog coverage', () => {
     for (const control of [...builtinControls, ...OFFICIAL_PLUGIN_CONTROLS]) {
       if (control.dangerous) expect(control.confirmation?.required, control.id).toBe(true);
       if (control.configurable) expect(Boolean(control.auditAction || control.auditExemptReason), control.id).toBe(true);
-      if (control.storage.kind === 'plugin-scope-config') expect(control.ui.helpText?.trim(), control.id).toBeTruthy();
+      if (control.storage.kind === 'plugin-profile-config') expect(control.ui.helpText?.trim(), control.id).toBeTruthy();
       if (!/SECRET_PROVIDER/i.test(control.id) && /TOKEN|SECRET|PASSWORD|KEY|DATABASE_URL|REDIS_URL|VAULT_TOKEN/i.test(control.id)) expect(control.sensitivity.sensitive, control.id).toBe(true);
       if (['port', 'milliseconds', 'seconds', 'minutes', 'days', 'bytes'].includes(String(control.schema.unit))) {
         expect(control.schema.min, control.id).toBeTypeOf('number');
@@ -184,7 +184,7 @@ describe('operator console control catalog coverage', () => {
       expect(registryVersion?.externalActions).toEqual(packageManifest.externalActions);
       expect(packageManifest.operatorConsole.controls.map((control) => control.id).sort()).toEqual(
         OFFICIAL_CATALOG_PLUGIN_CONTROLS
-          .filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === plugin.manifest.pluginId)
+          .filter((control) => control.storage.kind === 'plugin-profile-config' && control.storage.pluginId === plugin.manifest.pluginId)
           .map((control) => control.id)
           .sort()
       );
@@ -226,7 +226,7 @@ describe('operator console control catalog coverage', () => {
     const expectedConfigCommands = ['/event new', '/event edit', '/event status'];
     const expectedPanelCommands = ['/event list', '/event edit', '/event cancel'];
     const sourceControls = OFFICIAL_PLUGIN_CONTROLS.filter((control) =>
-      control.storage.kind === 'plugin-scope-config' &&
+      control.storage.kind === 'plugin-profile-config' &&
       control.storage.pluginId === 'official.community-events'
     );
     const eventPanel = OFFICIAL_PLUGIN_CONTROLS.find((control) =>

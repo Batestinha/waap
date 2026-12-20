@@ -289,7 +289,7 @@ export const operatorConsolePluginPanelSchema = z.object({
   section: z.string().min(1).max(120).optional(),
   order: z.number().int(),
   builderId: z.string().regex(/^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+\.v[0-9]+$/, 'Invalid builder id'),
-  /** The read operation whose presence makes the panel available, e.g. "eventsForScope". */
+  /** The read operation whose presence makes the panel available, e.g. "eventsForUnit". */
   stateOperation: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/),
   builderEndpoints: z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9]*$/), z.string().min(1).max(500)),
   helpText: z.string().min(1).max(1000).optional(),

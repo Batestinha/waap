@@ -100,7 +100,7 @@ function testPlugin(): BotPlugin {
       databases: [{
         name: 'events',
         engine: 'sqlite',
-        scope: 'account',
+        binding: 'account',
         migrations: 'migrations/events'
       }]
     }

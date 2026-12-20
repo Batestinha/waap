@@ -117,19 +117,19 @@ export async function copyProfileIn(tx: Prisma.TransactionClient, id: string, la
         pluginId, enabled, configJson: configJson ?? Prisma.JsonNull
       })) }
     } });
-    const packs = await tx.languagePackInstallation.findMany({ where: { scopeKind: 'SCOPE', subjectId: id } });
+    const packs = await tx.languagePackInstallation.findMany({ where: { scopeKind: 'PROFILE', subjectId: id } });
     for (const pack of packs) {
       const { whatsAppAccountId, packId, version, locale, displayName, source, enabled } = pack;
       await tx.languagePackInstallation.create({ data: {
-        whatsAppAccountId, scopeKind: 'SCOPE', subjectId: copy.id, packId, version, locale, displayName, source, enabled,
+        whatsAppAccountId, scopeKind: 'PROFILE', subjectId: copy.id, packId, version, locale, displayName, source, enabled,
         manifestJson: pack.manifestJson ?? Prisma.JsonNull, catalogsJson: pack.catalogsJson ?? Prisma.JsonNull,
         sourceCatalogsJson: pack.sourceCatalogsJson ?? Prisma.DbNull, sourceProvenanceJson: pack.sourceProvenanceJson ?? Prisma.DbNull,
         refreshConflictsJson: pack.refreshConflictsJson ?? Prisma.DbNull
       } });
     }
-    const preferences = await tx.localePreference.findMany({ where: { subjectKind: 'SCOPE', subjectId: id } });
+    const preferences = await tx.localePreference.findMany({ where: { subjectKind: 'PROFILE', subjectId: id } });
     if (preferences.length) await tx.localePreference.createMany({ data: preferences.map(({ whatsAppAccountId, locale }) =>
-      ({ whatsAppAccountId, subjectKind: 'SCOPE', subjectId: copy.id, locale })) });
+      ({ whatsAppAccountId, subjectKind: 'PROFILE', subjectId: copy.id, locale })) });
     return copy;
 }
 
