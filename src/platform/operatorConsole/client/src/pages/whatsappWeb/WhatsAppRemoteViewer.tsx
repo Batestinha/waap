@@ -72,6 +72,7 @@ export function WhatsAppRemoteViewer(props: {
   const lastAutomaticReconnect = useRef<number | null>(null);
   const frameBoxRef = useRef<HTMLDivElement | null>(null);
   const keyboardBridgeRef = useRef<HTMLTextAreaElement | null>(null);
+  const displayStopped = useRef(false);
   const compositionRef = useRef(false);
   const ignoreMouseUntilRef = useRef(0);
   const buttonDownRef = useRef(false);
@@ -490,7 +491,8 @@ export function WhatsAppRemoteViewer(props: {
       {canSendInput ? <Tooltip title="Show keyboard"><Button variant="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
       {((capabilities.display && previewReady) || capabilities.sound || capabilities.microphone) && connection && !props.paused
         ? <WhatsAppWebMedia key={'media:' + viewerId + connection + status?.display} viewerId={viewerId} controller={canSendInput}
-            capabilities={{ ...capabilities, display: capabilities.display && previewReady }} target={frameBoxRef.current} events={workspaceEvents} /> : null}
+            capabilities={{ ...capabilities, display: capabilities.display && previewReady }} displayStopped={displayStopped}
+            target={frameBoxRef.current} events={workspaceEvents} /> : null}
       {status?.running && connection && !props.paused && <WhatsAppWebTools key={'tools:' + viewerId + connection + status.display}
         viewerId={viewerId} controller={canSendInput} imageClipboard={capabilities.imageClipboard} android={onDevice}
         surface={frameBoxRef.current} />}

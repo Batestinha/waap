@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert, Button, Popover, Space } from '#ui';
 import { AudioLines } from '../../components/ActionSymbols';
@@ -12,12 +12,12 @@ type Channel = { kind: Kind; lifetime: AbortController; source?: MediaStream; pc
   id?: string; renewal?: number; watch?: number; deadline?: number; active?: boolean; frameAt?: number };
 type Session = { id: string; iceServers: RTCIceServer[]; renewIceAfterMs: number; relayOnly: boolean };
 
-export function WhatsAppWebMedia({ viewerId, controller, target, events, capabilities }: {
+export function WhatsAppWebMedia({ viewerId, controller, target, events, capabilities, displayStopped }: {
   viewerId: string;
   capabilities: { display: boolean; sound: boolean; microphone: boolean }; controller: boolean; target: HTMLElement | null; events: EventTarget;
+  displayStopped: RefObject<boolean>;
 }) {
   const channels = useRef(new Map<Kind, Channel>()).current;
-  const displayStopped = useRef(false);
   const displayRecovery = useRef<number | undefined>(undefined);
   const lastDisplayRecovery = useRef<number | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -206,17 +206,23 @@ export function WhatsAppWebMedia({ viewerId, controller, target, events, capabil
   }
   const active = [...channels.values()].filter(channel => channel.kind !== 'display').map(channel =>
     channel.kind === 'microphone' ? (channel.active ? 'Microphone on' : 'Microphone connecting') : labels[channel.kind]);
+  function toggleDisplay() {
+    displayStopped.current = !displayStopped.current;
+    if (!displayStopped.current) { startDisplay(); return; }
+    window.clearTimeout(displayRecovery.current);
+    const channel = channels.get('display');
+    if (channel) close(channel);
+    else changed();
+    setError('');
+  }
   return <>
     <Popover trigger="click" title="Viewer media" content={<Space direction="vertical">
-      {(['sound', 'microphone', 'display'] as const).filter(kind => capabilities[kind]).map(kind => <Button key={kind} aria-label={(channels.has(kind) ? 'Stop ' : 'Start ') + labels[kind]} disabled={kind !== 'display' && !controller}
-        aria-pressed={channels.has(kind)} onClick={() => {
-          if (kind === 'display') {
-            displayStopped.current = channels.has('display');
-            window.clearTimeout(displayRecovery.current);
-          }
-          void toggle(kind);
-        }}>
-        {channels.has(kind) ? 'Stop ' : 'Start '}{labels[kind]}</Button>)}
+      {(['sound', 'microphone', 'display'] as const).filter(kind => capabilities[kind]).map(kind => {
+        const enabled = kind === 'display' ? !displayStopped.current : channels.has(kind);
+        const label = (enabled ? 'Stop ' : 'Start ') + labels[kind];
+        return <Button key={kind} aria-label={label} disabled={kind !== 'display' && !controller}
+          aria-pressed={enabled} onClick={() => kind === 'display' ? toggleDisplay() : void toggle(kind)}>{label}</Button>;
+      })}
       {channels.has('sound') && <Button onClick={() => void audio.current?.play().then(() => setError('')).catch(() => setError('Playback is unavailable.'))}>Play sound</Button>}
       {error && <Alert tone="warning" title={error} />}
     </Space>}><Button size="small" variant="text" icon={<AudioLines size={16}/>} aria-label="Viewer media">
