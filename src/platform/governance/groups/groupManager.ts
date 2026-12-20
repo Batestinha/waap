@@ -289,7 +289,7 @@ export class GroupManager {
           where: { runtimeBindingId: this.runtimeBindingId, chatId: normalizedChatId },
           data: { displayName }
         }),
-        tx.waChatArchiveScopeLink.updateMany({
+        tx.waChatArchiveUnitLink.updateMany({
           where: {
             whatsAppAccountId: this.whatsAppAccountId,
             runtimeBindingId: this.runtimeBindingId,
@@ -1377,7 +1377,7 @@ export class GroupManager {
       await Promise.all([
         tx.groupRegistry.update({ where: { id: groupId }, data: { displayName: normalized } }),
         tx.waChat.updateMany({ where: { runtimeBindingId: group.runtimeBindingId, chatId }, data: { displayName: normalized } }),
-        tx.waChatArchiveScopeLink.updateMany({
+        tx.waChatArchiveUnitLink.updateMany({
           where: { runtimeBindingId: group.runtimeBindingId, chatId, validUntil: null },
           data: { displayName: normalized }
         })
@@ -1971,7 +1971,7 @@ export class GroupManager {
         }, select: { id: true } });
         if (obsolete.length) {
           const id = { in: obsolete.map(row => row.id) };
-          if (await tx.assistantPersonalityRoom.count({ where: { scopeGroupId: id } }))
+          if (await tx.assistantPersonalityRoom.count({ where: { chatProfileId: id } }))
             throw new Error('Review historical voice rooms before moving this chat.');
           await tx.chatProfile.deleteMany({ where: { id } });
           await tx.operationalAssignment.updateMany({ where: { targetId: group.chatId, active: true },

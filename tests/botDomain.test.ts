@@ -231,7 +231,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const swap = (accountId: string, revision: number) => changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId, revision });
     await swap(a.id, 1);
     const unit = await db.unit.findFirstOrThrow({ where: { ownerBotId: bot.id } });
-    const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
+    const voice = await db.assistantUnitPersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
     await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
     await expect(swap(b.id, 1)).rejects.toThrow();
     const outbox = await db.outboxMessage.create({ data: {
@@ -355,7 +355,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
         runtimeBindingId: a.id, chatProfiles: { create: { botProfileId: profile.id, directlyAttached: true } } } });
       const access = await db.identityAccessRecord.create({ data: { runtimeBindingId: a.id, identityId: person.actor,
         plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: group.id, unitId: unit.id } });
-      const voice = await db.assistantScopePersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'REVIEW' } });
+      const voice = await db.assistantUnitPersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'REVIEW' } });
       expect(await receive(chatId, '/join')).toBe(true);
       const command = replies.at(-1)!.match(/\/confirm w1-\w+/)![0];
       return { unit, access, command, voice };

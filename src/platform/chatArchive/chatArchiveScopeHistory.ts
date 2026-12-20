@@ -62,7 +62,7 @@ export async function backfillChatArchiveScopeHistory(input: { db: PrismaClient;
     db.waChat.findMany({ where: { runtimeBindingId, context: 'GROUP' }, select: { chatId: true, groupId: true } }),
     db.groupRegistry.findMany({ where: { runtimeBindingId }, select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, updatedAt: true } }),
     db.auditLog.findMany({ where: { action: { in: ['group.deletedFromManagement', 'group.unenrolled'] }, OR: [{ group: { is: { runtimeBindingId } } }, { targetJson: { path: ['runtimeBindingId'], equals: runtimeBindingId } }] }, select: { id: true, groupId: true, action: true, createdAt: true, targetJson: true } }),
-    db.waChatArchiveScopeLink.findMany({ where: { runtimeBindingId, whatsAppAccountId }, select: { chatId: true, unitId: true, evidenceKey: true } })
+    db.waChatArchiveUnitLink.findMany({ where: { runtimeBindingId, whatsAppAccountId }, select: { chatId: true, unitId: true, evidenceKey: true } })
   ]);
   const memberChats = await db.unitChat.findMany({ where: { chatId: { in: groups.map(group => group.chatId) } }, select: { chatId: true, unitId: true } });
   const units = new Map(memberChats.map(chat => [chat.chatId, chat.unitId]));
@@ -70,7 +70,7 @@ export async function backfillChatArchiveScopeHistory(input: { db: PrismaClient;
     groups: groups.map(group => ({ ...group, unitIds: units.has(group.chatId) ? [units.get(group.chatId)!] : [] })), audits });
   const existingAssociations = new Set(existing.map(link => `${link.chatId}\0${link.unitId}`));
   const candidates = recovered.links.filter(link => link.provenance.startsWith('audit:') && !existingAssociations.has(`${link.chatId}\0${link.unitId}`));
-  const result = await db.waChatArchiveScopeLink.createMany({ data: candidates, skipDuplicates: true });
+  const result = await db.waChatArchiveUnitLink.createMany({ data: candidates, skipDuplicates: true });
   const known = new Set([...existing.map(link => link.chatId), ...recovered.links.map(link => link.chatId)]);
   const ambiguous = new Set(recovered.unresolvedChatIds.filter(chatId => recovered.links.some(link => link.chatId === chatId)));
   return { inserted: result.count, unresolvedChatIds: chats.map(chat => chat.chatId).filter(chatId => !known.has(chatId) || ambiguous.has(chatId)).sort() };

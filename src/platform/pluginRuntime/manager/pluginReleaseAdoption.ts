@@ -260,7 +260,7 @@ async function lockAdoptionState(tx: Prisma.TransactionClient, targeted: boolean
     return;
   }
   // Static table names; serializes metadata and every protected state writer.
-  await tx.$executeRaw(Prisma.sql`LOCK TABLE "PluginInstallation", "PluginInstance", "PluginIdentityConfig", "Scope", "ScopeGroup",
+  await tx.$executeRaw(Prisma.sql`LOCK TABLE "PluginInstallation", "PluginInstance", "PluginIdentityConfig", "BotProfile", "ChatProfile",
     "PluginDataRecord", "PluginDataMigration", "LanguagePackInstallation", "LocalePreference", "BotSetting", "RuntimeSetting" IN SHARE ROW EXCLUSIVE MODE`);
 }
 

@@ -107,7 +107,7 @@ export interface ScopeTransferHostRoles {
   registrationSender: boolean;
 }
 
-export async function planScopeAccountTransfer(db: Prisma.TransactionClient, input: {
+export async function planUnitAccountTransfer(db: Prisma.TransactionClient, input: {
   unitId: string; toBindingId: string;
   /** The console's view of each binding's host roles; absent in tools without access to the env files. */
   hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
@@ -198,7 +198,7 @@ export async function planScopeAccountTransfer(db: Prisma.TransactionClient, inp
     db.identityAccessRecord.count({ where: sourceScoped }),
     db.flowSession.count({ where: { ...sourceScoped, status: 'ACTIVE' } }),
     db.workflowRun.count({ where: { ...sourceScoped, status: { notIn: ['completed', 'failed', 'cancelled'] } } }),
-    db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: from.bindingId, unitId: scope.id, validUntil: null } })
+    db.waChatArchiveUnitLink.count({ where: { runtimeBindingId: from.bindingId, unitId: scope.id, validUntil: null } })
   ]);
   const body = {
     schemaVersion: 1 as const,
@@ -223,7 +223,7 @@ export async function planScopeAccountTransfer(db: Prisma.TransactionClient, inp
 const remapIds = (value: unknown, map: Map<string, string>): unknown =>
   Array.isArray(value) ? value.map((id) => (typeof id === 'string' ? map.get(id) ?? id : id)) : value;
 
-export async function applyScopeAccountTransfer(db: Db, input: {
+export async function applyUnitAccountTransfer(db: Db, input: {
   unitId: string;
   toBindingId: string;
   /** The fingerprint of the plan the operator reviewed. */
@@ -236,10 +236,10 @@ export async function applyScopeAccountTransfer(db: Db, input: {
 }): Promise<ScopeTransferReceipt> {
   const now = input.now ?? new Date();
   return db.$transaction(async (tx) => {
-    const plan = await planScopeAccountTransfer(tx, input);
+    const plan = await planUnitAccountTransfer(tx, input);
     if (plan.fingerprint !== input.fingerprint) throw new Error('The unit changed after the plan was reviewed. Review the current plan.');
     if (plan.blockers.length) throw new Error(plan.blockers.join(' '));
-    const record = await tx.scopeAccountTransfer.create({
+    const record = await tx.unitAccountTransfer.create({
       data: {
         unitId: plan.unitId, fromAccountId: plan.from.accountId, toAccountId: plan.to.accountId,
         fromBindingId: plan.from.bindingId, toBindingId: plan.to.bindingId, status: 'applying',
@@ -326,8 +326,8 @@ export async function applyScopeAccountTransfer(db: Db, input: {
     await tx.actionRateLimit.updateMany({ where: { id: { in: await ids('ActionRateLimit', tx.actionRateLimit.findMany({ where: bindingScoped, select: { id: true } })) } }, data: rebind });
     receipt.droppedAccessRecords = (await tx.identityAccessRecord.deleteMany({ where: bindingScoped })).count;
     // The scope's archive settings (bot messages, commands, member access, website notice) go with it.
-    // 5. Archive: the ScopeGroup triggers closed the source's archive links and opened the target's
-    await tx.scopeAccountTransfer.update({ where: { id: record.id }, data: {
+    // 5. Archive: the ChatProfile triggers closed the source's archive links and opened the target's
+    await tx.unitAccountTransfer.update({ where: { id: record.id }, data: {
       status: 'applied', appliedAt: now, receiptJson: receipt as unknown as Prisma.InputJsonValue
     } });
     await tx.auditLog.create({ data: { action: 'scope.account_transfer.applied',
@@ -343,14 +343,14 @@ export async function applyScopeAccountTransfer(db: Db, input: {
  * changed get their previous state back; groups it created are left observed. Moving the links back
  * closes the target's archive links and opens new ones for the source (archive triggers).
  */
-export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: string; actor: string; reason: string; now?: Date | undefined }): Promise<{ transferId: string; rolledBackAt: string }> {
+export async function rollbackUnitAccountTransfer(db: Db, input: { transferId: string; actor: string; reason: string; now?: Date | undefined }): Promise<{ transferId: string; rolledBackAt: string }> {
   const now = input.now ?? new Date();
   return db.$transaction(async (tx) => {
-    const record = await tx.scopeAccountTransfer.findUniqueOrThrow({ where: { id: input.transferId } });
+    const record = await tx.unitAccountTransfer.findUniqueOrThrow({ where: { id: input.transferId } });
     if (record.status !== 'applied' || !record.receiptJson) throw new Error(`Transfer ${record.id} is ${record.status}; only an applied transfer can be rolled back.`);
     const receipt = record.receiptJson as unknown as ScopeTransferReceipt;
     const fromBinding = await tx.runtimeBinding.findUniqueOrThrow({ where: { id: record.fromBindingId }, select: { account: { select: { identityId: true } } } });
-    const later = await tx.scopeAccountTransfer.findFirst({ where: { unitId: record.unitId, status: 'applied', appliedAt: { gt: record.appliedAt! } }, select: { id: true } });
+    const later = await tx.unitAccountTransfer.findFirst({ where: { unitId: record.unitId, status: 'applied', appliedAt: { gt: record.appliedAt! } }, select: { id: true } });
     if (later) throw new Error('A later transfer must be rolled back first.');
     await tx.unit.update({ where: { id: record.unitId, whatsAppAccountId: record.toAccountId }, data: { whatsAppAccountId: record.fromAccountId } });
     if (!receipt.unitTransfer) {
@@ -391,7 +391,7 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
       await tx.assistantVoiceAssignment.deleteMany({ where: { ...key, assignedAt: new Date(assignedAt) } });
     }
     if (receipt.personality && fromBinding.account?.identityId) {
-      await tx.assistantScopePersonality.update({ where: { id: receipt.personality.id }, data: { botIdentityId: receipt.personality.botIdentityId } });
+      await tx.assistantUnitPersonality.update({ where: { id: receipt.personality.id }, data: { botIdentityId: receipt.personality.botIdentityId } });
     }
     // Target rows the transfer created stay (snapshots and chats may point at them by now); when
     // nothing links them any more, the target bot only observes them.
@@ -400,7 +400,7 @@ export async function rollbackScopeAccountTransfer(db: Db, input: { transferId: 
         await tx.groupRegistry.update({ where: { id }, data: { managementMode: ManagementMode.OBSERVE, ...(receipt.unitTransfer ? { standsAside: true } : {}) } });
       }
     }
-    await tx.scopeAccountTransfer.update({ where: { id: record.id }, data: { status: 'rolled-back', rolledBackAt: now } });
+    await tx.unitAccountTransfer.update({ where: { id: record.id }, data: { status: 'rolled-back', rolledBackAt: now } });
     await tx.auditLog.create({ data: { action: 'scope.account_transfer.rolled_back',
       targetJson: { unitId: record.unitId, transferId: record.id } as Prisma.InputJsonValue, metadataJson: { actor: input.actor, reason: input.reason } } });
     return { transferId: record.id, rolledBackAt: now.toISOString() };

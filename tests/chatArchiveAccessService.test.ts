@@ -13,7 +13,7 @@ function fixture(groups: ReturnType<typeof group>[], manifests = [provider], ena
   const db = {
     groupRegistry: { findMany: vi.fn().mockResolvedValueOnce([{ chatId: 'own' }]).mockResolvedValue(groups) },
     unit: { findMany: vi.fn(async () => [{ id: 'unit', chats: groups }]) },
-    waChatArchiveScopeLink: { findMany: vi.fn(async () => history) },
+    waChatArchiveUnitLink: { findMany: vi.fn(async () => history) },
     pluginInstance: { findMany: vi.fn(async () => [{ botProfileId: 'profile' }]) }
   };
   const query = vi.fn(async () => ({ chatIds: [...groups.map(row => row.chatId), ...history.map(link => link.chatId), 'outside'] }));
@@ -84,7 +84,7 @@ describe('archive membership', () => {
       { chatId: 'moved-out', member: false, hidden: false },
       { chatId: 'moved-hidden', member: false, hidden: true }
     ]));
-    expect(h.db.waChatArchiveScopeLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { unitId: 'unit', chatId: { notIn: ['own'] } } }));
+    expect(h.db.waChatArchiveUnitLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { unitId: 'unit', chatId: { notIn: ['own'] } } }));
     // Former chats alone never make someone a member of the unit.
     const alone = fixture([group('own', false)] as never, [provider], true, [{ chatId: 'moved-out', isHidden: null, validUntil: new Date() }]);
     expect(await alone.read(['member'])).toEqual(new Set());

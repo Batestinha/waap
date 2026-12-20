@@ -161,14 +161,14 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(active.practices).toEqual([expect.objectContaining({ key: 'worked_example', kind: 'reply', established: true, people: 2, days: 2 })]);
     const paused = await service.update(ctx, { ...target, expected: active.expected, mode: 'PAUSED' }, actor);
     expect(paused.practices).toEqual(active.practices);
-    const legacy = await db.assistantPersonalityRoom.create({ data: { ...a, scopeGroupId: origin.linkId, mode: 'LOCAL' } });
+    const legacy = await db.assistantPersonalityRoom.create({ data: { ...a, chatProfileId: origin.linkId, mode: 'LOCAL' } });
     await db.assistantPracticeEvidence.create({ data: { roomId: legacy.id, sourceKey: 'old', memberKey: 'one', practice: 'next_step', weight: 1, occurredAt: new Date() } });
     const forget = { ...target, expected: paused.expected, mode: 'FORGET' };
     await expect(service.update(ctx, forget, actor)).rejects.toThrow();
     expect((await service.update(ctx, { ...forget, confirm: true }, actor)).mode).toBe('OFF');
     expect(await first.store.groupProfile(a)).toBeUndefined();
     expect(await first.store.groupProfile(neighbor.a)).toBeUndefined();
-    expect(await db.assistantScopeEvidence.count({ where: { profileId: paused.expected!.id } })).toBe(0);
+    expect(await db.assistantUnitEvidence.count({ where: { profileId: paused.expected!.id } })).toBe(0);
     expect(await db.assistantPracticeEvidence.count({ where: { roomId: legacy.id } })).toBe(0);
     expect((await service.state({ ...ctx, unitId: elsewhere.a.unitId })).mode).toBe('OFF');
     const log = await db.auditLog.findMany({ where: { unitId: ctx.unitId, action: 'operator_console.assistant.personality' } });
@@ -225,13 +225,13 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(await first.store.address(unit.id, elsewhere.a.groupWid)).toBeUndefined();
     expect(await second.store.address(unit.id, a.groupWid)).toBeUndefined();
     const style = { tone: 'professional', emoji: 'off' };
-    await db.assistantScopePersonality.create({ data: { ownerBotId: first.persistent.id, unitId: unit.id, mode: 'REVIEW', replyStyle: style } });
+    await db.assistantUnitPersonality.create({ data: { ownerBotId: first.persistent.id, unitId: unit.id, mode: 'REVIEW', replyStyle: style } });
     expect(await first.store.replyStyle(unit.id, first.bot, { groupWid: a.groupWid })).toEqual(style);
     expect(await first.store.replyStyle(unit.id, first.bot, { memberIdentityId: member.identityId })).toEqual(style);
     expect(await first.store.replyStyle(unit.id, first.bot, { groupWid: elsewhere.a.groupWid })).toBeUndefined();
     // Learning modes are kept for the bot and unit, read back through the unit in the room and in a member PM.
     expect(await first.store.configure(address!, 'ACTIVE')).toBe(true);
-    expect(await db.assistantScopePersonality.findMany({ where: { ownerBotId: first.persistent.id }, select: { unitId: true, mode: true } }))
+    expect(await db.assistantUnitPersonality.findMany({ where: { ownerBotId: first.persistent.id }, select: { unitId: true, mode: true } }))
       .toEqual([{ unitId: unit.id, mode: 'ACTIVE' }]);
     expect(await first.store.groupProfile(address!)).toMatchObject({ mode: 'ACTIVE' });
     expect(await first.store.memberProfile(unit.id, member.identityId, first.bot)).toMatchObject({ mode: 'ACTIVE' });
@@ -248,7 +248,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       configJson: { replyStyle: { tone: 'professional', emoji: 'off', warmth: 'default' } }
     } });
     const style = { tone: 'professional', emoji: 'off' };
-    await db.assistantScopePersonality.create({ data: { ownerBotId: first.persistent.id, unitId: a.unitId, mode: 'REVIEW', replyStyle: style } });
+    await db.assistantUnitPersonality.create({ data: { ownerBotId: first.persistent.id, unitId: a.unitId, mode: 'REVIEW', replyStyle: style } });
     const current = () => first.store.replyStyle(a.unitId, first.bot, { memberIdentityId: member.identityId });
     expect(await current()).toEqual(style);
     expect(await first.store.replyStyle(a.unitId, first.bot, { groupWid: other.a.groupWid })).toEqual(style);
@@ -296,11 +296,11 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       await db.waMessage.create({ data: { ...data, waMsgId, searchDocument: { create: {
         ...data, bodyText, searchText: '', bodyLength: bodyText.length, paginationTimestamp: now
       } } } });
-      await db.assistantScopeEvidence.create({ data: { profileId: owner === first ? voice : secondVoice, sourceKey: (owner === first ? '1' : '2').repeat(64),
+      await db.assistantUnitEvidence.create({ data: { profileId: owner === first ? voice : secondVoice, sourceKey: (owner === first ? '1' : '2').repeat(64),
         memberKey: label, practice: 'worked_example', weight: 2, occurredAt: now, sourceChatId: address.groupWid, sourceMessageId: waMsgId,
         sourceBotIdentityId: owner.bot, sourceUnitId: address.unitId } });
     }
-    await db.assistantScopePersonality.updateMany({ where: { id: { in: [voice, secondVoice] } }, data: {
+    await db.assistantUnitPersonality.updateMany({ where: { id: { in: [voice, secondVoice] } }, data: {
       summary: [{ practice: 'worked_example', people: 2, days: 1, score: 4, span: 0 }]
     } });
     const evidence = { profileId: voice, practice: 'worked_example', view: 'all' };
@@ -322,9 +322,9 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect((await service.state(cb)).conversationLearning).not.toBeNull();
     expect(await db.assistantHumourCandidate.count({ where: { profileId: secondVoice, sourceBotIdentityId: second.bot } })).toBe(1);
     await apply(ca, first.bot, { mode: 'FORGET', confirm: true });
-    expect(await db.assistantScopeEvidence.count({ where: { profileId: voice, sourceBotIdentityId: first.bot } })).toBe(0);
+    expect(await db.assistantUnitEvidence.count({ where: { profileId: voice, sourceBotIdentityId: first.bot } })).toBe(0);
     expect((await service.evidence(cb, { ...evidence, profileId: secondVoice })).total).toBe(1);
-    await db.assistantScopePersonality.delete({ where: { id: secondVoice } });
+    await db.assistantUnitPersonality.delete({ where: { id: secondVoice } });
   });
 
   it('learns across enrolled groups, applies the same habits in current member PMs, and isolates bots and scopes', async () => {
@@ -341,7 +341,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await record(first.store, sibling.a, 1, 'Here is the plan.', 'What is still open?', 'one');
     const profile = (await first.store.groupProfile(sibling.a))!;
     expect(profile.summary[0]?.people).toBe(1);
-    expect(await db.assistantScopeEvidence.count({ where: { profileId: profile.id } })).toBe(2);
+    expect(await db.assistantUnitEvidence.count({ where: { profileId: profile.id } })).toBe(2);
     await record(first.store, sibling.a, 2, 'Here is the plan.', 'What is still open?', 'two');
     expect((await reply(first.store, sibling.a, neutral)).text).toBe(neutral);
     await first.store.configure(sibling.a, 'ACTIVE');
@@ -473,14 +473,14 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const undone = await service.update(ctx, undo, actor);
     expect(undone.imports).toEqual([]);
     expect(undone.practices).toEqual([expect.objectContaining({ score: -1 })]);
-    expect((await db.assistantScopeEvidence.findMany({ where: { profileId: room.id } }))).toHaveLength(1);
+    expect((await db.assistantUnitEvidence.findMany({ where: { profileId: room.id } }))).toHaveLength(1);
     const recheck = { ...current, expected: active.expected };
     const reviewed = await service.preview(ctx, recheck);
     const unverified = reviewed.examples.find(e => e.kind === 'unverified')!;
     await db.waMessageSearchDocument.update({ where: { waMessageId: (await db.waMessage.findUniqueOrThrow({
       where: { runtimeBindingId_waMsgId: { runtimeBindingId: ctx.runtimeBindingId, waMsgId: 'owned' } } })).id }, data: { redactedAt: new Date() } });
     await expect(service.update(ctx, { ...recheck, mode: 'IMPORT', selected: [unverified.id], confirm: true }, actor)).rejects.toMatchObject({ statusCode: 409 });
-    await db.assistantScopePersonality.update({ where: { id: active.expected!.id }, data: { replyStyle: { tone: 'professional' } } });
+    await db.assistantUnitPersonality.update({ where: { id: active.expected!.id }, data: { replyStyle: { tone: 'professional' } } });
     await expect(service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH' }, actor)).rejects.toThrow();
     const reset = await service.update(ctx, { ...bot, expected: active.expected, mode: 'START_FRESH', confirm: true }, actor);
     expect(reset).toMatchObject({ mode: 'ACTIVE', practices: [], imports: [], historyGroupIds: filter.groupIds });
@@ -652,7 +652,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const worker = () => new AssistantSemanticHumourWorker(db, {} as AppConfig, runtimeBindingId, owner.accountId, () => owner.bot, createClassifier);
     await Promise.all([worker().advance(...call), worker().advance(...call)]);
     expect(providerCalls).toEqual(['ollama']);
-    const semanticRows = () => db.assistantScopeEvidence.findMany({ where: { profileId: expected.id, semanticCandidateId: { not: null } } });
+    const semanticRows = () => db.assistantUnitEvidence.findMany({ where: { profileId: expected.id, semanticCandidateId: { not: null } } });
     expect(await semanticRows()).toMatchObject([{ practice: 'humour|style|dry', sourceMessageId: first.waMsgId, weight: 2 }]);
     expect((await service.state(ctx)).practices).toContainEqual(expect.objectContaining({ key: 'humour|style|dry', people: 1, established: false }));
     expect((await service.evidence(ctx, { profileId: expected.id, practice: 'humour|style|dry' })).entries[0])
@@ -802,8 +802,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const setting = { whatsAppAccountId_key: conversationSetting(owner.accountId, a.unitId, owner.bot) };
     const { voiceReplayThrough, ...legacy } = readConversationSetting((await db.runtimeSetting.findUniqueOrThrow({ where: setting })).valueJson)!;
     await db.runtimeSetting.update({ where: setting, data: { valueJson: legacy } });
-    await db.assistantScopeEvidence.deleteMany({ where: { profileId: query.profileId, practice: { startsWith: 'expression|' } } });
-    await db.assistantScopeEvidence.updateMany({ where: { profileId: query.profileId }, data: { sourceMessageId: null, sourceChatId: null } });
+    await db.assistantUnitEvidence.deleteMany({ where: { profileId: query.profileId, practice: { startsWith: 'expression|' } } });
+    await db.assistantUnitEvidence.updateMany({ where: { profileId: query.profileId }, data: { sourceMessageId: null, sourceChatId: null } });
     expect((await service.evidence(ctx, query)).entries.every(item => item.kind === 'record')).toBe(true);
     expect(await learner.advance()).toBe(true);
     expect(await learner.advance()).toBe(true);
@@ -829,7 +829,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       .toContainEqual({ use: 'greeting', wording: 'boas', members: 3, days: 4 });
     await db.sensitiveMessageSuppression.create({ data: { runtimeBindingId: ctx.runtimeBindingId, providerMessageId: 'normal-message', purpose: 'test' } });
     expect((await service.evidence(ctx, { ...query, practice: 'conversation|stickers_as_replies' })).entries.every(e => e.kind === 'record')).toBe(true);
-    await db.assistantScopePersonality.update({ where: { id: (await service.state(ctx)).expected!.id }, data: { replyStyle: { emoji: 'off' } } });
+    await db.assistantUnitPersonality.update({ where: { id: (await service.state(ctx)).expected!.id }, data: { replyStyle: { emoji: 'off' } } });
     expect(await owner.store.replyStyle(a.unitId, owner.bot, { groupWid: a.groupWid })).toEqual({ ...applied, stickerUse: 'replies', emoji: 'off' });
     const expected = (await service.state(ctx)).expected;
     const reset = await service.update(ctx, { ...target, expected, mode: 'START_FRESH', confirm: true }, 'operator');
@@ -843,7 +843,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const owner = await identity(), home = await owner.group('evidence-home'), elsewhere = await owner.group('evidence-elsewhere');
     const ctx = { unitId: home.a.unitId, runtimeBindingId: owner.runtimeBindingId };
     const service = new AssistantPersonalityService(db), practice = 'conversation|warm';
-    const profile = await db.assistantScopePersonality.create({ data: { ownerBotId: owner.persistent.id, unitId: ctx.unitId, mode: 'REVIEW',
+    const profile = await db.assistantUnitPersonality.create({ data: { ownerBotId: owner.persistent.id, unitId: ctx.unitId, mode: 'REVIEW',
       summary: [{ practice, people: 6, days: 5, span: 6, score: 19 }] } });
     const query = { profileId: profile.id, practice, view: 'all' };
     const when = new Date();
@@ -861,7 +861,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       return { profileId: profile.id, sourceBotIdentityId: owner.bot, sourceUnitId: ctx.unitId, sourceKey: n.toString(16).padStart(64, '0'), memberKey: 'member' + n, practice,
         weight: n === 24 ? 0 : n === 23 ? -2 : 2, occurredAt: when, sourceMessageId: chat, sourceChatId: chat };
     });
-    await db.assistantScopeEvidence.createMany({ data: entries });
+    await db.assistantUnitEvidence.createMany({ data: entries });
     const first = await service.evidence(ctx, query);
     expect(first.total).toBe(24);
     expect(first.entries).toHaveLength(20);

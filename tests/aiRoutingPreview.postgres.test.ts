@@ -19,7 +19,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
   const approvals: string[] = [];
   let ownsBudget = false;
   afterAll(async () => {
-    await db.assistantScopePersonality.deleteMany({ where: { ownerBotId: owner } });
+    await db.assistantUnitPersonality.deleteMany({ where: { ownerBotId: owner } });
     await db.unit.deleteMany({ where: { id: unit } });
     await db.bot.deleteMany({ where: { id: owner } });
     await db.botProfile.deleteMany({ where: { id: { in: [scope, parent] } } });
@@ -67,7 +67,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     expect(JSON.stringify(first)).not.toContain('test-secret-marker');
     expect((await scoped({ sourceLocale: 'pt-PT', targetLocale: 'en' })).routes[1]?.status).toBe('Stored wording');
     expect(first.scope).toEqual({ name: 'Example scope' });
-    const profile = await db.assistantScopePersonality.create({ data: { ownerBotId: owner, unitId: unit, mode: 'REVIEW' } });
+    const profile = await db.assistantUnitPersonality.create({ data: { ownerBotId: owner, unitId: unit, mode: 'REVIEW' } });
     await db.runtimeSetting.create({ data: { ...conversationSetting(account, unit, bot),
       valueJson: newConversationLearning(unit, profile.id, now, false) } });
     const key = semanticHumourSetting(account, unit, bot);

@@ -3965,7 +3965,7 @@ export class OperatorConsoleOperationsService {
   private async crewArchiveReader(context: SelectedRuntimeContext, crew?: Crew) {
     // Applied transfers and the actual archive roster together determine the scope.
     // Read them before sharing either archive ownership resolution or message counts.
-    const transfers = await this.db.scopeAccountTransfer.findMany({
+    const transfers = await this.db.unitAccountTransfer.findMany({
       where: { status: 'applied', appliedAt: { not: null } },
       select: { id: true, appliedAt: true },
       orderBy: { id: 'asc' }

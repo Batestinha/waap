@@ -1,4 +1,4 @@
-import type { AssistantScopeLearningMode } from '@prisma/client';
+import type { AssistantUnitLearningMode } from '@prisma/client';
 import type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
 export type { NotificationCategory, NotificationPreferencesResponse } from './notificationPolicy';
 import type { semanticHumourState } from './assistantSemanticHumourState';
@@ -58,7 +58,7 @@ export interface ConsolePersonalityState {
   };
   bot: { identityId: string | null; label: string };
   scope: { id: string; name: string };
-  mode: AssistantScopeLearningMode | 'OFF';
+  mode: AssistantUnitLearningMode | 'OFF';
   groups: Array<{ id: string; label: string; retired: boolean }>;
   historyGroupIds: string[];
   semanticHumour?: Awaited<ReturnType<typeof semanticHumourState>>;

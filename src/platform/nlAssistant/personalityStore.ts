@@ -52,12 +52,12 @@ export async function setPersonalityMode(db: Prisma.TransactionClient, key: Pers
   if (mode === 'FORGET') {
     const chats = await db.unitChat.findMany({ where: { unitId: owner.unitId }, select: { chatId: true } });
     await db.assistantPersonalityRoom.deleteMany({ where: { botIdentityId: key.botIdentityId, groupWid: { in: chats.map(c => c.chatId) } } });
-    await db.assistantScopePersonality.deleteMany({ where: owner });
+    await db.assistantUnitPersonality.deleteMany({ where: owner });
     return;
   }
-  const current = await db.assistantScopePersonality.findUnique({ where: { ownerBotId_unitId: owner } });
+  const current = await db.assistantUnitPersonality.findUnique({ where: { ownerBotId_unitId: owner } });
   if (current?.mode === mode || (!current && mode === 'PAUSED')) return;
-  await db.assistantScopePersonality.upsert({ where: { ownerBotId_unitId: owner }, create: { ...owner, mode },
+  await db.assistantUnitPersonality.upsert({ where: { ownerBotId_unitId: owner }, create: { ...owner, mode },
     update: { mode, generation: { increment: 1 } } });
 }
 
@@ -191,17 +191,17 @@ export class AssistantPersonalityStore {
     const { sourceKey } = personalityEvidenceKeys(room.id, a.groupWid, actorId, true, target);
     const where = { profileId_sourceKey: { profileId: room.id, sourceKey } };
     const sourceWhere = { ...where.profileId_sourceKey, ...voiceSource(a) };
-    const prior = await this.db.assistantScopeEvidence.findFirst({ where: sourceWhere, select: { seededAt: true } });
+    const prior = await this.db.assistantUnitEvidence.findFirst({ where: sourceWhere, select: { seededAt: true } });
     if (!prior?.seededAt) return;
     const removed = withdrawn || !['👍', '👎', '❤️', '❤'].includes(emoji);
     const change = { reaction: true, occurredAt: at.getTime(), feedback: emoji, removed };
     await this.db.$transaction(async tx => {
-      const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality"
+      const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantUnitPersonality"
         WHERE id = ${room.id} AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
       if (!locked || !await voiceIsCurrent(tx, a, room.id) || a.botIdentityId !== this.ownIdentity() || !await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
-      const vote = await tx.assistantScopeEvidence.findFirst({ where: sourceWhere });
+      const vote = await tx.assistantUnitEvidence.findFirst({ where: sourceWhere });
       if (!vote?.seededAt || !vote.practice || !newerFeedback(change, vote)) return;
-      await tx.assistantScopeEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at,
+      await tx.assistantUnitEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at,
         sourceChatId: a.groupWid, sourceMessageId } });
       await refreshPersonalitySummary(tx, room.id, practiceSummary(locked.summary), [vote.practice]);
     });
@@ -215,32 +215,32 @@ export class AssistantPersonalityStore {
     const feedback = await this.ephemeral.get<PendingFeedback>(feedbackKey(token));
     if (!feedback || feedback.groupWid !== a.groupWid) return;
     const where = { profileId_sourceKey: { profileId: room.id, sourceKey: feedback.sourceKey } };
-    const current = await this.db.assistantScopeEvidence.findUnique({ where });
+    const current = await this.db.assistantUnitEvidence.findUnique({ where });
     if (current && (current.sourceBotIdentityId !== a.botIdentityId || current.sourceUnitId !== a.unitId)) return;
     if (!newerFeedback(feedback, current)) return;
     const signal = feedback.removed ? undefined : await interpret({ reply: feedback.reply, feedback: feedback.feedback, reaction: feedback.reaction ?? false });
     if (signal || feedback.reaction) {
       await this.db.$transaction(async tx => {
         // Serialize only actual changes, including withdrawal while a provider call is in flight.
-        const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantScopePersonality" WHERE id = ${room.id}
+        const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantUnitPersonality" WHERE id = ${room.id}
           AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || !await voiceIsCurrent(tx, a, room.id) || a.botIdentityId !== this.ownIdentity()) return;
         if (!await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
-        const previous = await tx.assistantScopeEvidence.findUnique({ where });
+        const previous = await tx.assistantUnitEvidence.findUnique({ where });
         if (previous && (previous.sourceBotIdentityId !== a.botIdentityId || previous.sourceUnitId !== a.unitId)) return;
         if (!newerFeedback(feedback, previous)) return;
         const vote = { memberKey: feedback.memberKey, practice: signal?.practice.toLowerCase() ?? (previous?.seededAt ? previous.practice : ''), weight: signal?.weight ?? 0, occurredAt: new Date(feedback.occurredAt),
           sourceChatId: feedback.groupWid, sourceMessageId: feedback.sourceMessageId ?? null };
-        await tx.assistantScopeEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...voiceSource(a), ...vote }, update: { ...vote, seedBatchId: null } });
+        await tx.assistantUnitEvidence.upsert({ where, create: { ...where.profileId_sourceKey, ...voiceSource(a), ...vote }, update: { ...vote, seedBatchId: null } });
         const affected = [...new Set([previous?.practice, vote.practice].filter((p): p is string => !!p))];
         if (affected.length) {
           // Retain the four latest days per member/practice and all votes still open to a reaction change.
           await tx.$executeRaw`WITH days AS (
-            SELECT DISTINCT practice, "occurredAt"::date AS day FROM "AssistantScopeEvidence"
+            SELECT DISTINCT practice, "occurredAt"::date AS day FROM "AssistantUnitEvidence"
             WHERE "profileId" = ${room.id} AND "memberKey" = ${feedback.memberKey} AND practice IN (${Prisma.join(affected)})
             AND "sourceBotIdentityId" = ${a.botIdentityId} AND "sourceUnitId" = ${a.unitId}
           ), ranked AS (SELECT *, dense_rank() OVER (PARTITION BY practice ORDER BY day DESC) AS position FROM days)
-          DELETE FROM "AssistantScopeEvidence" e USING ranked r WHERE e."profileId" = ${room.id}
+          DELETE FROM "AssistantUnitEvidence" e USING ranked r WHERE e."profileId" = ${room.id}
             AND e."memberKey" = ${feedback.memberKey} AND e.practice = r.practice AND e."occurredAt"::date = r.day
             AND e."sourceBotIdentityId" = ${a.botIdentityId} AND e."sourceUnitId" = ${a.unitId}
             AND r.position > 4 AND e."occurredAt" < (NOW() AT TIME ZONE 'UTC') - INTERVAL '8 days'`;
@@ -258,7 +258,7 @@ export async function refreshPersonalitySummary(tx: Prisma.TransactionClient, id
     WITH days AS (
       SELECT practice, "memberKey", "occurredAt"::date AS day,
         CASE WHEN practice LIKE 'humour|%' THEN max(weight) ELSE greatest(-3, least(3, sum(weight))) END AS score
-      FROM "AssistantScopeEvidence" WHERE "profileId" = ${id} ${affected ? Prisma.sql`AND practice IN (${Prisma.join(affected)})` : Prisma.empty} AND weight <> 0 GROUP BY 1,2,3
+      FROM "AssistantUnitEvidence" WHERE "profileId" = ${id} ${affected ? Prisma.sql`AND practice IN (${Prisma.join(affected)})` : Prisma.empty} AND weight <> 0 GROUP BY 1,2,3
     ), recent AS (
       SELECT *, row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY day DESC) AS position FROM days
     ), members AS (
@@ -292,6 +292,6 @@ export async function refreshPersonalitySummary(tx: Prisma.TransactionClient, id
     return count <= (bucket === 'reference' ? 12 : 40);
   });
   const encoded = JSON.stringify(merged);
-  await tx.$executeRaw`UPDATE "AssistantScopePersonality" SET summary = ${encoded}::jsonb
+  await tx.$executeRaw`UPDATE "AssistantUnitPersonality" SET summary = ${encoded}::jsonb
     WHERE id = ${id} AND summary IS DISTINCT FROM ${encoded}::jsonb`;
 }

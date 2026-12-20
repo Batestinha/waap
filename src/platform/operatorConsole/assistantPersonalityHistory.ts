@@ -194,7 +194,7 @@ export async function historyPreview(tx: Prisma.TransactionClient, binding: stri
   if (state.expected && votes.length) {
     const profileId = state.expected.id;
     const keys = votes.map(v => personalityEvidenceKeys(profileId, v.groupWid, v.actor, v.reaction, v.stanza).sourceKey);
-    const existing = await tx.assistantScopeEvidence.findMany({ where: { profileId, sourceKey: { in: keys } }, select: { sourceKey: true } });
+    const existing = await tx.assistantUnitEvidence.findMany({ where: { profileId, sourceKey: { in: keys } }, select: { sourceKey: true } });
     const found = new Set(existing.map(row => row.sourceKey));
     votes.forEach((v, i) => { v.example.alreadyCounted = found.has(keys[i]!); });
   }

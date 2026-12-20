@@ -62,7 +62,7 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
         // unit when the bot left) keep their history in the unit's archive, up to the day they left. Nobody is a verified
         // member of them; they count as visible unless last seen hidden, and the provider decides whether they are shared.
         const current = new Set([...unit.chats.map(link => link.chatId), ...evidence.map(group => group.chatId)]);
-        const history = await db.waChatArchiveScopeLink.findMany({ where: { unitId: unit.id, chatId: { notIn: [...current] } },
+        const history = await db.waChatArchiveUnitLink.findMany({ where: { unitId: unit.id, chatId: { notIn: [...current] } },
           select: { chatId: true, isHidden: true, validUntil: true }, orderBy: [{ validUntil: 'desc' }, { id: 'desc' }] });
         const former = new Map<string, boolean>();
         for (const link of history) if (!former.has(link.chatId)) former.set(link.chatId, link.isHidden === true);

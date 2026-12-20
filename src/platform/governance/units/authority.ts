@@ -63,7 +63,7 @@ export async function projectUnit(tx: Tx, unitId: string, invalidate = true) {
       }
       if (obsolete.length) {
         const id = { in: obsolete.map(p => p.id) };
-        if (await tx.assistantPersonalityRoom.count({ where: { scopeGroupId: id } }))
+        if (await tx.assistantPersonalityRoom.count({ where: { chatProfileId: id } }))
           throw new Error('Review historical voice rooms before detaching this bot.');
         await tx.chatProfile.deleteMany({ where: { id } });
       }

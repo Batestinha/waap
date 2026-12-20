@@ -46,7 +46,7 @@ function capabilities(db: PrismaClient, config: AppConfig, runtime: LoadedPlugin
     async profileVoice(unitId: string) {
       const bot = await db.bot.findUniqueOrThrow({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID }, select: { id: true } });
       const owner = { ownerBotId: bot.id, unitId };
-      return db.assistantScopePersonality.upsert({ where: { ownerBotId_unitId: owner },
+      return db.assistantUnitPersonality.upsert({ where: { ownerBotId_unitId: owner },
         create: { ...owner, mode: 'REVIEW' }, update: {}, select: { replyStyle: true } });
     },
     coreMessage: (key: string) => CORE_EN_MESSAGES[key],

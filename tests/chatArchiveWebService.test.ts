@@ -29,7 +29,7 @@ function harness(
     federatedSubjectLink: { findFirst: vi.fn(async () => actor as typeof actor | null), findMany: vi.fn(async () => [{ identityId: 'identity', identity: { wid: '111@c.us', aliases: [{ wid: 'own@lid' }] } }]) },
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
     unit: { findMany: vi.fn(async (_args?: unknown) => [{ id: 'scope', name: 'Community', chats: [{ chatId: 'serving@g.us' }] }] as Array<Record<string, unknown>>) },
-    waChatArchiveScopeLink: { findMany: vi.fn(async (_input: unknown) => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
+    waChatArchiveUnitLink: { findMany: vi.fn(async (_input: unknown) => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
     groupRegistry: { findFirst: vi.fn(async () => null as { chatId: string } | null), findMany: vi.fn(async (args: { select?: { chatProfiles?: unknown } }) => args.select?.chatProfiles ? [{ chatId: 'serving@g.us', chatProfiles: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }] : access.groups ?? []) },
     waChat: { findMany: vi.fn(async (_input: unknown) => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async (_input: unknown) => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null }) as Record<string, unknown> | null) },
     waMessageSearchDocument: { findFirst: vi.fn(async (_input: unknown) => null as Record<string, unknown> | null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
@@ -158,7 +158,7 @@ describe('archive web service authorization', () => {
     db.$queryRaw.mockResolvedValueOnce([{ chatId: 'group@g.us', count: 3,
       first: new Date('2026-08-01'), last: new Date('2026-11-30T17:00:00Z') }]);
     const result = await service.read(request({ op: 'chats', selection: { unitId: 'scope' } }));
-    expect(db.waChatArchiveScopeLink.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { unitId: 'scope' } });
+    expect(db.waChatArchiveUnitLink.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { unitId: 'scope' } });
     expect(db.waChat.findMany.mock.calls[0]?.[0]).toMatchObject({ where: { runtimeBindingId: { in: ['old-bot', 'runtime'] } } });
     // One chat row, the serving bot's.
     expect((result as { body: { items: Array<{ id: string }> } }).body.items.map(item => item.id)).toEqual(['new-chat']);
@@ -231,7 +231,7 @@ describe('archive web service authorization', () => {
       [expect.objectContaining({ searchDocumentId: 'visible' })],
       { maxDataUrlCharacters: 2 * 1024 * 1024, prioritizeMessageOrder: true });
     expect(exporter.exportAuthorizedMessages).toHaveBeenCalledWith(expect.objectContaining({ avatarDataUrls: avatars }));
-    db.waChatArchiveScopeLink.findMany.mockResolvedValue([]);
+    db.waChatArchiveUnitLink.findMany.mockResolvedValue([]);
     archive.avatarDataUrlsForMessages.mockClear();
     await expect(service.read(request({ op, selection: { unitId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
     expect(archive.avatarDataUrlsForMessages).not.toHaveBeenCalled();
@@ -270,7 +270,7 @@ describe('archive web service authorization', () => {
     if (first.kind !== 'json' || !('revision' in first.body)) throw new Error('missing revision');
     const revision = first.body.revision;
     exporter.exportAuthorizedMessages.mockImplementation(async () => {
-      db.waChatArchiveScopeLink.findMany.mockResolvedValue([{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z'), visibilityObservedAt: new Date(), displayName: 'refreshed' }]);
+      db.waChatArchiveUnitLink.findMany.mockResolvedValue([{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z'), visibilityObservedAt: new Date(), displayName: 'refreshed' }]);
       return { buffer: Buffer.from('<html>page</html>') };
     });
     await expect(service.read({ ...body, knownRevision: revision })).resolves.toMatchObject({ body: { notModified: true, revision } });
@@ -278,7 +278,7 @@ describe('archive web service authorization', () => {
     const changed = await service.read({ ...body, knownRevision: revision });
     expect(changed).toMatchObject({ body: { html: '<html>redacted</html>' } });
     exporter.exportAuthorizedMessages.mockImplementation(async () => {
-      db.waChatArchiveScopeLink.findMany.mockResolvedValue([]);
+      db.waChatArchiveUnitLink.findMany.mockResolvedValue([]);
       return { buffer: Buffer.from('<html>page</html>') };
     });
     await expect(service.read({ ...body, knownRevision: revision })).rejects.toMatchObject({ statusCode: 404 });

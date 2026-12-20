@@ -6,7 +6,7 @@ const T2 = new Date('2026-12-01T12:30:00Z');
 
 function db(transfers: Array<{ from: string; to: string; at: Date; succeeded?: boolean }>) {
   return {
-    scopeAccountTransfer: { findMany: vi.fn(async () => transfers.map(move => ({
+    unitAccountTransfer: { findMany: vi.fn(async () => transfers.map(move => ({
       fromBindingId: move.from, toBindingId: move.to, receiptJson: { succeededSource: move.succeeded === true }, appliedAt: move.at }))) },
     runtimeBinding: { findMany: vi.fn(async () => []) }
   };
@@ -155,7 +155,7 @@ describe('archive scope segments (a community moved away and back keeps its hist
         planJson: { groups: [{ chatId: 'principal@g.us' }, { chatId: 'principal@g.us' }, { chatId: 'x@c.us' }] } }
     ];
     const fake = {
-      scopeAccountTransfer: { findMany: vi.fn(async () => transfers) },
+      unitAccountTransfer: { findMany: vi.fn(async () => transfers) },
       runtimeBinding: { findMany: vi.fn(async () => []) },
       botSetting: { findUnique: vi.fn(async () => null) },
       waChat: { findMany: vi.fn(async () => []) }

@@ -29,7 +29,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
   beforeAll(() => { db = new PrismaClient({ datasourceUrl: url! }); });
   afterAll(async () => {
     for (const id of accounts) {
-      await db.waChatArchiveScopeLink.deleteMany({ where: { whatsAppAccountId: id } });
+      await db.waChatArchiveUnitLink.deleteMany({ where: { whatsAppAccountId: id } });
       await db.sensitiveMessageSuppression.deleteMany({ where: { runtimeBindingId: id } });
       await db.topomareMfaWhatsappReceipt.deleteMany({ where: { whatsAppAccountId: id } });
       await db.topomareMfaWhatsappRateWindow.deleteMany({ where: { whatsAppAccountId: id } });
@@ -159,7 +159,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
       runtimeBindingId: observer.id, chatId, context: 'GROUP', displayName: 'Earlier copy'
     } });
     // The serving window comes from the scope's existing archive-link trigger.
-    await db.waChatArchiveScopeLink.create({ data: {
+    await db.waChatArchiveUnitLink.create({ data: {
       whatsAppAccountId: observer.id, runtimeBindingId: observer.id, chatId, unitId: serving.scope.id,
       provenance: 'fixture', evidenceKey: `overlap:${observer.id}`
     } });
@@ -242,7 +242,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await db.waChat.create({ data: {
       runtimeBindingId: laterObserver.id, chatId, context: 'GROUP', displayName: 'Later copy'
     } });
-    await db.waChatArchiveScopeLink.create({ data: {
+    await db.waChatArchiveUnitLink.create({ data: {
       whatsAppAccountId: laterObserver.id, runtimeBindingId: laterObserver.id, chatId, unitId: serving.scope.id,
       provenance: 'fixture', evidenceKey: `overlap:${laterObserver.id}`
     } });
@@ -331,7 +331,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
   it('resolves a live reply before since but inside the member access window', async () => {
     const f = await fixture();
     const validFrom = new Date('2039-01-02T00:00:00Z');
-    await db.waChatArchiveScopeLink.updateMany({ where: { unitId: f.scope.id, chatId: f.chat.chatId }, data: { validFrom } });
+    await db.waChatArchiveUnitLink.updateMany({ where: { unitId: f.scope.id, chatId: f.chat.chatId }, data: { validFrom } });
     await f.message({ waMsgId: 'allowed-original', timestamp: validFrom, text: 'Original inside access' });
     await f.message({ waMsgId: 'denied-original', timestamp: new Date('2039-01-01'), text: 'Original outside access' });
     const since = new Date('2039-01-03T00:00:00Z');
@@ -473,7 +473,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
       }
     });
 
-    const durableLink = await db.waChatArchiveScopeLink.findFirstOrThrow({
+    const durableLink = await db.waChatArchiveUnitLink.findFirstOrThrow({
       where: { runtimeBindingId: f.id, unitId: f.scope.id, chatId: f.chat.chatId }
     });
     expect(durableLink).toMatchObject({
@@ -514,7 +514,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await expect(f.service.read(f.request({ op: 'messages' }))).rejects.toMatchObject({ statusCode: 404 });
 
     await db.groupRegistry.delete({ where: { id: f.group.id } });
-    await expect(db.waChatArchiveScopeLink.findUnique({ where: { id: durableLink.id } })).resolves.toMatchObject({
+    await expect(db.waChatArchiveUnitLink.findUnique({ where: { id: durableLink.id } })).resolves.toMatchObject({
       linkedParentChatId: `${f.id}-member@g.us`,
       isHidden: true
     });
@@ -525,7 +525,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const f = await fixture();
     await f.message({ text: 'old retained needle' });
     await db.unitChat.delete({ where: { chatId: f.chat.chatId } });
-    const link = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, unitId: f.scope.id, chatId: f.chat.chatId } });
+    const link = await db.waChatArchiveUnitLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, unitId: f.scope.id, chatId: f.chat.chatId } });
     expect(link.validUntil).not.toBeNull();
     await f.message({ text: 'new forbidden needle', timestamp: new Date(link.validUntil!.getTime() + 60_000) });
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { displayName: 'FORBIDDEN LATER NAME' } });
@@ -622,14 +622,14 @@ database('archive scope and read isolation with PostgreSQL', () => {
   it('keeps leave and rejoin intervals separate and never broadens them during audit backfill', async () => {
     const f = await fixture();
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'LEFT' } });
-    const closed = await db.waChatArchiveScopeLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } });
+    const closed = await db.waChatArchiveUnitLink.findFirstOrThrow({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } });
     expect(closed.validUntil).not.toBeNull();
     await db.groupRegistry.update({ where: { id: f.group.id }, data: { enrollmentStatus: 'ENROLLED' } });
-    const links = await db.waChatArchiveScopeLink.findMany({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId }, orderBy: { createdAt: 'asc' } });
+    const links = await db.waChatArchiveUnitLink.findMany({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId }, orderBy: { createdAt: 'asc' } });
     expect(links).toHaveLength(2); expect(links[1]!.validFrom!.getTime()).toBeGreaterThanOrEqual(closed.validUntil!.getTime());
     await db.auditLog.create({ data: { groupId: f.group.id, action: 'group.unenrolled', targetJson: { chatId: f.chat.chatId, detachedUnitIds: [f.scope.id] } } });
     await backfillChatArchiveScopeHistory({ db, whatsAppAccountId: f.id, runtimeBindingId: f.id });
-    expect(await db.waChatArchiveScopeLink.count({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } })).toBe(2);
+    expect(await db.waChatArchiveUnitLink.count({ where: { runtimeBindingId: f.id, chatId: f.chat.chatId } })).toBe(2);
   });
 
   it('lists private histories separately for bots sharing an authorized profile context', async () => {

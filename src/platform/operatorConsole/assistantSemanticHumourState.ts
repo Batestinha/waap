@@ -22,8 +22,8 @@ export async function semanticHumourState(db: Prisma.TransactionClient, binding:
       _count: { _all: true }, _sum: { cacheHits: true, inputTokens: true, outputTokens: true } }),
     semanticHumourQuotaRemaining(db, binding, unitId, botIdentityId, config, new Date()),
     Promise.all([
-      db.assistantScopeEvidence.count({ where: { ...source, practice: { startsWith: 'humour|' }, semanticCandidateId: null } }),
-      db.assistantScopeEvidence.count({ where: { ...source, semanticCandidateId: { not: null } } })
+      db.assistantUnitEvidence.count({ where: { ...source, practice: { startsWith: 'humour|' }, semanticCandidateId: null } }),
+      db.assistantUnitEvidence.count({ where: { ...source, semanticCandidateId: { not: null } } })
     ])
   ]);
   const statuses = Object.fromEntries(candidates.map(row => [row.status, row._count._all]));

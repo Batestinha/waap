@@ -44,7 +44,7 @@ export async function humourLabels(tx: Prisma.TransactionClient, binding: string
   practices: string[], groups: string[], since: Date) {
   const locations = [];
   for (const practice of practices) {
-    const examples = await tx.assistantScopeEvidence.findMany({ where: { profileId, ...voiceSource(key), practice, sourceChatId: { in: groups }, weight: { gt: 0 } },
+    const examples = await tx.assistantUnitEvidence.findMany({ where: { profileId, ...voiceSource(key), practice, sourceChatId: { in: groups }, weight: { gt: 0 } },
       orderBy: { occurredAt: 'desc' }, take: 3, select: { sourceChatId: true, sourceMessageId: true } });
     locations.push(...examples.flatMap(r => r.sourceChatId && r.sourceMessageId ? [{ chatId: r.sourceChatId, waMsgId: r.sourceMessageId }] : []));
   }
@@ -143,7 +143,7 @@ export async function personalityEvidencePage(tx: Prisma.TransactionClient, bind
   const source = voiceSource({ botIdentityId: state.bot.identityId, unitId: state.scope.id });
   const where = { profileId, ...source, practice: practice.toLowerCase(), weight: { not: 0 }, ...(input.groupId && { sourceChatId: input.groupId }) };
   const limit = view === 'all' ? 20 : 3;
-  const rows = await tx.assistantScopeEvidence.findMany({
+  const rows = await tx.assistantUnitEvidence.findMany({
     where: { ...where, ...(after && { OR: [{ occurredAt: { lt: after.occurredAt } },
       { occurredAt: after.occurredAt, sourceKey: { gt: after.sourceKey } }] }) },
     select: { occurredAt: true, weight: true, sourceKey: true, sourceMessageId: true, sourceChatId: true, seedBatchId: true, semanticCandidateId: true },
@@ -176,6 +176,6 @@ export async function personalityEvidencePage(tx: Prisma.TransactionClient, bind
     ...(sources.get(JSON.stringify([row.sourceChatId, row.sourceMessageId])) ?? { kind: 'record' })
   }));
   const last = page.at(-1);
-  return { entries, total: await tx.assistantScopeEvidence.count({ where }),
+  return { entries, total: await tx.assistantUnitEvidence.count({ where }),
     next: rows.length > limit && last ? last.occurredAt.toISOString() + '~' + last.sourceKey : null };
 }

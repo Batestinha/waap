@@ -1,9 +1,9 @@
 /**
  * Operator CLI: move a scope to another bot account, keeping its ID.
  *
- *   node dist/src/tools/scopeAccountTransfer.js plan     --scope <id> --to-binding <runtimeBindingId>
- *   node dist/src/tools/scopeAccountTransfer.js apply    --scope <id> --to-binding <id> --fingerprint <plan fingerprint> --actor <who> --reason <why>
- *   node dist/src/tools/scopeAccountTransfer.js rollback --transfer <id> --actor <who> --reason <why>
+ *   node dist/src/tools/unitAccountTransfer.js plan     --scope <id> --to-binding <runtimeBindingId>
+ *   node dist/src/tools/unitAccountTransfer.js apply    --scope <id> --to-binding <id> --fingerprint <plan fingerprint> --actor <who> --reason <why>
+ *   node dist/src/tools/unitAccountTransfer.js rollback --transfer <id> --actor <who> --reason <why>
  *
  * Account replacement (the source bot is retired as a whole), after apply:
  *   … data-plan  --from-account <id> --to-account <id> [--watch <unitId,…>]   plugin databases of both accounts
@@ -28,10 +28,10 @@ import {
   scopeCopyActivity
 } from '../platform/governance/scopes/accountReplacement';
 import {
-  applyScopeAccountTransfer,
-  planScopeAccountTransfer,
-  rollbackScopeAccountTransfer
-} from '../platform/governance/scopes/scopeAccountTransfer';
+  applyUnitAccountTransfer,
+  planUnitAccountTransfer,
+  rollbackUnitAccountTransfer
+} from '../platform/governance/scopes/unitAccountTransfer';
 
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
@@ -64,14 +64,14 @@ async function main(): Promise<void> {
   try {
     let result: unknown;
     if (command === 'plan') {
-      result = await planScopeAccountTransfer(db, { unitId: required('scope'), toBindingId: required('to-binding') });
+      result = await planUnitAccountTransfer(db, { unitId: required('scope'), toBindingId: required('to-binding') });
     } else if (command === 'apply') {
-      result = await applyScopeAccountTransfer(db, {
+      result = await applyUnitAccountTransfer(db, {
         unitId: required('scope'), toBindingId: required('to-binding'), fingerprint: required('fingerprint'),
         actor: required('actor'), reason: required('reason')
       });
     } else if (command === 'rollback') {
-      result = await rollbackScopeAccountTransfer(db, { transferId: required('transfer'), actor: required('actor'), reason: required('reason') });
+      result = await rollbackUnitAccountTransfer(db, { transferId: required('transfer'), actor: required('actor'), reason: required('reason') });
     } else if (command === 'data-plan' || command === 'data-adopt') {
       const rootDir = process.env.PLUGIN_DATABASE_DIR || '/app/data/plugin-databases';
       result = command === 'data-plan'
@@ -84,7 +84,7 @@ async function main(): Promise<void> {
         const source = queue(required('from-binding'));
         try { result = await planScopeJobs(source, [required('scope')]); } finally { await source.close(); }
       } else {
-        const transfer = await db.scopeAccountTransfer.findUniqueOrThrow({ where: { id: required('transfer') } });
+        const transfer = await db.unitAccountTransfer.findUniqueOrThrow({ where: { id: required('transfer') } });
         if (transfer.status !== 'applied') throw new Error(`Transfer ${transfer.id} is ${transfer.status}.`);
         const receipt = transfer.receiptJson as { groupMap?: Record<string, string> } | null;
         const [source, target] = [queue(transfer.fromBindingId), queue(transfer.toBindingId)];
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
       await removeScopeCopy(db, { copyUnitId: required('copy'), intoUnitId: required('into'), actor: required('actor'), reason: required('reason') });
       result = { removed: values.copy };
     } else {
-      throw new Error('Usage: scopeAccountTransfer <plan|apply|rollback|data-plan|data-adopt|jobs-plan|jobs-move|copy-activity|copy-remove> …');
+      throw new Error('Usage: unitAccountTransfer <plan|apply|rollback|data-plan|data-adopt|jobs-plan|jobs-move|copy-activity|copy-remove> …');
     }
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } finally {

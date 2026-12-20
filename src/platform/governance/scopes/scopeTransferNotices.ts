@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 /**
  * Tells this account's plugins that a scope moved to it (Core API 0.3.45, hook `onScopeTransfer`).
  *
- * The applied ScopeAccountTransfer rows are the durable source: the receiving runtime delivers each one it has
+ * The applied UnitAccountTransfer rows are the durable source: the receiving runtime delivers each one it has
  * not delivered yet, when it starts and then on a timer, so a bot that was stopped during "Move a community"
  * hears about it on its next start. A transfer is marked delivered after the dispatch returns, so a crash in
  * between delivers it again (plugins treat a repeated transferId as a no-op). A rolled-back transfer is not
@@ -13,7 +13,7 @@ export const SCOPE_TRANSFER_NOTICES_PREFIX = 'runtime.scopeTransferNotices.v1.';
 const LOOKBACK_MS = 30 * 86_400_000;
 const KEEP_DELIVERED = 200;
 
-type Db = Pick<PrismaClient, 'scopeAccountTransfer' | 'whatsAppAccount' | 'botSetting'>;
+type Db = Pick<PrismaClient, 'unitAccountTransfer' | 'whatsAppAccount' | 'botSetting'>;
 
 export interface ScopeTransferNotice {
   unitId: string;
@@ -60,7 +60,7 @@ export class ScopeTransferNotices {
   private async pass(): Promise<number> {
     const { db, bindingId } = this.options;
     const now = this.options.now?.() ?? new Date();
-    const transfers = await db.scopeAccountTransfer.findMany({
+    const transfers = await db.unitAccountTransfer.findMany({
       where: { toBindingId: bindingId, status: 'applied', appliedAt: { gte: new Date(now.getTime() - LOOKBACK_MS) } },
       orderBy: { appliedAt: 'asc' },
       select: { id: true, unitId: true, fromBindingId: true, toBindingId: true, fromAccountId: true, toAccountId: true, appliedAt: true }

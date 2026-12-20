@@ -120,23 +120,23 @@ async function recordConversationPage(tx: Prisma.TransactionClient, profileId: s
   // pruned votes or count an old page twice while learning the new expression types.
   const legacy = distinct.filter(v => v.replay && !isNewVoicePractice(v.practice));
   if (legacy.length) {
-    await tx.$executeRaw`UPDATE "AssistantScopeEvidence" e SET "sourceChatId" = v.chat, "sourceMessageId" = v.message
+    await tx.$executeRaw`UPDATE "AssistantUnitEvidence" e SET "sourceChatId" = v.chat, "sourceMessageId" = v.message
       FROM (VALUES ${Prisma.join(legacy.map(v => Prisma.sql`(${v.sourceKey}, ${v.sourceChatId}, ${v.sourceMessageId})`))}) AS v(key,chat,message)
       WHERE e."profileId" = ${profileId} AND e."sourceKey" = v.key AND e."sourceMessageId" IS NULL
       AND e."sourceBotIdentityId" = ${source.sourceBotIdentityId} AND e."sourceUnitId" = ${source.sourceUnitId}`;
   }
   const data = distinct.filter(v => !v.replay || isNewVoicePractice(v.practice)).map(({ replay, ...vote }) => vote);
   if (!data.length) return [];
-  const { count } = await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true });
+  const { count } = await tx.assistantUnitEvidence.createMany({ data, skipDuplicates: true });
   if (!count) return [];
   const practices = [...new Set(data.map(vote => vote.practice))];
   const members = [...new Set(data.map(vote => vote.memberKey))];
   await tx.$executeRaw`WITH ranked AS (
     SELECT "sourceKey", row_number() OVER (PARTITION BY practice, "memberKey" ORDER BY "occurredAt" DESC) AS position
-    FROM "AssistantScopeEvidence" WHERE "profileId" = ${profileId} AND "sourceBotIdentityId" = ${source.sourceBotIdentityId}
+    FROM "AssistantUnitEvidence" WHERE "profileId" = ${profileId} AND "sourceBotIdentityId" = ${source.sourceBotIdentityId}
     AND "sourceUnitId" = ${source.sourceUnitId} AND practice IN (${Prisma.join(practices)})
     AND "memberKey" IN (${Prisma.join(members)})
-  ) DELETE FROM "AssistantScopeEvidence" e USING ranked c
+  ) DELETE FROM "AssistantUnitEvidence" e USING ranked c
     WHERE e."profileId" = ${profileId} AND e."sourceKey" = c."sourceKey" AND c.position > 4`;
   return practices;
 }
@@ -192,7 +192,7 @@ export class AssistantArchiveLearner {
       if (!row || !learning || row.key !== conversationSetting(this.accountId, learning.unitId, identity).key) return false;
       if (this.enabled && !await this.enabled(learning.unitId)) return false;
       const key = { botIdentityId: identity, unitId: learning.unitId };
-      const profile = await tx.assistantScopePersonality.findFirst({
+      const profile = await tx.assistantUnitPersonality.findFirst({
         where: learningVoiceWhere(learning.profileId, key, this.accountId, this.binding),
         select: { id: true, generation: true }
       });
@@ -211,7 +211,7 @@ export class AssistantArchiveLearner {
       // Expiry, hard deletion or a newly suppressed source need not emit a chat event.
       // Reopen only stored operator marks, in bounded pages even when the chat is quiet.
       const reviewDue = !learning.taughtReview || Date.parse(learning.taughtReview.due) <= +now;
-      const reviewed = reviewDue && groupIds.length ? await tx.assistantScopeEvidence.findMany({
+      const reviewed = reviewDue && groupIds.length ? await tx.assistantUnitEvidence.findMany({
         where: { profileId: profile.id, ...voiceSource(key), semanticCandidateId: null, practice: { startsWith: 'humour|operator|' },
           sourceChatId: { in: groupIds }, sourceKey: { gt: learning.taughtReview?.after ?? '' } },
         orderBy: { sourceKey: 'asc' }, take: 13, select: { sourceChatId: true, sourceMessageId: true, sourceKey: true }
@@ -241,7 +241,7 @@ export class AssistantArchiveLearner {
         const historyPage = history ? await humourArchivePage(tx, { runtimeBindingId: this.binding, chatId: group },
           learning.unitId, history.from, history.cursor ?? undefined, history.to, true) : undefined;
         if (!page && !humour && !changed && !history && !reviewMark) continue;
-        const [locked] = await tx.$queryRaw<{ summary: Prisma.JsonValue }[]>`SELECT summary FROM "AssistantScopePersonality"
+        const [locked] = await tx.$queryRaw<{ summary: Prisma.JsonValue }[]>`SELECT summary FROM "AssistantUnitPersonality"
           WHERE id = ${profile.id} AND generation = ${profile.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || this.ownIdentity() !== identity || !await voiceIsCurrent(tx, key, profile.id)) return false;
         if (page && (page.scanned > 0 || replay[group]?.time === page.cursor.time && replay[group]?.id === page.cursor.id)) delete replay[group];

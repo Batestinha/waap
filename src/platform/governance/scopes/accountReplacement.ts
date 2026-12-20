@@ -7,7 +7,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 /**
  * The second half of moving a community to another bot when the old bot is retired as a whole (an
  * account replacement): the target account adopts the source account's plugin data and the scope's
- * queued plugin jobs. The host rows move with scopeAccountTransfer.
+ * queued plugin jobs. The host rows move with unitAccountTransfer.
  *
  * Plugin databases are plugin-owned files under <root>/<account>/<plugin>/. Adopting them copies the
  * source account's files to the target account, after setting the target's current files aside as a

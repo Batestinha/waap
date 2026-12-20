@@ -10,7 +10,7 @@ export async function voiceOwner(db: Prisma.TransactionClient, key: PersonalityK
 
 export async function selectedVoice(db: Prisma.TransactionClient, key: PersonalityKey) {
   const owner = await voiceOwner(db, key);
-  return owner ? db.assistantScopePersonality.findUnique({ where: { ownerBotId_unitId: owner } }) : null;
+  return owner ? db.assistantUnitPersonality.findUnique({ where: { ownerBotId_unitId: owner } }) : null;
 }
 
 export async function voiceIsCurrent(db: Prisma.TransactionClient, key: PersonalityKey, id: string) {
@@ -22,7 +22,7 @@ export function voiceSource(key: PersonalityKey) {
   return { sourceBotIdentityId: key.botIdentityId, sourceUnitId: key.unitId };
 }
 
-export function learningVoiceWhere(id: string, key: PersonalityKey, accountId: string, bindingId: string): Prisma.AssistantScopePersonalityWhereInput {
+export function learningVoiceWhere(id: string, key: PersonalityKey, accountId: string, bindingId: string): Prisma.AssistantUnitPersonalityWhereInput {
   return { id, mode: { not: 'PAUSED' }, unitId: key.unitId,
     ownerBot: { account: { identityId: key.botIdentityId, id: accountId, runtimeBinding: { id: bindingId } } } };
 }

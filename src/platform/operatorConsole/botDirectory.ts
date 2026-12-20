@@ -34,7 +34,7 @@ export class BotDirectory {
 
   // Read only the metadata needed for migration review, never the learned content.
   async pendingVoices(after?: string) {
-    const rows = await this.db.assistantScopePersonality.findMany({
+    const rows = await this.db.assistantUnitPersonality.findMany({
       where: { ownerBotId: null, ...(after ? { id: { gt: after } } : {}) },
       orderBy: { id: 'asc' }, take: 26,
       select: { id: true, name: true, scope: { select: { name: true } }, unit: { select: { name: true } },
@@ -60,7 +60,7 @@ export class BotDirectory {
         select: { id: true, name: true, pluginInstances: { where: { enabled: true }, select: { pluginId: true, configJson: true } },
           _count: { select: { routes: true, privateChats: true, chats: true } } } }),
       this.db.pluginInstallation.findMany({ where: { status: 'INSTALLED' }, select: { packageManifestJson: true } }),
-      this.db.assistantScopePersonality.count({ where: { ownerBotId: null } })
+      this.db.assistantUnitPersonality.count({ where: { ownerBotId: null } })
     ]);
     const providers = new Set<string>();
     const plugins = installed.flatMap<{ name: string; pluginId: string; environments: import('../../../packages/plugin-sdk/src/execution').Environment[] }>(row => {

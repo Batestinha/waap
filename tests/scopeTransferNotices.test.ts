@@ -6,7 +6,7 @@ const NOW = new Date('2026-12-01T12:00:00Z');
 function fakeDb(transfers: Array<{ id: string; status?: string; toBindingId?: string; appliedAt?: Date }>) {
   const settings = new Map<string, unknown>();
   const db = {
-    scopeAccountTransfer: {
+    unitAccountTransfer: {
       findMany: vi.fn(async ({ where }: { where: { toBindingId: string; status: string } }) => transfers
         .map((transfer) => ({ unitId: 'scope-tm', fromBindingId: 'bot-giz', toBindingId: 'bot-mag', fromAccountId: 'acct-giz', toAccountId: 'acct-mag',
           status: 'applied', appliedAt: new Date('2026-12-01T11:50:00Z'), ...transfer }))

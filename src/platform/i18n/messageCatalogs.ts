@@ -57,20 +57,20 @@ export function seedMessageCatalog(namespace: string, seeds: Record<string, Mess
  * applied before the current scope. Configuration layers already contain any
  * saved community/identity wording, which always takes precedence.
  */
-export async function seedConfiguredPackMessages(db: PrismaClient, accountId: string, unitId: string,
+export async function seedConfiguredPackMessages(db: PrismaClient, accountId: string, profileId: string,
   manifest: { configuration?: { configuredMessages?: boolean | undefined } | undefined; messageNamespace: string; defaultMessages: MessageCatalog },
   config: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!manifest.configuration?.configuredMessages) return config;
   const namespace = manifest.messageNamespace;
   const rows = await db.$queryRaw<Array<{ locale: string; catalog: unknown }>>`
     WITH RECURSIVE lineage AS (
-      SELECT id, "parentProfileId", 0 AS depth FROM "Scope" WHERE id = ${unitId} AND "whatsAppAccountId" = ${accountId}
+      SELECT id, "parentProfileId", 0 AS depth FROM "BotProfile" WHERE id = ${profileId} AND "whatsAppAccountId" = ${accountId}
       UNION ALL SELECT parent.id, parent."parentProfileId", child.depth + 1
-        FROM "Scope" parent JOIN lineage child ON child."parentProfileId" = parent.id
+        FROM "BotProfile" parent JOIN lineage child ON child."parentProfileId" = parent.id
         WHERE parent."whatsAppAccountId" = ${accountId} AND child.depth < 16
     )
     SELECT pack.locale, pack."catalogsJson" -> ${namespace}::text AS catalog
-      FROM "LanguagePackInstallation" pack LEFT JOIN lineage ON pack."unitId" = lineage.id
+      FROM "LanguagePackInstallation" pack LEFT JOIN lineage ON pack."subjectId" = lineage.id
       WHERE pack."whatsAppAccountId" = ${accountId} AND pack.enabled AND pack."catalogsJson" ? ${namespace}
         AND (pack."scopeKind" = 'GLOBAL' OR (pack."scopeKind" = 'SCOPE' AND lineage.id IS NOT NULL))
       ORDER BY (pack."scopeKind" = 'GLOBAL') DESC, lineage.depth DESC, pack."installedAt", pack.id`;

@@ -173,10 +173,10 @@ export class AssistantSemanticHumourWorker {
     const rows = await this.db.$transaction(async tx => {
       const candidate = await tx.assistantHumourCandidate.findFirst({ where: due, select: { id: true } });
       if (!candidate) return [];
-      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantScopePersonality"
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantUnitPersonality"
         WHERE id = ${target.profileId} AND "unitId"=${target.unitId}
           AND EXISTS (SELECT 1 FROM "Bot" b JOIN "WhatsAppAccount" a ON a.id=b."whatsAppAccountId"
-            WHERE b.id="AssistantScopePersonality"."ownerBotId" AND a."identityId"=${target.botIdentityId})
+            WHERE b.id="AssistantUnitPersonality"."ownerBotId" AND a."identityId"=${target.botIdentityId})
           AND mode <> 'PAUSED' FOR UPDATE`;
       if (!locked || await tx.assistantHumourCandidate.findFirst({
         where: { ...source, leaseUntil: { gt: now } }, select: { id: true }
@@ -193,7 +193,7 @@ export class AssistantSemanticHumourWorker {
 
   private async scope(tx: Tx, target: SemanticHumourTarget) {
     if (this.bot() !== target.botIdentityId || this.abort.signal.aborted) return;
-    const profile = await tx.assistantScopePersonality.findFirst({
+    const profile = await tx.assistantUnitPersonality.findFirst({
       where: learningVoiceWhere(target.profileId, target, this.account, this.binding),
       select: { summary: true, generation: true }
     });
@@ -317,7 +317,7 @@ export class AssistantSemanticHumourWorker {
   private async commit(target: SemanticHumourTarget, previous: Scope, items: Array<{ row: AssistantHumourCandidate; key?: string | undefined }>,
     outcomes: Map<string, Outcome>, now: Date) {
     await this.db.$transaction(async tx => {
-      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantScopePersonality"
+      const [locked] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "AssistantUnitPersonality"
         WHERE id = ${target.profileId} AND generation = ${previous.profile.generation} AND mode <> 'PAUSED' FOR UPDATE`;
       if (!locked) return;
       const scope = await this.scope(tx, target);

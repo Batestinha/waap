@@ -109,7 +109,7 @@ async function readState(db: Prisma.TransactionClient, { runtimeBindingId, unitI
       if (phrase) practice.label = humourCard(practice.key, phrase)!.label;
     }
   }
-  const batches = profile && key ? await db.assistantScopeEvidence.groupBy({
+  const batches = profile && key ? await db.assistantUnitEvidence.groupBy({
     by: ['seedBatchId', 'seededAt'], where: { profileId: profile.id, ...voiceSource(key), seedBatchId: { not: null } },
     _count: { _all: true }, orderBy: { seededAt: 'desc' }
   }) : [];
@@ -146,16 +146,16 @@ async function changeImport(tx: Prisma.TransactionClient, context: ConsoleScope,
     const data = fresh.map(vote => ({ profileId: row.id, ...personalityEvidenceKeys(row.id, vote.groupWid, vote.actor, vote.reaction, vote.stanza),
       practice: vote.practice.toLowerCase(), weight: vote.weight, occurredAt: vote.occurredAt, seedBatchId: batchId, seededAt,
       ...voiceSource(key), sourceChatId: vote.groupWid, sourceMessageId: vote.sourceMessageId }));
-    count = (await tx.assistantScopeEvidence.createMany({ data, skipDuplicates: true })).count;
+    count = (await tx.assistantUnitEvidence.createMany({ data, skipDuplicates: true })).count;
     if (!count) return;
     affected = fresh.map(vote => vote.practice);
   } else {
     if (!state.expected) return;
     batchId = change.batchId;
     const where = { profileId: state.expected.id, ...voiceSource(key), seedBatchId: batchId };
-    const rows = await tx.assistantScopeEvidence.findMany({ where, select: { practice: true }, distinct: ['practice'] });
+    const rows = await tx.assistantUnitEvidence.findMany({ where, select: { practice: true }, distinct: ['practice'] });
     if (!rows.length) return;
-    count = (await tx.assistantScopeEvidence.deleteMany({ where })).count;
+    count = (await tx.assistantUnitEvidence.deleteMany({ where })).count;
     affected = rows.map(row => row.practice);
   }
   const row = await profile();
@@ -208,9 +208,9 @@ export class AssistantPersonalityService {
           await setPersonalityMode(tx, key, 'REVIEW');
           const voice = await selectedVoice(tx, key);
           if (!voice) throw conflict();
-          await tx.assistantScopePersonality.update({ where: { id: voice.id }, data: { name: change.name } });
+          await tx.assistantUnitPersonality.update({ where: { id: voice.id }, data: { name: change.name } });
         } else if (change.mode === 'RENAME_VOICE' || change.mode === 'VOICE_STYLE') {
-          if (!state.expected || !await tx.assistantScopePersonality.updateMany({ where: { id: state.expected.id, generation: state.expected.generation },
+          if (!state.expected || !await tx.assistantUnitPersonality.updateMany({ where: { id: state.expected.id, generation: state.expected.generation },
             data: { generation: { increment: 1 }, ...(change.mode === 'RENAME_VOICE' ? { name: change.name } : { replyStyle: change.style }) } }).then(row => row.count)) throw conflict();
         } else if (change.mode === 'SEMANTIC_HUMOUR') {
           const current = await readSemanticHumourPolicy(tx, scope.whatsAppAccountId, key.unitId, key.botIdentityId);
@@ -261,7 +261,7 @@ export class AssistantPersonalityService {
             const profile = await selectedVoice(tx, key);
             if (!profile) throw conflict();
             if (previousVoice?.replyStyle !== null && previousVoice?.replyStyle !== undefined) {
-              await tx.assistantScopePersonality.update({ where: { id: profile.id }, data: { replyStyle: previousVoice.replyStyle } });
+              await tx.assistantUnitPersonality.update({ where: { id: profile.id }, data: { replyStyle: previousVoice.replyStyle } });
             }
             if (state.conversationLearning) await setConversation(profile.id, false);
           }
