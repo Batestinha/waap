@@ -983,6 +983,15 @@ async function checkComposerShot(page, name) {
     await page.keyboard.press('ArrowUp');
     await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });
     await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+    // Escape cancels the edit even before the box has the focus. It must not close the chat.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { hidden: true });
+    assert.ok(new URL(page.url()).searchParams.get('chatId'));
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
+    await page.keyboard.press('ArrowUp');
+    await page.waitForSelector('.composer-reply[aria-label="Edit message"]', { visible: true });
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), {}, composerInput);
     await page.keyboard.press('End');
     await page.keyboard.type(' Bring a map.');
     assert.match(await page.$eval(composerInput, node => node.textContent), /Bring a map\.$/);
@@ -1391,7 +1400,16 @@ async function checkHeaderShot(page, state) {
     await click(item('Media and documents'));
     await page.waitForFunction(() => new URLSearchParams(location.search).get('section') === 'media');
     await page.waitForFunction(() => !document.querySelector('.conversation-history [aria-busy="true"]') && document.querySelector('.conversation-history iframe'));
-    await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'));
+    // The media view replaces the transcript's frame. A busy machine can still show the old one here.
+    const until = Date.now() + checkTimeout;
+    for (;;) {
+      try {
+        await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'), { timeout: 2000 });
+        break;
+      } catch (error) {
+        if (Date.now() > until) throw error;
+      }
+    }
     return;
   }
   await click(item('Search this chat'));
@@ -1519,6 +1537,10 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
             const frame = await archiveFrame(page);
             await frame.waitForSelector('[data-archive-message-id="phase-starred"]');
             assert.equal(new URL(page.url()).searchParams.get('focusMessage'), 'phase-starred');
+            assert.equal(new URL(page.url()).searchParams.get('chatId'), anaId);
+            await page.goto(origin + '/chats?runtimeBindingId=mara&chatId=' + W('90000000000412@lid') + '&headerPhase=crew-search');
+            await (await archiveFrame(page)).waitForSelector('[data-archive-message-id="phase-starred"]');
+            assert.equal(new URL(page.url()).searchParams.get('chatId'), anaId);
           }
           if (name.includes('-header-labels-')) {
             await clickTarget(page, '::-p-aria([name="Paid"][role="checkbox"])');

@@ -188,6 +188,13 @@ export function ConversationsPage(props: RoutedPageProps) {
     const root = focus.data?.focus?.chat.id;
     if (unitId && root) update({ chatId: root, unit: '' }, true);
   }, [unitId, focus.data?.focus?.chat.id]);
+  useEffect(() => {
+    // The reader, the drafts and the live updates all use the list's id. A link can carry the person's other WhatsApp id.
+    const listed = inList?.chat ?? focus.data?.focus?.chat;
+    if (listed && listed.id !== chatId && listed.aliases?.includes(chatId)) {
+      update({ chatId: listed.id, cursor: '', page: '', messageSnapshot: '' }, true);
+    }
+  }, [chatId, inList?.chat, focus.data?.focus?.chat]);
   const resolved = inList ?? (focus.data?.focus ? { chat: focus.data.focus.chat, community: focus.data.focus.community } : undefined);
   const lastResolved = useRef<{ crewId: string; chatId: string; value: NonNullable<typeof resolved> } | undefined>(undefined);
   useEffect(() => {
@@ -389,8 +396,15 @@ export function ConversationsPage(props: RoutedPageProps) {
     } : undefined,
     changed: messageActions.changed });
   const openLocatedMessage = async (item: Pick<MessageSearchHit, 'id' | 'chatId'>, binding: string, keepSearch = false) => {
-    const targetChatId = keepSearch ? chatId : item.chatId;
+    let targetChatId = keepSearch ? chatId : item.chatId;
     const group = targetChatId.endsWith('@g.us');
+    if (!group && !keepSearch) {
+      // A stored message can carry the person's other WhatsApp id. Page cursors belong to the list's id.
+      const named = (chat: InboxChat) => chat.id === item.chatId || chat.aliases?.includes(item.chatId);
+      targetChatId = loaded.find(row => named(row.chat))?.chat.id ?? (await api<{ result: CrewInbox }>(
+        '/api/v1/operator-console/actions/crew.inbox', { method: 'POST', bodyJson: { crewId, chatId: item.chatId, pageSize: 1 } }
+      )).result.focus?.chat.id ?? item.chatId;
+    }
     const located = await api<{ messageId: string; cursor: string | null; page: number; snapshot: string }>(
       withQueryParams('/api/v1/chat/archive/message-location', { chatId: targetChatId, messageId: item.id,
         runtimeBindingId: group ? employer : binding, viewerBindingId: binding,
@@ -428,7 +442,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       if (await openLocatedMessage(item, binding)) starDialog.destroy();
     };
     const starDialog = dialogs.show({ title: starredTitle(), width: 580, closable: true, actions: null,
-      content: <StarredMessages bindings={bindings} {...(inChat ? { chatId: shownChatId } : {})} openMessage={open}
+      content: <StarredMessages bindings={bindings} {...(inChat ? { chatId: shownChatId, archiveBinding: historyReader } : {})} openMessage={open}
         unstar={async (item, binding) => {
           const menu = await readMessageMenu(binding, item.chatId, item.id);
           const unstar = menu.actions.find(action => action.id === 'unstar');
@@ -642,7 +656,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               {!liveChildren && !communityDirectory.loading ? <BodyText type="secondary">Showing groups from the last sync</BodyText> : null}
               {renderGroupDirectory(liveChildren)}
             </div> : null) : <>
-              {acting && isGroup && <PinnedMessageBanner key={conversationKey} chatId={shownChatId} binding={acting}
+              {acting && isGroup && <PinnedMessageBanner key={conversationKey} chatId={shownChatId} binding={acting} archiveBinding={historyReader}
                 revision={messageActions.pinsRevision} jump={messageActions.jump}
                 menu={id => loadMessageMenu(shownChatId, id)}
                 unpin={async id => {

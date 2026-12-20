@@ -271,7 +271,12 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
             field?.scrollIntoView({ block: 'start' });
           })} />
       </div>}
-      {items.map(item => <section key={item.key}>{heading(item) ? <Heading level={5}>{item.label}</Heading> : null}{item.children}</section>)}
+      <div className="operator-groups">
+        {items.map(item => <section key={item.key}>
+          {heading(item) ? <Heading level={5}>{item.label}</Heading> : null}
+          {item.children}
+        </section>)}
+      </div>
     </Space> }];
   });
   // A link may name a page, a section inside one, or a section's title.

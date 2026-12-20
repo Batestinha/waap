@@ -403,6 +403,8 @@ export interface ChatArchiveSearchResult {
   mentions: ChatArchiveMention[];
   replyTo?: ChatArchiveReply | undefined;
   reactions: ChatArchiveReaction[];
+  /** When a reaction last changed. Removals count, although `reactions` leaves them out. */
+  reactionsChangedAt?: Date | undefined;
   objectStateEvents?: ChatArchiveObjectStateEvent[] | undefined;
   pollState?: ChatArchivePollState | undefined;
   eventResponseState?: ChatArchiveEventResponseState | undefined;
@@ -3985,7 +3987,7 @@ export class ChatArchiveService {
           where: {
             runtimeBindingId: this.readBindingFilter(),
             ...eventTargets,
-            ...(shared ? { message: { chatId: shared.chatId } } : { removed: false, emoji: { not: '' } }),
+            ...(shared ? { message: { chatId: shared.chatId } } : {}),
             reactedAt: { lte: objectStateAsOf }
           },
           select: {
@@ -4033,7 +4035,7 @@ export class ChatArchiveService {
           : Promise.resolve([]))
       ])
       : [[], []];
-    let reactions = reactionRows;
+    let reactions = reactionRows.filter(row => !row.removed && row.emoji !== '');
     let objectStateRows = stateRows;
     if (shared) {
       // Reactions are the latest state of a reactor's slot in each binding.
@@ -4086,6 +4088,12 @@ export class ChatArchiveService {
     const identitiesByWid = identityWids.length > 0
       ? await this.authorIdentities(identityWids)
       : new Map<string, ChatArchiveAuthorIdentity>();
+    const reactionsChangedAt = new Map<string, Date>();
+    for (const row of reactionRows) {
+      const target = shared ? targetByKey.get(archiveMessageKey(shared.chatId, row.targetWaMsgId)) : row.targetWaMsgId;
+      const latest = target && reactionsChangedAt.get(target);
+      if (target && (!latest || row.reactedAt > latest)) reactionsChangedAt.set(target, row.reactedAt);
+    }
     const reactionsByTarget = new Map<string, ChatArchiveReaction[]>();
     for (const reaction of reactions) {
       const item: ChatArchiveReaction = {
@@ -4178,6 +4186,7 @@ export class ChatArchiveService {
           identity: requiredAuthorIdentity(identitiesByWid, mention.wid)
         })),
         reactions: reactionsByTarget.get(result.waMsgId) ?? [],
+        ...(reactionsChangedAt.has(result.waMsgId) ? { reactionsChangedAt: reactionsChangedAt.get(result.waMsgId) } : {}),
         ...(objectStateEvents.length > 0 || result.payload?.kind === 'poll' ? { objectStateEvents } : {}),
         ...(pollState ? { pollState } : {}),
         ...(eventResponseState ? { eventResponseState } : {}),

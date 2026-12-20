@@ -31,6 +31,8 @@ const searchRequests: Array<{ query: string; chatId: string | null; cursor: stri
 const searchAborts: string[] = [];
 Object.assign(window, { fixtureHeaderRequests: headerRequests, fixtureSearchRequests: searchRequests, fixtureSearchAborts: searchAborts });
 const anaId = '351910000412@s.whatsapp.net';
+// The same person's other WhatsApp id, as stored messages carry it.
+const anaAlias = '90000000000412@lid';
 const neighbourId = 'neigh@g.us';
 const liveMarker = '2026-12-11T11:54:00.000Z';
 const draftChatId = '351910000158@s.whatsapp.net';
@@ -98,7 +100,7 @@ const items: InboxItem[] = [
   walking, test,
   { type: 'chat', chat: group('neigh@g.us', 'Neighbours', { members: 19, bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: false, acts: false }], ...withMsgs(2, 165, 'Bernardo', 'Lift works again') }) },
   { type: 'chat', chat: group('climb@g.us', 'Climbing partners', { members: 42, former: true, departure: 'left', bots: [{ bindingId: 'mara', present: false, acts: false, departure: 'left' }, { bindingId: 'gil', present: false, acts: false }], ...withMsgs(300, 512, 'Ana', 'See you at the crag') }) },
-  { type: 'chat', chat: person('351910000412', 'Ana Ribeiro', { bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: true, acts: true }], ...withMsgs(1, 44, 'Ana Ribeiro', 'Thanks! See you Saturday') }) },
+  { type: 'chat', chat: person('351910000412', 'Ana Ribeiro', { aliases: [anaAlias], bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: true, acts: true }], ...withMsgs(1, 44, 'Ana Ribeiro', 'Thanks! See you Saturday') }) },
   { type: 'chat', chat: person('351910000733', 'Rui Costa', { bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: false, acts: true }], ...withMsgs(8, 7, 'Mara', 'Your place on Sunday is confirmed') }) },
   { type: 'chat', chat: person('351910000158', 'Eva Lopes') },
   { type: 'chat', chat: person('351910000901', 'Bruno Matos') },
@@ -174,7 +176,7 @@ function inbox(body: any): CrewInbox {
   }
   const filtered = sortInbox(filterInbox(items, body), body.sort ?? 'recent');
   const paged = pageInbox(filtered, body);
-  const focusChat = body.chatId ? allChats.find(c => c.id === body.chatId) : body.unitId ? allChats.find(c => c.unitId === body.unitId && c.kind === 'community') : undefined;
+  const focusChat = body.chatId ? allChats.find(c => c.id === body.chatId || c.aliases?.includes(body.chatId)) : body.unitId ? allChats.find(c => c.unitId === body.unitId && c.kind === 'community') : undefined;
   const community = focusChat ? [walking, test].find(c => [c.community.root, ...c.community.children].some(x => x.id === focusChat.id))?.community : undefined;
   return { crewId: 'crew-1', bots: inboxBots, ...(headerPhase ? { organization: { ...liveOrganization, businessLabels } } : {}), items: paged.items, total: filtered.length, nextCursor: paged.nextCursor,
     counts: { people: 7, communities: 2, groups: 2, fixtures: 2, former: 3 }, ...(focusChat ? { focus: { chat: focusChat, community } } : {}) };
@@ -457,13 +459,13 @@ if (composerShot?.startsWith('recorder-')) {
         }, { once: true });
       });
     }
-    const hit = (id: string, before: string, match: string, after: string) => ({
-      id, runtimeBindingId: 'mara', chatId: phaseChat, title: 'Saturday walks',
+    const hit = (id: string, before: string, match: string, after: string, chat = { chatId: phaseChat, title: 'Saturday walks' }) => ({
+      id, runtimeBindingId: 'mara', ...chat,
       sender: phaseDetail(id).authorIdentity.displayName, timestamp: phaseDetail(id).timestamp,
       snippet: { before, match, after }
     });
     const text = query.toLowerCase();
-    const results = cursor ? [hit('phase-starred', 'Bring a spare ', 'map', '.')] :
+    const results = cursor ? [hit('phase-starred', 'Bring a spare ', 'map', '.', { chatId: anaAlias, title: 'Ana Ribeiro' })] :
       text === 'meet' ? [hit('phase-edit', '', 'Meet', ' at nine.'), hit('phase-react', '', 'Meet', ' by the north entrance.')] :
       text === 'map' || text === 'ma' ? [hit('phase-media', 'Route ', query, text === 'ma' ? 'p' : '')] : [];
     return ok({ items: results, nextCursor: !chatId && !cursor && text === 'map' ? 'next-search' : null,
@@ -515,8 +517,9 @@ if (composerShot?.startsWith('recorder-')) {
   if (phase && path.startsWith('/api/v1/chat/archive/messages/')) return ok(phaseDetail(decodeURIComponent(path.split('/').at(-1) ?? '')));
   if (phase && path === '/api/v1/chat/archive/message-location') return ok({ schemaVersion: 1,
     messageId: u.searchParams.get('messageId'), cursor: null, page: 1, snapshot: at(0) });
+  // Each bot has its own copy of a group message; only the employer's, read for the sender, is in the transcript.
   if (phase && path === '/api/v1/chat/archive/pinned') return ok({
-    items: [...phasePins].map(([id, expiresAt]) => ({ id, text: phaseText.get(id), senderName: 'Rita Alves', expiresAt }))
+    items: u.searchParams.get('runtimeBindingId') !== 'mara' || !u.searchParams.get('viewerBindingId') ? [] : [...phasePins].map(([id, expiresAt]) => ({ id, text: phaseText.get(id), senderName: 'Rita Alves', expiresAt }))
   });
   if (phase && path === '/api/v1/chat/archive/starred') {
     const cursor = u.searchParams.get('cursor');

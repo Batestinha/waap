@@ -1110,7 +1110,8 @@ function sanitizedExportMessage(detail: ChatArchiveSearchResult, chatId: string,
     reactions: detail.reactions.map((reaction, index) => ({ sourceMessageId: `${detail.searchDocumentId}_reaction_${index}`,
       reactorWid: `${detail.searchDocumentId}_reactor_${index}`,
       reactorIdentity: publicIdentity(reaction.reactorIdentity, 'Unknown participant', `${detail.searchDocumentId}_reaction_identity_${index}`),
-      emoji: reaction.emoji, removed: reaction.removed, timestamp: reaction.timestamp })), hasMedia: detail.hasMedia,
+      emoji: reaction.emoji, removed: reaction.removed, timestamp: reaction.timestamp })),
+    ...(detail.reactionsChangedAt ? { reactionsChangedAt: detail.reactionsChangedAt } : {}), hasMedia: detail.hasMedia,
     media: includeUnavailableMedia
       ? (detail.media ?? [])
       : (detail.media ?? []).filter(media => !media.expiresAt || media.expiresAt > now),
