@@ -18,7 +18,7 @@ import { archiveMessageKey } from './chatArchiveMessageKey';
 import { archiveLiveOverlap } from './chatArchiveLiveWindow';
 import { canonicalArchiveQuery, type ArchiveBindingWindow, type CanonicalArchiveFilters, type CanonicalArchiveQuery } from './chatArchiveWebMessageQuery';
 import { SensitiveMessageSuppressionService } from './sensitiveMessageSuppression';
-import { confinedChatProfiles } from '../governance/access/accessRestrictionService';
+import { confinedUnitGroups } from '../governance/access/accessRestrictionService';
 import type { ChatReadConfinementSource } from '../governance/access/chatReadConfinements';
 
 const MAX_BINARY_BYTES = 50 * 1024 * 1024;
@@ -346,7 +346,7 @@ export class ChatArchiveWebService {
     if (!this.options.confinements || !grants.identityIds.length) return grants;
     const confinements = await this.options.confinements.confinementsFor(grants.identityIds);
     if (!confinements.length) return grants;
-    const confined = confinedChatProfiles(confinements);
+    const confined = confinedUnitGroups(confinements);
     const expelled = new Set([...confined].filter(([, groups]) => groups.size === 0).map(([unitId]) => unitId));
     const retained = new Map([...confined].filter(([, groups]) => groups.size > 0));
     let scopes = grants.scopes.filter(scope => !expelled.has(scope.id));

@@ -4,7 +4,7 @@ import type { PluginManifest } from '../../../src/platform/pluginRuntime/manifes
 import {
   AccessRestrictionService,
   applyConfinements,
-  confinedScopeGroups,
+  confinedUnitGroups,
   pluginAccessRestrictionsReader,
   type AccessConfinement
 } from '../../../src/platform/governance/access/accessRestrictionService';
@@ -40,7 +40,7 @@ describe('access confinement enforcement', () => {
       confinement({ unitId: 'child', unitIds: ['child'], allowedGroupIds: [], ref: 'case-2' })
     ], linked, chats);
     expect([...readable]).toEqual(['a@g.us']);
-    expect(confinedScopeGroups([
+    expect(confinedUnitGroups([
       confinement({ allowedGroupIds: ['group-a', 'group-c'] }),
       confinement({ unitId: 'child', unitIds: ['child'], allowedGroupIds: [], ref: 'case-2' })
     ])).toEqual(new Map([['root', new Set(['group-a', 'group-c'])], ['child', new Set()]]));

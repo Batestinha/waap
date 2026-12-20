@@ -820,7 +820,7 @@ export class ScopeManager {
 
   private async unitIdsForProfile(profileId: string): Promise<string[]> {
     const groups = await this.db.groupRegistry.findMany({
-      where: { runtimeBinding: { whatsAppAccountId: this.whatsAppAccountId }, chatProfiles: { some: { botProfileId: profileId } } },
+      where: { binding: { whatsAppAccountId: this.whatsAppAccountId }, chatProfiles: { some: { botProfileId: profileId } } },
       select: { chatId: true }
     });
     const units = await this.db.unitChat.findMany({

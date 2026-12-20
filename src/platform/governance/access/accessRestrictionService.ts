@@ -235,7 +235,7 @@ export function applyConfinements(
  * Per confined scope, the groups still reachable there (the intersection of every confinement
  * covering the scope). An empty set means nothing of the scope is reachable.
  */
-export function confinedScopeGroups(confinements: readonly AccessConfinement[]): Map<string, Set<string>> {
+export function confinedUnitGroups(confinements: readonly AccessConfinement[]): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>();
   for (const confinement of confinements) {
     for (const unitId of confinement.unitIds) {
