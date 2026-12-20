@@ -11,7 +11,7 @@ import {
   searchIcons, type PictureCatalog
 } from './pictureModel';
 
-// The catalog is the same for every scope of a plugin and large (2,000+ icons): fetched once per page load.
+// The catalog is the same for every scope of a plugin: fetched once per page load.
 const catalogs = new Map<string, Promise<PictureCatalog>>();
 
 function endpointUrl(template: string, context: JsonRecord, query: Record<string, string> = {}): string {

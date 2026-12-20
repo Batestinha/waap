@@ -35,14 +35,15 @@ describe('generic.picture.v1 (12-08)', () => {
     expect(searchIcons(catalog, '').names).toEqual(['WavingHand', 'DoorBack', 'Hiking', 'Home', 'HomeWork', 'Update']);
     expect(searchIcons(catalog, 'home').names).toEqual(['Home', 'HomeWork']);
     expect(searchIcons(catalog, 'work home').names).toEqual(['HomeWork']);
+    expect(searchIcons(catalog, 'smile').names).toEqual(['WavingHand']);
     expect(searchIcons(catalog, 'waving hand').names).toEqual(['WavingHand']);
     expect(searchIcons(catalog, 'nothing like it')).toEqual({ names: [], total: 0 });
     expect(searchIcons(catalog, '', 2)).toEqual({ names: ['WavingHand', 'DoorBack'], total: 6 });
   });
 
   it('labels icons in words and previews them as images, black on light grey', () => {
-    expect(iconLabel('WavingHand')).toBe('Waving hand');
-    expect(iconLabel('Diversity3')).toBe('Diversity3');
+    expect(iconLabel('WavingHand')).toBe('Smile');
+    expect(iconLabel('Diversity3')).toBe('People');
     const url = iconPreviewUrl('<path d="M1 1h2"/>');
     expect(url.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
     const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
