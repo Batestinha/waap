@@ -1,3 +1,4 @@
+import { IdentityLabel } from '../../components/AccountAvatar';
 import { rowId } from '../../../../crewInboxContract';
 import { useRef, type ReactNode } from 'react';
 import { assignedBusinessLabels, BusinessLabelChips } from './BusinessChatLabels';
@@ -96,6 +97,7 @@ export function ChatList(props: {
   const phone = useIsPhone();
   const draftRevision = useSyncExternalStore(sessionDrafts.subscribe, sessionDrafts.revision, sessionDrafts.revision);
   const bots = props.inbox?.bots ?? [];
+  const faces = bots.map(b => ({ name: b.name, src: b.avatarDataUrl }));
   const { filters } = props;
   const extraFilters = [filters.fixtures !== 'both', filters.when !== 'both', Boolean(filters.state), Boolean(filters.savedBy),
     Boolean(filters.inboundTo), Boolean(filters.listKey), Boolean(filters.profileSource), Boolean(filters.profileId)].filter(Boolean).length;
@@ -183,7 +185,8 @@ export function ChatList(props: {
     {focused ? favouritesUnavailable : null}
     {bots.length>1 && props.onExclusive && <Segmented<string> className="pref-toggle chat-type-filter" aria-label="Inbox"
       value={props.exclusive || 'all'} onChange={value=>props.onExclusive?.(value==='all'?'':value)}
-      options={[{value:'all',label:pt?'Toda a equipa':'All crew'},...bots.map(b=>({value:b.bindingId,label:b.name}))]} />}
+      options={[{value:'all',label:<IdentityLabel members={faces} label={pt?'Toda a equipa':'All crew'} />},
+        ...bots.map((b,i)=>({value:b.bindingId,label:<IdentityLabel members={[faces[i]!]} label={b.name} />}))]} />}
     {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
       onChange={value => props.onFilters({ filter: value })} />}

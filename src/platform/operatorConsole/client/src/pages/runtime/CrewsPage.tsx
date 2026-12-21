@@ -21,7 +21,7 @@ import { Pencil, Plus } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead } from '../../app/hooks';
 import { ApiError, errorMessage, withQueryParams } from '../../api/client';
-import { AccountAvatar } from '../../components/AccountAvatar';
+import { AccountAvatar, identityRenderers } from '../../components/AccountAvatar';
 import { EntityRow, RowIcon, Section, EntryRow, ComboRow, ButtonRow } from '../../components/modern';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
@@ -220,6 +220,10 @@ function CrewRoster(props: RoutedPageProps) {
       <Button icon={<Plus size={16} />} disabled={!options.length} onClick={() => { setAdding(''); setCrewName(''); setCreate('crew'); }}>Create Crew…</Button>
     </Space>
     <ComboBox aria-label="Filter roster by crew" value={activeCrew} onChange={filterCrew}
+      {...identityRenderers(id => {
+        const crew = overview.crews.find(c => c.id === id);
+        return crew ? members(crew).map(m => ({ name: nameOf(m), src: botFor(m)?.avatar })) : [];
+      })}
       options={[{ value: '', label: 'All' }, ...overview.crews.map(c => ({ value: c.id, label: c.name || members(c).map(nameOf).join(' + ') }))]} />
     <PageViewSelector label="Roster view"  value={view} options={[{ value: 'bot', label: 'By Bot' }, { value: 'crew', label: 'By Crew' }]}
       onChange={v => { setView(v); localStorage.setItem('waap.roster.view', v); }} />

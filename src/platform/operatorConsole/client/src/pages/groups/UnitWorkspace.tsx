@@ -1,3 +1,4 @@
+import { identityRenderers } from '../../components/AccountAvatar';
 import { useFeedback } from "#ui";
 import { HeaderSlot, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useEffect, useState } from 'react';
@@ -138,7 +139,9 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const filterLabel = filtered ? 'Filters Active' : 'Filters';
   const filters = <Popover trigger="click" title="Filter Management Units" content={<Space direction="vertical">
         <ComboBox aria-label="Unit type" value={kind} onChange={setKind} options={[{ label: 'All types', value: '' }, ...Object.entries(types).map(([value,label]) => ({ value,label }))]} />
-        <ComboBox aria-label="Serving bot" value={bot} onChange={setBot} searchable searchField="label" options={[{ label: 'All bots', value: '' }, ...data.bots.map(option)]} />
+        <ComboBox aria-label="Serving bot" value={bot} onChange={setBot}
+          {...identityRenderers(id => data.bots.filter(b => b.id === id).map(b => ({ name: b.name, src: b.avatar })))}
+          searchable searchField="label" options={[{ label: 'All bots', value: '' }, ...data.bots.map(option)]} />
         <Checkbox checked={gap} onChange={e => setGap(e.target.checked)}>Coverage gaps</Checkbox>
     </Space>}>
       <Button variant="text" aria-label={filterLabel} title={filterLabel} icon={<ListFilter size={16} />}

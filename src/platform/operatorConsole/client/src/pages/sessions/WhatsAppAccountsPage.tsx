@@ -15,7 +15,8 @@ import { finished, isDeviceAccountView, PRIMARY_DEVICE_API, type OnboardingView 
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { SyncChatsAndContacts } from '../whatsapp/SyncChatsAndContacts';
 import { useAccountContext } from '../../app/AccountContext';
-import { AccountAvatar } from '../../components/AccountAvatar';
+import { contextCrews, crewFaces } from '../../app/accountSelection';
+import { AccountAvatar, identityRenderers } from '../../components/AccountAvatar';
 import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedConnectionDescription, type WhatsAppAccountGroup } from './accountModel';
 import type { ReactElement, ReactNode } from 'react';
@@ -77,7 +78,7 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
   const [crew, filterCrew] = useState('');
   const bots = props.runtimeContext.state?.bots ?? [];
-  const crews = new Map(bots.flatMap(b => b.crew ? [[b.crew.crewId, b.crew.name || b.label] as const] : []));
+  const crews = contextCrews(context.accounts, bots).crews.filter(c => !c.solo);
   const visible = new Set(bots.filter(b => b.crew?.crewId === crew).map(b => b.runtimeBindingId));
   const accountPage = context.settingsPage ?? props.page;
   const runtimePage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'containerRuntime');
@@ -93,7 +94,8 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
       list={<>
         {scoped && !account ? <Alert tone="warning" title="This account is unavailable." /> : null}
         {!account && <ComboBox aria-label="Filter accounts by crew" value={crew} onChange={filterCrew}
-          options={[{ value: '', label: 'All' }, ...Array.from(crews, ([value, label]) => ({ value, label }))]} />}
+          {...identityRenderers(id => crews.filter(c => c.key === id).flatMap(crewFaces))}
+          options={[{ value: '', label: 'All' }, ...crews.map(c => ({ value: c.key, label: c.name }))]} />}
         <AccountLifecycle {...props} page={accountPage} accounts={context.accounts.filter(a=>account||!crew||a.runtimes.some(r=>visible.has(r.runtimeBindingId)))} selectedId={account?.id} compact={Boolean(account)}
           activeTab={tab} linkedDevice={tab === 'linked' ? (usesWebViewer(tab, params) ? 'web' : 'bot') : undefined} connect={params.get('connect')} onCloseConnect={back}
           onConnect={number => <DrawerPanel title="Connect account" open onDismiss={back} unmountOnClose>

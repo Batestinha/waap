@@ -1,3 +1,4 @@
+import { AccountAvatar } from '../../components/AccountAvatar';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -226,7 +227,8 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     }}
     trigger={<button type="button" className={inWindow ? 'remote-window-target' : 'remote-pick'}
       title={'Switch Remote Bot · ' + account} aria-label={'Switch Remote Bot, ' + account}>
-      {inWindow && <strong>Bot · {account}</strong>}<ChevronDown size={14} aria-hidden="true" />
+      {inWindow && <><AccountAvatar name={account} size={22} src={accounts?.find(a => a.runtimes.some(
+        r => r.runtimeBindingId === selectedBot?.runtimeBindingId))?.profilePictureUrl} /><strong>Bot · {account}</strong></>}<ChevronDown size={14} aria-hidden="true" />
     </button>} />;
   const launcherButton = <div className="remote-launch">
     <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'}

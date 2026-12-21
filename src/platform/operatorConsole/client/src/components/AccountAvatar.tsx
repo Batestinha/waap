@@ -7,3 +7,24 @@ export function AccountAvatar(props: { name: string; src?: string | null | undef
     {initials || '?'}
   </Avatar>;
 }
+
+type Face = { name: string; src?: string | null | undefined };
+
+export function CrewAvatar({ members, size = 22 }: { members: readonly Face[]; size?: number }) {
+  return <span aria-hidden="true" className="operator-crew-avatar">
+    {members.slice(0, 3).map((member, index) =>
+      <AccountAvatar key={index} name={member.name} src={member.src} size={size} />)}
+  </span>;
+}
+
+export function IdentityLabel({ members, label }: { members: readonly Face[]; label: React.ReactNode }) {
+  if (!members.length) return <>{label}</>;
+  return <span className="operator-identity-label"><CrewAvatar members={members} size={20} /><span>{label}</span></span>;
+}
+
+// Keep plain option labels for search and typeahead.
+export function identityRenderers(faces: (value: string) => Face[]) {
+  const render = ({ value, label }: { value: string; label: React.ReactNode }) =>
+    <IdentityLabel members={faces(value)} label={label} />;
+  return { renderOption: render, renderSelection: render };
+}

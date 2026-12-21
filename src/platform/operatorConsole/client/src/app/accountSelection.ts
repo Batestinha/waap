@@ -56,6 +56,10 @@ export interface ContextBot {
   crew?: { role: 'employer' | 'worker'; crewId: string; employerBindingId: string; name?: string } | undefined;
 }
 
+export function crewFaces(crew: ContextCrew) {
+  return crew.members.map(m => ({ name: m.name, src: m.account.profilePictureUrl }));
+}
+
 export function contextCrews(accounts: WhatsAppAccountGroup[], bots: readonly ContextBot[]): { crews: ContextCrew[]; notRunning: WhatsAppAccountGroup[] } {
   const crews = new Map<string, ContextCrew>();
   const notRunning: WhatsAppAccountGroup[] = [];

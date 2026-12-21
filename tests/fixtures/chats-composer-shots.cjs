@@ -1453,7 +1453,8 @@ async function checkShot(page, name, click) {
     const frame = await archiveFrame(page);
     await frame.waitForSelector('[data-archive-delivery="fixture-walk-3"][data-status="read"]');
   }
-  if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Switch Crew"]', { visible: true });
+  if (/^(01|13)-/.test(name)) await page.waitForSelector('[aria-label="Inbox"] .operator-account-avatar img', { visible: true });
+  if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Switch Crew"] .operator-crew-avatar .operator-account-avatar:nth-child(2)', { visible: true });
   if (name.startsWith('10-')) await page.waitForSelector('.page-context button[aria-label="Switch Bot, Gil"]', { visible: true });
   if (/^(05|07)-/.test(name)) await page.waitForSelector('input[aria-label="Profile name"]', { visible: true });
   if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
@@ -1461,7 +1462,7 @@ async function checkShot(page, name, click) {
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
   if (name.startsWith('25-')) {
     await page.locator('.page-context .operator-context-switcher').click();
-    await page.waitForSelector('.bot-choice-group', { visible: true });
+    await page.waitForSelector('.bot-choice-group h3 .operator-crew-avatar', { visible: true });
     await page.type('.context-picker-panel input', 'Gil');
     await page.waitForFunction(() => document.querySelectorAll('.bot-choice-group').length === 1 &&
       document.querySelector('.bot-choice-group h3')?.textContent.includes('Mara'));

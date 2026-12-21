@@ -2,9 +2,9 @@ import { cloneElement, useRef, useState, type ComponentProps, type ReactElement 
 import { Empty, Popover, SearchField, Sheet, SheetClose, SheetContent, SheetTitle } from '#ui';
 import { Check, X } from '#ui/icons';
 import { Users } from '../components/ActionSymbols';
-import { AccountAvatar } from '../components/AccountAvatar';
+import { AccountAvatar, CrewAvatar } from '../components/AccountAvatar';
 import { useIsPhone } from '../components/modern';
-import { crewDisplayName, type ContextCrew, type ContextMember } from '../app/accountSelection';
+import { crewFaces, crewDisplayName, type ContextCrew, type ContextMember } from '../app/accountSelection';
 import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';
 
 const standing = { employer: 'Employer', worker: 'Worker', solo: 'Solo bot' };
@@ -36,8 +36,8 @@ export function ContextPicker(props: Choice & {
   const chooseMember = props.mode === 'crew' ? undefined : props.choose;
   const solo = rows.filter(row => row.crew.solo).flatMap(row => row.members);
   const groups = rows.filter(row => !row.crew.solo).map(({crew, members}) =>
-    ({ key: 'crew:' + crew.key, label: crew.name, members, total: crew.members.length, solo: false }));
-  if (solo.length) groups.push({ key: 'solo', label: 'Solo bots', members: solo, solo: true,
+    ({ key: 'crew:' + crew.key, label: crew.name, members, faces: crewFaces(crew), total: crew.members.length, solo: false }));
+  if (solo.length) groups.push({ key: 'solo', label: 'Solo bots', members: solo, faces: [], solo: true,
     total: props.crews.filter(crew => crew.solo).length });
   const idle = props.mode === 'account' ? props.idle.filter(a => matches(a.displayLabel, a.id)) : [];
   const option = (key: string, name: string, subtitle: string, icon: ReactElement, selected: boolean, select: () => void) =>
@@ -74,12 +74,12 @@ export function ContextPicker(props: Choice & {
           : names.join(', ');
         return option(crew.key, crew.solo ? first.name : crew.name,
           crew.solo ? 'Solo bot' : detail,
-          crew.solo ? avatar(first.account) : <Users size={22} aria-hidden="true" />,
+          crew.solo ? avatar(first.account) : <CrewAvatar members={crewFaces(crew)} size={26} />,
           crew.members.some(m => m.bindingId === props.selectedBindingId), () => chooseCrew?.(crew));
       }) : groups.map(group => {
         return <section key={group.key} className="bot-choice-group" aria-label={group.label}>
           <h3>
-            {!group.solo && <Users size={16} aria-hidden="true" />}
+            {!group.solo && <CrewAvatar members={group.faces} size={18} />}
             <span>{group.label}</span>
             <small>{group.total === 1 ? '1 bot' : group.total + ' bots'}</small>
           </h3>

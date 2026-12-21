@@ -1,3 +1,4 @@
+import { AccountAvatar, IdentityLabel, identityRenderers } from '../../components/AccountAvatar';
 import { useOperatorChoices } from '../../app/AccountContext';
 import { rowId } from '../../../../crewInboxContract';
 import { assignedBusinessLabels, BusinessLabelChips, BusinessLabelPicker } from './BusinessChatLabels';
@@ -31,7 +32,7 @@ import { useMessageMenu, type EditSelection, type ReplySelection } from "./useMe
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 
-import { ArrowLeft, MessageCircle, UserRound, Users } from "../../components/ActionSymbols";
+import { ArrowLeft, MessageCircle, Users } from "../../components/ActionSymbols";
 import { Download, Check, ChevronDown, ChevronRight, Plus, Search, Settings, X } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
 import { useDirectoryRead, useOptionalPageData } from '../../app/hooks';
@@ -218,7 +219,13 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [readThrough,markLocalRead]=useState<Record<string,string>>({});
   const clearBadge=(chat:InboxChat)=>readThrough[crewId+'/'+rowId(chat)]===(chat.lastMessageAt??'') ?
     {...chat,unreadCount:0,markedUnread:false} : chat;
-  const inbox = page.data ? { ...page.data, items:items.map((item):InboxItem=>item.type==='chat'?
+  const inbox = page.data ? { ...page.data,
+    bots: page.data.bots.map(bot => {
+      const photo = bot.avatarDataUrl || prefs?.accounts.find(a =>
+        a.runtimes.some(r => r.runtimeBindingId === bot.bindingId))?.profilePictureUrl;
+      return photo ? { ...bot, avatarDataUrl: photo } : bot;
+    }),
+    items:items.map((item):InboxItem=>item.type==='chat'?
     {...item,chat:clearBadge(item.chat)}:{...item,community:{...item.community,children:item.community.children.map(clearBadge)}}) } : null;
   const loaded = useMemo(() => inboxChats(items), [items]);
   const thread=params.get('as');
@@ -586,18 +593,19 @@ export function ConversationsPage(props: RoutedPageProps) {
   const asBot = (key: string, label: string) => bots.length > 1
     ? { key, label, children: bots.map(bot => ({ key: `${key}:${bot.bindingId}`, label: `As ${bot.name}` })) }
     : { key: `${key}:${employer}`, label };
+  const senderFaces = (id: string) => bots.filter(b => b.bindingId === id).map(b => ({ name: b.name, src: b.avatarDataUrl }));
   const senderOptions = senders.map(bot => ({ value: bot.bindingId, label: `${bot.name}${bot.standing === 'employer' ? ' · employer' : ''}` }));
   const senderSwitch = senders.length > 1 ? <ComboBox size="small" variant="borderless" className="conversation-sender-select" aria-label="Send as"
     value={sendAs} onChange={setSendAs} menuWidth={false}
-    options={senderOptions} /> : <strong>{senderName}</strong>;
+    {...identityRenderers(senderFaces)} options={senderOptions} /> : <strong><IdentityLabel members={senderFaces(sendAs)} label={senderName} /></strong>;
   const composerSender = senders.length <= 1
-    ? <span className="composer-sender-name"><>Send as</> <strong>{senderName}</strong></span>
-    : <ActionMenu placement="topLeft" actions={senderOptions.map(({ value, label }) => ({ key: value, label, icon: value === sendAs ? <Check size={16}/> : undefined }))} onAction={(key) => setSendAs(key)}>
+    ? <span className="composer-sender-name"><>Send as</> <strong><IdentityLabel members={senderFaces(sendAs)} label={senderName} /></strong></span>
+    : <ActionMenu placement="topLeft" actions={senderOptions.map(({ value, label }) => ({ key: value, label: <IdentityLabel members={senderFaces(value)} label={label} />, icon: value === sendAs ? <Check size={16}/> : undefined }))} onAction={(key) => setSendAs(key)}>
         <Button className="composer-sender-menu" variant="text" size="small"
-          icon={<UserRound size={16}/>} aria-label={`Send as ${senderName}`}
+          icon={<AccountAvatar name={senderName} src={sender?.avatarDataUrl} size={20} />} aria-label={`Send as ${senderName}`}
           title={`Send as ${senderName}`}>
 
-          <strong>{senderName}</strong><ChevronDown size={14} aria-hidden /></Button>
+          <strong><IdentityLabel members={senderFaces(sendAs)} label={senderName} /></strong><ChevronDown size={14} aria-hidden /></Button>
       </ActionMenu>;
 
   const communityParent = selected?.parentId || (found?.community?.root.id !== selected?.id ? found?.community?.root.id : undefined);
