@@ -236,6 +236,7 @@ const composerInput = '.composer-editor-input[role="textbox"]';
 const shots = [
   ['01-chats-list', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000],
   ['02-group-open-send-as', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000],
+  ['02b-long-inbox-names', '/chats?runtimeBindingId=mara&inbox=list&longNames=1', 1749, 1040],
   ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.page-context button[aria-label^="Switch Crew"]']],
   ['04-settings-group', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings', 1440, 1250],
   ['05-settings-bots-and-profiles', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=bots', 1440, 1000],
@@ -1477,7 +1478,15 @@ async function checkShot(page, name, click) {
   }
   if (name === '28-profile-usage') await checkProfileUsage(page);
   for (const target of click ?? []) await clickTarget(page, target);
+  if (name.startsWith('02b-')) {
+    await page.waitForSelector('.chat-inbox-filter img');
+    const labels = await page.$$eval('.chat-inbox-filter .operator-identity-label > span:last-child', nodes =>
+      nodes.map(node => [node.textContent, node.scrollWidth <= node.clientWidth, node.clientHeight < 28]));
+    assert.deepEqual(labels, [['All crew', true, true], ['Magnélson', true, true], ['Giz.ela', true, true]]);
+  }
   if (name.startsWith('02-')) {
+    await page.waitForSelector('.composer-sender-menu img');
+    assert.equal((await page.$$('.composer-sender-menu .operator-account-avatar')).length, 1);
     const frame = await archiveFrame(page);
     await frame.waitForSelector('[data-archive-delivery="fixture-walk-3"][data-status="read"]');
   }

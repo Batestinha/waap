@@ -183,10 +183,10 @@ export function ChatList(props: {
 
     {focused && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
     {focused ? favouritesUnavailable : null}
-    {bots.length>1 && props.onExclusive && <Segmented<string> className="pref-toggle chat-type-filter" aria-label="Inbox"
+    {bots.length>1 && props.onExclusive && <Segmented<string> className="pref-toggle chat-type-filter chat-inbox-filter" aria-label="Inbox"
       value={props.exclusive || 'all'} onChange={value=>props.onExclusive?.(value==='all'?'':value)}
-      options={[{value:'all',label:<IdentityLabel members={faces} label={pt?'Toda a equipa':'All crew'} />},
-        ...bots.map((b,i)=>({value:b.bindingId,label:<IdentityLabel members={[faces[i]!]} label={b.name} />}))]} />}
+      options={[{value:'all',title:pt?'Toda a equipa':'All crew',label:<IdentityLabel members={faces} label={pt?'Toda a equipa':'All crew'} />},
+        ...bots.map((b,i)=>({value:b.bindingId,title:b.name,label:<IdentityLabel members={[faces[i]!]} label={b.name} />}))]} />}
     {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
       onChange={value => props.onFilters({ filter: value })} />}

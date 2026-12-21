@@ -1,4 +1,4 @@
-import { AccountAvatar, IdentityLabel, identityRenderers } from '../../components/AccountAvatar';
+import { IdentityLabel, identityRenderers } from '../../components/AccountAvatar';
 import { useOperatorChoices } from '../../app/AccountContext';
 import { rowId } from '../../../../crewInboxContract';
 import { assignedBusinessLabels, BusinessLabelChips, BusinessLabelPicker } from './BusinessChatLabels';
@@ -602,9 +602,8 @@ export function ConversationsPage(props: RoutedPageProps) {
     ? <span className="composer-sender-name"><>Send as</> <strong><IdentityLabel members={senderFaces(sendAs)} label={senderName} /></strong></span>
     : <ActionMenu placement="topLeft" actions={senderOptions.map(({ value, label }) => ({ key: value, label: <IdentityLabel members={senderFaces(value)} label={label} />, icon: value === sendAs ? <Check size={16}/> : undefined }))} onAction={(key) => setSendAs(key)}>
         <Button className="composer-sender-menu" variant="text" size="small"
-          icon={<AccountAvatar name={senderName} src={sender?.avatarDataUrl} size={20} />} aria-label={`Send as ${senderName}`}
+          aria-label={`Send as ${senderName}`}
           title={`Send as ${senderName}`}>
-
           <strong><IdentityLabel members={senderFaces(sendAs)} label={senderName} /></strong><ChevronDown size={14} aria-hidden /></Button>
       </ActionMenu>;
 

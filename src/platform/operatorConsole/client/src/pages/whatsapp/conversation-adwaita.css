@@ -20,6 +20,17 @@
   overflow-wrap: anywhere;
   text-align: center;
 }
+/* Let longer bot names use space left by shorter ones. Wrap whole choices. */
+[data-theme] .chat-inbox-filter.pref-toggle[data-ui="segmented"] {
+  display: flex;
+  flex-wrap: wrap;
+}
+[data-theme] .chat-inbox-filter.pref-toggle [role="radio"] {
+  flex: 1 1 auto;
+  max-inline-size: 100%;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
 @media (pointer: coarse) {
   [data-theme] .chat-type-filter.pref-toggle [role="radio"] { min-block-size: 48px; }
 }

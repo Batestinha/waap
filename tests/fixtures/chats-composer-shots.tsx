@@ -108,7 +108,8 @@ const items: InboxItem[] = [
   { type: 'chat', chat: person('351910000310', 'Duarte Silva') },
   { type: 'chat', chat: person('351910000555', 'Inês Rocha') }
 ];
-const inboxBots = [{ bindingId: 'mara', name: 'Mara', standing: 'employer' as const }, { bindingId: 'gil', name: 'Gil', standing: 'worker' as const }];
+const longNames = new URLSearchParams(location.search).has('longNames');
+const inboxBots = [{ bindingId: 'mara', name: longNames ? 'Magnélson' : 'Mara', standing: 'employer' as const }, { bindingId: 'gil', name: longNames ? 'Giz.ela' : 'Gil', standing: 'worker' as const }];
 const allChats = items.flatMap(item => item.type === 'chat' ? [item.chat] : [item.community.root, ...item.community.children, ...item.community.former.flatMap(g => g.chats)]);
 const liveOrganization: InboxOrganization = {
   favouritesAvailable: true, listsAvailable: true,
