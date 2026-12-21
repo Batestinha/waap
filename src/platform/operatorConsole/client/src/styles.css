@@ -4609,3 +4609,13 @@ button.conversation-preview-message {
   }
   .operator-phone-heading .workspace-title { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 }
+.bot-choice-group {
+  border:1px solid var(--console-border); border-radius:12px; padding:4px;
+}
+.bot-choice-group + .bot-choice-group { margin-top:12px; }
+.context-picker-list .bot-choice-group h3 {
+  display:flex; align-items:center; gap:7px; padding:7px 8px 9px;
+  margin:0 3px 4px; border-bottom:1px solid var(--console-border);
+}
+.bot-choice-group h3 span { flex:1; min-width:0; }
+.bot-choice-group h3 small { font-size:12px; font-weight:400; opacity:.8; white-space:nowrap; }

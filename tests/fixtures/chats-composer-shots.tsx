@@ -63,7 +63,7 @@ const bots = [
   { runtimeBindingId: 'mara', label: 'Mara', whatsAppSessionId: 'mara', whatsAppAccountId: 'mara', whatsAppAccountDisplayName: 'Mara', running: true, whatsAppSessionState: pendingScenario === 'restarting' ? 'STARTING' : 'READY', crew: { role: 'employer', crewId: 'crew-1', employerBindingId: 'mara' } },
   { runtimeBindingId: 'gil', label: 'Gil', whatsAppSessionId: 'gil', whatsAppAccountId: 'account-gil', whatsAppAccountDisplayName: 'Gil', running: true, crew: { role: 'worker', crewId: 'crew-1', employerBindingId: 'mara' } },
   { runtimeBindingId: 'desk', label: 'Helpdesk', whatsAppSessionId: 'desk', whatsAppAccountId: 'desk', whatsAppAccountDisplayName: 'Helpdesk', running: false },
-  ...BIG.map(([id, name], index) => ({ runtimeBindingId: id, label: name, whatsAppSessionId: id, whatsAppAccountId: id, whatsAppAccountDisplayName: name, running: index !== 4,
+  ...BIG.filter(() => !new URLSearchParams(location.search).has('smallRoster')).map(([id, name], index) => ({ runtimeBindingId: id, label: name, whatsAppSessionId: id, whatsAppAccountId: id, whatsAppAccountDisplayName: name, running: index !== 4,
     crew: { role: index ? 'worker' : 'employer', crewId: 'crew-2', employerBindingId: 'ria' } }))
 ];
 

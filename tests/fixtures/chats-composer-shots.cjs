@@ -258,7 +258,7 @@ const shots = [
   ['22-native-ui-workspace-from-bubble', '/native-ui?runtimeBindingId=mara&from=bubble', 1440, 900],
   ['23-bubble-window-open-in-native-ui', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['button[aria-label="Open WhatsApp Remote overlay"]']],
   ['24-whatsapp-web-tab', '/platform/whatsapp-accounts-providers?account=mara&tab=linked&device=web', 1440, 1100],
-  ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800],
+  ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil&smallRoster=1', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
   ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
   ['28-profile-usage', '/bots/units?runtimeBindingId=mara&unitId=p-walk', 1200, 780],
@@ -1459,6 +1459,17 @@ async function checkShot(page, name, click) {
   if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
   if (name.startsWith('17-')) await page.waitForSelector('.plugin-tool-result', { visible: true });
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
+  if (name.startsWith('25-')) {
+    await page.locator('.page-context .operator-context-switcher').click();
+    await page.waitForSelector('.bot-choice-group', { visible: true });
+    await page.type('.context-picker-panel input', 'Gil');
+    await page.waitForFunction(() => document.querySelectorAll('.bot-choice-group').length === 1 &&
+      document.querySelector('.bot-choice-group h3')?.textContent.includes('Mara'));
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.waitForSelector('.bot-choice-group[aria-label="Solo bots"]');
+  }
   if (/^(22|23)-/.test(name)) {
     const full = name.startsWith('22-');
     const selector = full ? '.page-context .operator-context-switcher' : '.remote-window-target';
@@ -1467,6 +1478,10 @@ async function checkShot(page, name, click) {
     await page.evaluate(() => {
       const gil = Array.from(document.querySelectorAll('.context-choice')).find(b => b.querySelector('strong')?.textContent === 'Gil');
       if (!gil) throw Error('Missing Gil in the local picker');
+      const crew = gil.closest('.bot-choice-group');
+      const solo = document.querySelector('.bot-choice-group[aria-label="Solo bots"]');
+      if (!crew?.textContent.includes('Mara') || crew.querySelectorAll('.context-choice').length !== 2 ||
+          !solo?.textContent.includes('Helpdesk') || solo.contains(gil)) throw Error('Incorrect crew membership in the bot picker');
       gil.click();
     });
     if (full) {
