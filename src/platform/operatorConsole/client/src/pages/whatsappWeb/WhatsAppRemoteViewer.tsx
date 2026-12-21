@@ -113,7 +113,7 @@ export function WhatsAppRemoteViewer(props: {
   const capabilities = status?.viewerCapabilities ?? {
     openPhoneChat: false, openChatPanel: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
   };
-  const displayReady = status?.running === true && (previewReady ||
+  const displayReady = status?.running === true && status.starting !== true && (previewReady ||
     (status.display === 'web' && status.identityStatus === 'matched') || status.deviceState === 'shown');
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = Boolean(connection) && viewerVisible && visibilityReady && mode === 'interactive' &&

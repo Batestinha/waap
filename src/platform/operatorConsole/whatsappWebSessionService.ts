@@ -1301,6 +1301,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private async applyViewport(lane: Lane, viewport: ViewportPatch): Promise<void> {
+    if (lane.display === 'web' && lane.starting) {
+      // The Web engine starts its screencast during open. Apply the latest viewer size once it is ready.
+      await lane.starting;
+      viewport = this.preferredViewport(lane, viewport);
+    }
     await lane.engine?.setViewport(viewport);
   }
 
