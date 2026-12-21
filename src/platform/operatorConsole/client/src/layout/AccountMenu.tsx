@@ -57,7 +57,7 @@ export function AccountMenu(props: {
     </div>
   </div>;
   return <>
-    <MainMenu app="WAAP" description="Manage conversations, accounts and automation."
+    <MainMenu account={content} app="WAAP" description="Manage conversations, accounts and automation."
       {...(props.mobileMenu ? { pageActions: () => setOpen(true) } : {})} />
     <Popover trigger="click" placement="bottomRight" open={identityOpen} onOpenChange={showIdentity} content={content}>
       <button type="button" className="operator-identity" aria-label={'Operator account · ' + name} title={name}>
