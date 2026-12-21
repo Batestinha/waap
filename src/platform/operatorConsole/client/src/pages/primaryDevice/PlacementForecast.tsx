@@ -26,7 +26,7 @@ export function ForecastMessage({ forecast, override, preview }: {
 }) {
   const { next, activity, shared, businessShare } = forecast;
   if (activity?.kind === 'offline') return <Alert tone="warning" withIcon title={activity.text} />;
-  const heading = preview ? 'Preview' : 'Next new account';
+  const heading = preview ? 'Preview' : 'Next account';
   const busy = activity?.kind === 'step' ? activity.text + '. Wait for this step to finish.' : '';
   const reason = override ? 'Selected app' : businessShareText(businessShare);
   return <Alert tone={next.slot === null ? 'warning' : 'info'} withIcon

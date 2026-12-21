@@ -19,6 +19,12 @@ const pages = [
   ...(id==='installed-plugins'?{path:installedPluginsPath,apiPath:'/api/plugin-store'}:{}),
   rendererOptions: id==='installed-plugins'? {installed:true,sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
+if (process.env.DEVICE_POOL) {
+  const {primaryDeviceModule}=require('../src/platform/operatorConsole/primaryDeviceModule.ts');
+  Object.assign(pages.find(page=>page.id==='primary-device'),primaryDeviceModule({primaryDevice:true}).manifest.pages[0]);
+  const {dovecoteModule}=require('../src/platform/operatorConsole/dovecoteModule.ts');
+  pages.push(dovecoteModule({dovecote:true}).manifest.pages[0]);
+}
 const manifest={product:{name:'WAAP'},modules:[present({id:'demo',pages,permissions:[],actions:[],controls:[]})]};
 manifest.modules.push(present({id:'plugin:sample0',title:'Club Calendar',pages:[
   {id:'sample-settings',renderer:'pluginSettings',title:'Club Calendar',path:'/sample-settings',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0'}},
@@ -75,7 +81,32 @@ async function checkSidebarBrand(page) {
   }), 'sidebar title and main menu fit on one row');
 }
 
+function devicePoolFixtures() {
+  const slots=[], users=[0,10].map((id,i)=>{
+    const apps=['whatsapp','business'].map((app,j)=>{
+      const account=i===j?{displayName:bots[i].label,whatsAppSessionId:'s'+i,whatsAppAccountId:'a'+i}:null;
+      for(const index of [1,2]) {
+        const used=account && index===1;
+        slots.push({key:id+app+index,androidUser:id,app,index,checkedAt:now,profileName:null,
+          account:used?account:null,phoneNumber:null,state:used?'registered':'free',takesAccount:!used});
+      }
+      return {app,name:j?'WhatsApp Business':'WhatsApp',installed:true,accounts:account?[account.displayName]:[],
+        used:account?1:0,limit:account?1:2,free:account?0:2,...(account?{refusal:'This account never shares its app.'}:{})};
+    });
+    return {id,label:i?'Work profile':'Owner',running:true,apps};
+  });
+  const next={slot:'0business1',app:'business',androidUser:0,label:'WhatsApp Business on Owner'};
+  const placement={businessShare:100,appSharing:'always',revision:2,updatedAt:now,mix:{whatsapp:1,business:1},
+    identities:{separateIdentities:'never',channel:true,reported:true,exits:{on:true,up:2,free:1}},users,accounts:[],next,
+    exits:{reported:true,canSeal:false,whenFull:'refuse',system:null,direct:[],assign:{},exits:[],keys:[],apps:[],recent:[]}};
+  const activity={kind:'idle',text:'Idle'};
+  return {available:true,activity,slots,placement,device:{reachable:true,booted:true,androidUsers:users,apps:[]}};
+}
+
 async function run(browser,width,lang){
+  if(process.env.DEVICE_POOL && process.env.POOL_THEME === 'dark') {
+    fixtures.appearance.phone.theme = fixtures.appearance.desktop.theme = 'dark';
+  }
   const pluginAccessibility = Boolean(process.env.PLUGIN_SETTINGS_ACCESSIBILITY);
   if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS || process.env.INLINE_PANELS || pluginAccessibility) {
     fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
@@ -214,6 +245,16 @@ async function run(browser,width,lang){
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml','ttf':'font/ttf'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
+    if(process.env.DEVICE_POOL){
+      const pool=devicePoolFixtures();
+      if(f==='api/v1/primary-device/status')payload=pool;
+      if(f==='api/v1/primary-device/inventory')payload={available:true,slots:pool.slots,preview:{next:pool.placement.next,businessShare:100,shared:false}};
+      if(f==='api/v1/primary-device/placement/preview')payload={businessShare:100,shared:false,next:{slot:null,reason:'No dedicated exit available.'}};
+      if(f==='api/v1/dovecote/status')payload={available:true,reachable:true,profiles:[
+        {id:'sample1',number:'+10000000001',label:'Service line',onCard:true,lifecycle:'active',retention:{state:'ok'}},
+        {id:'sample2',number:'+10000000002',label:'Spare',onCard:false,lifecycle:'discarded',retention:{state:'ok'}}
+      ]};
+    }
     if (process.env.MESSAGE_MENU && key === 'message-menu') {
       messageMenuReads++;
       assert.equal(url.searchParams.get('runtimeBindingId'), 'b1');
@@ -325,6 +366,53 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if(process.env.DEVICE_POOL){
+    const snapshot=async name=>{
+      await wait(150);
+      if(shots)await page.screenshot({path:shots+'/'+name+'-'+width+'.png'});
+      const overflow=await page.evaluate(()=>[...document.querySelectorAll('.account-directory .m-row-subtitle,.pool-map,.primary-device-app,.primary-device-page,.pref-switcher,.dovecote-page,.operator-content')]
+        .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2).map(el=>el.className));
+      assert.deepEqual(overflow,[],name+' fits '+width);
+    };
+    const poolPath='/operations/primary-device';
+    await go(poolPath);
+    await page.waitForSelector('.pool-next',{visible:true,timeout:4000});
+    assert.equal(await page.$$eval('.primary-device-app',els=>els.length),4);
+    await snapshot('pool');
+    const change=async label=>{
+      await page.evaluate(label=>{
+        const option=[...document.querySelectorAll('.pref-toggle [role=radio]')].find(el=>el.textContent.trim()===label);
+        if(!option)throw Error('Missing view '+label);
+        option.click();
+      },label);
+      await wait();
+    };
+    await change('Placement');
+    await page.evaluate(()=>[...document.querySelectorAll('label')].find(el=>el.textContent.trim()==='Require separate identities').click());
+    await page.waitForFunction(()=>document.body.innerText.includes('No dedicated exit available.'),{timeout:4000});
+    await snapshot('placement');
+    await change('Exits');
+    await snapshot('exits');
+    await change('Activity');
+    await snapshot('activity');
+    await change('Overview');
+    await go(poolPath+'?slot=0whatsapp1');
+    assert(await page.$('#pool-0whatsapp1 .selected'));
+    await page.focus('#pool-0whatsapp1 button');
+    await page.keyboard.press('Enter');
+    await wait();
+    assert.equal(new URL(page.url()).searchParams.get('tab'),'primary');
+    await go('/whatsapp-accounts-providers');
+    await snapshot('accounts');
+    await go(pages.find(item=>item.id==='dovecote').path);
+    await page.waitForFunction(()=>document.body.innerText.includes('Inactive'),{timeout:4000});
+    await snapshot('numbers');
+    assert(!writes.some(entry=>['check','placement','move','onboarding'].includes(entry.key)));
+    assert.deepEqual(errors,[]);
+    await browserContext.close();
+    console.log('Device Pool passed at',width);
+    return;
+  }
   if (process.env.CHAT_SEARCH) {
     await go('/chats?inbox=list&query=initial');
     const field = 'input[aria-label="Search in chats"]';

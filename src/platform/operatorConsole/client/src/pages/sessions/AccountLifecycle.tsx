@@ -172,7 +172,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
           </Section> : null;
         }) : <WorkspaceCollection className="m-list account-directory">{directoryRows(visible)}</WorkspaceCollection>}
     </Section>
-    {pool && pool.preview?.activity?.kind !== 'step' && <Section flush title="Device Pool"  actions={<Link to="/operations/primary-device">View Pool</Link>}>
+    {pool && pool.preview?.activity?.kind !== 'step' && <Section flush title="Device Pool" actions={<Link to="/operations/primary-device">View Pool</Link>}>
       {pool.preview ? <ForecastMessage forecast={pool.preview} /> : <BodyText type="secondary">Placement unavailable</BodyText>}
     </Section>}
     {!props.named && available.length > 0 && <Section title="Available Dovecote Numbers">

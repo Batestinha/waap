@@ -1,4 +1,4 @@
-import { useFeedback, Alert, Button, ConfirmAction, Space, BodyText, BodyParagraph } from "#ui";
+import { useBreakpoint, useFeedback, Alert, Button, ConfirmAction, Space, BodyText, BodyParagraph } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
@@ -53,6 +53,7 @@ export function PrimaryDevicePage(props: RoutedPageProps): ReactElement {
 
 type PoolView = { value: string; label: string };
 function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => void; views: PoolView[] | undefined }): ReactElement {
+  const desktop = useBreakpoint().lg;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const accounts = useAccountContext().settingsPage;
@@ -74,7 +75,7 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
   const runningUsers = device?.androidUsers.filter((user) => user.running).length ?? 0;
   const deviceState = !device ? 'Device status unknown' : !device.reachable ? 'Device offline' : device.booted ? 'Device running' : 'Device starting';
   return <div className="m-page primary-device-page">
-    <PageViewSelector switcher label="Device Pool" options={options} value={view} onChange={select} />
+    <PageViewSelector switcher={Boolean(desktop)} label="Device Pool" options={options} value={view} onChange={select} />
     <PageActions primary={accounts ? { id: 'connect-account', label: accounts.accountNavigation?.connectLabel ?? 'Connect Account',
       icon: <Plus size={18} />, run: () => navigate(accounts.path + '?connect=external') } : undefined} secondary={[{ id: 'refresh', label: 'Refresh status', icon: <ActionIcon name="refresh" />, run: props.reload }]} />
     <Space wrap>
@@ -89,12 +90,12 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
     {view === 'overview' && <>
       {placement && device?.reachable && device.booted && <div className="pool-forecast">
         <ForecastMessage forecast={{ ...poolForecast(placement), activity: status.activity }} />
-        <Button variant="text" onClick={() => select('placement')}>Placement Rules</Button>
+        {options.some(option => option.value === 'placement') && <Button variant="text" onClick={() => select('placement')}>Placement Rules</Button>}
       </div>}
       <SlotsSection status={status} slots={slots} selected={selected} reload={props.reload} />
     </>}
     {placement && <div hidden={view !== 'placement'}>
-      <div className="m-sections"><PlacementSection placement={placement} reload={props.reload} /></div>
+      <div className="m-sections pool-policy"><PlacementSection placement={placement} reload={props.reload} /></div>
     </div>}
     {view === 'exits' && placement?.exits && <ExitsSection exits={placement.exits} users={placement.users} reload={props.reload} />}
     {view === 'activity' && <>
@@ -189,10 +190,18 @@ function DeviceApp(props: {
   const next = props.ready && slots.some(slot => slot.key === placement?.next.slot);
   const excluded = placement && (app === 'business' ? placement.businessShare === 0 : placement.businessShare === 100);
   const locked = capacity?.limit === 1 && occupied.length === 1 && slots.length > 1;
-  const reason = !slots.length ? capacity?.installed === false ? 'Not installed' : 'No inventory'
-    : !props.ready ? 'Device unavailable' : !capacity ? 'Placement unknown'
-    : capacity.refusal ?? (excluded ? (app === 'business' ? 'WhatsApp only by default' : 'Business only by default')
-      : occupied.length ? 'Sharing allowed' : 'Empty app');
+  let reason: string;
+  if (!slots.length) reason = capacity?.installed === false ? 'Not installed' : 'No inventory';
+  else if (occupied.length === slots.length) {
+    const registered = occupied.every(slot => slot.state === 'registered');
+    reason = registered ? (occupied.length === 1 ? 'Full' : 'Full · Shared identity') : 'No free place';
+  } else if (!props.ready) reason = 'Device unavailable';
+  else if (!capacity) reason = 'Placement unknown';
+  else if (capacity.refusal) reason = capacity.refusal;
+  else if (excluded) {
+    const policy = app === 'business' ? 'WhatsApp only by default' : 'Business only by default';
+    reason = occupied.length ? policy : 'Empty · ' + policy;
+  } else reason = occupied.length ? 'Sharing allowed' : 'Empty app';
   const identity = capacity?.identity;
   return <section className="primary-device-app" aria-label={appName(app)}>
     <h5>{appName(app)}</h5>
@@ -202,9 +211,7 @@ function DeviceApp(props: {
       </div>)}
       {next ? <div className="pool-vacancy pool-next"><ArrowRight size={16} aria-hidden="true" />
         <span>Next account{occupied.length > 0 ? ' · Shared identity' : ' · Empty app'}</span></div>
-        : slots.length > 0 && occupied.length === slots.length
-          ? <div className="pool-vacancy">{occupied.every(slot => slot.state === 'registered') ? 'Full · Shared identity' : 'No free place'}</div>
-          : <div className="pool-vacancy">{locked && <Lock size={16} aria-hidden="true" />}<span>{reason}</span></div>}
+        : <div className="pool-vacancy">{locked && occupied.length < slots.length && <Lock size={16} aria-hidden="true" />}<span>{reason}</span></div>}
     </div>
     {identity && <div className="pool-route"><Globe size={14} aria-hidden="true" />{appIdentityText(identity)}</div>}
   </section>;

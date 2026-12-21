@@ -68,12 +68,14 @@ export function PlacementSection(props: { placement: PlacementView; reload: () =
             options={[{ value: 'never', label: 'Never share' }, { value: 'when-full', label: 'Use empty apps first' },
               { value: 'always', label: 'Allow sharing immediately' }]} />}
       </SettingRow>
+      <div className="pool-preview">
       {stale ? <Alert tone="warning" title="The saved rules changed. Discard this draft to review the latest rules." /> :
         changed ? <PlacementForecast policy={values} /> : <ForecastMessage forecast={poolForecast(placement)} />}
       {(changed || stale) && <Space wrap>
         <Button disabled={saving} onClick={() => setDraft(null)}>Discard</Button>
         <Button variant="primary" busy={saving} disabled={stale || saving} onClick={() => void save()}>Apply Rules</Button>
       </Space>}
+      </div>
     </Section>
     {placement.accounts.length > 0 && <Section title="Account Exceptions" flush><div className="m-list">
       {placement.accounts.map(account => {
