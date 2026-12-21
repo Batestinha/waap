@@ -170,6 +170,10 @@ export interface GroupControlGovernorPolicy {
   mediaIntervalMs: number;
   mediaBurst: number;
   /** Read receipts ("blue ticks"). */
+  firstReaderMinMs: number;
+  firstReaderMaxMs: number;
+  nextReaderMinMs: number;
+  nextReaderMaxMs: number;
   receiptIntervalMs: number;
   receiptBurst: number;
   /** Presence: "typing…" and "recording…". */
@@ -183,7 +187,7 @@ export const GROUP_CONTROL_BUDGET_KEYS = ['lookupBurst', 'changeBurst', 'createB
 
 /** Pace keys of the policy (user 12-09): a policy saved before them takes its preset's values for them. */
 export const GROUP_CONTROL_PACE_KEYS = ['lookupIntervalMs', 'lookupBurst', 'changeIntervalMs', 'changeBurst', 'createIntervalMs', 'createBurst',
-  'createSpacingMs', 'contactSaveIntervalMs', 'contactSaveBurst', 'mediaIntervalMs', 'mediaBurst', 'receiptIntervalMs', 'receiptBurst',
+  'createSpacingMs', 'contactSaveIntervalMs', 'contactSaveBurst', 'mediaIntervalMs', 'mediaBurst', 'firstReaderMinMs', 'firstReaderMaxMs', 'nextReaderMinMs', 'nextReaderMaxMs', 'receiptIntervalMs', 'receiptBurst',
   'presenceIntervalMs', 'presenceBurst'] as const satisfies ReadonlyArray<keyof GroupControlGovernorPolicy>;
 
 /** Hourly and daily budgets replaced by rates on 12-09; still found in saved settings and dropped when read. */
@@ -221,6 +225,10 @@ export const DEFAULT_GROUP_CONTROL_GOVERNOR_POLICY = {
   contactSaveBurst: 5,
   mediaIntervalMs: 2_000,
   mediaBurst: 10,
+  firstReaderMinMs: 1000,
+  firstReaderMaxMs: 3000,
+  nextReaderMinMs: 3000,
+  nextReaderMaxMs: 12000,
   receiptIntervalMs: 2_000,
   receiptBurst: 20,
   presenceIntervalMs: 2_000,
@@ -260,6 +268,10 @@ export const GROUP_CONTROL_GOVERNOR_DEFAULT_LIMITS: Record<keyof GroupControlGov
   contactSaveBurst: { min: 1, max: 10 },
   mediaIntervalMs: { min: 1_000, max: HOUR },
   mediaBurst: { min: 1, max: 20 },
+  firstReaderMinMs: { min: 1000, max: HOUR },
+  firstReaderMaxMs: { min: 1000, max: HOUR },
+  nextReaderMinMs: { min: 1000, max: HOUR },
+  nextReaderMaxMs: { min: 1000, max: HOUR },
   receiptIntervalMs: { min: 1_000, max: HOUR },
   receiptBurst: { min: 1, max: 40 },
   presenceIntervalMs: { min: 1_000, max: HOUR },
@@ -1173,6 +1185,8 @@ export function validatePolicy(policy: GroupControlGovernorPolicy): GroupControl
   requirePositiveInteger(policy.contactSaveBurst, 'contact change burst');
   requirePositiveInteger(policy.mediaIntervalMs, 'media download interval');
   requirePositiveInteger(policy.mediaBurst, 'media download burst');
+  if (policy.firstReaderMinMs > policy.firstReaderMaxMs || policy.nextReaderMinMs > policy.nextReaderMaxMs)
+    throw new Error('Minimum read delay must not exceed maximum.');
   requirePositiveInteger(policy.receiptIntervalMs, 'read receipt interval');
   requirePositiveInteger(policy.receiptBurst, 'read receipt burst');
   requirePositiveInteger(policy.presenceIntervalMs, 'typing indicator interval');

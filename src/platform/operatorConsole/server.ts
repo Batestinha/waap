@@ -336,6 +336,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post('/api/v1/whatsapp/messages', request => deps.operations.operatorSend(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.post('/api/v1/whatsapp/link-preview', request =>
     linkPreview(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.get('/api/v1/operator-console/choices', (request,reply)=>{
+    reply.header('cache-control','no-store');
+    return deps.operations.operatorChoices(requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId);
+  });
+  server.put('/api/v1/operator-console/choices',request=>
+    deps.operations.operatorChoices(requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId,request.body));
   server.get('/api/v1/whatsapp/composer-draft', (request, reply) => {
     reply.header('cache-control', 'no-store');
     return deps.operations.operatorComposerDraft(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId);

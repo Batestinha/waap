@@ -12,6 +12,7 @@ export const NATIVE_CONTROL_IDS = NATIVE_CONTROL_TYPES.map((type) => 'runtime.tr
 export const TRAFFIC_CONTROL_GROUPS = [
   { title: 'Lookups and group changes', ids: ['readSpacingMs', 'lookupIntervalMs', 'lookupBurst', 'mutationSpacingMs', 'changeIntervalMs', 'changeBurst',
     'contactSaveIntervalMs', 'contactSaveBurst', 'createSpacingMs', 'createIntervalMs', 'createBurst', 'baseCooldownMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
+  { title: 'Coordinated reading', ids: ['firstReaderMinMs', 'firstReaderMaxMs', 'nextReaderMinMs', 'nextReaderMaxMs'].map(key => TRAFFIC_CONTROL_PREFIX + key) },
   { title: 'Downloads, read receipts and typing', ids: ['mediaIntervalMs', 'mediaBurst', 'receiptIntervalMs', 'receiptBurst', 'presenceIntervalMs',
     'presenceBurst'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
   { title: 'Lookups and group changes, advanced', collapsed: true, ids: ['spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs', 'strikeResetAfterMs', 'maxEligibilityWaitMs'].map((key) => TRAFFIC_CONTROL_PREFIX + key) },
@@ -21,7 +22,7 @@ export const TRAFFIC_CONTROL_GROUPS = [
   { title: 'Private messages, advanced', collapsed: true, ids: ['spacingJitterMs', 'throttlePauseMs', 'maxThrottlePauseMs', 'strikeResetAfterMs', 'requesterWindowMs', 'newcomerWindowMs', 'maxInlineWaitMs'].map((key) => PRIVATE_MESSAGE_CONTROL_PREFIX + key) },
   { title: 'Limits: group changes and lookups', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('groupControlGovernor', ['readSpacingMs',
     'lookupIntervalMs', 'lookupBurst', 'mutationSpacingMs', 'changeIntervalMs', 'changeBurst', 'contactSaveIntervalMs', 'contactSaveBurst', 'createSpacingMs',
-    'createIntervalMs', 'createBurst', 'mediaIntervalMs', 'mediaBurst', 'receiptIntervalMs', 'receiptBurst', 'presenceIntervalMs', 'presenceBurst',
+    'createIntervalMs', 'createBurst', 'mediaIntervalMs', 'mediaBurst', 'firstReaderMinMs', 'firstReaderMaxMs', 'nextReaderMinMs', 'nextReaderMaxMs', 'receiptIntervalMs', 'receiptBurst', 'presenceIntervalMs', 'presenceBurst',
     'baseCooldownMs', 'spacingJitterMs', 'maxCooldownMs', 'cooldownJitterMs', 'strikeResetAfterMs', 'maxEligibilityWaitMs']) },
   { title: 'Limits: messages', collapsed: true, description: LIMITS_DESCRIPTION, ids: limitIds('privateMessageSafety', ['privateSpacingMs', 'privateIntervalMs',
     'privateBurst', 'personIntervalMs', 'personBurst', 'newPersonIntervalMs', 'newPersonBurst', 'newPersonSpacingMs',

@@ -1,3 +1,4 @@
+import { useBotLibrary } from './CrewRuleEditor';
 import { PageChrome } from '../../components/PageSearch';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { ProfilePicker } from '../../components/ProfilePicker';
@@ -92,6 +93,9 @@ function EditablePluginSettings(props: RoutedPageProps) {
     }
   }, [requestedRuntime, props.runtimeContext, setParams]);
   const profileId = params.get('profileId') ?? '';
+  const library=useBotLibrary(props.refreshKey);
+  const unit=library.data?.units.managed.find(u=>u.profiles.some(pr=>pr.id===profileId));
+  const affected=unit?.members.filter(m=>m.profileId===profileId).map(m=>m.name);
   const options = asRecord(props.page.rendererOptions);
   const allowAccountDefault = options.allowAccountDefault === true;
   const pluginId = stringValue(options.pluginId);
@@ -143,6 +147,9 @@ function EditablePluginSettings(props: RoutedPageProps) {
     </SettingRow>
   </div> : null;
   const settings = <div className="m-page">
+    {unit && <SettingRow label={unit.name} help={affected?.length ? 'Applies to '+affected.join(', ') : 'No bots currently use this profile'}>
+      <BodyText>{unit.responsible}</BodyText>
+    </SettingRow>}
     {installationSettings}
     {!runtimeBindingId ? <Alert tone="info" withIcon title="Choose a bot at the top of the page." /> : <>
       {profileId && scopes.data && !validScope ? <Alert tone="warning" withIcon title="This Bot Profile is unavailable. Choose a profile from the library." /> : null}

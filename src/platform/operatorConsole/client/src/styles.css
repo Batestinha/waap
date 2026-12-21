@@ -4475,6 +4475,10 @@ button.conversation-preview-message {
 #operator-sidebar > :is(footer,[data-ui=adwaita-headerbar]) { flex:none; }
 .operator-context-switcher, .remote-launch, .remote-window-target { display:flex; align-items:center; min-width:0; }
 .operator-context-switcher, .remote-launch { width:100%; }
+#operator-sidebar > .operator-context-switcher { flex:none; margin:8px; width:calc(100% - 16px); background:var(--console-hover); text-align:start; }
+[data-ui="adwaita-headerbar"] .operator-context-switcher { width:auto; max-width:13rem; }
+[data-ui="adwaita-headerbar"] .operator-context-switcher small { display:none; }
+
 .operator-context-switcher, .remote-launch button, .remote-window-target { border-radius:8px; cursor:pointer; }
 .operator-context-switcher, .remote-launch .operator-native-ui-button { display:flex; align-items:center; gap:8px; padding:8px; min-height:48px; min-width:0; }
 .remote-launch .operator-native-ui-button { flex:1; }

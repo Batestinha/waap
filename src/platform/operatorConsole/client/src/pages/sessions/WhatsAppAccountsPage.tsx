@@ -75,6 +75,11 @@ function usesWebViewer(tab: AccountTab | undefined, params: URLSearchParams): bo
 function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const context = useAccountContext();
   const [params, setParams] = useSearchParams();
+  const [all,setAll]=useState(false);
+  const binding=props.runtimeContext.selectedRuntimeBindingId;
+  const bots=props.runtimeContext.state?.bots ?? [];
+  const crew=bots.find(b=>b.runtimeBindingId===binding)?.crew?.crewId;
+  const visible=new Set(bots.filter(b=>crew?b.crew?.crewId===crew:b.runtimeBindingId===binding).map(b=>b.runtimeBindingId));
   const accountPage = context.settingsPage ?? props.page;
   const runtimePage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'containerRuntime');
   const tabs = (context.settingsPage?.accountNavigation?.tabs ?? []).map(tab => ({ ...tab, icon: navIcon(tab.icon) }));
@@ -88,7 +93,8 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
     {() => <ListDetail className="account-directory-workspace" selected={Boolean(account)}
       list={<>
         {scoped && !account ? <Alert tone="warning" title="This account is unavailable." /> : null}
-        <AccountLifecycle {...props} page={accountPage} accounts={context.accounts} selectedId={account?.id} compact={Boolean(account)}
+        <Segmented<string> aria-label="Show accounts" value={all?'all':'crew'} options={[{value:'crew',label:'Current crew'},{value:'all',label:'All'}]} onChange={v=>setAll(v==='all')} />
+        <AccountLifecycle {...props} page={accountPage} accounts={context.accounts.filter(a=>all||!visible.size||a.runtimes.some(r=>visible.has(r.runtimeBindingId)))} selectedId={account?.id} compact={Boolean(account)}
           activeTab={tab} linkedDevice={tab === 'linked' ? (usesWebViewer(tab, params) ? 'web' : 'bot') : undefined} connect={params.get('connect')} onCloseConnect={back}
           onConnect={number => <DrawerPanel title="Connect account" open onDismiss={back} unmountOnClose>
             <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />

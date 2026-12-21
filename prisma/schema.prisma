@@ -1,4 +1,5 @@
 generator client {
+  previewFeatures = ["views"]
   provider   = "prisma-client-js"
   // The library engine uses RTLD_DEEPBIND and bypasses the container allocator.
   // A child process inherits jemalloc and returns freed query memory to the OS.
@@ -821,8 +822,8 @@ model BotProfile {
   ownership UnitProfile?
   crewRules CrewProfileRule[]
   routes BotRoute[]
-  groupReadReceipts       Boolean @default(false)
-  privateReadReceipts     Boolean @default(false)
+  groupReadReceipts       Boolean @default(false) @ignore
+  privateReadReceipts     Boolean @default(false) @ignore
   settingsReview          String[] @default([])
   voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalities  AssistantUnitPersonality[]
@@ -2271,6 +2272,7 @@ model WaChat {
 }
 
 model WaMessageSearchDocument {
+  otherCopies ArchivePeerCopy[]
   id                  String             @id @default(cuid())
   waMessageId         String             @unique
   runtimeBindingId    String
@@ -2654,6 +2656,8 @@ model CrewMembership {
 
 /// A row activates unit routing. Units awaiting review have no authority row.
 model UnitAuthority {
+  groupReadReceipts Boolean @default(false)
+  privateReadReceipts Boolean @default(false)
   unitId String @id
   unit Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
   revision Int @default(1)
@@ -2692,4 +2696,28 @@ model UnitSpecialist {
   profileId String
   profile UnitProfile @relation(fields: [unitId, profileId], references: [unitId, profileId], onDelete: Restrict)
   @@id([unitId, botId])
+}
+
+model OperatorChoice {
+  operatorId String
+  key String
+  value String
+  @@id([operatorId,key])
+}
+
+model ChatReadQueue {
+  chatId String @id
+  state Json
+  due BigInt
+  lease String?
+  @@index([due])
+}
+
+/// Only used for a negative membership test against authorized higher-ranked copies.
+view ArchivePeerCopy {
+  documentId String
+  peerId String
+  binding String
+  document WaMessageSearchDocument @relation(fields: [documentId], references: [id])
+  @@unique([documentId,peerId])
 }

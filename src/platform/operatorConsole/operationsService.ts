@@ -14,7 +14,7 @@ import { chatEventSchema, publicChatEventId } from '../chatEvents/chatEventContr
 import { syncedRoster } from '../pluginRuntime/runtime/syncedRosterFallback';
 import { InboxContactBlocks, readInboxOrganization } from './inboxOrganization';
 import { chatAddresses } from '../chatState/chatAddresses';
-import { readOpeningUnread, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
+import { sharedUnread, readOpeningUnread, readInboxAccountFacts, readInboxListState, transcriptDelivery } from '../chatState/chatStateReads';
 import { panelTask } from './chatSurfacesContract';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -478,6 +478,7 @@ const actionSchemas = {
     savedBy: z.string().max(200).optional(), inboundTo: z.string().max(200).optional(), profileId: z.string().max(200).optional(),
     profileSource: z.enum(['direct', 'inherited']).optional(), cursor: z.string().regex(/^o\d+$/).optional(),
     pageSize: z.coerce.number().int().min(1).max(INBOX_MAX_PAGE_SIZE).optional(), chatId: z.string().trim().max(200).optional(), unitId: z.string().trim().max(200).optional(),
+    exclusiveBindingId: z.string().trim().min(1).max(200).optional(),
     focusBindingId: z.string().trim().min(1).max(200).optional() }),
   chatServing: z.object({ chatId: z.string().trim().min(3).max(200), bindingId: z.string().trim().min(1).optional() }),
   chatFixture: z.object({ chatId: groupChatIdSchema, mark: z.enum(['fixture', 'production', 'inherit']) }),
@@ -1124,6 +1125,7 @@ export class OperatorConsoleOperationsService {
     const body=operatorTargetSchema.extend({
       messageId:z.string().min(1).max(160).optional(),
       latestOwn:z.literal('true').optional(),
+      crewId:z.string().min(1).max(160).optional(),
       panelLookups: z.string().max(6144).transform((value, ctx) => {
         try { return JSON.parse(value) as unknown; }
         catch { ctx.addIssue({ code: 'custom', message: 'Invalid message panel lookup.' }); return z.NEVER; }
@@ -1204,7 +1206,28 @@ export class OperatorConsoleOperationsService {
       }, true).catch(() => undefined);
       return result && 'rowId' in result && result.rowId ? { ...lookup, rowId: result.rowId } : null;
     }));
-    return { text: detail.bodyText, actions, nativeContent: detail.nativeContent, message, panels: panels.filter(Boolean) };
+    let editOwner: { binding: string; providerId: string; text: string } | undefined;
+    if (body.crewId && isGroup && !detail.fromMe && body.messageId) {
+      const peer = await this.db.waMessageSearchDocument.findFirst({
+        where: { chatId: body.chatId, redactedAt: null, fromMe: true,
+          otherCopies: { some: { peerId: detail.waMessageId } } },
+        select: { id: true, runtimeBindingId: true }
+      });
+      if (peer) {
+        const { crew, employer } = await this.resolveCrewInbox(body.crewId);
+        const members = [employer, ...(crew?.workers.map(w => w.bindingId) ?? [])];
+        if (members.includes(body.runtimeBindingId) && members.includes(peer.runtimeBindingId)) {
+          const binding = peer.runtimeBindingId;
+          const own = await this.operatorArchivedMessage(binding, body.chatId, peer.id);
+          if (own.fromMe && canEditArchivedMessage(own, own.bodyText) &&
+              (await this.capabilitiesForMessageMenu({ runtimeBindingId: binding, chatId: body.chatId })).messageActions?.includes('message:edit')) {
+            editOwner = { binding, providerId: own.waMsgId, text: own.bodyText };
+            actions.push({ id: 'edit', label: 'Edit message' });
+          }
+        }
+      }
+    }
+    return { text: detail.bodyText, actions, editOwner, nativeContent: detail.nativeContent, message, panels: panels.filter(Boolean) };
   }
 
   private async linkedIdentityIds(operatorPrincipalId: string): Promise<string[]> {
@@ -1360,7 +1383,12 @@ export class OperatorConsoleOperationsService {
     const identity = chatId.endsWith('@g.us') ? undefined
       : (await new IdentityAddressService(this.db).resolvePersistedStableIdentities([chatId]))[0]?.resolution;
     const target = { chatId, bindingId: runtimeBindingId, aliases: identity?.aliases ?? [] };
-    const [unread, roster] = await Promise.all([
+    const participants=chatId.endsWith('@g.us') ? await this.db.groupRegistry.findMany({
+      where:{chatId,whatsAppDeparture:null,enrollmentStatus:'ENROLLED',runtimeBindingId:{in:await this.crewInboxEventBindings(crewId)}},
+      select:{runtimeBindingId:true}
+    }) : [];
+    const combined=participants.length>1 ? (await sharedUnread(this.db,[{...target,readers:participants.map(g=>g.runtimeBindingId)}])).get(chatId) : undefined;
+    const [single, roster] = await Promise.all([
       readOpeningUnread(this.db, target),
       chatId.endsWith('@g.us') ? syncedRoster(this.db, runtimeBindingId, chatId) : undefined
     ]);
@@ -1368,8 +1396,9 @@ export class OperatorConsoleOperationsService {
       roster.slice(0, 20).map(member => member.wid), 'whatsmeow', { skipConflicts: true }
     ) : [];
     const members = [...new Set(identities.flatMap(match => match.resolution.displayName ? [match.resolution.displayName] : []))].slice(0, 4);
-    if (!unread) return { members, unread: null };
-    const first = await this.db.waMessageSearchDocument.findFirst({
+    const unread=combined ? {count:combined.count,marker:combined.marker} : single;
+    if (!unread?.count) return { members, unread: null };
+    const first = combined?.first ? {message:{waMsgId:combined.first}} : await this.db.waMessageSearchDocument.findFirst({
       where: { runtimeBindingId, chatId: { in: chatAddresses(target) }, timestamp: { gt: new Date(unread.marker) },
         fromMe: false, redactedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
         message: { archiveDisposition: 'user_content' } },
@@ -1794,6 +1823,15 @@ export class OperatorConsoleOperationsService {
       await this.auditOperatorConsoleSystemAction('operator_console.message.queued',{runtimeBindingId:context.runtimeBindingId,chatId:body.chatId,outboxId,operatorPrincipalId,kind:body.content.kind});
       return {outboxId,status:'queued',...(draftCleanupFailed ? { draftCleanupFailed: true } : {})};
     } finally { await queue.close(); }
+  }
+
+  async operatorChoices(operatorId:string, input?:unknown) {
+    if(input!==undefined){
+      const {key,value}=z.object({key:z.string().regex(/^(crew$|bot\/|inbox\/|sender\/)/).max(512),value:z.string().max(200)}).strict().parse(input);
+      await this.db.operatorChoice.upsert({where:{operatorId_key:{operatorId,key}},create:{operatorId,key,value},update:{value}});
+      return {saved:true};
+    }
+    return Object.fromEntries((await this.db.operatorChoice.findMany({where:{operatorId}})).map(r=>[r.key,r.value]));
   }
 
   async operatorComposerDraft(input: unknown, operatorId: string) {
@@ -3005,14 +3043,6 @@ export class OperatorConsoleOperationsService {
         if (!result.count) throw httpError(404, 'Bot Profile unavailable.');
         return { changed: true };
       }
-      case 'scope.receipts': {
-        const input = z.object({ runtimeBindingId: requiredRuntimeBindingIdSchema, profileId: z.string().min(1),
-          field: z.enum(['groupReadReceipts', 'privateReadReceipts']), enabled: z.boolean() }).strict().parse(body);
-        const context = await this.runtimeContextFromBody(input);
-        const result = await this.scopeManagerForRuntime(context).setReceipts(input.profileId, input.field, input.enabled);
-        if (!result.count) throw httpError(404, 'Bot Profile unavailable.');
-        return { changed: true };
-      }
       case 'scope.rename': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.scopeRename.parse(body);
@@ -4011,24 +4041,24 @@ export class OperatorConsoleOperationsService {
   /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
   private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>, operatorId?: string) {
     const { crew, employer, context, archiveCrew } = await this.resolveCrewInbox(input.crewId);
+    if(input.exclusiveBindingId && ![employer,...(crew?.workers.map(w=>w.bindingId)??[])].includes(input.exclusiveBindingId))
+      throw httpError(403,'Choose a bot in this crew.');
     if (input.focusBindingId && (!input.chatId || ![employer, ...(crew?.workers.map(worker => worker.bindingId) ?? [])].includes(input.focusBindingId))) {
       throw httpError(403, 'Choose a sender from the chat’s crew.');
     }
     const { key, service } = await this.crewArchiveReader(context, archiveCrew);
-    const counts = this.crewInboxCounts.get(key, async () => {
-      const rows = await service.messageCountsByChat({});
-      return new Map(rows.map(row => [row.chatId, row.count]));
-    });
+    const counts = this.crewInboxCounts.get(key, () => service.inboxMessageCounts());
     let headIds = new Map<string, string>();
     const archive: InboxArchive = {
       chats: async () => {
         const [messageCounts, chats] = await Promise.all([counts, service.inboxChatHeads()]);
-        headIds = new Map(chats.map(row => [row.chatId, row.searchDocumentId]));
-        return chats.map(chat => ({ ...chat, messageCount: messageCounts.get(chat.chatId) ?? 1 }));
+        headIds = new Map(chats.map(row => [row.threadBindingId ? row.threadBindingId+'|'+row.chatId : row.chatId, row.searchDocumentId]));
+        return chats.map(chat => ({ ...chat, messageCount: messageCounts.get(chat.threadBindingId ? chat.threadBindingId + '|' + chat.chatId : chat.chatId) ?? 1 }));
       },
       previews: async chatIds => {
         const rows = await service.inboxMessagePreviews(chatIds.flatMap(id => headIds.has(id) ? [headIds.get(id)!] : []));
-        return new Map(rows.map(({ searchDocumentId: _id, chatId, ...preview }) => [chatId, preview]));
+        const keys=new Map(chatIds.map(id=>[headIds.get(id),id]));
+        return new Map(rows.map(({ searchDocumentId, chatId, ...preview }) => [keys.get(searchDocumentId) ?? chatId, preview]));
       },
       avatars: async chatIds => {
         const avatarArchive = await this.crewInboxAvatarArchive(context, crew);
@@ -4055,7 +4085,7 @@ export class OperatorConsoleOperationsService {
     }
     for (const chat of chats) {
       const drafts = [chat.id, ...(chat.aliases ?? [])].flatMap(id => byChat.get(id) ?? []);
-      if (drafts.length) chat.drafts = drafts;
+      if (drafts.length) chat.drafts = drafts.filter(d=>!chat.threadBindingId || d.runtimeBindingId===chat.threadBindingId);
     }
     return page;
   }

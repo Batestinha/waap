@@ -1,3 +1,4 @@
+import { scheduleRead, drainRead, cancelPendingRead } from './crewReads';
 import { archiveAvatarHintId } from '../../platform/chatEvents/chatEventContract';
 import { canEditArchivedMessage, canForwardArchivedMessage, editCaptionTypes, isPairedMessageAction, messageActionPair, pairedMessageAction, readMessageActionState } from '../../platform/chatState/messageActionState';
 import { chatAddresses } from '../../platform/chatState/chatAddresses';
@@ -977,6 +978,16 @@ async function main(): Promise<void> {
   };
   const pluginScopeResolver = new PluginScopeResolver(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
   const identityAccess = new IdentityAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
+  let reading=false;
+  const readTimer=setInterval(()=>{
+    if(reading) return;
+    reading=true;
+    void drainRead(prisma,config.RUNTIME_BINDING_ID,()=>runtimeConfig.cachedGroupControlGovernorPolicy(),async chatId=>{
+      const result=await operateOperatorChat(transport,chatId,{kind:'read'});
+      if(objectValue(result).completed!==true) throw Error('Read was not confirmed');
+    }).catch(error=>logger.warn({error},'Group read failed')).finally(()=>{reading=false;});
+  },500);
+  readTimer.unref();
   const readReceipts = new AccountReadReceiptService({ transport, logger });
   const servingProfiles = new UnitResolver(prisma, config.RUNTIME_BINDING_ID);
   const servingProfile = async (message: NormalizedMessage, identityId: string) => {
@@ -3756,12 +3767,9 @@ async function main(): Promise<void> {
             }
             const profileId = await servingProfile(actorMessage, actorAddress.identityId);
             if (!profileId && actorMessage.context === 'group') return;
-            if (profileId) {
-              const profile = await prisma.botProfile.findFirst({ where: { id: profileId, kind: { not: 'GLOBAL' } },
-                select: { groupReadReceipts: true, privateReadReceipts: true } });
-              if (!profile) return;
-              readReceiptCandidate = { message: actorMessage,
-                sendReceipt: actorMessage.context === 'group' ? profile.groupReadReceipts : profile.privateReadReceipts };
+            if (profileId && actorMessage.context !== 'group') {
+              const profile = await prisma.unitProfile.findUnique({where:{profileId},select:{unit:{select:{authority:true}}}});
+              readReceiptCandidate = {message:actorMessage,sendReceipt:!!profile?.unit.authority?.privateReadReceipts};
             }
             const routeText = () => routeReplyOrCommand({
               message: actorMessage,
@@ -3935,6 +3943,11 @@ async function main(): Promise<void> {
             archived: admission.archived
           }, 'Skipped operational handling for account WhatsApp message observation');
         }
+        if (admission.outcome === 'processed' && message.context==='group' && !message.fromMe && observation.kind!=='update') {
+          void runtimeConfig.cachedGroupControlGovernorPolicy().then(policy=>
+            scheduleRead(prisma,message.chatId,config.RUNTIME_BINDING_ID,policy,false)
+          ).catch(error=>logger.warn({error},'Could not schedule group receipt'));
+        }
         await markReadAfterAdmission({
           admission,
           candidate: readReceiptCandidate,
@@ -4073,6 +4086,7 @@ async function main(): Promise<void> {
 
   let shuttingDown = false;
   const shutdown = () => {
+    clearInterval(readTimer);
     if (shuttingDown) {
       return;
     }
@@ -4607,6 +4621,14 @@ function createRuntimeAdminActions(input: {
             } finally {
               pendingMessages.delete(archived.id);
             }
+          }
+          if (operation.kind === 'unread' && chatId.endsWith('@g.us')) {
+            await cancelPendingRead(input.db, chatId, input.config.RUNTIME_BINDING_ID);
+          }
+          if(operation.kind==='read' && chatId.endsWith('@g.us')){
+            const policy=await new RuntimeConfigService(input.db,input.config.WHATSAPP_ACCOUNT_ID).cachedGroupControlGovernorPolicy();
+            await scheduleRead(input.db,chatId,input.config.RUNTIME_BINDING_ID,policy,true);
+            return {completed:true,status:'scheduled'};
           }
           const result = await operateOperatorChat(input.transport, chatId, operation as ChatOperation);
           if ((operation.kind === 'clear' || operation.kind === 'delete') && objectValue(result).completed === true) {

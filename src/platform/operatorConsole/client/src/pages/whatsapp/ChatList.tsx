@@ -1,3 +1,4 @@
+import { rowId } from '../../../../crewInboxContract';
 import { useRef, type ReactNode } from 'react';
 import { assignedBusinessLabels, BusinessLabelChips } from './BusinessChatLabels';
 import { Ellipsis, Star } from '../../components/ActionSymbols';
@@ -30,7 +31,7 @@ export function chatListEntry(chat: InboxChat, typing?: string): ChatListEntry {
     ...(state ? [{ label: state, tone: 'former' as const }] : []),
     ...(chat.annotations ?? []).map(note => ({ label: note.label, tone: 'plugin' as const, title: `From ${note.pluginId}` }))
   ];
-  const bindings = new Set([chat.actionBindingId, chat.defaultSender, ...chat.bots.map(bot => bot.bindingId),
+  const bindings = new Set(chat.threadBindingId?[chat.threadBindingId]:[chat.actionBindingId, chat.defaultSender, ...chat.bots.map(bot => bot.bindingId),
     ...(chat.drafts ?? []).map(draft => draft.runtimeBindingId)]);
   const stored = new Map((chat.drafts ?? []).map(draft => [`${draft.runtimeBindingId}:${draft.chatId}`, draft]));
   const draft = [...bindings].filter(Boolean).flatMap(binding => [chat.id, ...(chat.aliases ?? [])].map(id => {
@@ -42,7 +43,7 @@ export function chatListEntry(chat: InboxChat, typing?: string): ChatListEntry {
   })).sort((a, b) => b.updatedAt - a.updatedAt).find(entry => entry.text)?.text;
   const markedUnread = chat.unreadCount == null && chat.markedUnread !== true ? undefined : chat.markedUnread;
   return {
-    id: chat.id, kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',
+    id: rowId(chat), kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',
     title: readableChatTitle(chat.title, chat.id), avatarDataUrl: chat.avatarDataUrl, lastMessage: chat.lastMessage, lastMessageAt: chat.lastMessageAt,
     unreadCount: chat.former ? 0 : chat.unreadCount ?? undefined,
     markedUnread: chat.former ? false : markedUnread, mentioned: chat.former ? false : chat.mentioned,
@@ -72,6 +73,8 @@ export function ChatList(props: {
   loading: boolean;
   error: string | null;
   selectedId: string;
+  exclusive?: string;
+  onExclusive?: (id:string)=>void;
   focusedChat?: InboxChat | undefined;
   query: string;
   messageResults?: ReactNode;
@@ -100,7 +103,7 @@ export function ChatList(props: {
   const { blocks, chats, focused } = useMemo(() => {
     const entry = (chat: InboxChat) => chatListEntry(chat, props.typing(chat));
     const byId = new Map<string, InboxChat>();
-    const remember = (chat: InboxChat) => { byId.set(chat.id, chat); return chat; };
+    const remember = (chat: InboxChat) => { byId.set(rowId(chat), chat); return chat; };
     const list = (props.inbox?.items ?? []).map((item): ChatListBlock => {
       if (item.type === 'chat') return { type: 'chat', chat: entry(remember(item.chat)) };
       [item.community.root, ...item.community.children, ...item.community.former.flatMap(group => group.chats)].forEach(remember);
@@ -120,8 +123,8 @@ export function ChatList(props: {
     const here = bots.filter(bot => chat.bots.some(row => row.bindingId === bot.bindingId && row.present));
     if (!here.length) return null;
     const names = here.map(bot => {
-      const row = chat.bots.find(cell => cell.bindingId === bot.bindingId);
-      return bot.name + (!row?.acts && chat.kind !== 'personal' ? ' (does not act here)' : '');
+
+      return bot.name;
     }).join(', ');
     return <span className="chat-row-members" title={names}>{names}</span>;
   };
@@ -178,6 +181,9 @@ export function ChatList(props: {
 
     {focused && <div className="chat-outside-results" role="status">The open conversation is outside the loaded results.</div>}
     {focused ? favouritesUnavailable : null}
+    {bots.length>1 && props.onExclusive && <Segmented<string> className="pref-toggle chat-type-filter" aria-label="Inbox"
+      value={props.exclusive || 'all'} onChange={value=>props.onExclusive?.(value==='all'?'':value)}
+      options={[{value:'all',label:pt?'Toda a equipa':'All crew'},...bots.map(b=>({value:b.bindingId,label:b.name}))]} />}
     {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
       onChange={value => props.onFilters({ filter: value })} />}

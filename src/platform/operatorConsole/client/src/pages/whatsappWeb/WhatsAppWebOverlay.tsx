@@ -12,7 +12,7 @@ import { WhatsAppRemoteViewer } from './WhatsAppRemoteViewer';
 import { SymbolicIcon } from '../../components/SymbolicIcon';
 import { ContextPicker } from '../../layout/ContextPicker';
 import { contextCrews } from '../../app/accountSelection';
-import { useOptionalAccountDirectory } from '../../app/AccountContext';
+import { useOperatorChoices, useOptionalAccountDirectory } from '../../app/AccountContext';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
 
@@ -120,9 +120,14 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   // Capture the binding and session together. Neither navigation nor Send as can retarget an open viewer.
   const [target, setTarget] = useState<RuntimeContextBot | null>(null);
   const [open, setOpen] = useState(false);
+  const prefs=useOperatorChoices();
+  const activeBot=selectedRuntimeBot(props.runtimeContext);
+  const crewKey=activeBot?.crew?.crewId ?? activeBot?.runtimeBindingId;
+  const preferred=prefs?.chatSender || prefs?.choices['bot/'+crewKey];
+  const remember=(bot:RuntimeContextBot)=>prefs?.remember('bot/'+(bot.crew?.crewId ?? bot.runtimeBindingId),bot.runtimeBindingId);
   const selectedBot = target
     ? bots?.find(b => b.runtimeBindingId === target.runtimeBindingId && b.whatsAppSessionId === target.whatsAppSessionId)
-    : selectedRuntimeBot(props.runtimeContext);
+    : bots?.find(b=>b.runtimeBindingId===preferred && (b.crew?.crewId ?? b.runtimeBindingId)===crewKey) ?? activeBot;
   const whatsAppSessionId = selectedBot?.whatsAppSessionId;
   const [snapshot, setSnapshot] = useState<{ session: string; status: WhatsAppWebStatus | null }>();
   const [enabled, setEnabled] = useState(false);
@@ -195,7 +200,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     selectedBindingId={selectedBot?.runtimeBindingId ?? ''}
     choose={member => {
       const bot = bots?.find(item => item.runtimeBindingId === member.bindingId);
-      if (bot) setTarget(bot);
+      if (bot) { remember(bot); setTarget(bot); }
     }}
     trigger={<button type="button" className={inWindow ? 'remote-window-target' : 'remote-pick'}
       title={'Switch Remote Bot · ' + account} aria-label={'Switch Remote Bot, ' + account}>
@@ -203,15 +208,15 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     </button>} />;
   const launcherButton = <div className="remote-launch">
     <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'}
-      aria-label="Open WhatsApp Remote overlay" aria-description={'Open Floating Window, ' + account + ', ' + stateLabel}
+      aria-label="Open WhatsApp Remote overlay" aria-description={'Open Remote, ' + account + ', ' + stateLabel}
       title={'Open WhatsApp Remote in a floating window · ' + account} disabled={!selectedBot || !status}
-      onClick={() => { if (selectedBot) { dismissHeaderMenu?.(); setTarget(selectedBot); setOpen(true); } }}>
+      onClick={() => { if (selectedBot) { dismissHeaderMenu?.(); remember(selectedBot); setTarget(selectedBot); setOpen(true); } }}>
       <SymbolicIcon name="whatsapp-web" />
-      <span className="switch-copy"><strong>Open Floating Window</strong>
+      <span className="switch-copy"><strong>Open Remote</strong>
         <small>{account} · <span className={`pref-remote-state is-${tone}`}>{stateLabel}</span></small>
       </span>
     </button>
-    {accounts && picker(false)}
+
   </div>;
   return (
     <OverlayContext.Provider value={controls}><WhatsAppWebBackNavigation>

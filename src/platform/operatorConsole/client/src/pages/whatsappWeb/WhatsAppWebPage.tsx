@@ -1,3 +1,4 @@
+import { useOperatorChoices } from '../../app/AccountContext';
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useMemo, useState } from 'react';
@@ -24,6 +25,10 @@ import { readBubbleReturn, useNativeUiOverlay } from './WhatsAppWebOverlay';
  */
 export function WhatsAppWebPage(props: RoutedPageProps): ReactElement {
   const selectedBot = selectedRuntimeBot(props.runtimeContext);
+  const remember=useOperatorChoices()?.remember;
+  useEffect(()=>{
+    if(selectedBot?.whatsAppSessionId) remember?.('bot/'+(selectedBot.crew?.crewId??selectedBot.runtimeBindingId),selectedBot.runtimeBindingId);
+  },[selectedBot?.runtimeBindingId,selectedBot?.whatsAppSessionId,remember]);
   const [params, setParams] = useSearchParams();
   const overlay = useNativeUiOverlay();
   const chatId = params.get('chatId');

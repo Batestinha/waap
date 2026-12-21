@@ -178,8 +178,6 @@ export interface ScopeChildSummary {
 }
 
 export interface ScopeSummary {
-  groupReadReceipts?: boolean;
-  privateReadReceipts?: boolean;
   settingsReview?: string[];
   timezoneError?: string | undefined;
   timezone?: string | null | undefined;
@@ -454,12 +452,6 @@ export class ScopeManager {
     });
   }
 
-  async setReceipts(id: string, field: 'groupReadReceipts' | 'privateReadReceipts', enabled: boolean) {
-    return this.db.botProfile.updateMany({
-      where: { id, kind: { not: BotProfileKind.GLOBAL }, ...usableProfileWhere(this.whatsAppAccountId) },
-      data: { [field]: enabled }
-    });
-  }
 
   async getScope(profileId: string): Promise<ScopeDetail | null> {
     const scope = await this.db.botProfile.findUnique({
@@ -887,8 +879,6 @@ function toSummary(scope: ScopeRecord | ProfileDumpRow): ScopeSummary {
     name: scope.name,
     timezone: scope.timezone ?? null,
     configuredTimezone: scope.timezone ?? null,
-    groupReadReceipts: scope.groupReadReceipts,
-    privateReadReceipts: scope.privateReadReceipts,
     settingsReview: scope.settingsReview,
     parentProfileId: scope.parentProfileId ?? undefined,
     parentName: scope.parent?.name,

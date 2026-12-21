@@ -848,17 +848,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     } }
   }),
   action({
-    id: 'scope.receipts',
-    title: 'Read receipts',
-    description: 'Mark processed messages as read for chats using this Bot Profile.',
-    domain: 'scopes', commands: [], mutation: 'durable', dangerous: false,
-    permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
-    inputSchema: { type: 'object', properties: {
-      runtimeBindingId: { type: 'string', required: true }, unitId: { type: 'string', required: true },
-      field: { type: 'string', required: true }, enabled: { type: 'boolean', required: true }
-    } }
-  }),
-  action({
     id: 'scope.rename',
     title: 'Rename Bot Profile',
     description: 'Change the name of a Bot Profile.',

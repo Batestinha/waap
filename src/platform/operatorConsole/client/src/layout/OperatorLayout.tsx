@@ -230,9 +230,15 @@ export function OperatorLayout(props: {
     }
     const saved = page.workspace && (page.workspace.id === workspaceId ? url : visited.current.get(page.workspace.id));
     const query = new URLSearchParams();
-    if (page.contextPicker && selected) query.set('account', selected.id);
-    if (page.contextPicker && props.runtimeContext.selectedRuntimeBindingId) query.set('runtimeBindingId', props.runtimeContext.selectedRuntimeBindingId);
-    return reopen && page.workspace?.id !== 'whatsapp' && saved ? saved : routeForPage(page) + (query.size ? `?${query}` : '');
+    const current=props.runtimeContext.selectedRuntimeBindingId;
+    const members=props.runtimeContext.state?.bots ?? [];
+    const crew=members.find(b=>b.runtimeBindingId===current)?.crew;
+    const preferred=page.id==='whatsapp-web' && accounts.chatSender || accounts.choices['bot/'+(crew?.crewId ?? current)];
+    const anchor=crew?.employerBindingId ?? current;
+    const chosen=page.contextPicker==='account' && members.some(b=>b.runtimeBindingId===preferred && (b.crew?.employerBindingId ?? b.runtimeBindingId)===anchor) ? preferred : anchor;
+    if(chosen && page.contextPicker) query.set('runtimeBindingId',chosen);
+    if(reopen && saved && !page.contextPicker && !saved.includes('runtimeBindingId=') && !saved.includes('account=')) return saved;
+    return routeForPage(page) + (query.size ? '?' + query : '');
   };
   const workspaceTargets = new Map<string, OperatorConsolePageDescriptor>();
   for (const page of visiblePages) {
@@ -303,7 +309,7 @@ export function OperatorLayout(props: {
     const employer = accounts.accounts.find(account => account.runtimes.some(runtime => runtime.runtimeBindingId === anchor));
     if (!employer) return;
     const next = new URLSearchParams(location.search);
-    if (!next.has('as')) next.set('as', selectedBindingId);
+    if (next.has('chatId') && !next.has('as')) next.set('as', selectedBindingId);
     next.set('runtimeBindingId', anchor);
     if (employer.whatsAppAccountId) { next.delete('session'); next.set('account', employer.id); }
     navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
@@ -311,9 +317,19 @@ export function OperatorLayout(props: {
   const selectCrew = (employerBindingId: string) => {
     const employer = accounts.accounts.find(account => account.runtimes.some(runtime => runtime.runtimeBindingId === employerBindingId));
     if (!employer) return;
-    if (employer.id !== selected?.id) accounts.selectAccount(employer);
+    const key=bots.find(b=>b.runtimeBindingId===employerBindingId)?.crew?.crewId ?? employerBindingId;
+    const preferred=accounts.choices['bot/'+key];
+    const account=activePage?.contextPicker==='account' && preferred && crewAnchor(bots,preferred)===employerBindingId
+      ? accounts.accounts.find(a=>a.runtimes.some(r=>r.runtimeBindingId===preferred)) ?? employer : employer;
+    if (account.id !== selected?.id) accounts.selectAccount(account,false,{crewOnly:'yes'});
   };
   const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
+  const picker = (mode:'crew'|'account') => !machineRead ? <CrewBar mode={mode} accounts={mode==='crew'?accounts.accounts:accounts.accounts.filter(a=>a.runtimes.some(r=>bots.some(b=>b.runtimeBindingId===r.runtimeBindingId && (b.crew?.employerBindingId ?? b.runtimeBindingId)===crewAnchor(bots,selectedBindingId))))}
+    bots={mode==='account' ? bots.filter(b=>(b.crew?.employerBindingId ?? b.runtimeBindingId)===crewAnchor(bots,selectedBindingId)) : bots} selectedBindingId={selectedBindingId}
+    onSelectCrew={crew => selectCrew(crew.employerBindingId)}
+    onSelectMember={member => accounts.selectAccount(member.account)}
+    onSelectAccount={account => accounts.selectAccount(account)} /> : null;
+  const crewContext=picker('crew');
   const drawer = isMobile && <Sheet open={mobileNav} onOpenChange={setMobileNav}>
     <SheetContent data-ui="drawer" finalFocus={workspaceTrigger} className="operator-mobile-nav">
       <div className="operator-drawer-brand">
@@ -324,24 +340,21 @@ export function OperatorLayout(props: {
         </div>
         <span data-ui="drawer-close"><SheetClose aria-label="Close workspaces" title="Close workspaces"><X size={20} /></SheetClose></span>
       </div>
+      {crewContext}
       {workspaceLinks}
       {otherDestinations.length > 0 && <WorkspacePages label="Other destinations" destinations={otherDestinations.map(page => ({
         id: page.id, label: headerLabel(page.navLabel), href: hrefFor(page), active: page.id === activePageId, onClick: followPage(page),
       }))} />}
     </SheetContent>
   </Sheet>;
-  const crewContext = !machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
-    bots={bots} selectedBindingId={selectedBindingId}
-    onSelectCrew={crew => selectCrew(crew.employerBindingId)}
-    onSelectMember={member => accounts.selectAccount(member.account)}
-    onSelectAccount={account => accounts.selectAccount(account)} /> : null;
+  const botContext=activePage?.contextPicker==='account' && !params.has('profileId') ? picker('account') : null;
   const pageScope = !machineRead && activePage?.runtimeContext === 'internal-multi' && activePage.renderer !== 'statistics' &&
     <BodyText type="secondary" className="operator-header-scope">All accounts</BodyText>;
   const accountMenu = <AccountMenu onNavigation={!machineRead && groups.length ? () => setOrdering(true) : undefined} session={props.session} logout={props.logout} onChangePassword={() => setPasswordOpen(true)}
     mobileMenu={compactMenu ? {
       open: mainMenuOpen, setOpen: setMainMenuOpen,
       content: <div className="operator-compact-menu">
-        {crewContext}
+        {botContext}
         {pageScope}
         <div ref={setMenuActionsSlot} />
         <div ref={setChromeSlot} />
@@ -389,6 +402,7 @@ export function OperatorLayout(props: {
           <AdwaitaHeaderBar end={!isMobile && !sidebarHidden && accountMenu} title={
             <div className="operator-sidebar-brand"><WaapMark size={24} /><strong className="operator-product-name">{props.manifest.product.name}</strong></div>
           } />
+          {!isMobile && !sidebarHidden && crewContext}
           <div className="sidebar-destinations">
           <h2 className="pref-nav-label">Workspaces</h2>
           {workspaceLinks}
@@ -396,7 +410,6 @@ export function OperatorLayout(props: {
           {extraPages.length > 0 && <><h2 className="pref-nav-label">Other</h2>{otherLinks}</>}
           </div>
           {!isMobile && !sidebarHidden && <footer className="pref-account">
-            {crewContext}
             <div className="pref-remote" ref={setToolsSlot} />
           </footer>}
         </div>,
@@ -413,7 +426,7 @@ export function OperatorLayout(props: {
             <div className="operator-header-search-action" ref={setSearchActionSlot} />
             {sidebarHidden && <div className="operator-header-tools" ref={setToolsSlot} />}
             {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
-            {sidebarHidden && crewContext}
+            {botContext}{sidebarHidden && crewContext}
             {sidebarHidden && accountMenu}
           </>} />,
         bottom: sectionBar,

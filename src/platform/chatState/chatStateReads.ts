@@ -78,6 +78,32 @@ const unreadJoin = Prisma.sql`
       ) AS bounded
     ) unread ON true`;
 
+// One shared badge, including messages observed by just one participating account.
+export async function sharedUnread(db:PrismaClient, chats:InboxAccountRead[]) {
+  const targets=chats.flatMap(c=>c.readers?.flatMap(binding=>({chat:c.chatId,binding}))??[]);
+  const result=new Map<string,{count:number;marker:string;first:string|null}>();
+  if(!targets.length) return result;
+  const rows=await db.$queryRaw<Array<{chat:string;marker:Date;count:number;first:string|null}>>`
+    WITH members AS (
+      SELECT t.chat,t.binding,s."readThroughAt" marker FROM jsonb_to_recordset(${JSON.stringify(targets)}::jsonb) AS t(chat text,binding text)
+      JOIN "WaChatState" s ON s."chatId"=t.chat AND s."runtimeBindingId"=t.binding
+      WHERE s."readThroughAt" IS NOT NULL
+    )
+    SELECT chat,min(marker) marker,least(100,count(DISTINCT stanza))::int count,
+      (array_agg(msg ORDER BY sent,msg))[1] AS first
+    FROM members LEFT JOIN LATERAL (
+      SELECT m."waMsgId" msg,m.timestamp sent,
+        CASE WHEN m."waMsgId" ~ '^(true|false)_[^_]+_[^_]+' THEN split_part(m."waMsgId",'_',3) ELSE m."waMsgId" END stanza
+      FROM "WaMessage" m JOIN "WaMessageSearchDocument" d ON d."waMessageId"=m.id
+      WHERE m."runtimeBindingId"=binding AND m."chatId"=chat AND m.timestamp>marker
+        AND NOT m."fromMe" AND m."archiveDisposition"='user_content' AND d."redactedAt" IS NULL
+        AND (d."expiresAt" IS NULL OR d."expiresAt">now())
+      ORDER BY m.timestamp,m.id LIMIT 100
+    ) unread ON true GROUP BY chat`;
+  for(const row of rows) result.set(row.chat,{count:row.count,marker:row.marker.toISOString(),first:row.first});
+  return result;
+}
+
 /** Capture the account marker and its count in the same read-only statement. */
 export async function readOpeningUnread(db: PrismaClient, chat: InboxAccountRead) {
   const input = JSON.stringify([{ id: chat.chatId, binding: chat.bindingId, addresses: chatAddresses(chat) }]);
@@ -114,8 +140,9 @@ export async function readInboxListState(db: PrismaClient, chats: InboxAccountRe
     LEFT JOIN facts ON facts.id = r.id
     ${includeUnread ? unreadJoin : Prisma.empty}`;
   const now = Date.now();
+  const merged=includeUnread ? await sharedUnread(db,chats) : undefined;
   return new Map(rows.map(row => [row.id, {
-    ...listFacts(row, now), ...(includeUnread ? { unreadCount: row.unreadCount } : {})
+    ...listFacts(row, now), ...(includeUnread ? { unreadCount: merged?.get(row.id)?.count ?? row.unreadCount } : {})
   }]));
 }
 
@@ -177,8 +204,9 @@ export async function readInboxAccountFacts(db: PrismaClient, chats: InboxAccoun
   if (!chats.length) return new Map();
   const rows = await db.$queryRaw<InboxFactRow[]>(inboxAccountFactsQuery(chats, includeUnread));
   const now = Date.now();
+  const merged=includeUnread ? await sharedUnread(db,chats) : undefined;
   return new Map(rows.map(row => [row.id, {
-    ...(includeUnread ? { unreadCount: row.unreadCount } : {}),
+    ...(includeUnread ? { unreadCount: merged?.get(row.id)?.count ?? row.unreadCount } : {}),
     ...listFacts(row, now),
     ...(row.mentioned !== null ? { mentioned: row.mentioned } : {}),
     ...(row.own && row.hasDelivery ? { delivery: deliveryTick(row) } : {})

@@ -22,12 +22,13 @@ export function CrewBar(props: {
   const account = member?.account ?? props.accounts.find(item => item.runtimes.some(runtime => runtime.runtimeBindingId === props.selectedBindingId));
   const crew = props.mode === 'crew' && current && !current.solo ? current : null;
   const label = crew?.name ?? account?.displayLabel;
+  const subtitle=crew ? crew.members.length+' bots' : props.mode==='crew' ? 'Solo bot' : 'Bot';
   const action = props.mode === 'crew' ? 'Switch Crew' : 'Switch Bot';
   const trigger = <button type="button" className="operator-context-switcher"
     aria-label={label ? action + ', ' + label : action} title={label ?? action}>
     {crew || !account ? <Users size={20} aria-hidden="true" /> :
       <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={24} />}
-    <span className="switch-copy"><strong>{action}</strong><small>{label ?? 'None selected'}</small></span>
+    <span className="switch-copy"><strong>{label ?? action}</strong><small>{subtitle}</small></span>
     <ChevronDown size={14} aria-hidden="true" />
   </button>;
   const common = { crews, selectedBindingId: props.selectedBindingId, trigger };

@@ -139,8 +139,6 @@ export class ScopeDuplicationService {
           parentProfileId: true,
           whatsAppAccountId: true,
           timezone: true,
-          groupReadReceipts: true,
-          privateReadReceipts: true,
           kind: true
         }
       });
@@ -164,8 +162,6 @@ export class ScopeDuplicationService {
           parentProfileId: transactionSource.parentProfileId,
           timezone: input.copyLanguage ? transactionSource.timezone : null,
           kind: transactionSource.kind,
-          groupReadReceipts: transactionSource.groupReadReceipts,
-          privateReadReceipts: transactionSource.privateReadReceipts,
           name: input.name,
           createdByIdentityId: transactionActor.id
         },

@@ -1,7 +1,9 @@
+import { useOperatorChoices } from '../../app/AccountContext';
+import { rowId } from '../../../../crewInboxContract';
 import { assignedBusinessLabels, BusinessLabelChips, BusinessLabelPicker } from './BusinessChatLabels';
 import { CrewMessageResults, SearchThisChat, type MessageSearchHit } from './ChatMessageSearch';
 import { conversationCapabilities, type ConversationCapabilities } from './conversationCapabilities';
-import { postContactAction } from './conversationActions';
+import { postContactAction, postChatAction, requireCompleted } from './conversationActions';
 import { usePendingSends } from './usePendingSends';
 import { useChatMessageActions } from './useChatMessageActions';
 import { readMessageMenu, sendMessageAction } from './chatMessageActions';
@@ -99,16 +101,29 @@ export function ConversationsPage(props: RoutedPageProps) {
   const crewId = crew?.crewId ?? '';
   const employer = crew?.bindingId ?? '';
   const [params, setParams] = useSearchParams();
-  const lastChatKey = 'inbox/' + crewId;
+  const prefs=useOperatorChoices();
+  const used=(id:string)=>{if(id) prefs?.remember('bot/'+crewId,id);};
+  const inboxKey='inbox/'+crewId;
+  const preferredInbox=prefs?.choices[inboxKey];
+  const exclusive=params.get('exclusive') ?? (params.has('chatId') ? '' : props.runtimeContext.state?.bots.some(b=>b.runtimeBindingId===preferredInbox && b.crew?.crewId===crewId) ? preferredInbox ?? '' : '');
+  const lastChatKey = 'inbox/' + crewId+'/'+exclusive;
   const explicitChat = params.get('chatId');
   const unitId = params.get('unit') ?? '';
   const chatId = explicitChat ?? (params.get('inbox') === 'list' || unitId ? '' : sessionDrafts.get(lastChatKey));
   useEffect(() => {
     if (!crewId) return;
-    if (explicitChat) sessionDrafts.set(lastChatKey, explicitChat);
+    if (explicitChat) {
+      sessionDrafts.set(lastChatKey, explicitChat);
+      sessionDrafts.set(lastChatKey+'/as',params.get('as')??'');
+    }
     else if (!params.has('inbox') && !unitId) {
       const next = new URLSearchParams(params);
-      if (chatId) next.set('chatId', chatId); else next.set('inbox', 'list');
+      if (chatId) {
+        next.set('chatId',chatId);
+        next.set('exclusive',exclusive);
+        const as=sessionDrafts.get(lastChatKey+'/as');
+        if(as) next.set('as',as);
+      } else next.set('inbox', 'list');
       setParams(next, { replace: true });
     }
   }, [explicitChat, crewId, lastChatKey, chatId, unitId, params, setParams]);
@@ -165,7 +180,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   };
 
   // The list: the crew's inbox, filtered, sorted and paged by the server; "Show more" appends the next page.
-  const listInput = crewId ? { crewId, ...(search ? { query: search.slice(0, 120) } : {}), filter: filters.filter, sort: filters.sort, fixtures: filters.fixtures,
+  const listInput = crewId ? { crewId, ...(exclusive?{exclusiveBindingId:exclusive}:{}), ...(search ? { query: search.slice(0, 120) } : {}), filter: filters.filter, sort: filters.sort, fixtures: filters.fixtures,
     when: filters.when, ...Object.fromEntries((['state', 'listKey', 'savedBy', 'inboundTo', 'profileSource', 'profileId'] as const)
       .filter(key => filters[key]).map(key => [key, filters[key]])) } : null;
   const listKey = JSON.stringify(listInput);
@@ -196,12 +211,17 @@ export function ConversationsPage(props: RoutedPageProps) {
         former: item.community.former.map(group => ({ ...group, chats: group.chats.map(apply) })) }
     });
   }, [inboxItems, listKey, refreshedAvatars]);
-  const inbox = page.data ? { ...page.data, items } : null;
+  const [readThrough,markLocalRead]=useState<Record<string,string>>({});
+  const clearBadge=(chat:InboxChat)=>readThrough[crewId+'/'+rowId(chat)]===(chat.lastMessageAt??'') ?
+    {...chat,unreadCount:0,markedUnread:false} : chat;
+  const inbox = page.data ? { ...page.data, items:items.map((item):InboxItem=>item.type==='chat'?
+    {...item,chat:clearBadge(item.chat)}:{...item,community:{...item.community,children:item.community.children.map(clearBadge)}}) } : null;
   const loaded = useMemo(() => inboxChats(items), [items]);
-  const inList = loaded.find(row => row.chat.id === chatId || row.chat.aliases?.includes(chatId));
+  const thread=params.get('as');
+  const inList = loaded.find(row => (!thread || !row.chat.threadBindingId || thread===row.chat.threadBindingId) && (row.chat.id===chatId || row.chat.aliases?.includes(chatId)));
   // A chat or community named in the URL but not on the loaded pages (or filtered out) is read on its own.
   const focus = useDirectoryRead<CrewInbox>('crew.inbox', crewId && ((chatId && !inList && page.data) || unitId)
-    ? { crewId, pageSize: 1, ...(unitId ? { unitId } : { chatId }) } : null, props.refreshKey, props.onAuthLost);
+    ? { crewId, pageSize: 1, ...(unitId ? { unitId } : { chatId,...(thread?{focusBindingId:thread}:{}) }) } : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
     const root = focus.data?.focus?.chat.id;
     if (unitId && root) update({ chatId: root, unit: '' }, true);
@@ -221,17 +241,26 @@ export function ConversationsPage(props: RoutedPageProps) {
   // A selected chat can move beyond the refreshed window. Keep its sender and
   // composer mounted until the focused read resolves.
   const previous = lastResolved.current;
-  const found = resolved ?? (focus.loading && previous?.chatId === chatId && previous.crewId === crewId ? previous.value : undefined);
+  const found = resolved ?? (focus.loading && previous?.chatId === chatId && previous.crewId === crewId && (!thread || !previous.value.chat.threadBindingId || previous.value.chat.threadBindingId===thread) ? previous.value : undefined);
   const bots = inbox?.bots ?? focus.data?.bots ?? [];
   const selected: InboxChat | null = found?.chat ?? (chatId ? { id: chatId, kind: chatId.endsWith('@g.us') ? 'group' : 'personal', title: chatId,
     lastMessageAt: null, messageCount: 0, bots: bots.map(bot => ({ bindingId: bot.bindingId, present: !chatId.endsWith('@g.us'), acts: true })),
     fixture: false, former: false, dismantled: false, ignored: false } : null);
 
   // Send as: the bot that reads and answers this chat. A group needs a bot in it; any crew bot can write to a person.
-  const senderMemoryKey = `chats-as/${crewId}/${chatId}`;
+  const senderMemoryKey = `sender/${crewId}/${chatId}`;
+  const preferredSender=thread || prefs?.choices[senderMemoryKey] || '';
+  const candidates=bots.filter(bot=>{
+    const runtime=props.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===bot.bindingId);
+    return runtime?.running!==false && (!runtime?.whatsAppSessionState || runtime.whatsAppSessionState==='READY');
+  });
   const { senders, sendAs, reader, reason } = resolveChatSender(bots, selected, employer,
-    params.get('as') ?? '', sessionDrafts.get(senderMemoryKey));
-  const setSendAs = (bindingId: string) => { sessionDrafts.set(senderMemoryKey, bindingId); update({ as: bindingId }, true); };
+    preferredSender, selected?.kind==='personal' ? exclusive : '');
+  const unavailable=!!found && !!sendAs && (!candidates.some(b=>b.bindingId===sendAs) ||
+    (selected?.kind==='group' && (!!preferredSender && preferredSender!==sendAs || selected.bots.some(b=>b.bindingId===sendAs && b.canSend===false))));
+  const setSendAs = (bindingId: string) => { used(bindingId); prefs?.remember(senderMemoryKey,bindingId); update({ as: bindingId }, true); };
+  const setTarget=prefs?.setChatSender;
+  useEffect(()=>{setTarget?.(sendAs);return ()=>setTarget?.('');},[sendAs,setTarget]);
   const historyReader = chatId.endsWith('@g.us') ? employer : reader;
   const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
   const needsActionFocus = Boolean(found && sendAs && sendAs !== found.chat.actionBindingId);
@@ -240,6 +269,22 @@ export function ConversationsPage(props: RoutedPageProps) {
   const actionChat = needsActionFocus ? actionFocus.data?.focus?.chat : found?.chat;
 
   const opening = useChatOpening(crewId, found?.chat.id ?? chatId, found ? viewerBindingId : '');
+  const readKey=useRef('');
+  useEffect(()=>{
+    if(!found || !opening || !selected || selected.former || selected.kind==='community' || !sendAs || !props.canAggregate || panel!=='chat' || document.hidden) return;
+    if(!opening.unread && !selected.unreadCount && !selected.markedUnread) return;
+    const key=rowId(selected)+'/'+(selected.lastMessageAt??'');
+    if(readKey.current===key) return;
+    readKey.current=key;
+    const mark=crewId+'/'+rowId(selected);
+    markLocalRead(old=>({...old,[mark]:selected.lastMessageAt??''}));
+    const targets=selected.kind==='personal'?[sendAs]:selected.bots.filter(b=>b.present&&!b.departure).map(b=>b.bindingId);
+    for(const runtimeBindingId of targets) void postChatAction<{completed?:boolean}>({runtimeBindingId,chatId:selected.id},{kind:'read'})
+      .then(requireCompleted).catch(e=>{
+        markLocalRead(old=>{const state={...old};delete state[mark];return state;});
+        toast.error((bots.find(b=>b.bindingId===runtimeBindingId)?.name??'Bot')+' · '+errorMessage(e));
+      });
+  },[opening,found,selected,sendAs,panel,props.canAggregate]);
   const settingsOpen = panel === 'settings';
   const chatVisible = panel === 'chat' || settingsOpen && sideSettings;
   const presence = useChatPresence(crewId, found?.chat ?? null, viewerBindingId, chatVisible);
@@ -330,8 +375,8 @@ export function ConversationsPage(props: RoutedPageProps) {
   const reload = () => { page.reload(); groups.reload(); communityDirectory.reload(); serving.reload(); };
 
   const entries = useMemo(() => loaded.map(row => entryOf(row.chat)), [loaded]);
-  const select = (id: string) => {
-    update({ chatId: id }, false, ['inbox', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot',
+  const select = (id: string, binding='') => {
+    update({ chatId: id, as:binding, exclusive }, false, ['inbox', 'panel', 'focusMessage', 'messageId', 'messageSnapshot', 'mediaSnapshot',
       'section', 'chatSearch', 'cursor', 'page', 'mediaCursor', 'mediaPage', 'unit', ...SETTINGS_KEYS]);
   };
   const showList = () => setParams(inboxListSearch(params));
@@ -404,7 +449,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     target: { crewId, chatId: shownChatId, binding: acting, archiveBinding: historyReader },
     host: archiveHost, arrivals, archiveChannel, onAuthLost: props.onAuthLost, activity: eventRefresh.request
   });
-  const loadMessageMenu = useMessageMenu({ panelHost, runtimeBindingId: acting, conversationId: shownChatId, entries,
+  const loadMessageMenu = useMessageMenu({ panelHost, crewId, runtimeBindingId: acting, conversationId: shownChatId, entries,
     open: id => select(id), reply: setReply, react: messageActions.fromMenu, forward: messageActions.forward,
     deleteMessages: messageActions.deleteMessages,
     edit: hasCompactComposer ? selection => {
@@ -641,10 +686,13 @@ export function ConversationsPage(props: RoutedPageProps) {
     />
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
       initialWidth={380} storageKey="wabp-conversation-list-width">
-    <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected?.id ?? ''} focusedChat={!inList ? found?.chat : undefined}
+    <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected ? rowId(selected) : ''} exclusive={exclusive} onExclusive={id=>{
+        prefs?.remember(inboxKey,id); used(id);
+        update({exclusive:id,inbox:'list'},false,['chatId','as','panel','unit','focusMessage','messageSnapshot','messageId','cursor']);
+      }} focusedChat={!exclusive && !inList ? found?.chat : undefined}
       query={query} onQuery={setQuery} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
-      typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id)}
+      typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id,chat.threadBindingId)}
       messageResults={<CrewMessageResults crewId={crewId} query={query} onAuthLost={props.onAuthLost}
         open={hit => { void openLocatedMessage(hit, hit.runtimeBindingId).catch(error => toast.error(errorMessage(error))); }} />}
       onMore={page.more} moreBusy={page.moreBusy} onStarred={bots.length ? () => showStars(false) : undefined}
@@ -690,10 +738,13 @@ export function ConversationsPage(props: RoutedPageProps) {
                 : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
                 ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
+                : unavailable ? <Space wrap><BodyText>Sender unavailable. Your draft is saved.</BodyText>
+                  {candidates.filter(b=>senders.includes(b) && !selected.bots.some(x=>x.bindingId===b.bindingId && x.canSend===false)).map(b=>
+                    <Button key={b.bindingId} onClick={()=>setSendAs(b.bindingId)}>Use {b.name}</Button>)}</Space>
                 : <><div className="conversation-composer-slot" hidden={Boolean(messageActions.bar)}><MessageComposer key={`${sendAs}:${chatId}`} runtimeBindingId={sendAs} chatId={chatId} label={title} compact chatSurface={chatSurface} presenceActive={chatVisible} reply={reply} onReplyConsumed={() => setReply(null)}
                     edit={edit} onEditDone={() => setEdit(null)}
                     {...(acting ? { loadLastEdit: async () => (await loadMessageMenu(shownChatId, undefined)).actions.find(action => action.id === 'edit')?.run } : {})}
-                    senderControl={composerSender} senderReason={reason}
+                    senderControl={composerSender} senderReason={senders.length>1 ? reason : ''}
                     sharedContact={sharedContact?.chatId === chatId ? sharedContact : undefined} onSharedContactConsumed={() => setSharedContact(undefined)}
                     panelHost={panelHost} pluginTools={surfaces.data?.composerTools ?? []} onAuthLost={props.onAuthLost} senderName={senderName}
                     trackSend={(id, content, retry, quote, consumeDraft) => {
@@ -701,6 +752,7 @@ export function ConversationsPage(props: RoutedPageProps) {
                       return pending.track(id, content, retry, quote ?? reply ?? undefined, consumeDraft);
                     }}
                     onQueued={() => {
+                      used(sendAs);
                       if (selectedChat.current.chatId !== chatId || selectedChat.current.sendAs !== sendAs) return;
                       page.reload();
                       arrivals.notify();

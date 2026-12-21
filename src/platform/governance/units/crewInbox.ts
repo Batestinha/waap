@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { crewChats, type ConsoleChat, type ConsoleUnit } from './crewConsole';
 import {
-  filterInbox, separateArchivedInboxChats, pageInbox, resolveChatSender, sortInbox, type CrewInbox, type CrewInboxQuery, type InboxAnnotation, type InboxBotPresence,
+  rowId, filterInbox, separateArchivedInboxChats, pageInbox, resolveChatSender, sortInbox, type CrewInbox, type CrewInboxQuery, type InboxAnnotation, type InboxBotPresence,
   type InboxChat, type InboxCommunity, type InboxItem, type InboxMessagePreview, type InboxOrganization
 } from '../../operatorConsole/crewInboxContract';
 
@@ -10,6 +10,7 @@ type Db = PrismaClient;
 
 /** What the crew's archive knows about one chat (the crew perspective: the employer's archive, gaps filled from members). */
 export interface InboxArchiveChat {
+  threadBindingId?:string;
   chatId: string;
   searchDocumentId?: string;
   private: boolean;
@@ -23,6 +24,7 @@ export interface InboxArchiveChat {
 export type InboxAccountFacts = Pick<InboxChat, 'unreadCount' | 'markedUnread' | 'mentioned' | 'pinned' | 'mutedUntil' | 'archived'> &
   Pick<InboxMessagePreview, 'delivery'>;
 export interface InboxAccountRead {
+  readers?:string[];
   chatId: string;
   aliases: string[];
   bindingId: string;
@@ -60,7 +62,7 @@ function departureOf(chat: ConsoleChat): InboxChat['departure'] {
 
 function inboxPageRevision(items: InboxItem[]): string {
   const rows = items.map(item => {
-    if (item.type === 'chat') return [item.chat.id, Boolean(item.chat.archived)];
+    if (item.type === 'chat') return [rowId(item.chat), Boolean(item.chat.archived)];
     const { root, children, former } = item.community;
     return [root.id, children.map(chat => chat.id), former.map(group => group.chats.map(chat => chat.id))];
   });
@@ -183,6 +185,7 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
   // Archived chats nobody above claims: a private chat with a stranger or a group outside the directory.
   const archivedGroups = new Map<string, InboxChat>();
   for (const chat of archived) if (!used.has(chat.chatId) && !known.has(chat.chatId)) {
+    used.add(chat.chatId);
     const entry: InboxChat = { id: chat.chatId, kind: chat.private ? 'personal' : 'group', title: chat.title || chat.chatId,
       ...(chat.private && phoneOf(chat.chatId) ? { phone: phoneOf(chat.chatId) } : {}), lastMessageAt: chat.lastMessageAt, messageCount: chat.messageCount,
       bots: ids.map(bindingId => ({ bindingId, present: chat.private && Boolean(privateWith.get(chat.chatId)?.has(bindingId)), acts: false })),
@@ -213,12 +216,29 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     }
   }
 
+  const threads=new Map<string,InboxArchiveChat[]>();
+  for(const row of archived) if(row.threadBindingId && ids.includes(row.threadBindingId)){
+    const list=threads.get(row.chatId) ?? [];
+    list.push(row);
+    threads.set(row.chatId,list);
+  }
+  const expanded=people.flatMap(person=>{
+    const heads=[person.id,...(person.aliases??[])].flatMap(id=>threads.get(id)??[])
+      .sort((a,b)=>(b.lastMessageAt??'').localeCompare(a.lastMessageAt??''));
+    if(!heads.length) return [person];
+    return heads.filter((h,i)=>heads.findIndex(x=>x.threadBindingId===h.threadBindingId)===i).map(h=>({
+      ...person,
+      messageCount: heads.reduce((sum, head) => sum + (head.threadBindingId === h.threadBindingId ? head.messageCount : 0), 0),
+      threadBindingId:h.threadBindingId,defaultSender:h.threadBindingId,lastMessageAt:h.lastMessageAt,
+      bots:person.bots.map(b=>({...b,present:b.bindingId===h.threadBindingId}))
+    }));
+  });
   const items: InboxItem[] = [
     ...communities.map(community => ({ type: 'community' as const, community })),
     ...groups.map(chat => ({ type: 'chat' as const, chat })),
-    ...people.map(chat => ({ type: 'chat' as const, chat }))
+    ...expanded.map(chat => ({ type: 'chat' as const, chat }))
   ];
-  const all = [...communities.flatMap(block => [block.root, ...block.children, ...block.former.flatMap(row => row.chats)]), ...groups, ...people];
+  const all = [...communities.flatMap(block => [block.root, ...block.children, ...block.former.flatMap(row => row.chats)]), ...groups, ...expanded];
   const employer = base.bots.find(bot => bot.standing === 'employer')?.bindingId ?? ids[0] ?? '';
   const reads = new Map<InboxChat, InboxAccountRead>();
 
@@ -227,16 +247,38 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     const { sendAs, reader } = resolveChatSender(base.bots, chat, employer, '', '');
     if (sendAs) chat.actionBindingId = sendAs;
     if (!reader) continue;
-    const read = { chatId: chat.id, aliases: chat.aliases ?? [], bindingId: reader };
+    const present=chat.bots.filter(b=>b.present&&!b.departure).map(b=>b.bindingId);
+    const read = { chatId: chat.id, aliases: chat.aliases ?? [], bindingId: reader,
+      ...(chat.kind==='group' && present.length>1 ? {readers:present}: {}) };
     reads.set(chat, read);
 
   }
   const includeUnread = input.filter === 'unread';
+  async function byAccount(rows:InboxAccountRead[],load:InboxArchive['accountFacts'],unread:boolean) {
+    if(!load) return;
+    const result=new Map<string,InboxAccountFacts>();
+    const rounds:InboxAccountRead[][]=[[]];
+    const counts=new Map<string,number>();
+    for(const r of rows){
+      const index=counts.get(r.chatId)??0;
+      (rounds[index]??=[]).push(r);
+      counts.set(r.chatId,index+1);
+    }
+    for(const batch of rounds){
+      const facts=await load(batch,unread);
+      for(const r of batch) {
+        const value=facts.get(r.chatId);
+        if(value) result.set(r.bindingId+'|'+r.chatId,value);
+      }
+    }
+    return result;
+  }
+  const factKey=(chat:InboxChat)=>reads.get(chat)?.bindingId+'|'+chat.id;
   const [listState, organization] = await Promise.all([
-    deps.archive.listState?.([...reads.values()], includeUnread),
+    byAccount([...reads.values()], deps.archive.listState, includeUnread),
     deps.organization?.(ids, input.listKey)
   ]);
-  for (const [chat, read] of reads) Object.assign(chat, listState?.get(chat.id), organization?.match(read));
+  for (const [chat, read] of reads) Object.assign(chat, listState?.get(factKey(chat)), organization?.match(read));
   const filtered = sortInbox(separateArchivedInboxChats(filterInbox(items, input), input), input.sort ?? 'recent');
   const page = pageInbox(filtered, input);
   const pageRevision = page.nextCursor || input.cursor ? inboxPageRevision(filtered) : undefined;
@@ -244,7 +286,7 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
   // Previews, pictures, mentions and delivery only for what is shown.
   const shownChats = page.items.flatMap(item => item.type === 'chat' ? [item.chat]
     : [item.community.root, ...item.community.children, ...item.community.former.flatMap(row => row.chats)]);
-  const picked = input.chatId ? all.find(chat => chat.id === input.chatId || chat.aliases?.includes(input.chatId!))
+  const picked = input.chatId ? all.find(chat => (!input.focusBindingId || !chat.threadBindingId || chat.threadBindingId===input.focusBindingId) && (chat.id === input.chatId || chat.aliases?.includes(input.chatId!)))
     : input.unitId ? communities.find(block => block.unitId === input.unitId)?.root : undefined;
   const focusCommunity = picked ? communities.find(block => [block.root, ...block.children, ...block.former.flatMap(row => row.chats)].includes(picked)) : undefined;
   const alternate = input.focusBindingId;
@@ -263,10 +305,13 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     const labels = organization?.labels?.(chat.id, chat.aliases ?? []);
     if (labels && Object.keys(labels).length) chat.businessLabelIds = labels;
   }
-  const archiveIdOf = (chat: InboxChat) => [chat.id, ...(chat.aliases ?? [])]
+  const archiveIdOf = (chat: InboxChat) => (chat.threadBindingId ? [chat.id,...(chat.aliases??[])].flatMap(id=>threads.get(id)??[])
+    .filter(h=>h.threadBindingId===chat.threadBindingId).sort((a,b)=>(b.lastMessageAt??'').localeCompare(a.lastMessageAt??''))[0]?.chatId : undefined) ?? [chat.id, ...(chat.aliases ?? [])]
     .filter(id => archive.has(id))
     .sort((a, b) => (archive.get(b)?.lastMessageAt ?? '').localeCompare(archive.get(a)?.lastMessageAt ?? ''))[0] ?? chat.id;
-  const previewIds = [...new Set(enrich.filter(chat => chat.messageCount > 0).map(archiveIdOf))];
+  const previewKey=(chat:InboxChat)=>chat.threadBindingId ? chat.threadBindingId+'|'+archiveIdOf(chat) : archiveIdOf(chat);
+  for(const rows of threads.values()) for(const h of rows) archive.set(h.threadBindingId+'|'+h.chatId,h);
+  const previewIds = [...new Set(enrich.filter(chat => chat.messageCount > 0).map(previewKey))];
   const avatarIds = [...new Set(enrich.map(archiveIdOf))];
   const batches = async <T>(values: string[], size: number, read: (ids: string[]) => Promise<Map<string, T>>) => {
     const result = new Map<string, T>();
@@ -278,21 +323,21 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
   const scopedFocus = focusChat !== picked ? focusChat : undefined;
   const factReads = (chats: InboxChat[]) => chats.flatMap(chat => {
     const read = reads.get(chat);
-    return read ? [{ ...read, searchDocumentId: archive.get(archiveIdOf(chat))?.searchDocumentId }] : [];
+    return read ? [{ ...read, searchDocumentId: archive.get(previewKey(chat))?.searchDocumentId }] : [];
   });
   const [previews, avatars, accountFacts, focusedFacts] = await Promise.all([
     batches(previewIds, 100, ids => deps.archive.previews(ids)),
     batches(avatarIds, 200, ids => deps.archive.avatars(ids)),
-    deps.archive.accountFacts?.(factReads(enrich.filter(chat => chat !== scopedFocus)), !includeUnread),
-    scopedFocus ? deps.archive.accountFacts?.(factReads([scopedFocus]), true) : undefined
+    byAccount(factReads(enrich.filter(chat => chat !== scopedFocus)), deps.archive.accountFacts,!includeUnread),
+    scopedFocus ? byAccount(factReads([scopedFocus]),deps.archive.accountFacts,true) : undefined
   ]);
   for (const chat of enrich) {
     const id = archiveIdOf(chat);
-    const preview = previews.get(id);
+    const preview = previews.get(previewKey(chat));
     const avatar = avatars.get(id) ?? avatars.get(chat.id);
     const alternateFacts = chat === scopedFocus;
-    const { delivery, archived: enrichedArchived, ...facts } = (alternateFacts ? focusedFacts : accountFacts)?.get(chat.id) ?? {};
-    Object.assign(chat, facts, alternateFacts ? undefined : listState?.get(chat.id));
+    const { delivery, archived: enrichedArchived, ...facts } = (alternateFacts ? focusedFacts : accountFacts)?.get(factKey(chat)) ?? {};
+    Object.assign(chat, facts, alternateFacts ? undefined : listState?.get(factKey(chat)));
     // Archive placement was decided from listState, which may predate this enrichment read.
     if ((!listState || alternateFacts) && enrichedArchived !== undefined) chat.archived = enrichedArchived;
     if (preview) chat.lastMessage = delivery ? { ...preview, delivery } : preview;
@@ -308,7 +353,7 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     nextCursor: page.nextCursor,
     ...(pageRevision ? { pageRevision } : {}),
     counts: {
-      people: people.length, communities: communities.length, groups: groups.length,
+      people: expanded.length, communities: communities.length, groups: groups.length,
       fixtures: all.filter(chat => chat.fixture).length, former: all.filter(chat => chat.former).length
     },
     ...(focusChat ? { focus: { chat: focusChat, ...(focusCommunity ? { community: focusCommunity } : {}) } } : {})

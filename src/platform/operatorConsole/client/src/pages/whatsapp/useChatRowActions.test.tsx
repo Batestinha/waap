@@ -152,10 +152,10 @@ describe('Chats row actions', () => {
     request.mockRejectedValueOnce(new Error('provider unavailable'));
     click(menu.find(action => action.key === 'unpin'));
     click(menu.find(action => action.key === 'unpin'));
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('provider unavailable'));
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('provider unavailable')));
     expect(onSnapshotChanged).toHaveBeenCalledOnce();
     expect(actions(observed).map(action => action.key)).toContain('unpin');
-    expect(request.mock.calls.map(([, options]) => options.bodyJson.operation.kind)).toEqual(['unpin']);
+    expect(request.mock.calls.map(([, options]) => options.bodyJson.operation.kind)).toEqual(['unpin','unpin']);
     click(actions(observed).find(action => action.key === 'read'));
     expect(request.mock.lastCall?.[1].bodyJson.operation.kind).toBe('read');
   });

@@ -1,3 +1,7 @@
+import { api } from '../api/client';
+import { useCallback, useRef } from 'react';
+const choicesPath='/api/v1/operator-console/choices';
+export function useOperatorChoices(){ return useContext(AccountContext); }
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { LauncherState, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
@@ -8,6 +12,10 @@ import { selectAccountRuntime, whatsAppAccountGroups, type WhatsAppAccountGroup 
 
 const STORAGE_KEY = 'operator-console.selectedAccountId';
 interface AccountContextValue {
+  choices:Record<string,string>;
+  remember:(key:string,value:string)=>void;
+  chatSender:string;
+  setChatSender:(id:string)=>void;
   state: AsyncState<LauncherState>;
   accounts: WhatsAppAccountGroup[];
   selectedAccount: WhatsAppAccountGroup | null;
@@ -33,7 +41,28 @@ export function AccountContextProvider(props: {
   const navigate = useNavigate();
   const [rememberedId, setRememberedId] = useState(() => { try { return localStorage.getItem(STORAGE_KEY) ?? ''; } catch { return ''; } });
   const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
-  const selectedAccount = resolveAccountSelection(accounts, params, rememberedId, props.runtimeContext.selectedRuntimeBindingId);
+  const [choices,setChoices]=useState<Record<string,string>>({});
+  const [chatSender,setChatSender]=useState('');
+  const pending=useRef(Promise.resolve());
+  const remember=useCallback((key:string,value:string)=>{
+    setChoices(old=>({...old,[key]:value}));
+    pending.current=pending.current.then(async()=>{await api(choicesPath,{method:'PUT',bodyJson:{key,value}});})
+      .catch(()=>console.warn('Could not sync operator preference'));
+  },[]);
+  useEffect(()=>{
+    let active=true;
+    const load=async()=>{
+      await pending.current;
+      const snapshot=pending.current;
+      const data=await api<Record<string,string>>(choicesPath).catch(()=>null);
+      if(active && snapshot===pending.current && data) setChoices(data);
+    };
+    void load();
+    window.addEventListener('focus',load);
+    return ()=>{active=false; window.removeEventListener('focus',load);};
+  },[]);
+  const preferred=accounts.find(a=>a.runtimes.some(r=>r.runtimeBindingId===choices.crew));
+  const selectedAccount = resolveAccountSelection(accounts, params, preferred?.id ?? rememberedId, props.runtimeContext.selectedRuntimeBindingId);
   const selectedRuntimeBindingId = settingsPage
     ? (selectedAccount ? selectAccountRuntime(selectedAccount.runtimes)?.runtimeBindingId ?? '' : '')
     : props.runtimeContext.selectedRuntimeBindingId;
@@ -63,8 +92,14 @@ export function AccountContextProvider(props: {
     reload: async () => { state.reload(); await props.runtimeContext.reload(); }
   };
   const selectAccount = (account: WhatsAppAccountGroup, settings = false, extra?: Record<string, string>) => {
+    const binding=selectAccountRuntime(account.runtimes)?.runtimeBindingId;
+    const member=props.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===binding);
+    if(binding && member) {
+      remember('crew',member.crew?.employerBindingId ?? binding);
+      if(extra?.crewOnly!=='yes') remember('bot/'+(member.crew?.crewId ?? binding),binding);
+    }
     const next = accountNavigationParams(params, account, selectedAccount?.id !== account.id);
-    for (const [key, value] of Object.entries(extra ?? {})) next.set(key, value);
+    for (const [key, value] of Object.entries(extra ?? {})) if(key!=="crewOnly") next.set(key, value);
     const needsSetup = account.runtimeCount === 0;
     const pathname = (settings || needsSetup) && settingsPage ? settingsPage.path : location.pathname;
     if (needsSetup) next.set('tab', 'linked');
@@ -77,7 +112,7 @@ export function AccountContextProvider(props: {
     const next = new URLSearchParams({ session: sessionId, tab: 'linked', device });
     navigate({ pathname: settingsPage?.path ?? location.pathname, search: next.toString() });
   };
-  return <AccountContext.Provider value={{ state, accounts, selectedAccount, settingsPage, runtimeContext, selectAccount, selectLinkSession, refresh }}>
+  return <AccountContext.Provider value={{ choices,remember,chatSender,setChatSender,state, accounts, selectedAccount, settingsPage, runtimeContext, selectAccount, selectLinkSession, refresh }}>
     {props.children(runtimeContext)}
   </AccountContext.Provider>;
 }

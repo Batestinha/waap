@@ -58,7 +58,12 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
-  const [owner, setOwner] = useState('');
+  const [ownerOverride,setOwner]=useState<string>();
+  const binding=page.runtimeContext.selectedRuntimeBindingId;
+  const activeCrew=page.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===binding)?.crew?.crewId;
+  const solo=data?.accounts.find(a=>a.bindingId===binding)?.id;
+  const botId=data?.bots.find(b=>b.whatsAppAccountId===solo)?.id;
+  const owner=ownerOverride ?? (activeCrew?'crew:'+activeCrew:botId?'solo:'+botId:'');
   const [bot, setBot] = useState('');
   const [gap, setGap] = useState(false);
   const [selection, select] = useState(params.get('party') ?? '');
@@ -147,7 +152,8 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const candidates = unassigned.filter(c => (chatId || eligible(c) || showInactive) && (!chatId || c.chatId === chatId) && found([c.name, c.chatId, c.parentName ?? '']));
   return <div className="m-page pref-page">
     {!chatId && <>
-      <PageViewSelector label="Unit directory" value={awaiting ? 'unassigned' : 'managed'}
+      {!awaiting && <PageViewSelector label="Unit owner" value={owner?'crew':'all'} options={[{value:'crew',label:'Current crew'},{value:'all',label:'All'}]} onChange={v=>setOwner(v==='all'?'':undefined)} />}
+      <PageViewSelector label="Unit directory"  value={awaiting ? 'unassigned' : 'managed'}
         options={[{ value: 'managed', label: 'Managed' }, { value: 'unassigned', label: 'Unassigned' }]} onChange={view => { choose([]); setSelecting(false); setParams({ view }); }} />
       <PageSearch query={search} onQuery={setSearch} label="Find a unit, bot or chat" />
       {!awaiting && (header ? <HeaderSlot name="actions">{filters}</HeaderSlot> : filters)}
@@ -241,6 +247,16 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     if (!embedded) setParams({ unitId: u.id, tab: next, ...(editLanguage && { scopeTab: 'language' }), ...(next === 'profiles' && { profileId: id ?? selected }) }, { preventScrollReset: true });
   };
   const overview = <>
+    <Section title={u.name} description={u.responsible + ' · ' + u.members.map(m=>m.name).join(', ')} />
+    <Section title="Automatic read receipts">
+      {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field => {
+        const group = field === "groupReadReceipts";
+        const label = group ? "Groups" : "Private chats";
+        return <SettingRow key={field} label={label} help={group ? "Each participating bot reads at a different time. Adjust timing in Platform → Pacing." : "Only the receiving account marks messages read."}>
+          <Switch aria-label={label} checked={owner[field]} disabled={busy} onChange={value => settings({ [field]: value })} />
+        </SettingRow>;
+      })}
+    </Section>
     <Section title="Responsibility" description={u.responsible}>
       {u.kind !== 'ACCOUNT' && <Space wrap>
         <ComboBox aria-label="New responsible party" placeholder="Hand over to…" value={target || undefined} searchable searchField="label"

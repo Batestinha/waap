@@ -16,6 +16,7 @@ import type { ConversationEntry } from './conversationDirectory';
 export interface ReplySelection { messageId:string; sourceChatId:string; targetChatId:string; author:string; text:string }
 export interface EditSelection { messageId:string; chatId:string; runtimeBindingId:string; text:string; save(text:string):Promise<unknown> }
 interface Menu extends ChatMessageMenu {
+  editOwner?: { binding: string; providerId: string; text: string };
   nativeContent?: NativeContent;
   panels?: Array<{ pluginId: string; sectionId: string; contextKey: string; rowId: string }>;
 }
@@ -29,6 +30,7 @@ interface MenuTarget {
   menu: Menu['actions'];
 }
 export function useMessageMenu(props: {
+  crewId?: string;
   panelHost?: PanelHost;
   runtimeBindingId: string;
   conversationId?: string;
@@ -52,7 +54,7 @@ export function useMessageMenu(props: {
     let data: Menu;
     try {
       data = await api<Menu>(withQueryParams('/api/v1/whatsapp/message-menu', {
-        runtimeBindingId: props.runtimeBindingId, chatId, ...(id === undefined ? { latestOwn: 'true' } : { messageId: id }),
+        crewId: props.crewId, runtimeBindingId: props.runtimeBindingId, chatId, ...(id === undefined ? { latestOwn: 'true' } : { messageId: id }),
         panelLookups: panelLookups.length ? JSON.stringify(panelLookups) : undefined
       }));
     } catch (error) {
@@ -96,7 +98,8 @@ export function useMessageMenu(props: {
         const intent = JSON.stringify([action, payload]);
         const requestId = requests.get(intent) ?? crypto.randomUUID();
         requests.set(intent, requestId);
-        const result = await sendMessageAction(props.runtimeBindingId, chatId, data.message.providerMessageId, action,
+        const owner = action === 'edit' ? data.editOwner : undefined;
+        const result = await sendMessageAction(owner?.binding ?? props.runtimeBindingId, chatId, owner?.providerId ?? data.message.providerMessageId, action,
           payload, requestId, () => current.current.runtimeBindingId === props.runtimeBindingId &&
             current.current.conversationId === props.conversationId);
         if (!Array.isArray(result)) {
@@ -162,12 +165,12 @@ export function useMessageMenu(props: {
         return;
       }
       if (action.id === 'edit') {
-        if (props.edit) {
+        if (props.edit && !data.editOwner) {
           props.edit({ messageId: data.message.providerMessageId, chatId, runtimeBindingId: props.runtimeBindingId,
             text: data.text, save: text => run('edit', { text }, false) });
           return;
         }
-        let text = data.text;
+        let text = data.editOwner?.text ?? data.text;
         dialogs.confirm({ title: 'Edit message', confirm: { label: 'Save', onPress: async () => {
             if (!text.trim()) throw new Error('Enter a message.');
             await run('edit', { text });

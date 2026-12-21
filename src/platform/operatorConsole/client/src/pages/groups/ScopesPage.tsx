@@ -31,7 +31,7 @@ import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { OperatorConsoleActionDescriptor } from '../../types';
 
-type ScopeConfigDrawer = 'plugins' | 'language' | 'usage' | 'receipts' | 'replies';
+type ScopeConfigDrawer = 'plugins' | 'language' | 'usage' | 'replies';
 
 export function ScopesPage(page: RoutedPageProps) {
   return <UnitWorkspace page={page} />;
@@ -64,7 +64,7 @@ export function ScopeDetail(props: {
   const [params] = useSearchParams();
   const profileId = stringValue(props.scope.id);
   const requestedTab = params.get('scopeTab');
-  const linkedTab = props.language ? 'language' : params.get('profileId') === profileId && (requestedTab === 'receipts' || requestedTab === 'language' || requestedTab === 'replies')
+  const linkedTab = props.language ? 'language' : params.get('profileId') === profileId && (requestedTab === 'language' || requestedTab === 'replies')
     ? requestedTab : 'plugins';
   const lifecycle = useOperatorActionRunner(props.onChanged, props.runtimeBindingId);
   const [reviewed, setReviewed] = useState(false);
@@ -101,11 +101,6 @@ export function ScopeDetail(props: {
       ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<ProfileRepliesPanel key={profileId} profileId={profileId} runtimeBindingId={props.runtimeBindingId}
         actions={props.actions} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /> }] : []),
       { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
-      { key:'receipts', label:'Read receipts', children:<Space direction="vertical">
-        <BodyText type="secondary">Send a read receipt after the bot processes a message.</BodyText>
-        {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field =>
-          <ReceiptSetting key={field} field={field} profileId={profileId} enabled={props.scope[field] === true} runAction={props.runAction} />)}
-      </Space> },
       ...(isGlobal ? [] : [{ key:'usage', label:'Used by', children:<ProfileUsagePanel key={profileId} botProfileId={profileId} /> }]),
   ];
 
@@ -289,25 +284,6 @@ function UnitTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<t
   </Space>;
 }
 
-function ReceiptSetting(props: {
-  field: 'groupReadReceipts' | 'privateReadReceipts';
-  profileId: string;
-  enabled: boolean;
-  runAction: ReturnType<typeof useOperatorActionRunner>['runAction'];
-}): ReactElement {
-  const [checked, setChecked] = useState(props.enabled);
-  const [saving, setSaving] = useState(false);
-  const label = props.field === 'groupReadReceipts' ? 'Groups' : 'Private chats';
-  return <Space><Switch aria-label={label} checked={checked} busy={saving} disabled={saving}
-    onChange={enabled => {
-      setChecked(enabled);
-      setSaving(true);
-      void props.runAction({ actionId: 'scope.receipts', body: { profileId: props.profileId, field: props.field, enabled },
-        refreshOnSuccess: false, successMessage: 'Read receipts saved.' })
-        .then(result => { if (!result) setChecked(!enabled); })
-        .finally(() => setSaving(false));
-    }} />{label}</Space>;
-}
 
 function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const profileId = stringValue(props.scope.id);

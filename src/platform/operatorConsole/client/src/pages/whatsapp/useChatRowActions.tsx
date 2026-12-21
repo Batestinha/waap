@@ -47,12 +47,34 @@ export function useChatRowActions(props: {
       });
     }
 
-    async function apply(operation: ChatOperation, confirm = false) {
+    const members=chat.kind==='group' ? chat.bots.filter(b=>b.present&&!b.departure) : [];
+    const shared=(kind:string)=>members.length>1 && ['archive','unarchive','mute','unmute','read','unread','pin','unpin'].includes(kind);
+    async function apply(operation: ChatOperation, confirm = false, retry?: string[]) {
       if (!runtimeBindingId) return;
       try {
-        const result = await postChatAction<{ completed?: boolean; status?: string }>({ runtimeBindingId, chatId }, operation, confirm);
-        requireCompleted(result);
-        void toast.success(chatActionSuccess(result));
+        const failures:string[]=[];
+        const failed: string[] = [];
+        for (const target of retry ?? (shared(operation.kind) ? members.map(m => m.bindingId) : [runtimeBindingId])) {
+          try {
+            const result=await postChatAction<{completed?:boolean;status?:string}>({runtimeBindingId:target,chatId},operation,confirm);
+            requireCompleted(result);
+            if(!shared(operation.kind)) void toast.success(chatActionSuccess(result));
+          } catch(e){
+            if(!shared(operation.kind)) throw e;
+            failed.push(target);
+            failures.push((props.runtimes.find(r=>r.runtimeBindingId===target)?.label??target)+' · '+errorMessage(e));
+          }
+        }
+        if (failed.length) {
+          const content = failures.join('\n');
+          if (!retry) dialogs.confirm({
+            title: 'Some bots could not apply this change',
+            content,
+            confirm: { label: 'Retry failed bots', onPress: () => run(() => apply(operation, confirm, failed), false) }
+          });
+          throw Error(content);
+        }
+        if(shared(operation.kind)) void toast.success(operation.kind === 'read' ? 'Reads scheduled' : 'Applied to all participating bots');
       } finally {
         props.onSnapshotChanged();
       }
@@ -62,7 +84,7 @@ export function useChatRowActions(props: {
     const chatReason = disabledReason ?? (caps?.chatActions === false ? 'The default sender does not support WhatsApp conversation operations.' : undefined);
     const muteReason = caps?.nativeMethods?.includes('operateNativeChatSettings') ? disabledReason : chatReason;
     const direct = (kind: string, label: string, reason: string | undefined): ChatListRowAction => ({
-      key: kind, label, disabledReason: reason,
+      key: kind, label: shared(kind)?label+' · All bots':label, disabledReason: reason,
       onClick: () => { if (!reason) void run(() => apply({ kind })); }
     });
     const favourite = favouriteAction(chat.favourite === true);

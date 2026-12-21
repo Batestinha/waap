@@ -45,6 +45,9 @@ export function CrewsPage(props: RoutedPageProps) {
 }
 
 function CrewRoster(props: RoutedPageProps) {
+  const [all,setAll]=useState(false);
+  const binding=props.runtimeContext.selectedRuntimeBindingId;
+  const activeCrew=props.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===binding)?.crew?.crewId;
   const { toast } = useFeedback();
   const [params, setParams] = useSearchParams();
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
@@ -191,7 +194,9 @@ function CrewRoster(props: RoutedPageProps) {
     </Space>;
   }
   const needle = search.toLocaleLowerCase().trim();
-  const matches = (bot: DirectoryBot) => [bot.name, bot.id, bot.whatsAppAccountId, accountFor(bot)?.name, accountFor(bot)?.bindingId]
+  const visible=(bot:DirectoryBot)=>all || !binding || (activeCrew ?
+    overview.crews.some(c=>c.id===activeCrew && members(c).some(m=>botFor(m)?.id===bot.id)) : accountFor(bot)?.bindingId===binding);
+  const matches = (bot: DirectoryBot) => visible(bot) && [bot.name, bot.id, bot.whatsAppAccountId, accountFor(bot)?.name, accountFor(bot)?.bindingId]
     .some(field => field?.toLocaleLowerCase().includes(needle));
   const rosterRow = (bot: DirectoryBot) => {
     const account = accountFor(bot);
@@ -216,7 +221,8 @@ function CrewRoster(props: RoutedPageProps) {
       <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreate('bot')}>Create Bot…</Button>
       <Button icon={<Plus size={16} />} disabled={!options.length} onClick={() => { setAdding(''); setCrewName(''); setCreate('crew'); }}>Create Crew…</Button>
     </Space>
-    <PageViewSelector label="Roster view" value={view} options={[{ value: 'bot', label: 'By Bot' }, { value: 'crew', label: 'By Crew' }]}
+    <PageViewSelector label="Show bots" value={all?'all':'crew'} options={[{value:'crew',label:'Current crew'},{value:'all',label:'All'}]} onChange={v=>setAll(v==='all')} />
+    <PageViewSelector label="Roster view"  value={view} options={[{ value: 'bot', label: 'By Bot' }, { value: 'crew', label: 'By Crew' }]}
       onChange={v => { setView(v); localStorage.setItem('waap.roster.view', v); }} />
     <PageSearch query={search} onQuery={setSearch} label="Find a crew, bot or account" />
     {data.pendingVoices > 0 && <HeaderSlot name="banner"><AdwaitaBanner action={<Button variant="text" onClick={() => setReview(true)}>Review</Button>}>
@@ -240,7 +246,7 @@ function CrewRoster(props: RoutedPageProps) {
         </>}
       </Section>
     </ConfirmationDialog>}
-    {view === 'bot' ? <div className="m-list roster-identities">{data.bots.filter(matches).map(rosterRow)}</div> : overview.crews.map(crew => {
+    {view === 'bot' ? <div className="m-list roster-identities">{data.bots.filter(matches).map(rosterRow)}</div> : overview.crews.filter(c=>all||!binding||c.id===activeCrew).map(crew => {
       const bots = members(crew).flatMap(binding => botFor(binding) ?? []);
       if (needle && !matchesCrew(crew) && !bots.some(matches)) return null;
       return <Section key={crew.id} title="Crew" flush>
