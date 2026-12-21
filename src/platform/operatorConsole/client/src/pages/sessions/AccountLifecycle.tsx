@@ -12,6 +12,7 @@ import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
 import { AccountAvatar } from '../../components/AccountAvatar';
 import { EmptyState, EntityRow, RowIcon, Section, formatWhen, type Tone } from '../../components/modern';
+import { ForecastMessage, type Forecast } from '../primaryDevice/PlacementForecast';
 import { appName, slotState, type SlotView } from '../primaryDevice/primaryDeviceModel';
 import { accountReadiness, type WhatsAppAccountGroup } from './accountModel';
 
@@ -20,7 +21,7 @@ export type LinkedDevice = 'bot' | 'web';
 type Stage = { label: string; tone: Tone; detail?: string | undefined };
 interface TenantNumber { id: string; number: string | null; label: string | null; accountId: string | null; lifecycle: string; onCard: boolean }
 interface NumberInventory { available: boolean; numbers?: TenantNumber[] }
-interface PhoneInventory { available: boolean; slots?: SlotView[] }
+interface PhoneInventory { available: boolean; slots?: SlotView[]; preview?: Forecast | null }
 
 export function lifecycleDestination(path: string, account: WhatsAppAccountGroup, tab?: DeviceTab, device?: LinkedDevice): string {
   const params = accountNavigationParams(new URLSearchParams(), account, false);
@@ -77,6 +78,7 @@ function numberStage(account: WhatsAppAccountGroup, inventory: NumberInventory |
 function AccountDirectoryItem(props: {
   account: WhatsAppAccountGroup;
   path: string;
+  inventory: PhoneInventory | null;
   activeTab?: DeviceTab | undefined;
   linkedDevice?: LinkedDevice | undefined;
   selected?: boolean | undefined;
@@ -91,6 +93,8 @@ function AccountDirectoryItem(props: {
     wasSelected.current = props.selected;
   }, [props.selected]);
   const bot = botLinkStage(account);
+  const primary = props.inventory && phoneStage(account.whatsAppAccountId, props.inventory, false);
+  const viewer = viewerLinkStage(account);
   const number = account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber;
   const phone = number !== account.displayLabel ? number : null;
   return <EntityRow
@@ -98,7 +102,8 @@ function AccountDirectoryItem(props: {
     to={lifecycleDestination(path, account, props.activeTab, props.linkedDevice)}
     title={account.displayLabel}
     leading={<AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={36} />}
-    subtitle={[phone, `Bot · ${bot.label}`].filter(Boolean).join(' · ')}
+    subtitle={[phone, 'Bot ' + bot.label, primary && 'Primary ' + primary.label,
+      primary && viewer.tone !== 'neutral' && 'Web ' + viewer.label].filter(Boolean).join(' · ')}
     tone={bot.tone === 'warning' || bot.tone === 'critical' ? bot.tone : undefined}
     trailing={<ChevronRight size={16} aria-hidden="true" />}
   />;
@@ -142,15 +147,16 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
     .some(text => text?.toLowerCase().includes(term)));
   const available = (numbers.data?.numbers ?? []).filter(number => number.accountId === null && number.number && number.lifecycle === 'active' && number.onCard);
   const chosen = available.find(number => number.id === props.connect);
-  const pool = !props.named && !phone.error && phone.data?.available ? phone.data.slots ?? [] : [];
-  const free = pool.filter(slot => slot.takesAccount).length;
+  const pool = !props.named && !phone.error && phone.data?.available ? phone.data : null;
   const selected = props.named ? props.accounts[0] : undefined;
   const directoryRows = (accounts: WhatsAppAccountGroup[]) => accounts.map(account =>
-    <AccountDirectoryItem key={account.id} account={account} path={page.path} activeTab={props.activeTab} linkedDevice={props.linkedDevice} selected={props.selectedId === account.id} />);
+    <AccountDirectoryItem inventory={pool} key={account.id} account={account} path={page.path} activeTab={props.activeTab} linkedDevice={props.linkedDevice} selected={props.selectedId === account.id} />);
   return <div className="m-page">
     {!props.named && (!props.compact || desktop) && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
 
+    {phone.data?.preview?.activity?.kind === 'step' && <Alert tone="info" withIcon
+      title={phone.data.preview.activity.text} action={<Link to="/operations/primary-device">View Progress</Link>} />}
     <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
       {!props.named && props.accounts.length > 1 ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} /> : null}
       {numbers.error ? <Alert tone="warning" title="Number inventory unavailable" detail={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
@@ -161,10 +167,9 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
           {directoryRows(visible)}
         </WorkspaceCollection> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
     </Section>
-    {pool.length > 0 && <Section title="Primary Device Capacity"><div className="account-number-choice">
-      <span>{free} of {pool.length} slots can accept an account</span>
-      <Link to="/operations/primary-device">Device pool and placement rules</Link>
-    </div></Section>}
+    {pool && pool.preview?.activity?.kind !== 'step' && <Section flush title="Device Pool"  actions={<Link to="/operations/primary-device">View Pool</Link>}>
+      {pool.preview ? <ForecastMessage forecast={pool.preview} /> : <BodyText type="secondary">Placement unavailable</BodyText>}
+    </Section>}
     {!props.named && available.length > 0 && <Section title="Available Dovecote Numbers">
       {available.map(number => <div key={number.id} className="account-number-choice">
         <BodyText>{[number.label, number.number].filter(Boolean).join(' · ')}</BodyText>

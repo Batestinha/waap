@@ -13,6 +13,7 @@ import { ChevronRight } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
+import type { Forecast } from '../primaryDevice/PlacementForecast';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageActions } from '../../components/PageActions';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -31,9 +32,14 @@ import {
  */
 export function DovecotePage(props: RoutedPageProps): ReactElement {
   const state = useOptionalPageData<unknown>(props.page.apiPath ?? `${DOVECOTE_API}/status`, props.refreshKey, props.onAuthLost);
+  const pool = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'primaryDevice' && !page.navHidden);
+  const inventory = useOptionalPageData<{ preview?: Forecast | null }>(pool ? '/api/v1/primary-device/inventory' : null,
+    props.refreshKey, props.onAuthLost);
   return <AsyncBoundary state={state}>
     {(data) => isDovecoteStatusView(data) && data.available
-      ? <DovecoteContent status={data} reload={state.reload} accountsPath={props.manifest.modules.flatMap(module => module.pages).find(page => page.accountNavigation)?.path} />
+      ? <>{pool && inventory.data?.preview?.activity?.kind === 'step' && <Alert tone="info" withIcon
+          title={inventory.data.preview.activity.text} action={<Link to={pool.path}>View Progress</Link>} />}
+        <DovecoteContent status={data} reload={state.reload} accountsPath={props.manifest.modules.flatMap(module => module.pages).find(page => page.accountNavigation)?.path} /></>
       : <div className="m-page dovecote-page">
         <EmptyState icon={<Smartphone size={22} />} title="This install has no Dovecote"
           description="Dovecote, the phone-number platform, reads WhatsApp's codes from the bots' SIMs and keeps prepaid numbers alive. Without it, WhatsApp's codes are entered by hand when a number registers." />
@@ -78,7 +84,7 @@ function DovecoteContent(props: { status: DovecoteStatusView; reload: () => void
     {status.problem ? <Alert tone="error" withIcon title={status.problem} /> : null}
     {hello && !hello.card.present ? <Alert tone="warning" withIcon title="The eSIM card does not answer" /> : null}
     <PageViewSelector label="Dovecote page" value={view} onChange={setView}
-      options={[{ value: 'numbers', label: 'Numbers' }, { value: 'activity', label: 'SMS, calls and warnings' }]} />
+      options={[{ value: 'numbers', label: 'Numbers' }, { value: 'activity', label: 'Activity' }]} />
     {view === 'numbers' ? <ProfilesSection status={status} onEdit={setEditing} /> : <ActivitySection status={status} />}
     <Section title="Modem details" flush>
       <FactList facts={[
@@ -98,19 +104,17 @@ function ProfilesSection(props: { status: DovecoteStatusView; onEdit: (id: strin
   const [query, setQuery] = useState('');
   const term = query.trim().toLowerCase();
   const visible = profiles.filter(profile => [
-    profileTitle(profile), profile.phoneNumber, profile.number, profile.label, profile.nickname, profile.iccidTail, profile.id
+    profileTitle(profile), profile.account?.displayName, profile.account?.whatsAppAccountId, profile.phoneNumber, profile.number, profile.label, profile.nickname, profile.iccidTail, profile.id
   ].some(value => value?.toLowerCase().includes(term)));
-  const attention = visible.filter(needsAttention);
-  const routine = visible.filter(profile => !needsAttention(profile));
+  const groups = ['Needs Attention', 'Available', 'Assigned', 'Inactive'].map(title => ({
+    title, profiles: visible.filter(profile => numberGroup(profile) === title)
+  }));
   return <div className="m-sections">
     {profiles.length > 1 ? <SearchField allowClear aria-label="Find a phone number"
       placeholder="Find a phone number or account" value={query} onChange={event => setQuery(event.target.value)} /> : null}
-    {attention.length ? <Section title="Needs attention" flush>
-      <NumberList profiles={attention} onEdit={props.onEdit} />
-    </Section> : null}
-    {routine.length ? <Section title={attention.length ? 'Other numbers' : 'Phone numbers'} flush>
-      <NumberList profiles={routine} onEdit={props.onEdit} />
-    </Section> : null}
+    {groups.filter(group => group.profiles.length).map(group => <Section key={group.title} title={group.title} flush>
+      <NumberList profiles={group.profiles} onEdit={props.onEdit} />
+    </Section>)}
     {!visible.length ? <EmptyState compact icon={<Smartphone size={22} />} title={term ? 'No matching numbers' : 'No numbers yet'}
       description={term ? undefined : "Numbers appear here when Dovecote's admin assigns them to this console."} /> : null}
     <FactList technicalTitle="How numbers are managed" facts={[
@@ -118,6 +122,12 @@ function ProfilesSection(props: { status: DovecoteStatusView; onEdit: (id: strin
       { label: 'Administration', value: 'Dovecote’s admin manages number assignments, carrier rules, USSD, deletion and moving a number to a phone.', technical: true }
     ]} />
   </div>;
+}
+
+function numberGroup(profile: DovecoteProfileView) {
+  if (needsAttention(profile)) return 'Needs Attention';
+  if (profile.lifecycle !== 'active' || !profile.onCard || !profile.number) return 'Inactive';
+  return profile.account ? 'Assigned' : 'Available';
 }
 
 function needsAttention(profile: DovecoteProfileView): boolean {
@@ -137,6 +147,7 @@ function NumberList(props: { profiles: DovecoteProfileView[]; onEdit: (id: strin
       const tone = retention.tone === 'critical' ? 'critical' : attention ? 'warning' : 'neutral';
       const subtitle = [
         phone !== title ? phone : null,
+        profile.account?.displayName !== title ? profile.account?.displayName : null,
         attention && retention.tone !== 'ok' && retention.tone !== 'neutral' ? retention.text : null,
         lifecycle?.text ?? (profile.enabled ? 'Active on the modem' : null)
       ].filter(Boolean).join(' · ');
