@@ -64,8 +64,11 @@ approval for that specific copy first. Keep the number in the request body and o
 The service requires an isolated old slot, a matching live profile in the other app on the same
 Android user, and the single-account logout controls. On versions that then show a numbered
 “Remove account” sheet, the title must match the approved number before confirmation.
-If the device cannot prove the source is
-empty, the slot stays unavailable. An ordinary logout stays reserved for the same number.
+A second Android removal dialog must also match the number, app and Android user.
+If removal finished but verification was interrupted, use the same reference fields and
+`confirmEmptyOnly: true` **instead of** `deleteLocalChats` while the original welcome screen
+is in front. This mode only reads Android's current window. It cannot open an app or click.
+If the device cannot prove the source is empty, the slot stays unavailable. An ordinary logout stays reserved for the same number.
 
 **In the console.** Operations → Primary device shows the device's state, what holds it now, every
 slot with its account and the free places per app; "Check the device" runs an inventory verify in

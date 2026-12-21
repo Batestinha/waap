@@ -71,10 +71,13 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
         if (method === 'GET' && path === '/inventory') return send(response, 200, inventorySchema.parse({ slots: service.inventorySlots() }));
         if (method === 'POST' && path === '/inventory/verify') return send(response, 200, { slots: await service.verifyInventory() });
         if (method === 'POST' && path === '/inventory/reclaim-moved') {
-          const input = parse(z.object({
-            source: slotKeySchema, destination: slotKeySchema, number: numberSchema,
-            checkedAt: z.string().datetime(), deleteLocalChats: z.literal(true)
-          }).strict(), await body(request));
+          const reference = z.object({
+            source: slotKeySchema, destination: slotKeySchema, number: numberSchema, checkedAt: z.string().datetime()
+          }).strict();
+          const input = parse(z.union([
+            reference.extend({ deleteLocalChats: z.literal(true) }),
+            reference.extend({ confirmEmptyOnly: z.literal(true) })
+          ]), await body(request));
           return send(response, 200, await service.reclaimMoved(input));
         }
         if (method === 'POST' && path === '/link-code') {

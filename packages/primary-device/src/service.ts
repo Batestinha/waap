@@ -363,14 +363,18 @@ export class PrimaryDeviceService {
 
   /** A single-account logout does not name its number. Require explicit, slot-specific approval
    * and the other app's live profile before deleting any local chats. Never run from a scan. */
-  async reclaimMoved(input: { source: string; destination: string; number: string; checkedAt: string; deleteLocalChats: true }) {
+  async reclaimMoved(input: { source: string; destination: string; number: string; checkedAt: string } & (
+    { deleteLocalChats: true } | { confirmEmptyOnly: true }
+  )) {
     if (this.lock.busy || this.reclaiming) throw new ServiceError(409, 'busy', 'The primary device is busy.');
     this.reclaiming = true;
     try {
       return await this.device(LINK_LOCK_WAIT_MS, async () => {
         const source = this.inventory.get(input.source);
         const destination = this.inventory.get(input.destination);
-        if (input.deleteLocalChats !== true || source?.state !== 'logged-out' || source.number !== input.number ||
+        const verifyOnly = 'confirmEmptyOnly' in input && input.confirmEmptyOnly === true;
+        const authorized = 'deleteLocalChats' in input && input.deleteLocalChats === true;
+        if (verifyOnly === authorized || source?.state !== 'logged-out' || source.number !== input.number ||
             source.checkedAt !== input.checkedAt || destination?.state !== 'registered' || destination.number !== source.number ||
             source.androidUser !== destination.androidUser || source.app === destination.app ||
             (source.notice?.active && source.notice.kind === 'ban') ||
@@ -380,6 +384,12 @@ export class PrimaryDeviceService {
         }
         if (this.waitingJobFor(source) || this.waitingJobFor(destination)) {
           throw new ServiceError(409, 'busy', 'A registration is in progress.');
+        }
+        if (verifyOnly) {
+          await this.journeys.forApp(source.app).confirmEmptyInFront(source.androidUser);
+          this.inventory.release(source.key);
+          this.journal('move-source', 'absent', 'slot ' + source.key);
+          return { source: source.key, state: 'free', outcome: 'absent' };
         }
         const profile = await this.journeys.forApp(destination.app).activeProfile(destination.androidUser);
         if (profile.phoneDigits !== source.number) {
