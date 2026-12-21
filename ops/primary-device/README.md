@@ -236,7 +236,7 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     at boot with `GRID_UNIT_PX=12`. The module calls
     `weston_output_mode_set_native`, kiosk-shell reconfigures Waydroid's window, and Waydroid's
     composer hotplugs Android to the new size. A density change followed at once by a size change
-    crashed SystemUI and system_server live (12-06; see the pitfalls); size changes alone held.
+    crashed SystemUI and system_server live (12-06, see the pitfalls).
   - The device's own steps read and tap the display as Weston starts it (720x1600, Android's own
     density). Before every step but a person's control, the sidecar puts that back inside the
     device lock, and proves the account at it. The viewer's size returns once the account is shown
@@ -258,6 +258,13 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     places the window by its geometry, which Waydroid sets to the new size at once, and sends the
     size again with the xdg `resizing` state until the geometry fits. `waydroid-mimic.c` holds a
     window the way Waydroid does, to check that without Android.
+  - The dedicated shell keeps Waydroid at the output size and position while negotiating a
+    regular xdg toplevel. On a growing window, Android can commit the next geometry before
+    acknowledging its configure. In xdg fullscreen this exceeds the old size and Weston
+    disconnects the composer, taking SurfaceFlinger down with it. To test that ordering,
+    run the mimic with `WABP_MIMIC_EARLY_FRAME=1` and grow 840×862 to 1316×1268.
+    Verify both corner markers, all four edges and that the client stays connected. A
+    successful bridge resize alone does not confirm the Android client survived.
 - **Console** (`src/platform/operatorConsole/primaryDeviceViewportEngine.ts`) implements the
   viewer's engine interface. Mouse buttons become touches, a right click or a long touch becomes a
   long press, and the toolbar has Android's Back. WhatsApp Web's tools (files, the semantic tree,

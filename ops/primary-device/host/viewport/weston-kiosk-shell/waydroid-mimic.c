@@ -8,6 +8,10 @@
  *    later (Android's hotplug and relayout), committed with the parent like every frame.
  * The layer shows where it lands: a green 16 px border, red top-left and blue bottom-right squares.
  *
+ * Set WABP_MIMIC_EARLY_FRAME=1 to commit the changed geometry before the xdg_surface
+ * ack, as can happen with Waydroid's independent drawing thread. A grow from 840x862
+ * to 1316x1268 used to cause a fatal fullscreen protocol error in this order.
+ *
  * A check of kiosk-shell-waydroid-resize.patch (or of a new Weston) without Android: run it as the only
  * client of a throwaway headless Weston that loads the viewport module, resize through the bridge, and
  * look at the frames. With Weston's own kiosk-shell the pattern lands offset after a resize and a resize
@@ -106,6 +110,15 @@ static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t width
 	if (width > 1 && height > 1) {
 		s->pending_width = width;
 		s->pending_height = height;
+		if (s->layer && getenv("WABP_MIMIC_EARLY_FRAME") &&
+		    (s->width != width || s->height != height)) {
+			s->width = width;
+			s->height = height;
+			xdg_surface_set_window_geometry(s->xdg_surface, 0, 0, width, height);
+			draw_layer(s);
+			wl_surface_commit(s->main);
+			fprintf(stderr, "mimic: early frame %dx%d\n", width, height);
+		}
 	}
 }
 static void toplevel_close(void *data, struct xdg_toplevel *t) { exit(0); }
@@ -187,11 +200,15 @@ int main(void)
 	long long next_frame = now_ms();
 	for (;;) {
 		struct pollfd pfd = { wl_display_get_fd(display), POLLIN, 0 };
-		while (wl_display_prepare_read(display) != 0) wl_display_dispatch_pending(display);
+		while (wl_display_prepare_read(display) != 0) {
+			if (wl_display_dispatch_pending(display) < 0)
+				return 1;
+		}
 		wl_display_flush(display);
 		if (poll(&pfd, 1, 50) > 0) wl_display_read_events(display);
 		else wl_display_cancel_read(display);
-		wl_display_dispatch_pending(display);
+		if (wl_display_dispatch_pending(display) < 0)
+			return 1;
 		long long t = now_ms();
 		if (t >= next_frame) {
 			next_frame = t + 100;

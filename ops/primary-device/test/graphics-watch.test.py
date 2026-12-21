@@ -45,7 +45,7 @@ class GraphicsWatchTest(unittest.TestCase):
                 if failures < 2:
                     self.assertIsNone(reason)
                 else:
-                    self.assertIn('2 consecutive opens', reason)
+                    self.assertIn('2 consecutive viewport operations', reason)
 
     def test_reflection_failures_require_matching_recent_android_surface_errors(self):
         timestamp = datetime.fromisoformat('2026-12-21T02:21:00+00:00').timestamp()
@@ -66,6 +66,18 @@ class GraphicsWatchTest(unittest.TestCase):
         self.assertEqual(count(opens, boot), 0)
         self.assertEqual(count(opens, boot, matching), 2)
         self.assertEqual(count(opens + [viewport('25', 'shown')], boot, matching), 0)
+
+    def test_resize_failure_then_confirmed_snapshot_failure(self):
+        count = self.watch['surface_failures']
+        boot = datetime.fromisoformat('2026-12-21T02:20:00+00:00').timestamp()
+        resize = viewport('21', 'app-lock-failed', 'after a size change: ' + SURFACE_ERROR)
+        reopen = viewport('22', 'show-failed', 'Snapshot failed: java.lang.reflect.InvocationTargetException')
+        cause = [boot + 116]
+        self.assertEqual(count([resize, viewport('21', 'control-ended'), reopen], boot, cause), 2)
+        self.assertEqual(count([resize, reopen], boot), 0)
+        self.assertEqual(count([resize, viewport('21', 'control'), reopen], boot, cause), 1)
+        self.assertEqual(count([viewport('21', 'app-lock-failed', 'after a size change: wrong app'),
+                                reopen], boot, cause), 1)
 
     def test_surface_faults_allow_the_same_boot_settling_time_as_allocator_faults(self):
         read_failures = self.watch['recent_surface_failures']
