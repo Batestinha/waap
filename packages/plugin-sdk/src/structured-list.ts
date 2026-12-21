@@ -917,24 +917,6 @@ export function structuredSequenceStepsStage(layout: StructuredListLayout, listP
 // Core API 0.3.87: branches among a steps list's rows.
 
 /** Where a steps list keeps its branches: the item's list at `path`, and each row's arm id at `rowPath`. */
-/** Optional read-only walkthrough operation. Send the unsaved item, scenario,
- * ordered responses and current lookup query. Only the reachable prefix is
- * replayed. A missing question means the preview has reached its outputs. */
-export interface StructuredWalkthroughRequest {
-  item: Record<string,unknown>;
-  scenario: Record<string,string>;
-  responses: Array<{key:string;value:unknown}>;
-  query?: string;
-}
-export interface StructuredWalkthroughResult {
-  question?: {key:string;index:number;label:string;required:boolean;search:boolean;options:Array<{label:string;value:unknown}>};
-  trace: Array<{label:string;value:string;index:number;rule?:string}>;
-  skipped: Array<{label:string;rule:string}>;
-  warnings:string[];
-  variables:Record<string,unknown>;
-  outputs:Array<{label:string;text:string}>;
-}
-
 export interface StructuredStepBranches { path: string; rowPath: string }
 /** One path of a branch: taken when the branch's variable holds one of `values`. */
 export interface StructuredBranchArm { id: string; values: TemplateScalar[]; when?: string | undefined }

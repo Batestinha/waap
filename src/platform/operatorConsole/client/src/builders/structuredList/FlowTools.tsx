@@ -1,7 +1,3 @@
-import type {
-  StructuredWalkthroughRequest,
-  StructuredWalkthroughResult as Result,
-} from '../../../../../../../packages/plugin-sdk/src/structured-list';
 import { type ReactNode, useState, useEffect, createContext } from 'react';
 import { Button, Space, Input, ComboBox, Alert, Card } from '#ui';
 import { api, errorMessage } from '../../api/client';
@@ -10,6 +6,24 @@ import type { Item } from './model';
 import './flowTools.css';
 
 type Option = { label: string; value: string };
+/** Optional read-only walkthrough operation. Send the unsaved item, scenario,
+ * ordered responses and current lookup query. Only the reachable prefix is
+ * replayed. A missing question means the preview has reached its outputs. */
+interface StructuredWalkthroughRequest {
+  item: Record<string,unknown>;
+  scenario: Record<string,string>;
+  responses: Array<{key:string;value:unknown}>;
+  query?: string;
+}
+interface Result {
+  question?: {key:string;index:number;label:string;required:boolean;search:boolean;options:Array<{label:string;value:unknown}>};
+  trace: Array<{label:string;value:string;index:number;rule?:string}>;
+  skipped: Array<{label:string;rule:string}>;
+  warnings:string[];
+  variables:Record<string,unknown>;
+  outputs:Array<{label:string;text:string}>;
+}
+
 type Reply = StructuredWalkthroughRequest['responses'][number];
 export const PictureContext = createContext<{ stage: string; picker: ReactNode } | null>(null);
 export const WalkContext = createContext<number | undefined>(undefined);
