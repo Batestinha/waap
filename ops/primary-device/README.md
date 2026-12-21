@@ -416,9 +416,20 @@ links without a verified caller. Keep the existing browser role when testing fil
 Enable `PRIMARY_DEVICE_REMOTE_FILES=1` after testing the helper in the Android profile. While
 in control, upload or drop files from the local browser, then choose **WhatsApp Remote** in the
 Android document picker. To export a file or image, use the Android WhatsApp share menu and
-choose **WhatsApp Remote**. **Copy image from WhatsApp** in the viewer tools copies the latest
-shared image. The download menu can copy any shared image. Transfers live in the helper's private
-profile storage and expire when control ends. No upload sends a WhatsApp message.
+choose **WhatsApp Remote** on the same profile tab as WhatsApp. Open **WhatsApp downloads**
+in the viewer toolbar. Allow up to eight seconds for the list to refresh. Choose the filename to
+download the original or **Copy** beside an image to put its pixels on the clipboard.
+**Copy image from WhatsApp** in the viewer tools copies the latest shared image. Transfers
+live in the helper's private profile storage and expire when control ends. No upload sends
+a WhatsApp message.
+
+Keep `android:documentLaunchMode="never"` on both helper activities. Android's share sheet
+can request a new document when delivering `ACTION_SEND`. Screen pinning rejects a separate
+task before the file receiver can run. Test with `python3 -B test/test_remote_manifest.py`
+from this directory and check the compiled APK before installation. With a test account,
+verify that the chooser, `SaveToViewer` and WhatsApp use the same task ID, the display stays
+pinned, and a fresh control session starts with an empty list. A share cancelled with Android
+Back should leave the existing list unchanged.
 
 Enable `PRIMARY_DEVICE_REMOTE_NAVIGATION=1` after verifying shortcuts on the target WhatsApp
 builds under task pinning. Phone shortcuts open the phone number via Android. Group and LID

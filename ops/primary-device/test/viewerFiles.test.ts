@@ -93,3 +93,45 @@ test('the link reader renews the same Android file lease while control lasts', a
   assert.deepEqual(operations.map(({ method }) => method), ['open', 'open', 'end']);
   assert.equal(new Set(operations.map(({ token }) => token)).size, 1);
 });
+
+test('Primary exports stay with the controlling viewer, profile and WhatsApp app', async () => {
+  const { files, streams } = fixture();
+  const app = 'com.whatsapp.w4b';
+  const [file] = await files.list('work', 10, app);
+  assert.ok(file);
+  await assert.rejects(files.list('work', 0, app), /profile changed/);
+  await assert.rejects(files.list('work', 10, 'com.whatsapp'), /profile changed/);
+  await assert.rejects(files.download('work', 0, file.id, new PassThrough()), /control expired/);
+  await assert.rejects(files.download('spectator', 10, file.id, new PassThrough()), /control expired/);
+  assert.equal(streams.length, 0);
+  await files.close('work');
+});
+
+test('releasing Primary aborts an in-progress download and a new lease cannot reuse its path', async () => {
+  const reads: { uri: string; signal: AbortSignal; output: PassThrough }[] = [];
+  const adb = {
+    shell: async () => ({ code: 0, stderr: '', stdout: 'Result: Bundle[{accepted=true}]' }),
+    binaryShell: (args: string[], signal: AbortSignal) => {
+      const output = new PassThrough();
+      reads.push({ uri: args.at(-1)!, signal, output });
+      return { stdin: new PassThrough(), stdout: output, done: Promise.resolve(), stop: () => output.destroy() };
+    }
+  } as unknown as Adb;
+  const files = new AndroidViewerFiles(adb);
+  const viewer = 'work';
+  const file = '05e0617c-354f-4ae6-b4ef-91e8a4c418cc';
+  await files.begin(viewer, 10, 'com.whatsapp.w4b');
+  const first = new PassThrough();
+  const stopped = assert.rejects(files.download(viewer, 10, file, first), { name: 'AbortError' });
+  reads[0]!.output.write('part');
+  await files.close(viewer);
+  await stopped;
+  assert.ok(reads[0]!.signal.aborted);
+  assert.ok(first.destroyed);
+  await files.begin(viewer, 10, 'com.whatsapp.w4b');
+  const next = files.download(viewer, 10, file, new PassThrough());
+  assert.notEqual(reads[1]!.uri, reads[0]!.uri);
+  reads[1]!.output.end('new');
+  await next;
+  await files.close(viewer);
+});
