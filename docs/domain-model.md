@@ -51,6 +51,21 @@ can import settings as an independent copy. Retired profiles are kept for
 reference. Removing a member or changing the responsible party preserves
 the unit and its data.
 
+**Chats** opens on a crew. All crew combines group history and keeps
+each bot’s private conversations separate. A bot filter shows the groups
+only that bot belongs to and its own private conversations. A shared
+group retains its sender choice per operator. Changing the sender leaves
+the shared history in place.
+
+**Bots → Units → Automatic read receipts** governs group and private
+reads independently. When group receipts are enabled, enrolled members
+of the responsible crew, including observers, take turns in random order.
+Platform pacing defaults to 1–3 seconds before the first read and 3–12
+seconds between completed and subsequent reads. Transport limits may
+extend the wait. Only the receiving bot reads a private conversation.
+Explicitly opening an unread shared group schedules reads across the
+participating accounts even when automatic receipts are off.
+
 **Chats → Settings → WAAP** opens the same unit editor. Changes apply
 throughout that unit. Community Governor determines the covered chats.
 WhatsApp membership, privileges, departures and explicit exclusions remain
