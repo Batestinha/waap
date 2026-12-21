@@ -1291,6 +1291,14 @@ async function checkHeaderShot(page, state) {
   const menu = async () => { await click(button('Chat tools')); };
   const settings = '#panel-settings';
   const desktop = page.viewport().width >= 1340;
+  const checkRightPanel = async selector => {
+    await visible(composerInput);
+    await page.waitForFunction(target => {
+      const chat = document.querySelector('#panel-chat')?.getBoundingClientRect();
+      const panel = document.querySelector(target)?.closest('.conversation-settings-panel')?.getBoundingClientRect();
+      return chat?.width > 0 && panel?.width > 0 && chat.right <= panel.left + 1 && panel.right <= innerWidth + 1;
+    }, {}, selector);
+  };
   const submenu = name => desktop ? item(name) : `::-p-text(${name})`;
   if (state === 'settings' || state === 'settings-plugin') {
     if (state === 'settings-plugin') {
@@ -1310,11 +1318,7 @@ async function checkHeaderShot(page, state) {
       return Boolean(chat.getClientRects().length) === wide;
     }, {}, desktop);
     if (desktop) {
-      const panes = await page.evaluate(() => ({
-        chat: document.querySelector('#panel-chat').getBoundingClientRect().right,
-        settings: document.querySelector('#panel-settings').getBoundingClientRect().left
-      }));
-      assert.ok(panes.chat <= panes.settings + 1);
+      await checkRightPanel(settings);
       await click(composerInput);
       await page.keyboard.type(' Still editable.');
       assert.equal(await (await archiveFrame(page)).evaluate(() => window.fixtureSameFrame), true);
@@ -1463,21 +1467,32 @@ async function checkHeaderShot(page, state) {
   }
   if (state === 'media') {
     await frame.evaluate(() => { window.fixtureSameFrame = true; });
+    await click(composerInput);
+    await page.keyboard.type('Keep this draft.');
     await click(button('Media and documents'));
     const gallery = await visible('[data-ui="conversation-gallery"] iframe');
     const media = await gallery.contentFrame();
     await media.waitForFunction(() => document.body.innerText.includes('route-map.pdf'));
     assert.equal(await frame.evaluate(() => window.fixtureSameFrame), true);
     if (desktop) {
-      await visible(composerInput);
+      const viewport = page.viewport();
+      const panel = '[data-ui="conversation-gallery"]';
+      await checkRightPanel(panel);
+      await page.setViewport({ ...viewport, width: 1339 });
+      await page.waitForSelector('#panel-chat', { hidden: true });
+      await visible(panel);
+      await page.setViewport({ ...viewport, width: 1340 });
+      await checkRightPanel(panel);
+      await page.setViewport(viewport);
       await click(button('Expand media'));
       await page.waitForSelector('#panel-chat', { hidden: true });
       await click(button('Restore panel'));
-      await visible(composerInput);
+      await checkRightPanel(panel);
       assert.equal(await gallery.contentFrame(), media);
     }
     await click(button('Close media'));
     await visible(composerInput);
+    assert.equal(await page.$eval(composerInput, node => node.textContent), 'Keep this draft.');
     assert.equal(await frame.evaluate(() => window.fixtureSameFrame), true);
     await click(button('Media and documents'));
     await visible('[data-ui="conversation-gallery"] iframe');
@@ -1486,6 +1501,7 @@ async function checkHeaderShot(page, state) {
   await click(button('Search this chat'));
   const search = 'input[aria-label="Search this chat"]';
   await visible(search);
+  if (desktop) await checkRightPanel(search);
   await page.type(search, 'slow');
   await page.waitForFunction(() => window.fixtureSearchRequests.some(entry => entry.query === 'slow'));
   await page.click(search, { clickCount: 3 });
