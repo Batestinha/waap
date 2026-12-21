@@ -50,6 +50,7 @@ MAX_OBSERVATION_GAP = 180
 ADB_OFFLINE_UNCONFIRMED = 'the sidecar no longer reports ADB offline'
 VIEWPORT_JOURNAL_TAIL_BYTES = 64 * 1024
 SURFACE_FAILURE_REASON = 'Android could not create the Primary surface'
+ANDROID_GRAPHICS_SETTLE_SECONDS = 300
 
 
 def log(message):
@@ -134,9 +135,10 @@ def recent_surface_failures(now):
         started = run('systemctl', 'show', '-p', 'ActiveEnterTimestampMonotonic', '--value', ANDROID[0],
                       capture_output=True, timeout=10).stdout.strip()
         session_start_mono = int(started) / 1e6
-        if session_start_mono <= 0:
+        session_age = time.monotonic() - session_start_mono
+        if session_start_mono <= 0 or session_age < ANDROID_GRAPHICS_SETTLE_SECONDS:
             return 0
-        session_start = now - (time.monotonic() - session_start_mono)
+        session_start = now - session_age
         mount = run('docker', 'volume', 'inspect', '-f', '{{.Mountpoint}}', DEVICE_STATE_VOLUME,
                     capture_output=True, timeout=10).stdout.strip()
         directory = pathlib.Path(mount)

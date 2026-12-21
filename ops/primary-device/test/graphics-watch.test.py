@@ -2,6 +2,7 @@ import json
 from datetime import datetime
 from pathlib import Path
 import runpy
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +46,14 @@ class GraphicsWatchTest(unittest.TestCase):
                     self.assertIsNone(reason)
                 else:
                     self.assertIn('2 consecutive opens', reason)
+
+    def test_surface_faults_allow_the_same_boot_settling_time_as_allocator_faults(self):
+        read_failures = self.watch['recent_surface_failures']
+        with patch.dict(read_failures.__globals__, {
+            'time': SimpleNamespace(monotonic=lambda: 1200),
+            'run': lambda *args, **kwargs: SimpleNamespace(stdout='1000000000'),
+        }):
+            self.assertEqual(read_failures(1797810000), 0)
 
 
 if __name__ == '__main__':
