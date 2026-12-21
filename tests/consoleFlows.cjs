@@ -95,6 +95,11 @@ function devicePoolFixtures() {
     });
     return {id,label:i?'Work profile':'Owner',running:true,apps};
   });
+  Object.assign(slots.find(s=>s.key==='10whatsapp1'),{
+    state:'logged-out',profileName:'Birch',takesAccount:false,movedTo:{androidUser:10,app:'business'}
+  });
+  slots.find(s=>s.key==='10whatsapp2').takesAccount=false;
+  users[1].apps[0].free=0;
   const next={slot:'0business1',app:'business',androidUser:0,label:'WhatsApp Business on Owner'};
   const placement={businessShare:100,appSharing:'always',revision:2,updatedAt:now,mix:{whatsapp:1,business:1},
     identities:{separateIdentities:'never',channel:true,reported:true,exits:{on:true,up:2,free:1}},users,accounts:[],next,
@@ -378,6 +383,10 @@ async function run(browser,width,lang){
     await go(poolPath);
     await page.waitForSelector('.pool-next',{visible:true,timeout:4000});
     assert.equal(await page.$$eval('.primary-device-app',els=>els.length),4);
+    const previous=await page.$eval('#pool-10whatsapp1',el=>el.innerText);
+    assert(previous.includes('Moved to WhatsApp Business') && !previous.includes('Birch'));
+    assert.equal(await page.$('#pool-10whatsapp1 button'),null);
+    assert(await page.$('#pool-10business1 button'));
     await snapshot('pool');
     const change=async label=>{
       await page.evaluate(label=>{

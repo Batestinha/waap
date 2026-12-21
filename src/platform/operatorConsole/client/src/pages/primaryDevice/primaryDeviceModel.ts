@@ -43,6 +43,7 @@ export interface SlotView {
   app: PrimaryDeviceApp;
   index: 1 | 2;
   state: SlotState;
+  movedTo?: { androidUser: number; app: PrimaryDeviceApp };
   checkedAt: string | null;
   profileName: string | null;
   phoneNumber: string | null;

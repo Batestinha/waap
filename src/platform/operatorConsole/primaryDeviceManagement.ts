@@ -19,7 +19,7 @@ import { APP_NAMES, OnboardingError, type OnboardingView, type PrimaryDeviceOnbo
 import type { SeparateIdentities } from './primaryDeviceIdentities';
 import type { ExitResult, PrimaryDeviceExits } from './primaryDeviceExits';
 import {
-  accountPlacementUpdateSchema, accountRequest, androidUserName, nextView, placeAccount, placementPreviewSchema, placementUsers, placementView, policyUpdateSchema,
+  accountPlacementUpdateSchema, accountRequest, androidUserName, movedTo, nextView, placeAccount, placementPreviewSchema, placementUsers, placementView, policyUpdateSchema,
   PlacementPolicyError, slotHolders, type AccountPlacement, type AppSharing, type PlacementPolicyStore, type PlacementView
 } from './primaryDevicePlacement';
 import { parseRelinkState, relinkDecision, relinkRecordKey, RELINK_DAILY_LIMIT, RELINK_STATE_KEY } from './primaryDeviceRelinkSupervisor';
@@ -47,6 +47,7 @@ export interface PrimaryDeviceSlotView {
   app: App;
   index: 1 | 2;
   state: Slot['state'];
+  movedTo?: Pick<Slot, 'androidUser' | 'app'>;
   checkedAt: string | null;
   /** WhatsApp's profile name for the account, as the device last read it. */
   profileName: string | null;
@@ -512,6 +513,7 @@ export class PrimaryDeviceManagementService {
         app: slot.app,
         index: slot.index,
         state: slot.state,
+        movedTo: movedTo(all, slot),
         checkedAt: slot.checkedAt,
         profileName: slot.profileName,
         phoneNumber: slot.number ? formattedPhoneNumber(slot.number) : null,
