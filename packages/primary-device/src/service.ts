@@ -131,6 +131,8 @@ export class PrimaryDeviceService {
   /** Android users whose on-screen keyboard is off (omitSoftKeyboard). */
   private readonly keyboardOnly = new Set<number>();
 
+  private reclaiming = false;
+
   constructor(
     private readonly adb: Adb,
     private readonly journeys: WhatsAppJourneys,
@@ -291,28 +293,27 @@ export class PrimaryDeviceService {
     return this.inventory.list();
   }
 
-  /** Re-reads every Android user's accounts from the device. */
+  /** Verify both ends of a move in this scan. A stored registration can itself be stale. */
   async verifyInventory(): Promise<Slot[]> {
     return this.device(LINK_LOCK_WAIT_MS, async () => {
+      const confirmed = new Set<string>();
+      const absent: Slot[] = [];
+      const dialogs: Slot[] = [];
+      const record = (where: AppInstance, accounts: Array<{ name: string; digits: string }>) => {
+        this.inventory.recordApp(where, { kind: 'accounts', accounts });
+        for (const slot of this.inventory.list()) {
+          if (slot.androidUser !== where.androidUser || slot.app !== where.app || !slot.number) continue;
+          if (slot.state === 'registered' && accounts.some(a => a.digits === slot.number)) confirmed.add(slot.key);
+          if (slot.state === 'logged-out' && !accounts.some(a => a.digits === slot.number)) absent.push(slot);
+        }
+      };
       for (const where of this.inventory.apps()) {
         if (this.waitingJobFor(where)) continue;
         const journeys = this.journeys.forApp(where.app);
         try {
-          let accounts: Array<{ name: string; digits: string }>;
-          try {
-            accounts = await journeys.accounts(where.androidUser);
-          } catch (error) {
-            // The app's active account was logged out because another slot here holds its number now (a move that
-            // left it behind): take it out of this app, then read the app again.
-            if (!(error instanceof JourneyError && error.reason === 'account-logged-out' && error.digits && this.registeredElsewhere(where, error.digits))) throw error;
-            await journeys.removeLoggedOutAccount(where.androidUser, error.digits);
-            this.journal('verify-inventory', 'removed-moved-account', `user ${where.androidUser} ${where.app}`);
-            accounts = await journeys.accounts(where.androidUser);
-          }
-          this.inventory.recordApp(where, { kind: 'accounts', accounts });
+          record(where, await journeys.accounts(where.androidUser));
         } catch (error) {
           const reason = error instanceof JourneyError ? error.reason : 'ui';
-          // Verification is operator initiated. Only an unambiguous app can identify the subject.
           const occupants = this.inventory.list().filter(s => s.androidUser === where.androidUser && s.app === where.app &&
             s.number && (s.state === 'registered' || s.state === 'banned'));
           const notice = error instanceof JourneyError ? error.restriction : undefined;
@@ -323,22 +324,79 @@ export class PrimaryDeviceService {
           }
           if (reason === 'not-registered') this.inventory.recordApp(where, { kind: 'fresh' });
           else if (reason === 'banned' || reason === 'logged-out') this.inventory.recordApp(where, { kind: 'state', state: reason });
-          else if (reason === 'account-logged-out') {
-            // Only that account: the app's other accounts stay as recorded.
-            const slot = this.inventory.list().find((s) => s.androidUser === where.androidUser && s.app === where.app && s.number === (error as JourneyError).digits);
-            if (slot) this.inventory.update(slot.key, { state: 'logged-out', checkedAt: new Date().toISOString() });
+          else if (error instanceof JourneyError && reason === 'account-logged-out' && error.digits) {
+            const slot = this.inventory.list().find(s => s.androidUser === where.androidUser && s.app === where.app && s.number === error.digits);
+            if (slot && slot.state !== 'banned' && slot.state !== 'registering') {
+              dialogs.push(this.inventory.update(slot.key, { state: 'logged-out', checkedAt: new Date().toISOString() }));
+              continue;
+            }
           }
           this.journal('verify-inventory', 'failed', `user ${where.androidUser} ${where.app}: ${(error as Error).message}`);
         }
+      }
+      const moved = (source: Slot) => {
+        const current = this.inventory.get(source.key);
+        return current?.state === 'logged-out' && current.number === source.number && !this.waitingJobFor(source)
+          && this.inventory.list().some(s => confirmed.has(s.key) && s.state === 'registered' && s.number === source.number
+            && (s.androidUser !== source.androidUser || s.app !== source.app));
+      };
+      // Only a matching, numbered Remove account prompt is eligible during an ordinary scan.
+      for (const slot of dialogs) {
+        if (!slot.number || !moved(slot)) continue;
+        const journeys = this.journeys.forApp(slot.app);
+        try {
+          await journeys.removeLoggedOutAccount(slot.androidUser, slot.number, 'numbered');
+          const remaining = await journeys.accounts(slot.androidUser);
+          record(slot, remaining);
+          if (!remaining.some(a => a.digits === slot.number)) this.journal('verify-inventory', 'removed-moved-account', `slot ${slot.key}`);
+        } catch (error) {
+          this.journal('verify-inventory', 'failed', `slot ${slot.key}: ${(error as Error).message}`);
+        }
+      }
+      for (const slot of absent) {
+        if (moved(slot)) this.inventory.release(slot.key);
       }
       this.journal('verify-inventory', 'done');
       return this.inventory.list();
     });
   }
 
-  /** Whether a slot outside this app of this Android user holds `number` registered. */
-  private registeredElsewhere(where: { androidUser: number; app: Slot['app'] }, number: string): boolean {
-    return this.inventory.list().some((s) => s.number === number && s.state === 'registered' && !(s.androidUser === where.androidUser && s.app === where.app));
+  /** A single-account logout does not name its number. Require explicit, slot-specific approval
+   * and the other app's live profile before deleting any local chats. Never run from a scan. */
+  async reclaimMoved(input: { source: string; destination: string; number: string; checkedAt: string; deleteLocalChats: true }) {
+    if (this.lock.busy || this.reclaiming) throw new ServiceError(409, 'busy', 'The primary device is busy.');
+    this.reclaiming = true;
+    try {
+      return await this.device(LINK_LOCK_WAIT_MS, async () => {
+        const source = this.inventory.get(input.source);
+        const destination = this.inventory.get(input.destination);
+        if (input.deleteLocalChats !== true || source?.state !== 'logged-out' || source.number !== input.number ||
+            source.checkedAt !== input.checkedAt || destination?.state !== 'registered' || destination.number !== source.number ||
+            source.androidUser !== destination.androidUser || source.app === destination.app ||
+            (source.notice?.active && source.notice.kind === 'ban') ||
+            this.inventory.list().some(s => s.androidUser === source.androidUser && s.app === source.app &&
+              s.key !== source.key && (s.state !== 'free' || s.number !== null))) {
+          throw new ServiceError(409, 'conflict', 'The old copy is not an isolated, moved registration.');
+        }
+        if (this.waitingJobFor(source) || this.waitingJobFor(destination)) {
+          throw new ServiceError(409, 'busy', 'A registration is in progress.');
+        }
+        const profile = await this.journeys.forApp(destination.app).activeProfile(destination.androidUser);
+        if (profile.phoneDigits !== source.number) {
+          throw new ServiceError(409, 'identity', 'The active profile does not match the moved account.');
+        }
+        const outcome = await this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, source.number, 'single');
+        this.inventory.release(source.key);
+        this.journal('move-source', outcome, `slot ${source.key}`);
+        return { source: source.key, state: 'free', outcome };
+      });
+    } catch (error) {
+      this.journal('move-source', 'failed', `slot ${input.source}: ${(error as Error).message}`);
+      if (error instanceof ServiceError) throw error;
+      throw new ServiceError(409, 'unconfirmed', 'Could not verify the moved account and confirm that the old app is empty.');
+    } finally {
+      this.reclaiming = false;
+    }
   }
 
   /**
@@ -349,8 +407,8 @@ export class PrimaryDeviceService {
     const source = this.inventory.list().find((s) => s.key === key);
     if (!source) return;
     try {
-      const outcome = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, number, true));
-      this.inventory.update(key, { number: null, profileName: null, state: 'free', checkedAt: new Date().toISOString() });
+      const outcome = await this.device(LINK_LOCK_WAIT_MS, () => this.journeys.forApp(source.app).removeLoggedOutAccount(source.androidUser, number, 'move'));
+      this.inventory.release(key);
       this.journal('move-source', outcome, `slot ${key}`);
     } catch (error) {
       this.journal('move-source', 'failed', `slot ${key}: ${redactNumbers((error as Error).message)}`);
@@ -449,6 +507,7 @@ export class PrimaryDeviceService {
   }
 
   register(number: string, displayName: string, requestedSlot?: string, app?: App): Registration {
+    if (this.reclaiming) throw new ServiceError(409, 'busy', 'A moved account is being cleared.');
     this.expireJobs();
     const holder = this.inventory.holding(number);
     // Asking for a slot, or for the other app, moves a registered number: that is how a bot goes to WhatsApp Business.
@@ -459,7 +518,7 @@ export class PrimaryDeviceService {
       throw new ServiceError(409, 'in-progress', 'A registration for this number is already running.');
     }
     const slot = this.inventory.freeSlot(requestedSlot, app, holder?.state === 'registered' ? holder.androidUser : undefined);
-    if (!slot) throw new ServiceError(409, 'no-slot', requestedSlot ? 'That slot is not free.' : 'Every slot on the primary device is in use.');
+    if (!slot || (slot.state === 'logged-out' && slot.number !== number)) throw new ServiceError(409, 'no-slot', requestedSlot ? 'That slot is not free.' : 'Every slot on the primary device is in use.');
     if (this.waitingJobFor(slot)) throw new ServiceError(409, 'busy', 'Another registration is running in the same WhatsApp app.');
     const now = new Date().toISOString();
     const job: Job = {

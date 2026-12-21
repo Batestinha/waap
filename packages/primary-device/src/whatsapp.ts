@@ -315,8 +315,8 @@ export class WhatsAppJourneys {
    * activity start, 12-06: a later click is aborted and the dialog returns), so each attempt opens the app afresh and
    * clicks at once. `absent`: the app does not hold the number.
    */
-  async removeLoggedOutAccount(androidUser: number, number: string, restart = false): Promise<'removed' | 'absent'> {
-    if (restart) {
+  async removeLoggedOutAccount(androidUser: number, number: string, mode: 'numbered' | 'single' | 'move'): Promise<'removed' | 'absent'> {
+    if (mode === 'move') {
       // The app a move took the number from learns so only when it next talks to the server: until then it shows the
       // account as before (12-06, WhatsApp after GIZ moved to Business). Restarted, it shows the logout within seconds.
       await this.ui.stopApp(androidUser, this.app);
@@ -327,8 +327,15 @@ export class WhatsAppJourneys {
     let removing = false;
     for (let attempt = 0; attempt < 4; attempt++) {
       const screen = await this.open(androidUser);
+      if (mode === 'single' && screen.kind !== 'logged-out') {
+        if (['eula', 'phone-entry', 'other-app-found', 'number-hint'].includes(screen.kind)) return removing ? 'removed' : 'absent';
+        throw new JourneyError('Could not confirm an isolated, logged-out app.', 'identity');
+      }
+      if (mode === 'numbered' && !removing && screen.kind !== 'account-logged-out') {
+        throw new JourneyError('The numbered logout prompt changed.', 'identity');
+      }
       if (screen.kind === 'account-logged-out') {
-        if (screen.digits !== number) {
+        if (removing || screen.digits !== number) {
           throw new JourneyError(`${this.app.label} of Android user ${androidUser} shows another account WhatsApp logged out.`, 'identity');
         }
         await this.clickItem('id', this.app.ids + 'remove_account_button');
@@ -337,6 +344,16 @@ export class WhatsAppJourneys {
         continue;
       }
       if (screen.kind === 'logged-out') {
+        if (mode === 'numbered' || removing) throw new JourneyError('Refusing to delete local chats during an inventory scan.', 'identity');
+        if (mode === 'single') {
+          const { nodes } = await this.screen();
+          const own = nodes.filter(node => node.pkg === this.app.pkg);
+          if (!own.some(node => node.id === this.app.ids + 're_login_button') ||
+              !own.some(node => node.desc === 'Delete chats') ||
+              own.some(node => node.id === this.app.ids + 'remove_account_button')) {
+            throw new JourneyError('The app did not show the single-account logout controls.', 'identity');
+          }
+        }
         // An app whose only account was logged out shows "You've been logged out" instead, naming no number (12-06,
         // Business after TB1 moved to WhatsApp). The caller moved the number away from this slot. "Delete chats" asks
         // for an acknowledgement before its own Delete chats enables; the app then starts over at registration.
@@ -346,6 +363,10 @@ export class WhatsAppJourneys {
         await this.ui.waitFor((nodes) => nodes.some((n) => n.id === acknowledgement) || null, 10_000, 'the delete-chats sheet');
         await this.clickItem('id', acknowledgement);
         await this.ui.waitFor((nodes) => nodes.some((n) => n.id === confirm && n.enabled) || null, 5_000, 'Delete chats to enable');
+        const top = await this.ui.topActivity();
+        if (top?.user !== androidUser || !top.component.startsWith(this.app.pkg + '/')) {
+          throw new JourneyError('The active Android app changed during cleanup.', 'identity');
+        }
         await this.clickItem('id', confirm);
         removing = true;
         await this.ui.pause(4_000);
