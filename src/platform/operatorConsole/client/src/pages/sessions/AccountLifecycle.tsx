@@ -167,7 +167,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
           {directoryRows(visible)}
         </WorkspaceCollection> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
     </Section>
-    {pool && pool.preview?.activity?.kind !== 'step' && <Section flush title="Device Pool"  actions={<Link to="/operations/primary-device">View Pool</Link>}>
+    {pool && pool.preview?.activity?.kind !== 'step' && <Section flush title="Device Pool" actions={<Link to="/operations/primary-device">View Pool</Link>}>
       {pool.preview ? <ForecastMessage forecast={pool.preview} /> : <BodyText type="secondary">Placement unavailable</BodyText>}
     </Section>}
     {!props.named && available.length > 0 && <Section title="Available Dovecote Numbers">

@@ -175,7 +175,8 @@ html[data-theme], html[data-theme] body { background-color: var(--console-bg); }
 [data-theme] [data-ui="workspace-mobile-bar"] :is([aria-current], [data-active]) { font-weight: 700; }
 [data-theme] .operator-shell :is(.account-directory,.account-connections) .m-row-main { padding-inline-end: 36px; }
 [data-theme] .account-directory .m-row-copy { overflow: hidden; min-width: 0; }
-[data-theme] .account-directory :is(.m-row-heading strong, .m-row-subtitle) {
+[data-theme] .operator-content .account-directory .m-row-subtitle { white-space: normal; overflow-wrap: anywhere; }
+[data-theme] .account-directory .m-row-heading strong {
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
