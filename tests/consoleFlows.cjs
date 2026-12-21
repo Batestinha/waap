@@ -1649,33 +1649,23 @@ async function run(browser,width,lang){
   }
   if (process.env.CONVERSATION_MESSAGES) {
     fixtures.view = { ...fixtures.view, mediaTotal: 2 };
-    const label = lang.startsWith('pt') ? 'Mensagens' : 'Messages';
     const settings = '.conversation-adwaita-header button[aria-label="Settings"]';
-    const back = `.conversation-adwaita-header button[aria-label="${label}"]`;
-    const archiveTabs = '.archive-adwaita-switcher';
-    const chat = '/chats?chatId=club%40g.us';
-    await go(chat + '&section=media');
-    await page.waitForSelector(settings, { visible: true });
+    const gallery = '[data-ui="conversation-gallery"] iframe';
+    const transcript = '#panel-chat iframe';
+    await go('/chats?chatId=club%40g.us&section=media');
+    await page.waitForSelector(gallery, { visible: true });
+    await page.waitForSelector(transcript);
+    await page.$eval(transcript, frame => { frame.dataset.original = 'yes'; });
     await page.click(settings);
     await page.waitForSelector('#panel-settings', { visible: true });
-    assert.equal(new URL(page.url()).searchParams.get('section'), 'media');
-    await page.waitForSelector(back, { visible: true });
-    const returnAction = await page.$eval(back, button => ({
-      icon: button.querySelector('svg')?.classList[1],
-      label: button.innerText.trim(),
-      wide: innerWidth >= 840 && document.querySelector('.conversation-main').clientWidth > 512,
-    }));
-    assert.equal(returnAction.icon, 'lucide-message-square');
-    assert.equal(returnAction.label, returnAction.wide ? label : '');
+    assert.equal(await page.$(gallery), null);
+    assert.equal(new URL(page.url()).searchParams.get('section'), null);
+    assert.equal(await page.$('.conversation-main .archive-adwaita-switcher'), null);
     await shot('conversation-settings-messages');
-
-    await page.click(back);
-    await page.waitForSelector('#panel-chat', { visible: true });
-    await page.waitForFunction((tabs, text) => [...document.querySelectorAll(tabs + ' button[aria-pressed="true"]')].some(button =>
-      button.getClientRects().length && button.innerText.trim() === text && button.querySelector('svg.lucide-message-square')), {}, archiveTabs, label);
-    const params = new URL(page.url()).searchParams;
-    assert.equal(params.get('chatId'), 'club@g.us');
-    assert.equal(params.get('section'), null);
+    await page.click(settings);
+    await page.waitForSelector(transcript, { visible: true });
+    assert.equal(await page.$eval(transcript, frame => frame.dataset.original), 'yes');
+    assert.equal(new URL(page.url()).searchParams.get('chatId'), 'club@g.us');
     await shot('conversation-messages');
     await browserContext.close();
     assert.deepEqual(errors, []);
@@ -1948,16 +1938,11 @@ async function run(browser,width,lang){
   }
   if(process.env.EXTENDED){
     if(!baseline && width < 760){
-      assert(await page.$eval('.archive-order',select=>{
-        const text=select.querySelector('[data-ui=select]');
-        return text && text.clientWidth>0 && text.scrollWidth<=text.clientWidth+1;
-      }),'Selected order is clipped');
-      await page.click('.history-toggle'); await wait();
-      assert(await page.evaluate(()=>document.querySelector('.history-pagination form').offsetWidth));
-      await shot('history');
-      assert(await page.evaluate(()=>document.querySelector('.history-toggle').getBoundingClientRect().bottom <=
-        document.querySelector('.history-pagination form').getBoundingClientRect().top),'Expanded history obscures page jump');
-      await page.click('.history-toggle');
+      await page.click('.conversation-tools-slot button[aria-label="Chat tools"]');
+      await button(lang.startsWith('pt') ? 'Histórico' : 'History');
+      await wait();
+      assert.match(await shot('history'), /Jump to page|Ir para a página/);
+      await cancel();
     }
     await page.click('.whatsapp-composer button[aria-label*="ttach"], .whatsapp-composer button[aria-label^="Anex"]');
     await wait();await shot('attachments');await cancel();

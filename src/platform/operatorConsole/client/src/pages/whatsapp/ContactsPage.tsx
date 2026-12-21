@@ -10,7 +10,7 @@ import { FactList } from '../../components/modern';
 import { WhatsAppInfoPane, type WhatsAppInfoPage } from '../../components/WhatsAppInfoPane';
 
 /** Contact management stays with the selected conversation: one page of sections, like the group panel. */
-export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode; onContactChanged?: (() => void) | undefined; extraPages?: WhatsAppInfoPage[] | undefined }) {
+export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: string; label: string; contact?: Record<string, unknown> | undefined; refreshKey: number; onAuthLost: () => void; groups: ReadonlyMap<string, string>; onOpenChat: (chatId: string, label?: string) => void; onShareContact: (label: string, phone: string) => void; chatSettings: ReactNode; report?: ReactNode; onContactChanged?: (() => void) | undefined; extraPages?: WhatsAppInfoPage[] | undefined }) {
   const { dialogs, toast } = useFeedback();
   const [profile, setProfile] = useState<Record<string, unknown>>();
   const [profileError, setProfileError] = useState('');
@@ -121,8 +121,8 @@ export function ContactSettingsPanel(props: { runtimeBindingId: string; chatId: 
       action={<Button busy={loading} onClick={refresh}>Retry</Button>} /> : null}
     technical={<Space direction="vertical"><BodyText copyable>{chatId}</BodyText>
       {profileError ? <BodyText>{profileError}</BodyText> : null}</Space>}
-    footer={typeof profile?.blocked === 'boolean' && !profileError ? <Button variant="text" destructive={profile.blocked === false} icon={<Shield size={16} />}
-      onClick={() => confirmContactBlock(dialogs, profileName, profile.blocked === true, changeContact)}>{blockContactLabel(profile.blocked)}</Button> : null} />;
+    footer={<Space wrap>{typeof profile?.blocked === 'boolean' && !profileError ? <Button variant="text" destructive={profile.blocked === false} icon={<Shield size={16} />}
+      onClick={() => confirmContactBlock(dialogs, profileName, profile.blocked === true, changeContact)}>{blockContactLabel(profile.blocked)}</Button> : null}{props.report}</Space>} />;
 }
 
 function ContactCatalog(props: { runtimeBindingId: string; chatId: string }) {

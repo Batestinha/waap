@@ -514,7 +514,7 @@ if (composerShot?.startsWith('recorder-')) {
       html = html.replace(`data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="false"`,
         `data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="${phaseVote.includes(name)}"`);
     }
-    return ok({ schemaVersion: 1, html, total: source.total, ...(headerPhase ? { mediaTotal: 1 } : {}),
+    return ok({ schemaVersion: 1, html, total: u.searchParams.get('mediaOnly') === 'true' ? 1 : source.total, ...(headerPhase ? { mediaTotal: 1 } : {}),
       pageInfo: { nextCursor: null, hasNextPage: false, snapshot: at(0) } });
   }
   if (phase && path.startsWith('/api/v1/chat/archive/messages/')) return ok(phaseDetail(decodeURIComponent(path.split('/').at(-1) ?? '')));
@@ -597,10 +597,11 @@ if (composerShot?.startsWith('recorder-')) {
   if (path === '/api/v1/chat/archive/messages') return ok({ items: [] });
   if (path === '/api/v1/groups/tree') return ok({ ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings: [], selectedBinding: null, lifecycle: [], historicalRelationships: [] });
   if (path === '/api/v1/groups/walk-root%40g.us/live') return ok({ status: null, metadata: { displayName: 'Walking club' },
+    linkedGroups: walking.community.children.map(chat => ({ chatId: chat.id, displayName: chat.title, isCommunityAnnounce: chat.role === 'announcement' })),
     participants: [], nativeControls: { targetKind: 'community', controls: [], role: { evidence: [] } } });
   if (path.startsWith('/api/v1/groups/') && path.endsWith('/live')) return ok({ status: null, metadata: { displayName: 'Saturday walks', raw: { description: 'Walks every Saturday. Meeting points in the pinned message.' } },
     participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, identityId: `member-${i}`, isAdmin: i < 3 })),
-    nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
+    capabilities: { botIsMember: true }, nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [
     { wid: '351910000201@s.whatsapp.net', displayName: 'Rita Alves' },
     { wid: '351910000202@lid', displayName: 'Tomás Pereira', aliases: ['351910000202@s.whatsapp.net'] },

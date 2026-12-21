@@ -314,7 +314,10 @@ const shots = [
     ['group-menu', composerChat], ['private-menu', ana + '&live=online'], ['unblock', '/chats?runtimeBindingId=mara&chatId=' + W(ruiId) + '&live=online'],
     ['labels', composerChat], ['crew-search', '/chats?runtimeBindingId=mara&inbox=list&query=map'], ['chat-search', composerChat],
     ['report', composerChat], ['media', composerChat], ['mute-durations', composerChat],
-    ['short-search', '/chats?runtimeBindingId=mara&inbox=list&query=ma'], ['limited-group', composerChat]
+    ['short-search', '/chats?runtimeBindingId=mara&inbox=list&query=ma'], ['limited-group', composerChat],
+    ['community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us')],
+    ['announcements', '/chats?runtimeBindingId=mara&chatId=' + W('walk-news@g.us')],
+    ['history', composerChat], ['media-link', composerChat + '&section=media'], ['contact', ana + '&live=online']
   ].flatMap(([state, url], index) => {
     return [
       [`${164 + index * 2}-header-${state}-desktop`, url + '&headerPhase=' + state, 1440, 1000],
@@ -1344,14 +1347,73 @@ async function checkHeaderShot(page, state) {
     await page.waitForFunction(() => document.querySelectorAll('[data-ui="crew-message-results"] li').length === 2);
     return;
   }
+  if (state === 'community') {
+    await visible(button('Search groups'));
+    assert.equal(await page.$('.conversation-adwaita-header [aria-label="Media and documents"]'), null);
+    await menu();
+    for (const label of ['Community info', 'Manage groups', 'Refresh groups']) await visible(item(label));
+    for (const label of ['History', 'Create group', 'Invite via link', 'Export conversation', 'Select messages']) assert.equal(await page.$(item(label)), null);
+    await page.keyboard.press('Escape');
+    await click(button('Search groups'));
+    await visible('input[aria-label="Search groups"]');
+    await page.type('input[aria-label="Search groups"]', 'saturday');
+    await page.waitForFunction(() => {
+      const links = document.querySelectorAll('#panel-chat .community-chat-link');
+      return links.length === 1 && links[0].textContent.includes('Saturday walks');
+    });
+    return;
+  }
+  await visible(button('Search this chat'));
+  await visible(button('Media and documents'));
+  await visible(button('Settings'));
+  await visible('.conversation-tools-slot button');
+  assert.equal(await page.$('.conversation-main .archive-adwaita-switcher'), null);
   if (state === 'private-menu' || state === 'unblock') {
     await menu();
     const unblock = state === 'unblock';
-    for (const label of ['Contact info', 'Report to WhatsApp', unblock ? 'Unblock contact' : 'Block contact',
-      unblock ? 'Mark unread' : 'Mark read']) await visible(item(label));
+    for (const label of ['Contact info', unblock ? 'Mark unread' : 'Mark read']) await visible(item(label));
     await visible(unblock ? item('Unmute') : submenu('Mute notifications'));
-    for (const label of ['Group info', 'Exit group', unblock ? 'Block contact' : 'Unblock contact',
+    for (const label of ['Group info', 'Exit group', 'Block contact', 'Unblock contact', 'Report to WhatsApp',
       unblock ? 'Mute notifications' : 'Unmute', unblock ? 'Mark read' : 'Mark unread']) assert.equal(await page.$(item(label)), null);
+    return;
+  }
+  if (state === 'history') {
+    await menu();
+    await click(submenu('History'));
+    await visible(submenu('Message order'));
+    await visible(item('Jump to page'));
+    await visible(item('Next page'));
+    return;
+  }
+  if (state === 'media-link') {
+    const gallery = await visible('[data-ui="conversation-gallery"] iframe');
+    const media = await gallery.contentFrame();
+    await media.waitForSelector('.media-conversation-link', { visible: true });
+    await media.click('.media-conversation-link');
+    await visible(composerInput);
+    if (!desktop) {
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('focusMessage') === 'phase-media');
+      assert.equal(await page.$('[data-ui="conversation-gallery"]'), null);
+    }
+    await click(button('Settings'));
+    await visible(settings);
+    assert.equal(await page.$('[data-ui="conversation-gallery"]'), null);
+    await click(button('Search this chat'));
+    await visible('input[aria-label="Search this chat"]');
+    await page.waitForSelector(settings, { hidden: true });
+    return;
+  }
+  if (state === 'contact') {
+    await click('.conversation-avatar');
+    await visible('.whatsapp-info-row[data-info-page="contact"]');
+    await visible('#panel-settings a[href*="nativePanel=report"]');
+    return;
+  }
+  if (state === 'announcements') {
+    await click('.conversation-name');
+    await visible(settings);
+    await visible('.whatsapp-info-row[data-info-page="announcements"]');
+    assert.equal(await page.$('#panel-settings ::-p-text(Exit group)'), null);
     return;
   }
   const frame = await archiveFrame(page);
@@ -1375,7 +1437,7 @@ async function checkHeaderShot(page, state) {
     assert.match(await page.$eval('[role="alertdialog"]', node => node.textContent), /selected message for the group admins/);
     return;
   }
-  await menu();
+  if (state !== 'media' && state !== 'chat-search') await menu();
   if (state === 'mute-durations') {
     await click(submenu('Mute notifications'));
     for (const label of ['8 hours', '1 week', 'Always']) await visible(item(label));
@@ -1383,11 +1445,11 @@ async function checkHeaderShot(page, state) {
     return;
   }
   if (state === 'group-menu' || state === 'limited-group') {
-    for (const label of ['Group info', 'Search this chat', 'Starred messages', 'Select messages',
-      'Archive', 'Pin chat', 'Mark unread', 'Clear chat', 'Delete chat', 'Exit group']) await visible(item(label));
-    if (state === 'group-menu') await visible(submenu('Disappearing messages'));
-    else assert.equal(await page.$(submenu('Disappearing messages')), null);
-    for (const label of ['Contact info', 'Block contact', 'Report to WhatsApp', 'Mark read', 'Unarchive', 'Unpin chat']) {
+    for (const label of ['Group info', 'Starred messages', 'Select messages', 'Export conversation',
+      'Archive · All bots', 'Pin chat · All bots', 'Mark unread · All bots']) await visible(item(label));
+    await visible(submenu('History'));
+    for (const label of ['Contact info', 'Block contact', 'Report to WhatsApp', 'Clear chat', 'Delete chat',
+      'Exit group', 'Search this chat', 'Media and documents', 'Disappearing messages']) {
       assert.equal(await page.$(item(label)), null);
     }
     return;
@@ -1400,22 +1462,28 @@ async function checkHeaderShot(page, state) {
     return;
   }
   if (state === 'media') {
-    await click(item('Media and documents'));
-    await page.waitForFunction(() => new URLSearchParams(location.search).get('section') === 'media');
-    await page.waitForFunction(() => !document.querySelector('.conversation-history [aria-busy="true"]') && document.querySelector('.conversation-history iframe'));
-    // The media view replaces the transcript's frame. A busy machine can still show the old one here.
-    const until = Date.now() + checkTimeout;
-    for (;;) {
-      try {
-        await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'), { timeout: 2000 });
-        break;
-      } catch (error) {
-        if (Date.now() > until) throw error;
-      }
+    await frame.evaluate(() => { window.fixtureSameFrame = true; });
+    await click(button('Media and documents'));
+    const gallery = await visible('[data-ui="conversation-gallery"] iframe');
+    const media = await gallery.contentFrame();
+    await media.waitForFunction(() => document.body.innerText.includes('route-map.pdf'));
+    assert.equal(await frame.evaluate(() => window.fixtureSameFrame), true);
+    if (desktop) {
+      await visible(composerInput);
+      await click(button('Expand media'));
+      await page.waitForSelector('#panel-chat', { hidden: true });
+      await click(button('Restore panel'));
+      await visible(composerInput);
+      assert.equal(await gallery.contentFrame(), media);
     }
+    await click(button('Close media'));
+    await visible(composerInput);
+    assert.equal(await frame.evaluate(() => window.fixtureSameFrame), true);
+    await click(button('Media and documents'));
+    await visible('[data-ui="conversation-gallery"] iframe');
     return;
   }
-  await click(item('Search this chat'));
+  await click(button('Search this chat'));
   const search = 'input[aria-label="Search this chat"]';
   await visible(search);
   await page.type(search, 'slow');
@@ -1425,6 +1493,13 @@ async function checkHeaderShot(page, state) {
   await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('1 / 2'));
   assert.ok(await page.evaluate(() => window.fixtureSearchRequests.every(entry => entry.chatId === 'walk-sat@g.us')));
   assert.deepEqual(await page.evaluate(() => window.fixtureSearchAborts), ['slow']);
+  if (!desktop) {
+    await click('.search-this-chat .chat-search-hit');
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('focusMessage') === 'phase-edit'
+      && !document.querySelector('[data-ui="search-this-chat"]'));
+    await visible(composerInput);
+    return;
+  }
   await click(button('Next hit'));
   await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('2 / 2'));
 }

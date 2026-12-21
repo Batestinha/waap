@@ -20,10 +20,10 @@ const direct: InboxChat = {
 const group: InboxChat = { ...direct, kind: 'group', id: '123@g.us',
   bots: [{ bindingId: 'default', present: true, acts: false }, { bindingId: 'other', present: true, acts: true }] };
 
-function actions(chat: InboxChat, overrides: Partial<Parameters<typeof useChatRowActions>[0]> = {}) {
+function actions(chat: InboxChat, overrides: Partial<Parameters<typeof useChatRowActions>[0]> = {}, header = false) {
   let menu: ChatListRowAction[] = [];
   function Fixture() {
-    menu = useChatRowActions({ canChangeChats: true, runtimes: [], onSnapshotChanged: vi.fn(), ...overrides })(chat);
+    menu = useChatRowActions({ canChangeChats: true, runtimes: [], onSnapshotChanged: vi.fn(), ...overrides })(chat, { header });
     return null;
   }
   renderToStaticMarkup(React.createElement(Fixture));
@@ -107,6 +107,17 @@ describe('Chats row actions', () => {
     if (kind === 'leave') expect(url).toBe('/api/v1/groups/123%40g.us/leave');
     else expect(options.bodyJson).toMatchObject({ chatId: group.id, confirm: true, operation: { kind } });
     expect(onSnapshotChanged).toHaveBeenCalledOnce();
+  });
+
+  it('keeps contact and group management out of the header shortcuts', () => {
+    for (const chat of [direct, group]) {
+      expect(actions(chat, {}, true).map(action => action.key)).toEqual(['unread', 'pin', 'mute', 'archive', 'favourite']);
+    }
+  });
+
+  it('keeps ordinary group exit out of announcement menus', () => {
+    expect(actions({ ...group, role: 'announcement' }).some(action => action.key === 'leave')).toBe(false);
+    expect(actions({ ...group, role: 'linked' }).some(action => action.key === 'leave')).toBe(true);
   });
 
   it('refreshes after a failed exit and passes the error back to the confirmation dialog', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Heading, Input } from '#ui';
-import { ChevronDown, ChevronUp, Search, X } from '#ui/icons';
+import { ChevronDown, ChevronUp, Search } from '#ui/icons';
 import { api, ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { formLabel as t } from './InlineFormEditor';
 
@@ -114,7 +114,7 @@ export function CrewMessageResults(props: SearchScope & { query: string; open: (
   </section>;
 }
 
-export function SearchThisChat(props: SearchScope & { jump: (hit: MessageSearchHit) => void; close: () => void }) {
+export function SearchThisChat(props: SearchScope & { jump: (hit: MessageSearchHit) => void; preview: boolean; close: () => void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState<{ key: string; id: string }>();
   const input = useRef<HTMLInputElement>(null);
@@ -127,7 +127,7 @@ export function SearchThisChat(props: SearchScope & { jump: (hit: MessageSearchH
   useEffect(() => {
     if (first) {
       setActive({ key: search.key, id: first.id });
-      props.jump(first);
+      if (props.preview) props.jump(first);
     }
   }, [search.key, first?.id]);
 
@@ -150,9 +150,18 @@ export function SearchThisChat(props: SearchScope & { jump: (hit: MessageSearchH
       <Button variant="text" icon={<ChevronDown size={17} />} aria-label={t('Next hit', 'Resultado seguinte')}
         disabled={index < 0 || (index + 1 >= items.length && !search.page?.nextCursor)} busy={search.moreBusy}
         onClick={() => { if (items[index + 1]) select(items[index + 1]); else void search.more().then(select); }} />
-      <Button variant="text" icon={<X size={17} />} aria-label={t('Close search', 'Fechar pesquisa')} onClick={props.close} />
     </div>
     {index >= 0 ? <span role="status">{index + 1} / {search.page?.total ?? items.length}</span> : null}
     <SearchFeedback search={search} />
+    <div className="chat-search-results">
+      {items.map((hit, position) => <Button key={hit.id} variant="text" fullWidth className="chat-search-hit"
+        aria-current={position === index} onClick={() => select(hit)}>
+        <span className="chat-search-hit-text"><strong>{hit.sender}</strong>
+          <small>{new Date(hit.timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</small>
+          <span>{hit.snippet.before}<mark>{hit.snippet.match}</mark>{hit.snippet.after}</span>
+        </span>
+      </Button>)}
+      {search.page?.nextCursor && <Button busy={search.moreBusy} onClick={() => void search.more()}>{t('Load more messages', 'Carregar mais mensagens')}</Button>}
+    </div>
   </section>;
 }

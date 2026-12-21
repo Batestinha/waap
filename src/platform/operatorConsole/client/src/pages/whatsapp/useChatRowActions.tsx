@@ -7,7 +7,7 @@ import type { RuntimeContextBot } from '../../types';
 import { errorMessage } from '../../api/client';
 import {
   blockContactLabel, chatActionSuccess, chatRemovalActions, confirmChatRemoval, confirmContactBlock, confirmExitGroup, exitGroupLabel, exitGroupSuccess,
-  favouriteAction, isChatMuted, MUTE_OPTIONS, TIMER_OPTIONS, muteOperation, organizeChatActions, postChatAction, postContactAction, postExitGroup,
+  favouriteAction, isChatMuted, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction, postContactAction, postExitGroup,
   requireCompleted, type ChatOperation
 } from './conversationActions';
 import { cachedConversationCapabilities } from './conversationCapabilities';
@@ -95,14 +95,7 @@ export function useChatRowActions(props: {
     const blockReason = disabledReason ?? (caps?.contactActions === false && !caps.nativeMethods?.includes('operateNativeContact')
       ? 'Contact operations are unavailable for this account.' : undefined);
     const leaveReason = disabledReason ?? (caps?.group?.botIsMember === false ? 'The WhatsApp account is no longer in this group.' : undefined);
-    const timerAvailable = options?.header && (chat.kind === 'personal' ? caps?.nativeMethods?.includes('operateNativeChatSettings')
-      : chat.kind === 'group' && caps?.group?.canChangeInfo && caps.nativeMethods?.includes('setGroupDisappearingMessages'));
-    return [
-      ...(timerAvailable ? [{
-        key: 'disappearing', label: 'Disappearing messages', disabledReason,
-        children: TIMER_OPTIONS.map(option => ({ key: 'timer-' + option.value, label: option.label,
-          onClick: () => void run(() => apply({ kind: 'disappearing', durationSeconds: option.value })) }))
-      }] : []),
+    const quickActions: ChatListRowAction[] = [
       ...reading.map(({ kind, label }) => direct(kind, label, chatReason)),
       direct(pin.kind, pin.label, chatReason),
       muted ? direct('unmute', 'Unmute', muteReason) : {
@@ -115,7 +108,11 @@ export function useChatRowActions(props: {
         disabledReason: favouriteReason,
         onClick: () => { if (!favouriteReason) void run(() => apply(favourite.operation)); }
       },
-      ...(chat.kind === 'personal' && (!options?.header || typeof chat.blocked === 'boolean') ? [{
+    ];
+    if (options?.header) return quickActions;
+    return [
+      ...quickActions,
+      ...(chat.kind === 'personal' ? [{
         key: 'block', label: blockContactLabel(chat.blocked === true), disabledReason: blockReason, danger: chat.blocked !== true, icon: <ShieldAlert size={16} />,
         onClick: () => void run(async () => {
           if (!runtimeBindingId || blockReason) return;
@@ -136,7 +133,7 @@ export function useChatRowActions(props: {
           }, false));
         })
       }] : []),
-      ...(chat.kind === 'group' && runtimeBindingId && chat.bots.some(bot => bot.bindingId === runtimeBindingId && bot.present && !bot.departure) ? [{
+      ...(chat.kind === 'group' && chat.role !== 'announcement' && runtimeBindingId && chat.bots.some(bot => bot.bindingId === runtimeBindingId && bot.present && !bot.departure) ? [{
         key: 'leave', label: exitGroupLabel, disabledReason: leaveReason, danger: true, icon: <Trash2 size={16} />,
         onClick: () => { if (!leaveReason) confirmExitGroup(dialogs, () => run(async () => {
           try {
