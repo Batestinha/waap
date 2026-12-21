@@ -39,6 +39,26 @@ it('allows display for an observer and limits devices to the controller', async 
   await service.close(id, 'viewer');
   expect(service.hasDecodedDisplay('viewer')).toBe(false);
 });
+it.each([false, true])('keeps a decoded display when control ends (Primary: %s)', async primary => {
+  const { service, change, context, permissions } = fixture();
+  const controlling = { ...context, primary, primaryAudio: primary };
+  change(controlling);
+  const display = await service.create({ viewerId: 'viewer', kind: 'display' });
+  const microphone = await service.create({ viewerId: 'viewer', kind: 'microphone' });
+  try {
+    await service.answer(display.id, 'viewer', { offer: 'display' });
+    await service.answer(microphone.id, 'viewer', { offer: 'microphone' });
+    await service.renew(display.id, 'viewer', true);
+    change({ ...controlling, controller: false });
+    await service.revoke('viewer', 'control');
+    expect(service.hasDecodedDisplay('viewer')).toBe(true);
+    await expect(service.renew(display.id, 'viewer', true)).resolves.toMatchObject({ leaseMs: 45000 });
+    await expect(service.renew(microphone.id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+    expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
+  } finally {
+    await service.revoke();
+  }
+});
 it('revokes a pending offer before a late native helper reply can grant access', async () => {
   const { service, permissions } = fixture();
   const { id } = await service.create({ viewerId: 'viewer', kind: 'microphone' });

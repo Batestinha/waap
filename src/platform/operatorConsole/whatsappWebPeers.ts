@@ -130,13 +130,15 @@ export class WhatsAppWebPeers {
       if (this.contextFor(peer.viewerId)?.connection === peer.context.connection) restart(peer.viewerId, peer.id);
     }));
   }
-  async revoke(viewerId?: string) {
+  async revoke(viewerId?: string, scope: 'all' | 'control' = 'all') {
     const browsers = new Set<PermissionTarget>();
     for (const grant of this.temporary) if (!viewerId || grant.viewerId === viewerId) {
       this.temporary.delete(grant);
       browsers.add(grant.context.browser);
     }
-    const closing = [...this.peers.values()].filter(p => !viewerId || p.viewerId === viewerId).map(p => this.remove(p));
+    const closing = [...this.peers.values()]
+      .filter(peer => (!viewerId || peer.viewerId === viewerId) && (scope === 'all' || peer.kind !== 'display'))
+      .map(peer => this.remove(peer));
     await Promise.allSettled([...closing, ...[...browsers].map(browser => this.syncPermissions(browser))]);
   }
   async grant(viewerId: string, permission: Permission) {

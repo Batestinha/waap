@@ -667,7 +667,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       lane.controllerViewerId = next;
       lane.interactiveSurface = next ? input.surface : null;
       lane.lastInputAt = next ? Date.now() : 0;
-      const revoked = previous ? this.media.revoke(previous) : Promise.resolve();
+      const revoked = previous ? this.media.revoke(previous, 'control') : Promise.resolve();
       await Promise.all([revoked, this.nextEpoch(lane)]);
       await this.auditEvent(next ? 'operator_console.whatsapp_web.control.acquired' : 'operator_console.whatsapp_web.control.released',
         { viewerId: input.viewerId, surface: input.surface, mode: input.mode, whatsAppSessionId: input.whatsAppSessionId, display: lane.display });
