@@ -1,4 +1,5 @@
 import { displayAtDensity } from '../packages/primary-device/src/viewport';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -206,6 +207,21 @@ describe('PrimaryDeviceViewportEngine', () => {
     second.end(null);
     expect(quiet.failed).not.toHaveBeenCalled();
   });
+
+  it('discards late frames from a failed Android display', async () => {
+    const fake = fakeDevice();
+    const host = fakeHost(() => 'viewer-a');
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', host);
+    await engine.open({});
+    fake.push(VIEWPORT_MESSAGE.frame, frame(1));
+    fake.state({ state: 'failed', control: false, detail: null });
+    fake.push(VIEWPORT_MESSAGE.frame, frame(2));
+    expect(engine.isOpen).toBe(false);
+    expect(host.error).toHaveBeenCalledWith('The primary device display stopped.');
+    expect(host.surfaceChanged).toHaveBeenCalledOnce();
+    expect(host.frame).toHaveBeenCalledOnce();
+    await engine.close();
+  });
 });
 
 describe('the device display follows the viewers\' box', () => {
@@ -363,5 +379,51 @@ describe('the console viewer on the primary device', () => {
     await expect(service.start({ whatsAppSessionId: 'session-a' })).rejects.toThrow();
     expect(fake.device.openViewport).not.toHaveBeenCalled();
     expect(launch).toHaveBeenCalled();
+  });
+
+  it('closes a browser that failed during startup and allows Web to reopen', async () => {
+    const fake = fakeDevice();
+    const browsers = [1, 2].map(() => ({
+      on: vi.fn(), pages: vi.fn(async () => [{ on: vi.fn() }]), close: vi.fn(async () => undefined),
+      userAgent: vi.fn(async () => { throw new Error('Chromium startup timed out'); })
+    }));
+    const launch = vi.fn().mockResolvedValueOnce(browsers[0]).mockResolvedValueOnce(browsers[1]);
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db() as never, { launch } as never, fake.device);
+    const request = { whatsAppSessionId: 'session-a', display: 'web' };
+    await expect(service.start(request)).rejects.toThrow('Chromium startup timed out');
+    expect(await service.status(request)).toMatchObject({ state: 'failed', running: false, lastError: 'Chromium startup timed out' });
+    expect(browsers[0]?.close).toHaveBeenCalledOnce();
+    await expect(service.start(request)).rejects.toThrow('Chromium startup timed out');
+    expect(launch).toHaveBeenCalledTimes(2);
+    expect(browsers[1]?.close).toHaveBeenCalledOnce();
+    await service.shutdown();
+  });
+
+  it('keeps the Android display at the last controller size while spectators remain', async () => {
+    const fake = fakeDevice(true, 240);
+    fake.device.inventory.mockResolvedValue({ slots: [{ number: '491511234567', state: 'registered' }] } as never);
+    const service = new OperatorConsoleWhatsAppWebSessionService({} as never, db() as never, { launch: vi.fn() } as never, fake.device);
+    const requests: EventEmitter[] = [];
+    async function watch(viewerId: string, width: number, height: number) {
+      const raw = new EventEmitter();
+      requests.push(raw);
+      const reply = Object.assign(new EventEmitter(), { writeHead: vi.fn(), write: vi.fn().mockReturnValue(true) });
+      await service.stream({ raw, query: { viewerId, whatsAppSessionId: 'session-a', display: 'primary-device', width, height } } as never,
+        { raw: reply, hijack: vi.fn() } as never, 'operator', 'sign-in');
+      await vi.waitFor(() => expect(reply.write.mock.calls.some(([line]) => line.startsWith('event: status') && line.includes('"state":"running"'))).toBe(true));
+    }
+    try {
+      await watch('viewer-main', 820, 700);
+      await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'viewer-main', mode: 'interactive' });
+      await watch('viewer-spectator', 1200, 900);
+      expect(fake.displays).toEqual([deviceDisplayFor({ width: 820, height: 700 }, 240)]);
+      await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'viewer-main', mode: 'view_only' });
+      await new Promise(resolve => setTimeout(resolve, 600));
+      await service.setControl({ whatsAppSessionId: 'session-a', viewerId: 'viewer-main', mode: 'interactive' });
+      expect(fake.displays).toEqual([deviceDisplayFor({ width: 820, height: 700 }, 240)]);
+    } finally {
+      for (const raw of requests) raw.emit('close');
+      await service.shutdown();
+    }
   });
 });

@@ -252,6 +252,7 @@ interface Lane {
   interactiveSurface: WhatsAppWebSurface | null;
   lastFrame: LastFrame | null;
   lastError: string | null;
+  primaryControlViewport?: ViewportPatch;
   /** When its controller last acted. Primary stays locked for other operators until CONTROL_LOCK_MS after. */
   lastInputAt: number;
 }
@@ -1060,8 +1061,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
       throw new Error('The window closed while it was opening.');
     }
     lane.engine = engine;
-    await engine.control(lane.epoch);
-    await engine.open(this.preferredViewport(lane, viewport));
+    try {
+      await engine.control(lane.epoch);
+      await engine.open(this.preferredViewport(lane, viewport));
+    } catch (error) {
+      if (current(engine)) this.failLane(lane, errorMessage(error));
+      await engine.close().catch(() => undefined);
+      throw error;
+    }
     if (!current(engine)) await closedMeanwhile(engine);
     await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId: lane.whatsAppSessionId, display: lane.display });
   }
@@ -1500,10 +1507,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return newest;
   }
 
-  /** The size the window's engine takes: its controller's, else the largest visible viewer's, else `fallback`. */
+  /** Follow the controller. After Primary releases control, keep Android at its last controlled size. */
   private preferredViewport(lane: Lane, fallback: ViewportPatch = {}): ViewportPatch {
     const controller = lane.controllerViewerId ? this.viewers.get(lane.controllerViewerId) : undefined;
-    if (controller && this.watches(controller, lane) && controller.visible !== false && completeViewport(controller.viewport)) return controller.viewport;
+    if (controller && this.watches(controller, lane) && controller.visible !== false && completeViewport(controller.viewport)) {
+      if (lane.display === 'primary-device') lane.primaryControlViewport = controller.viewport;
+      return controller.viewport;
+    }
+    if (lane.primaryControlViewport) return lane.primaryControlViewport;
     const candidates = this.viewersOf(lane)
       .filter((viewer) => viewer.visible !== false)
       .map((viewer) => viewer.viewport)

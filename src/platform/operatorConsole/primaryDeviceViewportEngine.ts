@@ -221,7 +221,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   constructor(private readonly device: PrimaryDeviceViewportClient, private readonly number: string, private readonly host: EngineHost) {}
 
   get isOpen(): boolean {
-    return !this.closed && this.session !== null;
+    return !this.closed && this.session !== null && this.session.state !== 'failed';
   }
 
   url(): string | null {
@@ -279,6 +279,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   private receive(id: string, type: number, payload: Buffer): void {
     if (this.closed || this.session?.id !== id) return;
     if (type === VIEWPORT_MESSAGE.frame && payload.length > 8) {
+      if (this.session.state === 'failed') return;
       this.width = payload.readUInt16LE(4) || this.width;
       this.height = payload.readUInt16LE(6) || this.height;
       const waiting = this.awaitingFrame;
@@ -300,7 +301,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
       this.session = parsed;
       if (before?.control && !parsed.control) this.clearFileScope();
       if (before?.state === 'shown' && parsed.state !== 'shown') this.host.surfaceChanged();
-      if (parsed.state === 'failed' && parsed.detail) this.host.error(parsed.detail);
+      if (parsed.state === 'failed') this.host.error(parsed.detail ?? 'The primary device display stopped.');
       if (before?.state !== parsed.state || before?.control !== parsed.control) this.host.changed();
     }
   }
