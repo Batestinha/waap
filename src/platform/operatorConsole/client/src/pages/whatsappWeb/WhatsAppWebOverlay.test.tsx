@@ -50,6 +50,10 @@ describe('the way back from WhatsApp Remote workspace', () => {
     const overlay: OverlayState = { x: 900, y: 120, width: 420, height: 700, minimized: true, layout: 'phone' };
     store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b' }));
     expect(readBubbleReturn()).toEqual({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b' });
+    store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b', place: 'web' }));
+    expect(readBubbleReturn()?.place).toBe('web');
+    store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b', place: 'unknown' }));
+    expect(readBubbleReturn()?.place).toBeUndefined();
     store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: 'https://elsewhere.example/', label: 'x', overlay, runtimeBindingId: 'b' }));
     expect(readBubbleReturn()).toBeNull();
     store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '//elsewhere.example/', label: 'x', overlay, runtimeBindingId: 'b' }));

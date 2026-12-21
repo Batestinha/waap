@@ -288,6 +288,7 @@ export function WhatsAppRemoteViewer(props: {
     let animationFrame = 0;
     let retry: number | undefined;
     let retriedVisibility: boolean | undefined;
+    let acknowledgedVisibility: boolean | undefined;
     let disposed = false;
     let inFlight = false;
     let latestSize = lastResizeRef.current;
@@ -301,7 +302,8 @@ export function WhatsAppRemoteViewer(props: {
       void viewerInput<{ accepted: boolean }>(viewerId, { kind: 'resize', ...size }).then(({ accepted }) => {
         if (!accepted) throw new Error('The viewer resize was refused.');
         retriedVisibility = undefined;
-        if (!disposed && size.visible === viewerVisibleRef.current) setVisibilityReady(size.visible);
+        acknowledgedVisibility = size.visible;
+        if (!disposed && acknowledgedVisibility === viewerVisibleRef.current) setVisibilityReady(acknowledgedVisibility);
       }).catch(() => {
         if (disposed || lastResizeRef.current !== size) return;
         lastResizeRef.current = null;
@@ -319,6 +321,7 @@ export function WhatsAppRemoteViewer(props: {
       const visible = viewerVisibleRef.current;
       if (lastResizeRef.current?.layout === layoutRef.current && lastResizeRef.current?.visible === visible && !viewportSizeChanged(lastResizeRef.current, latestSize)) {
         pending = null;
+        if (!inFlight && acknowledgedVisibility === visible) setVisibilityReady(visible);
         return;
       }
       pending = { ...latestSize, layout: layoutRef.current, visible };
