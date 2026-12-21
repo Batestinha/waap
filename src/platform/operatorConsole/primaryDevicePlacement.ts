@@ -103,6 +103,11 @@ export const policyUpdateSchema = z.object({
   revision: z.number().int().nonnegative()
 }).strict();
 
+export const placementPreviewSchema = z.object({
+  policy: policyUpdateSchema.optional(),
+  app: appSchema.optional()
+}).strict();
+
 export const accountPlacementUpdateSchema = z.object({
   app: appSchema.nullable(),
   otherApp: z.boolean(),
@@ -432,7 +437,7 @@ export interface PlacementView {
   next: { slot: string; app: App; androidUser: number; label: string } | { slot: null; reason: string };
 }
 
-function nextView(result: PlacementResult): PlacementView['next'] {
+export function nextView(result: PlacementResult): PlacementView['next'] {
   return result.slot
     ? { slot: result.slot.key, app: result.slot.app, androidUser: result.user.id, label: `${APP_NAMES[result.slot.app]} on ${androidUserName(result.user)}` }
     : { slot: null, reason: result.reason };
