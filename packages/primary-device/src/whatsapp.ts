@@ -341,6 +341,58 @@ export class WhatsAppJourneys {
     if (await this.ui.act(this.app.pkg, 'id', confirm, 'click', undefined, true) !== 'done') {
       throw new JourneyError('Could not confirm removal in the active app.', 'identity');
     }
+    if (numbered) await this.confirmDeviceRemoval(androidUser, number);
+  }
+
+  /** Some Android versions show a second numbered confirmation over LogoutMessageActivity.
+   * A generic Android positive button is never enough to authorize this click. */
+  private async confirmDeviceRemoval(androidUser: number, number: string): Promise<void> {
+    const matches = (nodes: UiNode[]) => {
+      const own = nodes.filter(n => n.pkg === this.app.pkg);
+      const single = (id: string) => {
+        const found = own.filter(n => n.id === id);
+        return found.length === 1 ? found[0] : undefined;
+      };
+      const title = single('android:id/alertTitle') ?? single(this.app.ids + 'alertTitle');
+      const message = single('android:id/message')?.text.trim().replace(/[\u200e\u200f]/g, '') ?? '';
+      const button = single('android:id/button1');
+      return title?.text === 'Remove this account?' && /^\+[\d ()-]+ will be removed from this device\.$/.test(message)
+        && digitsOf(message) === number && button?.text === 'Remove' && button.enabled && button.clickable
+        && single('android:id/button2')?.text === 'Cancel' && own.filter(n => n.clickable).length === 2;
+    };
+    const dialog = await this.ui.waitFor(nodes => {
+      if (matches(nodes)) return true;
+      if (nodes.some(n => n.pkg === this.app.pkg && n.id === 'android:id/button1')) {
+        throw new JourneyError('Unexpected final removal dialog.', 'identity');
+      }
+      const screen = classify(ownNodes(nodes, this.app.pkg), this.display);
+      return ['eula', 'phone-entry', 'other-app-found', 'number-hint'].includes(screen.kind) ? false : null;
+    }, 15_000, 'an empty app or the final removal dialog', true);
+    if (!dialog) return;
+    const top = await this.ui.topActivity();
+    if (top?.user !== androidUser || top.component.replace(/\}$/, '') !== this.app.pkg + '/.loginfailure.LogoutMessageActivity' ||
+        !matches(await this.ui.snapshot(true))) {
+      throw new JourneyError('The final removal dialog changed.', 'identity');
+    }
+    if (await this.ui.act(this.app.pkg, 'id', 'android:id/button1', 'click', undefined, true) !== 'done') {
+      throw new JourneyError('Could not confirm removal from this device.', 'identity');
+    }
+  }
+
+  /** Reconcile an interrupted removal without starting either app or performing any UI action. */
+  async confirmEmptyInFront(androidUser: number): Promise<void> {
+    const inFront = async () => {
+      const top = await this.ui.topActivity();
+      return top?.user === androidUser && top.component.replace(/\}$/, '') === this.app.pkg + '/.registration.app.EULA';
+    };
+    if (await inFront()) {
+      const nodes = ownNodes(await this.ui.snapshot(true), this.app.pkg);
+      const screen = classify(nodes, this.display);
+      if (screen.kind === 'eula' && !screen.addAccount &&
+          nodes.some(n => n.id === this.app.ids + 'title' && n.text === 'Welcome to WhatsApp') &&
+          nodes.some(n => n.id === this.app.ids + 'eula_accept' && n.text === 'Agree and continue') && await inFront()) return;
+    }
+    throw new JourneyError('The original app is not on its empty welcome screen.', 'identity');
   }
 
   /**
