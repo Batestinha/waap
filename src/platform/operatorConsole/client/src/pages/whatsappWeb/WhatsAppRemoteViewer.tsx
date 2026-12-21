@@ -113,9 +113,12 @@ export function WhatsAppRemoteViewer(props: {
   const capabilities = status?.viewerCapabilities ?? {
     openPhoneChat: false, openChatPanel: false, display: linkedMedia, sound: linkedMedia, microphone: linkedMedia, imageClipboard: linkedMedia, fileDrop: linkedMedia
   };
+  const displayReady = status?.running === true && (previewReady ||
+    (status.display === 'web' && status.identityStatus === 'matched') || status.deviceState === 'shown');
   const controlledHere = status?.controllerViewerId === viewerId;
   const canSendInput = Boolean(connection) && viewerVisible && visibilityReady && mode === 'interactive' &&
-    controlledHere && status?.running === true;
+    controlledHere && status?.running === true &&
+    (status.display !== 'primary-device' || status.deviceState === undefined || status.deviceState === 'shown');
   const canCopyRef = useRef(false);
   canCopyRef.current = canSendInput;
   const [blockedLink, setBlockedLink] = useState('');
@@ -136,7 +139,8 @@ export function WhatsAppRemoteViewer(props: {
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
     if (liveViewerId.current !== viewerId) return;
     setStatus(next);
-    if (next.state === 'failed' || next.state === 'stopped' ||
+    const deviceChanging = next.display === 'primary-device' && next.deviceState !== undefined && next.deviceState !== 'shown';
+    if (deviceChanging || next.state === 'failed' || next.state === 'stopped' ||
         (activeDisplay.current !== undefined && next.display !== activeDisplay.current)) {
       pendingFrameRef.current = null;
       setFrame(null);
@@ -358,20 +362,24 @@ export function WhatsAppRemoteViewer(props: {
     if (!connection) return;
     if (mode === 'interactive' && viewerVisible) {
       if (!visibilityReady) return;
-      void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
+      let active = true;
+      // The stream reports the grant. An earlier control reply can still describe a waiting viewer
+      // after the stream has attached and delivered its first picture.
+      void viewerApi(viewerId, '/api/v1/whatsapp-web/control', {
         method: 'POST',
         bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
-      }).then(updateStatus).catch((error) => {
+      }).catch((error) => {
+        if (!active) return;
         setMode('view_only');
         toast.error(errorMessage(error));
       });
-      return;
+      return () => { active = false; };
     }
-    void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
+    void viewerApi(viewerId, '/api/v1/whatsapp-web/control', {
       method: 'POST',
       bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: viewerVisible ? mode : 'view_only' }
-    }).then(updateStatus).catch(() => undefined);
-  }, [connection, toast, mode, viewerVisible, visibilityReady, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+    }).catch(() => undefined);
+  }, [connection, toast, mode, viewerVisible, visibilityReady, props.surface, props.whatsAppSessionId, viewerId]);
 
   useEffect(() => {
     pausedRef.current = Boolean(props.paused);
@@ -489,9 +497,9 @@ export function WhatsAppRemoteViewer(props: {
         onChange={value => setMode(value as WhatsAppWebControlMode)}
         options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label, disabled: option.disabled }))} />}
       {canSendInput ? <Tooltip title="Show keyboard"><Button variant="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
-      {((capabilities.display && previewReady) || capabilities.sound || capabilities.microphone) && connection && !props.paused
+      {((capabilities.display && displayReady) || capabilities.sound || capabilities.microphone) && connection && !props.paused
         ? <WhatsAppWebMedia key={'media:' + viewerId + connection + status?.display} viewerId={viewerId} controller={canSendInput}
-            capabilities={{ ...capabilities, display: capabilities.display && previewReady }} displayStopped={displayStopped}
+            capabilities={{ ...capabilities, display: capabilities.display && displayReady }} displayStopped={displayStopped}
             target={frameBoxRef.current} events={workspaceEvents} /> : null}
       {status?.running && connection && !props.paused && <WhatsAppWebTools key={'tools:' + viewerId + connection + status.display}
         viewerId={viewerId} controller={canSendInput} imageClipboard={capabilities.imageClipboard} android={onDevice}
@@ -550,8 +558,9 @@ export function WhatsAppRemoteViewer(props: {
       {deviceNotice ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={deviceNotice} /> : null}
       {status?.placementNotice ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={status.placementNotice} /> : null}
       {status?.movedNotice && status.display === 'web' ? <Alert className="whatsapp-web-alert" tone="info" withIcon title={status.movedNotice} /> : null}
-      {status?.lastError ? <Alert className="whatsapp-web-alert" tone="error" withIcon title={status.lastError} /> : null}
-      {streamError ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title={streamError}
+      {status?.lastError ? <Alert className="whatsapp-web-alert" tone="error" withIcon title={status.lastError}
+        action={status.state === 'failed' ? <Button size="small" onClick={reconnect}>{onDevice ? 'Reopen Primary' : 'Reopen Web'}</Button> : undefined} /> : null}
+      {streamError && streamError !== status?.lastError ? <Alert className="whatsapp-web-alert" tone="warning" withIcon title={streamError}
         action={streamDisconnected ? <Button size="small" onClick={reconnect}>Reconnect</Button> : undefined} /> : null}
       <div
         ref={frameBoxRef}
