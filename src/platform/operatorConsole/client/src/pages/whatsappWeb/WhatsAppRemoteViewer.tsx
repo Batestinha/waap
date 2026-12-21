@@ -358,20 +358,24 @@ export function WhatsAppRemoteViewer(props: {
     if (!connection) return;
     if (mode === 'interactive' && viewerVisible) {
       if (!visibilityReady) return;
-      void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
+      let active = true;
+      // The stream reports the grant. An earlier control reply can still describe a waiting viewer
+      // after the stream has attached and delivered its first picture.
+      void viewerApi(viewerId, '/api/v1/whatsapp-web/control', {
         method: 'POST',
         bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode }
-      }).then(updateStatus).catch((error) => {
+      }).catch((error) => {
+        if (!active) return;
         setMode('view_only');
         toast.error(errorMessage(error));
       });
-      return;
+      return () => { active = false; };
     }
-    void viewerApi<WhatsAppWebStatus>(viewerId, '/api/v1/whatsapp-web/control', {
+    void viewerApi(viewerId, '/api/v1/whatsapp-web/control', {
       method: 'POST',
       bodyJson: { viewerId, whatsAppSessionId: props.whatsAppSessionId, surface: props.surface, mode: viewerVisible ? mode : 'view_only' }
-    }).then(updateStatus).catch(() => undefined);
-  }, [connection, toast, mode, viewerVisible, visibilityReady, props.surface, props.whatsAppSessionId, updateStatus, viewerId]);
+    }).catch(() => undefined);
+  }, [connection, toast, mode, viewerVisible, visibilityReady, props.surface, props.whatsAppSessionId, viewerId]);
 
   useEffect(() => {
     pausedRef.current = Boolean(props.paused);
