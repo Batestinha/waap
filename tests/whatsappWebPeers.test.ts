@@ -164,3 +164,37 @@ it('replaces an abandoned display offer without affecting input devices', async 
   await expect(service.answer(replacement.id, 'viewer', { offer: 'replacement' })).resolves.toEqual({ answer: 'fixture' });
   await service.revoke();
 });
+
+it('uses the latest size when a resize overlaps display setup before the viewer knows its peer ID', async () => {
+  const { context } = fixture();
+  const region = vi.fn(async () => ({ x: 0, y: 0, width: 878, height: 846 }));
+  const service = new WhatsAppWebPeers(() => context, region);
+  const restart = vi.fn();
+  let ready!: () => void;
+  vi.mocked(issueTurnServers).mockImplementationOnce(() => new Promise(resolve => { ready = () => resolve([]); }));
+  const creating = service.create({ viewerId: 'viewer', kind: 'display' });
+  await vi.waitFor(() => expect(issueTurnServers).toHaveBeenCalledOnce());
+  region.mockResolvedValue({ x: 0, y: 0, width: 602, height: 619 });
+  await service.resetDisplay(restart);
+  ready();
+  const { id } = await creating;
+  expect(restart).not.toHaveBeenCalled();
+  expect(region).not.toHaveBeenCalled();
+  await service.answer(id, 'viewer', { offer: 'fixture' });
+  expect(runtimeRequest).toHaveBeenCalledWith('POST', '/browsers/fixture/peers/' + id,
+    expect.objectContaining({ region: { x: 0, y: 0, width: 602, height: 619 } }));
+  await service.renew(id, 'viewer', true);
+  await service.resetDisplay(restart);
+  expect(restart).toHaveBeenCalledExactlyOnceWith('viewer', id);
+  expect(service.hasDecodedDisplay('viewer')).toBe(false);
+  await expect(service.renew(id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+});
+
+it('still revokes a pending display offer when its viewer disconnects', async () => {
+  const { service } = fixture();
+  const { id } = await service.create({ viewerId: 'viewer', kind: 'display' });
+  await service.resetDisplay(vi.fn());
+  await service.revoke('viewer');
+  await expect(service.answer(id, 'viewer', { offer: 'fixture' })).rejects.toMatchObject({ statusCode: 403 });
+  expect(runtimeRequest).not.toHaveBeenCalled();
+});
