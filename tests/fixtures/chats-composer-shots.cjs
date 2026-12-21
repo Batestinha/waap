@@ -236,7 +236,7 @@ const composerInput = '.composer-editor-input[role="textbox"]';
 const shots = [
   ['01-chats-list', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000],
   ['02-group-open-send-as', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000],
-  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.pref-account button[aria-label$="choose crew or bot" i]']],
+  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.page-context button[aria-label^="Switch Crew"]']],
   ['04-settings-group', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings', 1440, 1250],
   ['05-settings-bots-and-profiles', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=bots', 1440, 1000],
   ['06-settings-community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings', 1440, 1250],
@@ -1453,12 +1453,29 @@ async function checkShot(page, name, click) {
     const frame = await archiveFrame(page);
     await frame.waitForSelector('[data-archive-delivery="fixture-walk-3"][data-status="read"]');
   }
-  if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Choose crew"]', { visible: true });
-  if (name.startsWith('10-')) await page.waitForSelector('.pref-account button[aria-label="Gil: choose crew or bot"]', { visible: true });
+  if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Switch Crew"]', { visible: true });
+  if (name.startsWith('10-')) await page.waitForSelector('.page-context button[aria-label="Switch Bot, Gil"]', { visible: true });
   if (/^(05|07)-/.test(name)) await page.waitForSelector('input[aria-label="Profile name"]', { visible: true });
   if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
   if (name.startsWith('17-')) await page.waitForSelector('.plugin-tool-result', { visible: true });
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
+  if (/^(22|23)-/.test(name)) {
+    const full = name.startsWith('22-');
+    const selector = full ? '.page-context .operator-context-switcher' : '.remote-window-target';
+    await page.locator(selector).click();
+    await page.waitForSelector('.context-choice', { visible: true });
+    await page.evaluate(() => {
+      const gil = Array.from(document.querySelectorAll('.context-choice')).find(b => b.querySelector('strong')?.textContent === 'Gil');
+      if (!gil) throw Error('Missing Gil in the local picker');
+      gil.click();
+    });
+    if (full) {
+      await page.waitForSelector('.page-context [aria-label="Switch Bot, Gil"]');
+      await page.locator('.native-ui-back button').click();
+    }
+    await page.waitForSelector('.remote-window-target[aria-label="Switch Remote Bot, Gil"]');
+    await page.waitForFunction(() => location.pathname === '/chats' && new URLSearchParams(location.search).get('runtimeBindingId') === 'mara');
+  }
   if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
   if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
   if (name.includes('-pending-')) {

@@ -4570,3 +4570,42 @@ button.conversation-preview-message {
 .requires-reason { margin: 0 0 8px; color: var(--ui-dim-fg); font-size: 0.875rem; }
 .requires-reason a { color: var(--ui-accent-ink, var(--ui-accent)); font-weight: 500; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .requires-action { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Page targets sit with the title. The operator stays at the end of the bar. */
+.page-context, .operator-identity, .operator-phone-heading {
+  display:flex; align-items:center; gap:8px; min-width:0;
+}
+.operator-identity {
+  cursor:pointer; padding:3px 6px; border-radius:9px; color:inherit;
+  border:0; background:transparent; font:inherit; font-weight:600;
+}
+.operator-identity:hover, .page-context .operator-context-switcher:hover { background:var(--console-hover); }
+.operator-display-name, .context-static, .page-context .switch-copy strong,
+.operator-phone-heading .switch-copy strong {
+  max-width:12rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.page-context .operator-context-switcher, .operator-phone-heading .operator-context-switcher {
+  min-height:32px; padding:4px 8px; background:var(--console-hover); width:auto;
+  color:inherit; border:0; font:inherit; margin:0;
+}
+.page-context .operator-context-switcher .switch-copy, .operator-phone-heading .operator-context-switcher .switch-copy {
+  display:flex; min-width:0;
+}
+.operator-phone-heading .operator-context-switcher small, .page-context .operator-context-switcher small { display:none; }
+@media (max-width: 1000px) {
+  .operator-display-name { display:none; }
+  .operator-identity { padding:2px; }
+  .operator-phone-heading .operator-context-switcher > :first-child { display:none; }
+  .operator-phone-heading .operator-context-switcher { gap:3px; padding:3px 5px; max-width:38vw; }
+  .operator-phone-heading:has(.operator-context-switcher,.context-static) {
+    flex-direction:column; gap:0; justify-content:center;
+  }
+  .operator-phone-heading:has(.operator-context-switcher,.context-static) .workspace-title { font-size:12px; line-height:14px; }
+  .operator-phone-heading .operator-context-switcher { min-height:26px; font-size:13px; }
+}
+@media (max-width: 1000px) {
+  html[data-theme] .operator-phone-app-bar button.operator-context-switcher {
+    width:auto; height:28px; min-height:28px; padding:2px 6px; max-width:100%;
+  }
+  .operator-phone-heading .workspace-title { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+}

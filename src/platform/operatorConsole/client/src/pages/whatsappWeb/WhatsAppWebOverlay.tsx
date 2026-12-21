@@ -84,6 +84,12 @@ export function whatsAppWebPagePath(runtimeBindingId: string, options: { place?:
 /** The page the operator left through the bubble, and the floating window as it was. */
 export interface BubbleReturn { path: string; label: string; overlay: OverlayState; runtimeBindingId: string; place?: NativeUiPlace }
 
+/** The return destination stays fixed while the operator controls another bot. */
+export function remoteReturn(back: BubbleReturn, runtimeBindingId: string, place?: NativeUiPlace): BubbleReturn {
+  return { ...back, runtimeBindingId, ...(place ? { place } : {}) };
+}
+
+
 export function readBubbleReturn(): BubbleReturn | null {
   try {
     const parsed = JSON.parse(window.sessionStorage.getItem(BUBBLE_RETURN_KEY) ?? 'null') as Partial<BubbleReturn> | null;
@@ -124,12 +130,19 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   const [initialPlace, setInitialPlace] = useState<NativeUiPlace>();
   const prefs=useOperatorChoices();
   const activeBot=selectedRuntimeBot(props.runtimeContext);
-  const crewKey=activeBot?.crew?.crewId ?? activeBot?.runtimeBindingId;
-  const preferred=prefs?.chatSender || prefs?.choices['bot/'+crewKey];
-  const remember=(bot:RuntimeContextBot)=>prefs?.remember('bot/'+(bot.crew?.crewId ?? bot.runtimeBindingId),bot.runtimeBindingId);
+  const currentPageId = props.pages && pageIdForPath(location.pathname, props.pages);
+  const page = props.pages?.find(p => p.id === currentPageId);
+  const suggestion = page?.contextPicker ? activeBot :
+    bots?.find(b => b.runtimeBindingId === prefs?.choices.crew) ?? activeBot;
+  const crewKey = suggestion?.crew?.crewId ?? suggestion?.runtimeBindingId;
+  const preferred = prefs?.chatSender || (page?.contextPicker === 'account' ? activeBot?.runtimeBindingId : prefs?.choices['bot/' + crewKey]);
+  const remember = (bot: RuntimeContextBot) => {
+    prefs?.remember('crew', bot.crew?.employerBindingId ?? bot.runtimeBindingId);
+    prefs?.remember('bot/' + (bot.crew?.crewId ?? bot.runtimeBindingId), bot.runtimeBindingId);
+  };
   const selectedBot = target
     ? bots?.find(b => b.runtimeBindingId === target.runtimeBindingId && b.whatsAppSessionId === target.whatsAppSessionId)
-    : bots?.find(b=>b.runtimeBindingId===preferred && (b.crew?.crewId ?? b.runtimeBindingId)===crewKey) ?? activeBot;
+    : bots?.find(b=>b.runtimeBindingId === preferred && b.whatsAppSessionId) ?? suggestion;
   const whatsAppSessionId = selectedBot?.whatsAppSessionId;
   const [snapshot, setSnapshot] = useState<{ session: string; status: WhatsAppWebStatus | null }>();
   const [streamSnapshot, setStreamSnapshot] = useState<{ session: string; status: WhatsAppWebStatus }>();
@@ -140,7 +153,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   const account = selectedBot?.whatsAppAccountDisplayName ?? selectedBot?.whatsAppSessionDisplayName ??
     selectedBot?.label ?? target?.label ?? 'Choose a bot';
   const launcherVisible = whatsAppWebLauncherVisible({
-    pathname: location.pathname, search: location.search, overlayEnabled: enabled, open
+    pathname: location.pathname, search: location.search, overlayEnabled: enabled || (unavailable && crews.length > 0), open
   });
   const close = () => { setOpen(false); setTarget(null); setInitialPlace(undefined); setStreamSnapshot(undefined); };
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
@@ -174,7 +187,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     const page = props.pages?.find(item => item.id === pageId);
     const params = new URLSearchParams(location.search);
     const original = props.runtimeContext.selectedRuntimeBindingId;
-    if (page?.contextPicker && original && original !== selectedBot.runtimeBindingId && !params.has('runtimeBindingId') && !params.has('account')) {
+    if (page?.contextPicker && original && !params.has('runtimeBindingId') && !params.has('account')) {
       params.set('runtimeBindingId', original);
     }
     writeBubbleReturn({ path: location.pathname + (params.size ? '?' + params : ''), label: page?.navLabel ?? page?.title ?? 'previous page', overlay,
@@ -205,11 +218,15 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     selectedBindingId={selectedBot?.runtimeBindingId ?? ''}
     choose={member => {
       const bot = bots?.find(item => item.runtimeBindingId === member.bindingId);
-      if (bot) { remember(bot); setTarget(bot); setInitialPlace(undefined); }
+      if (bot) {
+        remember(bot);
+        setTarget(bot);
+        setInitialPlace(open ? status?.display ?? initialPlace : undefined);
+      }
     }}
     trigger={<button type="button" className={inWindow ? 'remote-window-target' : 'remote-pick'}
       title={'Switch Remote Bot · ' + account} aria-label={'Switch Remote Bot, ' + account}>
-      {inWindow && <strong>{account}</strong>}<ChevronDown size={14} aria-hidden="true" />
+      {inWindow && <strong>Bot · {account}</strong>}<ChevronDown size={14} aria-hidden="true" />
     </button>} />;
   const launcherButton = <div className="remote-launch">
     <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'}
@@ -228,7 +245,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
         <small>{account} · <span className={`pref-remote-state is-${tone}`}>{stateLabel}</span></small>
       </span>
     </button>
-
+    {accounts && crews.length > 0 && picker(false)}
   </div>;
   return (
     <OverlayContext.Provider value={controls}><WhatsAppWebBackNavigation>
@@ -242,7 +259,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
             <WhatsAppWebFloatingWindow
               status={status}
               selectedBot={selectedBot}
-              picker={accounts ? picker(true) : <strong>{account}</strong>}
+              picker={accounts ? picker(true) : <strong>Bot · {account}</strong>}
               stateLabel={stateLabel}
               onClose={close}
               onStatus={updateStatus}

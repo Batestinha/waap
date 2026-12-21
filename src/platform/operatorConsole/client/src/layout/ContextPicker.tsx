@@ -10,7 +10,7 @@ import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';
 const standing = { employer: 'Employer', worker: 'Worker', solo: 'Solo bot' };
 
 type Choice =
-  | { mode: 'crew'; choose: (crew: ContextCrew) => void }
+  | { mode: 'crew'; onAll?: (() => void) | undefined; choose: (crew: ContextCrew) => void }
   | { mode: 'account'; choose: (member: ContextMember) => void; idle: WhatsAppAccountGroup[]; selectAccount: (account: WhatsAppAccountGroup) => void }
   | { mode: 'remote'; choose: (member: ContextMember) => void };
 
@@ -57,6 +57,8 @@ export function ContextPicker(props: Choice & {
     <SearchField autoFocus={!phone} allowClear placeholder="Find a crew or bot" aria-label="Find a crew or bot"
       value={query} onChange={event => setQuery(event.target.value)} />
     <div className="context-picker-list">
+      {props.mode === 'crew' && props.onAll && matches('All owners') &&
+        option('all', 'All owners', 'Crews and solo bots', <Users size={22} />, !props.selectedBindingId, props.onAll)}
       {rows.map(({crew, members}) => {
         if (props.mode === 'crew') {
           const first = crew.members[0]!;

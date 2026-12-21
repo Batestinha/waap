@@ -45,9 +45,7 @@ export function CrewsPage(props: RoutedPageProps) {
 }
 
 function CrewRoster(props: RoutedPageProps) {
-  const [all,setAll]=useState(false);
-  const binding=props.runtimeContext.selectedRuntimeBindingId;
-  const activeCrew=props.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===binding)?.crew?.crewId;
+  const [activeCrew, filterCrew] = useState('');
   const { toast } = useFeedback();
   const [params, setParams] = useSearchParams();
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('crew.overview', {}, props.refreshKey, props.onAuthLost);
@@ -114,7 +112,7 @@ function CrewRoster(props: RoutedPageProps) {
       <Button onClick={() => select()}>Roster</Button>
       <PageViewSelector label="Bot view" value={tab} options={[
         { value: 'overview', label: 'Overview' }, { value: 'crews', label: 'Crews' },
-        { value: 'units', label: 'Units' }, { value: 'coverage', label: 'Coverage' }
+        { value: 'units', label: 'Management Units' }, { value: 'coverage', label: 'Coverage' }
       ]} onChange={next => setParams({ botId: bot.id, tab: next })} />
       {tab === 'crews' ? <Section title="Crews">
         {overview.crews.map(c => <EntityRow key={c.id} title={c.name || members(c).map(nameOf).join(' + ')}
@@ -174,7 +172,7 @@ function CrewRoster(props: RoutedPageProps) {
             {solo ? <Button busy={busy} onClick={() => void change('crew.create', { employerBindingId: solo.id }).then(() => select())}>Create crew with this bot</Button> : null}
           </Section> },
           ...(crew ? [
-            { value: 'units', label: 'Units', children: <UnitLinks data={data} path={profilesPath} crewId={crew.id} /> },
+            { value: 'units', label: 'Management Units', children: <UnitLinks data={data} path={profilesPath} crewId={crew.id} /> },
             { value: 'coverage', label: 'Coverage', children: <UnitLinks data={data} path={profilesPath} crewId={crew.id} coverage /> }
           ] : [])
     ];
@@ -194,8 +192,8 @@ function CrewRoster(props: RoutedPageProps) {
     </Space>;
   }
   const needle = search.toLocaleLowerCase().trim();
-  const visible=(bot:DirectoryBot)=>all || !binding || (activeCrew ?
-    overview.crews.some(c=>c.id===activeCrew && members(c).some(m=>botFor(m)?.id===bot.id)) : accountFor(bot)?.bindingId===binding);
+  const visible = (bot: DirectoryBot) => !activeCrew ||
+    overview.crews.some(c => c.id === activeCrew && members(c).some(m => botFor(m)?.id === bot.id));
   const matches = (bot: DirectoryBot) => visible(bot) && [bot.name, bot.id, bot.whatsAppAccountId, accountFor(bot)?.name, accountFor(bot)?.bindingId]
     .some(field => field?.toLocaleLowerCase().includes(needle));
   const rosterRow = (bot: DirectoryBot) => {
@@ -221,7 +219,8 @@ function CrewRoster(props: RoutedPageProps) {
       <Button variant="primary" icon={<Plus size={16} />} onClick={() => setCreate('bot')}>Create Bot…</Button>
       <Button icon={<Plus size={16} />} disabled={!options.length} onClick={() => { setAdding(''); setCrewName(''); setCreate('crew'); }}>Create Crew…</Button>
     </Space>
-    <PageViewSelector label="Show bots" value={all?'all':'crew'} options={[{value:'crew',label:'Current crew'},{value:'all',label:'All'}]} onChange={v=>setAll(v==='all')} />
+    <ComboBox aria-label="Filter roster by crew" value={activeCrew} onChange={filterCrew}
+      options={[{ value: '', label: 'All' }, ...overview.crews.map(c => ({ value: c.id, label: c.name || members(c).map(nameOf).join(' + ') }))]} />
     <PageViewSelector label="Roster view"  value={view} options={[{ value: 'bot', label: 'By Bot' }, { value: 'crew', label: 'By Crew' }]}
       onChange={v => { setView(v); localStorage.setItem('waap.roster.view', v); }} />
     <PageSearch query={search} onQuery={setSearch} label="Find a crew, bot or account" />
@@ -246,14 +245,14 @@ function CrewRoster(props: RoutedPageProps) {
         </>}
       </Section>
     </ConfirmationDialog>}
-    {view === 'bot' ? <div className="m-list roster-identities">{data.bots.filter(matches).map(rosterRow)}</div> : overview.crews.filter(c=>all||!binding||c.id===activeCrew).map(crew => {
+    {view === 'bot' ? <div className="m-list roster-identities">{data.bots.filter(matches).map(rosterRow)}</div> : overview.crews.filter(c=>!activeCrew||c.id===activeCrew).map(crew => {
       const bots = members(crew).flatMap(binding => botFor(binding) ?? []);
       if (needle && !matchesCrew(crew) && !bots.some(matches)) return null;
       return <Section key={crew.id} title="Crew" flush>
         <div className="m-list roster-identities roster-crew">
           <EntityRow title={crew.name ?? (bots.map(b => b.name).join(' + ') || 'Review crew')} leading={<RowIcon><Users size={18} /></RowIcon>}
             subtitle="Members, assignments, coverage and handover" onClick={() => select(crew.id)} />
-          <details className="pref-expander"><summary>{bots.length} {bots.length === 1 ? 'Member' : 'Members'} and Assigned Units</summary>
+          <details className="pref-expander"><summary>{bots.length} {bots.length === 1 ? 'Member' : 'Members'} and Assigned Management Units</summary>
             {bots.map(rosterRow)}<UnitLinks data={data} path={profilesPath} crewId={crew.id} />
           </details>
         </div>

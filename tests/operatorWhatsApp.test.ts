@@ -675,6 +675,10 @@ describe('operator WhatsApp boundaries',() => {
     const modules=createDefaultOperatorConsoleModules();
     const original=modules.flatMap(module => module.manifest.pages);
     const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
+    for (const [id, pageContext] of Object.entries({crews:'general', 'whatsapp-accounts-providers':'general', scopes:'crew', 'chat-archive':'crew', 'whatsapp-web':'bot', 'work-queues':'bot', 'language-packs':'bot'})) {
+      expect(pages.find(page => page.id === id)).toMatchObject({ pageContext });
+    }
+    expect(pages.find(page => page.id === 'scopes')).toMatchObject({ title: 'Management Units', navLabel: 'Management Units' });
     expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','native-ui','bots','plugins','installation','operations']));
     expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['operator-notifications']);
     const workspaces = new Map(pages.flatMap(page => page.workspace ? [[page.workspace.label, page.workspace.order] as const] : []));

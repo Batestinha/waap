@@ -102,7 +102,11 @@ export function ConversationsPage(props: RoutedPageProps) {
   const employer = crew?.bindingId ?? '';
   const [params, setParams] = useSearchParams();
   const prefs=useOperatorChoices();
-  const used=(id:string)=>{if(id) prefs?.remember('bot/'+crewId,id);};
+  const used = (id: string) => {
+    if (!id || !employer) return;
+    prefs?.remember('crew', employer);
+    prefs?.remember('bot/' + crewId, id);
+  };
   const inboxKey='inbox/'+crewId;
   const preferredInbox=prefs?.choices[inboxKey];
   const exclusive=params.get('exclusive') ?? (params.has('chatId') ? '' : props.runtimeContext.state?.bots.some(b=>b.runtimeBindingId===preferredInbox && b.crew?.crewId===crewId) ? preferredInbox ?? '' : '');

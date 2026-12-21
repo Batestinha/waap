@@ -4,7 +4,7 @@ const choicesPath='/api/v1/operator-console/choices';
 export function useOperatorChoices(){ return useContext(AccountContext); }
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { LauncherState, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
+import type { NativeUiPlace, LauncherState, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import type { AsyncState } from '../components/AsyncState';
 import { useOptionalPageData } from './hooks';
 import { accountNavigationParams, resolveAccountSelection } from './accountSelection';
@@ -12,6 +12,7 @@ import { selectAccountRuntime, whatsAppAccountGroups, type WhatsAppAccountGroup 
 
 const STORAGE_KEY = 'operator-console.selectedAccountId';
 interface AccountContextValue {
+  remotePlace: { current: NativeUiPlace | undefined };
   choices:Record<string,string>;
   remember:(key:string,value:string)=>void;
   chatSender:string;
@@ -41,6 +42,7 @@ export function AccountContextProvider(props: {
   const navigate = useNavigate();
   const [rememberedId, setRememberedId] = useState(() => { try { return localStorage.getItem(STORAGE_KEY) ?? ''; } catch { return ''; } });
   const params = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const remotePlace = useRef<NativeUiPlace | undefined>(undefined);
   const [choices,setChoices]=useState<Record<string,string>>({});
   const [chatSender,setChatSender]=useState('');
   const pending=useRef(Promise.resolve());
@@ -61,7 +63,23 @@ export function AccountContextProvider(props: {
     window.addEventListener('focus',load);
     return ()=>{active=false; window.removeEventListener('focus',load);};
   },[]);
-  const preferred=accounts.find(a=>a.runtimes.some(r=>r.runtimeBindingId===choices.crew));
+  // Suggestions seed a page once. Changes from another tab or the floating
+  // viewer must never retarget the mounted page.
+  const page = props.pages.find(item => item.path === location.pathname);
+  const local = useRef({ path: '', binding: '' });
+  const explicit = params.has('account') || params.has('session') || params.has('runtimeBindingId');
+  if (local.current.path !== location.pathname || explicit) {
+    local.current = { path: location.pathname, binding: params.get('runtimeBindingId') ?? '' };
+  }
+  if (!explicit && !local.current.binding && page?.contextPicker && accounts.length) {
+    const bots = props.runtimeContext.state?.bots ?? [];
+    const anchor = bots.find(b => b.runtimeBindingId === choices.crew);
+    const key = anchor?.crew?.crewId ?? anchor?.runtimeBindingId;
+    const last = bots.find(b => b.runtimeBindingId === choices['bot/' + key] && (b.crew?.crewId ?? b.runtimeBindingId) === key);
+    local.current.binding = (page.contextPicker === 'account' ? last?.runtimeBindingId : '') ||
+      anchor?.runtimeBindingId || props.runtimeContext.selectedRuntimeBindingId;
+  }
+  const preferred = accounts.find(a => a.runtimes.some(r => r.runtimeBindingId === local.current.binding));
   const selectedAccount = resolveAccountSelection(accounts, params, preferred?.id ?? rememberedId, props.runtimeContext.selectedRuntimeBindingId);
   const selectedRuntimeBindingId = settingsPage
     ? (selectedAccount ? selectAccountRuntime(selectedAccount.runtimes)?.runtimeBindingId ?? '' : '')
@@ -94,11 +112,12 @@ export function AccountContextProvider(props: {
   const selectAccount = (account: WhatsAppAccountGroup, settings = false, extra?: Record<string, string>) => {
     const binding=selectAccountRuntime(account.runtimes)?.runtimeBindingId;
     const member=props.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===binding);
-    if(binding && member) {
+    if(binding && member && location.pathname !== settingsPage?.path) {
       remember('crew',member.crew?.employerBindingId ?? binding);
       if(extra?.crewOnly!=='yes') remember('bot/'+(member.crew?.crewId ?? binding),binding);
     }
     const next = accountNavigationParams(params, account, selectedAccount?.id !== account.id);
+    if (page?.id === 'whatsapp-web' && remotePlace.current) next.set('place', remotePlace.current);
     for (const [key, value] of Object.entries(extra ?? {})) if(key!=="crewOnly") next.set(key, value);
     const needsSetup = account.runtimeCount === 0;
     const pathname = (settings || needsSetup) && settingsPage ? settingsPage.path : location.pathname;
@@ -112,7 +131,7 @@ export function AccountContextProvider(props: {
     const next = new URLSearchParams({ session: sessionId, tab: 'linked', device });
     navigate({ pathname: settingsPage?.path ?? location.pathname, search: next.toString() });
   };
-  return <AccountContext.Provider value={{ choices,remember,chatSender,setChatSender,state, accounts, selectedAccount, settingsPage, runtimeContext, selectAccount, selectLinkSession, refresh }}>
+  return <AccountContext.Provider value={{ remotePlace,choices,remember,chatSender,setChatSender,state, accounts, selectedAccount, settingsPage, runtimeContext, selectAccount, selectLinkSession, refresh }}>
     {props.children(runtimeContext)}
   </AccountContext.Provider>;
 }
