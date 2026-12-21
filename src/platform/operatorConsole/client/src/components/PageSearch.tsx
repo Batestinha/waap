@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { useHeaderSlot } from '../layout/HeaderSlots';
 
 export function PageChrome({ actions, controls }: { actions?: ReactNode; controls?: ReactNode }) {
-  const toolbar = useHeaderSlot('chrome');
+  const toolbar = useHeaderSlot('workspaceActions');
   const panel = useHeaderSlot('filters');
   return <>{toolbar ? createPortal(actions, toolbar) : actions}{panel ? createPortal(controls, panel) : controls}</>;
 }
@@ -14,7 +14,7 @@ export function PageSearch({ query, onQuery, label, actionLabel, actions, contro
   actionLabel?: string | undefined;
   actions?: ReactNode; controls?: ReactNode | undefined;
 }) {
-  const toolbar = useHeaderSlot('chrome');
+  const toolbar = useHeaderSlot('workspaceActions');
   const searchAction = useHeaderSlot('searchAction');
   const [search, setSearch] = useState(false);
   const closeSearch = () => {

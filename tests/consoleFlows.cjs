@@ -71,14 +71,14 @@ fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{
 async function checkSidebarBrand(page) {
   assert(await page.$eval('#operator-sidebar [data-ui=adwaita-headerbar]', header => {
     const title = header.querySelector('.operator-product-name');
-    const menu = header.querySelector('[data-adwaita-header=end] [data-main-menu]');
+    const menu = document.querySelector('[data-workspace-area=main] > [data-ui=adwaita-headerbar] [data-adwaita-header=end] [data-main-menu]');
     const bounds = header.getBoundingClientRect();
     const mark = header.querySelector('.operator-sidebar-brand svg')?.getBoundingClientRect();
     const text = title.getBoundingClientRect();
     const button = menu.getBoundingClientRect();
-    return mark?.width === 24 && mark.right <= text.left && title.textContent === 'WAAP' && text.width > 0 && text.right + 16 <= button.left && bounds.right - button.right < 24
-      && button.right <= bounds.right && button.bottom <= bounds.bottom;
-  }), 'sidebar title and main menu fit on one row');
+    return mark?.width === 24 && mark.right <= text.left && title.textContent === 'WAAP' && text.width > 0 && text.right <= bounds.right
+      && button.left >= bounds.right && button.right <= innerWidth && button.bottom <= bounds.bottom;
+  }), 'brand stays in the sidebar and the window menu fits at the end of the main header');
 }
 
 function devicePoolFixtures() {
@@ -250,6 +250,9 @@ async function run(browser,width,lang){
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml','ttf':'font/ttf'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
+    if(process.env.LAYOUT_AUDIT && f==='api/v1/dovecote/inventory') payload={numbers:[
+      {id:'sample1',number:'+10000000001',label:'Service line',accountId:null,onCard:true,lifecycle:'active'}
+    ]};
     if(process.env.DEVICE_POOL){
       const pool=devicePoolFixtures();
       if(f==='api/v1/primary-device/status')payload=pool;
@@ -387,6 +390,21 @@ async function run(browser,width,lang){
     assert(previous.includes('Moved to WhatsApp Business') && !previous.includes('Birch'));
     assert.equal(await page.$('#pool-10whatsapp1 button'),null);
     assert(await page.$('#pool-10business1 button'));
+    const windowHeader = '[data-workspace-area=main] > [data-ui=adwaita-headerbar], .operator-phone-app-bar';
+    assert(await page.$eval(windowHeader, h => {
+      const action = h.querySelector('[data-primary-action]');
+      return h.querySelector('h1')?.getClientRects().length && action?.title && h.querySelectorAll('[data-primary-action]').length===1
+        && !h.querySelector('[role=tablist], [role=radiogroup], [role=combobox], [aria-label="Refresh status"]');
+    }), 'Page title and primary action stay in the window header');
+    assert.equal(await page.$$eval('.workspace-views [role=radio]',els=>els.length),4);
+    assert.equal(await page.$('.pref-bottom:not(:empty)'),null);
+    if(width>=992) assert(await page.$('.operator-page-tools [aria-label="Refresh status"]'));
+    await page.focus('.workspace-views [role=radio][aria-checked=true]');
+    await page.keyboard.press('End');
+    await page.waitForFunction(()=>new URL(location.href).searchParams.get('view')==='activity',{timeout:3000});
+    assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),'Activity');
+    await page.keyboard.press('Home');
+    await page.waitForSelector('.pool-next',{visible:true,timeout:3000});
     await snapshot('pool');
     const change=async label=>{
       await page.evaluate(label=>{
@@ -451,6 +469,8 @@ async function run(browser,width,lang){
     return;
   }
   if (process.env.SWITCHER) {
+    // Two independent crews make the context switcher available. One crew is a static label.
+    for(const bot of bots) delete bot.crew;
     fixtures.status = {...fixtures.status,state:'stopped',settings:{overlayEnabled:true,defaultMode:'view_only'}};
     fixtures.appearance.desktop.theme='dark';
     const phone = width<992;
@@ -465,12 +485,12 @@ async function run(browser,width,lang){
     const picker='.context-picker-panel';
     const closePicker=async()=>{await page.keyboard.press('Escape');await wait()};
     await go('/chats?inbox=list');
-    if(phone) {await openPageActions();await wait()}
     await visible(trigger);
+    assert(await page.$('.workspace-scope .operator-context-switcher'));
     await snap('sidebar');
     if(baseline){await browserContext.close();return;}
-    await visible(launch);
     if(!phone) {
+      await visible(launch);
       const bounds=await page.evaluate(()=>{
         const footer=document.querySelector('.pref-account');
         const sidebar=document.querySelector('#operator-sidebar');
@@ -481,13 +501,15 @@ async function run(browser,width,lang){
     }
     await click(trigger);
     await snap('crews');
-    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
+    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),2);
     await page.type(picker+' input','Birch');
+    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
     await page.keyboard.press('ArrowDown');
     assert(await page.evaluate(()=>document.activeElement.matches('.context-choice')));
     await closePicker();
     assert(await page.evaluate(s=>document.activeElement.matches(s),trigger));
     const original=page.url();
+    if(phone) {await openPageActions();await wait();await visible(launch)}
     await click('.remote-pick');
     await snap('bots');
     await click('.context-choice:last-child');
@@ -495,25 +517,25 @@ async function run(browser,width,lang){
     await click(launch);
     const target='.remote-window-target';
     await visible(target);
-    assert.equal(await page.$eval(target,el=>el.innerText),'Birch');
+    assert.match(await page.$eval(target,el=>el.innerText),/Birch$/);
     assert.equal(page.url(),original);
     await click(target);
     await snap('window');
     await click('.context-choice');
-    assert.equal(await page.$eval(target,el=>el.innerText),'Alba');
+    assert.match(await page.$eval(target,el=>el.innerText),/Alba$/);
     await click(target);
     await click('.context-choice:last-child');
     await click('[aria-label="Minimize WhatsApp Remote overlay"]');
     await go('/operator-notifications');
-    assert.equal(await page.$eval(target,el=>el.innerText),'Birch');
+    assert.match(await page.$eval(target,el=>el.innerText),/Birch$/);
     await click('[aria-label="Restore WhatsApp Remote overlay"]');
     await click('[aria-label="Close WhatsApp Remote overlay"]');
     if(phone){await page.waitForSelector(target,{hidden:true,timeout:1500});await openPageActions();await wait()}
     await visible(launch);
-    assert.match(await page.$eval(launch,el=>el.innerText),/Alba/);
+    assert.match(await page.$eval(launch,el=>el.innerText),/Birch/, 'Remote remembers the selected crew');
     if (!phone) {
       await go('/operations/work');
-      assert.match(await page.$eval(trigger,el=>el.innerText),/Switch Bot/);
+      assert.match(await page.$eval(trigger,el=>el.getAttribute('aria-label')),/Switch Bot/);
       await click(trigger);
       await snap('account');
       await page.type(picker+' input','missing');
@@ -591,7 +613,6 @@ async function run(browser,width,lang){
     const tiles = () => page.$$eval('.waaps-tile', rows=>rows.map(row=>new URL(row.href).searchParams.get('plugin')));
     const original = await tiles();
     for (const order of ['Z to A','A to Z']) {
-      if (await page.$('.operator-phone-app-bar')) await openPageActions();
       await click('[aria-label="Plugin filters"]');
       await page.locator('::-p-text(Sort by name '+order+')').click();
       await wait(300);
@@ -963,7 +984,7 @@ async function run(browser,width,lang){
     for(const box of boxes) await box.click();
     assert.match(await screen('selection'),/2 selected/);
     await clickText('Assign To…');
-    assert.match(await screen('assign-many'),/Assign 2 Units/);
+    assert.match(await screen('assign-many'),/Assign 2 Management Units/);
     await page.click('[aria-label="Responsible party"]');
     await page.waitForSelector('[role=option]',{visible:true});
     await page.click('[role=option]');
@@ -1154,7 +1175,8 @@ async function run(browser,width,lang){
     await visible('.profile-reply-preview strong');
     // The old page opens the Replies tab of the profile, inside its unit.
     assert.equal(new URL(page.url()).searchParams.get('scopeTab'),'replies');
-    assert.equal(await page.$eval('.profile-sections [role=tab][aria-selected=true]',el=>el.innerText.trim()),'Replies');
+    assert.equal(await page.$('[role=tabpanel] [role=tablist]'),null);
+    assert.equal(await page.$eval('.profile-sections [role=combobox][aria-label="Profile section"]',el=>el.innerText.trim()),'Replies');
     await page.$eval('.profile-reply-preview strong',el=>el.scrollIntoView({block:'center'}));
     assert(await page.$eval('.profile-reply-preview strong',el=>{
       const r=el.getBoundingClientRect();
@@ -1789,16 +1811,18 @@ async function run(browser,width,lang){
   if(!baseline){
     assert.match(reply,/Send as\s*Birch\s*Alba is not in this group/);
     const crewPicker = '.operator-context-switcher';
-    if (width <= 760) { await go('/chats?inbox=list'); await openPageActions(); await wait(); }
-    await page.click(crewPicker);
-    await wait();
-    await page.focus('input[aria-label="Find a crew or bot"]');
-    await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BUTTON');
-    await shot('context');
-    await cancel();
-    assert(await page.evaluate(selector => document.activeElement.matches(selector), crewPicker));
-    if (width <= 760) { await cancel(); await go('/chats?chatId=club%40g.us'); await wait(); }
+    if (width <= 760) { await go('/chats?inbox=list'); await wait(); }
+    if (await page.$(crewPicker)) {
+      await page.click(crewPicker);
+      await wait();
+      await page.focus('input[aria-label="Find a crew or bot"]');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BUTTON');
+      await shot('context');
+      await cancel();
+      assert(await page.evaluate(selector => document.activeElement.matches(selector), crewPicker));
+    } else assert(await page.$('.workspace-scope .context-static'));
+    if (width <= 760) { await go('/chats?chatId=club%40g.us'); await wait(); }
   }
   const pluginFrame = async (selector, pluginName) => {
     const actual = await page.$eval(selector, element => ({

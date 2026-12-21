@@ -1,4 +1,5 @@
-import { useFeedback, Button, ComboBox, Space, ViewTabs, BodyText, Heading } from "#ui";
+import { WorkspaceTabs } from '../../components/WorkspaceTabs';
+import { useFeedback, Button, ComboBox, Space, BodyText, Heading } from "#ui";
 import { createPortal } from 'react-dom';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import type { PluginIntegrationSection, PluginTextVariableSetOffer } from '../../../../../pluginRuntime/manager/pluginIntegrationSettings';
@@ -315,7 +316,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
       {!props.profileReplies && (phone ? searchOpen && <div ref={searchField}>{searchControl}</div>
         : props.desktopChrome && searchSlot ? createPortal(searchControl, searchSlot) : searchControl)}
       <PluginRelatedActions actions={relatedActions} profileId={props.profileId} runAction={props.runAction} />
-      {tabItems.length > 1 ? <ViewTabs className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
+      {tabItems.length > 1 ? <WorkspaceTabs label="Settings section" externalPicker={phone} className={phone ? 'plugin-config-tabs compact-section' : 'plugin-config-tabs'}
         orientation={phone ? "horizontal" : "vertical"} views={tabItems} value={activeTab} onValueChange={selectTab} /> : <div className="plugin-config-single">{tabItems[0]?.children ?? null}</div>}
     </Space>
   </ConfiguredTextContext.Provider>;

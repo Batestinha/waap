@@ -22,6 +22,7 @@ import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
 import { crewAnchor } from '../app/accountSelection';
 
+import { rootViewSlot } from './navigationPolicy';
 import { MobileSections } from './MobileSections';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { useWorkspaceOrder } from './workspaceOrder';
@@ -54,7 +55,8 @@ export function OperatorLayout(props: {
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const [menuActionsSlot, setMenuActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
-  const [chromeSlot, setChromeSlot] = useState<HTMLElement | null>(null);
+  const [viewsSlot, setViewsSlot] = useState<HTMLElement | null>(null);
+  const [workspaceActions, setWorkspaceActions] = useState<HTMLElement | null>(null);
   const [searchActionSlot, setSearchActionSlot] = useState<HTMLElement | null>(null);
   const [filtersSlot, setFiltersSlot] = useState<HTMLElement | null>(null);
   const [searchSlot, setSearchSlot] = useState<HTMLElement | null>(null);
@@ -87,12 +89,11 @@ export function OperatorLayout(props: {
     return () => { observer.disconnect(); actions.disconnect(); };
   }, [isMobile]);
   const slots = useMemo(() => ({
-    switcher, selection: selectionSlot, actions: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, chrome: chromeSlot,
+    switcher, views: viewsSlot, selection: selectionSlot, primary: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, workspaceActions,
     searchAction: searchActionSlot,
     filters: filtersSlot, search: searchSlot, banner: bannerSlot,
-    openOptions: compactMenu ? () => setMainMenuOpen(true) : undefined,
     dismissMenu: compactMenu ? () => setMainMenuOpen(false) : undefined,
-  }), [switcher, selectionSlot, actionsSlot, menuActionsSlot, toolsSlot, chromeSlot, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
+  }), [switcher, selectionSlot, actionsSlot, menuActionsSlot, toolsSlot, viewsSlot, workspaceActions, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
   const location = useLocation();
   useEffect(() => setMainMenuOpen(false), [location.key, compactMenu]);
   const navigate = useNavigate();
@@ -360,7 +361,6 @@ export function OperatorLayout(props: {
       open: mainMenuOpen, setOpen: setMainMenuOpen,
       content: <div className="operator-compact-menu">
         <div ref={setMenuActionsSlot} />
-        <div ref={setChromeSlot} />
         <div ref={setToolsSlot} />
         {!machineRead && <NotificationBell pages={props.pages} isMobile menuItem />}
       </div>,
@@ -369,6 +369,8 @@ export function OperatorLayout(props: {
   if (accountHome && params.has('session')) accountHome.set('session', params.get('session')!);
   const detailBack = accountDetailHasBack ? location.pathname + (accountHome?.size ? '?' + accountHome : '') : parent;
   const workspaceName = activePage?.workspace?.label ?? activePage?.title ?? props.manifest.product.name;
+  // Page destinations already occupy the sidebar or bottom bar. Never stack a second switcher there.
+  const rootSlot = rootViewSlot(pageDestinations.length, Boolean(pagePicker), isDetail, !isMobile && Boolean(screens.xl));
   const sectionBar = <MobileSections key={workspaceId} sections={pageDestinations} label={pageMenuLabel} />;
   const phoneHeader = <header ref={headerRef} className="operator-phone-app-bar">
     <Button ref={workspaceTrigger} variant="text" aria-label="Open workspaces" title="Open workspaces" icon={<PanelLeft size={22} />}
@@ -379,12 +381,12 @@ export function OperatorLayout(props: {
         if (origin === detailBack) navigate(-1);
         else navigate(detailBack, { replace: true });
       }} />}
+    <div className="operator-page-actions" ref={setActionsSlot} />
     <div className="operator-phone-heading">
-      <h1 className="workspace-title">{pagePicker ? activePage?.title : workspaceName}</h1>{pagePicker}
+      <h1 className="workspace-title">{isDetail || !pageDestinations.length ? activePage?.title ?? workspaceName : workspaceName}</h1>
     </div>
     <div className="operator-phone-actions">
       <div className="operator-header-search-action" ref={setSearchActionSlot} />
-      <div className="operator-page-actions" ref={setActionsSlot} />
       {accountMenu}
     </div>
   </header>;
@@ -416,13 +418,13 @@ export function OperatorLayout(props: {
           </footer>}
         </div>,
         header: isMobile ? phoneHeader : <AdwaitaHeaderBar headerRef={headerRef}
-          title={<><div className="pref-switcher" ref={setSwitcher} /><div className="page-context">{adwaitaTitle}{pagePicker}</div></>}
+          title={<>{rootSlot === 'header' && <div className="pref-switcher" ref={setSwitcher} />}
+            <div className="page-context">{adwaitaTitle}</div></>}
           start={<>
             {sidebarToggle}
             {detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={18} />}
               onClick={() => origin === detailBack ? navigate(-1) : navigate(detailBack, { replace: true })} />}
             <div className="operator-page-actions" ref={setActionsSlot} />
-            <div className="operator-chrome-actions" ref={setChromeSlot} />
           </>}
           end={<>
             <div className="operator-header-search-action" ref={setSearchActionSlot} />
@@ -434,6 +436,11 @@ export function OperatorLayout(props: {
       }}
       chromePanel={<div className="operator-chrome-panel">
         <div className="operator-adwaita-banner operator-page-banner" ref={setBannerSlot} />
+        <div className="operator-page-tools">
+          {pagePicker && <div className="workspace-scope">{pagePicker}</div>}
+          <div className="workspace-views pref-switcher" ref={setViewsSlot} />
+          <div className="operator-chrome-actions" ref={setWorkspaceActions} />
+        </div>
         {!isMobile && <div className="operator-desktop-search" ref={setSearchSlot} />}
         <div className="operator-desktop-filters" ref={setFiltersSlot} />
       </div>}>
@@ -455,7 +462,7 @@ export function OperatorLayout(props: {
         {props.children}
       </Content>
       <div className="pref-selection-slot" ref={setSelectionSlot} />
-      {isMobile && <div className="pref-switcher pref-bottom" ref={setSwitcher} />}
+      {rootSlot === 'bottom' && <div className="pref-switcher pref-bottom" ref={setSwitcher} />}
     </WorkspaceShell>
     {drawer}
     {ordering && <DialogPanel open title="Navigation Preferences" onDismiss={() => setOrdering(false)}>

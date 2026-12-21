@@ -1,10 +1,11 @@
+import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { PageSearch } from '../../components/PageSearch';
 import { PeopleFilters, namedProfiles, clearPeopleFilters } from '../../components/PeopleFilters';
 import { ConversationLanguage } from '../runtime/LanguagePage';
 import { ContextualExtensions } from '../plugins/ConsoleExtensions';
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import {
-  Alert, Button, Card, Accordion, Empty, DialogPanel, Segmented, ComboBox, Space, LoadingIndicator, DataTable, ViewTabs, Tag, Tooltip,
+  Alert, Button, Card, Accordion, Empty, DialogPanel, Segmented, ComboBox, Space, LoadingIndicator, DataTable, Tag, Tooltip,
   BodyText, Heading, useBreakpoint,
 } from '#ui';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -181,7 +182,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
       <div><dt>Primary device address book</dt><dd>No device readback available</dd></div>
       <div><dt>Wrote privately to</dt><dd>{data.bots.filter(bot => selectedPerson.privateInboundTo.includes(bot.bindingId)).map(bot => bot.name).join(', ') || 'No recorded inbound message'}</dd></div>
     </dl> : null}
-    <ViewTabs value={params.get('detailTab') ?? 'profiles'} onValueChange={tab => updateQuery('detailTab', tab)} views={[
+    <WorkspaceTabs label="Chat details" value={params.get('detailTab') ?? 'profiles'} onValueChange={tab => updateQuery('detailTab', tab)} views={[
       { key: 'profiles', label: 'Management unit', children: selectedChat
         ? <Space direction="vertical" className="full-width">
             {selectedChat.chat.former ? <Alert tone="info" withIcon title={formerLine(selectedChat.chat, data.bots)} /> : null}
