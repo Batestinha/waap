@@ -507,7 +507,8 @@ export function WhatsAppRemoteViewer(props: {
       {status?.running && connection && !props.paused && <WhatsAppWebTools key={'tools:' + viewerId + connection + status.display}
         viewerId={viewerId} controller={canSendInput} imageClipboard={capabilities.imageClipboard} android={onDevice}
         surface={frameBoxRef.current} />}
-      <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId} enabled={canSendInput}
+      <WhatsAppWebFileTransfer files={status?.files} viewerId={viewerId}
+        enabled={canSendInput && (!onDevice || status?.deviceControl !== false)}
         android={onDevice && capabilities.fileDrop} />
       {controlLock && !controlledHere ? <Tooltip title={controlLock}><span className="whatsapp-web-control-elsewhere" role="status" aria-label={controlLock}><Lock size={14} /></span></Tooltip>
         : controlledElsewhere ? (

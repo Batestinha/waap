@@ -88,6 +88,85 @@ describe('PrimaryDeviceViewportEngine', () => {
     ]);
   });
 
+  it('waits for Android to prove the account before taking requested control', async () => {
+    const fake = fakeDevice();
+    fake.state({ state: 'showing' });
+    const host = fakeHost(() => 'viewer-a');
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', host);
+    await engine.control(1);
+    await engine.open({});
+    expect(fake.device.viewportControl).not.toHaveBeenCalled();
+    fake.state({ state: 'busy' });
+    fake.state({ state: 'shown' });
+    fake.state({ state: 'shown' });
+    await vi.waitFor(() => expect(engine.status().deviceControl).toBe(true));
+    expect(fake.device.viewportControl).toHaveBeenCalledExactlyOnceWith(ID, true);
+    expect(host.error).not.toHaveBeenCalled();
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  it('cancels a pending Interact request when the viewer returns to view only', async () => {
+    const fake = fakeDevice();
+    let controller: string | null = 'viewer-a';
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', fakeHost(() => controller));
+    await engine.open({});
+    fake.state({ state: 'showing' });
+    await engine.control(1);
+    controller = null;
+    await engine.control(2);
+    fake.state({ state: 'shown' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fake.device.viewportControl).not.toHaveBeenCalled();
+    expect(engine.status().deviceControl).toBe(false);
+  });
+
+  it('handles a recheck that started before its stream notification arrived', async () => {
+    const fake = fakeDevice();
+    const host = fakeHost(() => 'viewer-a');
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', host);
+    await engine.open({});
+    fake.device.viewportControl.mockRejectedValueOnce(new PrimaryDeviceRequestError(409, 'not-shown', 'still checking'));
+    await engine.control(1);
+    expect(host.error).not.toHaveBeenCalled();
+    fake.state({ state: 'showing' });
+    fake.state({ state: 'shown' });
+    await vi.waitFor(() => expect(engine.status().deviceControl).toBe(true));
+    expect(fake.device.viewportControl).toHaveBeenCalledTimes(2);
+    fake.state({ control: false, state: 'showing' });
+    fake.state({ state: 'shown' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fake.device.viewportControl).toHaveBeenCalledTimes(2);
+  });
+
+  it('also resumes if Android finished its recheck before the control rejection arrived', async () => {
+    const fake = fakeDevice();
+    const host = fakeHost(() => 'viewer-a');
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', host);
+    await engine.open({});
+    fake.device.viewportControl.mockImplementationOnce(async () => {
+      fake.state({ state: 'showing' });
+      fake.state({ state: 'shown' });
+      throw new PrimaryDeviceRequestError(409, 'not-shown', 'still checking');
+    });
+    await engine.control(1);
+    await vi.waitFor(() => expect(engine.status().deviceControl).toBe(true));
+    expect(fake.device.viewportControl).toHaveBeenCalledTimes(2);
+    expect(host.error).not.toHaveBeenCalled();
+  });
+
+  it('keeps genuine pinning failures visible and does not retry them automatically', async () => {
+    const fake = fakeDevice();
+    const host = fakeHost(() => 'viewer-a');
+    const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', host);
+    await engine.open({});
+    fake.device.viewportControl.mockRejectedValueOnce(new PrimaryDeviceRequestError(409, 'not-locked', 'pin failed'));
+    await engine.control(1);
+    expect(host.error).toHaveBeenCalledWith('pin failed');
+    fake.state({ state: 'shown' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fake.device.viewportControl).toHaveBeenCalledTimes(1);
+  });
+
   it('takes control again on input after the sidecar let go of an idle viewer', async () => {
     const fake = fakeDevice();
     const engine = new PrimaryDeviceViewportEngine(fake.device, '491511234567', fakeHost(() => 'viewer-a'));
