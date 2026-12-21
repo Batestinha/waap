@@ -355,7 +355,7 @@ export function WhatsAppRemoteViewer(props: {
   }, [viewerId, connection]);
 
   useEffect(() => {
-    // Interact can be granted only after the server has seen this viewer return to the foreground.
+    // Control and media both require the server to acknowledge a foreground viewer.
     setVisibilityReady(false);
     scheduleResizeRef.current?.();
   }, [viewerVisible]);
@@ -500,7 +500,7 @@ export function WhatsAppRemoteViewer(props: {
         onChange={value => setMode(value as WhatsAppWebControlMode)}
         options={modeOptions.map(option => ({ value: option.key, icon: option.icon, label: option.label, disabled: option.disabled }))} />}
       {canSendInput ? <Tooltip title="Show keyboard"><Button variant="text" size="small" icon={<Keyboard size={16} />} aria-label="Show WhatsApp keyboard" onClick={() => focusKeyboardBridge(keyboardBridgeRef.current)} /></Tooltip> : null}
-      {((capabilities.display && displayReady) || capabilities.sound || capabilities.microphone) && connection && !props.paused
+      {((capabilities.display && displayReady) || capabilities.sound || capabilities.microphone) && connection && viewerVisible && visibilityReady
         ? <WhatsAppWebMedia key={'media:' + viewerId + connection + status?.display} viewerId={viewerId} controller={canSendInput}
             capabilities={{ ...capabilities, display: capabilities.display && displayReady }} displayStopped={displayStopped}
             target={frameBoxRef.current} events={workspaceEvents} /> : null}
