@@ -307,6 +307,42 @@ export class WhatsAppJourneys {
     this.log(`Switched Android user ${androidUser} to another WhatsApp account.`);
   }
 
+  /** Some releases follow "Delete chats" with a numbered Remove account sheet.
+   * Check its active window and exact title before touching its confirmation. */
+  private matchesRemoval(nodes: UiNode[], number: string): boolean {
+    const own = nodes.filter(n => n.pkg === this.app.pkg);
+    const titles = own.filter(n => n.id === this.app.ids + 'remove_account_bottomsheet_title');
+    const buttons = own.filter(n => n.id === this.app.ids + 'remove_account_bottomsheet_confirm');
+    if (!titles.length && !buttons.length) return false;
+    const title = titles[0]?.text.trim().replace(/[\u200e\u200f]/g, '') ?? '';
+    if (titles.length !== 1 || !/^Remove\s+\+[\d\s()-]+\?$/.test(title) || digitsOf(title) !== number ||
+        buttons.length !== 1 || buttons[0]?.text !== 'Remove account' || !buttons[0].enabled || !buttons[0].clickable) {
+      throw new JourneyError('The removal sheet does not confirm the expected number.', 'identity');
+    }
+    return true;
+  }
+
+  private async confirmLocalRemoval(androidUser: number, number: string): Promise<void> {
+    const acknowledgement = this.app.ids + 'delete_chat_acknowledgement_container';
+    const numbered = await this.ui.waitFor(nodes => {
+      if (this.matchesRemoval(nodes, number)) return true;
+      return nodes.some(n => n.pkg === this.app.pkg && n.id === acknowledgement) ? false : null;
+    }, 10_000, 'the removal confirmation', true);
+    const confirm = this.app.ids + (numbered ? 'remove_account_bottomsheet_confirm' : 'delete_chat_primary_button');
+    if (!numbered) await this.clickItem('id', acknowledgement);
+    const top = await this.ui.topActivity();
+    if (top?.user !== androidUser || !top.component.startsWith(this.app.pkg + '/')) {
+      throw new JourneyError('The active Android app changed during cleanup.', 'identity');
+    }
+    await this.ui.waitFor(nodes => {
+      if (numbered !== this.matchesRemoval(nodes, number)) throw new JourneyError('The removal sheet changed.', 'identity');
+      return nodes.some(n => n.pkg === this.app.pkg && n.id === confirm && n.enabled) || null;
+    }, 5_000, 'the confirmation to enable', true);
+    if (await this.ui.act(this.app.pkg, 'id', confirm, 'click', undefined, true) !== 'done') {
+      throw new JourneyError('Could not confirm removal in the active app.', 'identity');
+    }
+  }
+
   /**
    * Takes an account WhatsApp logged out (its number registered elsewhere, e.g. moved to the other app) out of this app,
    * so the app can hold another: its "Remove account from this device?" dialog, Remove account. The dialog shows when
@@ -326,10 +362,20 @@ export class WhatsAppJourneys {
     }
     let removing = false;
     for (let attempt = 0; attempt < 4; attempt++) {
-      const screen = await this.open(androidUser);
-      if (mode === 'single' && screen.kind !== 'logged-out') {
+      let screen = await this.open(androidUser);
+      if (mode === 'single') {
+        // A previous attempt can leave the numbered sheet open. Cancel it and prove isolation again.
+        if (!removing && this.matchesRemoval((await this.screen()).nodes, number)) {
+          await this.clickItem('id', this.app.ids + 'remove_account_bottomsheet_cancel');
+          screen = await this.expect(['logged-out'], 5_000, 'the single-account logout');
+        }
+        if (removing && (screen.kind === 'unknown' || screen.kind === 'logged-out')) {
+          // A slow reset must not cause another removal click. Wait only for evidence of an empty app.
+          screen = await this.expect(['eula', 'phone-entry', 'other-app-found', 'number-hint'], 15_000, 'the empty app after removal');
+        }
+        if (screen.kind === 'eula' && screen.addAccount) throw new JourneyError('Another account is present.', 'identity');
         if (['eula', 'phone-entry', 'other-app-found', 'number-hint'].includes(screen.kind)) return removing ? 'removed' : 'absent';
-        throw new JourneyError('Could not confirm an isolated, logged-out app.', 'identity');
+        if (screen.kind !== 'logged-out') throw new JourneyError('Could not confirm an isolated, logged-out app.', 'identity');
       }
       if (mode === 'numbered' && !removing && screen.kind !== 'account-logged-out') {
         throw new JourneyError('The numbered logout prompt changed.', 'identity');
@@ -354,20 +400,8 @@ export class WhatsAppJourneys {
             throw new JourneyError('The app did not show the single-account logout controls.', 'identity');
           }
         }
-        // An app whose only account was logged out shows "You've been logged out" instead, naming no number (12-06,
-        // Business after TB1 moved to WhatsApp). The caller moved the number away from this slot. "Delete chats" asks
-        // for an acknowledgement before its own Delete chats enables; the app then starts over at registration.
         await this.clickItem('desc', 'Delete chats');
-        const acknowledgement = this.app.ids + 'delete_chat_acknowledgement_container';
-        const confirm = this.app.ids + 'delete_chat_primary_button';
-        await this.ui.waitFor((nodes) => nodes.some((n) => n.id === acknowledgement) || null, 10_000, 'the delete-chats sheet');
-        await this.clickItem('id', acknowledgement);
-        await this.ui.waitFor((nodes) => nodes.some((n) => n.id === confirm && n.enabled) || null, 5_000, 'Delete chats to enable');
-        const top = await this.ui.topActivity();
-        if (top?.user !== androidUser || !top.component.startsWith(this.app.pkg + '/')) {
-          throw new JourneyError('The active Android app changed during cleanup.', 'identity');
-        }
-        await this.clickItem('id', confirm);
+        await this.confirmLocalRemoval(androidUser, number);
         removing = true;
         await this.ui.pause(4_000);
         continue;

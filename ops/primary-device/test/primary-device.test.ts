@@ -322,6 +322,51 @@ test("an app whose only account moved away: Delete chats, acknowledged, leaves i
   assert.deepEqual(clicks, ['desc:Delete chats', 'id:delete_chat_acknowledgement_container', 'id:delete_chat_primary_button']);
 });
 
+test('single-account removal rechecks the number in the active sheet and verifies the empty app', async () => {
+  for (const scenario of ['match', 'left-open', 'other-number', 'changed', 'wrong-user', 'add-account', 'missing-number']) {
+    let state = scenario === 'left-open' ? 'sheet' : 'logout';
+    let confirmed = 0;
+    let cancelled = 0;
+    let reads = 0;
+    const nodes = (): UiNode[] => {
+      if (state === 'logout') return [
+        node('description_text', 'Your phone number is no longer registered with WhatsApp on this phone.'),
+        node('re_login_button', 'Log back in'), node('', '', { desc: 'Delete chats', clickable: true })
+      ];
+      if (state === 'sheet') {
+        reads++;
+        const title = scenario === 'other-number' || (scenario === 'changed' && reads > 1)
+          ? 'Remove\n+351 911 111 112?' : scenario === 'missing-number' ? 'Remove?' : 'Remove\n+351 911 111 111?';
+        return [node('remove_account_bottomsheet_title', title),
+          node('remove_account_bottomsheet_confirm', 'Remove account', { clickable: true }),
+          node('remove_account_bottomsheet_cancel', 'Cancel', { clickable: true })];
+      }
+      return [node('eula_accept', 'Agree and continue'), node('title', scenario === 'add-account' ? 'Add an account' : 'Welcome')];
+    };
+    const ui = {
+      startApp: async () => undefined, pause: async () => undefined,
+      topActivity: async () => ({ user: scenario === 'wrong-user' && state === 'sheet' ? 0 : 10, component: 'com.whatsapp/.loginfailure.LogoutMessageActivity' }),
+      waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined) => {
+        const value = probe(nodes());
+        if (value == null) throw new Error('timed out');
+        return value;
+      },
+      act: async (_pkg: string, _kind: string, value: string, _action: string, _input: string, active: boolean) => {
+        if (state === 'logout' && value === 'Delete chats') state = 'sheet';
+        else if (state === 'sheet' && value.endsWith('/remove_account_bottomsheet_cancel')) { cancelled++; state = 'logout'; }
+        else if (state === 'sheet' && value.endsWith('/remove_account_bottomsheet_confirm') && active) { confirmed++; state = 'eula'; }
+        else return 'no-match';
+        return 'done';
+      }
+    };
+    const run = new WhatsAppJourneys(ui as unknown as Ui).removeLoggedOutAccount(10, '351911111111', 'single');
+    if (scenario === 'match' || scenario === 'left-open') assert.equal(await run, 'removed');
+    else await assert.rejects(run, JourneyError);
+    assert.equal(cancelled, Number(scenario === 'left-open'));
+    assert.equal(confirmed, Number(['match', 'left-open', 'add-account'].includes(scenario)), scenario);
+  }
+});
+
 test("settings are reached from a page that reads as home, such as a community's page the app was left on", async () => {
   // 12-07: an operator left MAG's Business on a community's page (chat rows and a menu of its own); every Primary
   // open then failed "Could not reach WhatsApp settings; it shows home", opening that page's menu over and over.

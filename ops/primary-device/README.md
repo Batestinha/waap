@@ -62,7 +62,9 @@ the private socket accepts `POST /inventory/reclaim-moved` with the old `source`
 `deleteLocalChats: true`. This permanently deletes the old app's local chats. Obtain the operator's
 approval for that specific copy first. Keep the number in the request body and out of logs.
 The service requires an isolated old slot, a matching live profile in the other app on the same
-Android user, and the single-account logout controls. If the device cannot prove the source is
+Android user, and the single-account logout controls. On versions that then show a numbered
+“Remove account” sheet, the title must match the approved number before confirmation.
+If the device cannot prove the source is
 empty, the slot stays unavailable. An ordinary logout stays reserved for the same number.
 
 **In the console.** Operations → Primary device shows the device's state, what holds it now, every
