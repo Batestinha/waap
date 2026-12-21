@@ -641,6 +641,24 @@ test('viewport: the display never changes size while WhatsApp is pinned', async 
     await sleep(100);
     assert.equal(viewport!.status().session?.control, true, 'control stays');
     assert.equal(adb.lock, 'PINNED');
+
+    const picker = { ...WHATSAPP_HOME, component: 'com.android.documentsui/.picker.PickActivity' };
+    adb.front = picker;
+    await call(socket, 'POST', `/viewport/sessions/${id}/display`, { width: 800, height: 600, density: 160 });
+    await sleep(180);
+    assert.equal(bridge.resizes.at(-1), '1124x900', 'the open document picker must keep its size');
+    assert.equal(adb.lock, 'PINNED');
+    adb.whatsapp();
+    await until('size requested while the picker was open', () => bridge.resizes.at(-1) === '900x674' && adb.lock === 'PINNED',
+      4_000, () => adb.commands.join(', '));
+
+    adb.react = command => { if (command === 'input keyevent KEYCODE_BACK') adb.whatsapp(); };
+    adb.front = picker;
+    await call(socket, 'POST', `/viewport/sessions/${id}/control`, { control: false });
+    await until('the owned document picker closed before unpinning', () => adb.lock === 'NONE');
+    const back = adb.commands.lastIndexOf('input keyevent KEYCODE_BACK');
+    assert.ok(back >= 0);
+    assert.equal(adb.commands[back + 1], 'am task lock stop');
   } finally {
     relay.stop();
     server.closeAllConnections();

@@ -21,7 +21,7 @@ import {
   type ViewportStatus,
   viewportKeyAllowed
 } from '../../primary-device-protocol/src';
-import { type AppLock, guardAction, type SystemBars } from './appLock';
+import { type AppLock, guardAction, isPinnedDocumentPicker, type SystemBars } from './appLock';
 import type { DeviceHolder } from './service';
 import { APPS } from './ui';
 
@@ -327,8 +327,8 @@ export function displayAtDensity(display: { width: number; height: number; densi
 
 /** Steps around a size change. */
 export interface DisplayChangeHooks {
-  /** Just before the size changes; true when `after` waits until Android has laid out at the new size. */
-  before(): Promise<boolean>;
+  /** Defer the fit or request that `after` wait for Android to lay out at the new size. */
+  before(): Promise<boolean | 'defer'>;
   after(): Promise<void>;
 }
 
@@ -381,12 +381,14 @@ export class DeviceDisplay {
   /** A viewer's display: its size in dp, at Android's own density. `around` runs just before the size changes and after it settled. */
   fit(display: DisplaySpec, around?: DisplayChangeHooks): Promise<void> {
     return this.enqueue(async () => {
-      this.applied = null;
       const own = await this.ownDensityOnce();
       const size = display.density === null ? display : displayAtDensity({ ...display, density: display.density }, own);
       let settle = false;
       try {
-        settle = (await around?.before()) === true;
+        const change = await around?.before();
+        if (change === 'defer') return;
+        settle = change === true;
+        this.applied = null;
         await this.resize(size.width, size.height);
         this.applied = display;
       } finally {
@@ -488,6 +490,7 @@ interface Session {
   /** A fit runs; another request during it runs once it ends, with the latest size. */
   fitting: boolean;
   refit: boolean;
+  fitDeferred: boolean;
   /** The Android user and WhatsApp app of the shown account: the display stays inside it under control. */
   app: { androidUser: number; app: App } | null;
   /** Under control: the pinned task and its guard. */
@@ -615,7 +618,7 @@ export class Viewport {
     const session: Session = {
       id: randomUUID(), number, slot: '', state: 'showing', detail: null, control: false, stream: null, draining: false,
       releaseControl: null, idle: undefined, shows: 0, showing: false, touched: false,
-      wanted: current?.number === number ? current.wanted : null, fitting: false, refit: false, pinWanted: false,
+      wanted: current?.number === number ? current.wanted : null, fitting: false, refit: false, fitDeferred: false, pinWanted: false,
       app: null, lock: null, barTouch: false
     };
     this.session = session;
@@ -701,6 +704,17 @@ export class Viewport {
     return {
       before: async () => {
         if (!session.pinWanted && this.pinState === 'unpinned') return false;
+        const lock = session.lock;
+        const app = session.app;
+        if (lock && app) {
+          const front = await this.device.appLock.foreground();
+          if (this.session !== session || session.lock !== lock) return 'defer';
+          if (isPinnedDocumentPicker(front, app.androidUser, lock.task)) {
+            session.fitDeferred = true;
+            return 'defer';
+          }
+        }
+        session.fitDeferred = false;
         lifted = true;
         this.resizing = true;
         // A guard check in progress ends first: it may pin again.
@@ -1008,13 +1022,24 @@ export class Viewport {
     session.pinWanted = false;
     this.bridge.sendInput(releaseRecord());
     clearTimeout(session.idle);
-    if (session.lock) clearInterval(session.lock.timer);
+    const lock = session.lock;
+    const app = session.app;
+    if (lock) clearInterval(lock.timer);
     session.lock = null;
     session.control = false;
     const release = session.releaseControl;
     session.releaseControl = null;
     // The device stays held until Android unpins: the next step may start another app.
-    this.unpinning = Promise.all([this.unpin(why), this.files?.close(session.id)]).then(() => undefined).finally(() => release?.());
+    const dismissPicker = async () => {
+      if (!lock || !app) return;
+      const front = await this.device.appLock.foreground();
+      if (isPinnedDocumentPicker(front, app.androidUser, lock.task)) {
+        await this.device.appLock.repair({ kind: 'back', pkg: front.pkg }, app.androidUser, app.app);
+      }
+    };
+    const unpin = dismissPicker().catch((error: Error) => this.device.journal('viewport', 'picker-close-failed', error.message))
+      .then(() => this.unpin(why));
+    this.unpinning = Promise.all([unpin, this.files?.close(session.id)]).then(() => undefined).finally(() => release?.());
     this.device.journal('viewport', 'control-ended', why);
     this.write(session, encodeViewportMessage(VIEWPORT_MESSAGE.session, Buffer.from(JSON.stringify(this.view(session)))), true);
     // Whoever controlled could have switched accounts or apps: prove the account before frames resume.
@@ -1054,6 +1079,10 @@ export class Viewport {
       const action = guardAction(front, want, lock.task, lock.strikes);
       if (action.kind === 'none') {
         lock.strikes = 0;
+        if (session.fitDeferred && front?.pkg === want.pkg && front.user === want.user && front.task === lock.task) {
+          session.fitDeferred = false;
+          this.fitLater(session);
+        }
         return;
       }
       // The pinning ended. After a soft reboot of Android (its network may stay down) WhatsApp is not
