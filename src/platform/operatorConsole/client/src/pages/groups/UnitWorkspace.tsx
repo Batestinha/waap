@@ -1,7 +1,8 @@
 import { useFeedback } from "#ui";
 import { HeaderSlot, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useState } from 'react';
-import { Alert, Button, Popover, ConfirmationDialog, Checkbox, Empty, Input, ConfirmAction, ComboBox, Space, LoadingIndicator, Switch, ViewTabs } from '#ui';
+import { Alert, Button, Popover, ConfirmationDialog, Checkbox, Empty, Input, ConfirmAction, ComboBox, Space, LoadingIndicator, Switch } from '#ui';
+import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ListFilter } from '../../components/ActionSymbols';
 import { Plus, RefreshCw } from "#ui/icons";
@@ -53,7 +54,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   page: RoutedPageProps; chatId?: string; initial?: string; identityId?: string | null | undefined
 }) {
   const selectionSlot = useHeaderSlot("selection");
-  const header = useHeaderSlot("actions");
+  const tools = useHeaderSlot("workspaceActions");
   const { data, error, reload } = useBotLibrary(page.refreshKey);
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState('');
@@ -150,11 +151,11 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
       <PageViewSelector label="Unit directory" value={awaiting ? 'unassigned' : 'managed'}
         options={[{ value: 'managed', label: 'Managed' }, { value: 'unassigned', label: 'Unassigned' }]} onChange={view => { choose([]); setSelecting(false); setParams({ view }); }} />
       <PageSearch query={search} onQuery={setSearch} label="Find a unit, bot or chat" />
-      {!awaiting && (header ? <HeaderSlot name="actions">{filters}</HeaderSlot> : filters)}
+      {!awaiting && (tools ? <HeaderSlot name="workspaceActions">{filters}</HeaderSlot> : filters)}
     </>}
     {failure && !dialog && <Alert tone="error" title={failure} />}
     {awaiting ? <>
-      {header && !chatId ? <HeaderSlot name="actions">{assignmentActions}</HeaderSlot> : assignmentActions}
+      {tools && !chatId ? <HeaderSlot name="workspaceActions">{assignmentActions}</HeaderSlot> : assignmentActions}
       {!chatId && <Section boxed><SettingRow label="Show Inactive Units"><Checkbox aria-label="Show Inactive Units" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /></SettingRow></Section>}
       {dialog && <ConfirmationDialog open title={dialog === 'personal' ? 'Create Personal Unit' : dialog === 'batch'
         ? 'Assign ' + batch.length + (batch.length === 1 ? ' Unit' : ' Units') : 'Assign ' + (target ? candidateLabel(target) : 'Unavailable Unit')}
@@ -325,7 +326,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       {u.chats.map(c => <div key={c.id}>{c.name} · {c.origin}</div>)}
     </details>
     {error && <Alert tone="error" title={error} action={<Button icon={<RefreshCw size={15} />} onClick={reload}>Refresh</Button>} />}
-    <ViewTabs value={tab} onValueChange={next => navigate(next)} views={[
+    <WorkspaceTabs label="Management Unit" value={tab} onValueChange={next => navigate(next)} views={[
       { key: 'overview', label: 'Overview', children: overview }, { key: 'profiles', label: 'Profiles', children: profiles },
       { key: 'coverage', label: 'Coverage', children: coverage }, { key: 'settings', label: 'Settings', children: policies }
     ]} />

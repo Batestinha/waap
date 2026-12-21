@@ -1,4 +1,4 @@
-import { useBreakpoint, useFeedback, Alert, Button, ConfirmAction, Space, BodyText, BodyParagraph } from "#ui";
+import { useFeedback, Alert, Button, ConfirmAction, Space, BodyText, BodyParagraph } from "#ui";
 import { ActionIcon } from '../../components/ActionIcon';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
@@ -53,8 +53,6 @@ export function PrimaryDevicePage(props: RoutedPageProps): ReactElement {
 
 type PoolView = { value: string; label: string };
 function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => void; views: PoolView[] | undefined }): ReactElement {
-  // Leave room for the open sidebar, operator menu and account actions beside all four views.
-  const wideHeader = useBreakpoint().xl;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const accounts = useAccountContext().settingsPage;
@@ -76,7 +74,7 @@ function PrimaryDeviceContent(props: { status: DeviceStatusView; reload: () => v
   const runningUsers = device?.androidUsers.filter((user) => user.running).length ?? 0;
   const deviceState = !device ? 'Device status unknown' : !device.reachable ? 'Device offline' : device.booted ? 'Device running' : 'Device starting';
   return <div className="m-page primary-device-page">
-    <PageViewSelector switcher={Boolean(wideHeader)} label="Device Pool" options={options} value={view} onChange={select} />
+    <PageViewSelector label="Device Pool" options={options} value={view} onChange={select} />
     <PageActions primary={accounts ? { id: 'connect-account', label: accounts.accountNavigation?.connectLabel ?? 'Connect Account',
       icon: <Plus size={18} />, run: () => navigate(accounts.path + '?connect=external') } : undefined} secondary={[{ id: 'refresh', label: 'Refresh status', icon: <ActionIcon name="refresh" />, run: props.reload }]} />
     <Space wrap>

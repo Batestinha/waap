@@ -1,17 +1,34 @@
 # Choosing console components
 
-Use the shared dark Ant theme and existing workspace metadata. Keep copy descriptive and give controls visible labels, accessible names and keyboard focus. Leave actions discoverable at small widths. Aim for 4.5:1 contrast for normal text and 3:1 for large text and control boundaries. Verify at 320, 390, 768 and 1440 CSS pixels with keyboard navigation and both en and pt-PT browser preferences.
+Use the shared Adwaita components, console theme tokens and existing workspace metadata. Keep copy descriptive and give controls visible labels, accessible names and keyboard focus. Leave actions discoverable at small widths. Aim for 4.5:1 contrast for normal text and 3:1 for large text and control boundaries. Verify at 320, 390, 768 and 1440 CSS pixels with keyboard navigation and both en and pt-PT browser preferences.
 
 | Intent | Pattern |
 | --- | --- |
 | Open a destination | Link with a real URL, including linked EntityRow and MetricTile. Preserve the account, profile and return location when crossing workspaces. Maintain old route aliases. |
 | Run a command | Button with a verb. Keep pending, failure and retry at the point of action. Reuse an existing message request ID for an unchanged retry. |
-| Switch visible panels | Tabs with an associated panel and keyboard navigation. Use segmented controls for filters over one dataset. |
+| Switch visible panels | Use PageViewSelector for fixed peer views and WorkspaceTabs for local panels. Use labeled controls for filters over one dataset. |
 | Choose an option | Display a single fixed option as text. Prefer radio buttons for short mutually exclusive choices and checkboxes for short independent choices. Allow long lists to be searched. Use ProfilePicker with the relevant scoped options. |
 | Edit several strings | Use StringListInput for multiple choices and custom tags. Keep order, limits and stable identifiers. |
 | Change a setting | Save routine edits in place. Use a switch for an immediate reversible change. Use checkboxes for decisions applied together on Save. |
 | Review consequences | Show the current state and an explicit action. Name the affected account, profile, member or packages, explain what will change and offer Cancel. If a reviewed selection changes, present it again. |
 | Choose a layout | Keep ongoing work on a page. Use drawers for short tasks, lists for peers, cards for discovery, trees for hierarchies, and tables for comparison. Give an empty, stale or failed read its own explanation. |
+
+## Workspace navigation and header bars
+
+These are WAAP conventions based on GNOME’s [navigation](https://developer.gnome.org/hig/guidelines/navigation.html), [header bar](https://developer.gnome.org/hig/patterns/containers/header-bars.html), [view switcher](https://developer.gnome.org/hig/patterns/nav/view-switchers.html) and [tab](https://developer.gnome.org/hig/patterns/nav/tabs.html) guidance. GNOME distinguishes fixed peers from tabs that users open and close. WAAP uses fixed peers for its destinations.
+
+| Scope | Location and contract |
+| --- | --- |
+| Window | Put the sidebar toggle, Back and one relevant primary command at the start. Use a flat button with an icon, a tooltip and an accessible name. Center the current title. Keep search, notifications, the app menu and the operator menu at the end. When the sidebar is hidden, the Remote shortcut can use a compact icon. |
+| Workspace | Declare destinations in the manifest. Use the sidebar on desktop and a single bottom navigation bar on phones. Put excess destinations under More. An independent workspace with three to five short peer views may replace the title with one switcher. Move it to the bottom when narrow. The shell checks for existing destinations, scope pickers and detail routes first. |
+| Page | Use PageViewSelector with its default page scope. Keep it below the title and above the content. Use short nouns in header capitalization. A single view needs no switcher. Use a local chooser for more than five options. Keep account and crew scope, filters, sort and status in the workspace. Keep secondary commands with their page or in Page Actions on phones. |
+| Panel | Use WorkspaceTabs for a set of related panels inside the content. A nested set becomes a labeled section chooser. Use a separate detail page with Back for a deeper task. Keep destructive and selection actions next to their targets or in a confirmation dialog. |
+
+For Accounts & Devices, Accounts, Device Pool and Numbers are destinations. Overview, Placement, Exits and Activity are views of Device Pool. Connect Account can lead the header. Refresh, Scan Device Accounts and placement settings belong to the page.
+
+Use the shared components instead of inserting controls directly into the header. The shell owns placement in `layout/navigationPolicy.ts`. Preserve the active destination, URL, selection and keyboard focus when switching views. For a fixed peer group, Tab enters at the selection, the arrow keys change it and Home and End reach the boundaries.
+
+Run `tests/consoleNavigationPolicy.test.ts` and the DEVICE_POOL, HEADER_ALIGNMENT, SWITCHER, UNIT_DIRECTORY, WAAPS_STORE and LAYOUT_AUDIT scenarios in `tests/consoleFlows.cjs`. Verify wide and narrow layouts, including the sidebar, long names, focus return and direct links to nested panels.
 
 ## Acceptance by workspace
 

@@ -4537,11 +4537,11 @@ button.conversation-preview-message {
 
 .operator-desktop-search:empty, .operator-desktop-filters:empty, .operator-page-banner:empty { display: none; }
 .operator-chrome-panel:not(:has(> :is(.operator-desktop-filters, .operator-desktop-search, .operator-page-banner):not(:empty),
-    > .operator-page-tools > :not(.operator-chrome-actions), > .operator-page-tools > .operator-chrome-actions:not(:empty))) { display: none; }
+    > .operator-page-tools > :not(:empty))) { display: none; }
 .operator-page-tools, .operator-page-tools .operator-chrome-actions {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%;
 }
-.operator-page-tools:has(> .operator-chrome-actions:only-child:empty), .operator-page-tools .operator-chrome-actions:empty { display: none; }
+.operator-page-tools:not(:has(> :not(:empty))), .operator-page-tools .operator-chrome-actions:empty { display: none; }
 .operator-page-tools > *, .operator-page-tools .operator-chrome-actions > * { min-width: 0; max-width: 100%; }
 .operator-page-banner { flex-shrink: 0; }
 .operator-desktop-search:not(:empty) + .operator-desktop-filters:not(:empty) { margin-block-start: 10px; }
