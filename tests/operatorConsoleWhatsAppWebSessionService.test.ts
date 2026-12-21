@@ -59,6 +59,44 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('applies a viewer resize after the initial Web screencast starts', async () => {
+    const { service, cdp, page } = browserFixture();
+    let finishSetup!: () => void;
+    let active = false;
+    const original = cdp.send.getMockImplementation();
+    cdp.send.mockImplementation(async (method?: string) => {
+      if (method === 'Page.setInterceptFileChooserDialog') {
+        return new Promise<undefined>(resolve => { finishSetup = () => resolve(undefined); });
+      }
+      if (method === 'Page.startScreencast') {
+        if (active) throw new Error('Protocol error (Page.startScreencast): Screencast is already active');
+        active = true;
+      }
+      if (method === 'Page.stopScreencast') active = false;
+      return original?.(method);
+    });
+
+    const opening = service.start({ whatsAppSessionId: 'session-a', display: 'web' }, 'manual', { width: 900, height: 640 });
+    const settled = opening.then(() => null, error => error);
+    try {
+      await vi.waitFor(() => expect(finishSetup).toBeTypeOf('function'));
+      const viewport = { width: 1000, height: 700, layout: 'desktop' };
+      (service as any).viewers.set('desktop', { viewerId: 'desktop', display: 'web', whatsAppSessionId: 'session-a', surface: 'page', viewport: {}, send: vi.fn() });
+      const resizing = service.dispatchInput({ viewerId: 'desktop', kind: 'resize', ...viewport });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      finishSetup();
+      expect(await settled).toBeNull();
+      await resizing;
+      const commands = cdp.send.mock.calls.map(([method]) => method).filter(method => method?.endsWith('Screencast'));
+      expect(commands).toEqual(['Page.startScreencast', 'Page.stopScreencast', 'Page.startScreencast']);
+      expect(page.setViewport).toHaveBeenLastCalledWith({ width: 1000, height: 700, deviceScaleFactor: 1 });
+    } finally {
+      finishSetup?.();
+      await settled;
+      await service.shutdown();
+    }
+  });
+
   it.each([
     ['Backspace', 'Backspace', 8, 0], ['a', 'KeyA', 65, 2],
     ['ArrowLeft', 'ArrowLeft', 37, 0], ['Tab', 'Tab', 9, 0]
