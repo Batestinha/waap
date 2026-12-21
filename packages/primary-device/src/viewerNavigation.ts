@@ -15,7 +15,7 @@ const SEARCH = ['Search', 'Pesquisar', 'Buscar', 'بحث'];
 const INFO_CONTROLS = {
   media: { ids: ['chat_info_media_card_view', 'media_card_title'], labels: ['Media, links, and docs', 'Media, links and docs', 'Multimédia, ligações e documentos', 'Archivos, enlaces y docs.', 'الوسائط والروابط والمستندات'] },
   starred: { ids: ['starred_messages_count'], labels: ['Starred messages', 'Mensagens com estrela', 'Mensajes destacados', 'الرسائل المميزة بنجمة'] },
-  privacy: { ids: ['advanced_privacy_preference'], labels: ['Advanced chat privacy', 'Privacidade avançada da conversa', 'Privacidad avanzada del chat', 'خصوصية الدردشة المتقدمة'] },
+  privacy: { ids: ['advanced_privacy_preference'], labels: ['Advanced chat privacy', 'Restricted chat', 'Privacidade avançada da conversa', 'Privacidad avanzada del chat', 'خصوصية الدردشة المتقدمة'] },
   security: { ids: ['encryption_info', 'contact_info_security_card'], labels: ['Encryption', 'Encriptação', 'Cifrado', 'التشفير'] },
   report: { ids: ['report_group_btn', 'report_contact_btn', 'unified_report_contact_btn', 'block_and_report_contact_card'], labels: ['Report group', 'Report contact', 'Denunciar grupo', 'Denunciar contacto', 'الإبلاغ عن المجموعة', 'الإبلاغ عن جهة الاتصال'] },
   lock: { ids: ['chat_lock_view', 'chat_lock_privacy_preference'], labels: ['Chat lock', 'Bloqueio da conversa', 'Bloquear chat', 'قفل الدردشة'] }
@@ -58,7 +58,7 @@ export class AndroidViewerNavigation {
     const phone = /^([1-9]\d{6,14})@(s\.whatsapp\.net|c\.us)$/.exec(target.chatId)?.[1];
     if (!phone && !target.title) throw new Error('The requested Android chat could not be verified.');
     const foreground = await check();
-    if (target.panel === 'search' && isChatInfoActivity(foreground, app)) {
+    if (isChatInfoActivity(foreground, app)) {
       // Reopening the same conversation can reuse its task while the information screen is still on top.
       await this.ui.key('KEYCODE_BACK');
       await check();

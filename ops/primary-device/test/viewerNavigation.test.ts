@@ -91,6 +91,20 @@ test('a phone contact opens its native search without handing off to Web', async
   assert.deepEqual(taps, [pkg + ':id/menuitem_search']);
 });
 
+test('a contact shortcut leaves its open information activity and reveals Restricted chat', async () => {
+  const { navigation, keys, taps } = fixture([
+    [node('conversation_contact_name', 'Fixture contact')],
+    [node('contact_info_root'), node('restricted_chat_title', 'Restricted chat')]
+  ]);
+  const check = () => Promise.resolve(keys.length ? pkg + '/com.whatsapp.Conversation' :
+    pkg + '/com.whatsapp.chatinfo.ContactInfoActivity');
+  const reached = await navigation.openPanel(10, pkg, { chatId: '491519999999@s.whatsapp.net', panel: 'privacy' },
+    display, check);
+  assert.equal(reached, 'privacy');
+  assert.deepEqual(keys, ['KEYCODE_BACK']);
+  assert.deepEqual(taps, [pkg + ':id/conversation_contact_name']);
+});
+
 test('navigation stops before acting when the operator loses control', async () => {
   const { navigation, taps } = fixture([[node('conversation_contact_name', 'Fixture group')]]);
   let checks = 0;
