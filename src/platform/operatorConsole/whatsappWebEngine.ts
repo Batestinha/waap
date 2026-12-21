@@ -115,6 +115,7 @@ export class StaleControlError extends Error {
 export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
   private page: Page | null;
   private cdp: CDPSession | null = null;
+  private screencastReady = false;
   private closed = false;
   private failedWith: string | null = null;
   private epoch = 0;
@@ -381,7 +382,7 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
             // after setViewport. Restart the stream once the latest size lands,
             // keeping the CDP session (and input, clipboard and files) intact.
             const cdp = this.cdp;
-            if (!this.pendingViewport && cdp) {
+            if (!this.pendingViewport && cdp && this.screencastReady) {
               await cdp.send('Page.stopScreencast');
               if (this.cdp === cdp && this.page === target) {
                 await cdp.send('Page.startScreencast', SCREENCAST_OPTIONS);
@@ -493,6 +494,7 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
       return;
     }
     this.cdp = cdp;
+    this.screencastReady = false;
     await cdp.send('Page.enable');
     this.files = await WhatsAppWebFiles.attach(cdp, () => this.host.controllerViewerId(), () => this.host.changed(), this.options.files);
     if (this.media) {
@@ -510,6 +512,9 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
       this.handleScreencastFrame(event as ScreencastFrameEvent);
     });
     await cdp.send('Page.startScreencast', SCREENCAST_OPTIONS);
+    if (this.cdp !== cdp || this.page !== page) return;
+    // Viewport changes can arrive while CDP is attaching the file and clipboard handlers.
+    this.screencastReady = true;
     if (!receivedFrame) {
       // An already painted, idle page may never schedule the screencast's first frame.
       const preview = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: SCREENCAST_OPTIONS.quality })
