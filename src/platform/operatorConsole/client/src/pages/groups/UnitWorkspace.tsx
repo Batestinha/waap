@@ -65,6 +65,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const botId=data?.bots.find(b=>b.whatsAppAccountId===solo)?.id;
   const owner=params.get('owners') === 'all' ? '' : (activeCrew?'crew:'+activeCrew:botId?'solo:'+botId:'');
   const [bot, setBot] = useState('');
+  const [botQuery, setBotQuery] = useState('');
   const [gap, setGap] = useState(false);
   const [selection, select] = useState(params.get('party') ?? '');
   const [selecting, setSelecting] = useState(false);
@@ -139,9 +140,14 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const filterLabel = filtered ? 'Filters Active' : 'Filters';
   const filters = <Popover trigger="click" title="Filter Management Units" content={<Space direction="vertical">
         <ComboBox aria-label="Unit type" value={kind} onChange={setKind} options={[{ label: 'All types', value: '' }, ...Object.entries(types).map(([value,label]) => ({ value,label }))]} />
-        <ComboBox aria-label="Serving bot" value={bot} onChange={setBot}
-          {...identityRenderers(id => data.bots.filter(b => b.id === id).map(b => ({ name: b.name, src: b.avatar })))}
-          searchable searchField="label" options={[{ label: 'All bots', value: '' }, ...data.bots.map(option)]} />
+        {/* Only typed input is a search. ComboBox also emits the selected label after closing,
+            which would hide the avatar and prefill the next search. */}
+        <div onInput={event => { if (event.target instanceof HTMLInputElement) setBotQuery(event.target.value); }}>
+          <ComboBox aria-label="Serving bot" value={bot} onChange={setBot}
+            query={botQuery} onOpenChange={open => { if (!open) setBotQuery(''); }}
+            {...identityRenderers(id => data.bots.filter(b => b.id === id).map(b => ({ name: b.name, src: b.avatar })))}
+            searchable searchField="label" options={[{ label: 'All bots', value: '' }, ...data.bots.map(option)]} />
+        </div>
         <Checkbox checked={gap} onChange={e => setGap(e.target.checked)}>Coverage gaps</Checkbox>
     </Space>}>
       <Button variant="text" aria-label={filterLabel} title={filterLabel} icon={<ListFilter size={16} />}

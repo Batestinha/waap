@@ -261,6 +261,7 @@ const shots = [
   ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil&smallRoster=1', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
   ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
+  ['28b-serving-photo', '/bots/units?runtimeBindingId=mara', 1200, 780],
   ['28-profile-usage', '/bots/units?runtimeBindingId=mara&unitId=p-walk', 1200, 780],
   ['29-live-list-desktop', list, 1440, 1000],
   ['30-row-menu-known-unread', list, 1440, 1000, [menu(anaId)]],
@@ -1447,6 +1448,33 @@ async function checkShot(page, name, click) {
     assert.equal(await page.$eval('.whatsapp-info-detail-header h2', heading => heading.textContent), 'Groups');
   }
   if (name === '26-members-desktop' || name === '27-members-phone') await checkMembers(page);
+  if (name === '28b-serving-photo') {
+    const field = '[aria-label="Serving bot"]';
+    await page.locator('[aria-label="Filters"]').click();
+    for (const [name, search] of [['Mara', ''], ['Gil', 'Gi']]) {
+      await page.locator(field).click();
+      if (search) await page.keyboard.type(search);
+      if (search) assert.equal(await page.$eval(field, input => input.value), search);
+      await page.locator('[role="option"] ::-p-text(' + name + ')').click();
+      await page.keyboard.press('Tab');
+      await page.waitForFunction((field, name) => {
+        const input = document.querySelector(field);
+        const selected = input?.parentElement.querySelector('[data-ui="select-selection"]');
+        return input?.value === '' && selected?.textContent.includes(name) && selected.querySelector('img')?.naturalWidth;
+      }, { timeout: 3500 }, field, name);
+    }
+    await page.focus(field);
+    await page.keyboard.type('Mar');
+    assert.equal(await page.$eval(field, input => input.value), 'Mar');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(field => {
+      const selected = document.querySelector(field)?.parentElement.querySelector('[data-ui="select-selection"]');
+      return selected?.textContent.includes('Gil') && selected.querySelector('img')?.naturalWidth;
+    }, {}, field);
+    await page.locator(field).click();
+    await page.locator('[role="option"] ::-p-text(All bots)').click();
+    await page.waitForSelector('[aria-label="Filters"]', { visible: true });
+  }
   if (name === '28-profile-usage') await checkProfileUsage(page);
   for (const target of click ?? []) await clickTarget(page, target);
   if (name.startsWith('02-')) {

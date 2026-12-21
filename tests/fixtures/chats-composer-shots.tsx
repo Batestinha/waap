@@ -417,7 +417,9 @@ if (composerShot?.startsWith('recorder-')) {
   const ok = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
   if (path === '/emojiData.json') return localFetch(url, opts);
   if (path === '/api/v1/accounts') return ok(accountsData);
-  if (path === '/api/v1/bots') return ok(directory);
+  if (path === '/api/v1/bots') return ok({ ...directory, bots: bots.map(bot => ({
+    id: bot.runtimeBindingId, name: bot.label, avatar: picture, whatsAppAccountId: bot.whatsAppAccountId
+  })) });
   if (path === '/api/v1/operator-console/overview') return ok(overview);
   if (path === '/api/v1/operator-console/chat-notification-preferences') {
     if (opts.method === 'PATCH') notificationPreferences = { ...notificationPreferences, ...body };
