@@ -1,3 +1,4 @@
+import { dateVariables } from '../../components/templateDates';
 import { PictureContext, Walkthrough, WalkContext } from './FlowTools';
 import { PictureBuilder } from '../PictureBuilder';
 import { useFeedback, Alert, Button, Accordion, Empty, RecordList, DialogPanel, ConfirmAction, ComboBox, Space, Tag, BodyText, ListRow } from "#ui";
@@ -261,7 +262,20 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   const trusted = Boolean(ownDraftCaps) || (sameAsSaved && props.savedCapabilities.size > 0);
   // A wording edit refreshes labels in place. A different source, rule, sample or profile must supply its own records.
   const sameScopeCaps = draftCaps?.scope === scope ? draftCaps.map : sameSavedScope ? props.savedCapabilities : emptyCapabilities;
-  const capabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint ? sameScopeCaps : props.savedCapabilities);
+  const rawCapabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint ? sameScopeCaps : props.savedCapabilities);
+  // Text edits do not fetch fresh capabilities. Resolve per-occurrence formats for validation and timeline previews here.
+  const capabilities = useMemo(() => {
+    let expanded: Capabilities | undefined;
+    for (const site of sites) {
+      if (site.field.kind !== 'template') continue;
+      const key = capabilityKey([...site.dataPath, '$text']);
+      const caps = rawCapabilities.get(key);
+      if (!caps) continue;
+      const variables = dateVariables(caps.variables, stringValue(structuredGet(site.owner, site.field.path)));
+      if (variables !== caps.variables) (expanded ??= new Map(rawCapabilities)).set(key, {...caps,variables});
+    }
+    return expanded ?? rawCapabilities;
+  }, [sites,rawCapabilities]);
   // 12-11: while a changed rule, sample or structure waits for its own field data, the fields keep this item's last data
   // in place, disabled (a rule editor that turned into a loading line or raw text moved the page).
   const lastTrusted = useRef<{ owner: string; item: Item; map: Capabilities } | undefined>(undefined);

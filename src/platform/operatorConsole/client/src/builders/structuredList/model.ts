@@ -14,6 +14,7 @@ import {
   type TemplateConditionVariable, type TemplateScalar, type ValueTemplateDefinition, type ValueTemplateRemoval
 } from '../../../../../../../packages/plugin-sdk/src/templates';
 import { isLocalizedText } from '../../../../../../../packages/plugin-sdk/src/configured-text';
+import type { DateField } from '../../components/templateDates';
 import { markStandIn, standsIn } from '../../components/standIn';
 import type { TextEditorCapabilities } from '../ConfiguredMessagesBuilder';
 
@@ -457,6 +458,9 @@ export function sampleContext(variables: readonly TemplateConditionVariable[], s
     displayValues[variable.token] = typeof raw === 'boolean' ? raw ? 'true' : undefined
       : variable.options?.find((option) => option.value === raw)?.label
         ?? (chosen ? String(raw) : options.markStandIns && standsIn(variable) ? markStandIn(variable.label) : variable.sampleValue ?? String(raw));
+  }
+  for (const field of variables as readonly DateField[]) {
+    if (field.formatOf && !displayValues[field.formatOf]) displayValues[field.token] = undefined;
   }
   return { displayValues, conditionValues };
 }

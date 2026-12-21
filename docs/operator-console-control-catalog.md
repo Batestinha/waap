@@ -251,6 +251,40 @@ registered with `registerConsoleOperations`.
   the tokens the text uses. A provider that is off, absent or failing leaves them unavailable, and the text's
   `{{#if available(token)}}` decides what shows.
 
+### Date formats in value templates
+
+A plugin can opt a dynamic text variable into the shared format picker by returning
+`dateFormat` on that variable in its text capabilities. For example, a date can offer
+
+```json
+{
+  "token": "arrival",
+  "label": "Arrival",
+  "sampleValue": "6 December 2026",
+  "dateFormat": {
+    "kind": "date",
+    "selected": "long",
+    "parts": {"DD": "06", "MM": "12", "YY": "26"},
+    "presets": [
+      {"pattern": "long", "label": "Long", "example": "6 December 2026"},
+      {"pattern": "DD-MM-YY", "label": "Compact", "example": "06-12-26"}
+    ]
+  }
+}
+```
+
+The base token follows the profile default. Each explicit format is a separate
+display variable with the suffix `__fmt_` and the pattern, with each non-letter
+encoded as an underscore and two lowercase hex digits. For example,
+`{arrival__fmt_DD_2dMM_2dYY}` renders the compact date. Conditions use the base
+token. Custom patterns use up to 32 characters of the supplied symbols, spaces,
+dots, commas, colons, slashes or hyphens. Longer symbols match first.
+
+The plugin must validate the pattern and resolve the display value from the actual
+event in its local time zone. Leave the display value absent when the source is
+missing. Only advertise the picker for supported variables. Reserve formatted
+names so that they cannot collide with user-defined fields.
+
 ### Builders the host provides
 
 | Builder | Used for |

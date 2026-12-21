@@ -1,3 +1,5 @@
+import { DateFormatPicker } from './DateFormatPicker';
+import { dateVariables, type DateField } from './templateDates';
 import { createContext, Fragment, useContext, useMemo, useRef, useState, type ReactElement } from 'react';
 import { StandInText } from './StandInText';
 import { markStandIn, standsIn, withoutStandInMarks } from './standIn';
@@ -67,8 +69,14 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const offered = (props.integrationSets ?? []).flatMap(id => (textContext?.textVariableSets ?? []).filter(set => set.id === id))
     .map(set => ({ set, variables: set.variables.filter(variable => !own.has(variable.token)) as unknown as TemplateConditionVariable[] }));
   const offeredVariables = offered.flatMap(item => item.variables);
-  const variables = offeredVariables.length ? [...props.variables, ...offeredVariables] : props.variables;
-  const fields = offeredVariables.length ? [...(props.conditionVariables ?? props.variables), ...offeredVariables] : props.conditionVariables ?? props.variables;
+  const offeredFields = offeredVariables.length ? [...props.variables, ...offeredVariables] : props.variables;
+  const variables = dateVariables(offeredFields, draft
+    ? [props.value,draft.truthySource,draft.falsySource].join('\n') : props.value);
+  const selected = variables.find(field=>field.token===chip);
+  const base = selected?.formatOf ? variables.find(field=>field.token===selected.formatOf) : selected;
+  const paletteVariables = props.variables.filter((field: DateField) => !field.formatOf);
+  const conditionFields: DateField[] = props.conditionVariables ?? props.variables;
+  const fields = [...conditionFields.filter(field => !field.formatOf), ...offeredVariables];
   const definition: ValueTemplateDefinition = { variables, conditionVariables: fields,
     mentions: props.mentions, activation: props.templateActivation, allowDefault: props.allowDefault };
   const surface = props.surface ? WHATSAPP_TEXT_SURFACES[props.surface] : undefined;
@@ -97,7 +105,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   });
   const grouped = Boolean(!rawText && visibleBlocks?.length);
   function openRule(replace = false) {
-    const field = fields.find(item => item.token === chip) ?? fields[0];
+    const field = fields.find(item => item.token === base?.token) ?? fields[0];
     if (!field) return;
     setPaletteOpen(false);
     const selected = chip ? `{${chip}}` : editor.current?.selectedText() ?? '';
@@ -138,6 +146,7 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       displayValues[token] = undefined; conditionValues[token] = undefined;
     }
   }
+  for (const field of variables) if (field.formatOf && !displayValues[field.formatOf]) displayValues[field.token] = undefined;
   const renderSample = (source: string) => previewTemplateFragment(renderValueTemplate(source, definition, {
     displayValues, conditionValues, defaultSource: props.defaultSource ?? props.preview ?? 'Default message'
   }));
@@ -162,7 +171,11 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
   const ownWordsIssue = surfaceIssue(props.value);
   if (ownWordsIssue) issues.push({ message: ownWordsIssue });
   const previewLength = surface ? whatsAppTextLength(withoutStandInMarks(preview)) : 0;
-  const commit = (value: string) => { if (!validateValueTemplate(value, definition).length && (props.maxLength === undefined || value.length <= props.maxLength) && !surfaceIssue(value)) props.onCommit?.(value); };
+  const commit = (value: string) => {
+    const next = {...definition, variables:dateVariables(variables,value)};
+    if (!validateValueTemplate(value, next).length && (props.maxLength === undefined || value.length <= props.maxLength)
+      && !surfaceIssue(value)) props.onCommit?.(value);
+  };
   let draftIssue = '';
   let block = '';
   let rulePreview = '';
@@ -176,14 +189,14 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
       if (!draftIssue) rulePreview = renderSample(block);
     } catch (error) { draftIssue = error instanceof Error ? error.message : String(error); }
   }
-  const paletteCount = props.variables.length + offeredVariables.length;
+  const paletteCount = paletteVariables.length + offeredVariables.length;
   const foldPalette = paletteCount > PALETTE_FOLD_AT || Boolean(chip);
   const palette = matchPalette(foldPalette ? paletteFilter : '', [
-    { variables: props.variables, source: '' },
+    { variables: paletteVariables, source: '' },
     ...offered.map(({ set, variables }) => ({ variables, source: `${set.providerName} ${set.label}` }))
   ]);
   const fieldButtons = <>
-      {paletteGroups(props.variables.filter(field => palette.has(field.token))).map(([group, groupVariables]) => {
+      {paletteGroups(paletteVariables.filter(field => palette.has(field.token))).map(([group, groupVariables]) => {
         const buttons = groupVariables.map(field => <Button key={field.token} size="small" className="guided-token-button" disabled={Boolean(props.disabled)}
           onMouseDown={event => event.preventDefault()} onClick={() => { editor.current?.insert(`{${field.token}}`); setChip(undefined); setPaletteOpen(false); }}><span>{field.label}</span><small>{`{${field.token}}`}</small></Button>);
         return group ? <div key={group} className="guided-token-source"><BodyText type="secondary">{group}</BodyText>
@@ -247,7 +260,13 @@ export function ValueTemplateBuilder(props: ValueTemplateBuilderProps): ReactEle
         onVariableClick={token => { setChip(token); setPaletteOpen(false); }} onConditionClick={editRule}
         chips={rawText || !blocks ? undefined : chips} />}
     {chip && !draft && <div className="template-chip-actions">
-      <BodyText code>{`{${chip}}`}</BodyText>
+      {base?.dateFormat ? <>
+        <BodyText strong>{base.label}</BodyText>
+        <DateFormatPicker key={chip} token={chip} base={base.token} format={base.dateFormat} apply={token=>{
+          editor.current?.insert('{'+token+'}', true);
+          setChip(undefined);
+        }}/>
+      </> : <BodyText code>{`{${chip}}`}</BodyText>}
       {fields.length > 0 && <>
         <Button size="small" onClick={() => openRule(true)}>Replace when…</Button>
         <Button size="small" onClick={() => openRule()}>Show only when…</Button>
