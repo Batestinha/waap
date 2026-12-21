@@ -7,7 +7,7 @@ const SEARCH_DRAWER = '[data-wabp-part="drawer"]:has(header):has(input[role="tex
 const contactPanelControls = {
   media: { testId: 'media-gallery', labels: [] },
   starred: { testId: 'block-starred-messages', labels: [] },
-  privacy: { testId: 'block-advanced-chat-privacy', labels: ['Advanced chat privacy', 'Privacidade avançada da conversa', 'Privacidad avanzada del chat'] },
+  privacy: { testId: 'block-advanced-chat-privacy', labels: ['Advanced chat privacy', 'Restricted chat', 'Privacidade avançada da conversa', 'Privacidad avanzada del chat'] },
   security: { testId: 'block-encryption', labels: ['Encryption', 'Encriptação', 'Criptografia', 'Cifrado'] },
   report: { testId: 'block-report', labels: ['Report', 'Denunciar'] },
   lock: { testId: 'block-chat-lock', labels: ['Chat lock', 'Bloqueio da conversa', 'Bloqueo del chat'] }
