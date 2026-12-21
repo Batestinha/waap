@@ -507,19 +507,22 @@ export class PrimaryDeviceManagementService {
     }
     return [...slots]
       .sort((a, b) => a.androidUser - b.androidUser || (a.app === b.app ? 0 : a.app === 'whatsapp' ? -1 : 1) || a.index - b.index)
-      .map((slot) => ({
-        key: slot.key,
-        androidUser: slot.androidUser,
-        app: slot.app,
-        index: slot.index,
-        state: slot.state,
-        movedTo: movedTo(all, slot),
-        checkedAt: slot.checkedAt,
-        profileName: slot.profileName,
-        phoneNumber: slot.number ? formattedPhoneNumber(slot.number) : null,
-        account: slot.number ? accounts.get(slot.number) ?? null : null,
-        takesAccount: slotTakesAccount([...all], slot)
-      }));
+      .map((slot) => {
+        const destination = movedTo(all, slot);
+        return {
+          key: slot.key,
+          androidUser: slot.androidUser,
+          app: slot.app,
+          index: slot.index,
+          state: slot.state,
+          ...(destination ? { movedTo: destination } : {}),
+          checkedAt: slot.checkedAt,
+          profileName: slot.profileName,
+          phoneNumber: slot.number ? formattedPhoneNumber(slot.number) : null,
+          account: slot.number ? accounts.get(slot.number) ?? null : null,
+          takesAccount: slotTakesAccount([...all], slot)
+        };
+      });
   }
 
   /** Console accounts by their number (E.164 digits), with the session their bot runs. */
