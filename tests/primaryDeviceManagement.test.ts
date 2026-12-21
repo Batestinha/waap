@@ -27,6 +27,7 @@ function fake(options: {
   helloFails?: boolean;
   reachable?: boolean;
   policy?: unknown;
+  previewWrites?: boolean[];
 } = {}) {
   const calls: string[] = [];
   let policyRow: { valueJson: unknown } | null = options.policy ? { valueJson: options.policy } : null;
@@ -91,7 +92,7 @@ function fake(options: {
       latestFor: (number: string) => (options.running && number === TB1 ? options.running : null),
       recent: () => (options.running ? [options.running] : []),
       workspaceLinking: () => options.workspaceLink ?? null,
-      identityContext: async () => undefined,
+      identityContext: async (_slots, _users, _policy, write = true) => { options.previewWrites?.push(write); return undefined; },
       placement: new PlacementPolicyStore({ botSetting } as never, () => NOW)
     },
     audit: { record: async (entry: { action: string }) => { calls.push(`audit ${entry.action}`); } },
@@ -104,6 +105,28 @@ function fake(options: {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('primary device management', () => {
+  it('forecasts the real target without saving, opening apps or requesting any host changes', async () => {
+    const writes: boolean[] = [];
+    const { service, calls } = fake({ previewWrites: writes });
+    const first = await service.accountInventory();
+    expect(first.preview).toMatchObject({ next: { slot: 'u0b2' }, shared: true });
+    const policy = { businessShare: 100, appSharing: 'never', revision: 0 };
+    expect((await service.previewPlacement({ policy })).next.slot).toBeNull();
+    expect((await service.previewPlacement({ app: 'whatsapp' })).next.slot).toBe('u0a2');
+    expect((await service.accountInventory()).preview).toEqual(first.preview);
+    expect(writes).toEqual([false, false, false, false]);
+    expect(calls).toEqual([]);
+    await expect(service.previewPlacement({ policy: { ...policy, revision: 1 } })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.previewPlacement({ policy: { ...policy, accounts: {} } })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('respects the current occupant even when the draft allows sharing', async () => {
+    const { service } = fake({ policy: { accounts: { 'account-mag': { appSharing: 'never' } } } });
+    const policy = { businessShare: 100, appSharing: 'always', revision: 0 };
+    expect((await service.previewPlacement({ policy })).next.slot).toBeNull();
+    expect((await service.previewPlacement({ policy: { ...policy, businessShare: 50 } })).next.slot).toBe('u0a2');
+  });
+
   it('shows each slot with the console account it holds, the room left and the app versions', async () => {
     const { service } = fake();
     const status = await service.status();

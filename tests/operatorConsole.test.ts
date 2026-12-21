@@ -315,8 +315,8 @@ describe('operator console', () => {
     expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'History']);
     const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
       .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
-    expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device pool' });
-    expect(withDevices.find(page => page.id === 'dovecote')).toMatchObject({ renderer: 'dovecote', navLabel: 'Number inventory' });
+    expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device Pool' });
+    expect(withDevices.find(page => page.id === 'dovecote')).toMatchObject({ renderer: 'dovecote', navLabel: 'Numbers' });
     expect(withDevices.find(page => page.id === 'dovecote')?.navParentId).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-history',

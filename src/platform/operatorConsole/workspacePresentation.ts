@@ -32,8 +32,8 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
   'operator-history': { workspace: 'operations', label: 'History', order: 41 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40, home: true },
-  'primary-device': { workspace: 'accounts', label: 'Device pool', order: 41.5 },
-  dovecote: { workspace: 'accounts', label: 'Number inventory', order: 41.6 }
+  'primary-device': { workspace: 'accounts', label: 'Device Pool', order: 41.5 },
+  dovecote: { workspace: 'accounts', label: 'Numbers', order: 41.6 }
 };
 
 /** Runtime is a tab of each account; its old page redirects there. */
@@ -58,6 +58,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         description: 'One policy for all bots. Each account keeps its own counters and cooldowns.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
+      ...(page.id === 'dovecote' ? { title: 'Numbers' } : {}),
       ...(page.id === 'dovecote' && page.navHidden ? { navParentId: 'whatsapp-accounts-providers' } : {}),
       ...(['crew-chats','units','access-permissions','groups','container-runtime'].includes(page.id) ? { navHidden: true } : {}),
       // USER 12-11: WhatsApp Remote is its own workspace, with both viewers (Primary and Web) and the bubble's way back.
