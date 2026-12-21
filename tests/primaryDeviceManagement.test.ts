@@ -217,6 +217,25 @@ describe('primary device management', () => {
     expect(await f.service.account('session-none')).toMatchObject({ slot: null, app: null, moveTo: [] });
   });
 
+  it('marks a previous registration only for the same number registered elsewhere and waits for confirmed cleanup', async () => {
+    const source: SlotInput = { key: 'u0a1', androidUser: 0, app: 'whatsapp', index: 1, number: MAG, state: 'logged-out' };
+    const spare: SlotInput = { ...source, key: 'u0a2', index: 2, number: null, state: 'free' };
+    const target: SlotInput = { ...source, key: 'u0b1', app: 'business', state: 'registered' };
+    const read = (first: SlotInput, last: SlotInput) => fake({ slots: [first, spare, last] }).service.status();
+    const moved = await read(source, target);
+    expect(moved.slots[0]).toMatchObject({ movedTo: { androidUser: 0, app: 'business' }, takesAccount: false });
+    expect(moved.slots[1].takesAccount).toBe(false);
+    expect(moved.placement?.users[0].apps[0].refusal).toContain('previous registration');
+    expect((await read(source, { ...target, number: OTHER })).slots[0].movedTo).toBeUndefined();
+    expect((await read(source, { ...target, state: 'unknown' })).slots[0].movedTo).toBeUndefined();
+    const alone = await read(source, { ...target, state: 'logged-out' });
+    expect(alone.placement?.users[0].apps[0].refusal).toContain('reserved for sign-in');
+    const cleared = await read({ ...source, number: null, state: 'free' }, target);
+    expect(cleared.slots[0].takesAccount).toBe(true);
+    expect(cleared.slots[0].movedTo).toBeUndefined();
+    expect(cleared.slots[2]).toEqual(moved.slots[2]);
+  });
+
   it('names a logged-out place but offers no move, and says when another account holds the device', async () => {
     const lost = fake({ slots: [{ key: 'u0a1', androidUser: 0, app: 'whatsapp', index: 1, number: MAG, state: 'logged-out' }, { key: 'u0b1', androidUser: 0, app: 'business', index: 1, number: null, state: 'free' }] });
     expect(await lost.service.account('session-mag')).toMatchObject({ slot: { state: 'logged-out' }, app: null, moveTo: [] });

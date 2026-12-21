@@ -193,6 +193,8 @@ function DeviceApp(props: {
   const locked = capacity?.limit === 1 && occupied.length === 1 && slots.length > 1;
   let reason: string;
   if (!slots.length) reason = capacity?.installed === false ? 'Not installed' : 'No inventory';
+  else if (occupied.some(slot => slot.movedTo)) reason = 'Clear the previous registration before adding an account.';
+  else if (occupied.some(slot => slot.state === 'logged-out' && slot.phoneNumber)) reason = 'Reserved for sign-in';
   else if (occupied.length === slots.length) {
     const registered = occupied.every(slot => slot.state === 'registered');
     reason = registered ? (occupied.length === 1 ? 'Full' : 'Full · Shared identity') : 'No free place';
@@ -222,6 +224,12 @@ function SlotRow(props: { slot: SlotView; selected: boolean }): ReactElement {
   const context = useAccountContext();
   const { slot } = props;
   const state = slotState(slot.state);
+  if (slot.movedTo) {
+    const target = slot.movedTo;
+    const user = target.androidUser === slot.androidUser ? '' : ` on Android user ${target.androidUser}`;
+    return <EntityRow title="Previous registration" subtitle={`Moved to ${appName(target.app)}${user}`}
+      tone={state.tone} selected={props.selected} />;
+  }
   const account = slot.account;
   const group = account ? context.accounts.find(candidate => candidate.whatsAppAccountId === account.whatsAppAccountId)
     ?? context.accounts.find(candidate => candidate.whatsAppSessionId === account.whatsAppSessionId) : undefined;
