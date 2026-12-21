@@ -9,7 +9,7 @@ const contactPanelControls = {
   starred: { testId: 'block-starred-messages', labels: [] },
   privacy: { testId: 'block-advanced-chat-privacy', labels: ['Advanced chat privacy', 'Restricted chat', 'Privacidade avançada da conversa', 'Privacidad avanzada del chat'] },
   security: { testId: 'block-encryption', labels: ['Encryption', 'Encriptação', 'Criptografia', 'Cifrado'] },
-  report: { testId: 'block-report', labels: ['Report', 'Denunciar'] },
+  report: { testId: 'block-report', labels: ['Report', 'Report business', 'Denunciar'] },
   lock: { testId: 'block-chat-lock', labels: ['Chat lock', 'Bloqueio da conversa', 'Bloqueo del chat'] }
 } as const;
 
