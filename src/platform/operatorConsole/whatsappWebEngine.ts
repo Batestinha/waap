@@ -7,7 +7,7 @@ import { WhatsAppWebCompactAdapter, type CompactLayoutHealth } from './whatsappW
 import { WhatsAppWebFiles, type WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { whatsAppWebKeyPayload } from './whatsappWebKeyboard';
 import { planRemoteMouse, WHATSAPP_CLICK_MIN_MS, type RemoteMouseState } from './whatsappWebMouse';
-import { copyClipboardImage, openWhatsAppWebChat } from './whatsappWebPageTools';
+import { copyClipboardImage, openWhatsAppWebChat, revealWhatsAppWebContactControl } from './whatsappWebPageTools';
 import { browserViewportForDisplay, type WhatsAppWebViewport } from './whatsappWebViewport';
 import type { ViewerAction } from '../../../packages/web-viewer-protocol/src';
 
@@ -270,25 +270,10 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
       check();
       const panel = action.panel === 'search' ? 'search' : action.panel === 'chat' ? 'chat' : 'info';
       await openWhatsAppWebChat(page, action.chatId, panel, check);
-      const targets: Partial<Record<typeof action.panel, string>> = {
-        media: '[data-testid="media-gallery"]',
-        starred: '[data-testid="block-starred-messages"]',
-        privacy: '[data-testid="block-advanced-chat-privacy"]',
-        security: '[data-testid="block-encryption"]',
-        report: '[data-testid="block-report"]',
-        lock: '[data-testid="block-chat-lock"]'
-      };
-      const target = targets[action.panel];
-      if (!target) return { accepted: true, reached: panel };
-      const control = await page.waitForSelector('[data-testid="chat-info-drawer"] ' + target, {
-        visible: true, timeout: 1_500
-      }).catch(() => null);
+      if (action.panel === 'chat' || action.panel === 'info' || action.panel === 'search') return { accepted: true, reached: panel };
+      const reached = await revealWhatsAppWebContactControl(page, action.panel, check);
       check();
-      if (!control) return { accepted: true, reached: 'info' };
-      await control.evaluate(element => element.scrollIntoView({ block: 'center' }));
-      check();
-      // Leave consent, permissions and every native mutation to the operator.
-      return { accepted: true, reached: action.panel };
+      return { accepted: true, reached: reached ? action.panel : 'info' };
     }
     if (action.action === 'image') return copyClipboardImage(page, check);
     if (action.action === 'screenshot') {

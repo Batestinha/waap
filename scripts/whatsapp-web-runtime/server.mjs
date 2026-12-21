@@ -206,7 +206,7 @@ async function launch(input) {
       }
     }
     const chromeArgs = puppeteer.defaultArgs({ userDataDir: profile, headless: !instance.media,
-      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-session-crashed-bubble', '--force-dark-mode',
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--hide-crash-restore-bubble', '--force-dark-mode',
         '--remote-debugging-pipe', ...(instance.media ? ['--app=about:blank', '--window-position=0,0', '--window-size=1280,900', '--force-device-scale-factor=1'] : [])] })
       .filter(arg => !(instance.media && (arg === '--mute-audio' || arg === 'about:blank')));
     // Tests only: a local DevTools port lets the journey test watch a protocol 2 page.
