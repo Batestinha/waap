@@ -143,6 +143,8 @@ hand works as before.
    `wabp-primary-graphics-watch.service` and `.timer` to `/etc/systemd/system/`; then
    `systemctl enable --now wabp-primary-graphics-watch.timer`. Every two minutes it reads the sidecar's
    `GET /graphics` and restarts Android when its graphics buffers keep failing (see Pitfalls, 12-08).
+   Two consecutive Primary opens that fail to create an Android SurfaceControl also trigger recovery.
+   A successful open or a new Android boot clears that sequence.
    When the graphics check cannot read Android, `GET /hello` confirms whether ADB is offline. The watchdog also
    restarts Android after at least four minutes of consecutive offline observations in the same Waydroid session.
    Recovery restarts the sidecar around Android. WhatsApp apps can take up to ten minutes to start after Android boots.

@@ -7,6 +7,7 @@ After a GPU hang (12-08 19:16Z) Android's buffer allocator stayed broken: every 
 apps lost their windows, and the console's Primary viewer showed black for hours. Only an Android restart cured it.
 The sidecar notices (packages/primary-device/src/graphics.ts) and says so at GET /graphics; it cannot restart
 Android itself. This job, run by its timer every two minutes, restarts Android when the sidecar reports `failing`.
+It also recovers Android if consecutive viewport opens fail to allocate a SurfaceControl during the same boot.
 If the graphics check cannot read Android, GET /hello confirms whether the sidecar's ADB connection is offline.
 Four minutes of consecutive offline observations in the same Waydroid session also trigger recovery, even though
 systemd still reports Waydroid running. Recovery stops the sidecar and Android, starts Android, waits for it to
@@ -24,6 +25,7 @@ Settings come from the environment (the unit sets them): WABP_PRESSURE_STATE (a 
 consecutiveIoSamples / emergencyMode; unset: no I/O gate).
 """
 import argparse
+from datetime import datetime
 import http.client
 import json
 import os
@@ -35,6 +37,7 @@ import time
 
 PRESSURE = os.environ.get('WABP_PRESSURE_STATE', '')
 IPC_VOLUME = os.environ.get('WABP_PRIMARY_IPC_VOLUME', 'whatsapp-bot-platform_primary-device-ipc')
+DEVICE_STATE_VOLUME = os.environ.get('WABP_PRIMARY_STATE_VOLUME', 'topomare-wabp-primary-device-state-v1')
 STATE = pathlib.Path(os.environ.get('WABP_PRIMARY_GRAPHICS_STATE', '/var/lib/wabp-primary-graphics-watch/state.json'))
 SIDECAR = 'topomare-wabp-primary-device.service'
 ANDROID = ['wabp-primary-session.service', 'waydroid-container.service']
@@ -45,6 +48,8 @@ BOOT_TIMEOUT = 240
 ADB_OFFLINE_SECONDS = 240
 MAX_OBSERVATION_GAP = 180
 ADB_OFFLINE_UNCONFIRMED = 'the sidecar no longer reports ADB offline'
+VIEWPORT_JOURNAL_TAIL_BYTES = 64 * 1024
+SURFACE_FAILURE_REASON = 'Android could not create the Primary surface'
 
 
 def log(message):
@@ -101,6 +106,51 @@ def write_state(state):
 def adb_offline(hello):
     device = hello.get('device') if isinstance(hello, dict) else None
     return isinstance(device, dict) and device.get('reachable') is False
+
+
+def surface_failures(lines, session_start):
+    """Count consecutive attempts that failed before Android could create the WhatsApp surface."""
+    count = 0
+    for line in lines:
+        try:
+            event = json.loads(line)
+            when = datetime.fromisoformat(event['at'].replace('Z', '+00:00')).timestamp()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if when < session_start or event.get('op') != 'viewport':
+            continue
+        if event.get('outcome') == 'shown':
+            count = 0
+        if event.get('outcome') == 'show-failed':
+            detail = event.get('detail')
+            failed_surface = (isinstance(detail, str) and 'android.view.Surface$OutOfResourcesException: DEAD_OBJECT' in detail
+                              and 'android.view.SurfaceControl.nativeCreate' in detail)
+            count = count + 1 if failed_surface else 0
+    return count
+
+
+def recent_surface_failures(now):
+    try:
+        started = run('systemctl', 'show', '-p', 'ActiveEnterTimestampMonotonic', '--value', ANDROID[0],
+                      capture_output=True, timeout=10).stdout.strip()
+        session_start_mono = int(started) / 1e6
+        if session_start_mono <= 0:
+            return 0
+        session_start = now - (time.monotonic() - session_start_mono)
+        mount = run('docker', 'volume', 'inspect', '-f', '{{.Mountpoint}}', DEVICE_STATE_VOLUME,
+                    capture_output=True, timeout=10).stdout.strip()
+        directory = pathlib.Path(mount)
+        if not directory.is_absolute():
+            return 0
+        journal = directory / 'journal.log'
+        with journal.open('rb') as handle:
+            end = handle.seek(0, os.SEEK_END)
+            start = max(0, end - VIEWPORT_JOURNAL_TAIL_BYTES)
+            handle.seek(start)
+            tail = handle.read(VIEWPORT_JOURNAL_TAIL_BYTES).decode(errors='replace')
+        return surface_failures(tail.splitlines(), session_start)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
 
 
 def observe_adb(previous, now):
@@ -190,6 +240,9 @@ def probe(state, now):
     if graphics.get('state') == 'failing':
         return (f"Android's graphics buffers keep failing since {graphics.get('since')} "
                 f"({graphics.get('failures')} in the last 5 minutes, Android up {graphics.get('androidSeconds')} s)"), None
+    failed_surfaces = recent_surface_failures(now)
+    if failed_surfaces >= 2:
+        return f'{SURFACE_FAILURE_REASON} on {failed_surfaces} consecutive opens', None
     if not graphics.get('error'):
         return None, None
 
@@ -241,6 +294,9 @@ def main():
         if reason == ADB_OFFLINE_UNCONFIRMED and not args.dry_run:
             state.pop('adbOffline', None)
             write_state(state)
+        return 0
+    if what.startswith(SURFACE_FAILURE_REASON) and recent_surface_failures(time.time()) < 2:
+        log('The Primary surface recovered before Android needed a restart')
         return 0
     if args.dry_run:
         log(f'{what}; would restart Android now')
