@@ -116,6 +116,8 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
   private page: Page | null;
   private cdp: CDPSession | null = null;
   private screencastReady = false;
+  private rendererTimer: NodeJS.Timeout | undefined;
+  private stalledRenderer: CDPSession | undefined;
   private closed = false;
   private failedWith: string | null = null;
   private epoch = 0;
@@ -195,6 +197,7 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
     if (failure) this.host.error(errorMessage(failure));
     await this.startScreencast(page);
     if (this.page !== page) throw new Error(this.failedWith ?? 'WhatsApp Web stopped during startup.');
+    this.scheduleRendererCheck();
   }
 
   async reload(): Promise<void> {
@@ -405,6 +408,7 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
   private detach(): Browser | null {
     if (this.closed) return null;
     this.closed = true;
+    clearTimeout(this.rendererTimer);
     this.options.detached?.();
     if (this.files) this.filesCleanup = this.files.close();
     this.files = null;
@@ -430,6 +434,33 @@ export class LocalWhatsAppWebEngine implements WhatsAppWebEngine {
     this.pendingViewport = null;
     this.currentViewport = null;
     return this.browser;
+  }
+
+  private scheduleRendererCheck(): void {
+    if (this.closed) return;
+    this.rendererTimer = setTimeout(() => { void this.checkRenderer(); }, 10_000);
+    this.rendererTimer.unref();
+  }
+
+  private async checkRenderer(): Promise<void> {
+    const cdp = this.cdp;
+    if (cdp && this.screencastReady && this.onWhatsAppWeb()) {
+      let timeout: NodeJS.Timeout | undefined;
+      const responsive = await Promise.race([
+        // A live but idle chat can emit no new JPEGs. Probe the renderer independently of its pixels.
+        // A context change also answers the request, such as a navigation between native app panels.
+        cdp.send('Runtime.evaluate', { expression: 'true', returnByValue: true }).then(() => true, () => true),
+        new Promise<false>(resolve => { timeout = setTimeout(() => resolve(false), 4_000); })
+      ]).finally(() => clearTimeout(timeout));
+      if (cdp === this.cdp && !this.closed) {
+        if (!responsive && this.stalledRenderer === cdp) {
+          this.fail('WhatsApp Web stopped responding. Reopen Web to restart it.');
+          return;
+        }
+        this.stalledRenderer = responsive ? undefined : cdp;
+      }
+    }
+    this.scheduleRendererCheck();
   }
 
   private watchPopup(main: Page, popup: Page) {
