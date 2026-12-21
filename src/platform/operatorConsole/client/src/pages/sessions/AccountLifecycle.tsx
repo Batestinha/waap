@@ -128,6 +128,7 @@ function AccountConnections(props: {
 
 export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
   accounts: WhatsAppAccountGroup[]; activeTab?: DeviceTab | undefined; linkedDevice?: LinkedDevice | undefined;
+  groups?: { value: string; label: string; accounts: WhatsAppAccountGroup[] }[] | undefined;
   named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
   onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
 }) {
@@ -152,14 +153,18 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
 
     <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
-      {!props.named && props.accounts.length > 1 ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} /> : null}
+      {!props.named && (props.accounts.length > 1 || query) ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} /> : null}
       {numbers.error ? <Alert tone="warning" title="Number inventory unavailable" detail={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
       {phone.error ? <Alert tone="warning" title="Primary device inventory unavailable" detail={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
       {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}
         numbersFailed={Boolean(numbers.error)} phoneFailed={Boolean(phone.error)} />
-        : visible.length > 0 ? <WorkspaceCollection className="m-list account-directory">
-          {directoryRows(visible)}
-        </WorkspaceCollection> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
+        : !visible.length ? <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />
+        : props.groups ? props.groups.map(group => {
+          const rows = group.accounts.filter(a => visible.includes(a));
+          return rows.length ? <Section key={group.value} title={group.label} className="account-directory-group" flush>
+            <WorkspaceCollection className="m-list account-directory">{directoryRows(rows)}</WorkspaceCollection>
+          </Section> : null;
+        }) : <WorkspaceCollection className="m-list account-directory">{directoryRows(visible)}</WorkspaceCollection>}
     </Section>
     {pool.length > 0 && <Section title="Primary Device Capacity"><div className="account-number-choice">
       <span>{free} of {pool.length} slots can accept an account</span>

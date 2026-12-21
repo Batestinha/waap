@@ -3935,6 +3935,7 @@ button.m-row-main { cursor:pointer; }
   .operator-context-picker { max-width: min(45vw, 13rem); }
 }
 
+.account-directory-group:first-of-type { margin-block-start: 14px; }
 .account-directory .m-row-heading strong, .account-connections .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
 .account-directory .m-row-subtitle, .account-connections .m-row-subtitle { display: block; overflow-wrap: anywhere; }
 .account-directory .m-row-main, .account-connections .m-row-main { padding-inline-end: 36px; }

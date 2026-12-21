@@ -221,10 +221,11 @@ function CrewRoster(props: RoutedPageProps) {
     </Space>
     <ComboBox aria-label="Filter roster by crew" value={activeCrew} onChange={filterCrew}
       {...identityRenderers(id => {
+        if (!id) return data.bots.map(bot => ({ name: bot.name, src: bot.avatar }));
         const crew = overview.crews.find(c => c.id === id);
         return crew ? members(crew).map(m => ({ name: nameOf(m), src: botFor(m)?.avatar })) : [];
       })}
-      options={[{ value: '', label: 'All' }, ...overview.crews.map(c => ({ value: c.id, label: c.name || members(c).map(nameOf).join(' + ') }))]} />
+      options={[{ value: '', label: 'All bots' }, ...overview.crews.map(c => ({ value: c.id, label: c.name || members(c).map(nameOf).join(' + ') }))]} />
     <PageViewSelector label="Roster view"  value={view} options={[{ value: 'bot', label: 'By Bot' }, { value: 'crew', label: 'By Crew' }]}
       onChange={v => { setView(v); localStorage.setItem('waap.roster.view', v); }} />
     <PageSearch query={search} onQuery={setSearch} label="Find a crew, bot or account" />

@@ -258,6 +258,7 @@ const shots = [
   ['21-mobile-crew-bar-composer', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 412, 915],
   ['22-native-ui-workspace-from-bubble', '/native-ui?runtimeBindingId=mara&from=bubble', 1440, 900],
   ['23-bubble-window-open-in-native-ui', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['button[aria-label="Open WhatsApp Remote overlay"]']],
+  ['24b-account-groups', '/platform/whatsapp-accounts-providers?smallRoster=1', 1749, 900],
   ['24-whatsapp-web-tab', '/platform/whatsapp-accounts-providers?account=mara&tab=linked&device=web', 1440, 1100],
   ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil&smallRoster=1', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
@@ -1497,6 +1498,21 @@ async function checkShot(page, name, click) {
   if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
   if (name.startsWith('17-')) await page.waitForSelector('.plugin-tool-result', { visible: true });
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
+  if (name.startsWith('24b-')) {
+    const field = '[aria-label="Filter accounts by crew"]';
+    await page.waitForSelector(field + ' img');
+    const groups = '.account-directory-group';
+    assert.deepEqual(await page.$$eval(groups, sections => sections.map(section =>
+      [section.querySelector('h3').textContent, section.querySelectorAll('.operator-account-avatar').length])),
+      [['Mara + Gil', 2], ['Solo bots', 1]]);
+    await page.locator(field).click();
+    await page.locator('[role="option"] ::-p-text(Solo bots)').click();
+    await page.waitForFunction(groups => document.querySelectorAll(groups).length === 1 &&
+      document.querySelector(groups).textContent.includes('Helpdesk'), {}, groups);
+    await page.locator(field).click();
+    await page.locator('[role="option"] ::-p-text(All accounts)').click();
+    await page.waitForFunction(groups => document.querySelectorAll(groups).length === 2, {}, groups);
+  }
   if (name.startsWith('25-')) {
     await page.locator('.page-context .operator-context-switcher').click();
     await page.waitForSelector('.bot-choice-group h3 .operator-crew-avatar', { visible: true });

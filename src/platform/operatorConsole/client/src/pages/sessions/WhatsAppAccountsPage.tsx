@@ -15,7 +15,7 @@ import { finished, isDeviceAccountView, PRIMARY_DEVICE_API, type OnboardingView 
 import { NativeActionsPanel } from '../whatsapp/NativeActionsPanel';
 import { SyncChatsAndContacts } from '../whatsapp/SyncChatsAndContacts';
 import { useAccountContext } from '../../app/AccountContext';
-import { contextCrews, crewFaces } from '../../app/accountSelection';
+import { contextCrews } from '../../app/accountSelection';
 import { AccountAvatar, identityRenderers } from '../../components/AccountAvatar';
 import { navIcon } from '../../components/NavigationIcon';
 import { selectAccountRuntime, accountWhatsappReady, accountHasPriorLinkedIdentity, accountReadiness, linkedConnectionDescription, type WhatsAppAccountGroup } from './accountModel';
@@ -78,8 +78,16 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
   const [params, setParams] = useSearchParams();
   const [crew, filterCrew] = useState('');
   const bots = props.runtimeContext.state?.bots ?? [];
-  const crews = contextCrews(context.accounts, bots).crews.filter(c => !c.solo);
-  const visible = new Set(bots.filter(b => b.crew?.crewId === crew).map(b => b.runtimeBindingId));
+  const { crews, notRunning } = contextCrews(context.accounts, bots);
+  const groups = [
+    ...crews.filter(c => !c.solo).map(c => ({
+      value: 'crew:' + c.key, label: c.name, accounts: c.members.map(m => m.account)
+    })),
+    { value: 'solo', label: 'Solo bots', accounts: crews.filter(c => c.solo).flatMap(c => c.members.map(m => m.account)) },
+    { value: 'unassigned', label: 'Other accounts', accounts: notRunning }
+  ].filter(group => group.accounts.length);
+  const chosen = groups.find(group => group.value === crew);
+  const directory = chosen ? [chosen] : groups;
   const accountPage = context.settingsPage ?? props.page;
   const runtimePage = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'containerRuntime');
   const tabs = (context.settingsPage?.accountNavigation?.tabs ?? []).map(tab => ({ ...tab, icon: navIcon(tab.icon) }));
@@ -93,10 +101,12 @@ function WhatsAppAccountsWorkspace(props: RoutedPageProps): ReactElement {
     {() => <ListDetail className="account-directory-workspace" selected={Boolean(account)}
       list={<>
         {scoped && !account ? <Alert tone="warning" title="This account is unavailable." /> : null}
-        {!account && <ComboBox aria-label="Filter accounts by crew" value={crew} onChange={filterCrew}
-          {...identityRenderers(id => crews.filter(c => c.key === id).flatMap(crewFaces))}
-          options={[{ value: '', label: 'All' }, ...crews.map(c => ({ value: c.key, label: c.name }))]} />}
-        <AccountLifecycle {...props} page={accountPage} accounts={context.accounts.filter(a=>account||!crew||a.runtimes.some(r=>visible.has(r.runtimeBindingId)))} selectedId={account?.id} compact={Boolean(account)}
+        {!account && groups.length > 1 && <ComboBox aria-label="Filter accounts by crew" value={chosen?.value ?? ''} onChange={filterCrew}
+          {...identityRenderers(id => (groups.find(group => group.value === id)?.accounts ?? context.accounts)
+            .map(a => ({ name: a.displayLabel, src: a.profilePictureUrl })))}
+          options={[{ value: '', label: 'All accounts' }, ...groups.map(({ value, label }) => ({ value, label }))]} />}
+        <AccountLifecycle {...props} page={accountPage} accounts={account ? context.accounts : directory.flatMap(group => group.accounts)}
+          groups={account ? undefined : directory} selectedId={account?.id} compact={Boolean(account)}
           activeTab={tab} linkedDevice={tab === 'linked' ? (usesWebViewer(tab, params) ? 'web' : 'bot') : undefined} connect={params.get('connect')} onCloseConnect={back}
           onConnect={number => <DrawerPanel title="Connect account" open onDismiss={back} unmountOnClose>
             <LinkWhatsAppAccountForm key={number} initialNumber={number} onStarted={context.selectLinkSession} />
