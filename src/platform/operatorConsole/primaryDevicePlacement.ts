@@ -103,6 +103,11 @@ export const policyUpdateSchema = z.object({
   revision: z.number().int().nonnegative()
 }).strict();
 
+export const placementPreviewSchema = z.object({
+  policy: policyUpdateSchema.optional(),
+  app: appSchema.optional()
+}).strict();
+
 export const accountPlacementUpdateSchema = z.object({
   app: appSchema.nullable(),
   otherApp: z.boolean(),
@@ -297,6 +302,14 @@ function emptyRefusal(where: string, identity: AppIdentity | undefined, pass: Pa
  * own; one that holds an account is shared, which both accounts' settings must allow: `never` on either side refuses,
  * and `when-full` on either side waits for `shareNow` (no app of its own left anywhere for the account).
  */
+/** A previous registration is still reserved until the device proves that the old copy is gone. */
+export function movedTo(slots: readonly Slot[], source: Slot): Pick<Slot, 'androidUser' | 'app'> | undefined {
+  if (source.state !== 'logged-out' || !source.number) return;
+  const target = slots.find(s => s.state === 'registered' && s.number === source.number
+    && (s.androidUser !== source.androidUser || s.app !== source.app));
+  if (target) return { androidUser: target.androidUser, app: target.app };
+}
+
 function appPlace(slots: readonly Slot[], user: PlacementUser, app: App, policy: Pick<PlacementPolicy, 'appSharing' | 'separateIdentities' | 'accounts'>,
   holders: SlotHolders, request: Pick<PlacementRequest, 'appSharing'>, pass: Pass, plan?: IdentityPlan):
   { slot: Slot; reason: null } | { slot: null; reason: string } {
@@ -307,7 +320,11 @@ function appPlace(slots: readonly Slot[], user: PlacementUser, app: App, policy:
   // A second account is added to an app that holds a first one: index 2 only beside a registered index 1.
   const slot = own.find((candidate) => candidate.state === 'free'
     && (candidate.index === 1 || own.some((other) => other.key !== candidate.key && other.state === 'registered')));
-  if (!slot) return { slot: null, reason: `${where} has no free place.` };
+  if (!slot) {
+    if (own.some(s => movedTo(slots, s))) return { slot: null, reason: `${where} needs its previous registration cleared.` };
+    if (own.some(s => s.state === 'logged-out' && s.number)) return { slot: null, reason: `${where} is reserved for sign-in.` };
+    return { slot: null, reason: `${where} has no free place.` };
+  }
   const holding = own.filter(holds);
   if (!holding.length) {
     const refusal = emptyRefusal(where, plan?.get(identityKey(app, user.id)), pass);
@@ -432,7 +449,7 @@ export interface PlacementView {
   next: { slot: string; app: App; androidUser: number; label: string } | { slot: null; reason: string };
 }
 
-function nextView(result: PlacementResult): PlacementView['next'] {
+export function nextView(result: PlacementResult): PlacementView['next'] {
   return result.slot
     ? { slot: result.slot.key, app: result.slot.app, androidUser: result.user.id, label: `${APP_NAMES[result.slot.app]} on ${androidUserName(result.user)}` }
     : { slot: null, reason: result.reason };

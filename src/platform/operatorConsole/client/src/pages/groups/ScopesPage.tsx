@@ -1,3 +1,4 @@
+import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { UnitWorkspace } from './UnitWorkspace';
 import { postBot, useBotLibrary, option } from '../runtime/CrewRuleEditor';
 import { Section, SettingRow } from '../../components/modern';
@@ -12,7 +13,7 @@ import { TimezoneInput } from '../../components/TimezoneInput';
 import type { Key, ReactElement } from 'react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Card, DirectoryItem, DrawerPanel, Empty, Form, RecordList, ListSearch, ComboBox, Space, Switch, ViewTabs, Tag,
+  Alert, Button, Card, DirectoryItem, DrawerPanel, Empty, Form, RecordList, ListSearch, ComboBox, Space, Switch, Tag,
   Tree, WorkspaceCollection, BodyText, ListRowContent, ListRow, SearchField,
 } from '#ui';
 import { Eye, Puzzle } from "../../components/ActionSymbols";
@@ -116,7 +117,7 @@ export function ScopeDetail(props: {
       detail={`The accounts using this profile had different settings for ${asArray(props.scope.settingsReview).join(', ')}. Check the choices for this profile.`}
       action={<Button onClick={() => void props.runAction({ actionId: 'scope.reviewSettings', body: { profileId },
         refreshOnSuccess: false, onSuccess: () => setReviewed(true), successMessage: 'Review complete.' })}>Mark reviewed</Button>} />}
-    <div ref={sections} className="profile-section-frame"><ViewTabs className="profile-sections" value={activeDrawer} onValueChange={key => setActiveDrawer(key as ScopeConfigDrawer)} views={panels} /></div>
+    <div ref={sections} className="profile-section-frame"><WorkspaceTabs label="Profile section" className="profile-sections" value={activeDrawer} onValueChange={key => setActiveDrawer(key as ScopeConfigDrawer)} views={panels} /></div>
   </Space>;
 }
 

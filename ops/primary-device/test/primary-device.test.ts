@@ -15,7 +15,7 @@ import { classify, ownNodes } from '../../../packages/primary-device/src/screens
 import { createPrimaryDeviceServer, listen } from '../../../packages/primary-device/src/server';
 import { PrimaryDeviceService } from '../../../packages/primary-device/src/service';
 import { APPS, parseLockScreen, Ui, type UiNode } from '../../../packages/primary-device/src/ui';
-import { LINKED_DEVICE_NAMES, WhatsAppJourneys } from '../../../packages/primary-device/src/whatsapp';
+import { JourneyError, LINKED_DEVICE_NAMES, WhatsAppJourneys } from '../../../packages/primary-device/src/whatsapp';
 import type { Adb } from '../../../packages/primary-device/src/adb';
 
 // Tests run bundled from dist/, always from ops/primary-device.
@@ -316,8 +316,95 @@ test("an app whose only account moved away: Delete chats, acknowledged, leaves i
     }
   };
   const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, undefined, APPS.business);
-  assert.equal(await journeys.removeLoggedOutAccount(0, '351911111111'), 'removed');
+  await assert.rejects(journeys.removeLoggedOutAccount(0, '351911111111', 'numbered'), /prompt changed/);
+  assert.deepEqual(clicks, []);
+  assert.equal(await journeys.removeLoggedOutAccount(0, '351911111111', 'single'), 'removed');
   assert.deepEqual(clicks, ['desc:Delete chats', 'id:delete_chat_acknowledgement_container', 'id:delete_chat_primary_button']);
+});
+
+test('single-account removal rechecks the number in the active sheet and verifies the empty app', async () => {
+  for (const scenario of ['match', 'left-open', 'other-number', 'changed', 'wrong-user', 'add-account', 'missing-number',
+    'final-match', 'final-mismatch', 'final-changed', 'final-user', 'final-other', 'final-stuck']) {
+    let state = scenario === 'left-open' ? 'sheet' : 'logout';
+    let confirmed = 0;
+    let removed = 0;
+    let cancelled = 0;
+    let reads = 0;
+    const nodes = (): UiNode[] => {
+      if (state === 'logout') return [
+        node('description_text', 'Your phone number is no longer registered with WhatsApp on this phone.'),
+        node('re_login_button', 'Log back in'), node('', '', { desc: 'Delete chats', clickable: true })
+      ];
+      if (state === 'sheet') {
+        reads++;
+        const title = scenario === 'other-number' || (scenario === 'changed' && reads > 1)
+          ? 'Remove\n+351 911 111 112?' : scenario === 'missing-number' ? 'Remove?' : 'Remove\n+351 911 111 111?';
+        return [node('remove_account_bottomsheet_title', title),
+          node('remove_account_bottomsheet_confirm', 'Remove account', { clickable: true }),
+          node('remove_account_bottomsheet_cancel', 'Cancel', { clickable: true })];
+      }
+      if (state === 'dialog') return [
+        node('android:id/alertTitle', scenario === 'final-other' ? 'Other' : 'Remove this account?'),
+        node('android:id/message', scenario === 'final-mismatch' ? '+351 911 111 112 will be removed from this device.' : '+351 911 111 111 will be removed from this device.'),
+        node('android:id/button1', 'Remove', { clickable: true }), node('android:id/button2', 'Cancel', { clickable: true })
+      ];
+      return [node('eula_accept', 'Agree and continue'), node('title', scenario === 'add-account' ? 'Add an account' : 'Welcome')];
+    };
+    const ui = {
+      snapshot: async (active: boolean) => {
+        assert.equal(active, true);
+        return scenario === 'final-changed' ? [] : nodes();
+      },
+      startApp: async () => undefined, pause: async () => undefined,
+      topActivity: async () => ({ user: (scenario === 'wrong-user' && state === 'sheet') || (scenario === 'final-user' && state === 'dialog') ? 0 : 10, component: 'com.whatsapp/.loginfailure.LogoutMessageActivity' }),
+      waitFor: async <T>(probe: (all: UiNode[]) => T | null | undefined) => {
+        const value = probe(nodes());
+        if (value == null) throw new Error('timed out');
+        return value;
+      },
+      act: async (_pkg: string, _kind: string, value: string, _action: string, _input: string, active: boolean) => {
+        if (state === 'logout' && value === 'Delete chats') state = 'sheet';
+        else if (state === 'sheet' && value.endsWith('/remove_account_bottomsheet_cancel')) { cancelled++; state = 'logout'; }
+        else if (state === 'sheet' && value.endsWith('/remove_account_bottomsheet_confirm') && active) {
+          confirmed++;
+          state = scenario.startsWith('final-') ? 'dialog' : 'eula';
+        } else if (state === 'dialog' && value === 'android:id/button1' && active) {
+          removed++;
+          if (scenario !== 'final-stuck') state = 'eula';
+        }
+        else return 'no-match';
+        return 'done';
+      }
+    };
+    const run = new WhatsAppJourneys(ui as unknown as Ui).removeLoggedOutAccount(10, '351911111111', 'single');
+    if (scenario === 'match' || scenario === 'left-open' || scenario === 'final-match') assert.equal(await run, 'removed');
+    else await assert.rejects(run, JourneyError);
+    assert.equal(cancelled, Number(scenario === 'left-open'));
+    assert.equal(removed, Number(['final-match', 'final-stuck'].includes(scenario)), scenario);
+    assert.equal(confirmed, Number(scenario.startsWith('final-') || ['match', 'left-open', 'add-account'].includes(scenario)), scenario);
+  }
+});
+
+test('empty verification only reads the isolated welcome screen of the expected user and app', async () => {
+  for (const scenario of ['empty', 'wrong-user', 'other-app', 'other-window', 'switched', 'add', 'unknown']) {
+    let calls = 0;
+    const ui = {
+      topActivity: async () => ({
+        user: scenario === 'wrong-user' || (++calls === 2 && scenario === 'switched') ? 0 : 10,
+        component: scenario === 'other-window' ? 'com.whatsapp/.HomeActivity' : 'com.whatsapp/.registration.app.EULA}'
+      }),
+      snapshot: async (active: boolean) => {
+        assert.equal(active, true);
+        return scenario === 'unknown' ? [] : [
+          node('title', scenario === 'add' ? 'Add an account' : 'Welcome to WhatsApp'),
+          node('eula_accept', 'Agree and continue', { pkg: scenario === 'other-app' ? 'com.whatsapp.w4b' : 'com.whatsapp' })
+        ];
+      }
+    };
+    const check = new WhatsAppJourneys(ui as unknown as Ui).confirmEmptyInFront(10);
+    if (scenario === 'empty') await check;
+    else await assert.rejects(check, JourneyError);
+  }
 });
 
 test("settings are reached from a page that reads as home, such as a community's page the app was left on", async () => {
@@ -531,7 +618,7 @@ test("the app a move took the number from is restarted first: until it talks to 
     }
   };
   const journeys = new WhatsAppJourneys(ui as unknown as Ui, undefined, undefined, APPS.whatsapp);
-  assert.equal(await journeys.removeLoggedOutAccount(10, '351911111111', true), 'removed');
+  assert.equal(await journeys.removeLoggedOutAccount(10, '351911111111', 'move'), 'removed');
   assert.deepEqual(stops, ['10 com.whatsapp']);
 });
 
@@ -605,10 +692,10 @@ test('inventory: WhatsApp Business slots come first, and a moved number is found
     assert.equal(inventory.freeSlot(undefined, 'whatsapp')?.key, 'u10a1');
     assert.equal(inventory.freeSlot('u0b2'), undefined, 'b2 needs a registered b1');
     assert.equal(inventory.otherRegistered({ key: 'u0b1', androidUser: 0, app: 'business' }), false, 'the other app does not count');
-    // The number moves to Business: registered there; WhatsApp no longer lists it, so its slot there is free again.
+    // Only a full scan can confirm the other registration. A stored Business record alone cannot prove a move.
     inventory.update('u0b1', { state: 'registered', number: '492222222222', profileName: 'Account B' });
     inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [{ name: 'Account A', digits: '491111111111' }] });
-    assert.deepEqual([inventory.get('u0a2')?.state, inventory.get('u0a2')?.number], ['free', null]);
+    assert.deepEqual([inventory.get('u0a2')?.state, inventory.get('u0a2')?.number], ['logged-out', '492222222222']);
     assert.equal(inventory.holding('492222222222')?.key, 'u0b1');
     // A number gone without being registered elsewhere here stays on record as logged out.
     inventory.recordApp({ androidUser: 0, app: 'whatsapp' }, { kind: 'accounts', accounts: [] });
@@ -658,6 +745,176 @@ function call(socket: string, method: string, path: string, body?: string): Prom
     req.end();
   });
 }
+
+const movedDigits = '491511234567';
+const previousCheck = '2026-12-08T17:26:00.366Z';
+const reclaim = { source: 'u10a1', destination: 'u10b1', number: movedDigits, checkedAt: previousCheck, deleteLocalChats: true } as const;
+
+function moveFixture(t: import('node:test').TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'pd-moved-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'inventory.json');
+  const inventory = new Inventory(file, [10], [10]);
+  inventory.update('u10a1', { state: 'logged-out', number: movedDigits, profileName: 'Moved', checkedAt: previousCheck });
+  inventory.update('u10a2', { state: 'free' });
+  inventory.update('u10b1', { state: 'registered', number: movedDigits, profileName: 'Moved' });
+  const calls: string[] = [];
+  const source = {
+    confirmEmptyInFront: async (user: number) => { assert.equal(user, 10); calls.push('empty'); },
+    accounts: async (): Promise<Array<{ name: string; digits: string }>> => { throw new JourneyError('Logged out', 'logged-out'); },
+    removeLoggedOutAccount: async (user: number, number: string, mode: string) => {
+      assert.equal(user, 10);
+      assert.equal(number, movedDigits);
+      calls.push(mode);
+      return 'removed';
+    }
+  };
+  const target = {
+    activeProfile: async () => { calls.push('profile'); return { phoneDigits: movedDigits }; },
+    accounts: async () => [{ name: 'Moved', digits: movedDigits }]
+  };
+  const adb = { ensureConnected: async () => 'device' };
+  const journeys = { forApp: (app: string) => app === 'business' ? target : source };
+  const service = new PrimaryDeviceService(adb as never, journeys as never, inventory, 'test', join(dir, 'journal.log'));
+  return { service, inventory, file, source, target, calls, dir };
+}
+
+test('reclaim only the approved old copy after reading the destination profile, and persist the vacancy', async t => {
+  const { service, inventory, file, calls } = moveFixture(t);
+  const destination = inventory.get(reclaim.destination);
+  assert.deepEqual(await service.reclaimMoved(reclaim), { state: 'free', source: reclaim.source, outcome: 'removed' });
+  assert.deepEqual(calls, ['profile', 'single']);
+  const restarted = new Inventory(file, [10], [10]);
+  assert.equal(restarted.freeSlot()?.key, reclaim.source);
+  assert.equal(restarted.get(reclaim.source)?.number, null);
+  assert.equal(restarted.get(reclaim.source)?.profileName, null);
+  assert.deepEqual(restarted.holding(movedDigits), destination);
+  await assert.rejects(service.reclaimMoved(reclaim), /isolated/);
+  assert.deepEqual(calls, ['profile', 'single']);
+});
+
+test('an interrupted removal can only be reconciled after read-only foreground verification', async t => {
+  const { service, inventory, calls, dir, source } = moveFixture(t);
+  const server = createPrimaryDeviceServer(service);
+  const socket = join(dir, 'device.sock');
+  await listen(server, socket);
+  t.after(() => { server.close(); });
+  const post = (body: object) => call(socket, 'POST', '/inventory/reclaim-moved', JSON.stringify(body));
+  const { source: old, destination, checkedAt, number } = reclaim;
+  const input = { source: old, destination, checkedAt, number, confirmEmptyOnly: true };
+  assert.equal((await post({ ...input, deleteLocalChats: true })).status, 400);
+  const check = source.confirmEmptyInFront;
+  source.confirmEmptyInFront = async () => { throw new JourneyError('Other app', 'identity'); };
+  assert.equal((await post(input)).status, 409);
+  assert.equal(inventory.get(old)?.state, 'logged-out');
+  source.confirmEmptyInFront = check;
+  assert.equal((await post(input)).status, 200);
+  assert.equal(inventory.get(old)?.state, 'free');
+  assert.equal(inventory.get(destination)?.state, 'registered');
+  assert.deepEqual(calls, ['empty']);
+});
+
+test('reject stale, shared, uncertain or incomplete cleanup requests without touching Android', async t => {
+  const { service, inventory, calls, dir } = moveFixture(t);
+  const server = createPrimaryDeviceServer(service);
+  const socket = join(dir, 'device.sock');
+  await listen(server, socket);
+  t.after(() => { server.close(); });
+  for (const deleteLocalChats of [undefined, false, 'true']) {
+    const response = await call(socket, 'POST', '/inventory/reclaim-moved', JSON.stringify({ ...reclaim, deleteLocalChats }));
+    assert.equal(response.status, 400);
+    assert.ok(!response.text.includes(movedDigits));
+  }
+  await assert.rejects(service.reclaimMoved({ ...reclaim, checkedAt: new Date().toISOString() }), /isolated/);
+  await assert.rejects(service.reclaimMoved({ ...reclaim, number: '491511234568' }), /isolated/);
+  for (const state of ['registered', 'unknown', 'banned', 'registering', 'logged-out'] as const) {
+    inventory.update('u10a2', { state });
+    await assert.rejects(service.reclaimMoved(reclaim), /isolated/);
+  }
+  inventory.update('u10a2', { state: 'free' });
+  inventory.update('u10b1', { state: 'logged-out' });
+  await assert.rejects(service.reclaimMoved(reclaim), /isolated/);
+  assert.deepEqual(calls, []);
+});
+
+test('refuse a different active number, an unreadable profile or an unconfirmed removal', async t => {
+  const { service, inventory, calls, source, target } = moveFixture(t);
+  target.activeProfile = async () => ({ phoneDigits: '491511234568' });
+  await assert.rejects(service.reclaimMoved(reclaim), /does not match/);
+  target.activeProfile = async () => { throw new JourneyError('Not reachable'); };
+  await assert.rejects(service.reclaimMoved(reclaim), /Could not verify/);
+  assert.deepEqual(calls, []);
+  target.activeProfile = async () => ({ phoneDigits: movedDigits });
+  source.removeLoggedOutAccount = async () => { throw new JourneyError('Still present'); };
+  await assert.rejects(service.reclaimMoved(reclaim), /Could not verify/);
+  assert.equal(inventory.get(reclaim.source)?.state, 'logged-out');
+  assert.equal(inventory.get(reclaim.destination)?.state, 'registered');
+});
+
+test('the lock prevents registration or a second deletion between profile proof and cleanup', async t => {
+  const { service, target, calls } = moveFixture(t);
+  target.activeProfile = async () => {
+    await assert.rejects(service.reclaimMoved(reclaim), /busy/);
+    assert.throws(() => service.register(movedDigits, 'Moved', reclaim.source), /being cleared/);
+    return { phoneDigits: movedDigits };
+  };
+  await service.reclaimMoved(reclaim);
+  assert.deepEqual(calls, ['single']);
+});
+
+test('a ban survives even if a different app shows the same number', async t => {
+  const { service, inventory, source } = moveFixture(t);
+  inventory.update(reclaim.source, { state: 'banned' });
+  await service.verifyInventory();
+  source.accounts = async () => [];
+  await service.verifyInventory();
+  assert.equal(inventory.get(reclaim.source)?.state, 'banned');
+  await assert.rejects(service.reclaimMoved(reclaim), /isolated/);
+});
+
+test('ordinary scans never authorize deleting local chats, and registration cannot take another number’s recovery slot', async t => {
+  const { service, inventory, calls } = moveFixture(t);
+  await service.verifyInventory();
+  assert.equal(inventory.get(reclaim.source)?.state, 'logged-out');
+  assert.throws(() => service.register('491511234568', 'Other', reclaim.source), /not free/);
+  assert.deepEqual(calls, []);
+});
+
+test('scan releases a moved, absent number only after reading both apps, in either order', async t => {
+  for (const reversed of [false, true]) {
+    const { service, inventory, source, target, calls } = moveFixture(t);
+    if (reversed) {
+      const apps = inventory.apps();
+      inventory.apps = () => [...apps].reverse();
+    }
+    source.accounts = async () => [];
+    const read = target.accounts;
+    target.accounts = async () => { throw new JourneyError('Destination offline'); };
+    await service.verifyInventory();
+    assert.equal(inventory.get(reclaim.source)?.state, 'logged-out');
+    target.accounts = read;
+    await service.verifyInventory();
+    assert.equal(inventory.get(reclaim.source)?.state, 'free');
+    assert.equal(inventory.get(reclaim.destination)?.state, 'registered');
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('a numbered logout dialog waits for a verified destination and a successful source reread', async t => {
+  const { service, inventory, source, target, calls } = moveFixture(t);
+  source.accounts = async () => {
+    if (!calls.length) throw new JourneyError('Remove account', 'account-logged-out', movedDigits);
+    return [];
+  };
+  const read = target.accounts;
+  target.accounts = async () => { throw new JourneyError('Destination offline'); };
+  await service.verifyInventory();
+  assert.deepEqual(calls, []);
+  target.accounts = read;
+  await service.verifyInventory();
+  assert.deepEqual(calls, ['numbered']);
+  assert.equal(inventory.get(reclaim.source)?.state, 'free');
+});
 
 test('server: validates input without echoing it, refuses numbers it does not hold', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pd-server-'));

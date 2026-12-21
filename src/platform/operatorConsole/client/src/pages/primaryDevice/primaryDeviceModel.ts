@@ -43,6 +43,7 @@ export interface SlotView {
   app: PrimaryDeviceApp;
   index: 1 | 2;
   state: SlotState;
+  movedTo?: { androidUser: number; app: PrimaryDeviceApp };
   checkedAt: string | null;
   profileName: string | null;
   phoneNumber: string | null;
@@ -262,6 +263,7 @@ export interface DeviceAccountView {
   slot: SlotView | null;
   app: PrimaryDeviceApp | null;
   moveTo: PrimaryDeviceApp[];
+  moveDestination?: string;
   /** Absent from consoles before the placement policy (12-07). */
   placement?: AccountPlacementView | null | undefined;
   /** The Android user that holds the account, with its kind. */

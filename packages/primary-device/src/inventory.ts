@@ -140,10 +140,13 @@ export class Inventory {
     return { ...this.slots[index]! };
   }
 
+  release(key: string): void {
+    this.update(key, { number: null, profileName: null, state: 'free', checkedAt: new Date().toISOString() });
+  }
+
   /**
    * Records what one app of one Android user holds now. Known numbers keep their slot; a new
-   * number takes the first free index; a recorded number that is gone becomes `logged-out`, or
-   * `free` when another slot here holds it registered (it moved: this app no longer has it).
+   * number takes the first free index; a recorded number that is gone stays `logged-out` until the scan confirms a move.
    */
   recordApp(where: AppInstance, observed: { kind: 'accounts'; accounts: Array<{ name: string; digits: string }> } | { kind: 'fresh' } | { kind: 'state'; state: Slot['state'] }): void {
     const now = new Date().toISOString();
@@ -157,7 +160,9 @@ export class Inventory {
     }
     if (observed.kind === 'state') {
       for (const slot of mine) {
-        if (slot.number && slot.state !== 'registering') this.update(slot.key, { state: observed.state, checkedAt: now });
+        if (!slot.number || slot.state === 'registering') continue;
+        if (observed.state === 'logged-out' && slot.state === 'banned') continue;
+        this.update(slot.key, { state: observed.state, checkedAt: now });
       }
       return;
     }
@@ -175,8 +180,8 @@ export class Inventory {
     for (const slot of this.slots.filter(inApp)) {
       if (slot.state === 'registering') continue;
       if (slot.number && !seen.has(slot.number)) {
-        const moved = this.slots.some((s) => s.key !== slot.key && s.number === slot.number && s.state === 'registered');
-        this.update(slot.key, moved ? { number: null, profileName: null, state: 'free', checkedAt: now } : { state: 'logged-out', checkedAt: now });
+        if (slot.state === 'banned') continue;
+        this.update(slot.key, { state: 'logged-out', checkedAt: now });
         continue;
       }
       if (!slot.number) this.update(slot.key, { state: 'free', checkedAt: now });

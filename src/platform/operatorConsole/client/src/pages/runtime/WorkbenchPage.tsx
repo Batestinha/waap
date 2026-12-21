@@ -46,7 +46,7 @@ function ResourceWorkbenchPage(props: RoutedPageProps): ReactElement {
     <Space direction="vertical" size="large" className="full-width">
       <QuickActions actions={props.actions} />
       {requiresRuntime && !runtimeBindingId ? (
-        <Alert tone="info" withIcon title="Select a bot in the header to inspect this page." />
+        <Alert tone="info" withIcon title="Select a bot to inspect this page." />
       ) : (
         <AsyncBoundary state={state}>
           {(data) => (

@@ -24,12 +24,16 @@ export function primaryDeviceModule(options: { primaryDevice?: boolean } = {}): 
       actions: [],
       pages: [{
         id: 'primary-device',
-        title: 'Primary device',
-        navLabel: 'Primary device',
+        title: 'Device Pool',
+        navLabel: 'Device Pool',
         description: 'The device that holds the bots\' WhatsApp accounts: whether it runs, what it is doing, and which account each of its WhatsApp apps holds.',
         path: PRIMARY_DEVICE_PAGE_PATH,
         apiPath: PRIMARY_DEVICE_STATUS_API,
         renderer: 'primaryDevice',
+        rendererOptions: { views: [
+          { value: 'overview', label: 'Overview' }, { value: 'placement', label: 'Placement' },
+          { value: 'exits', label: 'Exits' }, { value: 'activity', label: 'Activity' }
+        ] },
         order: 41.5,
         runtimeContext: 'hidden',
         refreshIntervalMs: 10_000,
@@ -58,6 +62,7 @@ export function primaryDeviceModule(options: { primaryDevice?: boolean } = {}): 
       server.get('/api/v1/primary-device/inventory', async () => deps.primaryDevice?.accountInventory() ?? { available: false });
       server.post('/api/v1/primary-device/check', async () => device().startCheck());
       // Where new and moving accounts go: the policy, and one account's own entry.
+      server.post('/api/v1/primary-device/placement/preview', async (request) => device().previewPlacement(request.body));
       server.put('/api/v1/primary-device/placement', async (request) => device().updatePolicy(request.body));
       server.put('/api/v1/primary-device/accounts/:sessionId/companion-exit', async request =>
         device().updateCompanionExit(sessionId(request.params), request.body));

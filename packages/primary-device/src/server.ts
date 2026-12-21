@@ -6,6 +6,7 @@ import {
   linkCodeRequestSchema,
   linkedDevicesSchema,
   numberSchema,
+  slotKeySchema,
   registrationCodeSchema,
   registrationPinSchema,
   registrationRequestSchema,
@@ -69,6 +70,16 @@ export function createPrimaryDeviceServer(service: PrimaryDeviceService, viewpor
         if (graphics && method === 'GET' && path === '/graphics') return send(response, 200, graphics.status());
         if (method === 'GET' && path === '/inventory') return send(response, 200, inventorySchema.parse({ slots: service.inventorySlots() }));
         if (method === 'POST' && path === '/inventory/verify') return send(response, 200, { slots: await service.verifyInventory() });
+        if (method === 'POST' && path === '/inventory/reclaim-moved') {
+          const reference = z.object({
+            source: slotKeySchema, destination: slotKeySchema, number: numberSchema, checkedAt: z.string().datetime()
+          }).strict();
+          const input = parse(z.union([
+            reference.extend({ deleteLocalChats: z.literal(true) }),
+            reference.extend({ confirmEmptyOnly: z.literal(true) })
+          ]), await body(request));
+          return send(response, 200, await service.reclaimMoved(input));
+        }
         if (method === 'POST' && path === '/link-code') {
           const input = parse(linkCodeRequestSchema, await body(request));
           return send(response, 200, await service.linkCode(input.number, input.code));

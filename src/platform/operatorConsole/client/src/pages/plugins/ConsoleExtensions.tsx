@@ -1,10 +1,11 @@
+import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { taskDestination } from '../../../../chatSurfacesContract';
 import { PageChrome } from '../../components/PageSearch';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
 import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
-import { Alert, Button, Empty, DialogPanel, ComboBox, Space, ViewTabs, BodyText, Heading } from '#ui';
+import { Alert, Button, Empty, DialogPanel, ComboBox, Space, BodyText, Heading } from '#ui';
 import { Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -213,7 +214,7 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
             onAuthLost={props.onAuthLost} onChanged={controls.reload} onConfigSaved={() => { throw new Error('Use plugin settings to edit configuration.'); }} />
         }));
         if (items.length === 1) return items[0]!.children;
-        return <ViewTabs value={items.find(item => item.key === tab)?.key ?? items[0]!.key} views={items}
+        return <WorkspaceTabs label="Extension section" value={items.find(item => item.key === tab)?.key ?? items[0]!.key} views={items}
           onValueChange={id => { const next = new URLSearchParams(params); next.set('panel', id); setParams(next); }} />;
       }}</AsyncBoundary> : <Empty description="This plugin is disabled in this profile." />}</AsyncBoundary>}
   </Space>;

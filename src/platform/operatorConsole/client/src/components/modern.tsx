@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { ReactElement, ReactNode, Ref } from 'react';
 import { useEffect, useId, useState } from 'react';
-import { AdwaitaStatusPage, Button, Input, ListDetail, Tooltip, BodyText } from '#ui';
+import { AdwaitaStatusPage, Button, Input, ListDetail, Segmented, BodyText } from '#ui';
 import { ArrowLeft, SlidersHorizontal } from "./ActionSymbols";
 import { ChevronRight, Search } from "#ui/icons";
 
@@ -242,13 +242,12 @@ export function DetailHeader(props: {
       <h2 className="m-detail-name">{props.title}</h2>
       {props.subtitle ? <span className="m-detail-subtitle">{props.subtitle}</span> : null}
     </div>
-    {props.tabs?.length ? <nav className="m-panel-tabs" data-visible-tabs={props.visibleTabs} aria-label="Panels">
-      {props.tabs.map(tab => <Tooltip key={tab.id} title={tab.label} className="m-panel-tab-tip">
-        <Button variant="text" icon={tab.icon} aria-label={tab.label} aria-pressed={tab.id === props.activeTab} onClick={() => props.onTab?.(tab.id)}>
-          <span className="m-panel-tab-label">{tab.label}</span>{tab.badge ? <span> ({tab.badge})</span> : null}
-        </Button>
-      </Tooltip>)}
-    </nav> : null}
+    {props.tabs && props.tabs.length > 1 && <Segmented<string> className="m-panel-tabs" data-visible-tabs={props.visibleTabs}
+      aria-label="Account sections" value={props.activeTab} onChange={props.onTab}
+      options={props.tabs.map(tab => ({
+        value: tab.id, title: tab.label,
+        label: <>{tab.icon}<span className="m-panel-tab-label">{tab.label}</span>{tab.badge ? <span> ({tab.badge})</span> : null}</>
+      }))} />}
     {props.actions ? <div className="m-detail-actions">{props.actions}</div> : null}
   </header>;
 }

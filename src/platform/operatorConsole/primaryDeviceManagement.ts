@@ -19,7 +19,7 @@ import { APP_NAMES, OnboardingError, type OnboardingView, type PrimaryDeviceOnbo
 import type { SeparateIdentities } from './primaryDeviceIdentities';
 import type { ExitResult, PrimaryDeviceExits } from './primaryDeviceExits';
 import {
-  accountPlacementUpdateSchema, accountRequest, androidUserName, moveTargets, placementUsers, placementView, policyUpdateSchema,
+  accountPlacementUpdateSchema, accountRequest, androidUserName, movedTo, nextView, placeAccount, placementPreviewSchema, placementUsers, placementView, policyUpdateSchema,
   PlacementPolicyError, slotHolders, type AccountPlacement, type AppSharing, type PlacementPolicyStore, type PlacementView
 } from './primaryDevicePlacement';
 import { parseRelinkState, relinkDecision, relinkRecordKey, RELINK_DAILY_LIMIT, RELINK_STATE_KEY } from './primaryDeviceRelinkSupervisor';
@@ -47,6 +47,7 @@ export interface PrimaryDeviceSlotView {
   app: App;
   index: 1 | 2;
   state: Slot['state'];
+  movedTo?: Pick<Slot, 'androidUser' | 'app'>;
   checkedAt: string | null;
   /** WhatsApp's profile name for the account, as the device last read it. */
   profileName: string | null;
@@ -133,6 +134,7 @@ export interface PrimaryDeviceAccountView {
   app: App | null;
   /** Apps with a slot free for the account now. */
   moveTo: App[];
+  moveDestination?: string;
   /** The account's own placement, and the app its new registrations go to by it. */
   placement: AccountPlacementView | null;
   /** The Android user that holds the account, with its kind, when the device says. */
@@ -196,7 +198,36 @@ export class PrimaryDeviceManagementService {
   /** Read the sidecar's recorded slots without opening the phone or verifying accounts. */
   async accountInventory() {
     const inventory = await this.deps.device.inventory();
-    return { available: true, slots: await this.slotViews(inventory.slots) };
+    const slots = await this.slotViews(inventory.slots);
+    const holders = new Map(slots.flatMap(slot => slot.account ? [[slot.key, slot.account.whatsAppAccountId] as const] : []));
+    // Keep recorded registrations visible when the device or policy is unavailable.
+    const preview = await this.previewPlacement({}, inventory.slots, holders).catch(() => null);
+    return { available: true, slots, preview };
+  }
+
+  /** A forecast only. Never verify the apps, publish an identity plan, reserve an exit or save a draft. */
+  async previewPlacement(raw: unknown, recorded?: Slot[], knownHolders?: Map<string, string>) {
+    const input = placementPreviewSchema.safeParse(raw);
+    if (!input.success) throw new OnboardingError(400, 'Invalid placement settings.');
+    const { policy: draft, app } = input.data;
+    const [hello, current, slots] = await Promise.all([
+      this.cachedHello(), this.placement.read(), recorded ?? this.deps.device.inventory().then(result => result.slots)
+    ]);
+    if (!hello) throw new OnboardingError(503, 'Device status is unavailable.');
+    if (draft && draft.revision !== current.revision) {
+      throw new OnboardingError(409, 'Placement rules changed. Reopen the editor to see the latest rules.');
+    }
+    const policy = { ...current, ...draft, separateIdentities: draft?.separateIdentities ?? current.separateIdentities };
+    const users = placementUsers(hello, slots);
+    const request = accountRequest(policy, null, app);
+    const identities = await this.deps.onboarding.identityContext(slots, users, policy, false, request);
+    const holders = knownHolders ?? await slotHolders(this.deps.db, slots);
+    const result = placeAccount(slots, users, policy, request, holders, identities?.plan);
+    const target = result.slot;
+    const sharing = target && slots.find(slot => slot.androidUser === target.androidUser && slot.app === target.app
+      && slot.state === 'registered');
+    const activity = this.activity(hello, null, [], this.deps.onboarding.running(), this.deps.onboarding.workspaceLinking());
+    return { next: nextView(result), shared: Boolean(sharing), activity, businessShare: policy.businessShare };
   }
 
   async status(): Promise<PrimaryDeviceStatusView> {
@@ -312,14 +343,17 @@ export class PrimaryDeviceManagementService {
     const hello = await this.cachedHello();
     const users = placementUsers(hello, slots);
     const user = users.find((candidate) => candidate.id === held.androidUser);
+    const app = held.app === 'business' ? 'whatsapp' : 'business';
+    const move = registered && policy && request
+      ? placeAccount(slots, users, policy, { app, otherApp: false, nearUser: held.androidUser, appSharing: request.appSharing },
+        await slotHolders(this.deps.db, slots), (await this.deps.onboarding.identityContext(slots, users, policy, false, { app, otherApp: false }))?.plan)
+      : null;
     return {
       ...empty,
       slot: slot ?? null,
       app: registered ? held.app : null,
-      moveTo: registered && policy && request
-        ? moveTargets(slots, users, policy, held, request, await slotHolders(this.deps.db, slots),
-          (await this.deps.onboarding.identityContext(slots, users, policy, false, { app: held.app === 'business' ? 'whatsapp' : 'business', otherApp: false }))?.plan)
-        : [],
+      moveTo: move?.slot ? [app] : [],
+      ...(move?.slot ? { moveDestination: androidUserName(move.user) } : {}),
       ...(user ? { androidUserLabel: androidUserName(user) } : {})
     };
   }
@@ -473,18 +507,22 @@ export class PrimaryDeviceManagementService {
     }
     return [...slots]
       .sort((a, b) => a.androidUser - b.androidUser || (a.app === b.app ? 0 : a.app === 'whatsapp' ? -1 : 1) || a.index - b.index)
-      .map((slot) => ({
-        key: slot.key,
-        androidUser: slot.androidUser,
-        app: slot.app,
-        index: slot.index,
-        state: slot.state,
-        checkedAt: slot.checkedAt,
-        profileName: slot.profileName,
-        phoneNumber: slot.number ? formattedPhoneNumber(slot.number) : null,
-        account: slot.number ? accounts.get(slot.number) ?? null : null,
-        takesAccount: slotTakesAccount([...all], slot)
-      }));
+      .map((slot) => {
+        const destination = movedTo(all, slot);
+        return {
+          key: slot.key,
+          androidUser: slot.androidUser,
+          app: slot.app,
+          index: slot.index,
+          state: slot.state,
+          ...(destination ? { movedTo: destination } : {}),
+          checkedAt: slot.checkedAt,
+          profileName: slot.profileName,
+          phoneNumber: slot.number ? formattedPhoneNumber(slot.number) : null,
+          account: slot.number ? accounts.get(slot.number) ?? null : null,
+          takesAccount: slotTakesAccount([...all], slot)
+        };
+      });
   }
 
   /** Console accounts by their number (E.164 digits), with the session their bot runs. */

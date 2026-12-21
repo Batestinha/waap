@@ -31,7 +31,7 @@ export function AccountEvidence(props: { accountId?: string; refreshKey: number;
     {!active.length && account.state !== 'READY' && <Alert tone="info" title="Check Linked devices before resuming automation." />}
     {account.restrictions.map(r => <SettingRow key={r.kind}
       label={active.includes(r) ? noticeText(r) : 'Previous notice · ' + r.kind}
-      help={[r.source === 'primary' ? 'Primary phone' : r.source === 'WAAP' ? 'Local safety timer' : 'Linked device',
+      help={[r.source === 'primary' ? 'Primary device' : r.source === 'WAAP' ? 'Local safety timer' : 'Linked device',
         r.enforcementType, 'Observed ' + new Date(r.observedAt).toLocaleString(),
         r.endsAt ? 'Until ' + new Date(r.endsAt).toLocaleString() : ''].filter(Boolean).join(' · ')}>
       <Space>{active.includes(r) ? 'Active' : r.active ? 'Timer elapsed' : 'Cleared'}</Space>

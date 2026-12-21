@@ -1,5 +1,6 @@
+import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import {
-  useFeedback, Alert, Button, Checkbox, DialogPanel, ConfirmAction, Segmented, ComboBox, Space, Switch, ViewTabs, Tag,
+  useFeedback, Alert, Button, Checkbox, DialogPanel, ConfirmAction, Segmented, ComboBox, Space, Switch, Tag,
   BodyText, Heading,
 } from "#ui";
 import { RequiresGate } from '../../components/PluginRequirements';
@@ -567,7 +568,7 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
     }} /> : null;
   return <TemplateSampleContext.Provider value={props.sample}>
     <div className="structured-timeline">
-      {pages && activePage ? <ViewTabs value={activePage.id} onValueChange={setActivePageId}
+      {pages && activePage ? <WorkspaceTabs label="Timeline page" value={activePage.id} onValueChange={setActivePageId}
         views={pages.map(page => ({ key: page.id, label: page.title }))} /> : null}
       {settings.length || formStages.length ? <section className="structured-settings" aria-label="Settings">
         {settings.map((section, index) => <div key={`${activePage?.id ?? 'settings'}-${index}`} className="structured-settings-section">
@@ -1028,7 +1029,7 @@ function RowInspector(props: { list: StructuredItem; row: Item; index: number; p
       {props.remove}
     </header>
     {editor?.retryFields ? <div role="status">Fields and choices could not be loaded. <Button variant="link" onClick={editor.retryFields}>Retry</Button></div> : null}
-    {props.children ?? <ViewTabs {...(active ? { value: active } : {})} onValueChange={setSelected} size="small" className="structured-inspector-tabs"
+    {props.children ?? <WorkspaceTabs label="Inspector section" {...(active ? { value: active } : {})} onValueChange={setSelected} size="small" className="structured-inspector-tabs"
       views={groups.map(group => ({ key: group.key, label: group.label, children:
         <div className="structured-inspector-fields">
           {props.renderFields(group.fields.map(field => ({ ...field, advanced: false })))}

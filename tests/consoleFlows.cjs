@@ -19,6 +19,12 @@ const pages = [
   ...(id==='installed-plugins'?{path:installedPluginsPath,apiPath:'/api/plugin-store'}:{}),
   rendererOptions: id==='installed-plugins'? {installed:true,sideload:{queryKey:'sideload'},updates:{policyPath:'/api/update-policy',updateAllPath:'/api/update-all'}}:
     id==='operator-notifications'?{preferencesApiPath:'/api/prefs'}:{}}));
+if (process.env.DEVICE_POOL) {
+  const {primaryDeviceModule}=require('../src/platform/operatorConsole/primaryDeviceModule.ts');
+  Object.assign(pages.find(page=>page.id==='primary-device'),primaryDeviceModule({primaryDevice:true}).manifest.pages[0]);
+  const {dovecoteModule}=require('../src/platform/operatorConsole/dovecoteModule.ts');
+  pages.push(dovecoteModule({dovecote:true}).manifest.pages[0]);
+}
 const manifest={product:{name:'WAAP'},modules:[present({id:'demo',pages,permissions:[],actions:[],controls:[]})]};
 manifest.modules.push(present({id:'plugin:sample0',title:'Club Calendar',pages:[
   {id:'sample-settings',renderer:'pluginSettings',title:'Club Calendar',path:'/sample-settings',apiPath:'/api/sample0',rendererOptions:{pluginId:'sample0'}},
@@ -65,17 +71,47 @@ fixtures.capabilities.attachmentControls=[{key:'media',label:'Photo or video'},{
 async function checkSidebarBrand(page) {
   assert(await page.$eval('#operator-sidebar [data-ui=adwaita-headerbar]', header => {
     const title = header.querySelector('.operator-product-name');
-    const menu = header.querySelector('[data-adwaita-header=end] [data-main-menu]');
+    const menu = document.querySelector('[data-workspace-area=main] > [data-ui=adwaita-headerbar] [data-adwaita-header=end] [data-main-menu]');
     const bounds = header.getBoundingClientRect();
     const mark = header.querySelector('.operator-sidebar-brand svg')?.getBoundingClientRect();
     const text = title.getBoundingClientRect();
     const button = menu.getBoundingClientRect();
-    return mark?.width === 24 && mark.right <= text.left && title.textContent === 'WAAP' && text.width > 0 && text.right + 16 <= button.left && bounds.right - button.right < 24
-      && button.right <= bounds.right && button.bottom <= bounds.bottom;
-  }), 'sidebar title and main menu fit on one row');
+    return mark?.width === 24 && mark.right <= text.left && title.textContent === 'WAAP' && text.width > 0 && text.right <= bounds.right
+      && button.left >= bounds.right && button.right <= innerWidth && button.bottom <= bounds.bottom;
+  }), 'brand stays in the sidebar and the window menu fits at the end of the main header');
+}
+
+function devicePoolFixtures() {
+  const slots=[], users=[0,10].map((id,i)=>{
+    const apps=['whatsapp','business'].map((app,j)=>{
+      const account=i===j?{displayName:bots[i].label,whatsAppSessionId:'s'+i,whatsAppAccountId:'a'+i}:null;
+      for(const index of [1,2]) {
+        const used=account && index===1;
+        slots.push({key:id+app+index,androidUser:id,app,index,checkedAt:now,profileName:null,
+          account:used?account:null,phoneNumber:null,state:used?'registered':'free',takesAccount:!used});
+      }
+      return {app,name:j?'WhatsApp Business':'WhatsApp',installed:true,accounts:account?[account.displayName]:[],
+        used:account?1:0,limit:account?1:2,free:account?0:2,...(account?{refusal:'This account never shares its app.'}:{})};
+    });
+    return {id,label:i?'Work profile':'Owner',running:true,apps};
+  });
+  Object.assign(slots.find(s=>s.key==='10whatsapp1'),{
+    state:'logged-out',profileName:'Birch',takesAccount:false,movedTo:{androidUser:10,app:'business'}
+  });
+  slots.find(s=>s.key==='10whatsapp2').takesAccount=false;
+  users[1].apps[0].free=0;
+  const next={slot:'0business1',app:'business',androidUser:0,label:'WhatsApp Business on Owner'};
+  const placement={businessShare:100,appSharing:'always',revision:2,updatedAt:now,mix:{whatsapp:1,business:1},
+    identities:{separateIdentities:'never',channel:true,reported:true,exits:{on:true,up:2,free:1}},users,accounts:[],next,
+    exits:{reported:true,canSeal:false,whenFull:'refuse',system:null,direct:[],assign:{},exits:[],keys:[],apps:[],recent:[]}};
+  const activity={kind:'idle',text:'Idle'};
+  return {available:true,activity,slots,placement,device:{reachable:true,booted:true,androidUsers:users,apps:[]}};
 }
 
 async function run(browser,width,lang){
+  if(process.env.DEVICE_POOL && process.env.POOL_THEME === 'dark') {
+    fixtures.appearance.phone.theme = fixtures.appearance.desktop.theme = 'dark';
+  }
   const pluginAccessibility = Boolean(process.env.PLUGIN_SETTINGS_ACCESSIBILITY);
   if (process.env.CONTEXTUAL || process.env.FIELD_CLICKS || process.env.INLINE_PANELS || pluginAccessibility) {
     fixtures.capabilities.messageKinds = ['text', 'event', 'poll'];
@@ -214,6 +250,22 @@ async function run(browser,width,lang){
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml','ttf':'font/ttf'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
     let status=200;
+    if(process.env.LAYOUT_AUDIT && f==='api/v1/dovecote/inventory') payload={numbers:[
+      {id:'sample1',number:'+10000000001',label:'Service line',accountId:null,onCard:true,lifecycle:'active'}
+    ]};
+    if(process.env.DEVICE_POOL){
+      const pool=devicePoolFixtures();
+      if(f==='api/v1/primary-device/status')payload=pool;
+      if(f==='api/v1/primary-device/accounts/s0')payload={available:false};
+      if(f==='api/v1/container-runtime')payload={accounts:[],lifecycleActionsAvailable:false};
+      if(f==='api/v1/whatsapp-sessions/s0/link')payload={session:{whatsAppSessionId:'s0',displayName:'Alba',wid:null,state:'STOPPED',active:false,qrCode:null,pairingCode:null}};
+      if(f==='api/v1/primary-device/inventory')payload={available:true,slots:pool.slots,preview:{next:pool.placement.next,businessShare:100,shared:false}};
+      if(f==='api/v1/primary-device/placement/preview')payload={businessShare:100,shared:false,next:{slot:null,reason:'No dedicated exit available.'}};
+      if(f==='api/v1/dovecote/status')payload={available:true,reachable:true,profiles:[
+        {id:'sample1',number:'+10000000001',label:'Service line',onCard:true,lifecycle:'active',retention:{state:'ok'}},
+        {id:'sample2',number:'+10000000002',label:'Spare',onCard:false,lifecycle:'discarded',retention:{state:'ok'}}
+      ]};
+    }
     if (process.env.MESSAGE_MENU && key === 'message-menu') {
       messageMenuReads++;
       assert.equal(url.searchParams.get('runtimeBindingId'), 'b1');
@@ -325,6 +377,83 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  if(process.env.DEVICE_POOL){
+    const snapshot=async name=>{
+      await wait(150);
+      if(shots)await page.screenshot({path:shots+'/'+name+'-'+width+'.png'});
+      const overflow=await page.evaluate(()=>[...document.querySelectorAll('.account-directory .m-row-subtitle,.pool-map,.primary-device-app,.primary-device-page,.pref-toggle,.pref-switcher,.dovecote-page,.operator-content')]
+        .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2).map(el=>el.className));
+      assert.deepEqual(overflow,[],name+' fits '+width);
+    };
+    const poolPath='/operations/primary-device';
+    await go(poolPath);
+    await page.waitForSelector('.pool-next',{visible:true,timeout:4000});
+    assert.equal(await page.$$eval('.primary-device-app',els=>els.length),4);
+    const previous=await page.$eval('#pool-10whatsapp1',el=>el.innerText);
+    assert(previous.includes('Moved to WhatsApp Business') && !previous.includes('Birch'));
+    assert.equal(await page.$('#pool-10whatsapp1 button'),null);
+    assert(await page.$('#pool-10business1 button'));
+    const windowHeader = '[data-workspace-area=main] > [data-ui=adwaita-headerbar], .operator-phone-app-bar';
+    assert(await page.$eval(windowHeader, h => {
+      const action = h.querySelector('[data-primary-action]');
+      return h.querySelector('h1')?.getClientRects().length && action?.title && h.querySelectorAll('[data-primary-action]').length===1
+        && !h.querySelector('[role=tablist], [role=radiogroup], [role=combobox], [aria-label="Refresh status"]');
+    }), 'Page title and primary action stay in the window header');
+    assert.equal(await page.$$eval('.workspace-views [role=radio]',els=>els.length),4);
+    assert.equal(await page.$('.pref-bottom:not(:empty)'),null);
+    if(width>=992) assert(await page.$('.operator-page-tools [aria-label="Refresh status"]'));
+    await page.focus('.workspace-views [role=radio][aria-checked=true]');
+    await page.keyboard.press('End');
+    await page.waitForFunction(()=>new URL(location.href).searchParams.get('view')==='activity',{timeout:3000});
+    assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),'Activity');
+    await page.keyboard.press('Home');
+    await page.waitForSelector('.pool-next',{visible:true,timeout:3000});
+    await snapshot('pool');
+    const change=async label=>{
+      await page.evaluate(label=>{
+        const option=[...document.querySelectorAll('.pref-toggle [role=radio]')].find(el=>el.textContent.trim()===label);
+        if(!option)throw Error('Missing view '+label);
+        option.click();
+      },label);
+      await wait();
+    };
+    await change('Placement');
+    await page.evaluate(()=>[...document.querySelectorAll('label')].find(el=>el.textContent.trim()==='Require separate identities').click());
+    await page.waitForFunction(()=>document.body.innerText.includes('No dedicated exit available.'),{timeout:4000});
+    await snapshot('placement');
+    await change('Exits');
+    await snapshot('exits');
+    await change('Activity');
+    await snapshot('activity');
+    await change('Overview');
+    await go(poolPath+'?slot=0whatsapp1');
+    assert(await page.$('#pool-0whatsapp1 .selected'));
+    await page.focus('#pool-0whatsapp1 button');
+    await page.keyboard.press('Enter');
+    await wait();
+    assert.equal(new URL(page.url()).searchParams.get('tab'),'primary');
+    const sections='.account-settings-workspace .m-panel-tabs';
+    await page.waitForSelector(sections+' [role=radio][aria-checked=true]',{visible:true,timeout:4000});
+    await snapshot('account-panels');
+    await page.focus(sections+' [aria-checked=true]');
+    await page.keyboard.press('End');
+    await page.waitForSelector('.account-linked-choice [role=combobox][aria-label="Linked device"]',{visible:true,timeout:4000});
+    assert.equal(new URL(page.url()).searchParams.get('tab'),'linked');
+    assert.equal(await page.$('.account-linked-choice [role=radiogroup]'),null);
+    if (width<840) assert.equal(await page.$('.operator-header-search-action button'),null);
+    assert(!await page.$eval('.account-settings-workspace',el=>el.innerText.includes('Fixture omitted')));
+    await snapshot('account-linked');
+    await go('/whatsapp-accounts-providers');
+    await snapshot('accounts');
+    await go(pages.find(item=>item.id==='dovecote').path);
+    await page.waitForFunction(()=>document.body.innerText.includes('Inactive'),{timeout:4000});
+    await snapshot('numbers');
+    assert(!writes.some(entry=>['check','placement','move','onboarding'].includes(entry.key)));
+    assert.deepEqual(errors,[]);
+    await browserContext.close();
+    console.log('Device Pool passed at',width);
+    return;
+  }
   if (process.env.SWITCHER) {
     fixtures.status = {...fixtures.status,state:'stopped',settings:{overlayEnabled:true,defaultMode:'view_only'}};
     fixtures.appearance.desktop.theme='dark';
@@ -340,12 +469,12 @@ async function run(browser,width,lang){
     const picker='.context-picker-panel';
     const closePicker=async()=>{await page.keyboard.press('Escape');await wait()};
     await go('/chats?inbox=list');
-    if(phone) {await openPageActions();await wait()}
     await visible(trigger);
+    assert(await page.$('.workspace-scope .operator-context-switcher'));
     await snap('sidebar');
     if(baseline){await browserContext.close();return;}
-    await visible(launch);
     if(!phone) {
+      await visible(launch);
       const bounds=await page.evaluate(()=>{
         const footer=document.querySelector('.pref-account');
         const sidebar=document.querySelector('#operator-sidebar');
@@ -358,11 +487,13 @@ async function run(browser,width,lang){
     await snap('crews');
     assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
     await page.type(picker+' input','Birch');
+    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
     await page.keyboard.press('ArrowDown');
     assert(await page.evaluate(()=>document.activeElement.matches('.context-choice')));
     await closePicker();
     assert(await page.evaluate(s=>document.activeElement.matches(s),trigger));
     const original=page.url();
+    if(phone) {await openPageActions();await wait();await visible(launch)}
     await click('.remote-pick');
     await snap('bots');
     await click('.context-choice:last-child');
@@ -370,17 +501,17 @@ async function run(browser,width,lang){
     await click(launch);
     const target='.remote-window-target';
     await visible(target);
-    assert.equal(await page.$eval(target,el=>el.innerText),'Birch');
+    assert.match(await page.$eval(target,el=>el.innerText),/Birch$/);
     assert.equal(page.url(),original);
     await click(target);
     await snap('window');
     await click('.context-choice');
-    assert.equal(await page.$eval(target,el=>el.innerText),'Alba');
+    assert.match(await page.$eval(target,el=>el.innerText),/Alba$/);
     await click(target);
     await click('.context-choice:last-child');
     await click('[aria-label="Minimize WhatsApp Remote overlay"]');
     await go('/operator-notifications');
-    assert.equal(await page.$eval(target,el=>el.innerText),'Birch');
+    assert.match(await page.$eval(target,el=>el.innerText),/Birch$/);
     await click('[aria-label="Restore WhatsApp Remote overlay"]');
     await click('[aria-label="Close WhatsApp Remote overlay"]');
     if(phone){await page.waitForSelector(target,{hidden:true,timeout:1500});await openPageActions();await wait()}
@@ -388,7 +519,7 @@ async function run(browser,width,lang){
     assert.match(await page.$eval(launch,el=>el.innerText),/Alba/);
     if (!phone) {
       await go('/operations/work');
-      assert.match(await page.$eval(trigger,el=>el.innerText),/Switch Bot/);
+      assert.match(await page.$eval(trigger,el=>el.getAttribute('aria-label')),/Switch Bot/);
       await click(trigger);
       await snap('account');
       await page.type(picker+' input','missing');
@@ -466,7 +597,6 @@ async function run(browser,width,lang){
     const tiles = () => page.$$eval('.waaps-tile', rows=>rows.map(row=>new URL(row.href).searchParams.get('plugin')));
     const original = await tiles();
     for (const order of ['Z to A','A to Z']) {
-      if (await page.$('.operator-phone-app-bar')) await openPageActions();
       await click('[aria-label="Plugin filters"]');
       await page.locator('::-p-text(Sort by name '+order+')').click();
       await wait(300);
@@ -1029,12 +1159,16 @@ async function run(browser,width,lang){
     await visible('.profile-reply-preview strong');
     // The old page opens the Replies tab of the profile, inside its unit.
     assert.equal(new URL(page.url()).searchParams.get('scopeTab'),'replies');
-    assert.equal(await page.$eval('.profile-sections [role=tab][aria-selected=true]',el=>el.innerText.trim()),'Replies');
+    assert.equal(await page.$('[role=tabpanel] [role=tablist]'),null);
+    assert.equal(await page.$eval('.profile-sections [role=combobox][aria-label="Profile section"]',el=>el.innerText.trim()),'Replies');
     await page.$eval('.profile-reply-preview strong',el=>el.scrollIntoView({block:'center'}));
     assert(await page.$eval('.profile-reply-preview strong',el=>{
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }));
+    await page.click('[data-keyboard-back]');
+    await visible('.workspace-views [aria-label="Unit directory"]');
+    assert(!new URL(page.url()).searchParams.has('profileId'));
     await go('/sample-settings?profileId=club&runtimeBindingId=b0');
     await shot('plugin-search');
     await visible('.message-search-row');
@@ -1674,16 +1808,18 @@ async function run(browser,width,lang){
   if(!baseline){
     assert.match(reply,/Send as\s*Birch\s*Alba is not in this group/);
     const crewPicker = '.operator-context-switcher';
-    if (width <= 760) { await go('/chats?inbox=list'); await openPageActions(); await wait(); }
-    await page.click(crewPicker);
-    await wait();
-    await page.focus('input[aria-label="Find a crew or bot"]');
-    await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BUTTON');
-    await shot('context');
-    await cancel();
-    assert(await page.evaluate(selector => document.activeElement.matches(selector), crewPicker));
-    if (width <= 760) { await cancel(); await go('/chats?chatId=club%40g.us'); await wait(); }
+    if (width <= 760) { await go('/chats?inbox=list'); await wait(); }
+    if (await page.$(crewPicker)) {
+      await page.click(crewPicker);
+      await wait();
+      await page.focus('input[aria-label="Find a crew or bot"]');
+      await page.keyboard.press('ArrowDown');
+      assert.equal(await page.evaluate(()=>document.activeElement.tagName),'BUTTON');
+      await shot('context');
+      await cancel();
+      assert(await page.evaluate(selector => document.activeElement.matches(selector), crewPicker));
+    } else assert(await page.$('.workspace-scope .context-static'));
+    if (width <= 760) { await go('/chats?chatId=club%40g.us'); await wait(); }
   }
   const pluginFrame = async (selector, pluginName) => {
     const actual = await page.$eval(selector, element => ({

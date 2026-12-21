@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 // words such as the 'phone' layout key or `phoneNumber` fields are identifiers, and comments are skipped.
 // The compatibility monitor's journeys and issues are shown on a console page too, and so are private-probe results.
 const ROOTS = ['src/platform/operatorConsole', 'src/platform/webCompatibility', 'src/platform/transport/privateProbes'];
-const PHONE = /\b(phones?|smartphones?|telem[oó]ve(l|is)|telefones?)\b/i;
+// A number and a viewport size describe different things from the device holding a registration.
+const PHONE = /\b(phones?(?!\s+(?:numbers?\b|or tablet layout\b))|smartphones?|telem[oó]ve(l|is)|telefones?)\b/i;
 // Dovecote, the phone-number platform (12-07, named 12-09), is telephony: a bot's number sits on its eSIM card or
 // moves into a physical phone that keeps a prepaid number alive. That phone is not an account's primary device, so
 // Dovecote's own page and module, and its notification titles, rightly say phone.
@@ -70,6 +71,9 @@ describe('console wording', () => {
 
   it('finds phone wording in prose and JSX but not in identifiers', () => {
     const sample = [
+      "const contact = 'Phone number unavailable';",
+      "const viewport = 'Use a phone or tablet layout';",
+      "const primary = 'Primary phone';",
       "const layout = state.layout === 'phone';",
       "const label = 'Link the phone again';",
       "const title = `Waiting on the phone since ${when}`;",
@@ -81,6 +85,7 @@ describe('console wording', () => {
       'const script = `run();\n    // outside a phone-width pane\n    done();`;'
     ].join('\n');
     expect(phoneWording('sample.tsx', sample).map((line) => line.replace(/^sample\.tsx:\d+: /, ''))).toEqual([
+      'Primary phone',
       'Link the phone again',
       'Waiting on the phone since',
       'Unlink phone',

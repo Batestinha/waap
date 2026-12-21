@@ -1,5 +1,5 @@
 import {
-  useFeedback, Alert, Button, Accordion, DrawerPanel, Empty, Input, ListDetail, Segmented, Space,
+  useFeedback, Alert, Button, Accordion, DrawerPanel, Empty, Input, ListDetail, ComboBox, Space,
   BodyParagraph,
 } from "#ui";
 import { AccountEvidence } from '../runtime/AccountEvidence';
@@ -29,7 +29,7 @@ import { useOptionalPageData } from '../../app/hooks';
 import { AsyncBoundary, type AsyncState } from '../../components/AsyncState';
 import {
   DetailBody, DetailHeader, EmptyState, FactList, Section, SettingRow, ButtonRow, ComboRow,
-  StatusLabel, formatWhen, useIsPhone, type Tone
+  StatusLabel, formatWhen, type Tone
 } from '../../components/modern';
 import { AccountRuntimePanel } from '../runtime/ContainerRuntimePage';
 import { WhatsAppWebConnectionPanel } from '../whatsappWeb/WhatsAppWebConnectionPanel';
@@ -122,10 +122,9 @@ function AccountDetail(props: {
     ? '/api/v1/scopes/list?' + new URLSearchParams({ runtimeBindingId: runtime.runtimeBindingId }) : null, props.routed.refreshKey, props.routed.onAuthLost);
   const toolProfiles = accountProfiles.data?.filter(profile => profile.kind !== 'GLOBAL') ?? [];
   const activeProfile = toolProfiles.find(profile => profile.id === params.get('toolProfile'))?.id;
-  const compactDevices = useIsPhone();
   const devices = [
-    { value: 'bot', label: compactDevices ? 'Bot' : 'Bot connection' },
-    { value: 'web', label: compactDevices ? 'WhatsApp Web' : 'WhatsApp Web viewer' }
+    { value: 'bot', label: 'Bot connection' },
+    { value: 'web', label: 'WhatsApp Web viewer' }
   ];
   const selectDevice = (value: string) => {
     const next = new URLSearchParams(params);
@@ -141,7 +140,7 @@ function AccountDetail(props: {
       onTab={(id) => props.onTab(id as AccountTab)}
     />
     <DetailBody>
-      {props.tab === 'linked' ? <div className="account-linked-choice"><Segmented className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
+      {props.tab === 'linked' ? <div className="account-linked-choice"><ComboBox<string> className="account-linked-selector" aria-label="Linked device" value={web ? 'web' : 'bot'}
             options={devices} onChange={selectDevice} /></div> : null}
       {accountHome && props.account.whatsAppAccountId && <AccountEvidence accountId={props.account.whatsAppAccountId}
         refreshKey={props.routed.refreshKey} onChanged={props.onChanged} />}

@@ -475,7 +475,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   useEffect(() => {
     if (knownTitle && chatId) previousTitle.current = { crew: crewId, id: chatId, label: knownTitle };
   }, [knownTitle, crewId, chatId]);
-  if (!crew) return <Alert tone="info" title="Choose a crew in the header to open its chats." />;
+  if (!crew) return <Alert tone="info" title="Choose a crew to open its chats." />;
 
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
   const registeredChildren = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];

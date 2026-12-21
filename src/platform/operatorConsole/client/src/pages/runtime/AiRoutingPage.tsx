@@ -113,7 +113,7 @@ export function AiRoutingPage(props: RoutedPageProps) {
   const active = tab === 'accounts' || tab === 'usage' ? tab : 'preview';
   const show = (key: string) => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); };
   return <div className="m-page pref-page">
-    <PageViewSelector switcher label="AI routing view" value={active} onChange={show} options={[
+    <PageViewSelector label="AI routing view" value={active} onChange={show} options={[
       { value: 'preview', label: 'Route Preview' }, { value: 'accounts', label: 'Accounts' }, { value: 'usage', label: 'Usage' },
     ]} />
     {active === 'preview' ? <RoutePreview {...props} /> :

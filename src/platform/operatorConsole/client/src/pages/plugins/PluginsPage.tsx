@@ -138,12 +138,13 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
       key: 'sideload', label: 'Sideload plugin…', icon: <Plus size={16} />,
       onClick: () => updateQuery({ [sideloadQuery]: '1' }),
     }] : [];
+    const showCategories = !machineRead && (category || (!management && categories.length > 1));
     const filterButton = <ActionMenu actions={[...catalogFilters, ...sideloadAction]}>
-      <Button variant="text" icon={<SlidersHorizontal size={17} />} aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
+      <Button variant="text" icon={<SlidersHorizontal size={17} />} title="Plugin filters" aria-label={category ? `Plugin filters: ${category}` : 'Plugin filters'} />
     </ActionMenu>;
     const directory = <Space direction="vertical" size={management ? 12 : "large"} className={management ? "full-width plugin-management" : "full-width"}>
       {!management && <h3 className="m-section-title">{storeExpansion[typeof document === 'undefined' ? 'en' : authenticationLocale()]}</h3>}
-      {!machineRead && !platform && canManage && <PageViewSelector switcher label="WAAPS" value={view}
+      {!machineRead && !platform && canManage && <PageViewSelector scope="workspace" label="WAAPS" value={view}
         onChange={key => updateQuery({ view: key === 'store' ? null : key, q: null, category: null })}
         options={[{ value: 'store', label: 'Explore' }, { value: 'installed', label: 'Installed' }, { value: 'updates', label: 'Updates' }]} />}
       {platform && <PageViewSelector label="Plugin directory view" value={view} onChange={key => updateQuery({ view: key, q: null, category: null })} options={[
@@ -156,16 +157,17 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
         {management && data.runtimeActivation?.failed ? <Alert withIcon tone="error" title="A plugin could not activate" detail="Open Operations → Attention → Health for runtime status." /> : null}
-        {(hasSearch ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={filterButton} />
+        {(hasSearch ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={showCategories ? undefined : filterButton} />
           : <header className="plugin-store-toolbar" aria-label="Plugin list tools">
             <ListSearch aria-label="Search plugins" placeholder="Search plugins"
               value={query} onChange={event => setQuery(event.target.value)} />
             {filterButton}
           </header>)}
 
-        {!machineRead && (category || (!management && categories.length > 1)) && <div role="group" aria-label="Plugin Categories" className="waaps-categories">
+        {showCategories && <div role="group" aria-label="Plugin Categories" className="waaps-categories">
           <button type="button" aria-pressed={!category} onClick={() => setCategory()}>All</button>
           {categories.map(value => <button key={value} type="button" aria-pressed={category === value} onClick={() => setCategory(value)}>{value}</button>)}
+          {hasSearch && filterButton}
         </div>}
         {!filtered.length ? <Empty description={view === 'updates' && !packages.some(plugin => plugin.updateAvailable)
           ? 'No updates available' : !packages.length ? management ? 'No installed plugins' : 'No plugins available' : 'No plugins match this view'} /> :

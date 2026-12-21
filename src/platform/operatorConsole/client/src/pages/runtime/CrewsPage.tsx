@@ -108,7 +108,6 @@ function CrewRoster(props: RoutedPageProps) {
     const memberships = overview.crews.filter(row => members(row).some(b => b.id === bindingId));
     const tab = params.get('tab') ?? 'overview';
     return <Space direction="vertical" className="full-width">
-      <Button onClick={() => select()}>Roster</Button>
       <PageViewSelector label="Bot view" value={tab} options={[
         { value: 'overview', label: 'Overview' }, { value: 'crews', label: 'Crews' },
         { value: 'units', label: 'Units' }, { value: 'coverage', label: 'Coverage' }
@@ -177,7 +176,6 @@ function CrewRoster(props: RoutedPageProps) {
     ];
     const active = panels.find(item => item.value === params.get('tab')) ?? panels[0];
     return <Space direction="vertical" className="full-width">
-      <Button onClick={() => select()}>Roster</Button>
       {crew && renaming && <ConfirmationDialog confirm={{ label: "Save name", onPress: () => change('crew.rename', { crewId: crew.id, name: crewName.trim() }), busy: busy, disabled: !crewName.trim() }} open title="Rename crew" onDismiss={() => setRenaming(false)}>
         <Input aria-label="Crew name" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} />
       </ConfirmationDialog>}

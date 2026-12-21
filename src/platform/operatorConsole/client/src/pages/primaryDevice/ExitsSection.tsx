@@ -10,7 +10,7 @@ import { Globe, KeyRound, Upload as UploadIcon } from "../../components/ActionSy
 import { Pencil, Plus, Trash2 } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { EntityRow, FactList, RowIcon, Section, StatusLabel, formatWhen, type Tone } from '../../components/modern';
-import { identityKeyText, PRIMARY_DEVICE_API, type ExitResult, type ExitsView, type ExitView } from './primaryDeviceModel';
+import { identityKeyText, PRIMARY_DEVICE_API, type CapacityUserView, type ExitResult, type ExitsView, type ExitView } from './primaryDeviceModel';
 
 const EXITS_API = `${PRIMARY_DEVICE_API}/exits`;
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -65,7 +65,7 @@ function useResult(reload: () => void): (result: ExitResult, done: string) => bo
  * Added from a provider's config (sealed for the host here) or with a key the host makes, removed when nothing
  * uses them, and assigned to apps. Android's own traffic and the apps on the host's address are set on the host.
  */
-export function ExitsSection(props: { exits: ExitsView; reload: () => void }): ReactElement {
+export function ExitsSection(props: { exits: ExitsView; users: CapacityUserView[]; reload: () => void }): ReactElement {
   const { exits } = props;
   const { toast } = useFeedback();
   const [adding, setAdding] = useState(false);
@@ -105,10 +105,12 @@ export function ExitsSection(props: { exits: ExitsView; reload: () => void }): R
         {exits.exits.map((exit) => {
           const tone: Tone = exit.problem ? 'critical' : exit.up ? 'ok' : 'warning';
           const refusal = removeRefusal(exit);
+          const accounts = props.users.flatMap(user => user.apps.flatMap(app =>
+            app.identity?.exit === exit.name ? app.accounts ?? [] : []));
           return <EntityRow key={exit.name}
             leading={<RowIcon tone={tone}><Globe size={16} /></RowIcon>}
             title={exit.name}
-            subtitle={exitText(exit)}
+            subtitle={[accounts.join(', '), exitText(exit)].filter(Boolean).join(' · ')}
             meta={<StatusLabel tone={tone}>{exit.problem ? 'Problem' : exit.up ? 'Up' : 'Down'}</StatusLabel>}
             trailing={<ConfirmAction confirm={{ label: "Remove", onPress: () => remove(exit.name), destructive: true }} title={`Remove ${exit.name}?`} detail="Its WireGuard link goes down; the host keeps its config aside." disabled={Boolean(refusal)}>
               <Button size="small" destructive icon={<Trash2 size={14} />} disabled={Boolean(refusal)} title={refusal ?? undefined}

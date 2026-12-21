@@ -49,9 +49,26 @@ are not clickable for accessibility; the journeys tap them.
 
 **Moving an account between the apps.** A registration with `app` (or a `slot`) of the other app
 moves a number the device holds: the number registers in the new app, WhatsApp shows the code in
-the app it leaves, the sidecar reads it there, and the old slot ends `logged-out`. Registering anew
+the app it leaves, and the sidecar reads it there. The old slot is free after confirmed removal.
+A failed cleanup leaves it logged out. A scan reconciles missing accounts after reading both apps
+and can dismiss a matching numbered logout prompt. A stored registration alone cannot prove a move.
+The scan never uses Delete chats. Registering anew
 logs out every linked device, so the console relinks every provider and its workspace afterwards
 (Accounts → the account → Transport Providers → Primary device → "Move to WhatsApp Business").
+
+**Clearing a previous registration.** For a single-account logout that omits its number,
+the private socket accepts `POST /inventory/reclaim-moved` with the old `source` slot key, the
+`destination` key, the expected `number`, the source's `checkedAt` from inventory and explicit
+`deleteLocalChats: true`. This permanently deletes the old app's local chats. Obtain the operator's
+approval for that specific copy first. Keep the number in the request body and out of logs.
+The service requires an isolated old slot, a matching live profile in the other app on the same
+Android user, and the single-account logout controls. On versions that then show a numbered
+“Remove account” sheet, the title must match the approved number before confirmation.
+A second Android removal dialog must also match the number, app and Android user.
+If removal finished but verification was interrupted, use the same reference fields and
+`confirmEmptyOnly: true` **instead of** `deleteLocalChats` while the original welcome screen
+is in front. This mode only reads Android's current window. It cannot open an app or click.
+If the device cannot prove the source is empty, the slot stays unavailable. An ordinary logout stays reserved for the same number.
 
 **In the console.** Operations → Primary device shows the device's state, what holds it now, every
 slot with its account and the free places per app; "Check the device" runs an inventory verify in

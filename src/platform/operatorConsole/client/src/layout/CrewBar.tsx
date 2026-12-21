@@ -27,7 +27,7 @@ export function CrewBar(props: {
     aria-label={label ? action + ', ' + label : action} title={label ?? action}>
     {crew || !account ? <Users size={20} aria-hidden="true" /> :
       <AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={24} />}
-    <span className="switch-copy"><strong>{action}</strong><small>{label ?? 'None selected'}</small></span>
+    <span className="switch-copy"><strong>{label ?? action}</strong></span>
     <ChevronDown size={14} aria-hidden="true" />
   </button>;
   const common = { crews, selectedBindingId: props.selectedBindingId, trigger };

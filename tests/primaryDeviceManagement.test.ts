@@ -27,6 +27,7 @@ function fake(options: {
   helloFails?: boolean;
   reachable?: boolean;
   policy?: unknown;
+  previewWrites?: boolean[];
 } = {}) {
   const calls: string[] = [];
   let policyRow: { valueJson: unknown } | null = options.policy ? { valueJson: options.policy } : null;
@@ -91,7 +92,7 @@ function fake(options: {
       latestFor: (number: string) => (options.running && number === TB1 ? options.running : null),
       recent: () => (options.running ? [options.running] : []),
       workspaceLinking: () => options.workspaceLink ?? null,
-      identityContext: async () => undefined,
+      identityContext: async (_slots, _users, _policy, write = true) => { options.previewWrites?.push(write); return undefined; },
       placement: new PlacementPolicyStore({ botSetting } as never, () => NOW)
     },
     audit: { record: async (entry: { action: string }) => { calls.push(`audit ${entry.action}`); } },
@@ -104,6 +105,28 @@ function fake(options: {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('primary device management', () => {
+  it('forecasts the real target without saving, opening apps or requesting any host changes', async () => {
+    const writes: boolean[] = [];
+    const { service, calls } = fake({ previewWrites: writes });
+    const first = await service.accountInventory();
+    expect(first.preview).toMatchObject({ next: { slot: 'u0b2' }, shared: true });
+    const policy = { businessShare: 100, appSharing: 'never', revision: 0 };
+    expect((await service.previewPlacement({ policy })).next.slot).toBeNull();
+    expect((await service.previewPlacement({ app: 'whatsapp' })).next.slot).toBe('u0a2');
+    expect((await service.accountInventory()).preview).toEqual(first.preview);
+    expect(writes).toEqual([false, false, false, false]);
+    expect(calls).toEqual([]);
+    await expect(service.previewPlacement({ policy: { ...policy, revision: 1 } })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.previewPlacement({ policy: { ...policy, accounts: {} } })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('respects the current occupant even when the draft allows sharing', async () => {
+    const { service } = fake({ policy: { accounts: { 'account-mag': { appSharing: 'never' } } } });
+    const policy = { businessShare: 100, appSharing: 'always', revision: 0 };
+    expect((await service.previewPlacement({ policy })).next.slot).toBeNull();
+    expect((await service.previewPlacement({ policy: { ...policy, businessShare: 50 } })).next.slot).toBe('u0a2');
+  });
+
   it('shows each slot with the console account it holds, the room left and the app versions', async () => {
     const { service } = fake();
     const status = await service.status();
@@ -192,6 +215,25 @@ describe('primary device management', () => {
     // The bot's session (through its runtime binding) finds the account too.
     expect(await f.service.account('session-tb1')).toMatchObject({ app: 'whatsapp', moveTo: ['business'], slot: { key: 'u0a1' } });
     expect(await f.service.account('session-none')).toMatchObject({ slot: null, app: null, moveTo: [] });
+  });
+
+  it('marks a previous registration only for the same number registered elsewhere and waits for confirmed cleanup', async () => {
+    const source: SlotInput = { key: 'u0a1', androidUser: 0, app: 'whatsapp', index: 1, number: MAG, state: 'logged-out' };
+    const spare: SlotInput = { ...source, key: 'u0a2', index: 2, number: null, state: 'free' };
+    const target: SlotInput = { ...source, key: 'u0b1', app: 'business', state: 'registered' };
+    const read = (first: SlotInput, last: SlotInput) => fake({ slots: [first, spare, last] }).service.status();
+    const moved = await read(source, target);
+    expect(moved.slots[0]).toMatchObject({ movedTo: { androidUser: 0, app: 'business' }, takesAccount: false });
+    expect(moved.slots[1].takesAccount).toBe(false);
+    expect(moved.placement?.users[0].apps[0].refusal).toContain('previous registration');
+    expect((await read(source, { ...target, number: OTHER })).slots[0].movedTo).toBeUndefined();
+    expect((await read(source, { ...target, state: 'unknown' })).slots[0].movedTo).toBeUndefined();
+    const alone = await read(source, { ...target, state: 'logged-out' });
+    expect(alone.placement?.users[0].apps[0].refusal).toContain('reserved for sign-in');
+    const cleared = await read({ ...source, number: null, state: 'free' }, target);
+    expect(cleared.slots[0].takesAccount).toBe(true);
+    expect(cleared.slots[0].movedTo).toBeUndefined();
+    expect(cleared.slots[2]).toEqual(moved.slots[2]);
   });
 
   it('names a logged-out place but offers no move, and says when another account holds the device', async () => {
