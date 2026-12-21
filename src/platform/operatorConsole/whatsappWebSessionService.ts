@@ -127,6 +127,7 @@ interface Viewer {
   viewport: ViewportPatch;
   visible?: boolean;
   send: StreamSend;
+  statusSequence?: number;
   /** The window this viewer watches; null while it waits for one. */
   display: LaneDisplay | null;
   /** Where the viewer asked to open; a waiting viewer retries it. */
@@ -307,6 +308,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private placing: Promise<unknown> = Promise.resolve();
   private readonly webWindowCap = webWindowCap();
   private frameSeq = 0;
+  private statusSequence = 0;
   private observedWidBySession = new Map<string, string>();
   private identityPersistence = new Map<string, Promise<void>>();
   private compatibilityCheck?: { sessionId: string; controller: AbortController; done: Promise<ViewportResult> } | undefined;
@@ -964,7 +966,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     reply.raw.on('error', close);
     try {
       send('connection', { credential: viewer.credential });
-      send('status', await this.viewerStatus(viewer));
+      await this.sendViewerStatus(viewer);
     } catch (error) {
       close();
       reply.raw.end();
@@ -1204,7 +1206,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const reason = offer?.choices.primary.reason;
     if (!offer || reason === 'device-busy' || reason === 'device-unavailable' || this.viewers.get(viewer.viewerId) !== viewer) return;
     viewer.moved = null;
-    viewer.send('status', await this.viewerStatus(viewer));
+    await this.sendViewerStatus(viewer);
   }
 
   /** A window closed, failed or gave way: waiting viewers try again, taking only free places. */
@@ -1403,11 +1405,17 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private broadcastStatus(): void {
-    void this.getSettings().then((settings) => {
-      return Promise.all([...this.viewers.values()].map(async (viewer) => {
-        viewer.send('status', await this.viewerStatus(viewer, settings));
-      }));
-    }).catch(() => undefined);
+    void this.getSettings().then(settings => Promise.all([...this.viewers.values()].map(viewer => this.sendViewerStatus(viewer, settings))))
+      .catch(() => undefined);
+  }
+
+  private async sendViewerStatus(viewer: Viewer, settings?: WhatsAppWebSettings): Promise<void> {
+    const sequence = ++this.statusSequence;
+    const status = await this.viewerStatus(viewer, settings);
+    // Account checks can finish out of order. An old waiting status would clear a live picture.
+    if (this.viewers.get(viewer.viewerId) !== viewer || sequence <= (viewer.statusSequence ?? 0)) return;
+    viewer.statusSequence = sequence;
+    viewer.send('status', status);
   }
 
   /** What one viewer sees: its window, where it could open, and whether Primary is locked for it. */

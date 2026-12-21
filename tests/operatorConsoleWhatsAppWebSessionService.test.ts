@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import puppeteer from 'puppeteer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OperatorConsoleWhatsAppWebSessionService } from '../src/platform/operatorConsole/whatsappWebSessionService';
+import { OperatorConsoleWhatsAppWebSessionService, type WhatsAppWebStatus } from '../src/platform/operatorConsole/whatsappWebSessionService';
 import { readWhatsAppWebWid, StaleControlError } from '../src/platform/operatorConsole/whatsappWebEngine';
 import { browserViewportForDisplay } from '../src/platform/operatorConsole/whatsappWebViewport';
 
@@ -204,6 +204,36 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     expect(raw.listenerCount('close')).toBe(0);
     expect(request.raw.listenerCount('close')).toBe(0);
     await service.shutdown();
+  });
+
+  it('does not send an older stopped status after a running status on the same stream', async () => {
+    const { service } = browserFixture();
+    const running = await service.start({ whatsAppSessionId: 'session-a' });
+    const internal = service as unknown as {
+      viewerStatus(): Promise<WhatsAppWebStatus>;
+      broadcastStatus(): void;
+    };
+    let finishInitial!: (status: WhatsAppWebStatus) => void;
+    const oldStatus = new Promise<WhatsAppWebStatus>(resolve => { finishInitial = resolve; });
+    const status = vi.spyOn(internal, 'viewerStatus').mockReturnValueOnce(oldStatus).mockResolvedValue(running);
+    const request = { query: { viewerId: 'phone', whatsAppSessionId: 'session-a' }, raw: new EventEmitter() };
+    const raw = Object.assign(new EventEmitter(), { writeHead: vi.fn(), write: vi.fn().mockReturnValue(true) });
+    const stream = service.stream(request as never, { hijack: vi.fn(), raw } as never);
+    try {
+      await vi.waitFor(() => expect(status).toHaveBeenCalledOnce());
+      internal.broadcastStatus();
+      const sent = () => raw.write.mock.calls.map(([message]) => message as string).filter(message => message.startsWith('event: status'));
+      await vi.waitFor(() => expect(sent()).toHaveLength(1));
+      expect(sent()[0]).toContain('"state":"running"');
+      finishInitial({ ...running, state: 'stopped', running: false });
+      await stream;
+      expect(sent().some(message => message.includes('"state":"stopped"'))).toBe(false);
+    } finally {
+      finishInitial(running);
+      await stream;
+      request.raw.emit('close');
+      await service.shutdown();
+    }
   });
 
   it('uses the controller viewport and restores the largest viewer on release', async () => {
