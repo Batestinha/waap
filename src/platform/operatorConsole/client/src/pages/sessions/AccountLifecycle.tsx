@@ -1,7 +1,7 @@
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageSearch } from '../../components/PageSearch';
 import { PageActions } from '../../components/PageActions';
-import { Alert, Button, Space, WorkspaceCollection, BodyText } from '#ui';
+import { Alert, Button, Space, WorkspaceCollection, BodyText, useMediaQuery } from '#ui';
 import { Cable, Monitor, Phone, Smartphone } from "../../components/ActionSymbols";
 import { ChevronRight, Plus } from "#ui/icons";
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -138,6 +138,8 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
 }) {
   const { page, refreshKey, onAuthLost } = props;
   const desktop = Boolean(useHeaderSlot('search'));
+  // Keep the search command with the list when the detail pane replaces it.
+  const split = useMediaQuery('(min-width: 840px)');
   const numbers = useOptionalPageData<NumberInventory>(props.compact ? null : '/api/v1/dovecote/inventory', refreshKey, onAuthLost);
   const phone = useOptionalPageData<PhoneInventory>(props.compact ? null : '/api/v1/primary-device/inventory', refreshKey, onAuthLost);
   const [query, setQuery] = useState('');
@@ -158,7 +160,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
     {phone.data?.preview?.activity?.kind === 'step' && <Alert tone="info" withIcon
       title={phone.data.preview.activity.text} action={<Link to="/operations/primary-device">View Progress</Link>} />}
     <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
-      {!props.named && props.accounts.length > 1 ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} /> : null}
+      {!props.named && (!props.compact || split) && (props.accounts.length > 1 || query) ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} /> : null}
       {numbers.error ? <Alert tone="warning" title="Number inventory unavailable" detail={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
       {phone.error ? <Alert tone="warning" title="Primary device inventory unavailable" detail={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
       {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}

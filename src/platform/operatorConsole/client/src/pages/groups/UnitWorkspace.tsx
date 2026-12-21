@@ -80,7 +80,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     : managed.find(u => u.id === params.get('unitId')) ?? (matches.length === 1 ? matches[0] : undefined);
   const open = (unitId: string) => setParams({ unitId, ...(legacy && { profileId: legacy }) });
   if (selected) return <Space direction="vertical" className="full-width">
-    {!chatId && <Button onClick={() => setParams({})}>All Units</Button>}
+    {!chatId && (!tools || params.has('returnTo')) && <Button onClick={() => setParams({})}>All Units</Button>}
     <UnitEditor key={[selected.id, params.get('tab'), legacy, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
       requested={legacy} embedded={!!chatId} />
   </Space>;
