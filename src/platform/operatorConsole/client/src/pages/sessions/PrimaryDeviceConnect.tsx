@@ -10,9 +10,11 @@ import { Plus } from "#ui/icons";
 import { api, errorMessage } from '../../api/client';
 import { FactList, SettingRow, StatusLabel, type Tone } from '../../components/modern';
 import {
-  APP_NAMES, finished, isDeviceStatusView, nextPlacementText, ONBOARDING_BASE, PRIMARY_DEVICE_API, providerName,
-  type DeviceStatusView, type OnboardingState, type OnboardingView, type PrimaryDeviceApp
+  APP_NAMES, finished, ONBOARDING_BASE, providerName,
+  type OnboardingState, type OnboardingView, type PrimaryDeviceApp
 } from '../primaryDevice/primaryDeviceModel';
+
+import { PlacementForecast } from '../primaryDevice/PlacementForecast';
 
 export { APP_NAMES, finished, ONBOARDING_BASE, type OnboardingView, type PrimaryDeviceApp } from '../primaryDevice/primaryDeviceModel';
 
@@ -22,7 +24,7 @@ interface OnboardingInfo {
 }
 
 const BASE = ONBOARDING_BASE;
-const PRIMARY_DEVICE_STATUS = `${PRIMARY_DEVICE_API}/status`;
+
 
 const STATE_TEXT: Record<OnboardingState, { text: string; tone: Tone }> = {
   checking: { text: 'Checking the primary device', tone: 'info' },
@@ -107,7 +109,7 @@ export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined
         Enter the account's number. The primary device registers it if it does not hold it yet, then links every connection method by itself.
         You only type the code WhatsApp sends when it registers a new number.
       </BodyParagraph>
-      <DeviceRoomNote app={app} />
+
       <SettingRow label="WhatsApp number" help="With country code." stacked>
         <Input value={phoneNumber} onChange={(event) => setPhoneNumber(event.target.value)} placeholder="+351 912 345 678" inputMode="tel" aria-label="WhatsApp number" />
       </SettingRow>
@@ -121,6 +123,7 @@ export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined
           { value: 'whatsapp', label: 'WhatsApp' }
         ]} />
       </SettingRow>
+      <PlacementForecast app={app} />
       <Button variant="primary" fullWidth icon={<Play size={15} />} busy={busy} disabled={!phoneNumber.trim() || !displayName.trim()}
         onClick={() => void start()}>
         Connect
@@ -135,42 +138,6 @@ export function PrimaryDeviceConnect(props: { initialNumber?: string | undefined
   </div>;
 }
 
-/**
- * Room for a new account on the primary device, and where the placement policy puts the next one. Says nothing when
- * the device's record cannot be read.
- */
-function DeviceRoomNote(props: { app: PrimaryDeviceApp | 'policy' }): ReactElement | null {
-  const [status, setStatus] = useState<DeviceStatusView | null>(null);
-  useEffect(() => {
-    let live = true;
-    api<unknown>(PRIMARY_DEVICE_STATUS).then((value) => { if (live && isDeviceStatusView(value)) setStatus(value); }).catch(() => undefined);
-    return () => { live = false; };
-  }, []);
-  if (!status?.available || !status.capacity) return null;
-  if (status.activity?.kind === 'offline') {
-    return <Alert tone="warning" withIcon title="The primary device is offline" detail={status.activity.text} />;
-  }
-  const room = status.capacity.filter((app) => app.free > 0).map((app) => `${app.free} in ${app.name}`);
-  if (status.placement && props.app === 'policy') {
-    const next = status.placement.next;
-    return <Alert tone={next.slot === null ? 'warning' : 'info'} withIcon
-      title={next.slot === null ? 'By the placement policy, no place can take another account.' : `The next account goes to ${nextPlacementText(next)}.`}
-      detail={[next.slot === null ? next.reason : null,
-        status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : null]
-        .filter(Boolean).join(' ') || undefined} />;
-  }
-  if (!room.length) {
-    return <Alert tone="warning" withIcon title="The primary device has no free place for another account."
-      detail="Each WhatsApp app holds two accounts on each Android user. Link this account by hand, or free a place first." />;
-  }
-  return <Alert tone="info" withIcon title={`Free on the primary device: ${room.join(', ')}.`}
-    detail={status.job ? `It is ${status.job.moveTo ? 'moving' : 'connecting'} ${status.job.displayName} now: connect this account when that finishes.` : undefined} />;
-}
-
-/**
- * A running or finished onboarding or move: its state, the code or PIN a person enters while
- * WhatsApp needs one, and each provider's link. Polls the job until it finishes.
- */
 export function OnboardingJobPanel(props: {
   job: OnboardingView;
   onJob: (job: OnboardingView) => void;

@@ -1,4 +1,5 @@
 import { useFeedback, Alert, Button, ConfirmAction, ComboBox, Space, BodyText, BodyParagraph } from "#ui";
+import { Link } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { useEffect, useState } from 'react';
 
@@ -123,6 +124,7 @@ export function PrimaryDeviceAccountPanel(props: {
           } catch (error) { toast.error(errorMessage(error)); } finally { setSavingExit(false); }
         }} /></label> : null}
     </> : null}
+    {slot && <Link to={'/operations/primary-device?' + new URLSearchParams({ slot: slot.key })}>Show in Device Pool</Link>}
     {slot ? <FactList facts={[
       { label: 'WhatsApp app', value: appName(slot.app) },
       { label: 'Android user', value: androidUserLabel(slot.androidUser, view.androidUserLabel) },
@@ -141,7 +143,7 @@ export function PrimaryDeviceAccountPanel(props: {
     {held && !running ? <Space wrap>
       <DeviceLinkButton onLink={props.onLink} primary={props.needsLink} loading={props.linking} disabled={blocked} />
       {view.moveTo.map((app) => <ConfirmAction confirm={{ label: "Move", onPress: () => void move(app) }} key={app}
-        title={`Move the account to ${appName(app)}?`}
+        title={`Move the account to ${appName(app)}${view.moveDestination ? ' on ' + view.moveDestination : ''}?`}
         detail={<div className="primary-device-confirm">
           The primary device registers the number in {appName(app)}. WhatsApp then logs out every linked device:
           the bots and the console's WhatsApp Web are offline for some minutes while the primary device links them again.
