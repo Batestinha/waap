@@ -507,3 +507,25 @@ describe('built-in steps among the questions (Core API 0.3.82)', async () => {
     expect(states.rows[3]).toMatchObject({ skipped: true });
   });
 });
+
+it('shows remaining answer names, a named jump and one shared destination in a walkthrough', () => {
+  vi.stubGlobal('React', React);
+  if(layout.view.kind!=='timeline')throw Error('Missing timeline');
+  const copy=structuredClone(layout) as typeof layout & {view:{kind:'timeline'}};
+  const stage=copy.view.stages[0]!;
+  stage.steps={list:'questions',branches:{path:'paths',rowPath:'arm'}};
+  const item=profile();
+  item.flowTools={choices:'choices',choiceLabel:'label',jump:'next',routes:'routes',review:'review'};
+  item.paths=[{id:'choice',on:'style',arms:[{id:'hike',values:['Caminhada']}],otherwise:{id:'rest'}}];
+  Object.assign(questions(item)[1]!,{arm:'hike',next:'bus'});
+  Object.assign(questions(item)[2]!,{arm:'rest'});
+  const context={builder:{},endpoints:{},capabilities:new Map(),issues:new Map(),removeRow:()=>undefined,describeCondition:()=>undefined} as unknown as StructuredEditorContextValue;
+  const html=renderToStaticMarkup(<StructuredEditorContext.Provider value={context}>
+    <TimelineView layout={copy} item={item} itemIndex={0} configPath="list" saved savedItem={item} capabilities={new Map()} variables={[]} sample={{}}
+      onSample={()=>undefined} issues={[]} selection={{stage:'poll'}} onSelect={()=>undefined} onChange={()=>undefined}
+      onBeforeApply={()=>Promise.resolve(true)} removeRow={()=>undefined} describeCondition={()=>undefined} panel={()=>null}/>
+  </StructuredEditorContext.Provider>);
+  expect(html).toContain('Otherwise · Viagem');
+  expect(html).toContain('Go to Autocarro');
+  expect(html.match(/data-step-position=/g)).toHaveLength(4);
+});

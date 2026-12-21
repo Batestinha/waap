@@ -1,3 +1,5 @@
+import { PictureContext, Walkthrough, WalkContext } from './FlowTools';
+import { PictureBuilder } from '../PictureBuilder';
 import { useFeedback, Alert, Button, Accordion, Empty, RecordList, DialogPanel, ConfirmAction, ComboBox, Space, Tag, BodyText, ListRow } from "#ui";
 import { RequiresGate } from '../../components/PluginRequirements';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
@@ -419,7 +421,25 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   }, [dirty]);
 
   const edit = (change: (current: Item[]) => Item[]) => { setError(''); setServerIssues([]); setDraft(change); };
-  const update = (next: Item) => edit((current) => current.map((row, index) => index === selected ? next : row));
+  const [testing,setTesting]=useState(false);
+  const [active,setActive]=useState<number>();
+  const history=useRef<{past:Item[];future:Item[]}>({past:[],future:[]});
+  useEffect(()=>{history.current={past:[],future:[]};setTesting(false);setActive(undefined);},[draftKey]);
+  const walkUrl=endpointUrl(props.endpoints.walkthrough,props.context);
+  const tools=asRecord(item?.flowTools);
+  const picture=asRecord(tools.picture);
+  const path=/^[a-zA-Z][a-zA-Z0-9_]*$/.test(stringValue(picture.path))?stringValue(picture.path):'';
+  const upgrade=asRecord(tools.upgrade);
+  const changes=asRecord(upgrade.changes);
+  const replace=(next:Item)=>edit(current=>current.map((row,index)=>index===selected?next:row));
+  const update=(next:Item)=>{
+    if(item && walkUrl) {history.current.past=[...history.current.past.slice(-49),item]; history.current.future=[];}
+    replace(next);
+  };
+  const travel=(from:'past'|'future')=>{
+    const next=history.current[from].pop();
+    if(item && next){history.current[from==='past'?'future':'past'].push(item);replace({...next,serial:item.serial});}
+  };
   // New items remember the item that was open, so Discard changes returns to it.
   const origins = useRef(new Map<string, string>());
   const add = () => {
@@ -532,7 +552,29 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
         newEntries={newEntries > 0} onReview={showFeedback} />
       {effectsToReview.length ? <Alert tone="warning" withIcon title="Review changes to automatic actions before saving"
         detail={<ul>{effectsToReview.map(({ label, action, impact }, index) => <li key={index}><strong>{label} · {action}.</strong> {impact}</li>)}</ul>} /> : null}
-      {body}
+      {item && walkUrl && item.flowTools ? <>
+        <Space wrap>
+          <Button onClick={()=>setTesting(!testing)}>{testing?'Close test':'Test conversation'}</Button>
+          <Button disabled={!history.current.past.length} onClick={()=>travel('past')}>Undo</Button>
+          <Button disabled={!history.current.future.length} onClick={()=>travel('future')}>Redo</Button>
+          <ConfirmAction title={stringValue(tools.presetConfirm)} confirm={{onPress:()=>update({...item,...asRecord(tools.preset)})}}>
+            <Button>{stringValue(tools.presetName)}</Button>
+          </ConfirmAction>
+        </Space>
+        {tools.upgrade?<details><summary>Review proposed changes</summary>
+          {upgrade.ambiguous?<Alert tone="warning" title="Custom content needs manual review. Your messages are unchanged."/>:<Button onClick={()=>update({...item,...changes})}>Apply proposed changes</Button>}
+          <strong>Before</strong><pre>{stringValue(upgrade.before)}</pre>
+          <strong>After</strong><pre>{stringValue(changes.template)}</pre>
+          <strong>Additional message</strong><pre>{stringValue(changes.subgroupMessage)}</pre>
+        </details>:null}
+        <PictureContext.Provider value={{stage:stringValue(picture.stage),picker:path && item[stringValue(picture.enabled)] && item[stringValue(picture.mode)]==='custom'?<PictureBuilder {...props}
+            inlinePath={path} config={{[path]:item[stringValue(picture.value)]}}
+            inlineEndpoints={{icons:props.endpoints.pictureIcons!,upload:props.endpoints.pictureUpload!,photo:props.endpoints.picturePhoto!}}
+            onConfigSaved={config=>update({...item,[stringValue(picture.value)]:config[path]})}/>:null}}>
+        <div className={testing?'flow-split':''}><WalkContext.Provider value={testing?active:undefined}><div>{body}
+        </div></WalkContext.Provider>
+        {testing?<Walkthrough item={item} url={walkUrl} active={setActive} close={()=>setTesting(false)}/>:null}</div></PictureContext.Provider>
+      </>:body}
       {props.singleItem?.footer(dirty || saving)}
       {error || blocking.length > 0 || newEntries > 0 ? <div ref={feedback} tabIndex={-1} aria-label="Save details">
         {error ? <Alert tone="error" withIcon title="Not saved. Your changes are kept."

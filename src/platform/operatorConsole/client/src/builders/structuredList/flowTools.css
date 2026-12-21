@@ -1,0 +1,47 @@
+.flow-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(290px, 32%);
+  gap: 16px;
+  align-items: start;
+}
+.flow-walk {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 16px;
+  max-height: 80dvh;
+  overflow: auto;
+  position: sticky;
+  top: 10px;
+  overflow-wrap: anywhere;
+}
+.flow-walk small,
+.flow-walk label {
+  display: grid;
+  gap: 4px;
+}
+.flow-walk small {
+  opacity: 0.8;
+}
+.structured-step-entry[data-testing='true'] > .structured-step {
+  outline: 3px solid #129f88;
+  outline-offset: 2px;
+}
+.flow-split .structured-branch-arm:has([data-testing='true']) {
+  opacity: 1;
+}
+@media (max-width: 850px) {
+  .flow-split {
+    display: block;
+  }
+  .flow-walk {
+    position: fixed;
+    inset: 0;
+    max-height: none;
+    z-index: 1100;
+    background: Canvas;
+    color: CanvasText;
+    border-radius: 0;
+  }
+}

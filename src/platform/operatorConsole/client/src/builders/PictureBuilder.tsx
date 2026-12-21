@@ -49,11 +49,11 @@ function Preview(props: { url: string | null; label: string; loading?: boolean }
  * generic.picture.v1 (12-08): a group's picture, an icon from the plugin's icon catalog or an uploaded photo.
  * Picking or uploading saves the setting at once; the plugin applies it to the group.
  */
-export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement {
+export function PictureBuilder(props: OperatorControlBuilderProps & { inlinePath?:string; inlineEndpoints?:Record<string,string> }): ReactElement {
   const { toast } = useFeedback();
   const descriptor = props.control.descriptor;
-  const endpoints = descriptor.ui.builderEndpoints ?? {};
-  const path = configPath(props);
+  const endpoints = props.inlineEndpoints ?? descriptor.ui.builderEndpoints ?? {};
+  const path = props.inlinePath ?? configPath(props);
   const value = pictureValue(path ? props.config && path.split('.').reduce<unknown>((row, key) => asRecord(row)[key], props.config) : '');
   const iconsUrl = endpoints.icons ? endpointUrl(endpoints.icons, props.context, { path }) : null;
   const [catalog, setCatalog] = useState<PictureCatalog | null>(null);
@@ -135,12 +135,12 @@ export function PictureBuilder(props: OperatorControlBuilderProps): ReactElement
   if (!path) return <Alert tone="error" withIcon title="This picture setting has no configuration path." />;
   const defaultValue = catalog?.defaultValue ?? '';
   const isDefault = value.kind === 'default' || (value.kind === 'icon' && value.name === defaultValue);
-  return <Card title={descriptor.ui.label ?? descriptor.label} size="small">
+  return <Card title={props.inlinePath?'Picture':descriptor.ui.label ?? descriptor.label} size="small">
     <Space align="start" size={16} wrap>
       <Preview url={previewUrl} label={description} loading={photoLoading || (!catalog && !catalogError && value.kind !== 'photo')} />
       <Space direction="vertical" size={8}>
         <BodyText>{description}</BodyText>
-        {descriptor.ui.helpText ? <BodyText type="secondary">{descriptor.ui.helpText}</BodyText> : null}
+        {!props.inlinePath && descriptor.ui.helpText ? <BodyText type="secondary">{descriptor.ui.helpText}</BodyText> : null}
         {catalogError ? <Alert tone="warning" withIcon title={`The icons could not be loaded: ${catalogError}`} /> : null}
         <Space wrap>
           <Button icon={<Shapes size={15} />} disabled={!catalog || busy} onClick={() => { setQuery(''); setPicking(true); }}>Choose an icon</Button>

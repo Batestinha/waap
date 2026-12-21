@@ -1,3 +1,5 @@
+import { PictureContext,WalkContext } from './FlowTools';
+import { asRecord, stringValue } from '../../components/value';
 import {
   useFeedback, Alert, Button, Checkbox, DialogPanel, ConfirmAction, Segmented, ComboBox, Space, Switch, ViewTabs, Tag,
   BodyText, Heading,
@@ -583,6 +585,7 @@ function TimelineContent(props: TimelineProps & { narrow: boolean }): ReactEleme
           <RequiresGate requires={stage.requires}>
             {stage.help ? <BodyText type="secondary">{stage.help}</BodyText> : null}
             <FieldGroup {...fieldProps} fields={stage.fields} />
+            <StagePicture stage={stage.id}/>
             {props.panel(stage.panel)}
           </RequiresGate>
         </div>)}
@@ -695,7 +698,13 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   };
   // 12-11 (USER): several rows chosen at once, by id; moved, copied, put in a path or deleted together.
   const { dialogs } = useFeedback();
+  const testing=useContext(WalkContext);
+  const tools=asRecord(props.item.flowTools);
   const [folded, setFolded] = useState(new Set<string>());
+  useEffect(()=>{
+    if(testing===undefined || !stage.steps?.branches)return;
+    setFolded(current=>current.size?new Set():current);
+  },[testing,stage.steps]);
   const [choosing, setChoosing] = useState(false);
   const [chosenIds, setChosenIds] = useState<ReadonlySet<string>>(() => new Set());
   const rowIds = list ? rows.map((row) => String(structuredGet(row, list.idPath) ?? '')) : [];
@@ -799,7 +808,9 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
         const open = () => choosing ? toggleChosen(rowId) : (props.openRow ?? props.onSelect)({ stage: stage.id, step: state.index });
         const listPath = stage.steps!.list;
         const name = String(structuredGet(row, list.labelPath) || token || label);
-        return <li key={stepKeys[state.index]} className="structured-step-entry">
+        const routes=asRecord(row[stringValue(tools.routes)]);
+        const jumps=[...Object.entries(routes),['',row[stringValue(tools.jump)]] as const];
+        return <li key={stepKeys[state.index]} data-testing={state.index===testing} className="structured-step-entry">
           {choosing ? null : insertHere}
           <div className={`structured-step${selected && !choosing ? ' is-selected' : ''}${isChosen ? ' is-chosen' : ''}${state.skipped ? ' is-skipped' : ''}`} onClick={open}>
             <button type="button" className="structured-step-open" aria-label={choosing ? `${isChosen ? 'Unselect' : 'Select'} ${label}: ${name}` : `Edit ${label}: ${name}`}
@@ -832,6 +843,15 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             {token ? <div className="structured-provides"><BodyText type="secondary">Gives</BodyText>
               <Tag className="structured-variable-chip" title={`Later conditions and texts use the answer as {${token}}`}><small>{`{${token}}`}</small></Tag></div> : null}
           </div>
+          {tools.jump ? jumps.map(([answer,dest])=>{
+            if(!dest)return null;
+            const index=rows.findIndex(candidate=>candidate[list.idPath]===dest);
+            return <Button key={answer} size="small" variant="text" disabled={index<0}
+              onClick={()=>{setFolded(new Set());props.onSelect({stage:stage.id,step:index});
+                requestAnimationFrame(()=>document.querySelector<HTMLElement>(`[data-step-position='${JSON.stringify([stage.id,index])}']`)?.focus());}}>
+              {answer?answer+' → ':''}Go to {dest===tools.review?'Review':String(rows[index]?.[list.labelPath]??dest)}
+            </Button>;
+          }):null}
           {props.narrowEditor && selected && !(list.fieldGroups?.length && props.openRow) ? <div className="structured-timeline-inline-editor">{props.narrowEditor}</div> : null}
         </li>;
   };
@@ -840,7 +860,9 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
   const renderBranch = (node: Extract<StructuredBranchNode, { kind: 'branch' }>): ReactNode => {
     const { branch } = node;
     const subject = variableFor(branch.on);
-    const subjectLabel = subject?.label ?? (branch.on ? `{${branch.on}}` : '');
+    const trigger=rows.find(row=>String(row[list!.idPath]).replaceAll('-','_')===branch.on);
+    const rest=asRows(trigger?.[stringValue(tools.choices)]).map(c=>stringValue(c[stringValue(tools.choiceLabel)])).filter(value=>value&&!branch.arms.some(a=>a.values.includes(value)));
+    const subjectLabel = (trigger?String(trigger[list!.labelPath]):undefined)??subject?.label ?? (branch.on ? `{${branch.on}}` : '');
     const selectedBranch = props.active && props.selection.branch === branch.id;
     const next = nextAfter(node);
     // Every path goes on to the same step, so it is said once, under the paths (12-11: a line per path was noise).
@@ -870,16 +892,17 @@ function StageCard(props: TimelineProps & { stage: StructuredStage; source: Prev
             try { rule = definition.when ? describeTemplatePredicate(parseTemplatePredicate(definition.when), props.variables) : 'Set a rule'; }
             catch { rule = 'Check this rule'; }
           }
-          const label = arm.otherwise ? 'Else' : rule ? `${index ? 'Else If' : 'If'} ${rule}` : index > 0 && values.startsWith('If ') ? `Else If ${values.slice(3)}` : values;
+          const label = arm.otherwise ? tools.choices ? ['Otherwise',...rest].join(' · ') : 'Else' : rule ? `${index ? 'Else If' : 'If'} ${rule}` : index > 0 && values.startsWith('If ') ? `Else If ${values.slice(3)}` : values;
           const condition = branching ? structuredRowBranchCondition(branching.branches, arm.id) : undefined;
           let taken: boolean | undefined;
-          if (condition) { try { taken = evaluateTemplatePredicate(parseTemplatePredicate(condition), sampleValues,
+          if (testing!==undefined && branching) taken=structuredBranchPath(branching.branches,branching.rowArm(testing)).includes(arm.id);
+          else if (condition) { try { taken = evaluateTemplatePredicate(parseTemplatePredicate(condition), sampleValues,
             Object.fromEntries(Object.entries(sampleValues).map(([key, value]) => [key, String(value)]))); } catch { taken = undefined; } }
           return <section key={arm.id} className={`structured-branch-arm${taken === false ? ' is-not-taken' : ''}`} data-tone={arm.otherwise ? 'otherwise' : String((index + depth * 2) % 4)}
             aria-label={label}>
             <div className="structured-branch-arm-head">
               <span className="structured-branch-arm-label">{label}</span>
-              {taken === true ? <Tag className="structured-branch-taken" title="The sample event takes this path">Sample event</Tag> : null}
+              {taken === true ? <Tag className="structured-branch-taken" title={testing===undefined?'The sample event takes this path':'Current question'}>{testing===undefined?'Sample event':'Active path'}</Tag> : null}
             </div>
             <ol className="structured-branch-arm-steps">
               {renderNodes(arm.nodes, arm.id)}
@@ -1073,7 +1096,7 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
         props.onChange(structuredSet(next, stage.steps!.list, updated));
         props.onSelect({ stage: stage.id, step: rowIndex });
       } : undefined;
-    return <BranchInspector onInline={convert} key={selectedBranch.id} branch={selectedBranch} branches={branching.branches} noun={list.noun}
+    return <BranchInspector maxArms={props.item.flowTools?10:undefined} onInline={convert} key={selectedBranch.id} branch={selectedBranch} branches={branching.branches} noun={list.noun}
       variables={(first?.kind === 'row' ? conditionVariablesAt(first.index) : undefined) ?? props.variables}
       rowCount={arm => branching.rows.filter((_row, index) => inArm(index, arm)).length}
       onMoveUp={above ? () => props.onChange(above) : undefined}
@@ -1106,7 +1129,35 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
       disabled={rows.length <= (list.minItems ?? 0)}
       onClick={() => props.removeRow({ listPath: listPath.split('.'), index: step, row, item: list, parentRow: props.item, listName: listPath })}>Remove</Button>;
     const condition = list.fields.find(field => field.kind === 'condition');
+    const tools=asRecord(props.item.flowTools);
+    const choices=asRows(row[stringValue(tools.choices)]).map(c=>stringValue(c[stringValue(tools.choiceLabel)]).trim()).filter(Boolean);
+    const on=rowId.replaceAll('-','_');
+    const source=branching?.branches.find(b=>b.on===on && b.in===branching.rowArm(step));
+    const follow=(value:string)=>{
+      if(!branching)return;
+      const used=branching.branches.flatMap(b=>[b.id,...structuredBranchArmIds(b)]);
+      const id=source?.id??structuredSlug('branch',used);
+      const arm=structuredSlug(id+' path',used);
+      const branch:StructuredBranch=source??{id,on,in:branching.rowArm(step),arms:[],otherwise:{id:structuredSlug(id+' otherwise',used)}};
+      const next={...branch,arms:[...branch.arms,{id:arm,values:[value]}]};
+      const updated=source?updateBranch(stage,props.item,next):structuredSet(props.item,branching.spec.path,[...branching.branches,next]);
+      const added=insertRowInArm(stage,updated,newRow(list,rows),arm,source?undefined:step+1);
+      props.onChange(added.item);
+      props.onSelect({stage:stage.id,step:added.rowIndex});
+    };
+    const jump=stringValue(tools.jump);
     const roles = <>
+      {branching && tools.choices && row[stringValue(tools.type)]===tools.choiceType ? choices.map(value=>{
+        const linked=source?.arms.some(a=>a.values.includes(value));
+        return <Button key={value} size="small" disabled={!!asRecord(row[stringValue(tools.routes)])[value]}
+          onClick={()=>linked && source?props.onSelect({stage:stage.id,branch:source.id}):follow(value)}>
+          {value} · {linked?'Edit path':'+ Follow-up'}
+        </Button>;
+      }):null}
+      {jump?<label>After this step<ComboBox value={stringValue(row[jump])}
+        options={[{value:'',label:'Continue normally'},...rows.slice(step+1).filter(r=>!branching?.armOf(r)||branching.armOf(r)===branching.armOf(row))
+          .map(r=>({value:String(r[list.idPath]),label:'Go to '+String(r[list.labelPath])})),{value:stringValue(tools.review),label:'Go to review'}]}
+        onChange={(v:string)=>setRows(rows.map((r,i)=>i===step?{...row,[jump]:v}:r))}/></label>:null}
       {branching ? <RowPathSelect branches={branching.branches} arm={branching.armOf(row)} variables={conditionVariablesAt(step) ?? props.variables}
         describe={describeArmValues} onChange={arm => {
           const placed = placeRowInArm(stage, props.item, step, arm);
@@ -1142,6 +1193,12 @@ function TimelineEditor(props: TimelineProps & { stage: StructuredStage }): Reac
     {stage.help ? <BodyText type="secondary">{stage.help}</BodyText> : null}
     {list ? <BodyText type="secondary">Select a step in the timeline to edit it, or add one where it belongs.</BodyText> : null}
     <FieldGroup {...fieldProps} fields={fields} />
+    <StagePicture stage={stage.id}/>
     {props.panel(stage.panel)}
   </Space></RequiresGate>;
+}
+
+function StagePicture({stage}:{stage:string}) {
+  const picture=useContext(PictureContext);
+  return picture?.stage===stage?<>{picture.picker}</>:null;
 }
