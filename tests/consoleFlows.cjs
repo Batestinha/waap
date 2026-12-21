@@ -370,7 +370,7 @@ async function run(browser,width,lang){
     const snapshot=async name=>{
       await wait(150);
       if(shots)await page.screenshot({path:shots+'/'+name+'-'+width+'.png'});
-      const overflow=await page.evaluate(()=>[...document.querySelectorAll('.account-directory .m-row-subtitle,.pool-map,.primary-device-app,.primary-device-page,.pref-switcher,.dovecote-page,.operator-content')]
+      const overflow=await page.evaluate(()=>[...document.querySelectorAll('.account-directory .m-row-subtitle,.pool-map,.primary-device-app,.primary-device-page,.pref-toggle,.pref-switcher,.dovecote-page,.operator-content')]
         .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+2).map(el=>el.className));
       assert.deepEqual(overflow,[],name+' fits '+width);
     };
