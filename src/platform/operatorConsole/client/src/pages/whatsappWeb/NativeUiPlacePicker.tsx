@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { Button, ActionMenu, Tooltip } from '#ui';
+import { Button, ActionMenu } from '#ui';
 import { Globe, Lock, Smartphone, type ActionSymbol } from "../../components/ActionSymbols";
 import { ChevronDown } from "#ui/icons";
 import type { NativeUiChoice, NativeUiPlace, WhatsAppWebStatus } from '../../types';
@@ -45,10 +45,11 @@ export function NativeUiPlacePicker(props: { status: WhatsAppWebStatus | null; b
   });
   const better = NATIVE_UI_PLACE_ORDER.find(place => place !== current && nativeUiChoice(status, place)?.recommended);
   const button = <Button className="native-ui-place-button" variant="text" size="small" busy={props.busy}
-    icon={shown ? <shown.Icon size={15} /> : <Globe size={15} />} aria-label={`WhatsApp Remote place: ${shown?.label ?? 'not open'}`}>
+    icon={shown ? <shown.Icon size={15} /> : <Globe size={15} />} aria-label={`WhatsApp Remote place: ${shown?.label ?? 'not open'}`}
+    title={better ? `${NATIVE_UI_PLACES[better].label} is free and recommended` : undefined}>
     <span className="whatsapp-web-tool-label">{shown?.label ?? 'Choose a place'}</span><ChevronDown size={12} />
   </Button>;
   return <ActionMenu selectedActions={current ? [current] : []} actions={items} onAction={(key) => { if (key !== current) props.onPick(key as NativeUiPlace); }}>
-    {better ? <Tooltip title={`${NATIVE_UI_PLACES[better].label} is free and recommended`}>{button}</Tooltip> : button}
+    {button}
   </ActionMenu>;
 }
