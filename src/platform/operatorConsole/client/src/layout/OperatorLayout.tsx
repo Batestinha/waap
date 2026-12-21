@@ -338,7 +338,7 @@ export function OperatorLayout(props: {
       }))} />}
     </SheetContent>
   </Sheet>;
-  const crewContext = !machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
+  const pagePicker = !machineRead && activePage?.contextPicker ? <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
     bots={bots} selectedBindingId={selectedBindingId}
     onSelectCrew={crew => selectCrew(crew.employerBindingId)}
     onSelectMember={member => accounts.selectAccount(member.account)}
@@ -349,7 +349,6 @@ export function OperatorLayout(props: {
     mobileMenu={compactMenu ? {
       open: mainMenuOpen, setOpen: setMainMenuOpen,
       content: <div className="operator-compact-menu">
-        {crewContext}
         {pageScope}
         <div ref={setMenuActionsSlot} />
         <div ref={setToolsSlot} />
@@ -396,7 +395,7 @@ export function OperatorLayout(props: {
     <div className="operator-frame">
     <WorkspaceShell className={`operator-shell${density ? ` operator-density-${density}` : ''}${sidebarHidden && !isMobile ? ' sidebar-hidden' : ''}`} mobile={isMobile} detail={!isMobile && isDetail} adwaita={{
         sidebar: <div id="operator-sidebar">
-          <AdwaitaHeaderBar end={!isMobile && !sidebarHidden && accountMenu} title={
+          <AdwaitaHeaderBar title={
             <div className="operator-sidebar-brand"><WaapMark size={24} /><strong className="operator-product-name">{props.manifest.product.name}</strong></div>
           } />
           <div className="sidebar-destinations">
@@ -406,7 +405,6 @@ export function OperatorLayout(props: {
           {extraPages.length > 0 && <><h2 className="pref-nav-label">Other</h2>{otherLinks}</>}
           </div>
           {!isMobile && !sidebarHidden && <footer className="pref-account">
-            {crewContext}
             <div className="pref-remote" ref={setToolsSlot} />
           </footer>}
         </div>,
@@ -423,8 +421,7 @@ export function OperatorLayout(props: {
             <div className="operator-header-search-action" ref={setSearchActionSlot} />
             {sidebarHidden && <div className="operator-header-tools" ref={setToolsSlot} />}
             {!machineRead && <NotificationBell pages={props.pages} isMobile={isMobile} />}
-            {sidebarHidden && crewContext}
-            {sidebarHidden && accountMenu}
+            {accountMenu}
           </>} />,
         bottom: sectionBar,
       }}

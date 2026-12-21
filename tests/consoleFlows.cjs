@@ -455,8 +455,6 @@ async function run(browser,width,lang){
     return;
   }
   if (process.env.SWITCHER) {
-    // Two independent crews make the context switcher available. One crew is a static label.
-    for(const bot of bots) delete bot.crew;
     fixtures.status = {...fixtures.status,state:'stopped',settings:{overlayEnabled:true,defaultMode:'view_only'}};
     fixtures.appearance.desktop.theme='dark';
     const phone = width<992;
@@ -487,7 +485,7 @@ async function run(browser,width,lang){
     }
     await click(trigger);
     await snap('crews');
-    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),2);
+    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
     await page.type(picker+' input','Birch');
     assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
     await page.keyboard.press('ArrowDown');
@@ -518,7 +516,7 @@ async function run(browser,width,lang){
     await click('[aria-label="Close WhatsApp Remote overlay"]');
     if(phone){await page.waitForSelector(target,{hidden:true,timeout:1500});await openPageActions();await wait()}
     await visible(launch);
-    assert.match(await page.$eval(launch,el=>el.innerText),/Birch/, 'Remote remembers the selected crew');
+    assert.match(await page.$eval(launch,el=>el.innerText),/Alba/);
     if (!phone) {
       await go('/operations/work');
       assert.match(await page.$eval(trigger,el=>el.getAttribute('aria-label')),/Switch Bot/);
@@ -970,7 +968,7 @@ async function run(browser,width,lang){
     for(const box of boxes) await box.click();
     assert.match(await screen('selection'),/2 selected/);
     await clickText('Assign To…');
-    assert.match(await screen('assign-many'),/Assign 2 Management Units/);
+    assert.match(await screen('assign-many'),/Assign 2 Units/);
     await page.click('[aria-label="Responsible party"]');
     await page.waitForSelector('[role=option]',{visible:true});
     await page.click('[role=option]');

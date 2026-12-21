@@ -429,7 +429,7 @@ describe('operator console', () => {
       .sort((a, b) => a.order - b.order);
     expect(workspaces.find((group) => group.id === 'whatsapp')?.icon).toBe('messages');
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
-      'Chats', 'Bots', 'WAAPS', 'Accounts & Devices', 'WhatsApp Remote', 'Platform', 'Operations'
+      'Operations', 'Chats', 'Bots', 'WhatsApp Remote', 'WAAPS', 'Accounts & Devices', 'Platform'
     ]);
     expect(settingsPages.filter(page => page.navParentId).map(page => [page.id, page.navParentId])).toEqual([
       ['dovecote', 'whatsapp-accounts-providers']
