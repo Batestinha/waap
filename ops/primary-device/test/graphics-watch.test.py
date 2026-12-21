@@ -47,6 +47,26 @@ class GraphicsWatchTest(unittest.TestCase):
                 else:
                     self.assertIn('2 consecutive opens', reason)
 
+    def test_reflection_failures_require_matching_recent_android_surface_errors(self):
+        timestamp = datetime.fromisoformat('2026-12-21T02:21:00+00:00').timestamp()
+        fault = 'android.view.Surface$OutOfResourcesException: DEAD_OBJECT'
+        register = '\tat android.server.accessibility.UiAutomationManager.registerUiTestAutomationServiceLocked(UiAutomationManager.java:140)'
+        logcat = [f'{when:.3f} 374 3897 E JavaBinder: {line}' for when, line in [
+            (timestamp - 60, fault), (timestamp - 60, register),
+            (timestamp - 20, fault), (timestamp - 20, '\tat unrelated.Stack'),
+            (timestamp - 14, fault), (timestamp - 14, register),
+            (timestamp + 169, fault), (timestamp + 169, register),
+        ]]
+        matching = self.watch['accessibility_surface_errors'](logcat, timestamp - 25)
+        self.assertEqual(matching, [timestamp - 14, timestamp + 169])
+        detail = 'Timed out waiting for WhatsApp to settle (Snapshot failed: java.lang.reflect.InvocationTargetException).'
+        opens = [viewport('21', 'show-failed', detail), viewport('24', 'show-failed', detail)]
+        count = self.watch['surface_failures']
+        boot = timestamp - 60
+        self.assertEqual(count(opens, boot), 0)
+        self.assertEqual(count(opens, boot, matching), 2)
+        self.assertEqual(count(opens + [viewport('25', 'shown')], boot, matching), 0)
+
     def test_surface_faults_allow_the_same_boot_settling_time_as_allocator_faults(self):
         read_failures = self.watch['recent_surface_failures']
         with patch.dict(read_failures.__globals__, {

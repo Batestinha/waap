@@ -8,6 +8,7 @@ apps lost their windows, and the console's Primary viewer showed black for hours
 The sidecar notices (packages/primary-device/src/graphics.ts) and says so at GET /graphics; it cannot restart
 Android itself. This job, run by its timer every two minutes, restarts Android when the sidecar reports `failing`.
 It also recovers Android if consecutive viewport opens fail to allocate a SurfaceControl during the same boot.
+For viewport failures reported through UiAutomation, it confirms the underlying error in Android's system log.
 If the graphics check cannot read Android, GET /hello confirms whether the sidecar's ADB connection is offline.
 Four minutes of consecutive offline observations in the same Waydroid session also trigger recovery, even though
 systemd still reports Waydroid running. Recovery stops the sidecar and Android, starts Android, waits for it to
@@ -30,6 +31,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import socket
 import subprocess
 import sys
@@ -51,6 +53,10 @@ ADB_OFFLINE_UNCONFIRMED = 'the sidecar no longer reports ADB offline'
 VIEWPORT_JOURNAL_TAIL_BYTES = 64 * 1024
 SURFACE_FAILURE_REASON = 'Android could not create the Primary surface'
 ANDROID_GRAPHICS_SETTLE_SECONDS = 300
+RECENT_ACCESSIBILITY_SECONDS = 300
+ACCESSIBILITY_SURFACE_ERROR = re.compile(
+    r'^\s*(\d+\.\d+)\s+\d+\s+\d+\s+E\s+JavaBinder\s*:\s+'
+    r'android\.view\.Surface\$OutOfResourcesException: DEAD_OBJECT\s*$')
 
 
 def log(message):
@@ -109,9 +115,10 @@ def adb_offline(hello):
     return isinstance(device, dict) and device.get('reachable') is False
 
 
-def surface_failures(lines, session_start):
+def surface_failures(lines, session_start, accessibility_errors=()):
     """Count consecutive attempts that failed before Android could create the WhatsApp surface."""
     count = 0
+    previous_open = session_start
     for line in lines:
         try:
             event = json.loads(line)
@@ -122,12 +129,37 @@ def surface_failures(lines, session_start):
             continue
         if event.get('outcome') == 'shown':
             count = 0
+            previous_open = when
         if event.get('outcome') == 'show-failed':
             detail = event.get('detail')
             failed_surface = (isinstance(detail, str) and 'android.view.Surface$OutOfResourcesException: DEAD_OBJECT' in detail
                               and 'android.view.SurfaceControl.nativeCreate' in detail)
+            if isinstance(detail, str) and 'Snapshot failed: java.lang.reflect.InvocationTargetException' in detail:
+                # UiAutomation cannot return the SurfaceControl exception through Binder.
+                failed_surface = accessibility_errors is None or any(
+                    previous_open < error <= when and when - error <= 20 for error in accessibility_errors)
             count = count + 1 if failed_surface else 0
+            previous_open = when
     return count
+
+
+def accessibility_surface_errors(lines, since):
+    """Find SurfaceControl failures originating in UiAutomation registration."""
+    failures = []
+    pending = None
+    for line in lines:
+        match = ACCESSIBILITY_SURFACE_ERROR.match(line)
+        if match:
+            pending = match[1]
+        elif pending is not None:
+            if not line.lstrip().startswith(pending + ' '):
+                pending = None
+            elif 'UiAutomationManager.registerUiTestAutomationServiceLocked' in line:
+                when = float(pending)
+                if when >= since:
+                    failures.append(when)
+                pending = None
+    return failures
 
 
 def recent_surface_failures(now):
@@ -150,7 +182,14 @@ def recent_surface_failures(now):
             start = max(0, end - VIEWPORT_JOURNAL_TAIL_BYTES)
             handle.seek(start)
             tail = handle.read(VIEWPORT_JOURNAL_TAIL_BYTES).decode(errors='replace')
-        return surface_failures(tail.splitlines(), session_start)
+        lines = tail.splitlines()
+        direct = surface_failures(lines, session_start)
+        if direct >= 2 or surface_failures(lines, session_start, None) < 2:
+            return direct
+        logcat = run('waydroid', 'shell', '--', 'logcat', '-d', '-b', 'main,system', '-v', 'epoch', '-t', '1600',
+                     '-s', 'JavaBinder:E', capture_output=True, timeout=10).stdout
+        accessibility = accessibility_surface_errors(logcat.splitlines(), max(session_start, now - RECENT_ACCESSIBILITY_SECONDS))
+        return surface_failures(lines, session_start, accessibility) if accessibility else direct
     except (OSError, ValueError, subprocess.SubprocessError):
         return 0
 
