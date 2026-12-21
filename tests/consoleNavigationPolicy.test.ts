@@ -24,7 +24,7 @@ describe('workspace navigation', () => {
     expect(viewPlacement('workspace', [], true)).toBe('hidden');
     expect(viewPlacement('page', ['Overview'], false)).toBe('hidden');
     expect(viewPlacement('workspace', ['List', 'Grid'], true)).toBe('local');
-    expect(viewPlacement('workspace', [...pool, 'Jobs'], true)).toBe('root');
+    expect(viewPlacement('workspace', ['All', 'New', 'Active', 'Drafts', 'Saved'], true)).toBe('root');
     expect(viewPlacement('workspace', [...pool, 'Long translated view label'], true)).toBe('local');
     expect(viewPlacement('page', [...pool, 'Jobs', 'Logs'], false)).toBe('chooser');
   });

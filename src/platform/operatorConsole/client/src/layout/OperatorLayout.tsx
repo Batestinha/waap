@@ -149,6 +149,9 @@ export function OperatorLayout(props: {
           new URLSearchParams(origin.split('?')[1]).get('profileId') === profileId) parent = origin;
     }
   }
+  else if (activePage?.renderer === 'crews' && ['botId', 'crewId', 'runtimeBindingId'].some(key => params.has(key))) {
+    parent = activePage.path;
+  }
   else if (activePage && ['unitId','profileId','chatId','person','operationId','crewId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   const accountDetailHasBack = activePage?.renderer === 'whatsAppAccountsProviders' && selected &&
     ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
@@ -165,9 +168,13 @@ export function OperatorLayout(props: {
       return true;
     }
     if (returnPage && parent === target) return false;
-    if ((activePage?.renderer === 'pluginCatalog' && next.has('plugin')) || (activePage?.renderer === 'scopes' && next.has('profileId'))) {
+    if (activePage?.renderer === 'scopes' && (next.has('unitId') || next.has('profileId'))) {
+      returnFocus.current = true;
+      navigate({ pathname: location.pathname, search: fallback.toString() }, { replace: true });
+      return true;
+    }
+    if (activePage?.renderer === 'pluginCatalog' && next.has('plugin')) {
       for (const key of ['profileId', 'plugin', 'tab']) next.delete(key);
-      if (activePage.renderer === 'scopes') next.set('view', 'list');
       returnFocus.current = true;
       navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
       return true;
@@ -368,6 +375,11 @@ export function OperatorLayout(props: {
   const accountHome = accountDetailHasBack && (params.has('tab') || params.has('device')) ? new URLSearchParams(fallback) : undefined;
   if (accountHome && params.has('session')) accountHome.set('session', params.get('session')!);
   const detailBack = accountDetailHasBack ? location.pathname + (accountHome?.size ? '?' + accountHome : '') : parent;
+  const goBack = () => {
+    if (dismissDetail()) return;
+    if (origin === detailBack) navigate(-1);
+    else navigate(detailBack, { replace: true });
+  };
   const workspaceName = activePage?.workspace?.label ?? activePage?.title ?? props.manifest.product.name;
   // Page destinations already occupy the sidebar or bottom bar. Never stack a second switcher there.
   const rootSlot = rootViewSlot(pageDestinations.length, Boolean(pagePicker), isDetail, !isMobile && Boolean(screens.xl));
@@ -376,11 +388,7 @@ export function OperatorLayout(props: {
     <Button ref={workspaceTrigger} variant="text" aria-label="Open workspaces" title="Open workspaces" icon={<PanelLeft size={22} />}
       aria-haspopup="dialog" aria-expanded={mobileNav} onClick={() => setMobileNav(true)} />
     {isDetail && detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={22} />}
-      onClick={() => {
-        if (dismissDetail()) return;
-        if (origin === detailBack) navigate(-1);
-        else navigate(detailBack, { replace: true });
-      }} />}
+      onClick={goBack} />}
     <div className="operator-page-actions" ref={setActionsSlot} />
     <div className="operator-phone-heading">
       <h1 className="workspace-title">{isDetail || !pageDestinations.length ? activePage?.title ?? workspaceName : workspaceName}</h1>
@@ -423,7 +431,7 @@ export function OperatorLayout(props: {
           start={<>
             {sidebarToggle}
             {detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={18} />}
-              onClick={() => origin === detailBack ? navigate(-1) : navigate(detailBack, { replace: true })} />}
+              onClick={goBack} />}
             <div className="operator-page-actions" ref={setActionsSlot} />
           </>}
           end={<>

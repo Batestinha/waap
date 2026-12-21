@@ -92,7 +92,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const directoryParams = () => Object.fromEntries([...params].filter(([key]) => ['owners', 'runtimeBindingId', 'account'].includes(key)));
   const open = (unitId: string) => setParams({ ...directoryParams(), unitId, ...(legacy && { profileId: legacy }) });
   if (selected) return <Space direction="vertical" className="full-width">
-    {!chatId && <Button onClick={() => setParams(directoryParams())}>All Management Units</Button>}
+    {!chatId && (!tools || params.has('returnTo')) && <Button onClick={() => setParams(directoryParams())}>All Management Units</Button>}
     <UnitEditor key={[selected.id, params.get('tab'), legacy, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
       requested={legacy} embedded={!!chatId} />
   </Space>;

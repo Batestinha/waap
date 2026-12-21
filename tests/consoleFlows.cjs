@@ -256,6 +256,9 @@ async function run(browser,width,lang){
     if(process.env.DEVICE_POOL){
       const pool=devicePoolFixtures();
       if(f==='api/v1/primary-device/status')payload=pool;
+      if(f==='api/v1/primary-device/accounts/s0')payload={available:false};
+      if(f==='api/v1/container-runtime')payload={accounts:[],lifecycleActionsAvailable:false};
+      if(f==='api/v1/whatsapp-sessions/s0/link')payload={session:{whatsAppSessionId:'s0',displayName:'Alba',wid:null,state:'STOPPED',active:false,qrCode:null,pairingCode:null}};
       if(f==='api/v1/primary-device/inventory')payload={available:true,slots:pool.slots,preview:{next:pool.placement.next,businessShare:100,shared:false}};
       if(f==='api/v1/primary-device/placement/preview')payload={businessShare:100,shared:false,next:{slot:null,reason:'No dedicated exit available.'}};
       if(f==='api/v1/dovecote/status')payload={available:true,reachable:true,profiles:[
@@ -429,6 +432,17 @@ async function run(browser,width,lang){
     await page.keyboard.press('Enter');
     await wait();
     assert.equal(new URL(page.url()).searchParams.get('tab'),'primary');
+    const sections='.account-settings-workspace .m-panel-tabs';
+    await page.waitForSelector(sections+' [role=radio][aria-checked=true]',{visible:true,timeout:4000});
+    await snapshot('account-panels');
+    await page.focus(sections+' [aria-checked=true]');
+    await page.keyboard.press('End');
+    await page.waitForSelector('.account-linked-choice [role=combobox][aria-label="Linked device"]',{visible:true,timeout:4000});
+    assert.equal(new URL(page.url()).searchParams.get('tab'),'linked');
+    assert.equal(await page.$('.account-linked-choice [role=radiogroup]'),null);
+    if (width<840) assert.equal(await page.$('.operator-header-search-action button'),null);
+    assert(!await page.$eval('.account-settings-workspace',el=>el.innerText.includes('Fixture omitted')));
+    await snapshot('account-linked');
     await go('/whatsapp-accounts-providers');
     await snapshot('accounts');
     await go(pages.find(item=>item.id==='dovecote').path);
@@ -1182,6 +1196,9 @@ async function run(browser,width,lang){
       const r=el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
     }));
+    await page.click('[data-keyboard-back]');
+    await visible('.workspace-views [aria-label="Unit directory"]');
+    assert(!new URL(page.url()).searchParams.has('profileId'));
     await go('/sample-settings?profileId=club&runtimeBindingId=b0');
     await shot('plugin-search');
     await visible('.message-search-row');

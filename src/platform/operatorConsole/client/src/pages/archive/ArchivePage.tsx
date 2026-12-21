@@ -201,7 +201,7 @@ export function ArchivePage(props: RoutedPageProps & {
     initialSearch.set('page', String(unreadPage.page));
     initialSearch.set('messageSnapshot', unreadPage.snapshot);
   }
-  if (!runtimeBindingId) return <Alert tone="info" withIcon title="Select a bot in the header to browse the archive." />;
+  if (!runtimeBindingId) return <Alert tone="info" withIcon title="Select a bot to browse the archive." />;
   return <>
     <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser {...props.transcriptActions} key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} presentation={props.presentation} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={initialSearch.toString()} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
     /></div>
