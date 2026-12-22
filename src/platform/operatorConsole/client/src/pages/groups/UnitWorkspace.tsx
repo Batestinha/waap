@@ -1,3 +1,4 @@
+import { UnitAccessPanel } from './UnitAccessPanel';
 import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { identityRenderers } from '../../components/AccountAvatar';
 import { useFeedback } from "#ui";
@@ -17,7 +18,7 @@ import { ProfileEditor } from './ScopesPage';
 
 type Unit = Directory['units']['managed'][number];
 type Editor = { page: RoutedPageProps; data: Directory; reload: () => void };
-const types = { COMMUNITY: 'Community', GROUP: 'Group', PERSONAL: 'Personal', ACCOUNT: 'Bot' };
+const types = { COMMUNITY: 'Community', GROUP: 'Group', PERSONAL: 'Personal', BOT: 'Bot', SERVICE: 'Service', SHARED: 'Shared' };
 const parties = (data: Directory) => [
   ...data.units.crews.map(c => ({ label: 'Crew · ' + c.name, value: 'crew:' + c.id })),
   ...data.bots.map(b => ({ label: 'Solo · ' + b.name, value: 'solo:' + b.id }))
@@ -73,6 +74,8 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const [dialog, setDialog] = useState<'personal' | 'batch' | 'single' | null>(null);
   const [showInactive, setShowInactive] = useState(false);
   const [batch, choose] = useState<string[]>([]);
+  const [unitName, setUnitName] = useState('');
+  const [unitType, setType] = useState('SERVICE');
   const [draft, setPerson] = useState('');
   const person = identityId ?? draft;
   const [working, setWorking] = useState(false);
@@ -87,10 +90,14 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const legacy = params.get('profileId');
   const exact = managed.find(u => u.profiles.some(p => p.id === legacy));
   const matches = exact ? [exact] : legacy ? managed.filter(u => u.profiles.some(p => p.importedFrom === legacy)) : [];
-  const selected = chatId ? managed.find(u => u.chats.some(c => c.chatId === chatId) || identityId && u.id === 'direct:person:' + identityId)
+  const relevant = managed.filter(u => u.chats.some(c => c.chatId === chatId) || identityId && u.ownerIdentityId === identityId);
+  const selected = chatId ? relevant.find(u => u.id === params.get('unitId')) ?? (relevant.length === 1 ? relevant[0] : undefined)
     : managed.find(u => u.id === params.get('unitId')) ?? (matches.length === 1 ? matches[0] : undefined);
   const directoryParams = () => Object.fromEntries([...params].filter(([key]) => ['owners', 'runtimeBindingId', 'account'].includes(key)));
   const open = (unitId: string) => setParams({ ...directoryParams(), unitId, ...(legacy && { profileId: legacy }) });
+  if (chatId && relevant.length > 1 && !selected) return <Section title="Personal units">
+    {relevant.map(unit => <EntityRow key={unit.id} title={unit.name} subtitle={unit.responsible} onClick={() => open(unit.id)} />)}
+  </Section>;
   if (selected) return <Space direction="vertical" className="full-width">
     {!chatId && (!tools || params.has('returnTo')) && <Button onClick={() => setParams(directoryParams())}>All Management Units</Button>}
     <UnitEditor key={[selected.id, params.get('tab'), legacy, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
@@ -100,8 +107,9 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     setWorking(true);
     try {
       const result = await postBot<{ unitId: string }>({ party: party(selection), ...(target
-        ? { action: 'manage', chatId: target } : { action: 'personal', identityId: person.trim() }) });
-      fail(''); setDialog(null); choose([]); reload(); if (!chatId) open(result.unitId);
+        ? { action: 'manage', chatId: target } : unitType === 'PERSONAL' ? { action: 'personal', identityId: person.trim(), ...(unitName.trim() && { name: unitName.trim() }) }
+          : { action: 'createUnit', kind: unitType, name: unitName.trim() }) });
+      fail(''); setDialog(null); choose([]); reload(); if (!chatId || identityId) open(result.unitId);
     } catch (e) { fail(errorMessage(e)); }
     finally { setWorking(false); }
   };
@@ -154,10 +162,13 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
       <Button variant="text" aria-label={filterLabel} title={filterLabel} icon={<ListFilter size={16} />}
         className={filtered ? 'pref-success' : ''} />
     </Popover>;
+  const add = <Button variant="text" icon={<Plus size={16} />} title="Create management unit"
+    aria-label="Create management unit" onClick={() => {
+      fail(''); setUnitName(''); setType(identityId ? 'PERSONAL' : 'SERVICE'); setDialog('personal');
+    }} />;
   const assignmentActions = <>
     {!chatId && <Button variant="text" onClick={() => { choose([]); setSelecting(!selecting); }}>{selecting ? 'Cancel' : 'Select'}</Button>}
-    {!selecting && (!chatId || identityId) && <Button variant="text" icon={<Plus size={16} />} title="Create Personal Unit…"
-      aria-label="Create Personal Unit…" onClick={() => { fail(''); setDialog('personal'); }} />}
+    {!selecting && (!chatId || identityId) && add}
   </>;
   const actionBar = selecting && <div className="pref-actions" role="toolbar" aria-label="Selection">
     <span role="status">{batch.length} selected</span>
@@ -169,21 +180,24 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
       <PageViewSelector label="Unit directory"  value={awaiting ? 'unassigned' : 'managed'}
         options={[{ value: 'managed', label: 'Managed' }, { value: 'unassigned', label: 'Unassigned' }]} onChange={view => { choose([]); setSelecting(false); setParams(prev => { const next = new URLSearchParams(prev); next.set('view', view); next.delete('chatId'); return next; }); }} />
       <PageSearch query={search} onQuery={setSearch} label="Find a unit, bot or chat" />
-      {!awaiting && (tools ? <HeaderSlot name="workspaceActions">{filters}</HeaderSlot> : filters)}
+      {!awaiting && (tools ? <HeaderSlot name="workspaceActions">{filters}{add}</HeaderSlot> : <>{filters}{add}</>)}
     </>}
     {failure && !dialog && <Alert tone="error" title={failure} />}
-    {awaiting ? <>
-      {tools && !chatId ? <HeaderSlot name="workspaceActions">{assignmentActions}</HeaderSlot> : assignmentActions}
-      {!chatId && <Section boxed><SettingRow label="Show Inactive Management Units"><Checkbox aria-label="Show Inactive Management Units" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /></SettingRow></Section>}
-      {dialog && <ConfirmationDialog open title={dialog === 'personal' ? 'Create Personal Unit' : dialog === 'batch'
+      {dialog && <ConfirmationDialog open title={dialog === 'personal' ? 'Create management unit' : dialog === 'batch'
         ? 'Assign ' + batch.length + (batch.length === 1 ? ' Unit' : ' Management Units') : 'Assign ' + (target ? candidateLabel(target) : 'Unavailable Unit')}
         onDismiss={() => { if (!working) { setDialog(null); fail(''); } }}
         confirm={{ label: dialog === 'personal' ? 'Create' : 'Assign', busy: working,
-          disabled: !selection || (dialog === 'personal' ? !person.trim() : dialog === 'single' ? !target || !eligible(target) : !batch.length || batch.some(id => !available.has(id))),
+          disabled: !selection || (dialog === 'personal' ? unitType === 'PERSONAL' ? !person.trim() : !unitName.trim() : dialog === 'single' ? !target || !eligible(target) : !batch.length || batch.some(id => !available.has(id))),
           onPress: () => dialog === 'batch' ? assignBatch() : create(dialog === 'single' ? batch[0] : undefined) }}>
         {failure && <Alert tone="error" title={failure} />}
         <Section boxed>
-          {dialog === 'personal' && <EntryRow label="Verified Identity ID">
+          {dialog === 'personal' && <>
+            {!identityId && <ComboRow label="Unit type"><ComboBox aria-label="New unit type" value={unitType}
+              options={['SERVICE','SHARED','PERSONAL'].map(value => ({ value, label: types[value as keyof typeof types] }))} onChange={setType} /></ComboRow>}
+            <EntryRow label="Unit name"><Input aria-label="New unit name" maxLength={100} value={unitName} onChange={e => setUnitName(e.target.value)} /></EntryRow>
+            {unitType !== 'PERSONAL' && <p>{unitType === 'SERVICE' ? 'Receive enquiries or run a service without a group.' : 'Share work with selected people or other units.'} Starts as a private draft. Configure access before activating.</p>}
+          </>}
+          {dialog === 'personal' && unitType === 'PERSONAL' && <EntryRow label="Verified Identity ID">
             <Input aria-label="Verified identity ID" value={person} disabled={!!identityId || working} onChange={e => setPerson(e.target.value)} />
           </EntryRow>}
           <ComboRow label="Assign To">
@@ -193,6 +207,9 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
         </Section>
         Each unit gets a separate default profile. All serving members start as generalists.
       </ConfirmationDialog>}
+    {awaiting ? <>
+      {tools && !chatId ? <HeaderSlot name="workspaceActions">{assignmentActions}</HeaderSlot> : assignmentActions}
+      {!chatId && <Section boxed><SettingRow label="Show Inactive Management Units"><Checkbox aria-label="Show Inactive Management Units" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} /></SettingRow></Section>}
       {!candidates.length && <Empty description="No matching unassigned units" />}
       {[...new Set(candidates.map(c => c.parent ?? (c.community ? c.chatId : '')))].map(parent =>
         <Section boxed key={parent} title={parent ? name(unassigned.find(c => c.chatId === parent) ?? {name: candidates.find(c => c.parent === parent)?.parentName ?? '', community: true}) : 'Independent Groups'}>
@@ -211,7 +228,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
       <Section boxed title="Management Units">
         {rows.map(u => {
           const count = u.profiles.filter(p => !p.retired).length;
-          const fields = new Set([types[u.kind], u.responsible, u.members.map(m => m.name).join(', ')]);
+          const fields = new Set([types[u.kind], ...(u.owner.state !== 'ACTIVE' ? [u.owner.state] : []), u.responsible, u.members.map(m => m.name).join(', ')]);
           fields.delete(u.name);
           const unnamed = !u.name || /^[\d-]+@/.test(u.name);
           if (unnamed) fields.add(u.name || u.id);
@@ -245,7 +262,9 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   const change = async (action: string, values: Record<string, unknown>) => {
     setBusy(true); fail('');
     try {
-      const result = await postBot<{ member?: boolean; admin?: boolean }>({ action, unitId: u.id, revision: owner.revision, ...values });
+      const result = await postBot<{ member?: boolean; admin?: boolean; reply?: string }>({ action, ...(action === 'enable' ? {} : action === 'run' ? { unitId: u.id }
+        : { unitId: u.id, revision: owner.revision }), ...values });
+      if (action === 'run') toast.info(result.reply || 'Task completed');
       if (action === 'repair') toast.info(result.admin ? 'Admin verified' : result.member ? 'Membership verified' : 'Membership missing');
       if (action === 'newProfile') { rename(''); copy(''); }
       reload();
@@ -271,7 +290,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       })}
     </Section>
     <Section title="Responsibility" description={u.responsible}>
-      {u.kind !== 'ACCOUNT' && <Space wrap>
+      {u.kind !== 'BOT' && <Space wrap>
         <ComboBox aria-label="New responsible party" placeholder="Hand over to…" value={target || undefined} searchable searchField="label"
           onChange={handover} options={parties(data).filter(o => o.value !== (owner.crewId ? 'crew:' + owner.crewId : 'solo:' + owner.soloBotId))} />
         <ConfirmAction confirm={{ onPress: () => change('handover', { party: party(target), confirm: true }) }} title={'Hand over ' + u.name + ' to ' + parties(data).find(p => p.value === target)?.label + '?'}
@@ -314,6 +333,18 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       <Button disabled={busy || !name.trim()} onClick={() => change('newProfile', { name, ...(source && { source }) })}>
         {source ? u.profiles.some(p => p.id === source) ? 'Duplicate' : 'Import Independent Copy' : 'Create'}</Button>
     </details>
+    {!profile.retired && ['SHARED','SERVICE','PERSONAL'].includes(u.kind) && <Section title="Direct conversations and tasks"
+      description="Enable private replies only for plugins that should receive messages in this unit. Configure each plugin below.">
+      {data.plugins.filter(p => p.environments.some(env => ['private','background','integration','console'].includes(env))).map(plugin => {
+        const enabled = !!data.profiles.find(p => p.id === profile.id)?.pluginInstances.some(p => p.pluginId === plugin.pluginId);
+        return <SettingRow key={plugin.pluginId} label={plugin.name} help={plugin.environments.join(' · ')}>
+          <Switch aria-label={'Use ' + plugin.name} checked={enabled} disabled={busy}
+            onChange={value => change('enable', { profileId: profile.id, pluginId: plugin.pluginId, enabled: value })} />
+          {enabled && plugin.environments.includes('console') && u.kind !== 'PERSONAL' && u.members.filter(m => m.profileId === profile.id).map(m =>
+            <Button key={m.botId} disabled={busy || owner.state !== 'ACTIVE'} onClick={() => change('run', { botId: m.botId, pluginId: plugin.pluginId })}>Run as {m.name}</Button>)}
+        </SettingRow>;
+      })}
+    </Section>}
     {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} profileId={profile.id} runtimeBindingId={bindingId} language={language} />}
   </Section>;
   const coverage = <Section title="Chat Coverage">
@@ -335,7 +366,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   const policies = <Section title="Unit settings">
     <SettingRow label="Unit name"><Input defaultValue={u.name} aria-label="Unit name" maxLength={100}
       onBlur={e => { if (e.target.value.trim() !== u.name) void settings({ name: e.target.value }); }} /></SettingRow>
-    {u.kind === 'ACCOUNT' && <SettingRow label="Self-chat commands" help="Only selected plugins can read ordinary notes.">
+    {u.kind === 'BOT' && <SettingRow label="Self-chat commands" help="Only selected plugins can read ordinary notes.">
       <Switch aria-label="Enable self-chat commands" checked={!!data.bots.find(b => b.id === owner.soloBotId)?.routes.some(r => r.surface === 'self')}
         disabled={busy} onChange={enabled => change('selfChat', { enabled })} />
     </SettingRow>}
@@ -349,13 +380,14 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     <Button onClick={() => navigate('profiles', owner.defaultProfileId, true)}>Edit default language and replies</Button>
   </Section>;
   return <div className="m-page pref-page">
-    <h2>{u.name}</h2><p>{types[u.kind]} · {u.responsible} · {coverageLabel(u.gaps)}</p>
+    <h2>{u.name}</h2><p>{types[u.kind]} · {owner.state} · {u.responsible} · {coverageLabel(u.gaps)}</p>
     <details className="pref-expander"><summary>Changes apply to {u.members.map(m => m.name).join(', ')} across {u.chats.length} managed {u.chats.length === 1 ? 'chat' : 'chats'}</summary>
       {u.chats.map(c => <div key={c.id}>{c.name} · {c.origin}</div>)}
     </details>
     {error && <Alert tone="error" title={error} action={<Button icon={<RefreshCw size={15} />} onClick={reload}>Refresh</Button>} />}
     <WorkspaceTabs label="Management Unit" value={tab} onValueChange={next => navigate(next)} views={[
       { key: 'overview', label: 'Overview', children: overview }, { key: 'profiles', label: 'Profiles', children: profiles },
+      ...(u.kind === 'BOT' ? [] : [{ key: 'access', label: 'Access', children: <UnitAccessPanel unit={u} data={data} busy={busy} change={change} /> }]),
       { key: 'coverage', label: 'Coverage', children: coverage }, { key: 'settings', label: 'Settings', children: policies }
     ]} />
   </div>;

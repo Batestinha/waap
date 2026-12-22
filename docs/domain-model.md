@@ -40,7 +40,7 @@ it belongs to in **By crew**. Crew duties such as standby and private
 delivery are independent of a bot's role in any particular unit.
 
 **Bots → Units** lists managed and unassigned communities and groups.
-Create Personal units explicitly. Each bot has a dedicated unit for
+Create [Service, Shared and Personal units](unit-authority.md#independent-units) explicitly. Each bot has a dedicated unit for
 background tasks and optional self-chat commands. Ordinary notes require
 separate plugin consent.
 
@@ -71,8 +71,7 @@ throughout that unit. Community Governor determines the covered chats.
 WhatsApp membership, privileges, departures and explicit exclusions remain
 specific to the chat and account. A serving member can have coverage gaps.
 
-Every unit starts with unsolicited contact set to Ignore. An operator can
-publish a contact name for a group or community and enable Accept.
+New units start private. An operator can publish a contact name for a group, community, service or shared unit and choose who may contact it.
 A sender can use `/services` and `/service NAME` to choose from the public
 contacts of the bot. This choice grants no membership or administrator rights.
 
