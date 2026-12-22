@@ -5,7 +5,9 @@ next core rollout. The Compose bot and standalone worker services both accept th
 setting. The default is `0`, which retains the existing restart behavior. Plan
 for one normal container recreation when enabling or disabling the feature.
 Use the normal release procedure for the installation. Keep the console and
-account images on compatible versions.
+account images on compatible versions. Check which accounts your release tool
+recreates before rollout. A coordinated core release may restart every running
+account even when only one account opts into workers.
 
 Start with a single test account and allow memory for the supervisor and two
 worker processes during replacement. The installed inventory is shared. A

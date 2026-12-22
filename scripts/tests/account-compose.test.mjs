@@ -27,13 +27,13 @@ const sender = {
   TOPOMARE_MFA_WHATSAPP_FINGERPRINT_KEY_FILE: '/run/wabp-topomare-mfa/fingerprint-key',
   TOPOMARE_MFA_WHATSAPP_RUNTIME_RECEIPT_FILE: '/run/wabp-topomare-mfa/runtime-release-receipt.json'
 };
-function render(enabled) {
+function render(enabled, overrides = {}) {
   const files = ['docker-compose.yml', 'docker-compose.production.yml', 'docker-compose.external-infra.yml'];
   if (enabled) files.push('docker-compose.topomare-mfa.yml');
   const result = spawnSync('docker', ['compose', ...files.flatMap(file => ['-f', file]),
     '--env-file', '/dev/null', '--project-name', 'wabp-compose-contract',
-    '--profile', 'tools', '--profile', 'account-runtime', 'config', '--format', 'json'], {
-    cwd: repo, env: { ...env, ...(enabled ? sender : {}) }, encoding: 'utf8', timeout: 15_000
+    '--profile', 'tools', '--profile', 'account-runtime', '--profile', 'worker', 'config', '--format', 'json'], {
+    cwd: repo, env: { ...env, ...(enabled ? sender : {}), ...overrides }, encoding: 'utf8', timeout: 15_000
   });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   return JSON.parse(result.stdout).services;
@@ -64,5 +64,15 @@ test('the MFA overlay grants the exact three receiver files and group only to it
     if (name === 'bot') continue;
     assert.ok(!Object.keys(service.environment ?? {}).some(key => key.startsWith('TOPOMARE_MFA_WHATSAPP_')));
     assert.ok(!(service.volumes ?? []).some(volume => volume.target.startsWith('/run/wabp-topomare-mfa/')));
+  }
+});
+
+test('plugin workers require an explicit opt-in on both account runtime profiles', () => {
+  for (const [mfa, setting] of [[false, undefined], [false, '1'], [true, '1'], [true, '0']]) {
+    const services = render(mfa, setting === undefined ? {} : { PLUGIN_RUNTIME_WORKERS: setting });
+    for (const name of ['bot', 'worker']) {
+      assert.equal(services[name].environment.PLUGIN_RUNTIME_WORKERS, setting ?? '0', name);
+    }
+    assert.equal(services['operator-console'].environment.PLUGIN_RUNTIME_WORKERS, undefined);
   }
 });
