@@ -27,7 +27,7 @@ import { PageActions } from '../../components/PageActions';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { ChatPanelsContext, InlinePanel, integratedPages, type PanelHost } from './ChatPanels';
 import { clearPeopleFilters, namedProfiles } from '../../components/PeopleFilters';
-import { resolveChatSender } from './chatSender';
+import { resolveChatSender, subgroupJoiners } from './chatSender';
 import { sessionDrafts } from '../../app/sessionDrafts';
 import { useMessageMenu, type EditSelection, type ReplySelection } from "./useMessageMenu";
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -584,23 +584,38 @@ export function ConversationsPage(props: RoutedPageProps) {
   const registeredIds = new Set(fullCommunity?.children.map(chat => chat.id));
   const directoryLinks = children.filter(group => !formerIds.has(group.chatId) && (!exclusive ||
     currentIds.has(group.chatId) || (reader === exclusive && !registeredIds.has(group.chatId))));
+  const availableMembers = senders.filter(bot => candidates.some(candidate => candidate.bindingId === bot.bindingId));
   const joinButton = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean }, linked: boolean) => {
+    if (!linked || !community || group.isCommunityAnnounce || formerIds.has(group.chatId)) return null;
     const registered = registeredChildren.find(child => child.chatId === group.chatId);
-    const present = fullCommunity?.children.find(chat => chat.id === group.chatId)?.bots
-      .some(bot => bot.bindingId === reader && bot.present && !bot.departure);
-    const showJoin = linked && !!reader && !group.isCommunityAnnounce && (registered
-      ? groupDeparture(registered) || registered.latestCapability?.botIsMember === false : !present);
-    return showJoin ? (
-      <Button key="join" size="small" onClick={() => dialogs.confirm({
-        title: `Join ${group.displayName} as ${senderName}?`,
-        confirm: { onPress: async () => {
-          const result = await api<{ status?: string }>('/api/v1/whatsapp/chat-actions', { method: 'POST',
-            bodyJson: { runtimeBindingId: reader, chatId, confirm: true, operation: { kind: 'join-subgroup', groupId: group.chatId } } });
-          void toast.success(result.status === 'pending' ? 'Join request sent.' : 'Joined group.');
-          reload();
-        } }
-      })}>Join</Button>
-    ) : null;
+    const child = fullCommunity?.children.find(chat => chat.id === group.chatId);
+    const choices = subgroupJoiners(availableMembers, child, exclusive,
+      registered && !groupDeparture(registered) && registered.latestCapability?.botIsMember !== false ? reader : undefined);
+    const first = choices[0];
+    if (!first) return null;
+    const confirmJoin = (bot: typeof first) => dialogs.confirm({
+      title: t(`Join ${group.displayName} as ${bot.name}?`, `Entrar em ${group.displayName} como ${bot.name}?`),
+      confirm: { onPress: async () => {
+        const result = await api<{ status?: string }>('/api/v1/whatsapp/chat-actions', { method: 'POST',
+          bodyJson: { runtimeBindingId: bot.bindingId, chatId, confirm: true, operation: { kind: 'join-subgroup', groupId: group.chatId } } });
+        void toast.success(result.status === 'pending'
+          ? t(`Join request sent as ${bot.name}.`, `Pedido enviado como ${bot.name}.`)
+          : t(`Joined as ${bot.name}.`, `Entrou como ${bot.name}.`));
+        reload();
+      } }
+    });
+    const label = t('Join as', 'Entrar como');
+    return <span key="join" className="community-join">
+      {choices.length === 1
+        ? <Button size="small" onClick={() => confirmJoin(first)}>{label} {first.name}</Button>
+        : <ActionMenu placement="bottomRight" actions={choices.map(bot => ({ key: bot.bindingId,
+            label: <IdentityLabel members={[{ name: bot.name, src: bot.avatarDataUrl }]} label={bot.name} /> }))}
+            onAction={key => { const bot = choices.find(item => item.bindingId === key); if (bot) confirmJoin(bot); }}>
+            <Button size="small" aria-label={t(`Choose a bot to join ${group.displayName}`, `Escolher um bot para entrar em ${group.displayName}`)}>
+              {label}… <ChevronDown size={14} aria-hidden />
+            </Button>
+          </ActionMenu>}
+    </span>;
   };
   const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }, linked = false) => {
     const join = joinButton(group, linked);

@@ -474,3 +474,5 @@
   z-index: 1;
   background: var(--adw-sidebar);
 }
+
+.community-join { display: inline-flex; align-self: center; margin-inline: 6px; }
