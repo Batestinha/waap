@@ -4,6 +4,49 @@ import { control } from '../webCompatibility/panelControls';
 const INFO_DRAWER = '[data-testid="chat-info-drawer"]';
 const SEARCH_DRAWER = '[data-wabp-part="drawer"]:has(header):has(input[role="textbox"])';
 
+const contactPanelControls = {
+  media: { testId: 'media-gallery', labels: [] },
+  starred: { testId: 'block-starred-messages', labels: [] },
+  privacy: { testId: 'block-advanced-chat-privacy', labels: ['Advanced chat privacy', 'Restricted chat', 'Privacidade avançada da conversa', 'Privacidad avanzada del chat'] },
+  security: { testId: 'block-encryption', labels: ['Encryption', 'Encriptação', 'Criptografia', 'Cifrado'] },
+  report: { testId: 'block-report', labels: ['Report', 'Report business', 'Denunciar'] },
+  lock: { testId: 'block-chat-lock', labels: ['Chat lock', 'Bloqueio da conversa', 'Bloqueo del chat'] }
+} as const;
+
+/** Locate the requested Contact info row without activating its native action. */
+export async function revealWhatsAppWebContactControl(
+  page: Page, panel: keyof typeof contactPanelControls, check: () => void
+): Promise<boolean> {
+  const { testId, labels } = contactPanelControls[panel];
+  const handle = await page.waitForFunction((drawer, testId, labels, report) => {
+    const root = document.querySelector(drawer);
+    if (!root) return false;
+    const stable = root.querySelector('[data-testid="' + testId + '"]');
+    if (stable?.getClientRects().length && getComputedStyle(stable).visibility === 'visible') return stable;
+    if (!labels.length) return false;
+    const chatTitle = report ? document.querySelector('#main header [data-testid="conversation-info-header-chat-title"]')?.textContent?.trim() : undefined;
+    for (const node of root.querySelectorAll('button, [role="button"], [role="menuitem"]')) {
+      if (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible') continue;
+      const candidates = [node.getAttribute('aria-label'), ...Array.from(node.querySelectorAll('span'), span =>
+        span.children.length ? null : span.textContent)];
+      if (candidates.some(value => labels.some(label => value?.trim() === label ||
+          (chatTitle && value?.trim() === label + ' ' + chatTitle)))) return node;
+    }
+    return false;
+  }, { timeout: 1_500 }, INFO_DRAWER, testId, labels, panel === 'report').catch(() => null);
+  if (!handle) return false;
+  try {
+    check();
+    const element = handle.asElement();
+    if (!element) return false;
+    await element.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    check();
+    return true;
+  } finally {
+    await handle.dispose().catch(() => undefined);
+  }
+}
+
 /** Resolve the exact native chat, then use its visible conversation controls. */
 export async function openWhatsAppWebChat(
   page: Page,

@@ -59,7 +59,7 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
-  it('applies a viewer resize after the initial Web screencast starts', async () => {
+  it.each(['engine resize', 'viewer resize'])('keeps Web startup to one screencast while handling an overlapping %s', async resizeKind => {
     const { service, cdp, page } = browserFixture();
     let finishSetup!: () => void;
     let active = false;
@@ -81,14 +81,21 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     try {
       await vi.waitFor(() => expect(finishSetup).toBeTypeOf('function'));
       const viewport = { width: 1000, height: 700, layout: 'desktop' };
-      (service as any).viewers.set('desktop', { viewerId: 'desktop', display: 'web', whatsAppSessionId: 'session-a', surface: 'page', viewport: {}, send: vi.fn() });
-      const resizing = service.dispatchInput({ viewerId: 'desktop', kind: 'resize', ...viewport });
-      await new Promise<void>(resolve => setImmediate(resolve));
+      let resizing: Promise<unknown>;
+      if (resizeKind === 'engine resize') {
+        resizing = laneOf(service).engine.setViewport(viewport);
+        await resizing;
+      } else {
+        (service as any).viewers.set('desktop', { viewerId: 'desktop', display: 'web', whatsAppSessionId: 'session-a', surface: 'page', viewport: {}, send: vi.fn() });
+        resizing = service.dispatchInput({ viewerId: 'desktop', kind: 'resize', ...viewport });
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
       finishSetup();
       expect(await settled).toBeNull();
       await resizing;
       const commands = cdp.send.mock.calls.map(([method]) => method).filter(method => method?.endsWith('Screencast'));
-      expect(commands).toEqual(['Page.startScreencast', 'Page.stopScreencast', 'Page.startScreencast']);
+      expect(commands).toEqual(resizeKind === 'engine resize'
+        ? ['Page.startScreencast'] : ['Page.startScreencast', 'Page.stopScreencast', 'Page.startScreencast']);
       expect(page.setViewport).toHaveBeenLastCalledWith({ width: 1000, height: 700, deviceScaleFactor: 1 });
     } finally {
       finishSetup?.();
