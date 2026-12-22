@@ -788,6 +788,27 @@ describe('OperatorConsoleWhatsAppWebSessionService', () => {
     await service.shutdown();
   });
 
+  it('waits for a detached browser to finish closing before shutdown releases its profile', async () => {
+    const { service } = browserFixture();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const close = vi.fn(async () => { await pending; });
+    installLane(service, 'session-a', { ...fakeEngine('https://web.whatsapp.com/'), close });
+    const stopping = service.stop({ whatsAppSessionId: 'session-a' });
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    const done = vi.fn();
+    const shutdown = service.shutdown().then(done);
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(done).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      await Promise.all([stopping, shutdown]);
+    }
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it('closes an automatic browser launch when no viewer remains after startup', async () => {
     const { service, browser } = browserFixture();
 

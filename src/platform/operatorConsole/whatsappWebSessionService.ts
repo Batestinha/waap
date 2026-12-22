@@ -298,6 +298,8 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private readonly viewers = new Map<string, Viewer>();
   /** The open windows, by place and account session (laneKey), oldest first. */
   private readonly lanes = new Map<string, Lane>();
+  // The last viewer can leave before shutdown. Its detached browser still owns the profile until close settles.
+  private readonly closingEngines = new Set<Promise<void>>();
   /** What the device and the database said about an account's places, briefly reused by statuses. */
   private readonly offers = new Map<string, { at: number; offer: Promise<AccountOffer> }>();
   /** Primary windows whose viewers are moving to Web now. */
@@ -1016,7 +1018,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     await this.releaseTestViewport();
     const lanes = [...this.lanes.values()];
     this.lanes.clear();
-    await Promise.all(lanes.map(lane => this.closeEngine(lane)));
+    await Promise.all([...this.closingEngines, ...lanes.map(lane => this.closeEngine(lane))]);
   }
 
   /** Opens the window's engine in its place: the device's screen for `number`, or a WhatsApp Web browser. */
@@ -1404,9 +1406,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private async closeEngine(lane: Lane): Promise<void> {
     const engine = this.detachEngine(lane);
     if (!engine) return;
-    await engine.close().catch((error) => {
+    const closing = engine.close().catch((error) => {
       lane.lastError = errorMessage(error);
     });
+    this.closingEngines.add(closing);
+    try { await closing; } finally { this.closingEngines.delete(closing); }
   }
 
   private broadcastStatus(): void {
