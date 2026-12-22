@@ -1,3 +1,4 @@
+import { OfflineUpdateRequired } from '../pluginRuntime/manager/liveUpdate';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { compareSemver } from '../pluginRuntime/semver';
@@ -137,6 +138,7 @@ export class PluginUpdates {
       }
       started?.();
       const items: PluginUpdateResult['items'] = [];
+      let offlineUpgrade = false;
       let failure: string | undefined;
       try {
         if (mode === 'manual' || await this.enabled()) {
@@ -166,7 +168,8 @@ export class PluginUpdates {
               await apply(pluginId, version, check);
               items.push({ pluginId, version, status: 'updated' });
             } catch (error) {
-              items.push({ pluginId, version, status: error instanceof SkipUpdate ? 'skipped' : 'failed',
+              offlineUpgrade ||= error instanceof OfflineUpdateRequired;
+              items.push({ pluginId, version, status: error instanceof SkipUpdate || error instanceof OfflineUpdateRequired ? 'skipped' : 'failed',
                 reason: error instanceof Error ? error.message : 'Update failed.' });
             }
           }
@@ -175,7 +178,7 @@ export class PluginUpdates {
         failure = error instanceof Error ? error.message : 'Could not check for updates.';
       }
       const result = { mode, finishedAt: new Date().toISOString(), items, ...(failure ? { error: failure } : {}) };
-      if (mode === 'manual' || failure || items.some(item => item.status !== 'skipped')) {
+      if (mode === 'manual' || offlineUpgrade || failure || items.some(item => item.status !== 'skipped')) {
         const valueJson = result as Prisma.InputJsonObject;
         await this.db.botSetting.upsert({ where: { key: lastRunKey }, create: { key: lastRunKey, valueJson }, update: { valueJson } });
       }

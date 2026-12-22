@@ -32,7 +32,7 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { ResourceList } from '../../components/ResourceList';
 import { StatusTag } from '../../components/StatusTag';
 import { asArray, asRecord, stringValue, type JsonRecord } from '../../components/value';
-import { api, errorMessage, withQueryParams } from '../../api/client';
+import { api, errorMessage, runOperatorAction, withQueryParams } from '../../api/client';
 import type { PluginStoreResponse, PluginStoreRuntimeActivationSummary } from '../../types';
 
 const TRUST_LEVELS = ['VERIFIED', 'LOCAL_DEV', 'UNSAFE'];
@@ -40,6 +40,7 @@ const PLUGIN_NAME_ORDER = new Intl.Collator(undefined, { sensitivity: 'base', nu
 
 export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'installed' }): ReactElement {
   const store = usePageData<PluginStoreResponse>('/api/v1/plugin-store', props.refreshKey, props.onAuthLost);
+  const { dialogs, toast } = useFeedback();
   const hasSearch = Boolean(useHeaderSlot('searchAction'));
   const [params, setSearch] = useSearchParams();
   const sortDescending = params.get('sort') === 'desc';
@@ -152,11 +153,23 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         { value: 'updates', label: `Updates (${plugins.filter(plugin => plugin.updateAvailable).length})` },
         { value: 'sources', label: 'Sources' },
       ]} />}
-      {view === 'updates' && !machineRead && updates.policyPath && updates.updateAllPath ? <PluginUpdateControls plugins={plugins}
+      {view === 'updates' && !machineRead && updates.policyPath && updates.updateAllPath ? <PluginUpdateControls liveReload={data.runtimeActivation?.consumers.some(row => row.liveReload) === true} plugins={plugins}
         policyPath={stringValue(updates.policyPath)} updateAllPath={stringValue(updates.updateAllPath)} refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
-        {management && data.runtimeActivation?.failed ? <Alert withIcon tone="error" title="A plugin could not activate" detail="Open Operations → Attention → Health for runtime status." /> : null}
+        {management && data.runtimeActivation?.pending && <PluginRuntimeActivationPanel summary={data.runtimeActivation} />}
+        {management && data.runtimeActivation?.failed && !machineRead && <Button onClick={() => dialogs.confirm({
+          title: 'Retry plugin activation across all accounts?',
+          content: data.runtimeActivation?.consumers.some(row => row.liveReload)
+            ? 'Plugin requests may wait briefly.' : 'Older runtimes may restart.',
+          confirm: { label: 'Retry activation', onPress: async () => {
+            try {
+              await runOperatorAction('plugin.reload', { confirm: true, runtimeBindingId: props.runtimeContext.selectedRuntimeBindingId });
+              toast.success('Plugin activation requested.');
+              store.reload();
+            } catch (error) { toast.error(errorMessage(error)); }
+          } }
+        })}>Retry activation</Button>}
         {(hasSearch ? <PageSearch query={query} onQuery={setQuery} label="Search plugins" actions={showCategories ? undefined : filterButton} />
           : <header className="plugin-store-toolbar" aria-label="Plugin list tools">
             <ListSearch aria-label="Search plugins" placeholder="Search plugins"
@@ -286,7 +299,7 @@ export function PluginRuntimeActivationPanel(props: {
     ? {
         type: 'error' as const,
         message: 'A plugin runtime failed to activate this revision.',
-        description: 'The failed process did not partially merge the plugin graph. Review the error below while the supervisor retries activation.'
+        description: 'Review the loaded revision and the error for each affected runtime below.'
       }
     : summary.pending
       ? {
@@ -469,7 +482,7 @@ function PluginDetailPage(props: {
   storefront: boolean;
   canManage: boolean;
   management: boolean; completeCatalog: boolean; pluginNames: Map<string, string>; workspacePages: import('../../types').OperatorConsolePageDescriptor[];
-  runtimeBindingId: string; pluginId: string; store: JsonRecord; refreshKey: number; onAuthLost: () => void; onChanged: () => void
+  runtimeBindingId: string; pluginId: string; store: PluginStoreResponse; refreshKey: number; onAuthLost: () => void; onChanged: () => void
 }): ReactElement {
   const [params, setParams] = useSearchParams();
   const settings = props.workspacePages.find(page => page.renderer === 'pluginSettings');
@@ -488,7 +501,7 @@ function PluginDetailPage(props: {
         {(data) => {
           const plugin = { ...asRecord(data.plugin), ...pluginFromStore(props.store, props.pluginId) };
           if (!plugin.pluginId) return <Empty description="Plugin unavailable" />;
-          const packagePanel = <PluginPackagePanel completeCatalog={props.completeCatalog} canManage={props.canManage} management={props.management} names={props.pluginNames} plugin={plugin} detail={data} openDetails={params.get('tab') === 'health'} onChanged={() => {
+          const packagePanel = <PluginPackagePanel activation={props.store.runtimeActivation} completeCatalog={props.completeCatalog} canManage={props.canManage} management={props.management} names={props.pluginNames} plugin={plugin} detail={data} openDetails={params.get('tab') === 'health'} onChanged={() => {
             props.onChanged();
             detail.reload();
           }} />;
@@ -517,9 +530,11 @@ function PluginDetailPage(props: {
   );
 }
 
-function PluginPackagePanel(props: { canManage: boolean; management: boolean; completeCatalog: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void; openDetails?: boolean }): ReactElement {
+function PluginPackagePanel(props: { activation?: PluginStoreRuntimeActivationSummary | undefined; canManage: boolean; management: boolean; completeCatalog: boolean; names: Map<string, string>; plugin: JsonRecord; detail: JsonRecord; onChanged: () => void; openDetails?: boolean }): ReactElement {
   const { toast, dialogs } = useFeedback();
   const pluginId = stringValue(props.plugin.pluginId);
+  const notice = props.activation?.consumers.some(row => row.liveReload)
+    ? 'Plugin requests may wait briefly while WhatsApp stays connected.' : 'Affected bots may restart.';
   const [trustLevel, setTrustLevel] = useState(stringValue(props.plugin.installedTrustLevel ?? props.plugin.trust, 'UNSAFE'));
   const [forceRemove, setForceRemove] = useState(false);
   const [purgeData, setPurgeData] = useState(false);
@@ -564,7 +579,7 @@ function PluginPackagePanel(props: { canManage: boolean; management: boolean; co
     title: props.plugin.removalPending === true ? 'Continue Removal?' : 'Remove ' + pluginTitle(props.plugin) + '?',
     content: props.plugin.removalPending === true
       ? `Check whether ${pluginId} has drained and finalize its removal?`
-      : `Affected bots may restart. ${forceRemove ? 'This disables the plugin and its dependents in affected Bot Profiles. ' : ''}${purge ? 'Plugin data will be permanently deleted.' : 'Plugin data will be kept.'}`,
+      : `${notice} ${forceRemove ? 'This disables the plugin and its dependents in affected Bot Profiles. ' : ''}${purge ? 'Plugin data will be permanently deleted.' : 'Plugin data will be kept.'}`,
     confirm: { label: 'Remove', destructive: true, onPress: () => run('/api/v1/plugins/remove', {
       pluginId,
       force: forceRemove,
@@ -611,14 +626,14 @@ function PluginPackagePanel(props: { canManage: boolean; management: boolean; co
             : !props.management && !props.plugin.supersededBy && !props.plugin.installed
               ? <Button variant="primary" disabled={installBlocked} onClick={() => dialogs.confirm({
                   title: 'Install ' + pluginTitle(props.plugin) + '?',
-                  content: 'Installation grants the declared permissions and may restart affected bots.',
+                  content: 'Installation grants the declared permissions. ' + notice,
                   confirm: { label: 'Install', onPress: () => run('/api/v1/plugins/install', { pluginId }, 'Plugin installed.') },
                 })}>Install</Button>
               : null}
           {props.management && <>
             {props.plugin.updateAvailable === true && !props.plugin.removalPending && <Button variant="primary"
               onClick={() => dialogs.confirm({
-                title: 'Update ' + pluginTitle(props.plugin) + '?', content: 'Updating may restart affected bots and interrupt delivery.',
+                title: 'Update ' + pluginTitle(props.plugin) + '?', content: notice,
                 confirm: { label: 'Update', onPress: () => run('/api/v1/plugins/update', { pluginId }, 'Plugin updated.') },
               })}>Update to {stringValue(props.plugin.latestCompatibleVersion, 'latest')}</Button>}
             <Button onClick={() => void run('/api/v1/plugins/verify', { pluginId }, 'Plugin verified.')}>Verify</Button>
@@ -626,6 +641,8 @@ function PluginPackagePanel(props: { canManage: boolean; management: boolean; co
           </>}
         </div>
       </section>
+      {props.activation?.consumers.filter(row => row.running && row.versions).map(row =>
+        <BodyText key={row.consumerKey} type="secondary">{row.label} · Active {row.versions?.[pluginId] ?? 'inactive'} · Requested {props.plugin.removalPending ? 'removal' : stringValue(props.plugin.installedVersion, 'inactive')}</BodyText>)}
       {commands.length ? <Section boxed title="What It Adds">
         <p className="plugin-about-text">{commands.length === 1 ? 'One command: ' : `${commands.length} commands: `}{commands.map((command, index) =>
           <span key={command}>{index ? ', ' : ''}<code>{command}</code></span>)}.</p>

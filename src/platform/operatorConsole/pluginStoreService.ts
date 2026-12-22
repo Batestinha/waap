@@ -1,3 +1,4 @@
+import { workerInventoryKey } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { storeName } from './brand';
 import { crewPluginDataHome } from '../governance/crews/crewPluginData';
 import type { PluginUpdateResult, ReviewedPluginUpdate } from './types';
@@ -114,6 +115,8 @@ export interface OperatorConsolePluginRuntimeActivationSummary {
 }
 
 export interface OperatorConsolePluginRuntimeActivationConsumer {
+  liveReload?: boolean;
+  versions?: Record<string, string>;
   consumerKey: string;
   consumerKind: 'ACCOUNT_RUNTIME' | 'STANDALONE_WORKER';
   label: string;
@@ -635,10 +638,18 @@ export class PluginStoreService {
     const activationService = new PluginRuntimeRevisionService(this.db);
     const [desired, activations] = await Promise.all([
       activationService.current(),
-      activationService.listActivations(context ? { runtimeBindingId: context.runtimeBindingId } : {})
+      activationService.listActivations()
     ]);
     const freshnessCutoff = (this.deps.now?.() ?? Date.now()) - PLUGIN_RUNTIME_HEARTBEAT_FRESHNESS_MS;
-    const consumers = activations.map((activation): OperatorConsolePluginRuntimeActivationConsumer => {
+    const runningRows = activations.filter(row => row.stoppedAt === null && row.heartbeatAt.getTime() >= freshnessCutoff);
+    const liveReload = runningRows.length > 0 && runningRows.every(row => row.processInstanceId.startsWith('worker-'));
+    const selected = activations.filter(row => !context || row.runtimeBindingId === context.runtimeBindingId);
+    const keys = selected.filter(row => row.processInstanceId.startsWith('worker-')).map(row => workerInventoryKey(row.consumerKey));
+    const snapshots = keys.length ? await this.db.botSetting.findMany({ where: { key: { in: keys } } }) : [];
+    const consumers = selected.map((activation): OperatorConsolePluginRuntimeActivationConsumer => {
+      const inventory = snapshots.find(row => row.key === workerInventoryKey(activation.consumerKey))?.valueJson;
+      const versions = inventory && typeof inventory === 'object' && !Array.isArray(inventory) &&
+        inventory.generation === activation.processInstanceId ? inventory.versions as Record<string, string> : undefined;
       // A runtime the lifecycle broker stopped keeps its last row (often ACTIVE, no stoppedAt).
       // It loads the desired revision when it next starts, so it is not waiting on this activation.
       const running = activation.stoppedAt === null && activation.heartbeatAt.getTime() >= freshnessCutoff;
@@ -651,6 +662,8 @@ export class PluginStoreService {
         consumerKey: activation.consumerKey,
         consumerKind: activation.consumerKind,
         label: pluginRuntimeConsumerLabel(activation),
+        liveReload,
+        ...(versions ? { versions } : {}),
         runtimeBindingId: activation.runtimeBindingId,
         whatsAppAccountId: activation.whatsAppAccountId,
         state: activation.state,
@@ -668,7 +681,7 @@ export class PluginStoreService {
       requestedAt: desired?.requestedAt.toISOString() ?? null,
       activateAfter: desired?.activateAfter.toISOString() ?? null,
       pending: consumers.some((consumer) => consumer.pending),
-      failed: consumers.some((consumer) => consumer.state === 'FAILED'),
+      failed: consumers.some(consumer => consumer.state === 'FAILED' || (consumer.pending && Boolean(consumer.lastError))),
       consumers
     };
   }

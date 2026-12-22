@@ -575,6 +575,30 @@ describe('PluginStoreService', () => {
     });
   });
 
+  it('warns about legacy consumers outside the selected binding and ignores stale worker versions', async () => {
+    const store = createPluginDb();
+    addPluginStoreDbModels(store);
+    const state = (store as any).pluginRuntimeState;
+    const context = { whatsAppAccountId: 'account-a', runtimeBindingId: 'binding-a' };
+    state.activations.push(
+      { ...pluginRuntimeActivation('account-runtime:binding-a', 'binding-a', {}), processInstanceId: 'worker-current' },
+      pluginRuntimeActivation('account-runtime:binding-b', 'binding-b', {})
+    );
+    const service = new PluginStoreService(store.db, config(), { now: () => Date.parse('2026-08-06T12:00:20.000Z') });
+    const valueJson = { generation: 'worker-stale', versions: { sample: '1.0.0' } };
+    store.db.botSetting.findMany = vi.fn(async () => [
+      { key: 'plugin.worker.inventory.account-runtime:binding-a', valueJson }
+    ]) as never;
+    const mixed = (await service.getStore(context)).runtimeActivation.consumers;
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]?.liveReload).toBe(false);
+    expect(mixed[0]?.versions).toBeUndefined();
+    state.activations[1].processInstanceId = 'worker-two';
+    valueJson.generation = 'worker-current';
+    const ready = (await service.getStore(context)).runtimeActivation.consumers;
+    expect(ready[0]).toMatchObject({ liveReload: true, versions: { sample: '1.0.0' } });
+  });
+
   it('does not count a stopped or silent runtime as waiting for the desired revision', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);

@@ -12,7 +12,7 @@ import { StringListInput } from '../../components/SchemaForm';
 type Change = { enabled: boolean } | { pluginId: string; exempt: boolean };
 
 export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'> & {
-  plugins: JsonRecord[]; onUpdated: () => void; policyPath: string; updateAllPath: string
+  liveReload?: boolean; plugins: JsonRecord[]; onUpdated: () => void; policyPath: string; updateAllPath: string
 }): ReactElement {
   const policy = usePageData<PluginUpdatePolicy>(props.policyPath, props.refreshKey, props.onAuthLost);
   const [pending, setPending] = useState<'policy' | 'update' | null>(null);
@@ -92,7 +92,7 @@ export function PluginUpdateControls(props: Pick<RoutedPageProps, 'refreshKey' |
     <ConfirmationDialog finalFocus={reviewTrigger} cancelButton={{ disabled: pending === 'update' }} closable={!pending}
       confirm={{ label: `Update all (${review?.length ?? 0})`, onPress: updateAll, busy: pending === 'update', disabled: !review?.length || running, destructive: true }} open={Boolean(review)} title="Update plugins across all accounts?"
       onDismiss={() => { if (!pending) { setReview(undefined); setError(''); } }}>
-      <p>Updates may restart bots and interrupt delivery. This includes plugins excluded from automatic updates.</p>
+      <p>{props.liveReload ? 'Plugin requests may wait briefly while WhatsApp stays connected.' : 'Updates may restart bots and interrupt delivery.'} This includes plugins excluded from automatic updates.</p>
       {!review?.length && <p>No compatible updates are currently available.</p>}
       <ul>{review?.map(row => <li key={row.pluginId}><strong>{row.name}</strong> · {row.from} → {row.to}
         {row.exempt ? ' · Excluded from automatic updates' : ''}</li>)}</ul>

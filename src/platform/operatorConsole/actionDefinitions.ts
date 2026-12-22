@@ -1070,8 +1070,8 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   }),
   action({
     id: 'plugin.reload',
-    title: 'Recycle plugin runtimes',
-    description: 'Request a coordinated process recycle so running bots and workers load the durable plugin inventory.',
+    title: 'Reload plugin runtimes',
+    description: 'Ask every running account and worker to load the installed plugins again.',
     domain: 'plugins',
     commands: [],
     mutation: 'durable',

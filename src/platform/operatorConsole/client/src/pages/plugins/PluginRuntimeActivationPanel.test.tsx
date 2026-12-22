@@ -43,6 +43,16 @@ describe('plugin runtime activation panel', () => {
     expect(html).not.toContain('Plugin runtimes are up to date.');
   });
 
+  it('shows the serving revision and reason when a replacement fails', () => {
+    const failed = { ...summary([consumer({ liveReload: true, pending: true, loadedRevision: 6,
+      lastError: 'Waiting for open runs' })]), failed: true };
+    const html = renderToStaticMarkup(<PluginRuntimeActivationPanel summary={failed} />);
+    expect(html).toContain('Loaded revision 6');
+    expect(html).toContain('waiting for revision 7');
+    expect(html).toContain('Waiting for open runs');
+    expect(html).not.toContain('up to date');
+  });
+
   it('keeps showing a running runtime that waits for the desired revision', () => {
     const html = renderToStaticMarkup(<PluginRuntimeActivationPanel summary={summary([
       consumer({ loadedRevision: 6, targetRevision: 6, pending: true })

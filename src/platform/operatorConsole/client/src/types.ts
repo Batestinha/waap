@@ -73,6 +73,8 @@ export type {
 export type JsonObject = Record<string, unknown>;
 
 export interface PluginStoreRuntimeActivationConsumer {
+  liveReload?: boolean;
+  versions?: Record<string, string>;
   consumerKey: string;
   consumerKind: 'ACCOUNT_RUNTIME' | 'STANDALONE_WORKER';
   label: string;
