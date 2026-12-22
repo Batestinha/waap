@@ -8,7 +8,7 @@ import { readWhatsAppWebVersion } from '../transport/whatsappWebVersion';
 import { buildSchema } from './report';
 import { checkGroupInfo, checkOpenChatFits } from './groupInfo';
 import { checkChatPanels, checkContactInfo, checkLanguage, fixtureLocales, viewerUrl } from './chatPanels';
-import { saveViewerEvidence, watchPageSignals } from './viewerEvidence';
+import { navigationTimeoutDetail, saveViewerEvidence, watchPageSignals } from './viewerEvidence';
 import { linkCodeIssue } from '../operatorConsole/whatsappWebLinkCode';
 import { checkLocalizedDocument, localizedNavigation } from './viewerLanguage';
 import { checkBusinessTools, readWhatsAppApp, type WhatsAppApp } from './businessTools';
@@ -203,6 +203,8 @@ export async function checkLinkedViewport(input: {
         signals: [...watch.signals]
       }).catch(() => undefined);
     }
+    const timeout = navigationTimeoutDetail(stage, errorText(error));
+    if (timeout) return result('unavailable', timeout);
     return result(matched ? 'failed' : 'unavailable', matched ? stage : 'The linked test browser could not be opened or verified.');
   } finally {
     watch.stop();

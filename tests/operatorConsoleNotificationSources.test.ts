@@ -1,7 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { APP_STATE_RECOVERY_NOTICE_MS, operatorNotificationSnapshot } from '../src/platform/operatorConsole/overviewService';
+import { APP_STATE_RECOVERY_NOTICE_MS, operatorConsoleOverview, operatorNotificationSnapshot } from '../src/platform/operatorConsole/overviewService';
 
 describe('notification source snapshots', () => {
+  it('ignores disabled sources and gives Health the same source IDs as open notifications', async () => {
+    const registries = [
+      { id: 'public', enabled: false, ok: false, lastError: 'Old error' },
+      { id: 'local', lastStatus: 'disabled', ok: false },
+      { id: 'verified', enabled: true, ok: true }
+    ];
+    const deps = {
+      accountRuntimes: { launcherState: async () => ({ runtimes: [], accounts: [{ providerLinks: [] }] }) } as never,
+      operations: {
+        databaseStatus: async () => ({ ok: true }), auditRecent: async () => [],
+        pluginStoreOverview: async () => ({ registries })
+      } as never
+    };
+    expect(await operatorConsoleOverview(deps)).toMatchObject({ overallStatus: 'ok', plugins: { registryIssues: 0 }, incidents: [] });
+    expect(await operatorNotificationSnapshot(deps)).toMatchObject({ incidents: [], completeDomains: expect.arrayContaining(['plugins']) });
+
+    registries.push({ id: 'a', enabled: true, ok: false, lastError: 'Offline' }, { id: 'b', enabled: true, ok: false });
+    const health = await operatorConsoleOverview(deps);
+    const snapshot = await operatorNotificationSnapshot(deps);
+    expect(health.plugins.registryIssues).toBe(2);
+    expect(health.overallStatus).toBe('warning');
+    expect(health.incidents).toEqual(snapshot.incidents);
+    expect(snapshot.incidents).toMatchObject([
+      { id: 'plugin-registry:a', detail: 'Offline' },
+      { id: 'plugin-registry:b', detail: 'The plugin source could not be checked.' }
+    ]);
+  });
+
   it('reports stalled assistant preparation as its own runtime incident', async () => {
     const snapshot = await operatorNotificationSnapshot({
       accountRuntimes: { launcherState: async () => ({ runtimes: [], accounts: [] }) } as never,

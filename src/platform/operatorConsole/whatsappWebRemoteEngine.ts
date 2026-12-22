@@ -18,7 +18,7 @@ import {
 } from './whatsappWebEngine';
 import { WHATSAPP_WEB_FILE_LIMIT, type WhatsAppWebFilesStatus } from './whatsappWebFiles';
 import { runtimeRequest } from './whatsappWebRuntime';
-import { importViewerEvidence } from '../webCompatibility/viewerEvidence';
+import { importViewerEvidence, remoteNavigationTimeout } from '../webCompatibility/viewerEvidence';
 
 const DESKTOP: EngineLayout = { compactLayout: 'desktop', chatOpen: false, backAvailable: false, navAvailable: false };
 const instanceSchema = z.object({ id: z.string().uuid(), endpoint: z.string(), files: z.string(), media: z.boolean(), protocol: z.literal(2) });
@@ -104,9 +104,16 @@ export class RemoteWhatsAppWebEngine implements WhatsAppWebEngine {
     options.signal.addEventListener('abort', abort, { once: true });
     try {
       options.signal.throwIfAborted();
-      return await engine.command('check', { phone: options.phone, checkIdleProbes: options.checkIdleProbes, groupName: options.groupName ?? null,
+      const result = await engine.command('check', { phone: options.phone, checkIdleProbes: options.checkIdleProbes, groupName: options.groupName ?? null,
         ...(options.probes ? { probes: { source: options.probes.source, sha256: options.probes.sha256, revision: options.probes.revision } } : {}) },
       CHECK_TIMEOUT_MS);
+      if (result.status === 'failed') {
+        const timeout = await realpath(engine.files)
+          .then(files => remoteNavigationTimeout(path.join(files, 'evidence'), result.detail))
+          .catch(() => undefined);
+        if (timeout) return { ...result, status: 'unavailable', detail: timeout };
+      }
+      return result;
     } finally {
       options.signal.removeEventListener('abort', abort);
       await realpath(engine.files).then(files => importViewerEvidence(path.join(files, 'evidence'))).catch(() => undefined);

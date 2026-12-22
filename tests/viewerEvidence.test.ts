@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Page } from 'puppeteer';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { evidenceDirectories, importViewerEvidence, saveViewerEvidence, watchPageSignals } from '../src/platform/webCompatibility/viewerEvidence';
+import { evidenceDirectories, importViewerEvidence, remoteNavigationTimeout, saveViewerEvidence, watchPageSignals } from '../src/platform/webCompatibility/viewerEvidence';
 
 function fakePage(url: string): Page {
   return {
@@ -56,6 +56,16 @@ describe('saveViewerEvidence', () => {
     const files = (await readdir(path.join(home, 'compat-evidence'))).sort();
     expect(files.map(file => file.replace(/-\d{4}-.*\./, '.'))).toEqual(['attachment.json', 'attachment.png']);
     expect(await importViewerEvidence(path.join(shared, 'missing'))).toBe(0);
+  });
+
+  it('only reclassifies a matching navigation timeout from the current browser', async () => {
+    const stage = 'es_ES · localized chat list';
+    const file = path.join(home, 'stage-2026-12-22T00-31-42-080Z.json');
+    await writeFile(file, JSON.stringify({ stage, error: 'Navigation timeout of 30000 ms exceeded' }));
+    expect(await remoteNavigationTimeout(home, stage)).toBe('WhatsApp Web timed out loading the page during ' + stage + '.');
+    expect(await remoteNavigationTimeout(home, 'pt_PT · localized chat list')).toBeUndefined();
+    await writeFile(file, JSON.stringify({ stage, error: 'Waiting failed: 30000ms exceeded' }));
+    expect(await remoteNavigationTimeout(home, stage)).toBeUndefined();
   });
 
   it('watches nothing on a page without an event emitter, so the journey still runs', () => {
