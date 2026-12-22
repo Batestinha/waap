@@ -25,7 +25,7 @@ export async function revealWhatsAppWebContactControl(
     if (stable?.getClientRects().length && getComputedStyle(stable).visibility === 'visible') return stable;
     if (!labels.length) return false;
     const chatTitle = report ? document.querySelector('#main header [data-testid="conversation-info-header-chat-title"]')?.textContent?.trim() : undefined;
-    for (const node of root.querySelectorAll('button, [role="button"], [role="menuitem"]')) {
+    for (const node of Array.from(root.querySelectorAll('button, [role="button"], [role="menuitem"]'))) {
       if (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible') continue;
       const candidates = [node.getAttribute('aria-label'), ...Array.from(node.querySelectorAll('span'), span =>
         span.children.length ? null : span.textContent)];
@@ -39,7 +39,9 @@ export async function revealWhatsAppWebContactControl(
     check();
     const element = handle.asElement();
     if (!element) return false;
-    await element.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await element.evaluate(node => {
+      if (node instanceof Element) node.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
     check();
     return true;
   } finally {
