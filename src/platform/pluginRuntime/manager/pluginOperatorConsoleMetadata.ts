@@ -1,4 +1,4 @@
-import { consolePanelPurposeSchema, chatPanelSchema, chatComposerToolSchema, chatSettingsSectionSchema, consoleExtensionSchema, consoleExtensionId, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/console-extensions';
+import { communityDirectorySchema, consolePanelPurposeSchema, chatPanelSchema, chatComposerToolSchema, chatSettingsSectionSchema, consoleExtensionSchema, consoleExtensionId, operatorConsoleQueueSchema, operatorConsoleRelationshipSchema } from '../../../../packages/plugin-sdk/src/console-extensions';
 import { z } from 'zod';
 import { WHATSAPP_TEXT_SURFACE_IDS } from '../../../../packages/plugin-sdk/src/text-surfaces';
 import { INTEGRATION_TEXT_SET_ID_PATTERN } from '../../../../packages/plugin-sdk/src/integration-text';
@@ -312,6 +312,7 @@ export const pluginOperatorConsoleMetadataSchema = z.object({
   extensions: z.array(consoleExtensionSchema).optional(),
   tools: z.array(consoleExtensionSchema).optional(),
   workQueues: z.array(operatorConsoleQueueSchema).optional(),
+  communityDirectory: communityDirectorySchema.optional(),
   historicalRelationships: z.array(operatorConsoleRelationshipSchema).optional(),
   chatPanels: z.array(chatPanelSchema).max(32).optional(),
   chatSettings: z.array(chatSettingsSectionSchema).max(24).optional(),

@@ -1,3 +1,4 @@
+import { directoryAssignments, type DirectoryRead, type DirectorySection } from '../pluginRuntime/communityDirectory';
 import { archiveServingUnits } from './archiveServingUnits';
 import { federatedAccountWhere, federatedLinkAccountId } from '../identity/federatedSubjectLink';
 import { publicMessageText } from './chatArchiveMessagePreview';
@@ -80,6 +81,7 @@ export class ChatArchiveWebService {
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
     /** The plugin that owns archive units (from the declared chat-archive-access host contract); '' = none. */
     memberReader?: MemberReader;
+    communityDirectory?: DirectoryRead | undefined;
     scopePluginId: string;
     externalAccess?: (unitId: string) => Promise<boolean>;
     whatsAppAccountId: string; runtimeBindingId: string; issuer: string; allowedUnitIds: readonly string[];
@@ -592,12 +594,21 @@ export class ChatArchiveWebService {
       : await this.options.db.waMessageSearchDocument.groupBy({ by: personal ? ['chatId', 'runtimeBindingId'] : ['chatId'],
         where, _count: { _all: true }, _min: { timestamp: true }, _max: { timestamp: true } });
     const byChat = new Map(grouped.map(group => [keyOf(group), group]));
+    const sections = new Map<string, DirectorySection>();
+    if ('unitId' in request.selection && this.options.communityDirectory) {
+      for (const parent of parentIds) {
+        const ids = candidates.filter(({ chat, retired }) => !retired && parentFor(chat) === parent && byChat.has(keyOf(chat)))
+          .map(({ chat }) => chat.chatId);
+        const assignments = await directoryAssignments(this.options.communityDirectory, request.selection.unitId, parent, ids);
+        for (const [id, section] of assignments) sections.set(id, section);
+      }
+    }
     const items: ChatArchiveWebChat[] = candidates.flatMap(({ chat, title, retired }): ChatArchiveWebChat[] => {
       const group = byChat.get(keyOf(chat));
       const parent = parentFor(chat);
       const community = parent ? { id: `community_${createHash('sha256').update(this.options.runtimeBindingId + ':' + parent).digest('hex').slice(0, 32)}`,
         title: parentNames.get(parent) || 'Community' } : undefined;
-      return group ? [{ ...(community ? { community } : {}), id: chat.id, title, kind: chat.context === 'GROUP' ? 'group' : 'personal', retired, messageCount: group._count._all, firstMessageAt: group._min.timestamp?.toISOString() ?? null, lastMessageAt: group._max.timestamp?.toISOString() ?? null }] : [];
+      return group ? [{ ...(community ? { community } : {}), ...(sections.has(chat.chatId) ? { section: sections.get(chat.chatId)! } : {}), id: chat.id, title, kind: chat.context === 'GROUP' ? 'group' : 'personal', retired, messageCount: group._count._all, firstMessageAt: group._min.timestamp?.toISOString() ?? null, lastMessageAt: group._max.timestamp?.toISOString() ?? null }] : [];
     });
     items.sort((left, right) => (right.lastMessageAt ?? '').localeCompare(left.lastMessageAt ?? '') || right.id.localeCompare(left.id));
     const cursor = decodeCursor(request);

@@ -81,15 +81,15 @@ const walking = { type: 'community' as const, community: {
   unitId: 'u-walk',
   root: group('walk-root@g.us', 'Walking club', { kind: 'community', role: 'root', members: 214, unitId: 'u-walk' }),
   children: [
-    group('walk-news@g.us', 'Walking club', { role: 'announcement', members: 214, parentId: 'walk-root@g.us', ...withMsgs(30, 120, 'Mara', 'Saturday: meet at 9:00 at the station') }),
-    group('walk-sat@g.us', 'Saturday walks', { role: 'linked', members: 88, parentId: 'walk-root@g.us', ...withMsgs(0.4, 2771, 'Rita Alves', 'Can someone bring the map?') }),
-    group('walk-sun@g.us', 'Sunday hikes', { role: 'linked', members: 61, parentId: 'walk-root@g.us', ...withMsgs(5, 640, 'Tomás', 'Photos from today 📷') }),
-    group('walk-trail@g.us', 'Trail runners', { role: 'linked', members: 27, parentId: 'walk-root@g.us', bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: true, acts: false }], ...withMsgs(26, 210, 'Gil', 'Route for Thursday is up') }),
-    group('walk-cars@g.us', 'Car sharing', { role: 'adopted', members: 35, parentId: 'walk-root@g.us', bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: false, acts: false }], ...withMsgs(72, 98, 'Paula', 'Two seats from Sintra') })
+    group('walk-news@g.us', 'Walking club', { section: { id: 'main', label: 'Main groups', order: 0 }, role: 'announcement', members: 214, parentId: 'walk-root@g.us', ...withMsgs(30, 120, 'Mara', 'Saturday: meet at 9:00 at the station') }),
+    group('walk-sat@g.us', 'Saturday walks', { section: { id: 'walk', label: 'Walks', order: 1 }, role: 'linked', members: 88, parentId: 'walk-root@g.us', ...withMsgs(0.4, 2771, 'Rita Alves', 'Can someone bring the map?') }),
+    group('walk-sun@g.us', 'Sunday hikes', { section: { id: 'walk', label: 'Walks', order: 1 }, role: 'linked', members: 61, parentId: 'walk-root@g.us', ...withMsgs(5, 640, 'Tomás', 'Photos from today 📷') }),
+    group('walk-trail@g.us', 'Trail runners', { section: { id: 'other', label: 'Other groups', order: 2 }, role: 'linked', members: 27, parentId: 'walk-root@g.us', bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: true, acts: false }], ...withMsgs(26, 210, 'Gil', 'Route for Thursday is up') }),
+    group('walk-cars@g.us', 'Car sharing', { section: { id: 'other', label: 'Other groups', order: 2 }, role: 'adopted', members: 35, parentId: 'walk-root@g.us', bots: [{ bindingId: 'mara', present: true, acts: true }, { bindingId: 'gil', present: false, acts: false }], ...withMsgs(72, 98, 'Paula', 'Two seats from Sintra') })
   ],
   former: [
-    { label: 'Retired', pluginId: 'Community Governor', chats: [group('walk-w25@g.us', 'Winter walks 2025', { former: true, dismantled: true, departure: 'dismantled', bots: [{ bindingId: 'mara', present: false, acts: false, departure: 'dismantled' }, { bindingId: 'gil', present: false, acts: false, departure: 'left' }], ...withMsgs(900, 1203, 'Mara', 'This group closes today. Thank you all!') })] },
-    { label: 'Former groups', chats: [group('walk-photo@g.us', 'Photo corner', { former: true, departure: 'left', bots: [{ bindingId: 'mara', present: false, acts: false, departure: 'left' }, { bindingId: 'gil', present: false, acts: false, departure: 'left' }], ...withMsgs(400, 77, 'Rui', 'Moving to the main group') })] }
+    { label: 'Former groups', chats: [group('walk-w25@g.us', 'Winter walks 2025', { former: true, dismantled: true, departure: 'dismantled', bots: [{ bindingId: 'mara', present: false, acts: false, departure: 'dismantled' }, { bindingId: 'gil', present: false, acts: false, departure: 'left' }], ...withMsgs(900, 1203, 'Mara', 'This group closes today. Thank you all!') }),
+      group('walk-photo@g.us', 'Photo corner', { former: true, departure: 'left', bots: [{ bindingId: 'mara', present: false, acts: false, departure: 'left' }, { bindingId: 'gil', present: false, acts: false, departure: 'left' }], ...withMsgs(400, 77, 'Rui', 'Moving to the main group') })] }
   ] } };
 const test = { type: 'community' as const, community: {
   unitId: 'u-test',

@@ -491,6 +491,7 @@ export const pluginPackageManifestSchema = z.object({
     }
   }
   for (const contribution of [
+    ...(manifest.operatorConsole.communityDirectory ? [manifest.operatorConsole.communityDirectory.stateOperation] : []),
     ...(manifest.operatorConsole.chatPanels ?? []).flatMap(slot => [slot.availableOperation, slot.messageOperation].filter((id): id is string => !!id)),
     ...(manifest.operatorConsole.chatSettings ?? []).map(section => section.stateOperation),
     ...(manifest.operatorConsole.chatComposer ?? []).flatMap(tool => [tool.prepareOperation, ...(tool.optionsOperation ? [tool.optionsOperation] : [])])

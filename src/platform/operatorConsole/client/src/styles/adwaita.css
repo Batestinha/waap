@@ -353,7 +353,7 @@
   .pref-page .m-row-subtitle { display: block; overflow-wrap: anywhere; }
 }
 .pref-account { margin-block-start: auto; padding: 8px; border-block-start: 1px solid var(--console-divider); }
-.conversation-rail .chat-row-members {
+:is(.conversation-rail,.community-directory) .chat-row-members {
   display: block;
   max-inline-size: 15ch;
   overflow: hidden;
@@ -362,7 +362,7 @@
   font-size: var(--operator-caption-size);
   color: var(--console-text-soft);
 }
-[data-theme] .conversation-rail :is(.chat-row-tag,.chat-row-role) {
+[data-theme] :is(.conversation-rail,.community-directory) :is(.chat-row-tag,.chat-row-role) {
   background: transparent;
   border: none;
   padding: 0;
@@ -448,17 +448,17 @@
 [data-theme] .pref-routes > li + li,
 [data-theme] .pref-route-children > * { border-block-start: 1px solid var(--console-divider); }
 .pref-route-children > * { display: block; padding-block: 10px; margin-block: 0; }
-[data-theme] .conversation-rail .chat-row-heading { flex-wrap: wrap; gap: 2px 6px; }
-[data-theme] .conversation-rail .chat-row-heading strong { flex-basis: 100%; }
-[data-theme] .conversation-rail :is(.chat-row-tag,.chat-row-role,.chat-row-members,.chat-row-size) {
+[data-theme] :is(.conversation-rail,.community-directory) .chat-row-heading { flex-wrap: wrap; gap: 2px 6px; }
+[data-theme] :is(.conversation-rail,.community-directory) .chat-row-heading strong { flex-basis: 100%; }
+[data-theme] :is(.conversation-rail,.community-directory) :is(.chat-row-tag,.chat-row-role,.chat-row-members,.chat-row-size) {
   font-size: var(--operator-caption-size);
   line-height: var(--operator-caption-leading);
   color: var(--console-text-soft);
 }
-[data-theme] .conversation-rail .chat-row-state-icon:has(~ .chat-row-state-icon) { display: none; }
-[data-theme] .conversation-rail .chat-row-unread [data-ui="badge-count"] { position: static; transform: none; color: var(--console-text) !important; }
+[data-theme] :is(.conversation-rail,.community-directory) .chat-row-state-icon:has(~ .chat-row-state-icon) { display: none; }
+[data-theme] :is(.conversation-rail,.community-directory) .chat-row-unread [data-ui="badge-count"] { position: static; transform: none; color: var(--console-text) !important; }
 [data-theme] .whatsapp-info-row-copy .whatsapp-info-value { padding: 0; background: transparent; white-space: normal; overflow-wrap: anywhere; }
-[data-theme] .conversation-rail .chat-row-main { min-inline-size: 0; }
+[data-theme] :is(.conversation-rail,.community-directory) .chat-row-main { min-inline-size: 0; }
 [data-theme] .chat-list-filter-panel { inline-size: min(320px, 80vw); }
 @media (max-width: 480px) {
   [data-theme] [data-ui="segmented"] [role="radio"] { padding-inline: 6px; }

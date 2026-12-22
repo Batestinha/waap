@@ -1179,6 +1179,7 @@ async function main(): Promise<void> {
       pluginServiceRegistry.forPlugin(pluginId).call<{chatIds: string[]}>({ serviceId, unitId, method: 'readableGroups', input: { groups } })));
   // Which former chats of a community are its retired subgroups: only the plugin declaring the host contract (Community
   // Governor) says so, where it is enabled for the unit; otherwise the archive keeps them as they are (USER 12-14).
+  const directoryProvider = hostContractProvider(loadedManifests, HOST_CONTRACTS.communityDirectory);
   const retiredSubgroupsProvider = hostContractProvider(loadedManifests, HOST_CONTRACTS.retiredSubgroups);
   const retiredSubgroupsReader = (settings: ArchiveSettings) => retiredSubgroupsProvider?.serviceId
     ? async (unitId: string, groups: Array<Record<string, unknown>>) => {
@@ -1219,6 +1220,12 @@ async function main(): Promise<void> {
       issuer: web.issuer, allowedUnitIds: web.allowedUnitIds, scopePluginId: archiveOwnerId,
       memberReader: memberReader(bindingId, settings),
       retiredSubgroups: retiredSubgroupsReader(settings),
+      communityDirectory: directoryProvider?.serviceId ? async (unitId, rootId, chatIds) => {
+        const { pluginId, serviceId } = directoryProvider;
+        if (!await settings.isEnabled(pluginId, unitId)) return { sections: [] };
+        return archiveServiceContext.run({ pluginId, unitId, settings }, () => pluginServiceRegistry.forPlugin(pluginId)
+          .call({ serviceId: serviceId!, unitId, method: 'communityDirectory', input: { rootId, chatIds } }));
+      } : undefined,
       externalAccess: async unitId => (await access(unitId, 'externalAccess')).allowed,
       installationId: web.mode === 'native' ? NATIVE_ARCHIVE_INSTALLATION_ID : config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       liveUnitIds: true,
@@ -4099,6 +4106,16 @@ async function main(): Promise<void> {
         });
         await groupManager.ensureCommunityInheritanceForGroup(event.chatId, transport);
         if (event.action === 'membership_request') await groupManager.prepareMembershipRequest(event.chatId, transport);
+        // A leave followed by a rapid rejoin may be invisible in the next complete roster.
+        if ((event.action === 'remove' || event.action === 'leave') && event.affectedWids.length) {
+          const affected = await identityAddresses.resolvePersistedStableIdentities(event.affectedWids, undefined, { skipConflicts: true });
+          const endedAt = new Date();
+          await prisma.communityMembershipInterval.updateMany({
+            where: { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: event.chatId, endedAt: null,
+              identityId: { in: affected.map(row => row.resolution.identityId) }, startedAt: { lte: endedAt } },
+            data: { endedAt }
+          });
+        }
         await syncParticipantChangeMembership(event);
         await markGroupNewcomers(event);
         await pluginEventDispatcher.dispatchParticipantChange({

@@ -73,6 +73,15 @@ function db() { return dbFixtures() as never; }
 describe('crew.inbox', () => {
   beforeEach(() => { crewChatsMock.mockReset(); crewChatsMock.mockResolvedValue(base()); });
 
+  it('includes the full focused directory and previews even when filtered off the sidebar', async () => {
+    const inbox = await crewInbox(db(), { crewId: 'crew-1', chatId: 'root@g.us', filter: 'people', pageSize: 1 }, deps(vi.fn(async () => [])));
+    expect(inbox.items.every(row => row.type === 'chat')).toBe(true);
+    const block = inbox.focus?.community;
+    expect(block?.children.find(chat => chat.id === 'sat@g.us')?.lastMessage?.text).toBe('last in sat@g.us');
+    expect(block?.former.map(row => row.label)).toEqual(['Former groups']);
+    expect(block?.former[0]?.chats).toHaveLength(3);
+  });
+
   it('nests a community: root, groups with roles, and former groups by why they left', async () => {
     const inbox = await crewInbox(db(), { crewId: 'crew-1' }, deps());
     const block = inbox.items.find(item => item.type === 'community');

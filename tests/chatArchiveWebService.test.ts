@@ -14,6 +14,7 @@ function harness(
     groups?: Array<Record<string, unknown>>;
     now?: Date;
     confinements?: AccessConfinement[];
+    communityDirectory?: import('../src/platform/pluginRuntime/communityDirectory').DirectoryRead;
     retiredSubgroups?: (unitId: string, groups: Array<{ chatId: string; parentId: string }>) => Promise<Array<{ chatId: string; formerParentId: string }>>;
   } = {}
 ) {
@@ -47,6 +48,7 @@ function harness(
   };
   const exporter = { exportAuthorizedMessages: vi.fn() };
   const service = new ChatArchiveWebService({
+    communityDirectory: access.communityDirectory,
     externalAccess: async () => true,
     memberReader: async () => new Set(access.readable ?? (access.windows ?? [{chatId:'retired@g.us'}]).map(row => String(row.chatId))),
     allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedUnitIds: ['scope'], currentMemberIdentityIdsForUnit, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
@@ -78,6 +80,30 @@ describe('archive web service authorization', () => {
     expect(plugin).not.toHaveBeenCalled();
     db.federatedSubjectLink.findFirst.mockResolvedValue(null);
     expect(await service.navigationChats('identity', choices)).toEqual({});
+  });
+
+  it('labels current authorized member rows without publishing provider-supplied chat addresses', async () => {
+    const communityDirectory = vi.fn(async () => ({ sections: [
+      { id: 'events', label: 'Events', chatIds: ['live@g.us', 'outside@g.us', 'old@g.us'] }
+    ] }));
+    const { db, service } = harness(undefined, { communityDirectory, windows: [
+      { chatId: 'live@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: null },
+      { chatId: 'old@g.us', runtimeBindingId: 'runtime', validFrom: null, validUntil: new Date('2026-10-01') }
+    ], groups: [{ chatId: 'community@g.us', displayName: 'Neighbours' }] });
+    db.waChat.findMany.mockResolvedValue(['live', 'old'].map(id => ({
+      id, chatId: id + '@g.us', runtimeBindingId: 'runtime', context: 'GROUP', displayName: id,
+      group: { enrollmentStatus: id === 'live' ? 'ENROLLED' : 'LEFT', communityMetadata: { linkedParentChatId: 'community@g.us' } }
+    })));
+    db.waMessageSearchDocument.groupBy.mockResolvedValue(['live', 'old'].map(id => ({
+      chatId: id + '@g.us', _count: { _all: 1 }, _min: { timestamp: new Date('2026-09-01') }, _max: { timestamp: new Date('2026-09-01') }
+    })) as never);
+    const result = await service.read(request({ op: 'chats', selection: { unitId: 'scope' } }));
+    expect(communityDirectory).toHaveBeenCalledWith('scope', 'community@g.us', ['live@g.us']);
+    const items = (result as { body: { items: Array<{ id: string; section?: unknown }> } }).body.items;
+    expect(items).toHaveLength(2);
+    expect(items.find(row => row.id === 'live')?.section).toEqual({ id: 'events', label: 'Events', order: 0 });
+    expect(items.find(row => row.id === 'old')?.section).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain('@g.us');
   });
 
   it('returns community labels only for authorized chat rows without exposing WhatsApp addresses', async () => {

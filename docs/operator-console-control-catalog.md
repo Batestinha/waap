@@ -52,6 +52,14 @@ The host resolves the serving bot and profile, labels the plugin, shows which ch
 
 The SDK schemas live in `packages/plugin-sdk/src/console-extensions.ts`. Run the offline browser checks against a built client with `CONTEXTUAL=1 INLINE_PANELS=1 WIDTHS=1440,390 node tests/consoleFlows.cjs dist/operator-console-client`. Set `CHROME_BIN` to a local Chromium executable when needed.
 
+### Community directory
+
+Core API 0.4.1 supports `operatorConsole.communityDirectory: { stateOperation: "communityDirectory" }`. Declare an operator read operation with that name. It runs locally in the community root’s selected profile and receives `{ runtimeBindingId, unitId, input: { rootId, chatIds } }`. It should read saved state only. The optional `host.community-directory.v1` provider implements the `communityDirectory` method for authorized member archive rows using the same inner input.
+
+Return `{ sections: [{ id, label, labelPt?, order?, chatIds }] }`. Use a stable ID and order across batches of up to 1,000 current children. The host ignores extra IDs and repeated assignments. Missing, invalid or ambiguous contributions leave ordinary rows available. The host owns chat access, selection, sort order within sections and the separate former groups fold.
+
+Deploy the `20261222160000_community_membership_intervals` migration before the new account runtime. Membership starts at a complete roster observation. No history is inferred from first contact. The archive access provider must opt in to `host.archive-membership.v2` on its existing service to receive dates, former status and request-local subject numbers. Old providers keep their existing evidence shape.
+
 ## Runtime Planes
 
 Controls and actions are classified into one of these planes:

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CrewInbox, InboxChat } from '../../../../crewInboxContract';
-import { ChatList, chatListEntry } from './ChatList';
+import { ChatList, chatListEntry, directoryRows } from './ChatList';
 import { sessionDrafts } from '../../app/sessionDrafts';
 
 const chat: InboxChat = {
@@ -64,4 +64,18 @@ it('keeps the open chat in the archived fold alone and restores the active row o
       selectedId: person.id, blocks: [{ type: 'chat', chat: expect.objectContaining({ id: person.id, archived }) }]
     }));
   }
+});
+
+it('merges current and live links once, keeps former rows separate and searches inside categories', () => {
+  const section = { id: 'trips', label: 'Excursions', order: 1 };
+  const block = { root: { ...chat, id: 'root', kind: 'community' as const }, children: [{ ...chat, section }],
+    former: [{ label: 'Former groups', chats: [{ ...chat, id: 'old', former: true }] }] };
+  const links = [{ chatId: chat.id, displayName: 'Weekend' }, { chatId: 'old', displayName: 'Old' },
+    { chatId: 'new', displayName: 'Day trips', section }];
+  const rows = directoryRows(block, links, 'az', '');
+  expect(rows.children.map(row => row.id)).toEqual(['new', chat.id]);
+  expect(rows.children[0]?.openable).toBe(false);
+  expect(rows.former[0]?.chats.map(row => row.id)).toEqual(['old']);
+  expect(directoryRows(block, links, 'az', 'excursion').children).toHaveLength(2);
+  expect(directoryRows(block, links, 'az', 'weekend').former).toEqual([]);
 });
