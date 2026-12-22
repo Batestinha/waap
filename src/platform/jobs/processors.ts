@@ -128,7 +128,7 @@ async function main(): Promise<void> {
     privateChatAliases
   });
   identityAddresses.bindSource(runtimeTransport);
-  if (!workerChannel && process.env.WAAP_PLUGIN_WORKERS === '1') {
+  if (!workerChannel && process.env.PLUGIN_RUNTIME_WORKERS === '1') {
     return supervise({ entry: __filename, config, db: prisma, transport: runtimeTransport,
       activate: priority => { declaresQueuePriority = id => priority.has(id); } });
   }
