@@ -369,7 +369,7 @@ export interface DispatchPluginJobInput {
   groupWid?: string | undefined;
   runAt?: Date | undefined;
   receivedAt?: Date | undefined;
-  queuedJob?: { id: string; timestamp: number; bindingId: string } | undefined;
+  queuedJob?: { assistance?: import('../../../../packages/plugin-sdk/src/jobs').CrewJobAssistance | undefined; id: string; timestamp: number; bindingId: string } | undefined;
 }
 
 interface OperationalReplay {
@@ -1140,7 +1140,7 @@ export class PluginEventDispatcher {
       targetJobName: input.jobName,
       ...(groupJob && !replay && operational ? {
         workKey: 'job:' + groupJob.bindingId + ':' + groupJob.id + ':' + groupJob.timestamp,
-        recovery: (pluginId: string): OperationalRecovery => ({ kind: 'job', jobId: groupJob.id, queuedAt: groupJob.timestamp, pluginId })
+        recovery: (pluginId: string): OperationalRecovery => ({ kind: 'job', ...(groupJob.assistance ? { assistance: groupJob.assistance } : {}), jobId: groupJob.id, queuedAt: groupJob.timestamp, pluginId })
       } : {}),
       throwOnHookError: true,
       ...(replay ? { operationalReplay: true } : {}),

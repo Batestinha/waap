@@ -1,3 +1,4 @@
+import { assistanceFixture } from './support/crewAssistanceFixture';
 import { GroupManager } from '../src/platform/governance/groups/groupManager';
 import type { TopologyCoverageProvider } from '../src/platform/governance/groups/topologyCoverage';
 import { resolveSettingsPanel } from '../src/platform/operatorConsole/pluginExtensionContext';
@@ -118,6 +119,7 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect(added).toBe(0);
       await expect(repairCoverage(db, request, bridge)).rejects.toThrow('not confirmed');
       expect(added).toBe(1);
+      await assistanceFixture(db, target.id);
       const role = { action: 'role' as const, unitId: 'one', botId: 'b', revision: 1 };
       await expect(edit({ ...role, profileId: two.owner.defaultProfileId })).rejects.toThrow();
       await edit({ action: 'newProfile', unitId: 'one', revision: 1, source: one.owner.defaultProfileId, name: 'Events' });

@@ -249,6 +249,13 @@ export function resolvePaceRule(method: RoutedTransportMethodName | ControlName,
   return rule.lane === 'by-arguments' ? rule.resolve(args) : rule;
 }
 
+// A membership mutation needs fresh participant evidence before and after the write.
+// This only changes cache selection. The same governor and account budgets apply.
+const freshEvidence = new AsyncLocalStorage<boolean>();
+export function withFreshGroupEvidence<T>(read: () => T): T {
+  return freshEvidence.run(true, read);
+}
+
 const tierContext = new AsyncLocalStorage<PaceTier>();
 
 /**
@@ -430,7 +437,7 @@ export class PaceGate {
       };
       const live = () => this.options.governor.run(method as RoutedTransportMethodName, operation, runOptions);
       const chatId = typeof args[0] === 'string' ? args[0] : undefined;
-      if (chatId && this.options.snapshots && CACHED_READ_SET.has(method) && whatsmeowRead(args[1])) {
+      if (chatId && this.options.snapshots && CACHED_READ_SET.has(method) && whatsmeowRead(args[1]) && !freshEvidence.getStore()) {
         return this.cachedRead(method as CachedGroupRead, chatId, live);
       }
       const isRead = rule.paceClass ? rule.paceClass === 'lookup'

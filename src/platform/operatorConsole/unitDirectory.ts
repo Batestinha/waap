@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { CREWS_SETTING_KEY, readCrews } from '../governance/crews/crewRegistry';
 import { blockingRestriction } from '../transport/accountRestrictions';
-import { projectUnit, serving } from '../governance/units/authority';
+import { chatLifecycle, departureReason } from '../governance/units/chatDepartures';
+import { activeUnit, projectUnit, serving } from '../governance/units/authority';
 import { activate } from '../governance/units/migration';
 import { copyProfileIn } from '../bots/botService';
 
@@ -11,6 +12,8 @@ const name = z.string().trim().min(1).max(100);
 const party = z.union([z.object({ crewId: id }).strict(), z.object({ soloBotId: id }).strict()]);
 const base = { unitId: id, revision: z.number().int().positive() };
 export const unitChange = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('assistancePolicy'), ...base, policy: z.enum(['APPROVAL','MEMBERSHIP','ADMIN']), confirm: z.literal(true) }).strict(),
+  z.object({ action: z.literal('assistanceDecision'), ...base, requestId: id, version: z.number().int().positive(), approve: z.boolean(), confirm: z.literal(true) }).strict(),
   z.object({ action: z.literal('selfChat'), ...base, enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('personal'), identityId: id, name: name.optional(), party }).strict(),
   z.object({ action: z.literal('createUnit'), kind: z.enum(['SHARED','SERVICE']), name, party }).strict(),
@@ -33,7 +36,7 @@ export const unitChange = z.discriminatedUnion('action', [
 ]);
 
 export async function unitDirectory(db: Prisma.TransactionClient) {
-  const [document, bots, units, groups, retired] = await Promise.all([
+  const [document, bots, units, groups, retired, requests, history] = await Promise.all([
     readCrews(db),
     db.bot.findMany({ select: { id: true, name: true, memberships: true, account: { select: {
       retiredAt: true, restrictions: true, runtimeBinding: { select: { id: true, desiredRunning: true, whatsAppSession: { select: { state: true } } } }
@@ -45,34 +48,52 @@ export async function unitDirectory(db: Prisma.TransactionClient) {
       whatsAppDeparture: true, managementMode: true, communityMetadata: { select: { isCommunity: true, linkedParentChatId: true } },
       capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true, botIsAdmin: true,
         canSend: true, canAddMembers: true, canPromoteDemote: true, checkedAt: true } } } }),
-    db.dismantledChat.findMany({ select: { chatId: true } })
+    db.dismantledChat.findMany({ select: { chatId: true } }),
+    db.crewAssistance.findMany({ where: { expiresAt: { gt: new Date() },
+      status: { notIn: ['Covered', 'Cancelled', 'Closed', 'Scheduled'] } }, orderBy: { updatedAt: 'desc' } }),
+    db.crewAssistance.findMany({ where: { status: { in: ['Covered','Cancelled','Closed'] } }, orderBy: { updatedAt: 'desc' }, take: 100 })
   ]);
   const crews = document.crews.map(c => ({ id: c.id, name: c.name || bots.filter(b => b.memberships.some(m => m.crewId === c.id)).map(b => b.name).join(' + ') || 'Crew' }));
   const managed = units.flatMap(u => {
     const owner = u.authority;
     if (!owner) return [];
-    const chats = u.chats.map(c => ({ ...c, name: groups.find(g => g.chatId === c.chatId)?.displayName || c.chatId }));
-    const members = bots.filter(b => b.id === owner.soloBotId || b.memberships.some(m => m.crewId === owner.crewId)).map(b => {
+    const responsibleBots = bots.filter(b => b.id === owner.soloBotId || b.memberships.some(m => m.crewId === owner.crewId));
+    const bindings = new Set(responsibleBots.map(b => b.account.runtimeBinding?.id));
+    const chats = u.chats.map(c => {
+      const rows = groups.filter(g => g.chatId === c.chatId && bindings.has(g.runtimeBindingId));
+      return { ...c, name: rows[0]?.displayName || c.chatId, lifecycle: chatLifecycle(rows, retired.some(r => r.chatId === c.chatId)) };
+    });
+    const duties = [...requests, ...history].filter(r => r.unitId === u.id && r.crewId === owner.crewId).map(r => ({
+      id: r.id, kind: r.kind, status: r.status, reason: r.reason, required: r.required, version: r.version,
+      target: bots.find(b => b.id === r.targetId)?.name, via: bots.find(b => b.id === r.viaId)?.name, operation: r.operation,
+      updatedAt: r.updatedAt, chat: chats.find(c => c.chatId === r.chatId)?.name,
+      current: activeUnit(owner) && r.revision === owner.revision && (!r.chatId || chats.some(c => c.chatId === r.chatId && c.lifecycle === 'Current'))
+        && !['Cancelled','Closed','Covered'].includes(r.status)
+    }));
+    const gaps = duties.filter(d => d.current && d.required && !['Preparing assistance','Verifying'].includes(d.status)).length;
+    const members = responsibleBots.map(b => {
       const binding = b.account.runtimeBinding;
       const specialist = owner.specialists.find(s => s.botId === b.id);
       const ready = !!binding?.desiredRunning && binding.whatsAppSession.state === 'READY' && !b.account.retiredAt && !blockingRestriction(b.account.restrictions);
       const coverage = chats.map(c => {
         const g = groups.find(g => g.chatId === c.chatId && g.runtimeBindingId === binding?.id);
         const cap = g?.capabilitySnapshots[0];
-        const status = retired.some(r => r.chatId === c.chatId) ? 'Retired' :
-          g?.standsAside || g?.enrollmentStatus === 'IGNORED' ? 'Excluded' : g?.whatsAppDeparture || g?.enrollmentStatus === 'LEFT' ? 'Departed' :
+        const departure = departureReason(g);
+        const status = c.lifecycle === 'Dismantled' ? 'Dismantled' :
+          g?.standsAside || g?.enrollmentStatus === 'IGNORED' ? 'Excluded' : departure === 'removed' ? 'Removed' :
+          departure === 'left' ? 'Left' : departure ? 'Reason unknown' : c.lifecycle === 'Former' ? 'Former' :
           !ready ? 'Disconnected or restricted' : !cap ? 'Unchecked' : !cap.botIsMember ? 'Missing membership' :
           g?.enrollmentStatus !== 'ENROLLED' ? 'Not enrolled' : g.managementMode === 'MANAGE' && !cap.botIsAdmin ? 'Needs admin' :
           !cap.canSend ? 'Cannot send' : 'Complete';
-        return { chatId: c.chatId, name: c.name, status, cap };
+        return { chatId: c.chatId, name: c.name, lifecycle: c.lifecycle, status, cap };
       });
       return { botId: b.id, name: b.name, bindingId: binding?.id, ready, specialist: !!specialist,
         profileId: specialist?.profileId ?? owner.defaultProfileId, coverage,
-        gaps: coverage.length ? coverage.filter(c => c.status !== 'Complete').length : Number(!ready) };
+        gaps: 0 };
     });
     return [{ id: u.id, name: u.name, kind: u.kind, ownerIdentityId: u.ownerIdentityId, rootChatId: u.rootChatId, chats, owner: { ...owner, acceptStrangers: owner.admission === 'OPEN' }, members,
       responsible: crews.find(c => c.id === owner.crewId)?.name ?? members[0]?.name ?? 'Review responsibility',
-      gaps: members.reduce((n, m) => n + m.gaps, 0), profiles: u.profiles.map(p => ({ id: p.profileId, name: p.profile.name,
+      gaps, duties, profiles: u.profiles.map(p => ({ id: p.profileId, name: p.profile.name,
         importedFrom: p.importedFrom, retired: p.retired })) }];
   });
   const assigned = new Set(managed.flatMap(u => u.chats.map(c => c.chatId)));
@@ -149,6 +170,22 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
       throw new Error('Choose a service or shared unit.');
     if (owner.state === 'ARCHIVED' && input.action !== 'lifecycle') throw new Error('Restore this unit first.');
     switch (input.action) {
+      case 'assistanceDecision': {
+        if (!owner.crewId || !activeUnit(owner)) throw new Error('Review unit responsibility.');
+        const result = await tx.crewAssistance.updateMany({ where: { id: input.requestId, unitId, crewId: owner.crewId,
+          revision, version: input.version, status: 'Approval required', expiresAt: { gt: new Date() }, proposal: { not: null } },
+          data: { actor, status: input.approve ? 'Preparing assistance' : 'Declined',
+            approved: input.approve ? (await tx.crewAssistance.findUniqueOrThrow({ where: { id: input.requestId } })).proposal : null,
+            version: { increment: 1 }, nextAt: new Date() } });
+        if (!result.count) throw new Error('The request changed. Refresh coverage.');
+        await tx.operatorConsoleNotification.updateMany({ where: { sourceKind: 'crew.assistance',
+          sourceId: input.requestId, resolvedAt: null }, data: { resolvedAt: new Date() } });
+        return audit(unitId);
+      }
+      case 'assistancePolicy':
+        if (!owner.crewId || !['COMMUNITY','GROUP'].includes(unit.kind)) throw new Error('Choose a crew-managed group or community.');
+        patch.assistancePolicy = input.policy;
+        break;
       case 'lifecycle': {
         if (unit.kind === 'BOT') throw new Error('Use bot runtime controls to stop a bot.');
         if (input.startsAt && input.endsAt && Date.parse(input.startsAt) >= Date.parse(input.endsAt))
@@ -243,58 +280,11 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         if (input.privateReadReceipts !== undefined) patch.privateReadReceipts = input.privateReadReceipts;
         patch.publicName = input.publicName;
     }
+    if (input.action === 'handover') patch.assistancePolicy = 'APPROVAL';
     await tx.unitAuthority.update({ where: { unitId, revision }, data: patch });
     if (['role','defaultProfile','handover','lifecycle','grant','admission','link'].includes(input.action)) await projectUnit(tx, unitId);
     return audit(unitId);
   }, { isolationLevel: 'Serializable', timeout: 30000 });
 }
 
-const liveDetail = z.object({
-  observedAt: z.string(), capabilities: z.object({ canAddMembers: z.boolean(), canPromoteDemote: z.boolean() }),
-  participants: z.array(z.object({ identityId: id, wid: id, isAdmin: z.boolean(), isSuperAdmin: z.boolean().optional() })),
-  liveError: z.undefined().optional()
-});
-export async function repairCoverage(db: PrismaClient, raw: unknown, operations: {
-  groupLiveDetail(input: unknown): Promise<unknown>;
-  addWhatsappGroupParticipants(input: unknown): Promise<unknown>;
-  setWhatsappGroupParticipantAdmin(input: unknown): Promise<unknown>;
-}) {
-  const request = z.object({ ...base, chatId: id, botId: id, via: id, confirm: z.literal(true),
-    action: z.literal('repair'), operation: z.enum(['add','promote','refresh']) }).strict().parse(raw);
-  const check = async () => {
-    const pool = await serving(db, request.unitId);
-    const via = pool?.members.find(m => m.botId === request.via);
-    const target = pool?.members.find(m => m.botId === request.botId);
-    if (!pool || pool.owner.revision !== request.revision || !via?.bindingId || !target?.bindingId ||
-        !await db.unitChat.count({ where: { unitId: request.unitId, chatId: request.chatId } }) ||
-        await db.dismantledChat.count({ where: { chatId: request.chatId } })) throw new Error('Review current responsibility and coverage.');
-    const account = await db.whatsAppAccount.findFirstOrThrow({ where: { bot: { id: target.botId }, retiredAt: null } });
-    if (!account.wid || !account.identityId) throw new Error('Verify the linked account first.');
-    const sender = await db.groupRegistry.findFirstOrThrow({ where: { runtimeBindingId: via.bindingId, chatId: request.chatId,
-      enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null, binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } } },
-      select: { binding: { select: { account: { select: { restrictions: true } } } } } });
-    if (blockingRestriction(sender.binding.account.restrictions)) throw new Error('The selected sender is restricted.');
-    return { runtimeBindingId: via.bindingId, chatId: request.chatId, identityId: account.identityId, wid: account.wid };
-  };
-  const { identityId, wid, ...route } = await check();
-  const inspect = async () => {
-    const live = liveDetail.parse(await operations.groupLiveDetail(route));
-    const member = live.participants.find(p => p.identityId === identityId);
-    return { member, admin: !!(member?.isAdmin || member?.isSuperAdmin), capabilities: live.capabilities };
-  };
-  const before = await inspect();
-  if (request.operation !== 'refresh') {
-    const current = await check();
-    if (current.identityId !== identityId || current.runtimeBindingId !== route.runtimeBindingId || current.wid !== wid)
-      throw new Error('Linked accounts changed. Review the repair.');
-    if (request.operation === 'add' && !before.member && before.capabilities.canAddMembers)
-      await operations.addWhatsappGroupParticipants({ ...route, participantWids: [wid] });
-    else if (request.operation === 'promote' && before.member && !before.admin && before.capabilities.canPromoteDemote)
-      await operations.setWhatsappGroupParticipantAdmin({ ...route, participantWid: before.member.wid, admin: true });
-    else throw new Error('Membership or privileges changed. Review in WhatsApp.');
-  }
-  const after = request.operation === 'refresh' ? before : await inspect();
-  if ((request.operation === 'add' && !after.member) || (request.operation === 'promote' && !after.admin))
-    throw new Error('WhatsApp has not confirmed the change. Check pending invitations before retrying.');
-  return { member: !!after.member, admin: after.admin };
-}
+export { repairCoverage } from '../governance/crews/crewAccess';

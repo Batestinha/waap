@@ -1,4 +1,16 @@
+/**
+ * Estimates for one idempotent scheduled step. A transferable step must be safe to run
+ * on another serving bot of this unit, with its own sender, profile and permissions.
+ * This never delegates an active conversation or grants plugin capabilities.
+ */
+export interface CrewJobAssistance {
+  transferable: boolean;
+  calls?: number | undefined;
+  deadline?: string | undefined;
+}
+
 export interface PluginJobInput {
+  assistance?: CrewJobAssistance | undefined;
   jobName: string;
   /** User-visible continuation work may retain interactive queue priority after a delay. */
   executionClass?: 'interactive' | 'maintenance' | undefined;

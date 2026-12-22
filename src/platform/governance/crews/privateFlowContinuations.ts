@@ -1,3 +1,5 @@
+import { activeUnit } from '../units/authority';
+import { blockingRestriction } from '../../transport/accountRestrictions';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type FlowContinuation, type FlowSession, type PrismaClient } from '@prisma/client';
 import type { PaceOutlook, PaceOutlookReader } from '../../transport/paceOutlook';
@@ -32,6 +34,7 @@ type Tx = Prisma.TransactionClient;
 type Session = FlowSession;
 interface Candidate { id: string; account: string; label: string; ready: boolean; known: boolean; chatId: string }
 interface Options {
+  blocked?(unitId: string, sessionId: string, deadline: Date): Promise<void>;
   outlook: PaceOutlookReader;
   portable(session: Session): Promise<boolean>;
   wake(binding: string, key: string): Promise<void>;
@@ -52,7 +55,7 @@ export class PrivateFlowContinuations {
   private async audience(db: Tx, session: Session) {
     if (!session.unitId || !session.ownerPluginId) return;
     const authority = await db.unitAuthority?.findUnique({ where: { unitId: session.unitId } });
-    if (authority && !authority.crewId) return;
+    if (authority && (!authority.crewId || !activeUnit(authority))) return;
     const role = crewRoleOf(await readCrews(db), session.runtimeBindingId, authority?.crewId ?? undefined);
     if (!role) return;
     const members = crewMembers(role.crew);
@@ -103,9 +106,10 @@ export class PrivateFlowContinuations {
     const originalChat = session.conversationChatId ?? session.chatId;
     if (!aliases.includes(originalChat)) return;
     const bindings = await db.runtimeBinding.findMany({ where: { id: { in: [...eligible, session.runtimeBindingId] } },
-      select: { id: true, displayName: true, whatsAppAccountId: true, desiredRunning: true, whatsAppSession: { select: { state: true } } } });
+      select: { id: true, displayName: true, whatsAppAccountId: true, desiredRunning: true, account: { select: { retiredAt: true, restrictions: true } }, whatsAppSession: { select: { state: true } } } });
     const candidates = await Promise.all(bindings.map(async binding => {
       const source = binding.id === session.runtimeBindingId;
+      if (binding.account?.retiredAt || blockingRestriction(binding.account?.restrictions ?? [])) return;
       const prior = await db.waMessage.findFirst({
         where: { runtimeBindingId: binding.id, chatId: source ? originalChat : { in: aliases }, fromMe: false, archiveDisposition: 'user_content' },
         orderBy: [{ timestamp: 'desc' }, { id: 'desc' }], select: { chatId: true }
@@ -165,6 +169,8 @@ export class PrivateFlowContinuations {
     const best = peers.filter(({ forecast }) => (forecast.pausedUntil ?? 0) <= now
       && forecast.doneAt < Math.min(source.ready ? original.doneAt : Infinity, session.expiresAt.getTime()))
       .sort((a, b) => a.forecast.doneAt - b.forecast.doneAt || a.row.id.localeCompare(b.row.id))[0]?.row;
+    if (!best && (!source.ready || original.doneAt >= session.expiresAt.getTime()))
+      await this.options.blocked?.(session.unitId!, session.id, session.expiresAt);
     if (!best || this.binding !== best.id) return;
     const invite = source.ready && source.known && original.startAt <= now + MINUTE ? source : best;
     const id = randomUUID();

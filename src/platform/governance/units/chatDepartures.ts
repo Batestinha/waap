@@ -16,3 +16,17 @@ export async function dismantledChats(db: Pick<PrismaClient, 'dismantledChat'>, 
   return new Map(records.map(row => [row.chatId, { at: row.dismantledAt, bindingId: row.runtimeBindingId,
     via: row.via === 'community' ? 'community' : 'group' }]));
 }
+
+type Observation = { enrollmentStatus: string; whatsAppDeparture?: string | null };
+export function departureReason(row?: Observation) {
+  if (row?.whatsAppDeparture === 'REMOVED') return 'removed' as const;
+  if (row?.whatsAppDeparture === 'LEFT') return 'left' as const;
+  if (row?.whatsAppDeparture || row?.enrollmentStatus === 'LEFT') return 'unknown' as const;
+  return undefined;
+}
+
+export function chatLifecycle(rows: Observation[], dismantled: boolean) {
+  if (dismantled) return 'Dismantled';
+  if (rows.some(row => row.enrollmentStatus === 'ENROLLED' && !departureReason(row))) return 'Current';
+  return rows.some(departureReason) ? 'Former' : 'Unverified';
+}

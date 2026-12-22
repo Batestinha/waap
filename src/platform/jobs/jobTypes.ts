@@ -6,6 +6,7 @@ export const JOB_TYPES = [
   'eventAnnouncement.sync',
   'workflow.reconcile',
   'outbox.send',
+  'crew.assist',
   'group.capabilityCheck',
   'group.communityChild',
   'archive.recover',
@@ -27,10 +28,12 @@ export interface BotJobPayloads {
   'workflow.reconcile': { runId: string; expectRevision?: number | undefined };
   'outbox.send': { limit?: number };
   'group.communityChild': import('../governance/groups/crewChildCoverage').ChildCoverageRequest;
+  'crew.assist': { requestId: string };
   'group.capabilityCheck': { chatId: string };
   'contacts.refresh': Record<string, never>;
   'languagePack.prepare': { revisionId: string };
   'plugin.job': {
+    assistance?: import('../../../packages/plugin-sdk/src/jobs').CrewJobAssistance | undefined;
     commandConversation?: import('../../../packages/plugin-sdk/src/command-interaction').CommandConversationContext | undefined;
     pluginId: string;
     jobName: string;

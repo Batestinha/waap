@@ -4,6 +4,20 @@ import { enqueuePluginJob } from '../../src/platform/jobs/queue';
 import { OUTBOX_WAKE_JOB_NAME } from '../../src/platform/outbox/outboxDeliveryQueue';
 
 describe('plugin jobs', () => {
+  it('validates assistance before replacing a retained job or scheduling work', async () => {
+    const queue = { add: vi.fn(), getJob: vi.fn() };
+    const input = { pluginId: 'test.plugin', jobName: 'digest', payload: {}, unitId: 'unit', groupWid: 'one@g.us',
+      replaceRetainedTerminalJob: true, dedupeKey: 'one', assistance: { transferable: true, calls: 0 } };
+    await expect(enqueuePluginJob(queue as never, input)).rejects.toThrow();
+    expect(queue.getJob).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+    input.assistance.calls = 3;
+    await enqueuePluginJob(queue as never, input);
+    expect(queue.add).toHaveBeenCalledWith('plugin.job', expect.objectContaining({
+      payload: expect.objectContaining({ assistance: input.assistance })
+    }), expect.anything());
+  });
+
   it('enqueuePluginJob creates plugin.job entries with dedupe keys', async () => {
     const queue = { add: vi.fn().mockResolvedValue(undefined) };
     const runAt = new Date(Date.now() + 60_000);

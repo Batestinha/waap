@@ -93,6 +93,32 @@ describe('operational group recovery', () => {
     expect(fixture.db.operationalWork.updateMany).not.toHaveBeenCalled();
   });
 
+  it('prefers earlier completion for a portable job even when both accounts can start now', async () => {
+    const f = setup();
+    const assist = vi.fn();
+    const assignments = new OperationalAssignments(f.db as unknown as PrismaClient, servingBinding,
+      async (account, _lane, calls, at) => ({ startAt: at, doneAt: at + (account === 'account' ? 10000 : 1000) * (calls - 1), queued: 0 }),
+      undefined, assist);
+    const [route] = (await assignments.routes(chatId))!;
+    route!.managed = true;
+    route!.candidates[0]!.profileId = 'profile';
+    route!.candidates.push({ ...route!.candidates[0]!, bindingId: observedBinding, accountId: 'peer', preferred: false });
+    const input = { kind: 'job' as const, jobId: 'job', queuedAt: +now, pluginId, assistance: { transferable: true, calls: 5 } };
+    expect((await assignments.claim(route!, 'step', { input })).reason).toBe('other_responder');
+    expect(assist).toHaveBeenCalledWith(route, 'step');
+    expect(f.db.operationalWork.updateMany).not.toHaveBeenCalled();
+    input.assistance.transferable = false;
+    expect((await assignments.claim(route!, 'pinned', { input })).reason).toBe('acquired');
+  });
+
+  it('recovers explicitly transferable job steps on an eligible peer', async () => {
+    const f = setup();
+    f.work.recoveryJson = { kind: 'job', jobId: 'job', queuedAt: +now, pluginId, assistance: { transferable: true } };
+    const run = vi.fn(async () => {});
+    await f.assignments.recover(async () => run);
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it('uses assignments even with the retired profile switch set to false', async () => {
     const fixture = setup();
     fixture.v2 = false;

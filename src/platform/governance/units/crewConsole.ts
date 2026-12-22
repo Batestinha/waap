@@ -1,6 +1,6 @@
 import { Prisma, EnrollmentStatus, KnownAccessSourceKind, UnitKind, WhatsAppGroupDeparture, type PrismaClient } from '@prisma/client';
 import { readCrews } from '../crews/crewRegistry';
-import { dismantledChats, type ChatDismantle } from './chatDepartures';
+import { chatLifecycle, departureReason, dismantledChats, type ChatDismantle } from './chatDepartures';
 import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks, type ChatFixtureStatus } from './chatFixtures';
 import type { PrivateContextSource } from './privateContextResolver';
 
@@ -22,7 +22,7 @@ export interface ConsoleChatCell {
   profile: { id: string; name: string; follows: boolean } | null;
   acts: boolean;
   /** 12-10: how a bot that was here is gone: it left, was removed, or dismantled the group first. */
-  departure: 'left' | 'removed' | 'dismantled' | null;
+  departure: 'left' | 'removed' | 'unknown' | 'dismantled' | null;
 }
 
 export interface ConsoleChat {
@@ -111,15 +111,13 @@ const GROUP_ROW_SELECT = { runtimeBindingId: true, chatId: true, displayName: tr
 function cellFor(group: GroupRow | undefined, dismantle?: ChatDismantle | undefined): ConsoleChatCell {
   if (!group) return { present: false, standsAside: false, profile: null, acts: false, departure: null };
   const link = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0];
-  const present = !dismantle && group.enrollmentStatus === EnrollmentStatus.ENROLLED;
-  const gone = group.enrollmentStatus === EnrollmentStatus.LEFT;
+  const present = !dismantle && !departureReason(group) && group.enrollmentStatus === EnrollmentStatus.ENROLLED;
   return {
     present, canSend: group.capabilitySnapshots?.[0]?.canSend,
     standsAside: group.standsAside,
     profile: link ? { id: link.botProfileId, name: link.botProfile.name, follows: !link.directlyAttached } : null,
     acts: present && !group.standsAside && Boolean(link),
-    departure: dismantle?.bindingId === group.runtimeBindingId ? 'dismantled' : !gone ? null
-        : group.whatsAppDeparture === WhatsAppGroupDeparture.REMOVED ? 'removed' : 'left'
+    departure: dismantle?.bindingId === group.runtimeBindingId ? 'dismantled' : departureReason(group) ?? null
   };
 }
 
@@ -153,7 +151,7 @@ function consoleChat(input: { chatId: string; origin: string | null; members: nu
     origin: input.origin,
     members: input.members,
     cells,
-    former: Boolean(input.dismantle) || (!Object.values(cells).some((cell) => cell.present) && Object.values(cells).some((cell) => cell.departure !== null)),
+    former: ['Former', 'Dismantled'].includes(chatLifecycle(input.copies.filter(c => input.ids.includes(c.runtimeBindingId)), !!input.dismantle)),
     dismantled: input.dismantle ? { at: input.dismantle.at.toISOString(), bindingId: input.dismantle.bindingId, via: input.dismantle.via } : null,
     fixture: input.fixture
   };

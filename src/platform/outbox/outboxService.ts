@@ -131,6 +131,7 @@ export type OutboxDeliveryTurnResult =
     };
 
 export interface OutboxServiceOptions {
+  privateDeadlineMissed?: (unitId: string, id: string, deadline: Date) => Promise<void>;
   allowContinuationOffer?: (id: string, chatId: string) => Promise<boolean>;
   allowPluginDelivery?: (guard: NonNullable<Extract<OutboxPayload, { kind: 'text' }>['deliveryGuard']>, recipient: string) => Promise<boolean>;
   /** Worker bots: picks and reserves the crew member that sends a background private text (see CrewPrivateDelivery). */
@@ -164,6 +165,7 @@ export class OutboxService {
   private readonly now: () => Date;
   private readonly allowContinuationOffer: OutboxServiceOptions['allowContinuationOffer'];
   private readonly allowPluginDelivery: OutboxServiceOptions['allowPluginDelivery'];
+  private readonly privateDeadlineMissed: OutboxServiceOptions['privateDeadlineMissed'];
   private readonly crewRoute: OutboxServiceOptions['crewRoute'];
   private readonly wake?: ((input: { outboxId: string; reason: string }) => Promise<void>) | undefined;
 
@@ -175,6 +177,7 @@ export class OutboxService {
   ) {
     this.allowContinuationOffer = options.allowContinuationOffer;
     this.allowPluginDelivery = options.allowPluginDelivery;
+    this.privateDeadlineMissed = options.privateDeadlineMissed;
     this.crewRoute = options.crewRoute;
     this.now = options.now ?? (() => new Date());
     this.wake = options.wake;
@@ -494,6 +497,8 @@ export class OutboxService {
       ? 'Private message passed its deliver-by time while held; posted in the group as a mention instead.'
       : 'Private message passed its deliver-by time while held; dropped.';
     await this.db.outboxMessage.update({ where: { id: row.id }, data: { status: OutboxStatus.FAILED, nextAttemptAt: null, lastError: error } });
+    if (!fallback && payload.deliveryGuard && held.audience !== 'group')
+      await this.privateDeadlineMissed?.(payload.deliveryGuard.unitId, row.id, deadline).catch(() => undefined);
     await this.audit.record({
       action: 'outbox.private_message_expired',
       targetJson: { outboxId: row.id, chatId: row.chatId },

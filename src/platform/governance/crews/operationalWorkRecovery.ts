@@ -8,6 +8,10 @@ const archiveReference = {
   bodyHash: z.string().length(64),
   observedAt: z.string().datetime()
 };
+export const assistanceHints = z.object({
+  transferable: z.boolean(), deadline: z.string().datetime({ offset: true }).optional(),
+  calls: z.number().int().min(1).max(10000).optional()
+}).strict();
 const plugin = z.string().min(1).max(160);
 const participantEvent = z.object({
   id: z.string().min(1).max(512),
@@ -23,7 +27,7 @@ export const operationalRecoverySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('command'), ...archiveReference, command: z.string().max(256), pluginId: plugin.optional() }),
   z.object({ kind: z.literal('message'), ...archiveReference, pluginId: plugin }),
   z.object({ kind: z.literal('participant'), event: participantEvent, observedAt: z.string().datetime(), pluginId: plugin }),
-  z.object({ kind: z.literal('job'), jobId: z.string().min(1).max(512), queuedAt: z.number().int().positive(), pluginId: plugin })
+  z.object({ kind: z.literal('job'), assistance: assistanceHints.optional(), jobId: z.string().min(1).max(512), queuedAt: z.number().int().positive(), pluginId: plugin })
 ]);
 export type OperationalRecovery = z.infer<typeof operationalRecoverySchema>;
 export type OperationalArchivedWork = Extract<OperationalRecovery, { kind: 'command' | 'message' }>;
