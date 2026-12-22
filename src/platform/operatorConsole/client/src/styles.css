@@ -1261,6 +1261,28 @@ select {
   background: var(--console-surface);
 }
 
+.structured-list-frame {
+  container: structured-editor / inline-size;
+}
+
+.structured-timeline {
+  container: timeline / inline-size;
+}
+
+/* A desktop chat may expose only a narrow settings pane. */
+@container timeline (max-width: 700px) {
+  .structured-timeline-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .structured-timeline-editor {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    min-width: 0;
+    padding: 12px;
+  }
+}
+
 .structured-timeline-inline-editor {
   margin-top: 8px;
   padding: 12px;

@@ -45,3 +45,17 @@
     border-radius: 0;
   }
 }
+
+@media (min-width: 851px) {
+  @container structured-editor (max-width: 740px) {
+    .flow-split {
+      display: flex;
+      flex-direction: column-reverse;
+      align-items: stretch;
+    }
+    .flow-walk {
+      position: static;
+      max-height: none;
+    }
+  }
+}
