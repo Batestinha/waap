@@ -28,7 +28,7 @@ For Accounts & Devices, Accounts, Device Pool and Numbers are destinations. Over
 
 Use the shared components instead of inserting controls directly into the header. The shell owns placement in `layout/navigationPolicy.ts`. Preserve the active destination, URL, selection and keyboard focus when switching views. For a fixed peer group, Tab enters at the selection, the arrow keys change it and Home and End reach the boundaries.
 
-Run `tests/consoleNavigationPolicy.test.ts` and the DEVICE_POOL, HEADER_ALIGNMENT, SWITCHER, UNIT_DIRECTORY, WAAPS_STORE and LAYOUT_AUDIT scenarios in `tests/consoleFlows.cjs`. Verify wide and narrow layouts, including the sidebar, long names, focus return and direct links to nested panels.
+Run `tests/consoleNavigationPolicy.test.ts` and the PAGE_COMMANDS, DEVICE_POOL, HEADER_ALIGNMENT, SWITCHER, UNIT_DIRECTORY, WAAPS_STORE and LAYOUT_AUDIT scenarios in `tests/consoleFlows.cjs`. Verify wide and narrow layouts, including the sidebar, long names, focus return and direct links to nested panels.
 
 ## Acceptance by workspace
 

@@ -403,11 +403,13 @@ async function run(browser,width,lang){
       if (label === 'New chat') await checkPageAction('Sync chats and contacts');
       if (label === 'Attention options') await checkPageAction('Refresh');
       if (shots) await page.screenshot({path: shots + '/commands-' + label.replaceAll(' ', '-') + '-' + width + '.png'});
-      if (label === 'Create a language pack' || label === 'Add plugin source') {
+      if (label !== 'Attention options') {
         await page.click('.operator-page-tools [data-primary-action]');
-        await page.waitForSelector('[role=dialog]', {visible:true,timeout:3000});
+        const opened = label === 'New chat' ? 'input[aria-label="Search people and groups"]' :
+          label === 'Connect account' ? '[data-ui=drawer][data-open]' : '[data-ui=modal][data-open]';
+        await page.waitForSelector(opened, {visible:true,timeout:4000});
         await page.keyboard.press('Escape');
-        await page.waitForSelector('[role=dialog]', {hidden:true,timeout:3000});
+        await page.waitForSelector(opened, {hidden:true,timeout:3000});
       }
     }
     assert.deepEqual(errors, []);
