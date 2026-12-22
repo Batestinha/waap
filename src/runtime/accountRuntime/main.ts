@@ -32,6 +32,7 @@ import { createRedisActionIntents } from '../../platform/pluginRuntime/runtime/a
 import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
 import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
+import { exitAfterDisconnect } from '../../platform/db/exitAfterDisconnect';
 import { takeOverStopSignals } from './stopSignals';
 import { qrSessionUpdate } from './qrSessionUpdate';
 import { commandDiscoveryRevision } from '../../platform/nlAssistant/discoveryRevision';
@@ -2006,7 +2007,7 @@ async function main(): Promise<void> {
   };
   process.on('unhandledRejection', (reason) => {
     logger.error({ error: describeRuntimeError(reason) }, 'Unhandled runtime promise rejection');
-    process.exit(1);
+    void exitAfterDisconnect(prisma, 1);
   });
   let worker: Awaited<ReturnType<typeof createBotJobWorker>> | undefined;
   let interactiveMessageOperations = 0;
@@ -4269,7 +4270,7 @@ async function main(): Promise<void> {
       } catch (error) {
         logger.warn({ error: describeRuntimeError(error) }, 'Plugin runtime shutdown did not reach a durable stopped acknowledgement');
       } finally {
-        process.exit(0);
+        await exitAfterDisconnect(prisma, 0);
       }
     })();
   };
@@ -4294,7 +4295,7 @@ void main().catch(async (error) => {
     });
   }
   logger.error({ error: describeRuntimeError(error) }, 'Application failed');
-  process.exit(1);
+  await exitAfterDisconnect(prisma, 1);
 });
 
 function runtimeErrorMessage(error: unknown): string {

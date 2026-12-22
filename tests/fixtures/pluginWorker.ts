@@ -1,4 +1,7 @@
 /** Offline account with a fake transport and real PostgreSQL, DBOS, supervisor, IPC and plugin sessions. */
+import { appendFileSync, readFileSync } from 'node:fs';
+import { exitAfterDisconnect } from '../../src/platform/db/exitAfterDisconnect';
+import { takeOverStopSignals } from '../../src/runtime/accountRuntime/stopSignals';
 import { join } from 'node:path';
 import { PluginManager } from '../../src/platform/pluginRuntime/manager/pluginManager';
 import { PluginRuntimeLoader } from '../../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
@@ -27,10 +30,13 @@ process.env.TEST_WORKER_BINDING = binding;
 const config = { RUNTIME_BINDING_ID: binding, APP_PORT: 0, APP_HOST: '127.0.0.1' } as AppConfig;
 const consumerKey = 'account-runtime:' + binding;
 const queue = createJobQueue(config);
+const backendLog = join(root, 'worker-backends');
 const logger = { info() {}, warn() {} };
 
 async function child() {
   const channel = workerChannel!;
+  const [backend] = await prisma.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+  appendFileSync(backendLog, backend!.pid + '\n');
   const session = await PluginRuntimeActivationSession.begin({
     db: prisma, consumerKey, consumerKind: PluginRuntimeConsumerKind.ACCOUNT_RUNTIME, runtimeBindingId: binding, logger
   });
@@ -39,7 +45,7 @@ async function child() {
   }).loadPlugins();
   const transport = workerTransport(channel);
   channel.handle('operate', async (value: string) => {
-    if (value === 'crash') process.exit(7);
+    if (value === 'crash') process.kill(process.pid, 'SIGKILL');
     if (value === 'limit') {
       await assert.rejects(transport.getGroupParticipants('test'), TransportRateLimitError);
     }
@@ -65,7 +71,9 @@ async function child() {
     await session.markActive(loaded.plugins.map(plugin => plugin.manifest), loaded.skipped);
   } });
   session.startMonitor(() => { throw new Error('Legacy shutdown callback invoked'); }, { pollIntervalMs: 100 });
-  process.once('SIGTERM', () => { void session.markDraining().then(() => process.exit()); });
+  takeOverStopSignals(() => {
+    void session.markDraining().finally(() => exitAfterDisconnect(prisma, 0));
+  });
 }
 
 async function test() {
@@ -95,6 +103,16 @@ async function test() {
       if (Date.now() > end) throw new Error('Timed out waiting for ' + check.toString());
       await sleep(50);
     }
+  }
+  // Each generation records a real PostgreSQL backend. The old binary engines
+  // must release it even when the candidate fails or the worker dies by SIGKILL.
+  async function checkRetirement() {
+    const pids = readFileSync(backendLog, 'utf8').trim().split('\n').map(Number);
+    assert.ok(pids.length > 1 && pids.every(Number.isSafeInteger));
+    await until(async () => {
+      const connected = await prisma.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE datname=current_database()`;
+      return pids.slice(0, -1).every(pid => !connected.some(row => row.pid === pid));
+    });
   }
   assert.equal(await prisma.pluginInstallation.count({ where: { status: { in: ['INSTALLED', 'REMOVING'] } } }), 0,
     'Refusing to run against an existing installation');
@@ -160,8 +178,15 @@ async function test() {
   await until(async () => await prisma.pluginRuntimeDrainAck.count({ where: { consumerKey, stoppedAt: null } }) === 1);
   assert.deepEqual((await versions()).versions, {});
   assert.equal((await manager.remove(pluginId)).kind, 'removed');
+  await checkRetirement();
+  for (let i = 1; i <= 2; i++) {
+    await manager.reload();
+    await until(() => count === 5 + i);
+    await checkRetirement();
+  }
   await assert.rejects(send('crash'));
-  await until(() => count === 6);
+  await until(() => count === 8);
+  await checkRetirement();
   await send('recovered');
   assert.equal(starts, 1);
   assert.equal(stops, 0);

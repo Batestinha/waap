@@ -1,4 +1,5 @@
 import { PluginHandlerInterrupted, TransportIngressClosedError } from '../../transport/transportErrors';
+import { exitAfterDisconnect } from '../../db/exitAfterDisconnect';
 import { fork, type ChildProcess } from 'node:child_process';
 import type { PluginRuntimeRevision, PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../config/runtimeConfig';
@@ -107,8 +108,23 @@ export async function supervise(options: Options) {
     const old = active;
     const ready = deferred();
     const exit = deferred();
+    // On POSIX, the worker and its helpers get a private process group. Normal
+    // retirement signals only Node, so it can still use Prisma while draining.
+    const privateGroup = process.platform !== 'win32';
     const child = fork(options.entry, [], {
+      detached: privateGroup,
       serialization: 'advanced', env: { ...process.env, WAAP_PLUGIN_WORKER: '1', WAAP_PLUGIN_STAGE: target ? String(target.revision) : '' }
+    });
+    // A crash or forced kill skips $disconnect. Reap any remaining helpers at
+    // the leader's exit, before waiting for IPC closure or recording retirement.
+    const group = child.pid;
+    if (privateGroup && group && group > 1) child.once('exit', () => {
+      try { process.kill(-group, 'SIGKILL'); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') {
+          logger.error({ error, group }, 'Failed to stop plugin worker helpers');
+        }
+      }
     });
     const channel = new Channel(child);
     let preparing = false;
@@ -265,7 +281,7 @@ export async function supervise(options: Options) {
       await bounded(Promise.all(workers.map(worker => worker.done)), 16_000, 'Worker shutdown').catch(() => undefined);
       await transport.stop();
       await shutdownDurableJobs();
-    })().catch(error => logger.warn({ error }, 'Bot shutdown failed')).finally(() => process.exit(0));
+    })().catch(error => logger.warn({ error }, 'Bot shutdown failed')).finally(() => exitAfterDisconnect(db, 0));
   });
   void launch();
 }

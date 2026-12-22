@@ -81,6 +81,8 @@ import { recoverStartupJobs } from './startupRecovery';
 import { scheduleContactRefresh } from './contactRefresh';
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { prisma } from '../db/prisma';
+import { exitAfterDisconnect } from '../db/exitAfterDisconnect';
+import { takeOverStopSignals } from '../../runtime/accountRuntime/stopSignals';
 import { operatorBotsOf } from '../governance/operatorBots';
 import { bindMessageSlotDelivery } from '../delivery/deliverMessageSlot';
 import { MessageAttachmentStore } from '../delivery/messageAttachmentStore';
@@ -687,15 +689,14 @@ async function main(): Promise<void> {
       } catch (error) {
         logger.warn({ error }, 'Standalone worker shutdown did not reach a durable stopped acknowledgement');
       } finally {
-        process.exit(0);
+        await exitAfterDisconnect(prisma, 0);
       }
     })();
   };
 
   activePluginRuntime.startMonitor(() => shutdown());
 
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
+  takeOverStopSignals(shutdown);
 }
 
 void main().catch(async (error) => {
@@ -705,6 +706,6 @@ void main().catch(async (error) => {
     });
   }
   logger.error({ error }, 'Worker failed');
-  if (workerChannel) process.exit(1);
+  if (workerChannel) await exitAfterDisconnect(prisma, 1);
   process.exitCode = 1;
 });

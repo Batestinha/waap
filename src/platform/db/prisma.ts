@@ -8,7 +8,8 @@ const globalForPrisma = globalThis as unknown as {
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
-    ...runtimeDatasource(process.env.DATABASE_URL, process.env.WABP_STATISTICS_FIXTURE === 'true'),
+    ...runtimeDatasource(process.env.DATABASE_URL, process.env.WABP_STATISTICS_FIXTURE === 'true',
+      process.env.PLUGIN_RUNTIME_WORKERS === '1'),
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error']
   });
 

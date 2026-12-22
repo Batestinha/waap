@@ -91,7 +91,12 @@ export class Channel {
 }
 
 export const workerChannel = process.send && process.env.WAAP_PLUGIN_WORKER === '1' ? new Channel(process) : undefined;
-if (workerChannel) process.once('disconnect', () => process.exit(1));
+if (workerChannel) process.once('disconnect', () => {
+  // The host may have died, leaving nobody to reap the worker's query engine.
+  void Promise.all([import('../../db/prisma'), import('../../db/exitAfterDisconnect')])
+    .then(([{ prisma }, { exitAfterDisconnect }]) => exitAfterDisconnect(prisma, 1))
+    .catch(() => process.exit(1));
+});
 
 export function deferred<T = void>() {
   let resolve!: (value: T) => void;

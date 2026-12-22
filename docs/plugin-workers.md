@@ -10,7 +10,11 @@ recreates before rollout. A coordinated core release may restart every running
 account even when only one account opts into workers.
 
 Start with a single test account and allow memory for the supervisor and two
-worker processes during replacement. The installed inventory is shared. A
+worker processes during replacement.
+By default each supervisor and worker can open up to four Prisma connections.
+Budget twelve per bot during a swap, plus DBOS, transport and console connections.
+An explicit `connection_limit` on the database URL applies per process.
+The installed inventory is shared. A
 change also reaches other accounts, and older consumers can still restart.
 The console keeps the restart warning while any reported running consumer
 uses the legacy path. A stopped consumer loads the current inventory on startup.
@@ -80,6 +84,7 @@ schema, a separate disposable DBOS database and test Redis. Set
 Run `PLUGIN_WORKER_TEST=1 npx vitest run --maxWorkers=1 tests/pluginWorker.integration.test.ts`. The test writes global installation records
 and must never use a real installation. It uses a fake WhatsApp transport,
 loads real test packages, exercises rollback and queueing, resumes a waiting
-workflow, checks removal receipts and forces a worker crash. Run
+workflow, checks removal receipts and forces a worker crash. It checks PostgreSQL for retained connections
+after repeated reloads and the crash. Run
 `npx vitest run tests/platform/plugins/pluginWorker.test.ts` for the
 in-memory drain and loopback HTTP tests.
