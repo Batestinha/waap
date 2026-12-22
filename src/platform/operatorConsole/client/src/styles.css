@@ -4315,6 +4315,26 @@ button.conversation-preview-message {
 .runtime-details > [data-ui=collapse-item] > [data-ui=collapse-header] { padding:8px 0 0; color:var(--console-text-muted); font-size:12px; }
 .runtime-details [data-ui=collapse-panel] { padding-inline:0; }
 .whatsapp-info-editors { background: transparent; border-color: var(--info-line); }
+/* Short values share the row. Long names and invite URLs get the full next line. */
+.native-control-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding-block: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.native-control-value {
+  min-inline-size: 0;
+  color: var(--console-text-soft);
+  font-weight: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
 .crew-pill { border-radius:var(--console-r-pill); margin-inline-end:4px; background:var(--console-accent-soft); color:color-mix(in srgb, var(--console-accent) 65%, var(--console-text)); border-color:color-mix(in srgb, var(--console-accent) 40%, var(--console-border)); }
 .crew-pill.is-follow { background:transparent; color:var(--console-text-soft); border-style:dashed; border-color:color-mix(in srgb, var(--console-accent) 60%, var(--console-border)); }
 .crew-pill.is-none { background:var(--console-surface-2); color:var(--console-text-soft); border-color:var(--console-border); }

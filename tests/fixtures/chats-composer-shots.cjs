@@ -241,6 +241,11 @@ const shots = [
   ['04-settings-group', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings', 1440, 1250],
   ['05-settings-bots-and-profiles', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=bots', 1440, 1000],
   ['06-settings-community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings', 1440, 1250],
+  ...[1748, 1280, 390, 320].flatMap(width => ['profile', 'groups'].map(info => [
+    '06b-community-' + info + '-' + width,
+    '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings&info=' + info + '&pluginSection=Main+groups',
+    width, width < 768 ? 844 : 1035
+  ])),
   ['07-person-settings-bots', '/chats?runtimeBindingId=mara&chatId=' + W('351910000412@s.whatsapp.net') + '&panel=settings&info=bots', 1440, 1000],
   ['08-sort-menu', '/chats?runtimeBindingId=mara&inbox=list&sort=az', 1440, 1000, ['.chat-list-toolbar button[aria-label^="Sort:"]']],
   ['09-filters-people', '/chats?runtimeBindingId=mara&inbox=list&filter=people', 1440, 1000, ['text/Filters']],
@@ -1525,6 +1530,31 @@ async function checkShot(page, name, click) {
   if (headerState) return checkHeaderShot(page, headerState[1]);
   const messageState = /^\d+-message-actions-(.+)-(?:desktop|phone)$/.exec(name);
   if (messageState) return checkMessageActions(page, messageState[1]);
+  if (name.startsWith('06b-community-')) {
+    const profile = name.includes('-profile-');
+    const selector = profile ? '.whatsapp-info-editors .native-control-heading' : '.chat-panel-list .schema-preference-editor';
+    await page.waitForSelector(selector, { visible: true });
+    await page.evaluate(() => document.fonts.ready);
+    const layout = await page.evaluate(profile => {
+      const row = profile ? document.querySelectorAll('.whatsapp-info-editors .native-control-heading')[1]
+        : document.querySelector('.chat-panel-list .schema-preference-editor').closest('[data-ui="preference-row"]');
+      const label = profile ? row.firstElementChild : row.querySelector('.preference-copy');
+      const editor = profile ? row.lastElementChild : row.querySelector('.schema-preference-editor');
+      row.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const bounds = row.getBoundingClientRect(), copy = label.getBoundingClientRect(), value = editor.getBoundingClientRect();
+      return { overflow: row.scrollWidth - row.clientWidth, width: bounds.width, copy: copy.width, editor: value.width,
+        below: value.top >= copy.bottom - 1, inside: value.left >= bounds.left - 1 && value.right <= bounds.right + 1,
+        text: editor.textContent };
+    }, profile);
+    assert.ok(layout.overflow <= 1 && layout.inside, 'The setting must fit its card');
+    assert.ok(layout.below, 'Long values and group pickers need a separate line in the sidebar');
+    if (profile) {
+      assert.ok(layout.text.includes('/AbCdEF0123456789-long_InviteCode'), 'Keep the original invite link');
+    } else {
+      assert.ok(layout.text.includes('Saturday walks'), 'Show the selected group');
+      assert.ok(layout.copy >= layout.width * 0.8 && layout.editor >= layout.width * 0.8, 'Give help and picker the full row');
+    }
+  }
   if (name === '04-settings-group' || name === '06-settings-community') {
     await page.waitForSelector('.whatsapp-info-row[data-info-page="bots"]', { visible: true });
     const settingsPages = await page.$$eval('.whatsapp-info-row[data-info-page]', rows => rows.map(row => row.dataset.infoPage));
@@ -1709,6 +1739,13 @@ async function runShot(browser, origin, [name, url, width, height, click]) {
         try {
           await page.screenshot({ path: path.join(out, name + '.png'), fullPage: false });
           console.log('shot ' + name + ' -> ' + page.url().replace(origin, ''));
+          if (name.startsWith('06b-community-profile-')) {
+            const description = (await page.$$('.whatsapp-info-editors .native-control-heading'))[1];
+            const preview = await description.$eval('.native-control-value', el => el.textContent);
+            await description.click();
+            const field = await page.waitForSelector('.whatsapp-info-editor :is(input, textarea)', { visible: true, timeout: 3000 });
+            assert.equal(await field.evaluate(el => el.value), preview, 'Expanding the preview preserves the full description');
+          }
           if (name.includes('-header-crew-search-')) {
             await clickTarget(page, '[data-ui="crew-message-results"] li:last-child button');
             const frame = await archiveFrame(page);
