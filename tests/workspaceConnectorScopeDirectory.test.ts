@@ -20,11 +20,11 @@ describe('Workspace connector v2 scope directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledScopes: vi.fn().mockResolvedValue([
+      listEnabledUnits: vi.fn().mockResolvedValue([
         { unitId: 'scope-b', kind: 'GROUP', name: 'Beta' },
         { unitId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
       ]),
-      coveredGroupsForScope: vi.fn(async (unitId) => unitId === 'scope-a'
+      coveredGroupsForUnit: vi.fn(async (unitId) => unitId === 'scope-a'
         ? [{
             unitId,
             groupId: 'group-z',
@@ -80,8 +80,8 @@ describe('Workspace connector v2 scope directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledScopes: vi.fn().mockResolvedValue([]),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([])
+      listEnabledUnits: vi.fn().mockResolvedValue([]),
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([])
     };
     const replaceScopeDirectoryV2 = vi.fn().mockResolvedValue({
       protocolVersion: 2,

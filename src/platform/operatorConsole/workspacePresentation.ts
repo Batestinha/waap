@@ -28,7 +28,7 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'ai-routing': { workspace: 'platform', label: 'AI Routing', order: 31.5 },
   'platform-language': { workspace: 'accounts', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
-  scopes: { workspace: 'bots', label: 'Units', order: 24 },
+  scopes: { workspace: 'bots', label: 'Management Units', order: 24 },
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
   'operator-history': { workspace: 'operations', label: 'History', order: 41 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40, home: true },
@@ -56,7 +56,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         controlFilter: { ids: TRAFFIC_CONTROL_GROUPS.flatMap(group => group.ids) },
         rendererOptions: { ...page.rendererOptions, preferenceRows: true },
         description: 'One policy for all bots. Each account keeps its own counters and cooldowns.' } : {}),
-      ...(['crew-chats', 'units', 'access-permissions'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
+      ...(['crew-chats', 'units', 'access-permissions', 'scopes', 'groups'].includes(page.id) ? { contextPicker: 'crew' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
       ...(page.id === 'dovecote' ? { title: 'Numbers' } : {}),
       ...(page.id === 'dovecote' && page.navHidden ? { navParentId: 'whatsapp-accounts-providers' } : {}),
@@ -65,7 +65,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       ...(page.id === 'whatsapp-web' ? { path: '/native-ui', routeAliases: [...(page.routeAliases ?? []), { path: page.path }], navHidden: false,
         contextPicker: 'account' as const, title: 'WhatsApp Remote',
         description: 'The account\'s own WhatsApp screens: Primary, the primary device\'s screen, and Web, WhatsApp Web. Messages sent here skip the bot.' } : {}),
-      ...(page.id === 'scopes' ? { title: 'Units', navLabel: 'Units', runtimeContext: 'hidden' as const, path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, ...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' },
+      ...(page.id === 'scopes' ? { title: 'Management Units', navLabel: 'Management Units', runtimeContext: 'hidden' as const, path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, ...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' },
         // A profile's replies are a tab of its editor; their old pages open it there.
         { path: '/bots/profile-replies', search: '?scopeTab=replies' }, { path: '/runtime/messages', search: '?scopeTab=replies' }], description: 'Manage responsibility, profiles, coverage and contact policies.' } : {}),
       ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & Devices', navLabel: 'Accounts',
@@ -102,5 +102,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     contextPicker: 'account', navHidden: false, defaultPage: false, order: 42, rendererOptions: { mode: 'tools', mobileNavLabel: 'Languages' } });
   const ai = presented.find(page => page.id === 'ai-routing');
   if (ai) ai.routeAliases = [...(ai.routeAliases ?? []), { path: '/installation/general' }];
-  return { ...module, pages: presented.filter(page => !['platform-language', 'platform-messages'].includes(page.id)) };
+  return { ...module, pages: presented.filter(page => !['platform-language', 'platform-messages'].includes(page.id)).map(page => ({
+    ...page, pageContext: page.contextPicker === 'account' ? 'bot' as const : page.contextPicker ?? 'general' as const
+  })) };
 }

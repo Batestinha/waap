@@ -343,7 +343,7 @@ describe('operator console', () => {
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
-      navLabel: 'Units', path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, { path: '/bot/scopes' }, { path: '/settings/shared-settings' },
+      navLabel: 'Management Units', path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, { path: '/bot/scopes' }, { path: '/settings/shared-settings' },
         { path: '/bots/profile-replies', search: '?scopeTab=replies' }, { path: '/runtime/messages', search: '?scopeTab=replies' }]
     });
     expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
@@ -355,7 +355,7 @@ describe('operator console', () => {
       ] }
     });
     expect(settingsPages.filter(page => page.workspace?.id === 'bots' && !page.navHidden).map(page => page.navLabel).sort())
-      .toEqual(['Roster', 'Units']);
+      .toEqual(['Management Units', 'Roster']);
     expect(settingsPages.find(page => page.id === 'message-formats')).toMatchObject({
       path: '/platform/message-formats', controlFilter: { ids: expect.any(Array) }
     });
@@ -3066,7 +3066,7 @@ describe('operator console', () => {
       PLUGIN_DATABASE_DIR: repoRoot
     }), repoRoot, { identityAddresses: operatorConsoleIdentityAddresses() });
 
-    await expect(pluginCall(operations, 'official.community-events', 'officialEventsForScope', {
+    await expect(pluginCall(operations, 'official.community-events', 'officialEventsForUnit', {
       unitId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     })).resolves.toMatchObject({
@@ -3985,7 +3985,7 @@ describe('operator console', () => {
     expect(scopesPage).not.toContain('Current access grants will be copied');
     expect(scopesPage).toContain('Children, plugin data, quotas, flow sessions, assistant threads, rate limits, audits, and history are never copied.');
     expect(scopesPage).not.toContain('JSON.stringify(values');
-    expect(app).not.toContain('<Drawer title={scopeLabel');
+    expect(app).not.toContain('<Drawer title={unitLabel');
     expect(app).not.toContain('Require managed groups');
     expect(app).not.toContain('Require scoped groups');
     expect(app).not.toContain('data-policy-key="requireManagedGroup"');

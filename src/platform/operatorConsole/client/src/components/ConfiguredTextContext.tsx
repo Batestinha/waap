@@ -60,10 +60,10 @@ export function OriginalLanguageControl(props: { path: TextPath; disabled?: bool
   if (!isLocalizedText(value)) return null;
   const control = context.controls.find(row => {
     const storage = row.descriptor.storage;
-    return row.descriptor.configurable && storage.kind === 'plugin-scope-config'
+    return row.descriptor.configurable && storage.kind === 'plugin-profile-config'
       && storage.path.split('.').every((part, index) => part === props.path[index]);
   });
-  if (!control || control.descriptor.storage.kind !== 'plugin-scope-config') return null;
+  if (!control || control.descriptor.storage.kind !== 'plugin-profile-config') return null;
   const rootLength = control.descriptor.storage.path.split('.').length;
   const locales = new Set([value.defaultLocale, context.communityLocale, ...Object.keys(value.$text)]);
   // Existing languages have readable labels; a language tag can add any other

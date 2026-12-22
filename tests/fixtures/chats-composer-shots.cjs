@@ -236,7 +236,8 @@ const composerInput = '.composer-editor-input[role="textbox"]';
 const shots = [
   ['01-chats-list', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000],
   ['02-group-open-send-as', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 1440, 1000],
-  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.pref-account button[aria-label$="choose crew or bot" i]']],
+  ['02b-long-inbox-names', '/chats?runtimeBindingId=mara&inbox=list&longNames=1', 1749, 1040],
+  ['03-crew-bar-all-crews', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['.page-context button[aria-label^="Switch Crew"]']],
   ['04-settings-group', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings', 1440, 1250],
   ['05-settings-bots-and-profiles', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=bots', 1440, 1000],
   ['06-settings-community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us') + '&panel=settings', 1440, 1250],
@@ -257,10 +258,12 @@ const shots = [
   ['21-mobile-crew-bar-composer', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us'), 412, 915],
   ['22-native-ui-workspace-from-bubble', '/native-ui?runtimeBindingId=mara&from=bubble', 1440, 900],
   ['23-bubble-window-open-in-native-ui', '/chats?runtimeBindingId=mara&inbox=list', 1440, 1000, ['button[aria-label="Open WhatsApp Remote overlay"]']],
+  ['24b-account-groups', '/platform/whatsapp-accounts-providers?smallRoster=1', 1749, 900],
   ['24-whatsapp-web-tab', '/platform/whatsapp-accounts-providers?account=mara&tab=linked&device=web', 1440, 1100],
-  ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil', 1440, 800],
+  ['25-native-ui-nav', '/native-ui?runtimeBindingId=gil&smallRoster=1', 1440, 800],
   ['26-members-desktop', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 1200, 780],
   ['27-members-phone', '/chats?runtimeBindingId=mara&chatId=' + W('walk-sat@g.us') + '&panel=settings&info=members', 390, 780],
+  ['28b-serving-photo', '/bots/units?runtimeBindingId=mara', 1200, 780],
   ['28-profile-usage', '/bots/units?runtimeBindingId=mara&unitId=p-walk', 1200, 780],
   ['29-live-list-desktop', list, 1440, 1000],
   ['30-row-menu-known-unread', list, 1440, 1000, [menu(anaId)]],
@@ -311,7 +314,10 @@ const shots = [
     ['group-menu', composerChat], ['private-menu', ana + '&live=online'], ['unblock', '/chats?runtimeBindingId=mara&chatId=' + W(ruiId) + '&live=online'],
     ['labels', composerChat], ['crew-search', '/chats?runtimeBindingId=mara&inbox=list&query=map'], ['chat-search', composerChat],
     ['report', composerChat], ['media', composerChat], ['mute-durations', composerChat],
-    ['short-search', '/chats?runtimeBindingId=mara&inbox=list&query=ma'], ['limited-group', composerChat]
+    ['short-search', '/chats?runtimeBindingId=mara&inbox=list&query=ma'], ['limited-group', composerChat],
+    ['community', '/chats?runtimeBindingId=mara&chatId=' + W('walk-root@g.us')],
+    ['announcements', '/chats?runtimeBindingId=mara&chatId=' + W('walk-news@g.us')],
+    ['history', composerChat], ['media-link', composerChat + '&section=media'], ['contact', ana + '&live=online']
   ].flatMap(([state, url], index) => {
     return [
       [`${164 + index * 2}-header-${state}-desktop`, url + '&headerPhase=' + state, 1440, 1000],
@@ -1285,6 +1291,14 @@ async function checkHeaderShot(page, state) {
   const menu = async () => { await click(button('Chat tools')); };
   const settings = '#panel-settings';
   const desktop = page.viewport().width >= 1340;
+  const checkRightPanel = async selector => {
+    await visible(composerInput);
+    await page.waitForFunction(target => {
+      const chat = document.querySelector('#panel-chat')?.getBoundingClientRect();
+      const panel = document.querySelector(target)?.closest('.conversation-settings-panel')?.getBoundingClientRect();
+      return chat?.width > 0 && panel?.width > 0 && chat.right <= panel.left + 1 && panel.right <= innerWidth + 1;
+    }, {}, selector);
+  };
   const submenu = name => desktop ? item(name) : `::-p-text(${name})`;
   if (state === 'settings' || state === 'settings-plugin') {
     if (state === 'settings-plugin') {
@@ -1304,11 +1318,7 @@ async function checkHeaderShot(page, state) {
       return Boolean(chat.getClientRects().length) === wide;
     }, {}, desktop);
     if (desktop) {
-      const panes = await page.evaluate(() => ({
-        chat: document.querySelector('#panel-chat').getBoundingClientRect().right,
-        settings: document.querySelector('#panel-settings').getBoundingClientRect().left
-      }));
-      assert.ok(panes.chat <= panes.settings + 1);
+      await checkRightPanel(settings);
       await click(composerInput);
       await page.keyboard.type(' Still editable.');
       assert.equal(await (await archiveFrame(page)).evaluate(() => window.fixtureSameFrame), true);
@@ -1341,14 +1351,73 @@ async function checkHeaderShot(page, state) {
     await page.waitForFunction(() => document.querySelectorAll('[data-ui="crew-message-results"] li').length === 2);
     return;
   }
+  if (state === 'community') {
+    await visible(button('Search groups'));
+    assert.equal(await page.$('.conversation-adwaita-header [aria-label="Media and documents"]'), null);
+    await menu();
+    for (const label of ['Community info', 'Manage groups', 'Refresh groups']) await visible(item(label));
+    for (const label of ['History', 'Create group', 'Invite via link', 'Export conversation', 'Select messages']) assert.equal(await page.$(item(label)), null);
+    await page.keyboard.press('Escape');
+    await click(button('Search groups'));
+    await visible('input[aria-label="Search groups"]');
+    await page.type('input[aria-label="Search groups"]', 'saturday');
+    await page.waitForFunction(() => {
+      const links = document.querySelectorAll('#panel-chat .community-chat-link');
+      return links.length === 1 && links[0].textContent.includes('Saturday walks');
+    });
+    return;
+  }
+  await visible(button('Search this chat'));
+  await visible(button('Media and documents'));
+  await visible(button('Settings'));
+  await visible('.conversation-tools-slot button');
+  assert.equal(await page.$('.conversation-main .archive-adwaita-switcher'), null);
   if (state === 'private-menu' || state === 'unblock') {
     await menu();
     const unblock = state === 'unblock';
-    for (const label of ['Contact info', 'Report to WhatsApp', unblock ? 'Unblock contact' : 'Block contact',
-      unblock ? 'Mark unread' : 'Mark read']) await visible(item(label));
+    for (const label of ['Contact info', unblock ? 'Mark unread' : 'Mark read']) await visible(item(label));
     await visible(unblock ? item('Unmute') : submenu('Mute notifications'));
-    for (const label of ['Group info', 'Exit group', unblock ? 'Block contact' : 'Unblock contact',
+    for (const label of ['Group info', 'Exit group', 'Block contact', 'Unblock contact', 'Report to WhatsApp',
       unblock ? 'Mute notifications' : 'Unmute', unblock ? 'Mark read' : 'Mark unread']) assert.equal(await page.$(item(label)), null);
+    return;
+  }
+  if (state === 'history') {
+    await menu();
+    await click(submenu('History'));
+    await visible(submenu('Message order'));
+    await visible(item('Jump to page'));
+    await visible(item('Next page'));
+    return;
+  }
+  if (state === 'media-link') {
+    const gallery = await visible('[data-ui="conversation-gallery"] iframe');
+    const media = await gallery.contentFrame();
+    await media.waitForSelector('.media-conversation-link', { visible: true });
+    await media.click('.media-conversation-link');
+    await visible(composerInput);
+    if (!desktop) {
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('focusMessage') === 'phase-media');
+      assert.equal(await page.$('[data-ui="conversation-gallery"]'), null);
+    }
+    await click(button('Settings'));
+    await visible(settings);
+    assert.equal(await page.$('[data-ui="conversation-gallery"]'), null);
+    await click(button('Search this chat'));
+    await visible('input[aria-label="Search this chat"]');
+    await page.waitForSelector(settings, { hidden: true });
+    return;
+  }
+  if (state === 'contact') {
+    await click('.conversation-avatar');
+    await visible('.whatsapp-info-row[data-info-page="contact"]');
+    await visible('#panel-settings a[href*="nativePanel=report"]');
+    return;
+  }
+  if (state === 'announcements') {
+    await click('.conversation-name');
+    await visible(settings);
+    await visible('.whatsapp-info-row[data-info-page="announcements"]');
+    assert.equal(await page.$('#panel-settings ::-p-text(Exit group)'), null);
     return;
   }
   const frame = await archiveFrame(page);
@@ -1372,7 +1441,7 @@ async function checkHeaderShot(page, state) {
     assert.match(await page.$eval('[role="alertdialog"]', node => node.textContent), /selected message for the group admins/);
     return;
   }
-  await menu();
+  if (state !== 'media' && state !== 'chat-search') await menu();
   if (state === 'mute-durations') {
     await click(submenu('Mute notifications'));
     for (const label of ['8 hours', '1 week', 'Always']) await visible(item(label));
@@ -1380,11 +1449,11 @@ async function checkHeaderShot(page, state) {
     return;
   }
   if (state === 'group-menu' || state === 'limited-group') {
-    for (const label of ['Group info', 'Search this chat', 'Starred messages', 'Select messages',
-      'Archive', 'Pin chat', 'Mark unread', 'Clear chat', 'Delete chat', 'Exit group']) await visible(item(label));
-    if (state === 'group-menu') await visible(submenu('Disappearing messages'));
-    else assert.equal(await page.$(submenu('Disappearing messages')), null);
-    for (const label of ['Contact info', 'Block contact', 'Report to WhatsApp', 'Mark read', 'Unarchive', 'Unpin chat']) {
+    for (const label of ['Group info', 'Starred messages', 'Select messages', 'Export conversation',
+      'Archive · All bots', 'Pin chat · All bots', 'Mark unread · All bots']) await visible(item(label));
+    await visible(submenu('History'));
+    for (const label of ['Contact info', 'Block contact', 'Report to WhatsApp', 'Clear chat', 'Delete chat',
+      'Exit group', 'Search this chat', 'Media and documents', 'Disappearing messages']) {
       assert.equal(await page.$(item(label)), null);
     }
     return;
@@ -1397,24 +1466,42 @@ async function checkHeaderShot(page, state) {
     return;
   }
   if (state === 'media') {
-    await click(item('Media and documents'));
-    await page.waitForFunction(() => new URLSearchParams(location.search).get('section') === 'media');
-    await page.waitForFunction(() => !document.querySelector('.conversation-history [aria-busy="true"]') && document.querySelector('.conversation-history iframe'));
-    // The media view replaces the transcript's frame. A busy machine can still show the old one here.
-    const until = Date.now() + checkTimeout;
-    for (;;) {
-      try {
-        await (await archiveFrame(page)).waitForFunction(() => document.body.innerText.includes('route-map.pdf'), { timeout: 2000 });
-        break;
-      } catch (error) {
-        if (Date.now() > until) throw error;
-      }
+    await frame.evaluate(() => { window.fixtureSameFrame = true; });
+    await click(composerInput);
+    await page.keyboard.type('Keep this draft.');
+    await click(button('Media and documents'));
+    const gallery = await visible('[data-ui="conversation-gallery"] iframe');
+    const media = await gallery.contentFrame();
+    await media.waitForFunction(() => document.body.innerText.includes('route-map.pdf'));
+    assert.equal(await frame.evaluate(() => window.fixtureSameFrame), true);
+    if (desktop) {
+      const viewport = page.viewport();
+      const panel = '[data-ui="conversation-gallery"]';
+      await checkRightPanel(panel);
+      await page.setViewport({ ...viewport, width: 1339 });
+      await page.waitForSelector('#panel-chat', { hidden: true });
+      await visible(panel);
+      await page.setViewport({ ...viewport, width: 1340 });
+      await checkRightPanel(panel);
+      await page.setViewport(viewport);
+      await click(button('Expand media'));
+      await page.waitForSelector('#panel-chat', { hidden: true });
+      await click(button('Restore panel'));
+      await checkRightPanel(panel);
+      assert.equal(await gallery.contentFrame(), media);
     }
+    await click(button('Close media'));
+    await visible(composerInput);
+    assert.equal(await page.$eval(composerInput, node => node.textContent), 'Keep this draft.');
+    assert.equal(await frame.evaluate(() => window.fixtureSameFrame), true);
+    await click(button('Media and documents'));
+    await visible('[data-ui="conversation-gallery"] iframe');
     return;
   }
-  await click(item('Search this chat'));
+  await click(button('Search this chat'));
   const search = 'input[aria-label="Search this chat"]';
   await visible(search);
+  if (desktop) await checkRightPanel(search);
   await page.type(search, 'slow');
   await page.waitForFunction(() => window.fixtureSearchRequests.some(entry => entry.query === 'slow'));
   await page.click(search, { clickCount: 3 });
@@ -1422,6 +1509,13 @@ async function checkHeaderShot(page, state) {
   await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('1 / 2'));
   assert.ok(await page.evaluate(() => window.fixtureSearchRequests.every(entry => entry.chatId === 'walk-sat@g.us')));
   assert.deepEqual(await page.evaluate(() => window.fixtureSearchAborts), ['slow']);
+  if (!desktop) {
+    await click('.search-this-chat .chat-search-hit');
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('focusMessage') === 'phase-edit'
+      && !document.querySelector('[data-ui="search-this-chat"]'));
+    await visible(composerInput);
+    return;
+  }
   await click(button('Next hit'));
   await page.waitForFunction(() => document.querySelector('[data-ui="search-this-chat"]').textContent.includes('2 / 2'));
 }
@@ -1447,18 +1541,101 @@ async function checkShot(page, name, click) {
     assert.equal(await page.$eval('.whatsapp-info-detail-header h2', heading => heading.textContent), 'Groups');
   }
   if (name === '26-members-desktop' || name === '27-members-phone') await checkMembers(page);
+  if (name === '28b-serving-photo') {
+    const field = '[aria-label="Serving bot"]';
+    await page.locator('[aria-label="Filters"]').click();
+    for (const [name, search] of [['Mara', ''], ['Gil', 'Gi']]) {
+      await page.locator(field).click();
+      if (search) await page.keyboard.type(search);
+      if (search) assert.equal(await page.$eval(field, input => input.value), search);
+      await page.locator('[role="option"] ::-p-text(' + name + ')').click();
+      await page.keyboard.press('Tab');
+      await page.waitForFunction((field, name) => {
+        const input = document.querySelector(field);
+        const selected = input?.parentElement.querySelector('[data-ui="select-selection"]');
+        return input?.value === '' && selected?.textContent.includes(name) && selected.querySelector('img')?.naturalWidth;
+      }, { timeout: 3500 }, field, name);
+    }
+    await page.focus(field);
+    await page.keyboard.type('Mar');
+    assert.equal(await page.$eval(field, input => input.value), 'Mar');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(field => {
+      const selected = document.querySelector(field)?.parentElement.querySelector('[data-ui="select-selection"]');
+      return selected?.textContent.includes('Gil') && selected.querySelector('img')?.naturalWidth;
+    }, {}, field);
+    await page.locator(field).click();
+    await page.locator('[role="option"] ::-p-text(All bots)').click();
+    await page.waitForSelector('[aria-label="Filters"]', { visible: true });
+  }
   if (name === '28-profile-usage') await checkProfileUsage(page);
   for (const target of click ?? []) await clickTarget(page, target);
+  if (name.startsWith('02b-')) {
+    await page.waitForSelector('.chat-inbox-filter img');
+    const labels = await page.$$eval('.chat-inbox-filter .operator-identity-label > span:last-child', nodes =>
+      nodes.map(node => [node.textContent, node.scrollWidth <= node.clientWidth, node.clientHeight < 28]));
+    assert.deepEqual(labels, [['All crew', true, true], ['Magnélson', true, true], ['Giz.ela', true, true]]);
+  }
   if (name.startsWith('02-')) {
+    await page.waitForSelector('.composer-sender-menu img');
+    assert.equal((await page.$$('.composer-sender-menu .operator-account-avatar')).length, 1);
     const frame = await archiveFrame(page);
     await frame.waitForSelector('[data-archive-delivery="fixture-walk-3"][data-status="read"]');
   }
-  if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Choose crew"]', { visible: true });
-  if (name.startsWith('10-')) await page.waitForSelector('.pref-account button[aria-label="Gil: choose crew or bot"]', { visible: true });
+  if (/^(01|13)-/.test(name)) await page.waitForSelector('[aria-label="Inbox"] .operator-account-avatar img', { visible: true });
+  if (name.startsWith('03-')) await page.waitForSelector('[role="group"][aria-label="Switch Crew"] .operator-crew-avatar .operator-account-avatar:nth-child(2)', { visible: true });
+  if (name.startsWith('10-')) await page.waitForSelector('.page-context button[aria-label="Switch Bot, Gil"]', { visible: true });
   if (/^(05|07)-/.test(name)) await page.waitForSelector('input[aria-label="Profile name"]', { visible: true });
   if (name.startsWith('16-')) await page.waitForSelector('.plugin-tool-form', { visible: true });
   if (name.startsWith('17-')) await page.waitForSelector('.plugin-tool-result', { visible: true });
   if (name.startsWith('18-')) await page.waitForFunction(() => document.querySelector('.composer-editor-input[aria-label="Message"]')?.textContent.includes('Forecast for Sintra'));
+  if (name.startsWith('24b-')) {
+    const field = '[aria-label="Filter accounts by crew"]';
+    await page.waitForSelector(field + ' img');
+    const groups = '.account-directory-group';
+    assert.deepEqual(await page.$$eval(groups, sections => sections.map(section =>
+      [section.querySelector('h3').textContent, section.querySelectorAll('.operator-account-avatar').length])),
+      [['Mara + Gil', 2], ['Solo bots', 1]]);
+    await page.locator(field).click();
+    await page.locator('[role="option"] ::-p-text(Solo bots)').click();
+    await page.waitForFunction(groups => document.querySelectorAll(groups).length === 1 &&
+      document.querySelector(groups).textContent.includes('Helpdesk'), {}, groups);
+    await page.locator(field).click();
+    await page.locator('[role="option"] ::-p-text(All accounts)').click();
+    await page.waitForFunction(groups => document.querySelectorAll(groups).length === 2, {}, groups);
+  }
+  if (name.startsWith('25-')) {
+    await page.locator('.page-context .operator-context-switcher').click();
+    await page.waitForSelector('.bot-choice-group h3 .operator-crew-avatar', { visible: true });
+    await page.type('.context-picker-panel input', 'Gil');
+    await page.waitForFunction(() => document.querySelectorAll('.bot-choice-group').length === 1 &&
+      document.querySelector('.bot-choice-group h3')?.textContent.includes('Mara'));
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.waitForSelector('.bot-choice-group[aria-label="Solo bots"]');
+  }
+  if (/^(22|23)-/.test(name)) {
+    const full = name.startsWith('22-');
+    const selector = full ? '.page-context .operator-context-switcher' : '.remote-window-target';
+    await page.locator(selector).click();
+    await page.waitForSelector('.context-choice', { visible: true });
+    await page.evaluate(() => {
+      const gil = Array.from(document.querySelectorAll('.context-choice')).find(b => b.querySelector('strong')?.textContent === 'Gil');
+      if (!gil) throw Error('Missing Gil in the local picker');
+      const crew = gil.closest('.bot-choice-group');
+      const solo = document.querySelector('.bot-choice-group[aria-label="Solo bots"]');
+      if (!crew?.textContent.includes('Mara') || crew.querySelectorAll('.context-choice').length !== 2 ||
+          !solo?.textContent.includes('Helpdesk') || solo.contains(gil)) throw Error('Incorrect crew membership in the bot picker');
+      gil.click();
+    });
+    if (full) {
+      await page.waitForSelector('.page-context [aria-label="Switch Bot, Gil"]');
+      await page.locator('.native-ui-back button').click();
+    }
+    await page.waitForSelector('.remote-window-target[aria-label="Switch Remote Bot, Gil"]');
+    await page.waitForFunction(() => location.pathname === '/chats' && new URLSearchParams(location.search).get('runtimeBindingId') === 'mara');
+  }
   if (name.startsWith('23-')) await page.waitForSelector('[role="dialog"][aria-label="WhatsApp Remote"]', { visible: true });
   if (/^(29|3[0-9]|40)-/.test(name)) await checkLiveShot(page, name);
   if (name.includes('-pending-')) {

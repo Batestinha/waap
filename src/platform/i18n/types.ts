@@ -1,8 +1,8 @@
 import type { NormalizedMessage } from '../transport/transportTypes';
 import type { MessageActor } from '../identity/messageActor';
 
-import type { LanguagePackScope } from '../../../packages/plugin-sdk/src/i18n';
-export type { LocalePreferenceSubjectKind, LanguagePackScope, ResolvedLocale } from '../../../packages/plugin-sdk/src/i18n';
+import type { LanguagePackSubject } from '../../../packages/plugin-sdk/src/i18n';
+export type { LocalePreferenceSubjectKind, LanguagePackSubject, ResolvedLocale } from '../../../packages/plugin-sdk/src/i18n';
 
 import type { MessageCatalog } from '../../../packages/plugin-sdk/src/i18n';
 export type { MessageValue, MessageParams, MessageCatalog, TranslateFn } from '../../../packages/plugin-sdk/src/i18n';

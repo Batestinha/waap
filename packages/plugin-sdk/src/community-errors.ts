@@ -109,7 +109,7 @@ function managedCommunitySubgroupProvisioningStageLabel(
     case 'create_candidate':
       return 'creating the atomically linked subgroup candidate';
     case 'register_standalone':
-      return 'registering the subgroup candidate in managed scope';
+      return 'registering the subgroup candidate in managed unit';
     case 'reconcile_creator':
       return 'reconciling the required subgroup creator';
     case 'reconcile_attendees':

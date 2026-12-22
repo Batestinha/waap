@@ -17,6 +17,7 @@ import type { CapabilityVariable } from './model';
  * (or none). The questions of a path are those drawn inside it.
  */
 export function BranchInspector(props: {
+  maxArms?:number|undefined;
   branch: StructuredBranch;
   branches: readonly StructuredBranch[];
   /** The variables the branch's first question may read: the answers before the branch. */
@@ -61,7 +62,7 @@ export function BranchInspector(props: {
       {props.onInline && <Button onClick={props.onInline}>Convert to inline condition</Button>}
       <Button icon={<ArrowUp size={14} />} onClick={props.onMoveUp} disabled={!props.onMoveUp}>Move branch up</Button>
       <Button icon={<ArrowDown size={14} />} onClick={props.onMoveDown} disabled={!props.onMoveDown}>Move branch down</Button>
-      <Button icon={<Plus size={14} />} disabled={branch.arms.length >= STRUCTURED_BRANCH_LIMITS.arms}
+      <Button icon={<Plus size={14} />} disabled={branch.arms.length >= (props.maxArms??STRUCTURED_BRANCH_LIMITS.arms)}
         onClick={() => props.onChange({ ...branch, arms: [...branch.arms, { id: structuredSlug(`${branch.id} path`, taken), values: [], when: '' }] })}>Add Else If</Button>
       <Space>
         <Switch aria-label="Otherwise path" checked={Boolean(branch.otherwise)} disabled={Boolean(branch.otherwise && props.rowCount(branch.otherwise.id))}

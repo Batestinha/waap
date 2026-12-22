@@ -10,10 +10,10 @@ require('node:child_process').execFileSync('tar', ['xzf', '/mnt/provider.tgz', '
 const provider = require('/tmp/package').default;
 const id = 'official.integration-manager';
 assert.equal(provider.manifest.pluginId, id);
-assert.equal(require('/tmp/package/package.json').version, '1.13.5');
+assert.equal(require('/tmp/package/package.json').version, '1.13.7');
 for (const locale of ['en', 'pt-PT']) {
   const check = (purpose, denied = false, separate = false) => decision(provider, id, {
-    purpose, locale, scopeEnabled: true, eligibleMember: true, independentEnabled: false,
+    purpose, locale, unitEnabled: true, eligibleMember: true, independentEnabled: false,
     explicitGrant: false, denied, separate
   });
   assert.equal(check('readiness').action, 'allow');

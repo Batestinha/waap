@@ -3,7 +3,7 @@ export { type PluginGroupDismantleResult } from '../../../../packages/plugin-sdk
 import type { ChatArchiveNativeHistoryCount, PluginChatArchiveExportInput, PluginNativeHistoryCountInput } from '../../../../packages/plugin-sdk/src/chat-archive';
 export type { PluginChatArchiveExportInput } from '../../../../packages/plugin-sdk/src/chat-archive';
 import type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
-import type { ScopeClock, ScopeClockContext } from '../../governance/scopes/scopeClock';
+import type { UnitClock, UnitClockContext } from '../../governance/scopes/unitClock';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type {
@@ -19,7 +19,7 @@ import type { DismantleManagedGroupStep } from '../../governance/groups/groupLif
 import type { CurrentManagedGroupMembershipMode } from '../../governance/authz/accessPlanes';
 import type { MessageActor } from '../../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../../identity/identityAddressService';
-import type { PluginScopedI18n } from '../../../../packages/plugin-sdk/src/durable-plugin';
+import type { PluginI18n } from '../../../../packages/plugin-sdk/src/durable-plugin';
 import type { BotJobQueue } from '../../jobs/queue';
 import type { FlowEngine } from '../../../adminBot/flows/flowEngine';
 import type { CommandRouter } from '../../../adminBot/router/commandRouter';
@@ -108,8 +108,8 @@ export interface PluginRuntimeCatalog {
 
 export type { PluginCoveredGroup } from '../../../../packages/plugin-sdk/src/hook-plugin';
 
-export type { PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
-import type { IntegrationRuntimeContext, PluginEnabledScope } from '../../../../packages/plugin-sdk/src/integration-plugin';
+export type { PluginEnabledUnit } from '../../../../packages/plugin-sdk/src/integration-plugin';
+import type { IntegrationRuntimeContext, PluginEnabledUnit } from '../../../../packages/plugin-sdk/src/integration-plugin';
 
 export interface PluginRuntimeContext {
   ai?: import('../../../../packages/plugin-sdk/src/ai').PluginAi | undefined;
@@ -119,7 +119,7 @@ export interface PluginRuntimeContext {
   crewCollection?: import('../../../../packages/plugin-sdk/src/data-store').PluginCrewCollection | undefined;
   contacts?: import('../../../../packages/plugin-sdk/src/contacts').PluginContactCapabilities | undefined;
   identityAccess?: import('../../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
-  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: UnitClockContext): Promise<UnitClock>;
   pluginId: string;
   manifest: PluginManifest;
   config: AppConfig;
@@ -136,7 +136,7 @@ export interface PluginRuntimeContext {
   privateDeliveryStatus?: import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryStatus | undefined;
   /** Core API 0.3.61: how long private messages to these people would take under the bot's limits. */
   privateDeliveryEstimate?: import('../../../../packages/plugin-sdk/src/private-delivery').PluginPrivateDeliveryEstimate | undefined;
-  i18n: PluginScopedI18n;
+  i18n: PluginI18n;
   messageSlotsWithAttachments?: IntegrationRuntimeContext<unknown>['messageSlotsWithAttachments'];
   flowEngine?: FlowEngine | undefined;
 
@@ -162,8 +162,8 @@ export interface PluginRuntimeContext {
     chatId: string,
     idempotencyKey: string
   ): Promise<boolean>;
-  communityGroupWidForScope?(unitId: string): Promise<string | undefined>;
-  communityAnnouncementGroupWidForScope?(unitId: string): Promise<string | undefined>;
+  communityGroupWidForUnit?(unitId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForUnit?(unitId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget?(
     input: CommunitySuggestionTargetInput
   ): Promise<CommunitySuggestionTarget>;
@@ -177,18 +177,18 @@ export interface PluginRuntimeContext {
   ): Promise<CommunityGroupSuggestionRejectionResult>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
-  listEnabledScopes?(): Promise<PluginEnabledScope[]>;
-  coveredGroupsForScope?(unitId: string): Promise<PluginCoveredGroup[]>;
+  listEnabledUnits?(): Promise<PluginEnabledUnit[]>;
+  coveredGroupsForUnit?(unitId: string): Promise<PluginCoveredGroup[]>;
   /** Community or standalone scope that owns member preferences and editions. */
-  memberScopeFor?: import('../../../../packages/plugin-sdk/src/hook-plugin').PluginMemberScopeFor | undefined;
-  accessRestrictionsForScope?: import('../../../../packages/plugin-sdk/src/access-restrictions').PluginAccessRestrictionsForScope | undefined;
+  memberUnitFor?: import('../../../../packages/plugin-sdk/src/hook-plugin').PluginMemberUnitFor | undefined;
+  accessRestrictionsForUnit?: import('../../../../packages/plugin-sdk/src/access-restrictions').PluginAccessRestrictionsForUnit | undefined;
   privateTextReceipt?: ((unitId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor | undefined;
-  currentMemberIdentityIdsForScope?(unitId: string): Promise<string[]>;
+  currentMemberIdentityIdsForUnit?(unitId: string): Promise<string[]>;
   /** One enrolled group. Archived sticker offers use this and do not list every group. */
   archivedCoveredGroup?(unitId: string, groupWid: string): Promise<PluginCoveredGroup | undefined>;
   /** Recorded membership for one identity. Archived sticker offers do not ask WhatsApp. */
-  recordedScopeMember?(unitId: string, identityId: string): Promise<boolean>;
+  recordedUnitMember?(unitId: string, identityId: string): Promise<boolean>;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   exportChatArchive?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocument>;
   exportChatArchiveSet?(input: PluginChatArchiveExportInput): Promise<ChatArchiveExportDocumentSet>;

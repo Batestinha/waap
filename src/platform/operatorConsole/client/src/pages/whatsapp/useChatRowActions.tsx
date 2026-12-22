@@ -7,7 +7,7 @@ import type { RuntimeContextBot } from '../../types';
 import { errorMessage } from '../../api/client';
 import {
   blockContactLabel, chatActionSuccess, chatRemovalActions, confirmChatRemoval, confirmContactBlock, confirmExitGroup, exitGroupLabel, exitGroupSuccess,
-  favouriteAction, isChatMuted, MUTE_OPTIONS, TIMER_OPTIONS, muteOperation, organizeChatActions, postChatAction, postContactAction, postExitGroup,
+  favouriteAction, isChatMuted, MUTE_OPTIONS, muteOperation, organizeChatActions, postChatAction, postContactAction, postExitGroup,
   requireCompleted, type ChatOperation
 } from './conversationActions';
 import { cachedConversationCapabilities } from './conversationCapabilities';
@@ -47,12 +47,34 @@ export function useChatRowActions(props: {
       });
     }
 
-    async function apply(operation: ChatOperation, confirm = false) {
+    const members=chat.kind==='group' ? chat.bots.filter(b=>b.present&&!b.departure) : [];
+    const shared=(kind:string)=>members.length>1 && ['archive','unarchive','mute','unmute','read','unread','pin','unpin'].includes(kind);
+    async function apply(operation: ChatOperation, confirm = false, retry?: string[]) {
       if (!runtimeBindingId) return;
       try {
-        const result = await postChatAction<{ completed?: boolean; status?: string }>({ runtimeBindingId, chatId }, operation, confirm);
-        requireCompleted(result);
-        void toast.success(chatActionSuccess(result));
+        const failures:string[]=[];
+        const failed: string[] = [];
+        for (const target of retry ?? (shared(operation.kind) ? members.map(m => m.bindingId) : [runtimeBindingId])) {
+          try {
+            const result=await postChatAction<{completed?:boolean;status?:string}>({runtimeBindingId:target,chatId},operation,confirm);
+            requireCompleted(result);
+            if(!shared(operation.kind)) void toast.success(chatActionSuccess(result));
+          } catch(e){
+            if(!shared(operation.kind)) throw e;
+            failed.push(target);
+            failures.push((props.runtimes.find(r=>r.runtimeBindingId===target)?.label??target)+' · '+errorMessage(e));
+          }
+        }
+        if (failed.length) {
+          const content = failures.join('\n');
+          if (!retry) dialogs.confirm({
+            title: 'Some bots could not apply this change',
+            content,
+            confirm: { label: 'Retry failed bots', onPress: () => run(() => apply(operation, confirm, failed), false) }
+          });
+          throw Error(content);
+        }
+        if(shared(operation.kind)) void toast.success(operation.kind === 'read' ? 'Reads scheduled' : 'Applied to all participating bots');
       } finally {
         props.onSnapshotChanged();
       }
@@ -62,7 +84,7 @@ export function useChatRowActions(props: {
     const chatReason = disabledReason ?? (caps?.chatActions === false ? 'The default sender does not support WhatsApp conversation operations.' : undefined);
     const muteReason = caps?.nativeMethods?.includes('operateNativeChatSettings') ? disabledReason : chatReason;
     const direct = (kind: string, label: string, reason: string | undefined): ChatListRowAction => ({
-      key: kind, label, disabledReason: reason,
+      key: kind, label: shared(kind)?label+' · All bots':label, disabledReason: reason,
       onClick: () => { if (!reason) void run(() => apply({ kind })); }
     });
     const favourite = favouriteAction(chat.favourite === true);
@@ -73,14 +95,7 @@ export function useChatRowActions(props: {
     const blockReason = disabledReason ?? (caps?.contactActions === false && !caps.nativeMethods?.includes('operateNativeContact')
       ? 'Contact operations are unavailable for this account.' : undefined);
     const leaveReason = disabledReason ?? (caps?.group?.botIsMember === false ? 'The WhatsApp account is no longer in this group.' : undefined);
-    const timerAvailable = options?.header && (chat.kind === 'personal' ? caps?.nativeMethods?.includes('operateNativeChatSettings')
-      : chat.kind === 'group' && caps?.group?.canChangeInfo && caps.nativeMethods?.includes('setGroupDisappearingMessages'));
-    return [
-      ...(timerAvailable ? [{
-        key: 'disappearing', label: 'Disappearing messages', disabledReason,
-        children: TIMER_OPTIONS.map(option => ({ key: 'timer-' + option.value, label: option.label,
-          onClick: () => void run(() => apply({ kind: 'disappearing', durationSeconds: option.value })) }))
-      }] : []),
+    const quickActions: ChatListRowAction[] = [
       ...reading.map(({ kind, label }) => direct(kind, label, chatReason)),
       direct(pin.kind, pin.label, chatReason),
       muted ? direct('unmute', 'Unmute', muteReason) : {
@@ -93,7 +108,11 @@ export function useChatRowActions(props: {
         disabledReason: favouriteReason,
         onClick: () => { if (!favouriteReason) void run(() => apply(favourite.operation)); }
       },
-      ...(chat.kind === 'personal' && (!options?.header || typeof chat.blocked === 'boolean') ? [{
+    ];
+    if (options?.header) return quickActions;
+    return [
+      ...quickActions,
+      ...(chat.kind === 'personal' ? [{
         key: 'block', label: blockContactLabel(chat.blocked === true), disabledReason: blockReason, danger: chat.blocked !== true, icon: <ShieldAlert size={16} />,
         onClick: () => void run(async () => {
           if (!runtimeBindingId || blockReason) return;
@@ -114,7 +133,7 @@ export function useChatRowActions(props: {
           }, false));
         })
       }] : []),
-      ...(chat.kind === 'group' && runtimeBindingId && chat.bots.some(bot => bot.bindingId === runtimeBindingId && bot.present && !bot.departure) ? [{
+      ...(chat.kind === 'group' && chat.role !== 'announcement' && runtimeBindingId && chat.bots.some(bot => bot.bindingId === runtimeBindingId && bot.present && !bot.departure) ? [{
         key: 'leave', label: exitGroupLabel, disabledReason: leaveReason, danger: true, icon: <Trash2 size={16} />,
         onClick: () => { if (!leaveReason) confirmExitGroup(dialogs, () => run(async () => {
           try {

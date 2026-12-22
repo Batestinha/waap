@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /**
- * Tells this account's plugins that a scope moved to it (Core API 0.3.45, hook `onScopeTransfer`).
+ * Tells this account's plugins that a scope moved to it (Core API 0.3.45, hook `onUnitTransfer`).
  *
  * The applied UnitAccountTransfer rows are the durable source: the receiving runtime delivers each one it has
  * not delivered yet, when it starts and then on a timer, so a bot that was stopped during "Move a community"

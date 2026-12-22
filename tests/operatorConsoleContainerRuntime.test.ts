@@ -275,12 +275,12 @@ describe('operator console container runtime catalog', () => {
     vi.spyOn(pluginRegistry, 'getPluginManifest').mockImplementation((pluginId: string) => {
       const manifest = originalGet(pluginId);
       if (!manifest || pluginId !== 'official.nl-assistant') return manifest;
-      return { ...manifest, backgroundJobs: ['scope.configuration.changed'] };
+      return { ...manifest, backgroundJobs: ['profile.configuration.changed'] };
     });
     const originalOptions = pluginConfig.pluginManagerOptionsFromConfig;
     vi.spyOn(pluginConfig, 'pluginManagerOptionsFromConfig').mockImplementation((config) => ({
       ...originalOptions(config),
-      async enqueueScopeConfigurationChange(pluginId, unitId, jobName) {
+      async enqueueProfileConfigurationChange(pluginId, unitId, jobName) {
         enqueued.push({ pluginId, unitId, ...(jobName ? { jobName } : {}) });
       }
     }));
@@ -305,7 +305,7 @@ describe('operator console container runtime catalog', () => {
     expect(enqueued).toEqual([{
       pluginId: 'official.nl-assistant',
       unitId: 'scope-1',
-      jobName: 'scope.configuration.changed'
+      jobName: 'profile.configuration.changed'
     }]);
   });
 
@@ -315,12 +315,12 @@ describe('operator console container runtime catalog', () => {
     vi.spyOn(pluginRegistry, 'getPluginManifest').mockImplementation((pluginId: string) => {
       const manifest = originalGet(pluginId);
       if (!manifest || pluginId !== 'official.nl-assistant') return manifest;
-      return { ...manifest, backgroundJobs: ['scope.configuration.changed'] };
+      return { ...manifest, backgroundJobs: ['profile.configuration.changed'] };
     });
     const originalOptions = pluginConfig.pluginManagerOptionsFromConfig;
     vi.spyOn(pluginConfig, 'pluginManagerOptionsFromConfig').mockImplementation((config) => ({
       ...originalOptions(config),
-      async enqueueScopeConfigurationChange(pluginId) {
+      async enqueueProfileConfigurationChange(pluginId) {
         enqueued.push(pluginId);
       }
     }));
@@ -2974,7 +2974,7 @@ function officialCatalogPackageWithControlPaths(packageDir: string, paths: strin
 function pluginControlPathsByPlugin(controls: Awaited<ReturnType<ControlCatalogService['listControls']>>): Map<string, string[]> {
   const paths = new Map<string, string[]>();
   for (const control of controls) {
-    if (control.storage.kind !== 'plugin-scope-config') {
+    if (control.storage.kind !== 'plugin-profile-config') {
       continue;
     }
     const existing = paths.get(control.storage.pluginId) ?? [];
@@ -3702,7 +3702,7 @@ function fakeDb(seed: {
     localePreference: {
       findUnique: async (input: { where: { whatsAppAccountId_subjectKind_subjectId: { subjectKind: string; subjectId: string } } }) => {
         const key = input.where.whatsAppAccountId_subjectKind_subjectId;
-        const locale = key.subjectKind === 'SCOPE' ? seed.scopeLocales?.[key.subjectId] : undefined;
+        const locale = key.subjectKind === 'PROFILE' ? seed.scopeLocales?.[key.subjectId] : undefined;
         return locale ? { locale, subjectId: key.subjectId } : null;
       }
     },

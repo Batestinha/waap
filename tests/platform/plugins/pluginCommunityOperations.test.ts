@@ -3763,6 +3763,6 @@ it('resolves an enrolled community and its announcements for a serving peer with
       } }
     }
   } as never);
-  expect(await ops.communityGroupWidForScope('unit')).toBe('root@g.us');
-  expect(await ops.communityAnnouncementGroupWidForScope('unit')).toBe('news@g.us');
+  expect(await ops.communityGroupWidForUnit('unit')).toBe('root@g.us');
+  expect(await ops.communityAnnouncementGroupWidForUnit('unit')).toBe('news@g.us');
 });

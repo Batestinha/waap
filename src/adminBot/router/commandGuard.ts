@@ -1,6 +1,6 @@
 import { type PrismaClient } from '@prisma/client';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../platform/governance/units/privateContextResolver';
-import { currentScopeClockContext, withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
+import { currentUnitClockContext, withUnitClockContext } from '../../platform/governance/scopes/unitClockContext';
 import { UnitResolver } from '../../platform/governance/units/unitResolver';
 import { usableUnitWhere } from '../../platform/governance/units/sharedProfiles';
 import { prisma } from '../../platform/db/prisma';
@@ -165,7 +165,7 @@ export class CommandGuard {
         // Bot Profiles v2: the command runs in the person's chosen context; every check below resolves its unit to
         // that context's profile.
         const { unitId, botProfileId } = chosen.context;
-        const decision = await withScopeClockContext({ unitId: unitId, botProfileId },
+        const decision = await withUnitClockContext({ unitId: unitId, botProfileId },
           () => this.authorizeTarget({ ...context, unitId: unitId }, metadata, actor, options));
         return decision.allowed ? { ...decision, botProfileId } : decision;
       }
@@ -193,14 +193,14 @@ export class CommandGuard {
     });
     let targets = targetResolution.targets;
     let remainingArgs = targetResolution.remainingArgs;
-    const targetScope = targets.scope;
+    const targetScope = targets.unit;
     let unitId = targetScope?.id ?? context.unitId ?? resolved.unitId;
-    let groupId = targetScope && targetScope.source !== 'current_scope' ? undefined : resolved.groupId;
+    let groupId = targetScope && targetScope.source !== 'current_unit' ? undefined : resolved.groupId;
     let groupWid = resolved.groupWid;
     let managementMode = resolved.managementMode;
     let grantedReach = false;
     const handlerAuthorizesPrivateScope = context.message.context === 'private'
-      && metadata.privateScopeAuthorization === 'handler';
+      && metadata.privateUnitAuthorization === 'handler';
 
     if (context.message.context === 'private' && metadata.pluginId && metadata.privateManagedTarget) {
       const privateTarget = await this.resolvePrivateManagedTarget(
@@ -473,7 +473,7 @@ export class CommandGuard {
       return { unitId: globalScope?.id };
     }
 
-    const invocation = context.unitId && currentScopeClockContext(context.unitId);
+    const invocation = context.unitId && currentUnitClockContext(context.unitId);
     if (context.unitId && invocation && invocation.botProfileId && invocation.groupWid === context.message.chatId) {
       const group = await this.db.groupRegistry.findFirst({ where: { chatId: context.message.chatId, runtimeBindingId: this.runtimeBindingId,
         enrollmentStatus: 'ENROLLED', standsAside: false }, select: { id: true, managementMode: true } });
@@ -654,16 +654,16 @@ export class CommandGuard {
   }
 
   private withInferredScopeTarget(targets: ResolvedCommandTargets, unitId: string): ResolvedCommandTargets {
-    if (targets.scope && targets.scope.source !== 'current_scope') {
+    if (targets.unit && targets.unit.source !== 'current_unit') {
       return targets;
     }
     return {
       ...targets,
-      scope: {
-        kind: 'scope',
-        name: 'scope',
+      unit: {
+        kind: 'unit',
+        name: 'unit',
         id: unitId,
-        source: 'current_scope',
+        source: 'current_unit',
         raw: unitId
       } satisfies ResolvedCommandTarget
     };

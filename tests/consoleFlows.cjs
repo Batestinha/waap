@@ -140,7 +140,7 @@ async function run(browser,width,lang){
     const panel = {pluginId:'sample0',pluginName:'Club Calendar',id:'agenda',title:'Events',placement:'events',order:10,
       contexts:[{key:'club',label:'Riverside club',profileId:'club',target:'group'}],controlIds:[],toolId:'schedule',panelIds:['plugin.sample0.agenda']};
     const setting = (path, label) => ({ effectiveValue:false, validationWarnings:[], descriptor:{ id:'plugin.sample0.'+path, label, order:1,
-      section:'History', configurable:true, sensitivity:{sensitive:false}, storage:{kind:'plugin-scope-config',pluginId:'sample0',path},
+      section:'History', configurable:true, sensitivity:{sensitive:false}, storage:{kind:'plugin-profile-config',pluginId:'sample0',path},
       schema:{type:'boolean'}, ui:{widget:'toggle'},restartRequirement:'NO_RESTART' } });
     const settings = [setting('notices','Send archive notices'),setting('more','Additional notice option')];
     surfaces.panels = [panel,{...panel,id:'memberChecks',title:'Member checks',placement:'members'},
@@ -237,7 +237,7 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.SWITCHER || process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(process.env.PAGE_COMMANDS || process.env.SWITCHER || process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -377,6 +377,46 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  const windowHeader = '[data-workspace-area=main] > [data-ui=adwaita-headerbar], .operator-phone-app-bar';
+  const checkPageAction = async label => {
+    const selector = 'button[aria-label="' + label + '"]';
+    await page.waitForSelector(selector, { visible: true, timeout: 5000 });
+    assert(await page.$eval(windowHeader, h => h.querySelector('h1')?.getClientRects().length &&
+      !h.querySelector('[data-primary-action], [data-ui=page-action-toolbar]')), 'Only window controls belong in the header');
+    assert.equal(await page.$$eval(selector, buttons => buttons.length), 1, label + ' is unique');
+    assert(await page.$eval(selector, (button, header) => {
+      const bounds = button.getBoundingClientRect();
+      return button.closest('.operator-page-tools') && bounds.top >= document.querySelector(header).getBoundingClientRect().bottom - 1
+        && bounds.left >= 0 && bounds.right <= innerWidth && button.contains(document.elementFromPoint(bounds.x + bounds.width/2, bounds.y + bounds.height/2));
+    }, windowHeader), label + ' is reachable in the workspace at ' + width);
+  };
+  if (process.env.PAGE_COMMANDS) {
+    for (const [route, label] of [
+      ['/installation/language-packs?runtimeBindingId=b0', 'Create a language pack'],
+      ['/whatsapp-accounts-providers', 'Connect account'],
+      [installedPluginsPath + '?view=sources', 'Add plugin source'],
+      ['/chats?inbox=list', 'New chat'],
+      ['/operator-notifications', 'Attention options']
+    ]) {
+      await go(route);
+      await checkPageAction(label);
+      if (label === 'New chat') await checkPageAction('Sync chats and contacts');
+      if (label === 'Attention options') await checkPageAction('Refresh');
+      if (shots) await page.screenshot({path: shots + '/commands-' + label.replaceAll(' ', '-') + '-' + width + '.png'});
+      if (label !== 'Attention options') {
+        await page.click('.operator-page-tools [data-primary-action]');
+        const opened = label === 'New chat' ? 'input[aria-label="Search people and groups"]' :
+          label === 'Connect account' ? '[data-ui=drawer][data-open]' : '[data-ui=modal][data-open]';
+        await page.waitForSelector(opened, {visible:true,timeout:4000});
+        await page.keyboard.press('Escape');
+        await page.waitForSelector(opened, {hidden:true,timeout:3000});
+      }
+    }
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    console.log('Workspace commands passed at', width);
+    return;
+  }
   if(process.env.DEVICE_POOL){
     const snapshot=async name=>{
       await wait(150);
@@ -393,15 +433,11 @@ async function run(browser,width,lang){
     assert(previous.includes('Moved to WhatsApp Business') && !previous.includes('Birch'));
     assert.equal(await page.$('#pool-10whatsapp1 button'),null);
     assert(await page.$('#pool-10business1 button'));
-    const windowHeader = '[data-workspace-area=main] > [data-ui=adwaita-headerbar], .operator-phone-app-bar';
-    assert(await page.$eval(windowHeader, h => {
-      const action = h.querySelector('[data-primary-action]');
-      return h.querySelector('h1')?.getClientRects().length && action?.title && h.querySelectorAll('[data-primary-action]').length===1
-        && !h.querySelector('[role=tablist], [role=radiogroup], [role=combobox], [aria-label="Refresh status"]');
-    }), 'Page title and primary action stay in the window header');
+    await checkPageAction('Connect account');
+    await checkPageAction('Refresh status');
+    assert(await page.$eval(windowHeader, h => !h.querySelector('[role=tablist], [role=radiogroup], [role=combobox]')));
     assert.equal(await page.$$eval('.workspace-views [role=radio]',els=>els.length),4);
     assert.equal(await page.$('.pref-bottom:not(:empty)'),null);
-    if(width>=992) assert(await page.$('.operator-page-tools [aria-label="Refresh status"]'));
     await page.focus('.workspace-views [role=radio][aria-checked=true]');
     await page.keyboard.press('End');
     await page.waitForFunction(()=>new URL(location.href).searchParams.get('view')==='activity',{timeout:3000});
@@ -454,7 +490,37 @@ async function run(browser,width,lang){
     console.log('Device Pool passed at',width);
     return;
   }
+  if (process.env.CHAT_SEARCH) {
+    await go('/chats?inbox=list&query=initial');
+    const field = 'input[aria-label="Search in chats"]';
+    await page.waitForSelector(field, { visible: true, timeout: 6000 });
+    assert.equal(await page.$eval(field, el => el.value), 'initial');
+    await page.focus(field);
+    await page.keyboard.down('Control');
+    await page.keyboard.press('a');
+    await page.keyboard.up('Control');
+    const text = 'Riverside club updates';
+    await page.keyboard.type(text);
+    const value = () => page.$eval(field, el => el.value);
+    assert.equal(await value(), text);
+    await wait(600);
+    assert.equal(await value(), text);
+    assert.equal(new URL(page.url()).searchParams.get('query'), text);
+    await page.keyboard.press('Home');
+    await page.keyboard.type('New ');
+    await wait(600);
+    assert.equal(await value(), 'New ' + text);
+    await page.keyboard.press('Escape');
+    await wait(600);
+    assert.equal(new URL(page.url()).searchParams.has('query'), false);
+    assert.equal(await page.$(field), null);
+    console.log('Rapid chat search passed', width);
+    await browserContext.close();
+    return;
+  }
   if (process.env.SWITCHER) {
+    // Two independent crews make the context switcher available. One crew is a static label.
+    for(const bot of bots) delete bot.crew;
     fixtures.status = {...fixtures.status,state:'stopped',settings:{overlayEnabled:true,defaultMode:'view_only'}};
     fixtures.appearance.desktop.theme='dark';
     const phone = width<992;
@@ -485,7 +551,7 @@ async function run(browser,width,lang){
     }
     await click(trigger);
     await snap('crews');
-    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
+    assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),2);
     await page.type(picker+' input','Birch');
     assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
     await page.keyboard.press('ArrowDown');
@@ -516,7 +582,7 @@ async function run(browser,width,lang){
     await click('[aria-label="Close WhatsApp Remote overlay"]');
     if(phone){await page.waitForSelector(target,{hidden:true,timeout:1500});await openPageActions();await wait()}
     await visible(launch);
-    assert.match(await page.$eval(launch,el=>el.innerText),/Alba/);
+    assert.match(await page.$eval(launch,el=>el.innerText),/Birch/, 'Remote remembers the selected crew');
     if (!phone) {
       await go('/operations/work');
       assert.match(await page.$eval(trigger,el=>el.getAttribute('aria-label')),/Switch Bot/);
@@ -742,7 +808,6 @@ async function run(browser,width,lang){
       await page.keyboard.press('Backspace');
       await page.setViewport({width, height:800, isMobile:true, hasTouch:true});
     }
-    if (width < 760) await openPageActions();
     await page.click('[aria-label="Attention options"]');
     await page.locator('::-p-text(Filters)').click();
     const severity = '[role=combobox][aria-label=Severity]';
@@ -968,7 +1033,7 @@ async function run(browser,width,lang){
     for(const box of boxes) await box.click();
     assert.match(await screen('selection'),/2 selected/);
     await clickText('Assign To…');
-    assert.match(await screen('assign-many'),/Assign 2 Units/);
+    assert.match(await screen('assign-many'),/Assign 2 Management Units/);
     await page.click('[aria-label="Responsible party"]');
     await page.waitForSelector('[role=option]',{visible:true});
     await page.click('[role=option]');
@@ -1191,11 +1256,7 @@ async function run(browser,width,lang){
       return sw.left>=title.right-1 && sw.top<title.bottom;
     }));
     await go('/chats?inbox=list');
-    if (phone) {
-      await openPageActions();
-      await visible('[aria-label="Sync chats and contacts"]');
-      assert.equal(await page.$eval('[aria-label="Sync chats and contacts"]',el=>el.innerText.trim()),'Sync Chats and Contacts');
-    }
+    await checkPageAction('Sync chats and contacts');
     assert.deepEqual(errors,[]);
     await browserContext.close();
     return;
@@ -1343,7 +1404,6 @@ async function run(browser,width,lang){
     await shot('consistent-statistics');
 
     await go('/operator-notifications');
-    if (mobile) await openPageActions();
     const attention = 'button[aria-label="Attention options"]';
     await page.waitForSelector(attention, { visible: true });
     assert(await page.$eval(attention, element => !!element.querySelector('.lucide-ellipsis')));
@@ -1658,33 +1718,23 @@ async function run(browser,width,lang){
   }
   if (process.env.CONVERSATION_MESSAGES) {
     fixtures.view = { ...fixtures.view, mediaTotal: 2 };
-    const label = lang.startsWith('pt') ? 'Mensagens' : 'Messages';
     const settings = '.conversation-adwaita-header button[aria-label="Settings"]';
-    const back = `.conversation-adwaita-header button[aria-label="${label}"]`;
-    const archiveTabs = '.archive-adwaita-switcher';
-    const chat = '/chats?chatId=club%40g.us';
-    await go(chat + '&section=media');
-    await page.waitForSelector(settings, { visible: true });
+    const gallery = '[data-ui="conversation-gallery"] iframe';
+    const transcript = '#panel-chat iframe';
+    await go('/chats?chatId=club%40g.us&section=media');
+    await page.waitForSelector(gallery, { visible: true });
+    await page.waitForSelector(transcript);
+    await page.$eval(transcript, frame => { frame.dataset.original = 'yes'; });
     await page.click(settings);
     await page.waitForSelector('#panel-settings', { visible: true });
-    assert.equal(new URL(page.url()).searchParams.get('section'), 'media');
-    await page.waitForSelector(back, { visible: true });
-    const returnAction = await page.$eval(back, button => ({
-      icon: button.querySelector('svg')?.classList[1],
-      label: button.innerText.trim(),
-      wide: innerWidth >= 840 && document.querySelector('.conversation-main').clientWidth > 512,
-    }));
-    assert.equal(returnAction.icon, 'lucide-message-square');
-    assert.equal(returnAction.label, returnAction.wide ? label : '');
+    assert.equal(await page.$(gallery), null);
+    assert.equal(new URL(page.url()).searchParams.get('section'), null);
+    assert.equal(await page.$('.conversation-main .archive-adwaita-switcher'), null);
     await shot('conversation-settings-messages');
-
-    await page.click(back);
-    await page.waitForSelector('#panel-chat', { visible: true });
-    await page.waitForFunction((tabs, text) => [...document.querySelectorAll(tabs + ' button[aria-pressed="true"]')].some(button =>
-      button.getClientRects().length && button.innerText.trim() === text && button.querySelector('svg.lucide-message-square')), {}, archiveTabs, label);
-    const params = new URL(page.url()).searchParams;
-    assert.equal(params.get('chatId'), 'club@g.us');
-    assert.equal(params.get('section'), null);
+    await page.click(settings);
+    await page.waitForSelector(transcript, { visible: true });
+    assert.equal(await page.$eval(transcript, frame => frame.dataset.original), 'yes');
+    assert.equal(new URL(page.url()).searchParams.get('chatId'), 'club@g.us');
     await shot('conversation-messages');
     await browserContext.close();
     assert.deepEqual(errors, []);
@@ -1959,16 +2009,11 @@ async function run(browser,width,lang){
   }
   if(process.env.EXTENDED){
     if(!baseline && width < 760){
-      assert(await page.$eval('.archive-order',select=>{
-        const text=select.querySelector('[data-ui=select]');
-        return text && text.clientWidth>0 && text.scrollWidth<=text.clientWidth+1;
-      }),'Selected order is clipped');
-      await page.click('.history-toggle'); await wait();
-      assert(await page.evaluate(()=>document.querySelector('.history-pagination form').offsetWidth));
-      await shot('history');
-      assert(await page.evaluate(()=>document.querySelector('.history-toggle').getBoundingClientRect().bottom <=
-        document.querySelector('.history-pagination form').getBoundingClientRect().top),'Expanded history obscures page jump');
-      await page.click('.history-toggle');
+      await page.click('.conversation-tools-slot button[aria-label="Chat tools"]');
+      await button(lang.startsWith('pt') ? 'Histórico' : 'History');
+      await wait();
+      assert.match(await shot('history'), /Jump to page|Ir para a página/);
+      await cancel();
     }
     await page.click('.whatsapp-composer button[aria-label*="ttach"], .whatsapp-composer button[aria-label^="Anex"]');
     await wait();await shot('attachments');await cancel();

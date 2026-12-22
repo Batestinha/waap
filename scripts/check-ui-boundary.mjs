@@ -10,11 +10,11 @@ const read = file => readFileSync(file, "utf8");
 const manifest = JSON.parse(read("package.json"));
 const isConsole = manifest.name === "waap";
 const kit = isConsole ? "vendor/topomare-ui" : "packages/ui";
-const retired = /@(?:m3(?:-ui)?|ant-design|ant-design-vue)\/|\b(?:antd|m3-ui|materialcn|material[- ](?:design|3)|material-symbols|breeze)\b|(?:^|[\s"'\x60.])ant-[a-z]|--(?:m3|ant)-|data-skin\b|dataset\.skin\b/i;
+const retired = /@(?:mui|material|material-ui|ant-design-icons|m3(?:-ui)?|ant-design|ant-design-vue)\/|\b(?:antd(?:-mobile|-vue)?|ant[- ]design|m3-ui|materialcn|material[-_ ]?(?:design|3|ui|icons?|symbols|components|color-utilities)|icons-material|Mui(?:Button|SvgIcon|Typography|Paper|Input|Box|Dialog)\w*|breeze)\b|(?:^|[\s"'\x60.])ant-[a-z]|--(?:m3|ant)-|data-skin\b|dataset\.skin\b/i;
 const retiredComponent = /\b(?:Form\.Item|Typography\.(?:Text|Title|Paragraph|Link)|List\.Item|Descriptions\.Item|Empty\.PRESENTED_IMAGE_SIMPLE|Input\.(?:TextArea|Password|Search)|App\.useApp|ConfigProvider)\b/;
 const retiredApi = /\b(?:confirmLoading|okButtonProps|cancelButtonProps|destroyOnHidden|destroyOnClose|optionLabelProp|labelInValue|dropdownRender|valuePropName|validateFields|showUploadList|showSizeChanger|resizableTextArea)\b|\bmode\s*=\s*["'](?:tags|multiple)["']/;
 const retiredToken = /--ui-(?:on-surface|surface-container|primary-container)|\btext-headline-(?:sm|md|lg)\b/;
-const source = /\.(?:[cm]?[jt]sx?|css|scss|less|html?|json|md|ftl|ya?ml|sh|sql)$|(?:^|\/)Dockerfile(?:\.|$)/;
+const source = /\.(?:[cm]?[jt]sx?|css|scss|less|html?|json|md|svg|ftl|ya?ml|sh|sql)$|(?:^|\/)Dockerfile(?:\.|$)/;
 let count = 0;
 function check(name, content) {
   count++;
@@ -29,11 +29,12 @@ function walk(dir, visit) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const file = join(dir, entry.name);
     if (entry.isDirectory()) walk(file, visit);
-    if (entry.isFile()) visit(file);
+    if (entry.isFile()) { if (retired.test(entry.name)) check(file, ""); visit(file); }
   }
 }
 const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 8 << 20 }).split("\0");
 for (const path of paths) {
+  if (retired.test(path)) check(path, "");
   if (!source.test(path) || !existsSync(path) || !lstatSync(path).isFile()) continue;
   // Applied database history is immutable. Only the original table definition used legacy enum values.
   if (path === "db/migrations/098_user_appearance_profiles.sql" || path === "scripts/check-ui-boundary.mjs") continue;

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { PluginManifest } from '@wabs/plugin-sdk/manifest';
+import type { PluginManifest } from '@waaps/plugin-sdk/manifest';
 import boundaryJson from './upload-only-boundary.v1.json';
 
 const commandsSchema = z.tuple([
@@ -148,7 +148,7 @@ export function assertPiwigoGalleryPluginManifestBoundary(
   const expectedExternalActions = [{
     actionId: piwigoGalleryUploadOnlyBoundary.inboundPiwigoCallback.action,
     access: 'mutation',
-    scope: 'scope',
+    binding: 'unit',
     timeoutMs: 30_000,
     description: 'Observe a scoped Piwigo album upload and schedule its WhatsApp announcement.'
   }];

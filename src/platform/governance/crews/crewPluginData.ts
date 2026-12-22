@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { PrismaClient } from '@prisma/client';
-import { currentInvocationUnitId } from '../scopes/scopeClockContext';
+import { currentInvocationUnitId } from '../scopes/unitClockContext';
 import type { PluginDatabaseRegistry, PluginDataHome } from '../../pluginRuntime/runtime/pluginDatabase';
 import { crewRolesOf, readCrews } from './crewRegistry';
 

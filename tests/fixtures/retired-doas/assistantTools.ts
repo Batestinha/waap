@@ -739,7 +739,7 @@ async function parentCommunityWidForAction(
   action: z.infer<typeof groupActionSchema>
 ): Promise<string | undefined> {
   return action === 'unlink-community'
-    ? pluginContext.communityGroupWidForScope?.(unitId)
+    ? pluginContext.communityGroupWidForUnit?.(unitId)
     : undefined;
 }
 

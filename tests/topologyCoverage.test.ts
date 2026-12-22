@@ -18,7 +18,7 @@ const root: TopologyCoverageRoot = {
   chatId: ROOT_CHAT,
   displayName: 'Ops Community',
   managementMode: ManagementMode.MANAGE,
-  attachedScopes: [
+  attachedUnits: [
     { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true },
     { id: 'scope-standalone', name: 'Solo', kind: BotProfileKind.STANDALONE_GROUP, memberCollection: false }
   ]
@@ -71,7 +71,7 @@ function childDb(input: {
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             managementMode: input.rootMode ?? ManagementMode.MANAGE,
             topologyCoverageGrants: input.rootGranted === false ? [] : [{ id: 'grant-1' }],
-            chatProfiles: input.rootProfiles === false ? [] : root.attachedScopes.map((scope) => ({ botProfile: scope }))
+            chatProfiles: input.rootProfiles === false ? [] : root.attachedUnits.map((scope) => ({ botProfile: scope }))
           };
         }
         return null;
@@ -81,6 +81,7 @@ function childDb(input: {
         return {};
       })
     },
+    unitChat: { findUnique: vi.fn(async () => null) },
     groupCommunityMetadata: {
       upsert: vi.fn(async () => ({
         linkedParentChatId: ROOT_CHAT,
@@ -129,13 +130,13 @@ async function registerChild(manager: GroupManager) {
 
 function managerFor(db: unknown, provider?: TopologyCoverageProvider, extra: Record<string, unknown> = {}) {
   const audit = { record: vi.fn(async () => undefined) };
-  const onGroupScopeCovered = vi.fn();
+  const onGroupUnitCovered = vi.fn();
   const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', {
-    onGroupScopeCovered,
+    onGroupUnitCovered,
     ...(provider ? { topologyCoverage: provider } : {}),
     ...extra
   });
-  return { manager, audit, onGroupScopeCovered };
+  return { manager, audit, onGroupUnitCovered };
 }
 
 function providerReturning(outcome: Awaited<ReturnType<TopologyCoverageProvider['decide']>>): TopologyCoverageProvider {
@@ -154,7 +155,7 @@ describe('GroupManager coverage writer', () => {
       pluginId: PLUGIN,
       decision: { unitIds: ['scope-community'], enroll: true, managementMode: 'inherit-root' }
     });
-    const { manager, onGroupScopeCovered } = managerFor(db, provider);
+    const { manager, onGroupUnitCovered } = managerFor(db, provider);
 
     await registerChild(manager);
 
@@ -168,7 +169,7 @@ describe('GroupManager coverage writer', () => {
       create: expect.objectContaining({ botProfileId: 'scope-community', derivedByPluginId: PLUGIN, inheritedFromCommunityGroupId: 'root-group' }),
       update: { inheritedFromCommunityGroupId: 'root-group', derivedByPluginId: PLUGIN }
     }));
-    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
+    expect(onGroupUnitCovered).toHaveBeenCalledWith(expect.objectContaining({
       unitId: 'scope-community', derivedByPluginId: PLUGIN, managementMode: ManagementMode.MANAGE
     }));
   });
@@ -364,7 +365,7 @@ describe('plugin topology coverage provider', () => {
       child: { groupId: 'child-group', chatId: CHILD_CHAT },
       root: {
         groupId: 'root-group',
-        attachedScopes: [
+        attachedUnits: [
           { unitId: 'scope-community', name: 'Ops', collectionKind: BotProfileKind.GROUP_BUNDLE },
           { unitId: 'scope-standalone', name: 'Solo', collectionKind: BotProfileKind.STANDALONE_GROUP }
         ]

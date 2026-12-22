@@ -1,3 +1,4 @@
+import { identityRenderers } from './AccountAvatar';
 import { Alert, Button, ComboBox, Space } from '#ui';
 import { asArray, asRecord, stringValue } from './value';
 import type { AsyncState } from './AsyncState';
@@ -10,7 +11,7 @@ export function namedProfiles(data: unknown) {
 export type PeopleFilter = 'savedBy' | 'inboundTo' | 'profileSource' | 'profileId';
 export const clearPeopleFilters = { savedBy: '', inboundTo: '', profileSource: '', profileId: '' };
 export function PeopleFilters(props: {
-  bots: { bindingId: string; name: string }[];
+  bots: { bindingId: string; name: string; avatarDataUrl?: string | null | undefined }[];
   state: Pick<AsyncState<unknown>, 'loading' | 'error' | 'reload'>;
   profiles: { value: string; label: string }[];
   values: Record<PeopleFilter, string>;
@@ -31,6 +32,8 @@ export function PeopleFilters(props: {
         value={props.values[key] || null} loading={key === 'profileId' && props.state.loading}
         emptyMessage={key === 'profileId' && props.state.loading ? 'Loading profiles…' : 'No matches'}
         filter={(query, option) => [option?.value, option?.label].join(' ').toLowerCase().includes(query.toLowerCase())}
+        {...(options === members ? identityRenderers(id => props.bots.filter(b => b.bindingId === id)
+          .map(b => ({ name: b.name, src: b.avatarDataUrl }))) : {})}
         options={options} onChange={value => props.onChange(key, value ?? '')} />
     </label>)}
     {props.state.error ? <Alert tone="error" title="Unable to load profiles" detail={props.state.error}

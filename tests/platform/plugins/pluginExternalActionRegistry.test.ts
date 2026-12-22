@@ -20,7 +20,7 @@ describe('PluginExternalActionRegistry', () => {
       pluginId: 'vendor.callback',
       actionId: 'vendor.callback.lookup',
       access: 'read',
-      scope: 'account',
+      binding: 'account',
       signal: expect.any(AbortSignal)
     }));
     expect(pluginManager.isEnabled).not.toHaveBeenCalled();
@@ -34,7 +34,7 @@ describe('PluginExternalActionRegistry', () => {
       externalActions: [{
         actionId: 'vendor.callback.update',
         access: 'mutation',
-        scope: 'scope'
+        binding: 'unit'
       }]
     }) }, [{
       actionId: 'vendor.callback.update',
@@ -100,7 +100,7 @@ describe('PluginExternalActionRegistry', () => {
       externalActions: [{
         actionId: 'vendor.callback.lookup',
         access: 'read',
-        scope: 'account',
+        binding: 'account',
         timeoutMs: 5
       }]
     }) }, [registration({
@@ -122,7 +122,7 @@ describe('PluginExternalActionRegistry', () => {
     const audit = auditMock();
     const registry = registryFor(new Set(['vendor.callback']), managerMock(true), audit);
     registry.register({ manifest: manifest({
-      externalActions: [{ actionId: 'vendor.callback.update', access: 'mutation', scope: 'scope', timeoutMs: 5 }]
+      externalActions: [{ actionId: 'vendor.callback.update', access: 'mutation', binding: 'unit', timeoutMs: 5 }]
     }) }, [{ ...registration(), actionId: 'vendor.callback.update', resolveUnitId: () => 'scope-1',
       // Ignores its signal, as a long preparation does: the change completes after the caller gave up.
       handler: async () => { await new Promise((resolve) => setTimeout(resolve, 30)); return { text: 'done late' }; } }]);
@@ -147,7 +147,7 @@ describe('PluginExternalActionRegistry', () => {
 
     expect(() => registryFor(loaded, managerMock(false)).register(
       { manifest: manifest({
-        externalActions: [{ actionId: 'vendor.callback.update', access: 'mutation', scope: 'scope' }]
+        externalActions: [{ actionId: 'vendor.callback.update', access: 'mutation', binding: 'unit' }]
       }) },
       [{ ...registration(), actionId: 'vendor.callback.update' }]
     )).toThrow('must register resolveUnitId');
@@ -187,7 +187,7 @@ function manifest(overrides: Partial<PluginManifest> = {}): PluginManifest {
     externalActions: [{
       actionId: 'vendor.callback.lookup',
       access: 'read',
-      scope: 'account'
+      binding: 'account'
     }],
     ...overrides
   };

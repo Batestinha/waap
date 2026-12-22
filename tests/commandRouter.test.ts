@@ -141,16 +141,16 @@ describe('CommandRouter', () => {
       .toThrow(`reserved core command namespace: ${namespace}`);
   });
 
-  it('rejects handler-owned private scope authorization without a plugin ID', () => {
+  it('rejects handler-owned private unit authorization without a plugin ID', () => {
     const router = new CommandRouter();
 
     expect(() => router.register('gallery', 'send', {
       plane: 'group_operation',
       interaction: 'either_same_chat',
-      privateScopeAuthorization: 'handler',
+      privateUnitAuthorization: 'handler',
       mutation: 'durable'
     }, async () => ({ handled: true })))
-      .toThrow('Handler-owned private scope authorization requires a pluginId.');
+      .toThrow('Handler-owned private unit authorization requires a pluginId.');
   });
 
   it('runs a trusted private plugin handler after preserving target parsing', async () => {
@@ -168,7 +168,7 @@ describe('CommandRouter', () => {
       plane: 'group_operation',
       interaction: 'either_same_chat',
       pluginId: 'example.gallery',
-      privateScopeAuthorization: 'handler',
+      privateUnitAuthorization: 'handler',
       permission: 'gallery.upload',
       requiresManagedGroup: true,
       requiresCurrentManagedGroupMembership: true,
@@ -226,9 +226,9 @@ describe('CommandRouter', () => {
   it('re-resolves the command translator after the guard supplies a scope', async () => {
     const resolveLocale = vi.fn(async (input: { unitId?: string | undefined }) => ({
       locale: input.unitId === 'scope-1' ? 'pt' : 'en',
-      source: input.unitId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      source: input.unitId === 'scope-1' ? 'PROFILE' : 'DEFAULT',
       ...(input.unitId === 'scope-1' ? { subjectId: input.unitId } : {}),
-      languagePackScopes: []
+      languagePackSubjects: []
     }));
     const translator = vi.fn((locale: string) => (key: string) => `${locale}:${key}`);
     const router = new CommandRouter({
@@ -257,9 +257,9 @@ describe('CommandRouter', () => {
     const records: AuditRecordInput[] = [];
     const resolveLocale = vi.fn(async (input: { unitId?: string | undefined }) => ({
       locale: input.unitId === 'scope-1' ? 'pt' : 'en',
-      source: input.unitId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      source: input.unitId === 'scope-1' ? 'PROFILE' : 'DEFAULT',
       ...(input.unitId === 'scope-1' ? { subjectId: input.unitId } : {}),
-      languagePackScopes: []
+      languagePackSubjects: []
     }));
     const translator = vi.fn((locale: string) => (key: string) => `${locale}:${key}`);
     const router = new CommandRouter({
@@ -306,9 +306,9 @@ describe('CommandRouter', () => {
   it('renders denied guard reason message lists with the scoped translator', async () => {
     const resolveLocale = vi.fn(async (input: { unitId?: string | undefined }) => ({
       locale: input.unitId === 'scope-1' ? 'pt' : 'en',
-      source: input.unitId === 'scope-1' ? 'SCOPE' : 'DEFAULT',
+      source: input.unitId === 'scope-1' ? 'PROFILE' : 'DEFAULT',
       ...(input.unitId === 'scope-1' ? { subjectId: input.unitId } : {}),
-      languagePackScopes: []
+      languagePackSubjects: []
     }));
     const translator = vi.fn((locale: string) => (key: string, params?: Record<string, unknown>) =>
       `${locale}:${key}${params?.action ? `:${params.action}` : ''}`

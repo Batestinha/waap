@@ -92,7 +92,7 @@ describe('the shared plugin operation route', () => {
       expect((await get(old)).statusCode, old).toBe(404);
     }
     expect(pluginOperation).not.toHaveBeenCalled();
-    expect((await get('/api/v1/plugins/official.community-events/scope-1/operations/officialEventsForScope')).json()).toEqual({ generic: true });
+    expect((await get('/api/v1/plugins/official.community-events/scope-1/operations/officialEventsForUnit')).json()).toEqual({ generic: true });
     expect((await get('/api/v1/plugins/official.community-events/calendar/binding-1/scope-1/events.ics?token=t')).statusCode).not.toBe(404);
     await full.close();
   });

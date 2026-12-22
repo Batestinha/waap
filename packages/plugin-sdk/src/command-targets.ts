@@ -12,7 +12,7 @@ export type CommandTargetSource =
   | 'flag'
   | 'position'
   | 'mention'
-  | 'current_scope'
+  | 'current_unit'
   | 'current_group'
   | 'sender';
 
@@ -211,9 +211,9 @@ function targetFromFallback(
   fallback: CommandTargetFallback
 ): ResolvedCommandTarget | undefined {
   switch (fallback) {
-    case 'current_scope':
+    case 'current_unit':
       return input.unitId
-        ? buildTarget(spec, targetName, input.unitId, 'current_scope')
+        ? buildTarget(spec, targetName, input.unitId, 'current_unit')
         : undefined;
     case 'current_group': {
       const groupWid = input.groupWid ?? (input.message.context === 'group' ? input.message.chatId : undefined);

@@ -4,7 +4,7 @@ import { PLUGIN_HOST_CONTRACT_PATTERN } from '../manifest';
 import { pluginAiTasksSchema, validatePluginAiTasks } from '../../../../packages/plugin-sdk/src/ai';
 import { memberSubscriptionSchema, validateMemberSubscriptions } from '../../../../packages/plugin-sdk/src/member-subscriptions';
 import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperations } from '../../../../packages/plugin-sdk/src/console-operations';
-import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
+import { unitClockMetadataSchema } from '../../governance/scopes/unitClock';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +51,7 @@ export const registryPluginVersionSchema = z.object({
   coreApiRange: semverRangeSchema,
   dataVersion: z.string().min(1).optional(),
   aiTasks: pluginAiTasksSchema.optional(),
-  scopeClock: scopeClockMetadataSchema.optional(),
+  unitClock: unitClockMetadataSchema.optional(),
   execution: executionSchema.optional(),
   crewCollection: z.boolean().optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),

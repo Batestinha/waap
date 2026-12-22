@@ -65,6 +65,9 @@ export async function processBotJob(job: BotQueuedJob, deps: BotJobProcessorDeps
     case 'eventAnnouncement.sync':
       await deps.flowEngine.syncEventAnnouncement(job.data.payload.eventId, deps.transport);
       break;
+    case 'group.communityChild':
+      await deps.groups.governCrewChild(job.data.payload);
+      break;
     case 'group.capabilityCheck':
       await deps.groups.snapshotCapabilities(job.data.payload.chatId, deps.transport);
       break;

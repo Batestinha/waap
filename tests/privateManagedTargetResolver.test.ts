@@ -264,7 +264,7 @@ describe('managed assistant access parity', () => {
       action: 'assistant.allowed',
       allowCurrentManagedGroupMember: true,
       requiresCurrentManagedGroupMembership: true,
-      currentManagedGroupMembershipMode: 'effective_scope'
+      currentManagedGroupMembershipMode: 'effective_unit'
     });
 
     const hasCurrentManagedGroupMembership = vi.fn(async () => true);
@@ -290,7 +290,7 @@ describe('managed assistant access parity', () => {
     const askTopic = assistantManifest.help?.topics?.find((topic) => topic.topicId === 'ask-assistant');
     expect(askTopic?.availability).toMatchObject({
       requiresCurrentManagedGroupMembership: true,
-      currentManagedGroupMembershipMode: 'effective_scope',
+      currentManagedGroupMembershipMode: 'effective_unit',
       allowCurrentManagedGroupMemberConfigPath: 'access.allowScopeMemberMentions'
     });
     await expect(instructionTopicAvailable(
@@ -301,7 +301,7 @@ describe('managed assistant access parity', () => {
     expect(hasCurrentManagedGroupMembership).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: 'identity-person',
       unitId: 'scope-family',
-      mode: 'effective_scope'
+      mode: 'effective_unit'
     }));
     await expect(instructionTopicAvailable(askTopic?.availability, 'official.nl-assistant', {
       ...baseAvailability,

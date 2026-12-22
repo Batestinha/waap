@@ -30,7 +30,7 @@ export function sharedFieldControlPath(props: OperatorControlBuilderProps, field
   const pluginId = stringValue(asRecord((props.control.descriptor as unknown as JsonRecord).storage).pluginId);
   for (const control of props.controls) {
     const storage = asRecord((control.descriptor as unknown as JsonRecord).storage);
-    if (stringValue(storage.kind) !== 'plugin-scope-config' || stringValue(storage.pluginId) !== pluginId || !control.descriptor.configurable) continue;
+    if (stringValue(storage.kind) !== 'plugin-profile-config' || stringValue(storage.pluginId) !== pluginId || !control.descriptor.configurable) continue;
     const path = stringValue(storage.path);
     if (path && (fieldPath === path || fieldPath.startsWith(`${path}.`))) return path;
   }

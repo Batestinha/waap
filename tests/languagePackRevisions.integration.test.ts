@@ -22,7 +22,7 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
       await db.botProfile.create({ data: { id: parent, name: 'Parent', kind: 'GROUP_BUNDLE', whatsAppAccountId: account } });
       await db.botProfile.create({ data: { id: child, name: 'Child', kind: 'SINGLE_GROUP', whatsAppAccountId: account, parentProfileId: parent } });
       for (const [owner, unitId, value] of [[account,'global','global'],[account,parent,'parent'],[account,child,'child'],[foreign,'global','foreign']] as const) {
-        await db.languagePackInstallation.create({ data: { whatsAppAccountId: owner, scopeKind: subjectId === 'global' ? 'GLOBAL' : 'SCOPE', subjectId,
+        await db.languagePackInstallation.create({ data: { whatsAppAccountId: owner, scopeKind: subjectId === 'global' ? 'GLOBAL' : 'PROFILE', subjectId,
           packId: 'fixture', version: '1', locale: 'pt-PT', displayName: 'Português', manifestJson: {},
           catalogsJson: { 'fixture.seed': { 'fixture.seed.first': value, ...(unitId === parent && { 'fixture.seed.second': 'inherited' }) } } } });
       }
@@ -56,7 +56,7 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
     try {
       await db.whatsAppAccount.create({ data: { id: accountId } });
       const pack = await db.languagePackInstallation.create({ data: { whatsAppAccountId: accountId,
-        scopeKind: 'SCOPE', subjectId: 'room-' + suffix, source: directory, packId: manifest.packId, locale: manifest.locale,
+        scopeKind: 'PROFILE', subjectId: 'room-' + suffix, source: directory, packId: manifest.packId, locale: manifest.locale,
         version: manifest.version, displayName: manifest.displayName, manifestJson: { ...manifest }, catalogsJson: catalogs, sourceCatalogsJson: catalogs } });
       await scheduleLanguageRevisions(db, accountId, queue);
       const baseline = await db.languagePackInstallation.findUniqueOrThrow({ where: { id: pack.id } });

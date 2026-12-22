@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EnrollmentStatus } from '@prisma/client';
 import { UnitResolver } from '../src/platform/governance/units/unitResolver';
-import { PluginScopeSettings } from '../src/platform/governance/units/pluginScopeSettings';
+import { PluginUnitSettings } from '../src/platform/governance/units/pluginUnitSettings';
 import { PluginScopeResolver } from '../src/platform/pluginRuntime/runtime/pluginScopeResolver';
-import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
+import { withUnitClockContext } from '../src/platform/governance/scopes/unitClockContext';
 
 interface Group { runtimeBindingId: string; chatId: string; enrollmentStatus: EnrollmentStatus; standsAside?: boolean; managementMode?: 'MANAGE' | 'OBSERVE';
   chatProfiles: Array<{ id: string; botProfileId: string; directlyAttached: boolean }> }
@@ -121,7 +121,7 @@ describe('plugin scope settings', () => {
     resolveConfig: vi.fn(async (_pluginId: string, profile: string) => ({ config: { profile } })),
     configure: vi.fn(async () => {}),
     clockFor: vi.fn(async () => ({}) as never),
-    listEnabledScopes: vi.fn(async () => [
+    listEnabledUnits: vi.fn(async () => [
       { profileId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
       { profileId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
     ])
@@ -142,8 +142,8 @@ describe('plugin scope settings', () => {
         { id: 'unit-off', rootChatId: null, chats: ['off@g.us'] }
       ]
     });
-    const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), settings());
-    expect(await scoped.listEnabledScopes('p')).toEqual([
+    const scoped = new PluginUnitSettings(new UnitResolver(db as never, 'giz'), settings());
+    expect(await scoped.listEnabledUnits('p')).toEqual([
       { unitId: 'unit-walking', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
       { unitId: 'unit-solo', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
     ]);
@@ -159,17 +159,17 @@ describe('plugin scope settings', () => {
       units: [{ id: 'unit-walking', rootChatId: 'root@g.us', chats: ['root@g.us', 'g5@g.us'] }]
     });
     const profiles = settings();
-    const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), profiles);
+    const scoped = new PluginUnitSettings(new UnitResolver(db as never, 'giz'), profiles);
     expect(await scoped.resolveConfig('p', 'unit-walking')).toEqual({ config: { profile: 'walking' } });
-    expect(await withScopeClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.resolveConfig('p', 'unit-walking')))
+    expect(await withUnitClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.resolveConfig('p', 'unit-walking')))
       .toEqual({ config: { profile: 'group5' } });
-    await withScopeClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.setConfig('p', 'unit-walking', { b: 2 }));
+    await withUnitClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.setConfig('p', 'unit-walking', { b: 2 }));
     expect(profiles.configure).toHaveBeenCalledWith('p', 'group5', { profile: 'group5', b: 2 });
   });
 
   it('treats a unit the bot does not act in as plugin off and unconfigured', async () => {
     const db = fakeDb({ v2: true, groups: [], units: [{ id: 'u', rootChatId: null, chats: ['x@g.us'] }] });
-    const scoped = new PluginScopeSettings(new UnitResolver(db as never, 'giz'), settings());
+    const scoped = new PluginUnitSettings(new UnitResolver(db as never, 'giz'), settings());
     expect(await scoped.isEnabled('p', 'u')).toBe(false);
     expect(await scoped.resolveConfig('p', 'u')).toEqual({ config: {}, sources: [] });
     await expect(scoped.setConfig('p', 'u', {})).rejects.toThrow('uses no Bot Profile');
@@ -177,33 +177,33 @@ describe('plugin scope settings', () => {
 
   it('requires a serving profile even when an unrelated profile has the same ID', async () => {
     const profiles = settings();
-    const scoped = new PluginScopeSettings(new UnitResolver(fakeDb({ groups: [] }) as never, 'mag'), profiles);
+    const scoped = new PluginUnitSettings(new UnitResolver(fakeDb({ groups: [] }) as never, 'mag'), profiles);
     expect(await scoped.isEnabled('p', 'tm')).toBe(false);
     expect(profiles.isEnabled).not.toHaveBeenCalled();
   });
 });
 
-describe('PluginScopeSettings keeps the event context for the profile', () => {
+describe('PluginUnitSettings keeps the event context for the profile', () => {
   it('re-keys the clock and language contexts from the unit to the profile', async () => {
     const { configuredTextLocale, withConfiguredTextLocale } = await import('../src/platform/i18n/configuredTextContext');
-    const { currentScopeClockContext } = await import('../src/platform/governance/scopes/scopeClockContext');
+    const { currentUnitClockContext } = await import('../src/platform/governance/scopes/unitClockContext');
     const seen: unknown[] = [];
     const settings = {
       isEnabled: vi.fn(async (_p: string, profile: string) => {
-        seen.push(currentScopeClockContext(profile), configuredTextLocale(profile));
+        seen.push(currentUnitClockContext(profile), configuredTextLocale(profile));
         return true;
       }),
       resolveConfig: vi.fn(async () => ({ config: {} })),
       configure: vi.fn(async () => undefined),
       clockFor: vi.fn(async () => ({ timezone: 'UTC' }) as never),
-      listEnabledScopes: vi.fn(async () => [])
+      listEnabledUnits: vi.fn(async () => [])
     };
     const units = { profileForUnit: vi.fn(async () => 'profile-1'), profileInContext: vi.fn(async () => 'profile-1') } as unknown as UnitResolver;
-    const scoped = new PluginScopeSettings(units, settings);
+    const scoped = new PluginUnitSettings(units, settings);
     await withConfiguredTextLocale('unit-1', 'pt-PT', ['en'], () =>
-      withScopeClockContext({ unitId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.isEnabled('p', 'unit-1')));
+      withUnitClockContext({ unitId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.isEnabled('p', 'unit-1')));
     expect(seen).toEqual([{ unitId: 'profile-1', groupWid: 'g@g.us', botProfileId: 'profile-1' }, { unitId: 'profile-1', locale: 'pt-PT', fallbackLocales: ['en'] }]);
-    await withScopeClockContext({ unitId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.clockFor('unit-1'));
+    await withUnitClockContext({ unitId: 'unit-1', groupWid: 'g@g.us' }, () => scoped.clockFor('unit-1'));
     expect(settings.clockFor).toHaveBeenCalledWith('profile-1', { unitId: 'profile-1', groupWid: 'g@g.us' });
   });
 });
@@ -235,8 +235,8 @@ describe('plugin scope resolver with Bot Profiles v2', () => {
   it('layers no inherited scopes and treats the unit as its own member collection', async () => {
     const mag = new PluginScopeResolver(walking() as never, 'acct-mag', 'mag');
     expect(await mag.resolveEffectiveUnitIds('unit-walking')).toEqual(['unit-walking']);
-    expect(await mag.resolveCommunityInheritanceScopesForScope('unit-walking')).toEqual([]);
-    expect(await mag.memberScopeFor('unit-walking', async () => true)).toEqual({ id: 'unit-walking', name: 'Unit unit-walking' });
+    expect(await mag.resolveCommunityInheritanceScopesForUnit('unit-walking')).toEqual([]);
+    expect(await mag.memberUnitFor('unit-walking', async () => true)).toEqual({ id: 'unit-walking', name: 'Unit unit-walking' });
   });
 
   it('lists and covers only the unit\'s chats this bot acts in', async () => {

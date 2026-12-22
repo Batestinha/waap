@@ -424,7 +424,7 @@ describe('official.nl-assistant', () => {
     expect(explainPermission).toHaveBeenCalledWith(expect.objectContaining({
       action: 'assistant.allowed',
       requiresCurrentManagedGroupMembership: true,
-      currentManagedGroupMembershipMode: 'effective_scope',
+      currentManagedGroupMembershipMode: 'effective_unit',
       allowCurrentManagedGroupMember: true
     }));
   });
@@ -1076,9 +1076,9 @@ describe('official.nl-assistant', () => {
     const runtime = assistantRuntime({ enabled: true });
     const resolveLocale = vi.spyOn(runtime.i18n, 'resolveLocale').mockResolvedValue({
       locale: 'pt-PT',
-      source: 'SCOPE',
+      source: 'PROFILE',
       subjectId: 'scope-1',
-      languagePackScopes: []
+      languagePackSubjects: []
     });
     const enabled = createAssistantHooks(runtime, { model });
 
@@ -1101,7 +1101,7 @@ describe('official.nl-assistant', () => {
         }),
         responseLocale: {
           locale: 'pt-PT',
-          source: 'SCOPE',
+          source: 'PROFILE',
           subjectId: 'scope-1'
         }
       })
@@ -2526,7 +2526,7 @@ describe('official.nl-assistant', () => {
         permission: 'polls.create',
         requiresManagedGroup: true,
         requiresCurrentManagedGroupMembership: true,
-        currentManagedGroupMembershipMode: 'effective_scope' as const,
+        currentManagedGroupMembershipMode: 'effective_unit' as const,
         allowCurrentManagedGroupMemberConfigPath: 'allowMemberCreation',
         mutation: 'durable' as const,
         requiredBotCapabilities: ['botIsAdmin', 'canSend']
@@ -2572,7 +2572,7 @@ describe('official.nl-assistant', () => {
       groupId: 'group-1',
       groupWid: 'group@g.us',
       requiresCurrentManagedGroupMembership: true,
-      currentManagedGroupMembershipMode: 'effective_scope',
+      currentManagedGroupMembershipMode: 'effective_unit',
       allowCurrentManagedGroupMember: true
     }));
 
@@ -2670,14 +2670,14 @@ describe('official.nl-assistant', () => {
       permission: { allowed: true, reasons: [] },
       responseLocale: {
         locale: 'pt-PT',
-        source: 'SCOPE',
+        source: 'PROFILE',
         subjectId: 'scope-1'
       }
     });
 
     expect(context.responseLocale).toEqual({
       locale: 'pt-PT',
-      source: 'SCOPE',
+      source: 'PROFILE',
       subjectId: 'scope-1'
     });
   });
@@ -2717,7 +2717,7 @@ describe('official.nl-assistant', () => {
 
     const responseLocale = {
       locale: 'pt-PT',
-      source: 'SCOPE' as const,
+      source: 'PROFILE' as const,
       subjectId: 'scope-1'
     };
     const decision = await model.decide({
@@ -3124,7 +3124,7 @@ function assistantHarness(input: {
             });
           },
           resolveLocale: (localeInput) => i18n.resolveLocale(localeInput),
-          translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackScopes)
+          translateResolvedLocale: (locale) => i18n.translator(locale.locale, locale.languagePackSubjects)
         },
         model: input.model,
         quotaStore: input.quotaStore,

@@ -4,7 +4,7 @@ import type { PluginServiceCallContext, PluginServiceDeclaration, PluginServiceR
 const key = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 const labelKey = z.string().min(1).max(220);
 const common = z.object({
-  id: key, labelKey, serviceId: z.string().min(1), scope: z.enum(['current', 'community'])
+  id: key, labelKey, serviceId: z.string().min(1), binding: z.enum(['current', 'community'])
 });
 export const memberSubscriptionSchema = z.discriminatedUnion('kind', [
   common.extend({ kind: z.literal('internal'), choices: z.array(z.object({ id: key, labelKey }).strict()).min(2).max(12),

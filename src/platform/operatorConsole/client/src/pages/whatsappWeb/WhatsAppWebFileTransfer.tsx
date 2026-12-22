@@ -95,7 +95,7 @@ export function WhatsAppWebFileTransfer({ files, viewerId, enabled, android = fa
     </DialogPanel>
     {downloads.length || (android && enabled) ? <Popover title="WhatsApp downloads" trigger="click" content={<Space direction="vertical" style={{ maxWidth: 280 }}>
       {downloads.map(d => d.ready ? <Button key={d.id} variant="link" onClick={() => void download(d.id, d.name).catch(error => toast.error(errorMessage(error)))}>{d.name}</Button> : <BodyText key={d.id}>Downloading {d.name}…</BodyText>)}
-      {android && downloads.filter(file => isViewerImage(file.name)).map(file =>
+      {downloads.filter(file => file.ready && isViewerImage(file.name)).map(file =>
         <Button variant="text" key={'copy:' + file.id} onClick={() => void download(file.id, file.name, true)
           .catch(error => toast.error(errorMessage(error)))}>Copy {file.name}</Button>)}
       <BodyText type="secondary">{android ? 'Share a file to WhatsApp Remote in Android to download it here.' :

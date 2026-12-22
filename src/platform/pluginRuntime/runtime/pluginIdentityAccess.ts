@@ -1,5 +1,5 @@
 import { EnrollmentStatus, KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
-import type { PluginIdentityAccess, PluginIdentityScopeMembership } from '../../../../packages/plugin-sdk/src/identity-access';
+import type { PluginIdentityAccess, PluginIdentityUnitMembership } from '../../../../packages/plugin-sdk/src/identity-access';
 import { stableWaIdentityIdSchema } from '../../../../packages/plugin-sdk/src/identity-access';
 import { FederatedSubjectLinkService } from '../../identity/federatedSubjectLinkService';
 import { federatedLinkAccountId } from '../../identity/federatedSubjectLink';
@@ -19,7 +19,7 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
     this.scopes = new PluginScopeResolver(db, whatsAppAccountId, runtimeBindingId);
   }
 
-  async listEnabledScopeMemberships(identityId: string): Promise<PluginIdentityScopeMembership[]> {
+  async listEnabledUnitMemberships(identityId: string): Promise<PluginIdentityUnitMembership[]> {
     const normalized = identityId.trim();
     if (!normalized) return [];
     stableWaIdentityIdSchema.parse(normalized);
@@ -32,7 +32,7 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
       orderBy: { id: 'asc' }
     });
     const groups = new Map(records.flatMap(record => record.group ? [[record.group.id, record.group] as const] : []));
-    const found = new Map<string, PluginIdentityScopeMembership>();
+    const found = new Map<string, PluginIdentityUnitMembership>();
     for (const group of groups.values()) {
       for (const resolved of await this.scopes.resolveGroupScopes(group.chatId)) {
         // Bot Profiles v2: the scope is the chat's unit and its settings are the profile this bot uses there.
@@ -55,7 +55,7 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
         });
         found.set(`${resolved.unitId}:${resolved.groupId}`, {
           unitId: resolved.unitId, groupId: resolved.groupId, groupWid: resolved.groupWid,
-          managementMode: resolved.managementMode, scopeLabel: scope.name.trim() || group.displayName || resolved.groupWid,
+          managementMode: resolved.managementMode, unitLabel: scope.name.trim() || group.displayName || resolved.groupWid,
           label: group.displayName || resolved.groupWid, enabledConfigLayers
         });
       }
@@ -82,7 +82,7 @@ export class AccountPluginIdentityAccess implements PluginIdentityAccess {
   async resolveSubjectForIdentity(input: { issuer: string; identityId: string }) {
     const issuer = parseCanonicalHttpsIssuer(input.issuer);
     if (issuer !== parseCanonicalHttpsIssuer(this.allowedIssuer)) throw new Error('Federated issuer is not configured for this runtime');
-    if (!(await this.listEnabledScopeMemberships(input.identityId)).length) throw new Error('Identity has no enabled plugin membership in this runtime');
+    if (!(await this.listEnabledUnitMemberships(input.identityId)).length) throw new Error('Identity has no enabled plugin membership in this runtime');
     const link = await this.links.resolveSubjectForIdentity({ issuer, identityId: input.identityId.trim() });
     const { accountId: _accountId, topomareUserId, ...rest } = link;
     return {

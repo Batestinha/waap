@@ -26,7 +26,7 @@ export type LanguageCatalogSourceProvider = (whatsAppAccountId: string, locale: 
  * Carry spelling corrections through only for exact copies of the previous scoped source. */
 export async function refreshCopiedSpellings(tx: Prisma.TransactionClient, pack: LanguagePackInstallation,
   incoming: Record<string, MessageCatalog>): Promise<void> {
-  if (!pack.enabled || pack.scopeKind !== 'SCOPE' || !pack.sourceCatalogsJson) return;
+  if (!pack.enabled || pack.scopeKind !== 'PROFILE' || !pack.sourceCatalogsJson) return;
   const previous = languagePackCatalogsSchema.parse(pack.sourceCatalogsJson);
   const current = languagePackCatalogsSchema.parse(pack.catalogsJson);
   const unaccented = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '');

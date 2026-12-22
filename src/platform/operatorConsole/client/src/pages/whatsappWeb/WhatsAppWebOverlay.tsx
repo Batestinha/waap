@@ -1,3 +1,4 @@
+import { AccountAvatar } from '../../components/AccountAvatar';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -6,13 +7,13 @@ import { ExternalLink, Expand, Maximize2, Minimize2, MoreHorizontal, MoveDiagona
 import { ChevronDown, ChevronUp, Minus, X } from "#ui/icons";
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, withQueryParams } from '../../api/client';
-import type { OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
+import type { NativeUiPlace, OperatorConsolePageDescriptor, RuntimeContextBot, RuntimeContextSelection, WhatsAppWebStatus } from '../../types';
 import { pageIdForPath } from '../../app/paths';
 import { WhatsAppRemoteViewer } from './WhatsAppRemoteViewer';
 import { SymbolicIcon } from '../../components/SymbolicIcon';
 import { ContextPicker } from '../../layout/ContextPicker';
 import { contextCrews } from '../../app/accountSelection';
-import { useOptionalAccountDirectory } from '../../app/AccountContext';
+import { useOperatorChoices, useOptionalAccountDirectory } from '../../app/AccountContext';
 import { WhatsAppWebBackNavigation } from './WhatsAppWebBackNavigation';
 import { useDismissHeaderMenu, useHeaderSlot } from '../../layout/HeaderSlots';
 
@@ -82,14 +83,21 @@ export function whatsAppWebPagePath(runtimeBindingId: string, options: { place?:
 }
 
 /** The page the operator left through the bubble, and the floating window as it was. */
-export interface BubbleReturn { path: string; label: string; overlay: OverlayState; runtimeBindingId: string }
+export interface BubbleReturn { path: string; label: string; overlay: OverlayState; runtimeBindingId: string; place?: NativeUiPlace }
+
+/** The return destination stays fixed while the operator controls another bot. */
+export function remoteReturn(back: BubbleReturn, runtimeBindingId: string, place?: NativeUiPlace): BubbleReturn {
+  return { ...back, runtimeBindingId, ...(place ? { place } : {}) };
+}
+
 
 export function readBubbleReturn(): BubbleReturn | null {
   try {
     const parsed = JSON.parse(window.sessionStorage.getItem(BUBBLE_RETURN_KEY) ?? 'null') as Partial<BubbleReturn> | null;
     if (!parsed || typeof parsed.path !== 'string' || !parsed.path.startsWith('/') || parsed.path.startsWith('//') || typeof parsed.runtimeBindingId !== 'string' || !parsed.overlay) return null;
     return { path: parsed.path, label: typeof parsed.label === 'string' && parsed.label ? parsed.label : 'previous page', runtimeBindingId: parsed.runtimeBindingId,
-      overlay: { ...DEFAULT_OVERLAY, ...parsed.overlay } };
+      overlay: { ...DEFAULT_OVERLAY, ...parsed.overlay },
+      ...(parsed.place === 'primary-device' || parsed.place === 'web' ? { place: parsed.place } : {}) };
   } catch { return null; }
 }
 
@@ -120,23 +128,38 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   // Capture the binding and session together. Neither navigation nor Send as can retarget an open viewer.
   const [target, setTarget] = useState<RuntimeContextBot | null>(null);
   const [open, setOpen] = useState(false);
+  const [initialPlace, setInitialPlace] = useState<NativeUiPlace>();
+  const prefs=useOperatorChoices();
+  const activeBot=selectedRuntimeBot(props.runtimeContext);
+  const currentPageId = props.pages && pageIdForPath(location.pathname, props.pages);
+  const page = props.pages?.find(p => p.id === currentPageId);
+  const suggestion = page?.contextPicker ? activeBot :
+    bots?.find(b => b.runtimeBindingId === prefs?.choices.crew) ?? activeBot;
+  const crewKey = suggestion?.crew?.crewId ?? suggestion?.runtimeBindingId;
+  const preferred = prefs?.chatSender || (page?.contextPicker === 'account' ? activeBot?.runtimeBindingId : prefs?.choices['bot/' + crewKey]);
+  const remember = (bot: RuntimeContextBot) => {
+    prefs?.remember('crew', bot.crew?.employerBindingId ?? bot.runtimeBindingId);
+    prefs?.remember('bot/' + (bot.crew?.crewId ?? bot.runtimeBindingId), bot.runtimeBindingId);
+  };
   const selectedBot = target
     ? bots?.find(b => b.runtimeBindingId === target.runtimeBindingId && b.whatsAppSessionId === target.whatsAppSessionId)
-    : selectedRuntimeBot(props.runtimeContext);
+    : bots?.find(b=>b.runtimeBindingId === preferred && b.whatsAppSessionId) ?? suggestion;
   const whatsAppSessionId = selectedBot?.whatsAppSessionId;
   const [snapshot, setSnapshot] = useState<{ session: string; status: WhatsAppWebStatus | null }>();
+  const [streamSnapshot, setStreamSnapshot] = useState<{ session: string; status: WhatsAppWebStatus }>();
   const [enabled, setEnabled] = useState(false);
-  const status = snapshot?.session === whatsAppSessionId ? snapshot?.status : undefined;
+  const status = open && streamSnapshot?.session === whatsAppSessionId ? streamSnapshot?.status
+    : snapshot?.session === whatsAppSessionId ? snapshot?.status : undefined;
   const unavailable = !whatsAppSessionId || status === null;
   const account = selectedBot?.whatsAppAccountDisplayName ?? selectedBot?.whatsAppSessionDisplayName ??
     selectedBot?.label ?? target?.label ?? 'Choose a bot';
   const launcherVisible = whatsAppWebLauncherVisible({
-    pathname: location.pathname, search: location.search, overlayEnabled: enabled, open
+    pathname: location.pathname, search: location.search, overlayEnabled: enabled || (unavailable && crews.length > 0), open
   });
-  const close = () => { setOpen(false); setTarget(null); };
+  const close = () => { setOpen(false); setTarget(null); setInitialPlace(undefined); setStreamSnapshot(undefined); };
   const updateStatus = useCallback((next: WhatsAppWebStatus) => {
     if (!whatsAppSessionId) return;
-    setSnapshot(previous => previous?.session === whatsAppSessionId ? { session: whatsAppSessionId, status: next } : previous);
+    setStreamSnapshot({ session: whatsAppSessionId, status: next });
   }, [whatsAppSessionId]);
 
   useEffect(() => {
@@ -159,17 +182,17 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
   }, [whatsAppSessionId]);
 
   /** The bubble's "Open WhatsApp Remote": remember the page and the window, then open the same viewer in the workspace. */
-  const openInWorkspace = useCallback((overlay: OverlayState, place: string | undefined) => {
+  const openInWorkspace = useCallback((overlay: OverlayState, place: NativeUiPlace | undefined) => {
     if (!selectedBot) return;
     const pageId = props.pages ? pageIdForPath(location.pathname, props.pages) : '';
     const page = props.pages?.find(item => item.id === pageId);
     const params = new URLSearchParams(location.search);
     const original = props.runtimeContext.selectedRuntimeBindingId;
-    if (page?.contextPicker && original && original !== selectedBot.runtimeBindingId && !params.has('runtimeBindingId') && !params.has('account')) {
+    if (page?.contextPicker && original && !params.has('runtimeBindingId') && !params.has('account')) {
       params.set('runtimeBindingId', original);
     }
     writeBubbleReturn({ path: location.pathname + (params.size ? '?' + params : ''), label: page?.navLabel ?? page?.title ?? 'previous page', overlay,
-      runtimeBindingId: selectedBot.runtimeBindingId });
+      runtimeBindingId: selectedBot.runtimeBindingId, ...(place ? { place } : {}) });
     close();
     navigate(whatsAppWebPagePath(selectedBot.runtimeBindingId, { place, fromBubble: true }));
   }, [location.pathname, location.search, navigate, props.pages, props.runtimeContext.selectedRuntimeBindingId, selectedBot]);
@@ -179,6 +202,7 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
       const bot = bots?.find(item => item.runtimeBindingId === back.runtimeBindingId);
       if (!bot) { writeBubbleReturn(null); navigate(back.path); return; }
       setTarget(bot);
+      setInitialPlace(back.place);
       writeOverlayState(back.overlay);
       writeBubbleReturn(null);
       navigate(back.path);
@@ -195,23 +219,35 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
     selectedBindingId={selectedBot?.runtimeBindingId ?? ''}
     choose={member => {
       const bot = bots?.find(item => item.runtimeBindingId === member.bindingId);
-      if (bot) setTarget(bot);
+      if (bot) {
+        remember(bot);
+        setTarget(bot);
+        setInitialPlace(open ? status?.display ?? initialPlace : undefined);
+      }
     }}
     trigger={<button type="button" className={inWindow ? 'remote-window-target' : 'remote-pick'}
       title={'Switch Remote Bot · ' + account} aria-label={'Switch Remote Bot, ' + account}>
-      {inWindow && <strong>{account}</strong>}<ChevronDown size={14} aria-hidden="true" />
+      {inWindow && <><AccountAvatar name={account} size={22} src={accounts?.find(a => a.runtimes.some(
+        r => r.runtimeBindingId === selectedBot?.runtimeBindingId))?.profilePictureUrl} /><strong>Bot · {account}</strong></>}<ChevronDown size={14} aria-hidden="true" />
     </button>} />;
   const launcherButton = <div className="remote-launch">
     <button type="button" className={headerTools ? 'operator-native-ui-button' : 'whatsapp-web-overlay-button'}
-      aria-label="Open WhatsApp Remote overlay" aria-description={'Open Floating Window, ' + account + ', ' + stateLabel}
+      aria-label="Open WhatsApp Remote overlay" aria-description={'Open Remote, ' + account + ', ' + stateLabel}
       title={'Open WhatsApp Remote in a floating window · ' + account} disabled={!selectedBot || !status}
-      onClick={() => { if (selectedBot) { dismissHeaderMenu?.(); setTarget(selectedBot); setOpen(true); } }}>
+      onClick={() => {
+        if (!selectedBot) return;
+        dismissHeaderMenu?.();
+        remember(selectedBot);
+        setTarget(selectedBot);
+        setInitialPlace(status?.running ? status.display : undefined);
+        setOpen(true);
+      }}>
       <SymbolicIcon name="whatsapp-web" />
-      <span className="switch-copy"><strong>Open Floating Window</strong>
+      <span className="switch-copy"><strong>Open Remote</strong>
         <small>{account} · <span className={`pref-remote-state is-${tone}`}>{stateLabel}</span></small>
       </span>
     </button>
-    {accounts && picker(false)}
+    {accounts && crews.length > 0 && picker(false)}
   </div>;
   return (
     <OverlayContext.Provider value={controls}><WhatsAppWebBackNavigation>
@@ -225,11 +261,12 @@ export function WhatsAppWebOverlayProvider(props: { children: ReactNode; runtime
             <WhatsAppWebFloatingWindow
               status={status}
               selectedBot={selectedBot}
-              picker={accounts ? picker(true) : <strong>{account}</strong>}
+              picker={accounts ? picker(true) : <strong>Bot · {account}</strong>}
               stateLabel={stateLabel}
               onClose={close}
               onStatus={updateStatus}
               onOpenInWorkspace={openInWorkspace}
+              initialPlace={initialPlace}
             />
           )}
         </div>,
@@ -246,7 +283,8 @@ function WhatsAppWebFloatingWindow(props: {
   stateLabel: string;
   onClose: () => void;
   onStatus: (status: WhatsAppWebStatus) => void;
-  onOpenInWorkspace: (overlay: OverlayState, place: string | undefined) => void;
+  onOpenInWorkspace: (overlay: OverlayState, place: NativeUiPlace | undefined) => void;
+  initialPlace?: NativeUiPlace | undefined;
 }): ReactElement {
   const [overlay, setOverlay] = useState<OverlayState>(() => readOverlayState());
   const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
@@ -388,6 +426,7 @@ function WhatsAppWebFloatingWindow(props: {
             layout={props.status?.display === 'primary-device' ? 'auto' : overlay.layout ?? 'desktop'}
             toolbarTarget={toolbarTarget}
             whatsAppSessionId={props.selectedBot.whatsAppSessionId}
+            display={props.initialPlace}
             defaultMode={props.status.settings.defaultMode}
             onStatus={props.onStatus}
           /> : <p role="status">{props.stateLabel === 'Unavailable' ? 'Remote unavailable. Choose another bot above.' : 'Connecting…'}</p>}

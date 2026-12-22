@@ -30,7 +30,7 @@ export function pluginControlCoverageIssues(input: {
   const coveredPaths = new Set<string>();
 
   for (const control of input.controls) {
-    if (control.storage.kind !== 'plugin-scope-config') {
+    if (control.storage.kind !== 'plugin-profile-config') {
       continue;
     }
     const key = `${control.storage.pluginId}:${control.storage.path}`;

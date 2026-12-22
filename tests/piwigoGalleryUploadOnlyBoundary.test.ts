@@ -115,7 +115,7 @@ describe('official Piwigo Gallery upload-only boundary', () => {
     expect(piwigoGalleryPlugin.manifest.externalActions).toEqual([{
       actionId: 'piwigo.albumUploadObserved',
       access: 'mutation',
-      scope: 'scope',
+      binding: 'unit',
       timeoutMs: 30_000,
       description: 'Observe a scoped Piwigo album upload and schedule its WhatsApp announcement.'
     }]);

@@ -46,7 +46,11 @@ export interface InboxAnnotation { pluginId: string; label: string; state?: stri
 
 export interface BusinessLabel { id: string; name: string; color: number | null }
 
+export function rowId(chat:InboxChat) {
+  return chat.threadBindingId ? chat.threadBindingId+'|'+chat.id : chat.id;
+}
 export interface InboxChat {
+  threadBindingId?: string | undefined;
   id: string;
   kind: 'personal' | 'group' | 'community';
   title: string;
@@ -128,6 +132,7 @@ export interface CrewInbox {
 }
 
 export interface CrewInboxQuery {
+  exclusiveBindingId?: string | undefined;
   crewId: string;
   query?: string | undefined;
   listKey?: string | undefined;
@@ -186,8 +191,15 @@ function compareState(a: InboxChat, b: InboxChat, sort: InboxSort): number {
 
 /** Move archived conversations out of active community blocks before assigning page slots. */
 export function separateArchivedInboxChats(items: InboxItem[], query: CrewInboxQuery): InboxItem[] {
-  const chatMatches = inboxChatMatcher(query);
-  const filtered = hasCommunityChatFilters(query);
+  const matches = inboxChatMatcher(query);
+  const chatMatches=(chat:InboxChat)=>{
+    if(!matches(chat)) return false;
+    if(!query.exclusiveBindingId) return true;
+    if(chat.kind==='personal') return !chat.threadBindingId || chat.threadBindingId===query.exclusiveBindingId;
+    const present=chat.bots.filter(b=>b.present && !b.departure);
+    return present.length===1 && present[0]?.bindingId===query.exclusiveBindingId;
+  };
+  const filtered = !!query.exclusiveBindingId || hasCommunityChatFilters(query);
   return items.flatMap((item): InboxItem[] => {
     if (item.type === 'chat') return [item];
     const { root, children, former } = item.community;
@@ -213,12 +225,11 @@ export function sortChats(chats: InboxChat[], sort: InboxSort): InboxChat[] {
   return [...chats].sort((a, b) => compareState(a, b, sort) || compare(chatKey(a), chatKey(b), sort) || a.id.localeCompare(b.id));
 }
 
-/** Sorts top-level rows and, inside each community, its groups by the same key. Announcements stay first. */
+/** Sorts top-level rows and, inside each community, its groups by the same key.  */
 export function sortInbox(items: InboxItem[], sort: InboxSort): InboxItem[] {
   const keyed = items.map(item => {
-    if (item.type === 'chat') return { item, key: chatKey(item.chat), chat: item.chat, id: item.chat.id };
-    const children = sortChats(item.community.children, sort)
-      .sort((a, b) => compareState(a, b, sort) || Number(b.role === 'announcement') - Number(a.role === 'announcement'));
+    if (item.type === 'chat') return { item, key: chatKey(item.chat), chat: item.chat, id: rowId(item.chat) };
+    const children = sortChats(item.community.children, sort);
     const former = item.community.former.map(group => ({ ...group, chats: sortChats(group.chats, sort) }));
     const community = { ...item.community, children, former };
     return { item: { type: 'community' as const, community }, key: blockKey(community, sort), chat: community.root, id: community.root.id };
@@ -278,8 +289,15 @@ function inboxChatMatcher(query: CrewInboxQuery) {
 /** Text, kind, test/production, current/former and state filters. People filters (saved by, wrote to, profiles) are the server's. */
 export function filterInbox(items: InboxItem[], query: CrewInboxQuery): InboxItem[] {
   const filter = query.filter ?? 'all';
-  const chatMatches = inboxChatMatcher(query);
-  const filtered = hasCommunityChatFilters(query);
+  const matches = inboxChatMatcher(query);
+  const chatMatches=(chat:InboxChat)=>{
+    if(!matches(chat)) return false;
+    if(!query.exclusiveBindingId) return true;
+    if(chat.kind==='personal') return !chat.threadBindingId || chat.threadBindingId===query.exclusiveBindingId;
+    const present=chat.bots.filter(b=>b.present && !b.departure);
+    return present.length===1 && present[0]?.bindingId===query.exclusiveBindingId;
+  };
+  const filtered = !!query.exclusiveBindingId || hasCommunityChatFilters(query);
   return items.flatMap((item): InboxItem[] => {
     if (item.type === 'chat') {
       const chat = item.chat;
@@ -290,16 +308,16 @@ export function filterInbox(items: InboxItem[], query: CrewInboxQuery): InboxIte
     const community = item.community;
     const children = community.children.filter(chatMatches);
     const former = community.former.map(group => ({ ...group, chats: group.chats.filter(chatMatches) })).filter(group => group.chats.length);
-    const rootOk = chatMatches(community.root);
+    const rootOk = !query.exclusiveBindingId && chatMatches(community.root);
     // A community shows when its main group or any of its groups match; only the matching groups show under it.
     if (!rootOk && !children.length && !former.length) return [];
     return [{ type: 'community', community: filtered ? { ...community, children, former } : community }];
   });
 }
 
-export function resolveChatSender(bots: InboxBot[], chat: Pick<InboxChat, 'kind' | 'bots' | 'former' | 'defaultSender'> | null,
+export function resolveChatSender(bots: InboxBot[], chat: Pick<InboxChat, 'kind' | 'bots' | 'former' | 'defaultSender' | 'threadBindingId'> | null,
   employer: string, requested: string, remembered: string) {
-  const senders = !chat || chat.former ? [] : bots.filter(bot => chat.kind === 'personal' ||
+  const senders = !chat || chat.former ? [] : bots.filter(bot => chat.kind === 'personal' ? (!chat.threadBindingId || bot.bindingId===chat.threadBindingId) :
     chat.bots.some(row => row.bindingId === bot.bindingId && row.present && !row.departure));
   const preferred = [requested, remembered, chat?.defaultSender, employer];
   const sendAs = preferred.find(id => id && senders.some(bot => bot.bindingId === id)) ?? senders[0]?.bindingId ?? '';

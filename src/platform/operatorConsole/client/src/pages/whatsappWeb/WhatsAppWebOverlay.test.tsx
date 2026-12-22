@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { normalizeOverlayState, readBubbleReturn, resizeOverlayFromCorner, whatsAppWebLauncherPlacement, whatsAppWebLauncherVisible, whatsAppWebPagePath, type OverlayState } from './WhatsAppWebOverlay';
+import { remoteReturn, normalizeOverlayState, readBubbleReturn, resizeOverlayFromCorner, whatsAppWebLauncherPlacement, whatsAppWebLauncherVisible, whatsAppWebPagePath, type OverlayState } from './WhatsAppWebOverlay';
 
 const visible = (pathname: string, overlayEnabled: boolean, search = '', open = false) => whatsAppWebLauncherVisible({ pathname, search, overlayEnabled, open });
 
@@ -50,6 +50,10 @@ describe('the way back from WhatsApp Remote workspace', () => {
     const overlay: OverlayState = { x: 900, y: 120, width: 420, height: 700, minimized: true, layout: 'phone' };
     store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b' }));
     expect(readBubbleReturn()).toEqual({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b' });
+    store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b', place: 'web' }));
+    expect(readBubbleReturn()?.place).toBe('web');
+    store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '/chats?chatId=1', label: 'Chats', overlay, runtimeBindingId: 'b', place: 'unknown' }));
+    expect(readBubbleReturn()?.place).toBeUndefined();
     store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: 'https://elsewhere.example/', label: 'x', overlay, runtimeBindingId: 'b' }));
     expect(readBubbleReturn()).toBeNull();
     store.set('operator-console.native-ui.bubble-return.v1', JSON.stringify({ path: '//elsewhere.example/', label: 'x', overlay, runtimeBindingId: 'b' }));
@@ -113,4 +117,11 @@ describe('resizing the floating window from any corner', () => {
     }
   });
 
+});
+
+it('returns from fullscreen with the new bot and mode and keeps the original page and geometry', () => {
+  const back = { path: '/chats?runtimeBindingId=mara&as=mara', label: 'Chats', runtimeBindingId: 'mara',
+    overlay: { x: 20, y: 30, width: 420, height: 660, minimized: false }, place: 'web' as const };
+  expect(remoteReturn(back, 'gil', 'primary-device')).toEqual({ ...back, runtimeBindingId: 'gil', place: 'primary-device' });
+  expect(back.runtimeBindingId).toBe('mara');
 });

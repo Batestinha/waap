@@ -1,4 +1,5 @@
-import { projectUnit } from '../units/authority';
+import { crewChildCandidate, decideCrewChild, type ChildCoverageRequest } from './crewChildCoverage';
+import { projectUnit, serving } from '../units/authority';
 import { CREWS_SETTING_KEY } from '../crews/crewRegistry';
 import { setTimeout as wait } from 'node:timers/promises';
 import { discoverCrewChats } from '../crews/profileRules';
@@ -210,7 +211,7 @@ export type CommunityInheritancePolicyMutationResult =
   | { kind: 'not-found'; chatId: string }
   | { kind: 'updated'; policy: CommunityInheritancePolicySummary };
 
-export interface GroupScopeCoveredEvent {
+export interface GroupUnitCoveredEvent {
   unitId: string;
   groupId: string;
   groupWid: string;
@@ -228,7 +229,8 @@ export interface GroupScopeCoveredEvent {
 }
 
 export interface GroupManagerOptions {
-  onGroupScopeCovered?: ((event: GroupScopeCoveredEvent) => Promise<void> | void) | undefined;
+  requestChildCoverage?: (binding: string, request: ChildCoverageRequest) => Promise<void>;
+  onGroupUnitCovered?: ((event: GroupUnitCoveredEvent) => Promise<void> | void) | undefined;
   /**
    * Present only where plugins are loaded (the account runtime). Elsewhere a
    * plugin-owned root change is queued for the runtime.
@@ -310,7 +312,7 @@ export class GroupManager {
 
     const where: Prisma.GroupRegistryWhereInput = filter.filter?.kind === 'status'
         ? { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: filter.filter.status }
-        : filter.filter?.kind === 'scope'
+        : filter.filter?.kind === 'unit'
           ? { runtimeBindingId: this.runtimeBindingId, chatProfiles: { some: { botProfileId: filter.filter.unitId } } }
           : { runtimeBindingId: this.runtimeBindingId };
     if (options.includeInactive !== true && filter.filter?.kind !== 'status') {
@@ -830,17 +832,62 @@ export class GroupManager {
 
     await this.autoEnrollInheritedCommunityGroup(group.id, childChatId, metadata, 'child-registered');
     if (input.unitId) {
-      await this.attach(input.unitId, childChatId, displayName);
+      const pool = this.db.unitAuthority && await serving(this.db, input.unitId);
+      const profile = pool ? pool.members.find(m => m.bindingId === this.runtimeBindingId)?.profileId : input.unitId;
+      if (!profile) throw new Error('The creating bot no longer serves this unit.');
+      await this.attach(profile, childChatId, displayName);
     }
     if (input.transport) {
       await this.refreshLinkedCommunityChildMetadata(group.id, childChatId, parentCommunityChatId, input.transport);
     }
+
+    if (enrollGroup) await this.ensureCrewChild({ groupId: group.id, rootChatId: parentCommunityChatId });
 
     const status = await this.getGroupStatus(childChatId);
     if (!status) {
       throw new Error(`Registered community child group ${childChatId}, but no group status was found.`);
     }
     return status;
+  }
+
+  private async ensureCrewChild(request: ChildCoverageRequest): Promise<void> {
+    if (!this.options.requestChildCoverage) return;
+    const candidate = await crewChildCandidate(this.db, request);
+    if (!candidate || candidate.child.runtimeBindingId !== this.runtimeBindingId) return;
+    if (candidate.manager.runtimeBindingId === this.runtimeBindingId) await this.governCrewChild(request);
+    else await this.options.requestChildCoverage(candidate.manager.runtimeBindingId, request);
+    const current = await this.db.unitChat.findUnique({ where: { chatId: candidate.child.chatId }, select: { unitId: true } });
+    if (current?.unitId !== candidate.unit.id) throw new Error('Community Governor did not adopt the linked subgroup.');
+  }
+
+  async governCrewChild(request: ChildCoverageRequest): Promise<void> {
+    if (!this.options.topologyCoverage) throw new Error('Community Governor is unavailable.');
+    const decision = await decideCrewChild(this.db, request, this.runtimeBindingId, this.options.topologyCoverage);
+    if (!decision) return;
+    const { child, manager, pluginId } = decision;
+    await this.reconcileCommunityUnit(child, manager, true, pluginId, async tx => {
+      const current = await crewChildCandidate(tx, request);
+      if (!current || current.manager.id !== manager.id || current.child.chatId !== child.chatId
+        || current.unit.id !== decision.unit.id || current.revision !== decision.revision) return false;
+      const grant = await tx.topologyCoverageGrant.findUnique({ where: { rootGroupId_pluginId: { rootGroupId: manager.id, pluginId } } });
+      return grant?.enabled === true && grant.runtimeBindingId === this.runtimeBindingId;
+    });
+  }
+
+  /** A request can beat the post-create roster read. Don't claim it under a temporary group unit. */
+  async prepareMembershipRequest(chatId: string, transport: TransportAdapter): Promise<void> {
+    const group = await this.db.groupRegistry.findUnique({ where: this.groupChatWhere(chatId),
+      select: { id: true, enrollmentStatus: true, standsAside: true, whatsAppDeparture: true,
+        communityMetadata: { select: { linkedParentChatId: true, metadataSource: true } },
+        capabilitySnapshots: { take: 1, select: { id: true } } } });
+    if (!group || group.enrollmentStatus !== 'ENROLLED' || group.standsAside || group.whatsAppDeparture) return;
+    let metadata = group.communityMetadata;
+    if (metadata?.linkedParentChatId && metadata.metadataSource !== 'whatsmeow.GetGroupInfo') {
+      const observed = await this.syncGroupCommunityMetadata(chatId, transport, undefined, 'event');
+      if (observed?.linkedParentChatId) metadata = { linkedParentChatId: observed.linkedParentChatId, metadataSource: observed.metadataSource };
+    }
+    if (metadata?.linkedParentChatId) await this.ensureCrewChild({ groupId: group.id, rootChatId: metadata.linkedParentChatId });
+    if (!group.capabilitySnapshots.length) await this.refreshCapabilitySnapshot(chatId, transport);
   }
 
   /** `memberCollection`: the people in its groups are its members (one welcome per person, member preferences). */
@@ -1183,7 +1230,8 @@ export class GroupManager {
   }
 
   async syncCurrentGroupMembers(chatId: string, transport: TransportAdapter, joinedWids: readonly string[] = []): Promise<number> {
-    const { participantCount } = await this.syncGroupMemberSnapshot(chatId, transport, undefined, joinedWids);
+    const { participantCount, capabilities } = await this.syncGroupMemberSnapshot(chatId, transport, undefined, joinedWids);
+    if (capabilities) await this.recordCapabilitySnapshot(chatId, capabilities);
     return participantCount;
   }
 
@@ -1804,7 +1852,7 @@ export class GroupManager {
       chatId: communityGroup.chatId,
       displayName: communityGroup.displayName,
       managementMode: communityGroup.managementMode,
-      attachedScopes: (communityGroup.chatProfiles ?? [])
+      attachedUnits: (communityGroup.chatProfiles ?? [])
         .map((link) => ({ id: link.botProfile.id, name: link.botProfile.name, kind: link.botProfile.kind, memberCollection: link.botProfile.memberCollection }))
     };
     const child = { ...group, isCommunityAnnounce: metadata.isCommunityAnnounce };
@@ -1844,14 +1892,14 @@ export class GroupManager {
     derivedByPluginId: string
   ): Promise<void> {
     const chatId = group.chatId;
-    const allowedUnitIds = new Set(root.attachedScopes.map((scope) => scope.id));
-    const inheritedScopes = root.attachedScopes.filter((scope) =>
+    const allowedUnitIds = new Set(root.attachedUnits.map((scope) => scope.id));
+    const inheritedScopes = root.attachedUnits.filter((scope) =>
       decision.unitIds.includes(scope.id) && allowedUnitIds.has(scope.id)
     );
     // B.2 (12-10): the community's unit is shared by every bot, so only a bot that manages the community's main group
     // with a profile there may move chats in or out of it. An observer's decision (no profile at the root: it covers
     // nothing) changed only its own links; 12-10 09:33Z GIZ's took a linked group out of Topo & Maré for every bot.
-    const governsUnit = communityGroup.managementMode === ManagementMode.MANAGE && root.attachedScopes.length > 0;
+    const governsUnit = communityGroup.managementMode === ManagementMode.MANAGE && root.attachedUnits.length > 0;
     if (inheritedScopes.length === 0) {
       await this.reconcileInheritedScopeLinks(group.id, communityGroup.id, [], derivedByPluginId);
       if (governsUnit) await this.reconcileCommunityUnit(group, communityGroup, false, derivedByPluginId);
@@ -1908,7 +1956,7 @@ export class GroupManager {
         });
       }
       if (shouldEnroll || newlyInherited) {
-        await this.options.onGroupScopeCovered?.({
+        await this.options.onGroupUnitCovered?.({
           unitId: communityScope.id,
           groupId: group.id,
           groupWid: group.chatId,
@@ -1950,13 +1998,15 @@ export class GroupManager {
     group: { id: string; chatId: string },
     communityGroup: { id: string; chatId: string },
     owned: boolean,
-    derivedByPluginId: string
+    derivedByPluginId: string,
+    stillAuthorized?: (tx: Prisma.TransactionClient) => Promise<boolean>
   ): Promise<void> {
 
     const input = { rootChatId: communityGroup.chatId, childChatId: group.chatId, pluginId: derivedByPluginId };
     const move = (tx: Prisma.TransactionClient) => owned ? joinCommunityUnit(tx, input) : leaveCommunityUnit(tx, input);
     const change = this.db.unitAuthority ? await this.db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
+      if (stillAuthorized && !await stillAuthorized(tx)) return { kind: 'unchanged' as const, unitId: null };
       const result = await move(tx);
       if (result.kind === 'unchanged') return result;
       const previous = result.kind === 'joined' ? result.fromUnitId : result.unitId;
@@ -2101,7 +2151,7 @@ export class GroupManager {
   }
 
   private async resolveListFilter(filterInput?: string | undefined): Promise<
-    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'scope'; unitId: string } | undefined }
+    | { ok: true; filter?: { kind: 'status'; status: EnrollmentStatus } | { kind: 'unit'; unitId: string } | undefined }
     | { ok: false; filter: string; statuses: string[] }
   > {
     const filter = filterInput?.trim();
@@ -2120,7 +2170,7 @@ export class GroupManager {
       select: { id: true }
     });
     if (scope) {
-      return { ok: true, filter: { kind: 'scope', unitId: scope.id } };
+      return { ok: true, filter: { kind: 'unit', unitId: scope.id } };
     }
 
     return { ok: false, filter, statuses: GROUP_ENROLLMENT_STATUSES };

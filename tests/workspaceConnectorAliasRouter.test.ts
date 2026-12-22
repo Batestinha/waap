@@ -6,7 +6,7 @@ const metadata = {
   interaction: 'either_same_chat' as const,
   mutation: 'durable' as const,
   pluginId: 'official.workspace-connector',
-  privateScopeAuthorization: 'handler' as const,
+  privateUnitAuthorization: 'handler' as const,
   auditAction: 'workspace-connector.invoke',
   help: {
     familyKey: 'official.workspace-connector.help.family',

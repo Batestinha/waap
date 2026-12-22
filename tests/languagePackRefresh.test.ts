@@ -6,7 +6,7 @@ describe('persisted language pack source refresh', () => {
   it('corrects copied spellings only where the profile and pack still match the old source', async () => {
     const source = { 'example.events': { 'example.events.created': 'Evento nao planeado criado.',
       'example.events.custom': 'Nao', 'example.events.label': 'Titulo', 'example.events.other': 'Evento' } };
-    const pack = { enabled: true, scopeKind: 'SCOPE', subjectId: 'profile', whatsAppAccountId: 'account', locale: 'pt-PT',
+    const pack = { enabled: true, scopeKind: 'PROFILE', subjectId: 'profile', whatsAppAccountId: 'account', locale: 'pt-PT',
       sourceCatalogsJson: source, catalogsJson: { 'example.events': { ...source['example.events'], 'example.events.label': 'Outro' } }
     } as unknown as LanguagePackInstallation;
     const saved = { ...source['example.events'], 'example.events.custom': 'Nao quero' };

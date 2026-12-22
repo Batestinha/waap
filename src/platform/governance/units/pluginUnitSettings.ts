@@ -1,7 +1,7 @@
 import { configuredTextLocale, withConfiguredTextLocale } from '../../i18n/configuredTextContext';
-import { currentScopeClockContext, withScopeClockContext } from '../scopes/scopeClockContext';
-import type { ScopeClock, ScopeClockContext } from '../scopes/scopeClock';
-import type { EnabledPluginScope } from '../../pluginRuntime/manager/pluginManager';
+import { currentUnitClockContext, withUnitClockContext } from '../scopes/unitClockContext';
+import type { UnitClock, UnitClockContext } from '../scopes/unitClock';
+import type { EnabledPluginProfile } from '../../pluginRuntime/manager/pluginManager';
 import type { UnitResolver } from './unitResolver';
 
 /** The PluginManager calls plugin-facing code makes, keyed by Bot Profile. */
@@ -9,11 +9,11 @@ export interface ProfileKeyedPluginSettings {
   isEnabled(pluginId: string, botProfileId: string): Promise<boolean>;
   resolveConfig(pluginId: string, botProfileId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown> }>;
   configure(pluginId: string, botProfileId: string, config: unknown): Promise<void>;
-  clockFor(botProfileId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor(botProfileId: string, context?: UnitClockContext): Promise<UnitClock>;
   /** Bot Profiles v2: the clock of a unit where this bot uses no profile (keyed by the unit, timed by its defaults). */
-  defaultsClockFor?(unitId: string): Promise<ScopeClock>;
+  defaultsClockFor?(unitId: string): Promise<UnitClock>;
   /** The profiles this bot uses that enable the plugin. */
-  listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]>;
+  listEnabledProfiles(pluginId: string): Promise<EnabledPluginProfile[]>;
 }
 
 /**
@@ -21,14 +21,14 @@ export interface ProfileKeyedPluginSettings {
  * The unit is mapped to the Bot Profile this bot uses there (in the chat the current event or command is about, else
  * in the unit's root chat), and the PluginManager answers for that profile. Where this bot uses no profile in the unit, the plugin is off and its config is empty.
  */
-/** Plugin settings by the unit a plugin names: PluginScopeSettings, or the PluginManager itself where units are profiles. */
-export type EnabledPluginUnit = EnabledPluginScope & { unitId: string };
+/** Plugin settings by the unit a plugin names: PluginUnitSettings, or the PluginManager itself where units are profiles. */
+export type EnabledPluginUnit = EnabledPluginProfile & { unitId: string };
 export interface UnitKeyedPluginSettings {
   isEnabled(pluginId: string, unitId: string): Promise<boolean>;
   resolveConfig(pluginId: string, unitId: string, actorIdentityId?: string | undefined): Promise<{ config: Record<string, unknown> }>;
   setConfig(pluginId: string, unitId: string, patch: Record<string, unknown>): Promise<void>;
-  clockFor(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
-  listEnabledScopes(pluginId: string): Promise<EnabledPluginUnit[]>;
+  clockFor(unitId: string, context?: UnitClockContext): Promise<UnitClock>;
+  listEnabledUnits(pluginId: string): Promise<EnabledPluginUnit[]>;
 }
 
 /**
@@ -38,13 +38,13 @@ export interface UnitKeyedPluginSettings {
  */
 function asProfile<T>(unitId: string, profile: string, operation: () => T): T {
   if (profile === unitId) return operation();
-  const clock = currentScopeClockContext(unitId);
+  const clock = currentUnitClockContext(unitId);
   const text = configuredTextLocale(unitId);
-  const keyedClock = () => clock.unitId ? withScopeClockContext({ ...clock, unitId: profile, botProfileId: profile }, operation) : operation();
+  const keyedClock = () => clock.unitId ? withUnitClockContext({ ...clock, unitId: profile, botProfileId: profile }, operation) : operation();
   return text ? withConfiguredTextLocale(profile, text.locale, text.fallbackLocales, keyedClock) : keyedClock();
 }
 
-export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileKeyedPluginSettings> implements UnitKeyedPluginSettings {
+export class PluginUnitSettings<S extends ProfileKeyedPluginSettings = ProfileKeyedPluginSettings> implements UnitKeyedPluginSettings {
   constructor(private readonly units: UnitResolver, private readonly settings: S) {}
 
   async profileFor(unitId: string, chatId?: string | undefined): Promise<string | null> {
@@ -76,8 +76,8 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
    * Where the plugin is on, as plugins count: the units where this bot uses a profile that enables it. Until v2 these
    * are the enabled profiles themselves. Each unit is listed once.
    */
-  async listEnabledScopes(pluginId: string): Promise<EnabledPluginUnit[]> {
-    const profiles = await this.settings.listEnabledScopes(pluginId);
+  async listEnabledUnits(pluginId: string): Promise<EnabledPluginUnit[]> {
+    const profiles = await this.settings.listEnabledProfiles(pluginId);
 
     const byProfile = new Map(profiles.map((profile) => [profile.profileId, profile]));
     const units = new Map<string, EnabledPluginUnit>();
@@ -92,7 +92,7 @@ export class PluginScopeSettings<S extends ProfileKeyedPluginSettings = ProfileK
   }
 
   /** The event context is looked up by the unit the plugin named, before the profile replaces it. */
-  async clockFor(unitId: string, context: ScopeClockContext = currentScopeClockContext(unitId)): Promise<ScopeClock> {
+  async clockFor(unitId: string, context: UnitClockContext = currentUnitClockContext(unitId)): Promise<UnitClock> {
     const profile = context.botProfileId ? context.botProfileId : await this.profileFor(unitId, context.groupWid);
     // v2: where this bot uses no profile in the unit, the unit id is no profile id; this bot's own defaults keep time.
     if (!profile && this.settings.defaultsClockFor) return this.settings.defaultsClockFor(unitId);

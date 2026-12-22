@@ -37,7 +37,7 @@ describe('Workspace connector outbound delivery', () => {
       }),
       sendText
     };
-    const input = delivery({ kind: 'scope', unitId: 'workspace-scope-1' });
+    const input = delivery({ kind: 'unit', unitId: 'workspace-scope-1' });
 
     await expect(deliverWorkspaceDelivery(context, input)).resolves.toMatchObject({
       disposition: 'delivered',
@@ -66,7 +66,7 @@ describe('Workspace connector outbound delivery', () => {
     };
     await expect(deliverWorkspaceDelivery(
       context,
-      delivery({ kind: 'scope', unitId: 'unbound-scope' })
+      delivery({ kind: 'unit', unitId: 'unbound-scope' })
     )).resolves.toMatchObject({
       disposition: 'terminal_failure',
       safeFailureCode: 'scope.unavailable'
@@ -88,7 +88,7 @@ describe('Workspace connector outbound delivery', () => {
     });
     const context = {
       configFor: vi.fn().mockResolvedValue({ enabled: true, allowedCapabilities: [] }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-1',
         groupWid: 'gallery@g.us',
@@ -118,7 +118,7 @@ describe('Workspace connector outbound delivery', () => {
     const sendMedia = vi.fn();
     const context = {
       configFor: vi.fn().mockResolvedValue({ enabled: true, allowedCapabilities: [] }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1', groupId: 'group-1', groupWid: 'gallery@g.us', managementMode: 'MANAGE'
       }]),
       sendMedia

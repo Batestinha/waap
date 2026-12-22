@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
 import {
   flowScopeBinding,
-  flowScopeSelection,
-  initialFlowScopeSelection,
-  withFlowScopeDisambiguation
-} from '../src/adminBot/flows/scopeDisambiguation';
+  flowUnitSelection,
+  initialFlowUnitSelection,
+  withFlowUnitDisambiguation
+} from '../src/adminBot/flows/unitDisambiguation';
 import type { FlowDefinition, FlowState } from '../src/adminBot/flows/flowTypes';
 
 const baseDefinition: FlowDefinition = {
@@ -26,12 +26,12 @@ const baseDefinition: FlowDefinition = {
 const choices = [
   { id: 'alpha', label: 'Alpha', unitIds: ['scope-alpha'] },
   { id: 'beta', label: 'Beta', unitIds: ['scope-beta'] },
-  { id: 'other', label: 'Other conversations', unitIds: [], includesUnscoped: true }
+  { id: 'other', label: 'Other conversations', unitIds: [], includesUnmanaged: true }
 ];
 
 describe('FlowEngine scope disambiguation contract', () => {
   it('requires multi-selection whenever All is exposed', () => {
-    expect(() => withFlowScopeDisambiguation(baseDefinition, {
+    expect(() => withFlowUnitDisambiguation(baseDefinition, {
       prompt: 'Choose scopes',
       choicesForState: () => choices,
       selection: 'single',
@@ -58,10 +58,10 @@ describe('FlowEngine scope disambiguation contract', () => {
     }, '2 3');
     expect(subset.status).toBe('continue');
     if (subset.status !== 'continue') return;
-    expect(flowScopeSelection(definition, subset.state)).toEqual({
+    expect(flowUnitSelection(definition, subset.state)).toEqual({
       choiceIds: ['alpha', 'beta'],
       unitIds: ['scope-alpha', 'scope-beta'],
-      includesUnscoped: false,
+      includesUnmanaged: false,
       selectedAll: false
     });
     expect(flowScopeBinding(definition, subset.state)).toEqual({
@@ -78,20 +78,20 @@ describe('FlowEngine scope disambiguation contract', () => {
     const all = resolveFlowStepInput(definition, scopeState(), '1');
     expect(all.status).toBe('continue');
     if (all.status !== 'continue') return;
-    expect(flowScopeSelection(definition, all.state)).toEqual({
+    expect(flowUnitSelection(definition, all.state)).toEqual({
       choiceIds: ['alpha', 'beta', 'other'],
       unitIds: ['scope-alpha', 'scope-beta'],
-      includesUnscoped: true,
+      includesUnmanaged: true,
       selectedAll: true
     });
   });
 
   it('auto-selects a sole choice and validates explicit preselection', () => {
-    const definition = withFlowScopeDisambiguation(baseDefinition, {
+    const definition = withFlowUnitDisambiguation(baseDefinition, {
       prompt: 'Choose scope',
       choicesForState: () => [choices[0]!]
     });
-    const initial = initialFlowScopeSelection({
+    const initial = initialFlowUnitSelection({
       definition,
       state: scopeState(),
       requestedStartStepId: 'scope'
@@ -105,7 +105,7 @@ describe('FlowEngine scope disambiguation contract', () => {
         data: { scope: ['alpha'] }
       }
     });
-    expect(() => initialFlowScopeSelection({
+    expect(() => initialFlowUnitSelection({
       definition,
       state: scopeState(),
       requestedStartStepId: 'scope',
@@ -115,7 +115,7 @@ describe('FlowEngine scope disambiguation contract', () => {
 });
 
 function multiScopeDefinition(): FlowDefinition {
-  return withFlowScopeDisambiguation(baseDefinition, {
+  return withFlowUnitDisambiguation(baseDefinition, {
     prompt: 'Choose scopes',
     choicesForState: () => choices,
     selection: 'multiple',

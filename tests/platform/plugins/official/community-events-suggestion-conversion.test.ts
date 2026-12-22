@@ -21,7 +21,7 @@ import {
 import {
   handleEventSuggestionReconcileJob,
   recoverEventSuggestionConversionJobs,
-  reconcileEventSuggestionsForScope
+  reconcileEventSuggestionsForUnit
 } from '../../../../.cache/official-plugin-tests/community-events/src/suggestionConversion';
 import type {
   AutomaticEventCreationStartInput
@@ -60,7 +60,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
       usedPrivateDeliveryFallback: false
     }));
 
-    const result = await reconcileEventSuggestionsForScope(harness.context, {
+    const result = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       now: new Date('2026-08-05T10:00:00.000Z'),
       starter: { startAutomatic }
@@ -96,7 +96,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
       flowSessionId: 'unrelated-flow'
     }));
 
-    const result = await reconcileEventSuggestionsForScope(harness.context, {
+    const result = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       starter: { startAutomatic }
     });
@@ -130,7 +130,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
         deduplicated: true
       });
 
-    const interrupted = await reconcileEventSuggestionsForScope(harness.context, {
+    const interrupted = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       now: new Date('2026-08-05T10:00:00.000Z'),
       starter: { startAutomatic }
@@ -143,7 +143,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
       creatorIdentityId: 'identity-creator'
     });
 
-    const recovered = await reconcileEventSuggestionsForScope(harness.context, {
+    const recovered = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       now: new Date('2026-08-05T10:01:00.000Z'),
       starter: { startAutomatic }
@@ -177,7 +177,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
       usedPrivateDeliveryFallback: false
     }));
 
-    const first = await reconcileEventSuggestionsForScope(harness.context, {
+    const first = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       starter: { startAutomatic }
     });
@@ -192,7 +192,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
     harness.context.resolveIdentityAddress = vi.fn(async () => {
       throw new Error('identity provider temporarily unavailable');
     });
-    const second = await reconcileEventSuggestionsForScope(harness.context, {
+    const second = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       starter: { startAutomatic }
     });
@@ -211,7 +211,7 @@ describe('official.community-events subgroup suggestion conversion', () => {
 
   it('does not enumerate or mutate suggestions while the scoped policy is off', async () => {
     const harness = runtimeHarness(registry, [exactSuggestion()], 'off');
-    const result = await reconcileEventSuggestionsForScope(harness.context, {
+    const result = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       starter: { startAutomatic: vi.fn(async (_input: AutomaticEventCreationStartInput) => ({
         kind: 'unavailable' as const,
@@ -277,11 +277,11 @@ describe('official.community-events subgroup suggestion conversion', () => {
       usedPrivateDeliveryFallback: false
     }));
 
-    const first = await reconcileEventSuggestionsForScope(harness.context, {
+    const first = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       starter: { startAutomatic }
     });
-    const second = await reconcileEventSuggestionsForScope(harness.context, {
+    const second = await reconcileEventSuggestionsForUnit(harness.context, {
       unitId: 'scope-1',
       starter: { startAutomatic }
     });
@@ -338,7 +338,7 @@ function runtimeHarness(
     })),
     enabledFor: vi.fn(async () => true),
     resolveCommunitySuggestionTarget: resolveTarget,
-    communityAnnouncementGroupWidForScope: vi.fn(async () => 'announcements@g.us'),
+    communityAnnouncementGroupWidForUnit: vi.fn(async () => 'announcements@g.us'),
     botCapabilitiesFor: vi.fn(async () => ({
       botIsMember: true,
       botIsAdmin: true,

@@ -86,7 +86,7 @@ describe('assistant web search', () => {
       const control = nlAssistantControls.find((item) => item.id === `plugin.official.nl-assistant.web.apiKey.${id}`);
       expect(control?.storage).toEqual({ kind: 'bot-setting', key: storageKey });
       expect(control?.order).toBe(order);
-      expect(control?.plane).toBe('plugin-scope-config');
+      expect(control?.plane).toBe('plugin-profile-config');
       expect(control?.section).toBe('Web search');
       expect(control?.visibility).toBe('bot_admin');
       expect(control?.auditAction).toBe('operator_console.bot_setting.update');
@@ -105,8 +105,8 @@ describe('assistant web search', () => {
     expect(provider?.section).toBe('Web search');
     expect(key?.sensitivity).toEqual({ sensitive: true, redact: 'configured-state' });
     expect(provider?.sensitivity).toEqual({ sensitive: false, redact: 'none' });
-    expect(nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config' && control.storage.path.startsWith('web.'))
-      .map((control) => control.storage.kind === 'plugin-scope-config' ? control.storage.path : '')).toEqual([
+    expect(nlAssistantControls.filter((control) => control.storage.kind === 'plugin-profile-config' && control.storage.path.startsWith('web.'))
+      .map((control) => control.storage.kind === 'plugin-profile-config' ? control.storage.path : '')).toEqual([
       'web.enabled',
       'web.maxResults',
       'web.maxSearchesPerRun'
@@ -119,7 +119,7 @@ describe('assistant web search', () => {
   });
 
   it('splits the settings page into the same kind of sections other plugins use', () => {
-    const scopeControls = nlAssistantControls.filter((control) => control.storage.kind === 'plugin-scope-config'
+    const scopeControls = nlAssistantControls.filter((control) => control.storage.kind === 'plugin-profile-config'
       || control.id === 'plugin.official.nl-assistant.personality');
     const page = pluginPackageModuleManifest({
       pluginId: 'official.nl-assistant',

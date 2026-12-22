@@ -823,8 +823,8 @@ async function createHarness(options: HarnessOptions = {}) {
       newAlbumAnnouncementDelayMinutes: 120
     }),
     enabledFor: vi.fn(async () => true),
-    communityAnnouncementGroupWidForScope: vi.fn(async () => options.defaultAnnouncementGroupWid),
-    coveredGroupsForScope: vi.fn(async (unitId: string) =>
+    communityAnnouncementGroupWidForUnit: vi.fn(async () => options.defaultAnnouncementGroupWid),
+    coveredGroupsForUnit: vi.fn(async (unitId: string) =>
       (options.coveredGroupWids ?? ['announcements@g.us']).map((groupWid, index) => ({
         unitId,
         groupId: `group-${index}`,

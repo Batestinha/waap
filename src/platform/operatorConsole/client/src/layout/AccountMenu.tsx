@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { Avatar, DrawerPanel, MainMenu } from '#ui';
+import { Avatar, DrawerPanel, MainMenu, Popover } from '#ui';
 import { KeyRound, LogOut } from "../components/ActionSymbols";
 import { Home } from "#ui/icons";
 import { authCopy, observedFetch } from '../api/browser-auth';
@@ -19,6 +19,7 @@ export function AccountMenu(props: {
   mobileMenu?: { open: boolean; setOpen: (open: boolean) => void; content: ReactNode } | undefined;
 }): ReactElement {
   const [localOpen, setLocalOpen] = useState(false);
+  const [identityOpen, showIdentity] = useState(false);
   const open = props.mobileMenu?.open ?? localOpen;
   const setOpen = props.mobileMenu?.setOpen ?? setLocalOpen;
   const operatorId = props.session?.operatorId;
@@ -46,18 +47,23 @@ export function AccountMenu(props: {
       <span className="account-menu-name">{name}</span>
     </div>
     <div className="account-menu-items">
-      {props.onNavigation && <button type="button" className="account-menu-item" onClick={() => { setOpen(false); props.onNavigation?.(); }}>
+      {props.onNavigation && <button type="button" className="account-menu-item" onClick={() => { showIdentity(false); props.onNavigation?.(); }}>
         Navigation Preferences…
       </button>}
-      {local ? <button type="button" className="account-menu-item" onClick={() => { setOpen(false); props.onChangePassword(); }}>
+      {local ? <button type="button" className="account-menu-item" onClick={() => { showIdentity(false); props.onChangePassword(); }}>
         <KeyRound size={18} aria-hidden="true" /><span>Change password</span></button> : null}
       {!local && !oidc ? <a className="account-menu-item" href="/api/v1/auth/hub"><Home size={18} aria-hidden="true" /><span>{authCopy().hub}</span></a> : null}
       <button type="button" className="account-menu-item" onClick={props.logout}><LogOut size={18} aria-hidden="true" /><span>{authCopy().logout}</span></button>
     </div>
   </div>;
   return <>
-    <MainMenu app="WAAP" description="Manage conversations, accounts and automation." account={content}
+    <MainMenu account={content} app="WAAP" description="Manage conversations, accounts and automation."
       {...(props.mobileMenu ? { pageActions: () => setOpen(true) } : {})} />
+    <Popover trigger="click" placement="bottomRight" open={identityOpen} onOpenChange={showIdentity} content={content}>
+      <button type="button" className="operator-identity" aria-label={'Operator account · ' + name} title={name}>
+        {avatar}<span className="operator-display-name">{name}</span>
+      </button>
+    </Popover>
     {props.mobileMenu && <DrawerPanel open={open} onDismiss={() => setOpen(false)} side="bottom" height="auto" title="Page Actions">
       {props.mobileMenu.content}
     </DrawerPanel>}

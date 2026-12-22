@@ -9,7 +9,7 @@ const otpRequest = membershipRequest.extend({
   idempotencyKey: z.string().trim().min(1).max(512), draftId: z.string().trim().min(1).max(255),
   code: z.string().regex(/^[0-9]{8}$/u), locale: z.enum(['pt-PT', 'en']), expiresAt: z.string().datetime()
 }).strict();
-export interface TopomareRegistrationScope { installationId: string; unitId: string; label: string }
+export interface TopomareRegistrationUnit { installationId: string; unitId: string; label: string }
 
 export class TopomareBrowserRegistrationService {
   constructor(private readonly options: {
@@ -17,8 +17,8 @@ export class TopomareBrowserRegistrationService {
     tokenVerifier: PiwigoGalleryCallbackTokenVerifier;
     identities: TopomareMfaWhatsappIdentityResolver;
     isKnownContact(chatId: string): Promise<boolean>;
-    eligibleScopes(identityId: string): Promise<TopomareRegistrationScope[]>;
-    configuredScopes(): Promise<TopomareRegistrationScope[]>;
+    eligibleUnits(identityId: string): Promise<TopomareRegistrationUnit[]>;
+    configuredUnits(): Promise<TopomareRegistrationUnit[]>;
     otp: TopomareMfaWhatsappService;
     transportReady(): Promise<boolean>;
     now?: (() => Date) | undefined;
@@ -45,17 +45,17 @@ export class TopomareBrowserRegistrationService {
       || !await this.options.isKnownContact(address.deliveryChatId)) {
       throw new TopomareMfaWhatsappHttpError(409, 'identity_unavailable');
     }
-    const scopes = z.array(z.object({ installationId: z.string().min(1).max(255), unitId: z.string().min(1).max(255), label: z.string().min(1).max(512) }).strict()).max(500)
-      .parse(await this.options.eligibleScopes(address.identityId));
+    const units = z.array(z.object({ installationId: z.string().min(1).max(255), unitId: z.string().min(1).max(255), label: z.string().min(1).max(512) }).strict()).max(500)
+      .parse(await this.options.eligibleUnits(address.identityId));
     return { schemaVersion: 1 as const, providerNamespace: this.options.config.providerNamespace,
-      identityId: address.identityId, whatsappNumber: input.whatsappNumber, capturedAt, scopes };
+      identityId: address.identityId, whatsappNumber: input.whatsappNumber, capturedAt, units };
   }
 
   async browserReadiness(principal: PiwigoGalleryCallbackPrincipal) {
     await this.assertReady(principal);
-    const scopes = await this.options.configuredScopes();
-    if (!scopes.length) throw new TopomareMfaWhatsappHttpError(503, 'registration_scope_unavailable');
-    return { schemaVersion: 1 as const, ready: true as const, scopes };
+    const units = await this.options.configuredUnits();
+    if (!units.length) throw new TopomareMfaWhatsappHttpError(503, 'registration_unit_unavailable');
+    return { schemaVersion: 1 as const, ready: true as const, units };
   }
 
   async deliver(raw: unknown, idempotencyKey: string | undefined, principal: PiwigoGalleryCallbackPrincipal) {
@@ -71,7 +71,7 @@ export class TopomareBrowserRegistrationService {
       throw new TopomareMfaWhatsappHttpError(503, 'service_unavailable');
     }
     const membership = await this.membership({ schemaVersion: 1, whatsappNumber: input.whatsappNumber }, principal);
-    if (!membership.scopes.length) throw new TopomareMfaWhatsappHttpError(403, 'membership_required');
+    if (!membership.units.length) throw new TopomareMfaWhatsappHttpError(403, 'membership_required');
     await this.options.otp.process({ schemaVersion: 2, purpose: TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE,
       recipient: input.whatsappNumber, code: input.code, locale: input.locale, expiresInSeconds: 300
     }, `registration-${createHash('sha256').update(input.idempotencyKey).digest('base64url')}`, deadline, TOPOMARE_REGISTRATION_WHATSAPP_PURPOSE);
@@ -81,7 +81,7 @@ export class TopomareBrowserRegistrationService {
   private now(): Date { return this.options.now?.() ?? new Date(); }
   private assertPrincipal(principal: PiwigoGalleryCallbackPrincipal): void {
     if (principal.issuer !== this.options.config.issuer || principal.clientId !== this.options.config.clientId) {
-      throw new TopomareMfaWhatsappHttpError(403, 'registration_scope_denied');
+      throw new TopomareMfaWhatsappHttpError(403, 'registration_unit_denied');
     }
   }
 }

@@ -12,10 +12,10 @@ export class PluginConsoleGroupDirectory {
   private isToolUnit(id: string) {
     return this.boundUnitId === id || (this.tool?.domainId === id && ['group','community','person'].includes(this.tool.target));
   }
-  private async assertScope(unitId: string): Promise<void> { if (!await consoleScopeExists(this.db, this.context.whatsAppAccountId, unitId, this.isToolUnit(unitId))) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
-  async communityForScope(unitId: string): Promise<PluginConsoleChoice | null> {
+  private async assertUnit(unitId: string): Promise<void> { if (!await consoleScopeExists(this.db, this.context.whatsAppAccountId, unitId, this.isToolUnit(unitId))) throw Object.assign(new Error('Bot Profile not found.'), { statusCode: 404 }); }
+  async communityForUnit(unitId: string): Promise<PluginConsoleChoice | null> {
     const context = this.context;
-    await this.assertScope(unitId);
+    await this.assertUnit(unitId);
     const unit = this.isToolUnit(unitId) ? await this.db.unit.findUnique({ where: { id: unitId }, select: { kind: true, rootChatId: true, name: true } }) : null;
     if (unit) return unit.kind === 'COMMUNITY' && unit.rootChatId ? this.lookup(unit.rootChatId, unit.name) : null;
     const chats = await profileExtensionChats(this.db, context.runtimeBindingId, unitId);
@@ -162,7 +162,7 @@ export class PluginConsoleGroupDirectory {
   async covered(unitIds: string[]) {
     const context = this.context;
     if (!unitIds.length) return [];
-    for (const unitId of unitIds) await this.assertScope(unitId);
+    for (const unitId of unitIds) await this.assertUnit(unitId);
     const toolUnits = new Set(unitIds.filter(id => this.isToolUnit(id)));
     const [members, profiles] = await Promise.all([
       this.db.unitChat.findMany({ where: { unitId: { in: [...toolUnits] } }, select: { chatId: true } }),

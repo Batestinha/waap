@@ -1,6 +1,6 @@
 /**
  * generic.picture.v1 (12-08): the picture of a group a plugin makes (Onboarding's welcome group, Bot News's updates
- * group, Event Manager's event groups). The setting's value is '' (the plugin's default), a filled catalog icon
+ * group, Event Manager's event groups). The setting's value is '' (the plugin's default), a catalog icon
  * name (drawn black on light grey) or `photo:<id>`, a photo uploaded through the plugin's `upload` endpoint. The plugin
  * serves its icon catalog (`icons`), keeps uploads (`upload`) and shows them (`photo`). See
  * docs/operator-console-control-catalog.md.
@@ -42,10 +42,17 @@ export function parsePictureCatalog(raw: unknown): PictureCatalog {
   };
 }
 
-/** "WavingHand" reads "Waving hand". */
+// The stored choice keys predate the Adwaita artwork. Keep both names searchable.
+const pictureLabels = new Map(Object.entries({
+  WavingHand: 'Smile', DoorBack: 'Exit', Update: 'Refresh', Campaign: 'Speaker',
+  Diversity3: 'People', NewReleases: 'New star', QuestionAnswer: 'Question',
+  CalendarMonth: 'Calendar', Event: 'New appointment', Hiking: 'Location',
+  Landscape: 'Image', Celebration: 'Big smile', Public: 'Shared folder',
+  Coffee: 'Food', Forum: 'Workgroup', Chat: 'New message'
+}));
 export function iconLabel(name: string): string {
   const words = name.replace(/([a-z0-9])([A-Z])/gu, '$1 $2').replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2').toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return pictureLabels.get(name) ?? (words.charAt(0).toUpperCase() + words.slice(1));
 }
 
 /**

@@ -23,7 +23,7 @@ export interface OfficialPluginCommandRuntime {
   setConfig(unitId: string, config: Record<string, unknown>): Promise<void>;
   configureIdentity?: NonNullable<PluginCommandContext['configureIdentity']> | undefined;
   unsetIdentityConfig?: NonNullable<PluginCommandContext['unsetIdentityConfig']> | undefined;
-  communityGroupWidForScope?: NonNullable<PluginCommandContext['communityGroupWidForScope']> | undefined;
+  communityGroupWidForUnit?: NonNullable<PluginCommandContext['communityGroupWidForUnit']> | undefined;
   sendAssistantStatusText?: NonNullable<PluginCommandContext['sendAssistantStatusText']> | undefined;
   enqueuePluginJob: NonNullable<PluginCommandContext['enqueuePluginJob']>;
 }
@@ -53,7 +53,7 @@ export function requireOfficialCommandRuntime(context: Omit<PluginCommandContext
     setConfig: context.setConfig,
     ...(context.configureIdentity ? { configureIdentity: context.configureIdentity } : {}),
     ...(context.unsetIdentityConfig ? { unsetIdentityConfig: context.unsetIdentityConfig } : {}),
-    ...(context.communityGroupWidForScope ? { communityGroupWidForScope: context.communityGroupWidForScope } : {}),
+    ...(context.communityGroupWidForUnit ? { communityGroupWidForUnit: context.communityGroupWidForUnit } : {}),
     ...(context.sendAssistantStatusText ? { sendAssistantStatusText: context.sendAssistantStatusText } : {}),
     enqueuePluginJob: context.enqueuePluginJob
   };
@@ -77,7 +77,7 @@ export function groupPluginCommand(pluginId: string, input: {
     permission: input.permission ?? 'plugin.configure',
     requiresManagedGroup: true,
     targets: [
-      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' },
+      { kind: 'unit', flag: ['unit', 'unit-id'], fallback: 'current_unit' },
       ...(input.targets ?? [])
     ],
     mutation,

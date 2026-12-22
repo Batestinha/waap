@@ -315,12 +315,12 @@ interface ArchiveOwnerPredicate {
   runtimeBindingId?: string | { in: string[] };
   chatId?: { in?: string[]; notIn?: string[]; endsWith?: string };
   timestamp?: { gte?: Date; lt?: Date };
-  waMessageId?: { in: string[] };
+  otherCopies?: {none:{binding:{in:string[]}}};
 }
 
 function archiveOwnerSql(rule: ArchiveOwnerPredicate): Prisma.Sql {
   const conditions: Prisma.Sql[] = [];
-  const { OR, NOT, runtimeBindingId, chatId, timestamp, waMessageId } = rule;
+  const { OR, NOT, runtimeBindingId, chatId, timestamp, otherCopies } = rule;
   if (OR) conditions.push(OR.length ? Prisma.sql`(${Prisma.join(OR.map(archiveOwnerSql), ' OR ')})` : Prisma.sql`FALSE`);
   if (NOT) conditions.push(Prisma.sql`NOT (${archiveOwnerSql(NOT)})`);
   if (typeof runtimeBindingId === 'string') conditions.push(Prisma.sql`d."runtimeBindingId" = ${runtimeBindingId}`);
@@ -330,7 +330,9 @@ function archiveOwnerSql(rule: ArchiveOwnerPredicate): Prisma.Sql {
   if (chatId?.endsWith) conditions.push(Prisma.sql`right(d."chatId", ${chatId.endsWith.length}::int) = ${chatId.endsWith}`);
   if (timestamp?.gte) conditions.push(Prisma.sql`d.timestamp >= ${timestamp.gte}`);
   if (timestamp?.lt) conditions.push(Prisma.sql`d.timestamp < ${timestamp.lt}`);
-  if (waMessageId) conditions.push(Prisma.sql`d."waMessageId" = ANY(${waMessageId.in}::text[])`);
+  if (otherCopies) conditions.push(Prisma.sql`NOT EXISTS (
+    SELECT 1 FROM "ArchivePeerCopy" peer WHERE peer."documentId"=d.id
+      AND peer.binding=ANY(${otherCopies.none.binding.in}::text[]))`);
   return conditions.length ? Prisma.sql`(${Prisma.join(conditions, ' AND ')})` : Prisma.sql`TRUE`;
 }
 
@@ -1682,6 +1684,20 @@ export class ChatArchiveService {
   }
 
   /** Visible, retained message counts with the same filters as the reader. */
+  async inboxMessageCounts(): Promise<Map<string, number>> {
+    const where = await this.messageListWhere({}, { excludeHidden: true });
+    const counts = new Map<string, number>();
+    if (!where) return counts;
+    const rows = await this.db.waMessageSearchDocument.groupBy({
+      by: ['chatId', 'runtimeBindingId'], where, _count: { chatId: true }, orderBy: { chatId: 'asc' }
+    });
+    for (const row of rows) {
+      const key = row.chatId.endsWith('@g.us') ? row.chatId : row.runtimeBindingId + '|' + row.chatId;
+      counts.set(key, (counts.get(key) ?? 0) + row._count.chatId);
+    }
+    return counts;
+  }
+
   async messageCountsByChat(input: ChatArchiveListMessagesInput = {}): Promise<ChatArchiveSearchHitCount[]> {
     const where = await this.messageListWhere(input, { excludeHidden: true });
     if (!where) return [];
@@ -2684,24 +2700,27 @@ export class ChatArchiveService {
         ))`;
     const rank = new Map(lineage.map((id, index) => [id, index]));
     const chatRows = new Map<string, typeof rows[number]>();
-    const heads = new Map<string, { id: string; timestamp: Date }>();
+    const heads = new Map<string, { id: string; timestamp: Date; row:typeof rows[number] }>();
     for (const row of rows) {
       const current = chatRows.get(row.chatId);
       if (!current || rank.get(row.runtimeBindingId)! < rank.get(current.runtimeBindingId)!) chatRows.set(row.chatId, row);
-      const saved = heads.get(row.chatId);
+      const key=row.context===PrismaChatContext.PRIVATE ? row.runtimeBindingId+'|'+row.chatId : row.chatId;
+      const saved = heads.get(key);
       if (row.id && row.timestamp && (!saved || row.timestamp > saved.timestamp
           || (+row.timestamp === +saved.timestamp && row.id > saved.id))) {
-        heads.set(row.chatId, { id: row.id, timestamp: row.timestamp });
+        heads.set(key, { row, id: row.id, timestamp: row.timestamp });
       }
     }
-    const names = await this.privateChatDisplayNames([...heads.keys()].filter(id => {
+    const names = await this.privateChatDisplayNames([...chatRows.keys()].filter(id => {
       const row = chatRows.get(id)!;
       return row.context === PrismaChatContext.PRIVATE && !archiveChatDisplayName(row.displayName, id);
     }));
-    return [...heads].map(([chatId, head]) => {
-      const row = chatRows.get(chatId)!;
+    return [...heads.values()].map(head => {
+      const row=head.row;
+      const chatId=row.chatId;
       return {
         chatId,
+        ...(row.context===PrismaChatContext.PRIVATE ? {threadBindingId: row.runtimeBindingId} : {}),
         private: row.context === PrismaChatContext.PRIVATE,
         title: archiveChatDisplayName(row.displayName, chatId)
           ?? archiveChatDisplayName(row.groupDisplayName, chatId) ?? names.get(chatId) ?? null,
@@ -3233,10 +3252,13 @@ export class ChatArchiveService {
       OR: [
         // Private chats of every bot; a chat between two bots of the view only from the higher-ranked bot's side.
         ...this.privateChatClauses(view),
-        ...(view.extraBindings.length ? [{
-          runtimeBindingId: { in: view.extraBindings },
-          chatId: { endsWith: '@g.us', ...(view.primaryGroupChatIds.length ? { notIn: view.primaryGroupChatIds } : {}) }
-        }] : []),
+        // Compare with authorized higher-ranked copies before sorting, counting or paging.
+        // Transfer windows still pick their recorded owner, including after a handover.
+        ...[...view.extraBindings].sort().map((runtimeBindingId,index,bindings)=>({
+          runtimeBindingId, chatId:{endsWith:'@g.us'},
+          otherCopies:{none:{binding:{in:[...lineageBindings(segments),...bindings.slice(0,index)]}}},
+          ...(otherOwnerPeriods.length ? {NOT:{OR:otherOwnerPeriods}} : {})
+        })),
         ...segments.map((segment) => ({
           runtimeBindingId: segment.runtimeBindingId,
           chatId: { endsWith: '@g.us' },
@@ -3246,8 +3268,6 @@ export class ChatArchiveService {
           ...(otherOwnerPeriods.length ? { NOT: { OR: otherOwnerPeriods } } : {})
         })),
         ...bySegment.map((segment) => ({ runtimeBindingId: segment.runtimeBindingId, chatId: { in: segment.chatIds }, ...range(segment.from, segment.until) })),
-        // Group messages only another bot of the view stored (an owner's outage), once each.
-        ...(view.gapFillMessageIds?.length ? [{ waMessageId: { in: view.gapFillMessageIds } }] : [])
       ]
     };
   }
@@ -3964,11 +3984,20 @@ export class ChatArchiveService {
     objectStateAsOf: Date,
     replyVisibility: (() => Promise<Prisma.WaMessageSearchDocumentWhereInput | null>) | undefined,
     albumVisibility: ArchiveAlbumVisibility,
-    shared?: { chatId: string; bindingByTarget: ReadonlyMap<string, string> }
+    explicitView?: { chatId: string; bindingByTarget: ReadonlyMap<string, string> }
   ): Promise<ChatArchiveSearchResult[]> {
     const results = rows.map(toSearchResult);
     await this.fillAlbumQuotes(rows, results, albumVisibility);
     if (replyVisibility) await this.fillReplyCopies(rows, results, replyVisibility);
+    // Crew reads obtain the authorized bindings from the lineage, unlike explicit
+    // archive views. Reconcile activity on the already selected group messages
+    // without broadening the message owner, chat or time window.
+    const chatId = rows[0]?.chatId;
+    const bindings = this.readBindingFilter();
+    const shared = explicitView ?? (chatId?.endsWith('@g.us') && typeof bindings !== 'string' && bindings.in.length > 1
+      && rows.every(row => row.chatId === chatId)
+      ? { chatId, bindingByTarget: new Map(rows.map(row => [row.message.waMsgId, row.runtimeBindingId])) }
+      : undefined);
     const targetMessageIds = uniqueStrings(results.map((result) => result.waMsgId));
     const targetByKey = new Map(targetMessageIds.map(id => [shared ? archiveMessageKey(shared.chatId, id) : id, id]));
     const keys = [...targetByKey.keys()];
@@ -3985,7 +4014,7 @@ export class ChatArchiveService {
       ? await Promise.all([
         this.db.waMessageReaction.findMany({
           where: {
-            runtimeBindingId: this.readBindingFilter(),
+            runtimeBindingId: bindings,
             ...eventTargets,
             ...(shared ? { message: { chatId: shared.chatId } } : {}),
             reactedAt: { lte: objectStateAsOf }
@@ -4009,7 +4038,7 @@ export class ChatArchiveService {
         (typeof (this.db as unknown as { waObjectStateEvent?: { findMany?: unknown } }).waObjectStateEvent?.findMany === 'function'
           ? this.db.waObjectStateEvent.findMany({
           where: {
-            runtimeBindingId: this.readBindingFilter(),
+            runtimeBindingId: bindings,
             ...(shared ? { targetMessage: { chatId: shared.chatId } } : {}),
             ...eventTargets,
             occurredAt: { lte: objectStateAsOf }
@@ -4050,16 +4079,8 @@ export class ChatArchiveService {
         const event = { ...row, targetWaMsgId: target };
         if (!bySource.has(key) || preferredBinding(event)) bySource.set(key, event);
       }
-      const byReactor = new Map<string, typeof reactionRows[number]>();
-      for (const row of bySource.values()) {
-        const key = JSON.stringify([row.targetWaMsgId, row.reactorWid]);
-        const kept = byReactor.get(key);
-        if (!kept || row.reactedAt > kept.reactedAt || (row.reactedAt.getTime() === kept.reactedAt.getTime() && preferredBinding(row))) {
-          byReactor.set(key, row);
-        }
-      }
-      reactions = [...byReactor.values()].filter(row => !row.removed && row.emoji !== '')
-        .sort((left, right) => left.reactedAt.getTime() - right.reactedAt.getTime());
+      // Keep removals until the identity lookup can join a phone address with its LID.
+      reactions = [...bySource.values()];
 
       const byEvent = new Map<string, typeof stateRows[number]>();
       for (const row of stateRows) {
@@ -4088,6 +4109,20 @@ export class ChatArchiveService {
     const identitiesByWid = identityWids.length > 0
       ? await this.authorIdentities(identityWids)
       : new Map<string, ChatArchiveAuthorIdentity>();
+    if (shared) {
+      const byReactor = new Map<string, typeof reactionRows[number]>();
+      for (const row of reactions) {
+        const person = identitiesByWid.get(row.reactorWid)?.identityId ?? row.reactorWid;
+        const key = JSON.stringify([row.targetWaMsgId, person]);
+        const kept = byReactor.get(key);
+        const preferred = shared.bindingByTarget.get(row.targetWaMsgId) === row.runtimeBindingId;
+        if (!kept || row.reactedAt > kept.reactedAt || (row.reactedAt.getTime() === kept.reactedAt.getTime() && preferred)) {
+          byReactor.set(key, row);
+        }
+      }
+      reactions = [...byReactor.values()].filter(row => !row.removed && row.emoji !== '')
+        .sort((left, right) => left.reactedAt.getTime() - right.reactedAt.getTime());
+    }
     const reactionsChangedAt = new Map<string, Date>();
     for (const row of reactionRows) {
       const target = shared ? targetByKey.get(archiveMessageKey(shared.chatId, row.targetWaMsgId)) : row.targetWaMsgId;

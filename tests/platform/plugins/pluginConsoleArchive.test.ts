@@ -70,7 +70,7 @@ it('reports retained counts and delivery-window counts separately for owned scop
 
 it('limits group history to the current unit', async () => {
   const f = fixture();
-  await expect(f.scopes.descendants('scope-root')).resolves.toEqual(['scope-root']);
-  await expect(f.scopes.lineage('scope-root')).resolves.toEqual(['scope-root']);
-  await expect(f.scopes.lineage('foreign-scope')).rejects.toMatchObject({ statusCode: 404 });
+  await expect(f.profiles.descendants('scope-root')).resolves.toEqual(['scope-root']);
+  await expect(f.profiles.lineage('scope-root')).resolves.toEqual(['scope-root']);
+  await expect(f.profiles.lineage('foreign-scope')).rejects.toMatchObject({ statusCode: 404 });
 });

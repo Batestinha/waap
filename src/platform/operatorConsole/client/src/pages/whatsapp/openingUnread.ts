@@ -22,7 +22,7 @@ export interface ChatOpening { unread: OpeningUnread | null; members: string[] }
 
 export function useChatOpening(crewId: string, chatId: string, runtimeBindingId: string) {
   const opening = useRef({ crewId, chatId, runtimeBindingId });
-  if (opening.current.crewId !== crewId || opening.current.chatId !== chatId || !opening.current.runtimeBindingId) {
+  if (opening.current.crewId !== crewId || opening.current.chatId !== chatId || (!chatId.endsWith('@g.us') && opening.current.runtimeBindingId !== runtimeBindingId) || !opening.current.runtimeBindingId) {
     opening.current = { crewId, chatId, runtimeBindingId };
   }
   const target = opening.current;

@@ -100,7 +100,7 @@ describe('traffic settings within their limits', () => {
     expect(() => validateRuntimeSettingValue(PRIVATE_MESSAGE_SAFETY_SETTING_KEY, { privateSpacingMs: 0 })).toThrow();
   });
 
-  it('are read by the bots with the account’s limits, or the platform’s', async () => {
+  it('use platform-wide limits even when account overrides remain', async () => {
     const rows = (account: Record<string, unknown>, platform: Record<string, unknown> = {}) => ({
       runtimeSetting: {
         findUnique: async (input: { where: { whatsAppAccountId_key: { key: string } } }) => {
@@ -115,14 +115,14 @@ describe('traffic settings within their limits', () => {
     });
     const config = (db: ReturnType<typeof rows>) => new RuntimeConfigService(db as never, 'account-1', 'binding-1');
     const policy = { [GROUP_CONTROL_GOVERNOR_SETTING_KEY]: { lookupBurst: 40 }, [PRIVATE_MESSAGE_SAFETY_SETTING_KEY]: { privateBurst: 30 } };
-    expect((await config(rows(policy)).groupControlGovernorPolicy()).lookupBurst).toBe(20);
-    expect((await config(rows(policy)).privateMessageSafetyPolicy()).privateBurst).toBe(20);
+    expect((await config(rows({},policy)).groupControlGovernorPolicy()).lookupBurst).toBe(20);
+    expect((await config(rows({},policy)).privateMessageSafetyPolicy()).privateBurst).toBe(20);
     const accountLimits = { ...policy, [TRAFFIC_LIMITS_SETTING_KEY]: { ...raised, privateMessageSafety: { privateBurst: { max: 30 } } } };
-    expect((await config(rows(accountLimits)).groupControlGovernorPolicy()).lookupBurst).toBe(40);
-    expect((await config(rows(accountLimits)).privateMessageSafetyPolicy()).privateBurst).toBe(30);
-    expect((await config(rows(policy, { [TRAFFIC_LIMITS_SETTING_KEY]: raised })).groupControlGovernorPolicy()).lookupBurst).toBe(40);
+    expect((await config(rows({},accountLimits)).groupControlGovernorPolicy()).lookupBurst).toBe(40);
+    expect((await config(rows({},accountLimits)).privateMessageSafetyPolicy()).privateBurst).toBe(30);
+    expect((await config(rows({}, { ...policy, [TRAFFIC_LIMITS_SETTING_KEY]: raised })).groupControlGovernorPolicy()).lookupBurst).toBe(40);
     // An unusable limits row never stops traffic: the defaults apply.
-    expect((await config(rows({ ...policy, [TRAFFIC_LIMITS_SETTING_KEY]: 'broken' })).groupControlGovernorPolicy()).lookupBurst).toBe(20);
+    expect((await config(rows({}, { ...policy, [TRAFFIC_LIMITS_SETTING_KEY]: 'broken' })).groupControlGovernorPolicy()).lookupBurst).toBe(20);
   });
 });
 
@@ -133,8 +133,8 @@ describe('traffic limit controls', () => {
 
   it('offer a lowest and a highest allowed value for every traffic setting, each asking first', () => {
     // 12-09: + media downloads, read receipts and typing (one every, at once).
-    expect(traffic).toHaveLength(43);
-    expect(limits).toHaveLength(86);
+    expect(traffic).toHaveLength(47);
+    expect(limits).toHaveLength(94);
     for (const control of traffic) {
       if (control.storage.kind !== 'runtime-setting') continue;
       const policy = TRAFFIC_LIMITED_SETTING_KEYS[control.storage.key]!;

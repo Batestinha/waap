@@ -22,12 +22,12 @@ const original = structuredClone(config);
 let reads = 0, writes = 0, conflict = false, translationFailure = false;
 const key = 'official.event-manager.location.select';
 const at = (value, parts) => parts.reduce((item, part) => item?.[part], value);
-const controlValue = descriptor => ({ descriptor, effectiveValue: descriptor.storage.kind === 'plugin-scope-config' ? at(config, descriptor.storage.path.split('.')) : {},
+const controlValue = descriptor => ({ descriptor, effectiveValue: descriptor.storage.kind === 'plugin-profile-config' ? at(config, descriptor.storage.path.split('.')) : {},
   source: 'db', restartRequirement: 'NO_RESTART', redacted: false, validationWarnings: [] });
 const module = pluginPackageModuleManifest({ pluginId: packageManifest.pluginId, pluginName: packageManifest.name,
-  pluginDescription: packageManifest.description, operatorConsole: metadata, scopeClock: packageManifest.scopeClock });
+  pluginDescription: packageManifest.description, operatorConsole: metadata, unitClock: packageManifest.unitClock });
 const simpleDescriptor = { ...descriptors[0], id: 'plugin.example.simple.label', label: 'Display label', section: 'General',
-  storage: { kind: 'plugin-scope-config', pluginId: 'example.simple', path: 'label' }, schema: { type: 'string' },
+  storage: { kind: 'plugin-profile-config', pluginId: 'example.simple', path: 'label' }, schema: { type: 'string' },
   ui: { widget: 'text', helpText: 'A simple setting.' }, dangerous: false };
 const simpleModule = pluginPackageModuleManifest({ pluginId: 'example.simple', pluginName: 'Simple Plugin', pluginDescription: 'Simple plugin fixture',
   operatorConsole: pluginOperatorConsoleMetadataSchema.parse({ configPaths: ['label'], controls: [{ ...Object.fromEntries(

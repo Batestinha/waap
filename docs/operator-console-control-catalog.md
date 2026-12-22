@@ -251,6 +251,40 @@ registered with `registerConsoleOperations`.
   the tokens the text uses. A provider that is off, absent or failing leaves them unavailable, and the text's
   `{{#if available(token)}}` decides what shows.
 
+### Date formats in value templates
+
+A plugin can opt a dynamic text variable into the shared format picker by returning
+`dateFormat` on that variable in its text capabilities. For example, a date can offer
+
+```json
+{
+  "token": "arrival",
+  "label": "Arrival",
+  "sampleValue": "6 December 2026",
+  "dateFormat": {
+    "kind": "date",
+    "selected": "long",
+    "parts": {"DD": "06", "MM": "12", "YY": "26"},
+    "presets": [
+      {"pattern": "long", "label": "Long", "example": "6 December 2026"},
+      {"pattern": "DD-MM-YY", "label": "Compact", "example": "06-12-26"}
+    ]
+  }
+}
+```
+
+The base token follows the profile default. Each explicit format is a separate
+display variable with the suffix `__fmt_` and the pattern, with each non-letter
+encoded as an underscore and two lowercase hex digits. For example,
+`{arrival__fmt_DD_2dMM_2dYY}` renders the compact date. Conditions use the base
+token. Custom patterns use up to 32 characters of the supplied symbols, spaces,
+dots, commas, colons, slashes or hyphens. Longer symbols match first.
+
+The plugin must validate the pattern and resolve the display value from the actual
+event in its local time zone. Leave the display value absent when the source is
+missing. Only advertise the picker for supported variables. Reserve formatted
+names so that they cannot collide with user-defined fields.
+
 ### Builders the host provides
 
 | Builder | Used for |
@@ -258,7 +292,7 @@ registered with `registerConsoleOperations`.
 | `generic.console-view.v1` | Panels and controls whose `state` endpoint returns a `console-view.v1` document (Core API 0.3.41). It can hold headings, text, alerts, stats, tables with row actions, forms (including workflow and date fields, and `visibleWhen`) and actions. A button may carry `fields` (Core API 0.3.55): it then opens a dialog with them. Limits: 50 blocks, 500 rows, 12 columns, 40 fields, 12 actions, 4,000 characters of text. Actions name endpoint keys, so they can only reach the plugin's own operations. |
 | `generic.configured-messages.v1` | A plugin's authored message texts (Core API 0.3.51). Its `capabilities` endpoint gives the community language and, for each text path, the variables, mentions, template dialect, activation and length the editor offers, and (Core API 0.3.73) the text's WhatsApp `surface` and the other plugins' `integrationSets` it offers. |
 | `generic.structured-list.v1` | A configuration value that is a list of objects (Core API 0.3.52), laid out by the plugin's `layout` endpoint (`structured-list.v1`: sections, fields, nested lists, `optionsFrom`, `visibleWhen`, permission fields; `collapsed` sections and `advanced` fields since Core API 0.3.55; `structured-list.v2` timelines, previews and conditions since Core API 0.3.75, [below](#structured-lists-the-v2-vocabulary-core-api-0375)). The whole value is saved through the ordinary configuration save, which validates it against the plugin's schema. Edits save on their own once typing pauses; only new entries wait for Save, because their IDs are fixed once saved. What still waits stays in view at the bottom of the screen, and a draft that has not saved survives leaving the page. |
-| `generic.picture.v1` | The picture of a group the plugin makes (12-08). The value is `''` (the plugin's default), a filled Material UI icon name, or `photo:<16 hex>`. Its `icons` endpoint (GET, `path`) answers `{ icons: { name: svg-for-24x24 }, suggested, defaultValue, defaultLabel? }`: the whole catalog, searched in a picker with the suggestions first and previewed as images (black on #E4E4E4, as the plugin draws them). `upload` (POST `{ path, image }`, a base64 JPEG/PNG under 60,000 characters: the console crops the photo to its centred square and shrinks it to fit the 64 KiB body limit) keeps the photo in the plugin and answers `{ value }`; the console then saves the setting. `photo` (GET, `value`) answers `{ dataUrl }` for the preview. Picking, uploading or going back to the default saves at once. |
+| `generic.picture.v1` | The picture of a group the plugin makes (12-08). The value is `''` (the plugin's default), a catalog icon name, or `photo:<16 hex>`. Its `icons` endpoint (GET, `path`) answers `{ icons: { name: svg-for-24x24 }, suggested, defaultValue, defaultLabel? }`: the whole catalog, searched in a picker with the suggestions first and previewed as images (black on #E4E4E4, as the plugin draws them). `upload` (POST `{ path, image }`, a base64 JPEG/PNG under 60,000 characters: the console crops the photo to its centred square and shrinks it to fit the 64 KiB body limit) keeps the photo in the plugin and answers `{ value }`; the console then saves the setting. `photo` (GET, `value`) answers `{ dataUrl }` for the preview. Picking, uploading or going back to the default saves at once. |
 | `generic.message-catalog.v1` | The source and translation editor for a plugin's message catalog. |
 | `generic.operation-permissions.v1` | Who may run each of the plugin's operations, and who holds the permissions its list items carry. It is the only place they are edited: `allowScopeMembersConfigPath` switches and `permission` fields of structured lists appear here, not on other pages. Bundled plugins get it too. |
 | `generic.endpoint-action-panel.v1` | One button per builder endpoint; runs it and reports the result. |

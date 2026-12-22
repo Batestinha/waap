@@ -49,7 +49,7 @@ export class ChatArchiveNoticeService {
     if (!settings.archiveUrl) return;
     const recipient = ctx.actor.identityAddress.deliveryChatId;
     if (!recipient || recipient.endsWith('@g.us')) throw new Error('Chat archive notice requires private delivery.');
-    const scopes = [...new Set([ctx.unitId, ctx.targets?.scope?.id].filter((id): id is string => Boolean(id)))];
+    const scopes = [...new Set([ctx.unitId, ctx.targets?.unit?.id].filter((id): id is string => Boolean(id)))];
     const unitId = scopes.length === 1 ? scopes[0] : undefined;
     const policy = await this.options.noticePolicy?.(unitId, ctx.actor.identityAddress.identityId);
     if (policy && !policy.allowed) return;

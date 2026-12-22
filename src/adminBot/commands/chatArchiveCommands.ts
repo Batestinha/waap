@@ -16,7 +16,7 @@ import {
   CHAT_ARCHIVE_OTHER_SCOPE_ID,
   registerChatArchiveFlow,
   startChatArchiveFlow,
-  type ChatArchiveFlowScopeChoice
+  type ChatArchiveFlowUnitChoice
 } from './chatArchiveFlow';
 
 export interface ChatArchiveCommandServices {
@@ -136,7 +136,7 @@ async function startArchiveBrowser(ctx: CommandContext, services: ChatArchiveCom
 async function readableArchiveInventory(
   ctx: CommandContext,
   services: ChatArchiveCommandServices
-): Promise<{ chats: ChatArchiveChatSummary[]; scopeChoices: ChatArchiveFlowScopeChoice[] }> {
+): Promise<{ chats: ChatArchiveChatSummary[]; scopeChoices: ChatArchiveFlowUnitChoice[] }> {
   const readable = await services.access.readableChatsForActor(actorWid(ctx));
   if (readable.chatIds.length === 0) {
     return { chats: [], scopeChoices: [] };
@@ -155,7 +155,7 @@ function buildScopeChoices(
   chats: ChatArchiveChatSummary[],
   scopes: Awaited<ReturnType<ChatArchiveAccessService['readableScopesForActor']>>,
   ctx: CommandContext
-): ChatArchiveFlowScopeChoice[] {
+): ChatArchiveFlowUnitChoice[] {
   const availableChatIds = new Set(chats.map((chat) => chat.chatId));
   const readableScopes = scopes
     .map((scope) => ({

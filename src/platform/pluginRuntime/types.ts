@@ -1,7 +1,7 @@
 import type { PluginCancellationRegistration } from '../../../packages/plugin-sdk/src/cancellations';
 export type { PluginCancellationRequest, PluginCancellationResult, PluginCancellationRegistration } from '../../../packages/plugin-sdk/src/cancellations';
 import type { PluginRuntimeHooks } from '../../../packages/plugin-sdk/src/hooks';
-import type { ScopeClock, ScopeClockContext } from '../governance/scopes/scopeClock';
+import type { UnitClock, UnitClockContext } from '../governance/scopes/unitClock';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../audit/auditLog';
 import type { ChatArchiveReplayResult } from '../chatArchive';
@@ -10,7 +10,7 @@ import type { DismantleManagedGroupResult, DismantleManagedGroupStep } from '../
 import type { CurrentManagedGroupMembershipMode } from '../governance/authz/accessPlanes';
 import type { MessageActor } from '../identity/messageActor';
 import type { StableIdentityAddressResolution } from '../identity/identityAddressService';
-import type { PluginScopedI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
+import type { PluginI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
 import type { FlowEngine, FlowSessionSnapshot } from '../../adminBot/flows/flowEngine';
 import type { BotJobQueue } from '../jobs/queue';
 import type { CommandRouter } from '../../adminBot/router/commandRouter';
@@ -67,12 +67,12 @@ export interface PluginCommandContext {
   privatePolls?: import('../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
   identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   logger?: Logger | undefined;
-  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: UnitClockContext): Promise<UnitClock>;
   router: CommandRouter;
   config: AppConfig;
   flowEngine: FlowEngine;
   queue: BotJobQueue;
-  i18n: PluginScopedI18n;
+  i18n: PluginI18n;
   pluginId?: string | undefined;
   manifest?: PluginManifest | undefined;
   dataStore?: PluginDataStore | undefined;
@@ -110,17 +110,17 @@ export interface PluginCommandContext {
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
   releasePollSendReceipt?(chatId: string, idempotencyKey: string): Promise<boolean>;
-  communityGroupWidForScope?(unitId: string): Promise<string | undefined>;
-  communityAnnouncementGroupWidForScope?(unitId: string): Promise<string | undefined>;
+  communityGroupWidForUnit?(unitId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForUnit?(unitId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
-  coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
-  listEnabledScopes?: PluginRuntimeContext['listEnabledScopes'] | undefined;
-  accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
-  memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
+  coveredGroupsForUnit?: PluginRuntimeContext['coveredGroupsForUnit'] | undefined;
+  listEnabledUnits?: PluginRuntimeContext['listEnabledUnits'] | undefined;
+  accessRestrictionsForUnit?: PluginRuntimeContext['accessRestrictionsForUnit'] | undefined;
+  memberUnitFor?: PluginRuntimeContext['memberUnitFor'] | undefined;
   privateTextReceipt?: ((unitId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
-  currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
+  currentMemberIdentityIdsForUnit?: PluginRuntimeContext['currentMemberIdentityIdsForUnit'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   createGroup?(input: {
     title: string;
@@ -218,7 +218,7 @@ export interface PluginServiceRegistrationContext {
   privatePolls?: import('../../../packages/plugin-sdk/src/host-polls').HostPrivatePolls | undefined;
   identityAccess?: import('../../../packages/plugin-sdk/src/identity-access').PluginIdentityAccess | undefined;
   enqueuePluginJob?(input: import('../../../packages/plugin-sdk/src/jobs').PluginJobInput): Promise<void>;
-  clockFor?(unitId: string, context?: ScopeClockContext): Promise<ScopeClock>;
+  clockFor?(unitId: string, context?: UnitClockContext): Promise<UnitClock>;
   flowEngine?: FlowEngine | undefined;
   pluginId: string;
   manifest: PluginManifest;
@@ -230,7 +230,7 @@ export interface PluginServiceRegistrationContext {
   mediaStore?: PluginMediaStore | undefined;
   databases?: PluginDatabaseRegistry | undefined;
   queue: BotJobQueue;
-  i18n: PluginScopedI18n;
+  i18n: PluginI18n;
   services?: PluginServiceCaller | undefined;
   configFor(unitId: string, actorIdentityId?: string | undefined): Promise<Record<string, unknown>>;
   enabledFor(unitId: string): Promise<boolean>;
@@ -247,16 +247,16 @@ export interface PluginServiceRegistrationContext {
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   protectedWidsForActions?(): Promise<string[]>;
   pollVoteReadbackFor?(pollWaMsgId: string, options?: PollVoteReadbackOptions): Promise<PollVoteReadback>;
-  communityGroupWidForScope?(unitId: string): Promise<string | undefined>;
-  communityAnnouncementGroupWidForScope?(unitId: string): Promise<string | undefined>;
+  communityGroupWidForUnit?(unitId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForUnit?(unitId: string): Promise<string | undefined>;
   communityParentGroupWidForGroup?(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup?(groupWid: string): Promise<boolean>;
-  coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForScope'] | undefined;
-  accessRestrictionsForScope?: PluginRuntimeContext['accessRestrictionsForScope'] | undefined;
-  memberScopeFor?: PluginRuntimeContext['memberScopeFor'] | undefined;
+  coveredGroupsForUnit?: PluginRuntimeContext['coveredGroupsForUnit'] | undefined;
+  accessRestrictionsForUnit?: PluginRuntimeContext['accessRestrictionsForUnit'] | undefined;
+  memberUnitFor?: PluginRuntimeContext['memberUnitFor'] | undefined;
   privateTextReceipt?: ((unitId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
   newcomerGuideFor?: PluginRuntimeContext['newcomerGuideFor'] | undefined;
-  currentMemberIdentityIdsForScope?: PluginRuntimeContext['currentMemberIdentityIdsForScope'] | undefined;
+  currentMemberIdentityIdsForUnit?: PluginRuntimeContext['currentMemberIdentityIdsForUnit'] | undefined;
   getGroupInviteCode?(groupWid: string): Promise<string | null>;
   createGroup?(input: {
     title: string;

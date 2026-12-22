@@ -4,7 +4,7 @@ import type { LoadedPluginRecord } from '../../pluginRuntime/manager/pluginRunti
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { DeploymentIntegration, DeploymentIntegrationPreparation } from '../deploymentIntegration';
-import { configuredRegistrationScopes } from '../topomareBrowserRegistration/scopes';
+import { configuredRegistrationUnits } from '../topomareBrowserRegistration/units';
 import { TopomareBrowserRegistrationService } from '../topomareBrowserRegistration/service';
 import { piwigoGalleryCallbackOidcConfigFromAppConfig } from '../piwigoGalleryCallback/config';
 import { PrismaPiwigoGalleryCallbackReceiptStore } from '../piwigoGalleryCallback/receiptStore';
@@ -30,7 +30,7 @@ import type { I18nService } from '../../i18n';
 import type { PluginManager } from '../../pluginRuntime/manager/pluginManager';
 import type { PluginExternalActionRegistry } from '../../pluginRuntime/runtime/pluginExternalActionRegistry';
 import { UnitResolver } from '../../governance/units/unitResolver';
-import { storedRegistrationIdentityIds } from '../../governance/authz/storedIntegrationScopeMembers';
+import { storedRegistrationIdentityIds } from '../../governance/authz/storedIntegrationUnitMembers';
 import { PrismaAuditLogger } from '../../audit/auditLog';
 import { topomareDeploymentIntegration } from './http';
 import { crewServedAccounts, type CrewStanding } from '../../governance/crews/crewRoles';
@@ -138,10 +138,10 @@ export async function createTopomareDeployment(
   const { config, loadedEnv, prisma, identityAddresses, transport, runtimeTransport, sensitiveMessages, i18n,
     pluginManager, pluginExternalActionRegistry, loadedPluginIds, connectionOwnerId, managerLoaded } = input;
   const { mfaTransport, mfaSendPathReady } = prepared as { mfaTransport: ReturnType<typeof sealMfaTransport> | undefined; mfaSendPathReady: boolean };
-    const scopesOf = (manager: Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig'>, bindingId: string) => configuredRegistrationScopes({
+    const unitsOf = (manager: Pick<PluginManager, 'listEnabledProfiles' | 'resolveConfig'>, bindingId: string) => configuredRegistrationUnits({
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID,
       pluginLoaded: loadedPluginIds.has(connectionOwnerId),
-      listProfiles: () => manager.listEnabledScopes(connectionOwnerId),
+      listProfiles: () => manager.listEnabledProfiles(connectionOwnerId),
       actingChats: () => new UnitResolver(prisma, bindingId).actingChats(),
       resolveConfig: async unitId => {
         const { config: settings } = await manager.resolveConfig(connectionOwnerId, unitId);
@@ -151,8 +151,8 @@ export async function createTopomareDeployment(
     });
     // Crew failover (crewRoles.ts): a standby worker serves its employer's communities too, by the employer's own
     // settings, so sign-in codes and registration keep working while the employer is down.
-    const registrationScopes = async () => {
-      const own = await scopesOf(pluginManager, config.RUNTIME_BINDING_ID);
+    const registrationUnits = async () => {
+      const own = await unitsOf(pluginManager, config.RUNTIME_BINDING_ID);
       if (!input.crewStanding) return own;
       let served: Awaited<ReturnType<typeof crewServedAccounts>>;
       try {
@@ -164,19 +164,19 @@ export async function createTopomareDeployment(
       for (const account of served) {
         const employer = await botAccess(prisma, account.whatsAppAccountId, connectionOwnerId);
         if (!employer || employer.mode === 'disabled') continue;
-        const employerScopes = await scopesOf(pluginManager.readViewForAccount(account.whatsAppAccountId, account.bindingId), account.bindingId)
+        const employerUnits = await unitsOf(pluginManager.readViewForAccount(account.whatsAppAccountId, account.bindingId), account.bindingId)
           .catch(() => []);
-        for (const scope of employerScopes) {
-          if (!result.some((existing) => existing.unitId === scope.unitId)) result.push(scope);
+        for (const unit of employerUnits) {
+          if (!result.some((existing) => existing.unitId === unit.unitId)) result.push(unit);
         }
       }
       return result;
     };
-    const eligibleScopes = async (identityId: string) => {
+    const eligibleUnits = async (identityId: string) => {
       const eligible = [];
-      for (const scope of await registrationScopes()) {
-        const members = await storedRegistrationIdentityIds(prisma, scope.unitId, connectionOwnerId);
-        if (members?.includes(identityId)) eligible.push(scope);
+      for (const unit of await registrationUnits()) {
+        const members = await storedRegistrationIdentityIds(prisma, unit.unitId, connectionOwnerId);
+        if (members?.includes(identityId)) eligible.push(unit);
       }
       return eligible;
     };
@@ -187,7 +187,7 @@ export async function createTopomareDeployment(
       db: prisma, records: input.pluginRecords ?? [], owner: connectionOwnerId, pin,
       accountId: config.WHATSAPP_ACCOUNT_ID, bindingId: config.RUNTIME_BINDING_ID,
       installationId: config.WORKSPACE_CONNECTOR_INSTALLATION_ID ?? '',
-      scopes: registrationScopes, eligible: eligibleScopes
+      units: registrationUnits, eligible: eligibleUnits
     });
     const websiteAccountAccess = async () => Boolean(await authorize?.('readiness'));
     const piwigoGalleryCallbackOidcConfig = piwigoGalleryCallbackOidcConfigFromAppConfig(config);
@@ -289,17 +289,17 @@ export async function createTopomareDeployment(
           identities: identityAddresses,
           isKnownContact: chatId => runtimeTransport.isKnownContact(chatId, { requiredProviderId: 'whatsmeow' }),
           otp: topomareMfaWhatsapp, transportReady: topomareMfaWhatsappTransportReady,
-          configuredScopes: async () => {
-            const scope = (await authorize?.('readiness'))?.independentScope;
-            const configured = await registrationScopes();
-            return scope ? [...configured, scope] : configured;
+          configuredUnits: async () => {
+            const unit = (await authorize?.('readiness'))?.independentUnit;
+            const configured = await registrationUnits();
+            return unit ? [...configured, unit] : configured;
           },
-          eligibleScopes: async identityId => {
+          eligibleUnits: async identityId => {
             if (!authorize) return [];
             const allowed = await authorize('resolve', identityId);
             if (!allowed) return [];
-            const scopes = await eligibleScopes(identityId);
-            return allowed.independentScope ? [...scopes, allowed.independentScope] : scopes;
+            const units = await eligibleUnits(identityId);
+            return allowed.independentUnit ? [...units, allowed.independentUnit] : units;
           }
         })
       : undefined;

@@ -19,16 +19,16 @@ These are WAAP conventions based on GNOME’s [navigation](https://developer.gno
 
 | Scope | Location and contract |
 | --- | --- |
-| Window | Put the sidebar toggle, Back and one relevant primary command at the start. Use a flat button with an icon, a tooltip and an accessible name. Center the current title. Keep search, notifications, the app menu and the operator menu at the end. When the sidebar is hidden, the Remote shortcut can use a compact icon. |
+| Window | Put the sidebar toggle and Back at the start. Reserve the window header for navigation, the title, search and global menus. Center the current title. Keep search, notifications, the app menu and the operator menu at the end. When the sidebar is hidden, the Remote shortcut can use a compact icon. |
 | Workspace | Declare destinations in the manifest. Use the sidebar on desktop and a single bottom navigation bar on phones. Put excess destinations under More. An independent workspace with three to five short peer views may replace the title with one switcher. Move it to the bottom when narrow. The shell checks for existing destinations, scope pickers and detail routes first. |
-| Page | Use PageViewSelector with its default page scope. Keep it below the title and above the content. Use short nouns in header capitalization. A single view needs no switcher. Use a local chooser for more than five options. Keep account and crew scope, filters, sort and status in the workspace. Keep secondary commands with their page or in Page Actions on phones. |
+| Page | Use PageViewSelector with its default page scope. Keep it below the title and above the content. Use short nouns in header capitalization. A single view needs no switcher. Use a local chooser for more than five options. Keep account and crew scope, filters, sort and status in the workspace. Use PageActions for primary and secondary commands in the workspace toolbar on every screen size. Overflow stays in that toolbar. |
 | Panel | Use WorkspaceTabs for a set of related panels inside the content. A nested set becomes a labeled section chooser. Use a separate detail page with Back for a deeper task. Keep destructive and selection actions next to their targets or in a confirmation dialog. |
 
-For Accounts & Devices, Accounts, Device Pool and Numbers are destinations. Overview, Placement, Exits and Activity are views of Device Pool. Connect Account can lead the header. Refresh, Scan Device Accounts and placement settings belong to the page.
+For Accounts & Devices, Accounts, Device Pool and Numbers are destinations. Overview, Placement, Exits and Activity are views of Device Pool. Connect Account, Refresh, Scan Device Accounts and placement settings belong to the page. Create a language pack, New chat and Add plugin source follow the same rule.
 
 Use the shared components instead of inserting controls directly into the header. The shell owns placement in `layout/navigationPolicy.ts`. Preserve the active destination, URL, selection and keyboard focus when switching views. For a fixed peer group, Tab enters at the selection, the arrow keys change it and Home and End reach the boundaries.
 
-Run `tests/consoleNavigationPolicy.test.ts` and the DEVICE_POOL, HEADER_ALIGNMENT, SWITCHER, UNIT_DIRECTORY, WAAPS_STORE and LAYOUT_AUDIT scenarios in `tests/consoleFlows.cjs`. Verify wide and narrow layouts, including the sidebar, long names, focus return and direct links to nested panels.
+Run `tests/consoleNavigationPolicy.test.ts` and the PAGE_COMMANDS, DEVICE_POOL, HEADER_ALIGNMENT, SWITCHER, UNIT_DIRECTORY, WAAPS_STORE and LAYOUT_AUDIT scenarios in `tests/consoleFlows.cjs`. Verify wide and narrow layouts, including the sidebar, long names, focus return and direct links to nested panels.
 
 ## Acceptance by workspace
 

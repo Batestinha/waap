@@ -189,7 +189,7 @@ export async function planUnitAccountTransfer(db: Prisma.TransactionClient, inpu
   if (outboxInFlight) blockers.push(`${outboxInFlight} outgoing messages to chats in this unit are pending on the source. Let them finish or cancel them first.`);
   notes.push('Existing target profile choices are kept. Other chats take the source assignment.');
   notes.push("WhatsApp sees the target bot as a new sender. Its private-message guard starts empty: someone who runs a command becomes a requester for a few hours and only waits behind the hourly new-chat budget, but unsolicited private messages (newcomer welcomes, private reminders, nudges) to people who never wrote to the target bot are capped as first contacts per day. Contacts are not copied: that would bypass the guard.");
-  notes.push("Plugin jobs and plugin databases move in their own steps (jobs: stop the source first; databases: each plugin's onScopeTransfer).");
+  notes.push("Plugin jobs and plugin databases move in their own steps (jobs: stop the source first; databases: each plugin's onUnitTransfer).");
 
   const sourceScoped = { runtimeBindingId: from.bindingId, unitId: scope.id };
   const [restrictions, rateLimits, accessRecords, flows, workflows, archiveLinks] = await Promise.all([

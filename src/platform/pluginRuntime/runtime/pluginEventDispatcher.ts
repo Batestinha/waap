@@ -5,7 +5,7 @@ import { dispatchedJobPluginId } from '../manager/retiredPluginAliases';
 import { crewMessageWorkKey, type CrewWorkArbiter } from '../../governance/crews/crewWork';
 import type { CrewAddressing } from '../../governance/crews/crewAddressing';
 import { decidePrivateContext, type PrivateContext, type PrivateContextResolver } from '../../governance/units/privateContextResolver';
-import type { UnitKeyedPluginSettings } from '../../governance/units/pluginScopeSettings';
+import type { UnitKeyedPluginSettings } from '../../governance/units/pluginUnitSettings';
 import { pluginDeploymentConfig } from './pluginDeploymentConfig';
 import { loggableError } from '../../logging/errorDetails';
 import type {
@@ -14,8 +14,8 @@ import type {
 import type { TransportFile } from '../../transport/transportTypes';
 import { arrivalAction, type ArrivalRequests } from './arrivalKind';
 import type { PluginAccountStickers } from '../../../../packages/plugin-sdk/src/integration-plugin';
-import type { ScopeClockContext } from '../../governance/scopes/scopeClock';
-import { currentInvocationUnitId, currentScopeClockContext, withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import type { UnitClockContext } from '../../governance/scopes/unitClock';
+import { currentInvocationUnitId, currentUnitClockContext, withUnitClockContext } from '../../governance/scopes/unitClockContext';
 import { botSendOriginForPlugin, withBotSendOrigin } from '../../delivery/sendOrigin';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -46,7 +46,7 @@ import type {
   BotPlugin,
   PluginGroupDismantledEvent,
   PluginGroupDismantleSource,
-  PluginGroupScopeCoveredEvent,
+  PluginGroupUnitCoveredEvent,
   PluginJobEvent,
   PluginMessageEvent,
   PluginParticipantChangeEvent,
@@ -54,7 +54,7 @@ import type {
   PluginPrivatePollVoteRoute,
   PluginPollVotePluginEvent,
   PluginRuntimeHooks,
-  PluginScopeTransferredEvent
+  PluginUnitTransferredEvent
 } from '../types';
 import type { PluginAction } from './pluginActionTypes';
 import type { PluginActionOutcome } from './pluginActionExecutor';
@@ -244,8 +244,8 @@ export interface PluginEventDispatcherDeps {
   /** Join requests seen or approved, so that an approved request reaches plugins as `membership_approved` (arrivalKind.ts). */
   arrivalRequests?: ArrivalRequests | undefined;
   resolveStableIdentityById?: NonNullable<PluginRuntimeContext['resolveStableIdentityById']> | undefined;
-  communityGroupWidForScope?: ((unitId: string) => Promise<string | undefined>) | undefined;
-  communityAnnouncementGroupWidForScope?: ((unitId: string) => Promise<string | undefined>) | undefined;
+  communityGroupWidForUnit?: ((unitId: string) => Promise<string | undefined>) | undefined;
+  communityAnnouncementGroupWidForUnit?: ((unitId: string) => Promise<string | undefined>) | undefined;
   resolveCommunitySuggestionTarget?: NonNullable<
     PluginRuntimeContext['resolveCommunitySuggestionTarget']
   > | undefined;
@@ -259,15 +259,15 @@ export interface PluginEventDispatcherDeps {
   ) => Promise<CommunityGroupSuggestionRejectionResult>) | undefined;
   communityParentGroupWidForGroup?: NonNullable<PluginRuntimeContext['communityParentGroupWidForGroup']> | undefined;
   isCommunityChildGroup?: NonNullable<PluginRuntimeContext['isCommunityChildGroup']> | undefined;
-  coveredGroupsForScope?: NonNullable<PluginRuntimeContext['coveredGroupsForScope']> | undefined;
-  accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'ownForScope'> | undefined;
+  coveredGroupsForUnit?: NonNullable<PluginRuntimeContext['coveredGroupsForUnit']> | undefined;
+  accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'ownForUnit'> | undefined;
   /** Builds the newcomer guide for one plugin; the plugin id limits it to the plugin's enabled scopes. */
   privateTextReceipt?: (pluginId: string) => NonNullable<PluginRuntimeContext['privateTextReceipt']>;
   newcomerGuideFor?: ((pluginId: string) => import('../../../../packages/plugin-sdk/src/newcomer-guide').PluginNewcomerGuideFor) | undefined;
   /** Lists who holds one of a plugin's own declared permissions in a scope where it is enabled. */
-  currentMemberIdentityIdsForScope?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForScope']> | undefined;
+  currentMemberIdentityIdsForUnit?: NonNullable<PluginRuntimeContext['currentMemberIdentityIdsForUnit']> | undefined;
   archivedCoveredGroup?: NonNullable<PluginRuntimeContext['archivedCoveredGroup']> | undefined;
-  recordedScopeMember?: NonNullable<PluginRuntimeContext['recordedScopeMember']> | undefined;
+  recordedUnitMember?: NonNullable<PluginRuntimeContext['recordedUnitMember']> | undefined;
   getGroupInviteCode?: NonNullable<PluginRuntimeContext['getGroupInviteCode']> | undefined;
   exportChatArchive?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocument>) | undefined;
   exportChatArchiveSet?: ((input: PluginChatArchiveExportInput) => Promise<ChatArchiveExportDocumentSet>) | undefined;
@@ -339,7 +339,7 @@ export interface DispatchPluginParticipantChangeInput {
   receivedAt?: Date | undefined;
 }
 
-export interface DispatchGroupScopeCoveredInput {
+export interface DispatchGroupUnitCoveredInput {
   unitId: string;
   groupId: string;
   groupWid: string;
@@ -528,7 +528,7 @@ export class PluginEventDispatcher {
     });
     if (elsewhere) return refuse('Every action must be aimed at the given group.');
     const sendOrigin = botSendOriginForPlugin(pluginId, { scheduled: true });
-    return withBotSendOrigin(sendOrigin, () => withScopeClockContext({ unitId: input.unitId, groupWid: group.groupWid }, () => this.deps.actionExecutor.executeMany({
+    return withBotSendOrigin(sendOrigin, () => withUnitClockContext({ unitId: input.unitId, groupWid: group.groupWid }, () => this.deps.actionExecutor.executeMany({
       pluginId, manifest: plugin.manifest, unitId: input.unitId, groupId: group.groupId, groupWid: group.groupWid,
       managementMode: group.managementMode, actions
     })));
@@ -563,7 +563,7 @@ export class PluginEventDispatcher {
     const group = input.groupWid ? await this.coveredGroup(input.unitId, input.groupWid) : undefined;
     if (input.groupWid && !group) return fail('The group is not covered by this scope.');
     const sendOrigin = botSendOriginForPlugin(input.pluginId, { scheduled: true });
-    const [outcome] = await withBotSendOrigin(sendOrigin, () => withScopeClockContext({ unitId: input.unitId, ...(group ? { groupWid: group.groupWid } : {}) },
+    const [outcome] = await withBotSendOrigin(sendOrigin, () => withUnitClockContext({ unitId: input.unitId, ...(group ? { groupWid: group.groupWid } : {}) },
       () => this.deps.actionExecutor.executeMany({
         pluginId: input.pluginId, manifest: plugin.manifest, unitId: input.unitId,
         ...(input.actorIdentityId ? { actorIdentityId: input.actorIdentityId } : {}),
@@ -950,7 +950,7 @@ export class PluginEventDispatcher {
     });
   }
 
-  async dispatchGroupScopeCovered(input: DispatchGroupScopeCoveredInput): Promise<void> {
+  async dispatchGroupUnitCovered(input: DispatchGroupUnitCoveredInput): Promise<void> {
     const scope: DispatchScope = {
       unitId: input.unitId,
       groupId: input.groupId,
@@ -959,10 +959,10 @@ export class PluginEventDispatcher {
       ...(input.managementMode ? { managementMode: input.managementMode } : {})
     };
     await this.dispatchToPlugins({
-      subscription: 'group.scope.covered',
-      hookName: 'onGroupScopeCovered',
+      subscription: 'group.unit.covered',
+      hookName: 'onGroupUnitCovered',
       scopes: [scope],
-      buildEvent: (plugin): PluginGroupScopeCoveredEvent => ({
+      buildEvent: (plugin): PluginGroupUnitCoveredEvent => ({
         pluginId: plugin.manifest.pluginId,
         unitId: input.unitId,
         groupId: input.groupId,
@@ -1161,16 +1161,16 @@ export class PluginEventDispatcher {
   }
 
   /** Core API 0.3.45: a scope moved to this account (scopeTransferNotices.ts delivers it, at least once). */
-  async dispatchScopeTransfer(input: {
+  async dispatchUnitTransfer(input: {
     unitId: string; transferId: string; fromRuntimeBindingId: string; toRuntimeBindingId: string;
     fromBotIdentityId?: string | undefined; toBotIdentityId?: string | undefined; transferredAt: Date; receivedAt?: Date | undefined;
   }): Promise<void> {
     const receivedAt = input.receivedAt ?? new Date();
     await this.dispatchToPlugins({
-      subscription: 'scope.transferred',
-      hookName: 'onScopeTransfer',
+      subscription: 'unit.transferred',
+      hookName: 'onUnitTransfer',
       scopes: [{ unitId: input.unitId }],
-      buildEvent: (plugin): PluginScopeTransferredEvent => ({
+      buildEvent: (plugin): PluginUnitTransferredEvent => ({
         pluginId: plugin.manifest.pluginId,
         unitId: input.unitId,
         receivedAt,
@@ -1314,7 +1314,7 @@ export class PluginEventDispatcher {
             triggerMessageId: input.sourceMessage?.id,
             scheduled: input.subscription === 'plugin.job'
           });
-          const invokeHook = async () => withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => hook({ ...input.buildEvent(plugin, scope), unitId: scope.unitId, profileId } as never)));
+          const invokeHook = async () => withBotSendOrigin(sendOrigin, () => withUnitClockContext(clockContext, () => hook({ ...input.buildEvent(plugin, scope), unitId: scope.unitId, profileId } as never)));
           const hookResult = installedJobDispatch
             && input.targetJobName
             && this.deps.services?.runWithInstalledJob
@@ -1329,7 +1329,7 @@ export class PluginEventDispatcher {
               && !await assignments.stillAuthorized({ ...route, admission: true })) {
             throw new Error('Membership assignment or approval permission changed before dispatch.');
           }
-          const outcomes = await withBotSendOrigin(sendOrigin, () => withScopeClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
+          const outcomes = await withBotSendOrigin(sendOrigin, () => withUnitClockContext(clockContext, () => this.deps.actionExecutor.executeMany({
             pluginId,
             manifest: plugin.manifest,
             unitId: scope.unitId,
@@ -1635,7 +1635,7 @@ export class PluginEventDispatcher {
     const countNativeHistory = this.deps.countNativeHistory;
     return {
       get unitId() { return currentInvocationUnitId(); },
-      get profileId() { const id = currentInvocationUnitId(); return id ? currentScopeClockContext(id).botProfileId : undefined; },
+      get profileId() { const id = currentInvocationUnitId(); return id ? currentUnitClockContext(id).botProfileId : undefined; },
       pluginId,
       manifest: plugin.manifest,
       config: pluginDeploymentConfig(this.deps.config, pluginId, plugin.manifest),
@@ -1663,7 +1663,7 @@ export class PluginEventDispatcher {
       ...(messageAttachmentStore ? {
         messageSlotsWithAttachments: async (unitId: string) => {
           if (!(await this.settings.isEnabled(pluginId, unitId))) return new Set<string>();
-          const profileId = currentScopeClockContext(unitId).botProfileId ?? (await this.deps.scopeResolver.resolveScope(unitId))?.botProfileId;
+          const profileId = currentUnitClockContext(unitId).botProfileId ?? (await this.deps.scopeResolver.resolveScope(unitId))?.botProfileId;
           const attachmentsBySlot = await messageAttachmentStore.effective(profileId);
           const namespacePrefix = `${plugin.manifest.messageNamespace}.`;
           return new Set(Object.keys(plugin.manifest.defaultMessages).filter(key =>
@@ -1695,7 +1695,7 @@ export class PluginEventDispatcher {
       ...(this.deps.setGroupSubject ? { setGroupSubject: this.deps.setGroupSubject } : {}),
       // 12-09: what a hook would return for one group, run now, with each action's outcome (executeGroupActions below).
       executeGroupActions: (input: HookGroupActionsInput) => this.executeGroupActions(plugin, input),
-      clockFor: (unitId: string, context?: ScopeClockContext) => this.settings.clockFor(unitId, context),
+      clockFor: (unitId: string, context?: UnitClockContext) => this.settings.clockFor(unitId, context),
       configFor: async (unitId: string, actorIdentityId?: string | undefined) =>
         (await this.settings.resolveConfig(pluginId, unitId, actorIdentityId)).config,
       enabledFor: (unitId: string) => this.settings.isEnabled(pluginId, unitId),
@@ -1735,8 +1735,8 @@ export class PluginEventDispatcher {
       ...(this.deps.resolveStableIdentityById
         ? { resolveStableIdentityById: this.deps.resolveStableIdentityById }
         : {}),
-      ...(this.deps.communityGroupWidForScope ? { communityGroupWidForScope: this.deps.communityGroupWidForScope } : {}),
-      ...(this.deps.communityAnnouncementGroupWidForScope ? { communityAnnouncementGroupWidForScope: this.deps.communityAnnouncementGroupWidForScope } : {}),
+      ...(this.deps.communityGroupWidForUnit ? { communityGroupWidForUnit: this.deps.communityGroupWidForUnit } : {}),
+      ...(this.deps.communityAnnouncementGroupWidForUnit ? { communityAnnouncementGroupWidForUnit: this.deps.communityAnnouncementGroupWidForUnit } : {}),
       ...(this.deps.resolveCommunitySuggestionTarget
         ? { resolveCommunitySuggestionTarget: this.deps.resolveCommunitySuggestionTarget }
         : {}),
@@ -1748,16 +1748,16 @@ export class PluginEventDispatcher {
         : {}),
       ...(this.deps.communityParentGroupWidForGroup ? { communityParentGroupWidForGroup: this.deps.communityParentGroupWidForGroup } : {}),
       ...(this.deps.isCommunityChildGroup ? { isCommunityChildGroup: this.deps.isCommunityChildGroup } : {}),
-      memberScopeFor: (unitId: string) => this.deps.scopeResolver.memberScopeFor(unitId, id => this.settings.isEnabled(pluginId, id)),
-      listEnabledScopes: () => this.settings.listEnabledScopes(pluginId),
-      ...(this.deps.coveredGroupsForScope ? { coveredGroupsForScope: this.deps.coveredGroupsForScope } : {}),
-      ...(this.deps.currentMemberIdentityIdsForScope
-        ? { currentMemberIdentityIdsForScope: this.deps.currentMemberIdentityIdsForScope }
+      memberUnitFor: (unitId: string) => this.deps.scopeResolver.memberUnitFor(unitId, id => this.settings.isEnabled(pluginId, id)),
+      listEnabledUnits: () => this.settings.listEnabledUnits(pluginId),
+      ...(this.deps.coveredGroupsForUnit ? { coveredGroupsForUnit: this.deps.coveredGroupsForUnit } : {}),
+      ...(this.deps.currentMemberIdentityIdsForUnit
+        ? { currentMemberIdentityIdsForUnit: this.deps.currentMemberIdentityIdsForUnit }
         : {}),
       ...(this.deps.archivedCoveredGroup ? { archivedCoveredGroup: this.deps.archivedCoveredGroup } : {}),
-      ...(this.deps.recordedScopeMember ? { recordedScopeMember: this.deps.recordedScopeMember } : {}),
+      ...(this.deps.recordedUnitMember ? { recordedUnitMember: this.deps.recordedUnitMember } : {}),
       ...(this.deps.accessRestrictions
-        ? { accessRestrictionsForScope: pluginAccessRestrictionsReader({
+        ? { accessRestrictionsForUnit: pluginAccessRestrictionsReader({
           pluginId,
           restrictions: this.deps.accessRestrictions,
           enabledFor: unitId => this.settings.isEnabled(pluginId, unitId)

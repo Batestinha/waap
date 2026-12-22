@@ -6,7 +6,7 @@ const RECORDED_MEMBER_SOURCES = [
 ] as const;
 
 /** Members already recorded from group traffic. This does not ask WhatsApp. */
-export async function recordedScopeMemberIds(
+export async function recordedUnitMemberIds(
   db: PrismaClient,
   runtimeBindingId: string,
   unitId: string
@@ -25,7 +25,7 @@ export async function recordedScopeMemberIds(
 }
 
 /** Whether this identity is already recorded in the scope. This does not ask WhatsApp. */
-export async function recordedScopeMember(
+export async function recordedUnitMember(
   db: PrismaClient,
   runtimeBindingId: string,
   unitId: string,

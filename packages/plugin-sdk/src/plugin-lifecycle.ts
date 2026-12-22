@@ -8,10 +8,10 @@ export interface PluginConfigurationLayer {
   config: Record<string, unknown>;
 }
 export interface PluginConfigurationMigrationInput {
-  scopes: Array<{ id: string; parentProfileId: string | null }>;
+  profiles: Array<{ id: string; parentProfileId: string | null }>;
   layers: PluginConfigurationLayer[];
   /** Snapshot of enabled persisted language packs in the same transaction as the config backup. */
-  languagePacks?: Array<{ scopeKind: string; profileId: string; locale: string; catalogs: Record<string, Record<string, string>> }>;
+  languagePacks?: Array<{ subjectKind: string; profileId: string; locale: string; catalogs: Record<string, Record<string, string>> }>;
 }
 export interface PluginConfigurationLayerPatch {
   unitId?: string | undefined;

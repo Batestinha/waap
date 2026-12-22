@@ -10,7 +10,7 @@ export function canonicalTimezone(value: string): string {
   }
 }
 
-export const scopeTimezoneSchema = z.string().trim().min(1).transform((value, ctx) => {
+export const unitTimezoneSchema = z.string().trim().min(1).transform((value, ctx) => {
   try {
     return canonicalTimezone(value);
   } catch {
@@ -22,13 +22,13 @@ export const scopeTimezoneSchema = z.string().trim().min(1).transform((value, ct
 const configPathSchema = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/)
   .refine((value) => !value.split('.').some((part) => ['__proto__', 'prototype', 'constructor'].includes(part)), 'Unsafe configuration path');
 
-export const scopeClockMetadataSchema = z.object({
+export const unitClockMetadataSchema = z.object({
   timezoneConfigPaths: z.array(configPathSchema).max(32)
     .refine((paths) => new Set(paths).size === paths.length, 'Duplicate timezone configuration path'),
   providesGroupTimezones: z.boolean().optional()
 }).strict();
 
-export type ScopeClockMetadata = z.infer<typeof scopeClockMetadataSchema>;
+export type UnitClockMetadata = z.infer<typeof unitClockMetadataSchema>;
 
 
 export interface LocalizedDateParts {
@@ -66,7 +66,7 @@ export interface ResourceTimezone {
   resourceId: string;
 }
 
-export interface ScopeClockContext {
+export interface UnitClockContext {
   profileId?: string | undefined;
   unitId?: string | undefined;
   groupWid?: string | undefined;
@@ -77,13 +77,13 @@ export interface ScopeClockContext {
 
 export type GroupTimezoneResolver = (unitId: string, groupWid: string) => Promise<ResourceTimezone | undefined>;
 
-export interface ScopeTimezoneResolution {
+export interface UnitTimezoneResolution {
   configuredTimezone: string | null;
   effectiveTimezone: string;
-  timezoneSource: { kind: 'scope' | 'ancestor' | 'default' | 'resource'; unitId: string | null; pluginId?: string; resourceId?: string };
+  timezoneSource: { kind: 'unit' | 'ancestor' | 'default' | 'resource'; unitId: string | null; pluginId?: string; resourceId?: string };
 }
 
-export interface ScopeClock extends ScopeTimezoneResolution {
+export interface UnitClock extends UnitTimezoneResolution {
   readonly unitId: string;
   readonly timezone: string;
   format(instant: Date | number, locale?: string, options?: Intl.DateTimeFormatOptions): string;
@@ -93,7 +93,7 @@ export interface ScopeClock extends ScopeTimezoneResolution {
 
 
 /** Resolve the first instant on or after a local calendar date. */
-export function startOfScopeDate(clock: Pick<ScopeClock, 'localDate'>, date: string): string {
+export function startOfUnitDate(clock: Pick<UnitClock, 'localDate'>, date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Use a local date in YYYY-MM-DD format.');
   const midnight = Date.parse(`${date}T00:00:00Z`);
   if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date) {

@@ -1,4 +1,4 @@
-import { copyFile, lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Browser, ConsoleMessage, HTTPRequest, HTTPResponse, Page } from 'puppeteer';
@@ -38,6 +38,23 @@ export async function saveViewerEvidence(page: Page, kind: string, data: Record<
   await writeFile(path.join(dir, name + '.json'), JSON.stringify({ url: page.url().split('?')[0], ...data }, null, 2));
   await page.screenshot({ path: path.join(dir, name + '.png') });
   await prune(dir, kind);
+}
+
+/** A navigation timeout leaves the layout untested. Selector and layout waits still signal regressions. */
+export function navigationTimeoutDetail(stage: string, error: unknown): string | undefined {
+  if (typeof error !== 'string' || !/^Navigation timeout of [0-9]+ ms exceeded$/i.test(error)) return;
+  return `WhatsApp Web timed out loading the page during ${stage}.`;
+}
+
+/** Older remote viewers return just the stage. Only use evidence from this check's private browser directory. */
+export async function remoteNavigationTimeout(from: string, stage: string): Promise<string | undefined> {
+  const name = (await readdir(from)).filter(entry => EVIDENCE_NAME.exec(entry)?.[1] === 'stage' && entry.endsWith('.json')).sort().at(-1);
+  if (!name) return;
+  const file = path.join(from, name);
+  const info = await lstat(file);
+  if (!info.isFile() || info.size > EVIDENCE_BYTES) return;
+  const evidence = JSON.parse(await readFile(file, 'utf8'));
+  if (evidence?.stage === stage) return navigationTimeoutDetail(stage, evidence.error);
 }
 
 /** Copies the evidence a viewer engine left in `from` into the console's own folder. Anything else there is ignored. */

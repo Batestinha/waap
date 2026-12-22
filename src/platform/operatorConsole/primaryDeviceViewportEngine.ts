@@ -207,6 +207,9 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   /** Requests to the sidecar in the order they were issued. */
   private chain: Promise<unknown> = Promise.resolve();
   private wantControl = false;
+  // Only an explicit request during an account check should resume on "shown".
+  // An idle or preempted viewer waits for fresh input before holding the device again.
+  private pendingControl = false;
   /** The display the viewers' box asks for, the one the sidecar has, and the one being sent. */
   private wantedDisplay: ViewportDisplayRequest | null = null;
   private sentDisplay: ViewportDisplayRequest | null = null;
@@ -221,7 +224,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   constructor(private readonly device: PrimaryDeviceViewportClient, private readonly number: string, private readonly host: EngineHost) {}
 
   get isOpen(): boolean {
-    return !this.closed && this.session !== null;
+    return !this.closed && this.session !== null && this.session.state !== 'failed';
   }
 
   url(): string | null {
@@ -279,6 +282,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   private receive(id: string, type: number, payload: Buffer): void {
     if (this.closed || this.session?.id !== id) return;
     if (type === VIEWPORT_MESSAGE.frame && payload.length > 8) {
+      if (this.session.state === 'failed') return;
       this.width = payload.readUInt16LE(4) || this.width;
       this.height = payload.readUInt16LE(6) || this.height;
       const waiting = this.awaitingFrame;
@@ -298,9 +302,13 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
       }
       const before = this.session;
       this.session = parsed;
+      if (this.pendingControl && parsed.state === 'shown') {
+        this.pendingControl = false;
+        if (this.wantControl && !parsed.control) void this.syncControl();
+      }
       if (before?.control && !parsed.control) this.clearFileScope();
       if (before?.state === 'shown' && parsed.state !== 'shown') this.host.surfaceChanged();
-      if (parsed.state === 'failed' && parsed.detail) this.host.error(parsed.detail);
+      if (parsed.state === 'failed') this.host.error(parsed.detail ?? 'The primary device display stopped.');
       if (before?.state !== parsed.state || before?.control !== parsed.control) this.host.changed();
     }
   }
@@ -310,6 +318,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     const old = this.session;
     this.stopStream?.();
     this.stopStream = null;
+    this.pendingControl = false;
     this.session = null;
     if (old) await this.device.closeViewport(old.id).catch(() => undefined);
     this.sentDisplay = null;
@@ -381,6 +390,7 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
   async control(epoch: number): Promise<void> {
     const changed = this.epoch !== epoch;
     this.epoch = epoch;
+    this.pendingControl = false;
     if (changed) {
       this.clearFileScope();
       if (this.androidFiles && this.session?.control) await this.device.viewportFilesEnd?.(this.session.id).catch(() => undefined);
@@ -392,12 +402,18 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
     await this.syncControl();
   }
 
-  private syncControl(): Promise<void> {
+  private syncControl(retryLateReply = true): Promise<void> {
     const run = this.chain.then(async () => {
       const session = this.session;
       if (!session || this.closed) return;
+      const epoch = this.epoch;
+      this.pendingControl = false;
       try {
         if (this.wantControl) {
+          if (session.state !== 'shown') {
+            this.pendingControl = session.state === 'showing' || session.state === 'busy';
+            return;
+          }
           // Another viewer may take over: lift whatever the previous one held.
           if (session.control) await this.device.viewportInput(session.id, [{ kind: 'release' }]);
           else this.session = await this.device.viewportControl(session.id, true);
@@ -405,7 +421,17 @@ export class PrimaryDeviceViewportEngine implements WhatsAppWebEngine {
           this.session = await this.device.viewportControl(session.id, false);
         }
       } catch (error) {
-        this.host.error((error as Error).message);
+        if (this.closed || this.session?.id !== session.id || epoch !== this.epoch) return;
+        // The control response and session notifications travel on separate connections.
+        if (this.wantControl && error instanceof PrimaryDeviceRequestError && error.code === 'not-shown') {
+          if (retryLateReply && this.session !== session && this.session.state === 'shown') {
+            if (!this.session.control) void this.syncControl(false);
+          } else {
+            this.pendingControl = true;
+          }
+        } else {
+          this.host.error((error as Error).message);
+        }
       }
       this.host.changed();
     });

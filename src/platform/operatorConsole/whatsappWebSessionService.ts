@@ -127,6 +127,7 @@ interface Viewer {
   viewport: ViewportPatch;
   visible?: boolean;
   send: StreamSend;
+  statusSequence?: number;
   /** The window this viewer watches; null while it waits for one. */
   display: LaneDisplay | null;
   /** Where the viewer asked to open; a waiting viewer retries it. */
@@ -252,6 +253,7 @@ interface Lane {
   interactiveSurface: WhatsAppWebSurface | null;
   lastFrame: LastFrame | null;
   lastError: string | null;
+  primaryControlViewport?: ViewportPatch;
   /** When its controller last acted. Primary stays locked for other operators until CONTROL_LOCK_MS after. */
   lastInputAt: number;
 }
@@ -306,6 +308,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
   private placing: Promise<unknown> = Promise.resolve();
   private readonly webWindowCap = webWindowCap();
   private frameSeq = 0;
+  private statusSequence = 0;
   private observedWidBySession = new Map<string, string>();
   private identityPersistence = new Map<string, Promise<void>>();
   private compatibilityCheck?: { sessionId: string; controller: AbortController; done: Promise<ViewportResult> } | undefined;
@@ -664,7 +667,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
       lane.controllerViewerId = next;
       lane.interactiveSurface = next ? input.surface : null;
       lane.lastInputAt = next ? Date.now() : 0;
-      const revoked = previous ? this.media.revoke(previous) : Promise.resolve();
+      const revoked = previous ? this.media.revoke(previous, 'control') : Promise.resolve();
       await Promise.all([revoked, this.nextEpoch(lane)]);
       await this.auditEvent(next ? 'operator_console.whatsapp_web.control.acquired' : 'operator_console.whatsapp_web.control.released',
         { viewerId: input.viewerId, surface: input.surface, mode: input.mode, whatsAppSessionId: input.whatsAppSessionId, display: lane.display });
@@ -963,7 +966,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     reply.raw.on('error', close);
     try {
       send('connection', { credential: viewer.credential });
-      send('status', await this.viewerStatus(viewer));
+      await this.sendViewerStatus(viewer);
     } catch (error) {
       close();
       reply.raw.end();
@@ -1060,8 +1063,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
       throw new Error('The window closed while it was opening.');
     }
     lane.engine = engine;
-    await engine.control(lane.epoch);
-    await engine.open(this.preferredViewport(lane, viewport));
+    try {
+      await engine.control(lane.epoch);
+      await engine.open(this.preferredViewport(lane, viewport));
+    } catch (error) {
+      if (current(engine)) this.failLane(lane, errorMessage(error));
+      await engine.close().catch(() => undefined);
+      throw error;
+    }
     if (!current(engine)) await closedMeanwhile(engine);
     await this.auditEvent('operator_console.whatsapp_web.started', { source, whatsAppSessionId: lane.whatsAppSessionId, display: lane.display });
   }
@@ -1197,7 +1206,7 @@ export class OperatorConsoleWhatsAppWebSessionService {
     const reason = offer?.choices.primary.reason;
     if (!offer || reason === 'device-busy' || reason === 'device-unavailable' || this.viewers.get(viewer.viewerId) !== viewer) return;
     viewer.moved = null;
-    viewer.send('status', await this.viewerStatus(viewer));
+    await this.sendViewerStatus(viewer);
   }
 
   /** A window closed, failed or gave way: waiting viewers try again, taking only free places. */
@@ -1292,6 +1301,11 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private async applyViewport(lane: Lane, viewport: ViewportPatch): Promise<void> {
+    if (lane.display === 'web' && lane.starting) {
+      // The Web engine starts its screencast during open. Apply the latest viewer size once it is ready.
+      await lane.starting;
+      viewport = this.preferredViewport(lane, viewport);
+    }
     await lane.engine?.setViewport(viewport);
   }
 
@@ -1396,11 +1410,17 @@ export class OperatorConsoleWhatsAppWebSessionService {
   }
 
   private broadcastStatus(): void {
-    void this.getSettings().then((settings) => {
-      return Promise.all([...this.viewers.values()].map(async (viewer) => {
-        viewer.send('status', await this.viewerStatus(viewer, settings));
-      }));
-    }).catch(() => undefined);
+    void this.getSettings().then(settings => Promise.all([...this.viewers.values()].map(viewer => this.sendViewerStatus(viewer, settings))))
+      .catch(() => undefined);
+  }
+
+  private async sendViewerStatus(viewer: Viewer, settings?: WhatsAppWebSettings): Promise<void> {
+    const sequence = ++this.statusSequence;
+    const status = await this.viewerStatus(viewer, settings);
+    // Account checks can finish out of order. An old waiting status would clear a live picture.
+    if (this.viewers.get(viewer.viewerId) !== viewer || sequence <= (viewer.statusSequence ?? 0)) return;
+    viewer.statusSequence = sequence;
+    viewer.send('status', status);
   }
 
   /** What one viewer sees: its window, where it could open, and whether Primary is locked for it. */
@@ -1500,10 +1520,14 @@ export class OperatorConsoleWhatsAppWebSessionService {
     return newest;
   }
 
-  /** The size the window's engine takes: its controller's, else the largest visible viewer's, else `fallback`. */
+  /** Follow the controller. After Primary releases control, keep Android at its last controlled size. */
   private preferredViewport(lane: Lane, fallback: ViewportPatch = {}): ViewportPatch {
     const controller = lane.controllerViewerId ? this.viewers.get(lane.controllerViewerId) : undefined;
-    if (controller && this.watches(controller, lane) && controller.visible !== false && completeViewport(controller.viewport)) return controller.viewport;
+    if (controller && this.watches(controller, lane) && controller.visible !== false && completeViewport(controller.viewport)) {
+      if (lane.display === 'primary-device') lane.primaryControlViewport = controller.viewport;
+      return controller.viewport;
+    }
+    if (lane.primaryControlViewport) return lane.primaryControlViewport;
     const candidates = this.viewersOf(lane)
       .filter((viewer) => viewer.visible !== false)
       .map((viewer) => viewer.viewport)

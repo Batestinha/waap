@@ -1,16 +1,16 @@
 import type {
   FlowDefinition,
-  FlowScopeChoice,
-  FlowScopeDisambiguation,
-  FlowScopeSelection,
+  FlowUnitChoice,
+  FlowUnitDisambiguation,
+  FlowUnitSelection,
   FlowState
 } from './flowTypes';
 
-export interface FlowScopeDisambiguationInput {
+export interface FlowUnitDisambiguationInput {
   stepId?: string | undefined;
   prompt: string;
   promptForState?: ((state: FlowState) => string) | undefined;
-  choicesForState(state: FlowState): FlowScopeChoice[];
+  choicesForState(state: FlowState): FlowUnitChoice[];
   selection?: 'single' | 'multiple' | undefined;
   allOption?: { id: string; label: string } | undefined;
   allOptionLabelForState?: ((state: FlowState) => string) | undefined;
@@ -20,16 +20,16 @@ export interface FlowScopeDisambiguationInput {
   groupOnly?: boolean | undefined;
 }
 
-export const DEFAULT_FLOW_SCOPE_STEP_ID = 'scope';
+export const DEFAULT_FLOW_SCOPE_STEP_ID = 'unit';
 
 /**
  * Adds the platform-owned scope prelude to a normal flow definition. Features
  * supply authorized choices and copy; FlowEngine owns selection semantics,
  * persistence, Back behavior, and the session's singular scope binding.
  */
-export function withFlowScopeDisambiguation(
+export function withFlowUnitDisambiguation(
   definition: FlowDefinition,
-  input: FlowScopeDisambiguationInput
+  input: FlowUnitDisambiguationInput
 ): FlowDefinition {
   const stepId = input.stepId?.trim() || DEFAULT_FLOW_SCOPE_STEP_ID;
   const selection = input.selection ?? 'single';
@@ -40,7 +40,7 @@ export function withFlowScopeDisambiguation(
     throw new Error(`Flow ${definition.flowType} already defines scope step ${stepId}.`);
   }
   const allOption = normalizedAllOption(input.allOption);
-  const scopeDisambiguation: FlowScopeDisambiguation = {
+  const unitDisambiguation: FlowUnitDisambiguation = {
     stepId,
     selection,
     choicesForState: input.choicesForState,
@@ -50,7 +50,7 @@ export function withFlowScopeDisambiguation(
   return {
     ...definition,
     initialStepId: stepId,
-    scopeDisambiguation,
+    unitDisambiguation,
     steps: {
       [stepId]: {
         id: stepId,
@@ -84,11 +84,11 @@ export function withFlowScopeDisambiguation(
   };
 }
 
-export function flowScopeSelection(
+export function flowUnitSelection(
   definition: FlowDefinition,
   state: FlowState
-): FlowScopeSelection | undefined {
-  const config = definition.scopeDisambiguation;
+): FlowUnitSelection | undefined {
+  const config = definition.unitDisambiguation;
   if (!config) {
     return undefined;
   }
@@ -105,7 +105,7 @@ export function flowScopeSelection(
   const selectedChoices = selectedAll
     ? choices
     : values.map((value) => choices.find((choice) => choice.id === value))
-      .filter((choice): choice is FlowScopeChoice => Boolean(choice));
+      .filter((choice): choice is FlowUnitChoice => Boolean(choice));
   if (selectedChoices.length !== (selectedAll ? choices.length : values.length)) {
     return undefined;
   }
@@ -115,7 +115,7 @@ export function flowScopeSelection(
   return {
     choiceIds: selectedChoices.map((choice) => choice.id),
     unitIds: uniqueStrings(selectedChoices.flatMap((choice) => choice.unitIds)),
-    includesUnscoped: selectedChoices.some((choice) => choice.includesUnscoped === true),
+    includesUnmanaged: selectedChoices.some((choice) => choice.includesUnmanaged === true),
     selectedAll
   };
 }
@@ -124,28 +124,28 @@ export function flowScopeBinding(
   definition: FlowDefinition,
   state: FlowState
 ): { resolved: boolean; unitId: string | null } {
-  if (!definition.scopeDisambiguation) {
+  if (!definition.unitDisambiguation) {
     return { resolved: false, unitId: null };
   }
-  const selection = flowScopeSelection(definition, state);
+  const selection = flowUnitSelection(definition, state);
   if (!selection) {
     return { resolved: true, unitId: null };
   }
   return {
     resolved: true,
-    unitId: !selection.includesUnscoped && selection.unitIds.length === 1
+    unitId: !selection.includesUnmanaged && selection.unitIds.length === 1
       ? selection.unitIds[0]!
       : null
   };
 }
 
-export function initialFlowScopeSelection(input: {
+export function initialFlowUnitSelection(input: {
   definition: FlowDefinition;
   state: FlowState;
   requestedStartStepId: string;
   preselectedChoiceIds?: string[] | undefined;
 }): { state: FlowState; startStepId: string; unitId: string | null } | undefined {
-  const config = input.definition.scopeDisambiguation;
+  const config = input.definition.unitDisambiguation;
   if (!config || input.requestedStartStepId !== config.stepId) {
     return undefined;
   }
@@ -171,7 +171,7 @@ export function initialFlowScopeSelection(input: {
     }
   };
   const binding = flowScopeBinding(input.definition, state);
-  if (!flowScopeSelection(input.definition, state)) {
+  if (!flowUnitSelection(input.definition, state)) {
     throw new Error(`Flow ${input.definition.flowType} received an invalid scope preselection.`);
   }
   return {
@@ -182,7 +182,7 @@ export function initialFlowScopeSelection(input: {
 }
 
 function normalizedAllOption(
-  value: FlowScopeDisambiguationInput['allOption']
+  value: FlowUnitDisambiguationInput['allOption']
 ): { id: string; label: string } | undefined {
   if (!value) {
     return undefined;
@@ -195,7 +195,7 @@ function normalizedAllOption(
   return { id, label };
 }
 
-function normalizedScopeChoices(values: FlowScopeChoice[]): FlowScopeChoice[] {
+function normalizedScopeChoices(values: FlowUnitChoice[]): FlowUnitChoice[] {
   const seen = new Set<string>();
   return values.map((value) => {
     const id = value.id.trim();
@@ -211,7 +211,7 @@ function normalizedScopeChoices(values: FlowScopeChoice[]): FlowScopeChoice[] {
       id,
       label,
       unitIds: uniqueStrings(value.unitIds),
-      ...(value.includesUnscoped ? { includesUnscoped: true } : {})
+      ...(value.includesUnmanaged ? { includesUnmanaged: true } : {})
     };
   });
 }

@@ -17,7 +17,7 @@ export function resolveAccountSelection(accounts: WhatsAppAccountGroup[], params
 export function accountNavigationParams(current: URLSearchParams, account: WhatsAppAccountGroup, changedAccount: boolean): URLSearchParams {
   const next = new URLSearchParams(current);
   if (changedAccount) {
-    for (const key of ['chatId', 'profileId', 'groupId', 'communityId', 'cursor', 'messageSnapshot', 'mediaCursor', 'mediaSnapshot', 'focusMessage', 'messageId', 'panel', 'person', 'forAccount', 'toolProfile', 'target', 'targetId', 'targetSearch', 'unitId', 'unit', 'inbox', 'filter', 'query', 'info', 'as']) next.delete(key);
+    for (const key of ['chatId', 'profileId', 'groupId', 'communityId', 'cursor', 'messageSnapshot', 'mediaCursor', 'mediaSnapshot', 'focusMessage', 'messageId', 'panel', 'person', 'forAccount', 'toolProfile', 'target', 'targetId', 'targetSearch', 'unitId', 'unit', 'inbox', 'filter', 'query', 'info', 'as', 'exclusive', 'botId', 'crewId', 'party', 'owners', 'nativePanel']) next.delete(key);
   }
   if (account.whatsAppAccountId) {
     next.delete('session');
@@ -54,6 +54,10 @@ export interface ContextBot {
   whatsAppAccountDisplayName: string | null;
   running: boolean;
   crew?: { role: 'employer' | 'worker'; crewId: string; employerBindingId: string; name?: string } | undefined;
+}
+
+export function crewFaces(crew: ContextCrew) {
+  return crew.members.map(m => ({ name: m.name, src: m.account.profilePictureUrl }));
 }
 
 export function contextCrews(accounts: WhatsAppAccountGroup[], bots: readonly ContextBot[]): { crews: ContextCrew[]; notRunning: WhatsAppAccountGroup[] } {

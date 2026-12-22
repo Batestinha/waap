@@ -38,7 +38,7 @@ export interface AssistantConversationRuntime {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
-    currentManagedGroupMembershipMode?: 'current_group' | 'effective_scope' | undefined;
+    currentManagedGroupMembershipMode?: 'current_group' | 'effective_unit' | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
   assistantPlatformContext?: (() => Promise<AssistantPlatformContext>) | undefined;
@@ -69,7 +69,7 @@ export interface AssistantConversationRuntime {
     storeText?: boolean | undefined;
   }) => Promise<void>) | undefined;
   resolveLocale?: ((input: LocaleResolutionContext) => Promise<ResolvedLocale>) | undefined;
-  resolveScopeLocale?: ((unitId: string) => Promise<ResolvedLocale>) | undefined;
+  resolveUnitLocale?: ((unitId: string) => Promise<ResolvedLocale>) | undefined;
   translateResolvedLocale?: ((locale: ResolvedLocale) => TranslateFn) | undefined;
   sendStatusText?: ((input: {
     chatId: string;
@@ -159,7 +159,7 @@ export interface ManagedAssistantPermissionInput {
   groupId?: string | undefined;
   groupWid?: string | undefined;
   requiresCurrentManagedGroupMembership: true;
-  currentManagedGroupMembershipMode: 'effective_scope';
+  currentManagedGroupMembershipMode: 'effective_unit';
   allowCurrentManagedGroupMember?: true | undefined;
 }
 

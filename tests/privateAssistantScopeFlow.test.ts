@@ -33,7 +33,7 @@ describe('PrivateAssistantScopeFlow', () => {
     });
 
     const start = harness.startFlow.mock.calls[0]![0];
-    expect(start.definition.scopeDisambiguation).toMatchObject({
+    expect(start.definition.unitDisambiguation).toMatchObject({
       stepId: 'scope',
       selection: 'single'
     });

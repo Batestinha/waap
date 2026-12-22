@@ -8,7 +8,7 @@ import type { PluginJobInput } from './jobs';
 import type { PluginOperatorActionContext } from './operator-actions';
 import type { PluginExternalActionRegistration } from './external-actions';
 
-export type PluginMemberScopeFor = (unitId: string) => Promise<{ id: string; name: string }>;
+export type PluginMemberUnitFor = (unitId: string) => Promise<{ id: string; name: string }>;
 
 export interface PluginCoveredGroup {
   profileId?: string | undefined;
@@ -29,27 +29,27 @@ export interface PluginHookContext extends ServicePluginContext {
   contacts?: import('./contacts').PluginContactCapabilities | undefined;
   dataStore?: import('./data-store').PluginDataStore | undefined;
   getGroupParticipants?: ((wid: string) => Promise<import('./transport').GroupParticipant[]>) | undefined;
-  /** Pending requests to join a group the plugin's scope covers (approve or reject with group actions). */
+  /** Pending requests to join a group the plugin's unit covers (approve or reject with group actions). */
   getGroupMembershipRequests?: ((wid: string) => Promise<import('./transport').GroupMembershipRequest[]>) | undefined;
   getCurrentBotWid?: (() => Promise<string | undefined>) | undefined;
   /** Core API 0.3.59: every bot of this operator, also stopped ones; throws rather than return part of the list. */
   getOperatorBots?: import('./operator-bots').PluginGetOperatorBots | undefined;
-  /** Community or standalone scope that owns member preferences and editions. */
-  memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
-  listEnabledScopes?: (() => Promise<Array<{ unitId: string }>>) | undefined;
+  /** Community or standalone unit that owns member preferences and editions. */
+  memberUnitFor?: import('./hook-plugin').PluginMemberUnitFor | undefined;
+  listEnabledUnits?: (() => Promise<Array<{ unitId: string }>>) | undefined;
   enqueuePluginJob?: ((input: PluginJobInput) => Promise<unknown>) | undefined;
   /** Core API 0.3.42: where the plugin's own queued private messages stand (waap paces them). */
   privateDeliveryStatus?: import('./private-delivery').PluginPrivateDeliveryStatus | undefined;
   /** Core API 0.3.61: how long private messages to these people would take under the bot's limits (nothing is sent). */
   privateDeliveryEstimate?: import('./private-delivery').PluginPrivateDeliveryEstimate | undefined;
-  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
-  /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
-  memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
-  /** Core API 0.3.36: the plugin's own active access restrictions in an enabled scope. */
-  accessRestrictionsForScope?: import('./access-restrictions').PluginAccessRestrictionsForScope | undefined;
-  /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled scope. */
-  /** Core API 0.3.77: what the plugin could suspend in an enabled scope, and whether the operator allows it. */
-  /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
+  coveredGroupsForUnit?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  /** Core API 0.3.24: active moderation standings in a unit where the plugin is enabled. */
+  memberStandingsForUnit?: import('./member-standing').PluginMemberStandingsForUnit | undefined;
+  /** Core API 0.3.36: the plugin's own active access restrictions in an enabled unit. */
+  accessRestrictionsForUnit?: import('./access-restrictions').PluginAccessRestrictionsForUnit | undefined;
+  /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled unit. */
+  /** Core API 0.3.77: what the plugin could suspend in an enabled unit, and whether the operator allows it. */
+  /** Core API 0.3.25: a member guide for a unit where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
   getUserProfileNames?: ((wids: string[]) => Promise<WhatsAppUserProfileNames[]>) | undefined;
   isKnownContact?: ((wid: string) => Promise<boolean>) | undefined;

@@ -12,7 +12,7 @@ describe('command target resolution', () => {
         mutation: 'durable',
         targets: [
           { kind: 'plugin', position: 0, required: true },
-          { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope', required: true }
+          { kind: 'unit', flag: ['unit', 'unit-id'], fallback: 'current_unit', required: true }
         ]
       }),
       command: command('/plugin config official.weather --scope scope-1 enabled=true'),
@@ -23,7 +23,7 @@ describe('command target resolution', () => {
       ok: true,
       targets: {
         plugin: { kind: 'plugin', id: 'official.weather', source: 'position' },
-        scope: { kind: 'scope', id: 'scope-1', source: 'flag' }
+        scope: { kind: 'unit', id: 'scope-1', source: 'flag' }
       },
       remainingArgs: ['enabled=true']
     });
@@ -36,7 +36,7 @@ describe('command target resolution', () => {
         mutation: 'cache',
         targets: [
           { kind: 'permission', position: 0, required: true },
-          { kind: 'scope', position: 1, flag: 'scope', fallback: 'current_scope' }
+          { kind: 'unit', position: 1, flag: 'scope', fallback: 'current_unit' }
         ]
       }),
       command: command('/pm who-can plugin.configure scope-2'),
@@ -47,7 +47,7 @@ describe('command target resolution', () => {
       ok: true,
       targets: {
         permission: { kind: 'permission', id: 'plugin.configure', source: 'position' },
-        scope: { kind: 'scope', id: 'scope-2', source: 'position' }
+        scope: { kind: 'unit', id: 'scope-2', source: 'position' }
       },
       remainingArgs: []
     });
@@ -60,7 +60,7 @@ describe('command target resolution', () => {
         mutation: 'cache',
         targets: [
           { kind: 'permission', position: 0, required: true },
-          { kind: 'scope', position: 1, flag: 'scope', fallback: 'current_scope' }
+          { kind: 'unit', position: 1, flag: 'scope', fallback: 'current_unit' }
         ]
       }),
       command: command('/pm who-can plugin.configure'),
@@ -72,7 +72,7 @@ describe('command target resolution', () => {
       ok: true,
       targets: {
         permission: { id: 'plugin.configure', source: 'position' },
-        scope: { id: 'scope-current', source: 'current_scope' }
+        scope: { id: 'scope-current', source: 'current_unit' }
       },
       remainingArgs: []
     });

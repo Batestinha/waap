@@ -2,4 +2,5 @@
 @import "tailwindcss";
 @import "@topomare/ui/styles.css";
 @import "@topomare/ui/palettes/wabp-console.css";
+@import "@topomare/ui/palettes/workspace-metrics.css";
 @source "../../../../../vendor/topomare-ui/src";

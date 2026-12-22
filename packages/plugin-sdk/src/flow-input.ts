@@ -340,7 +340,7 @@ export function resolveFlowMenuStep(definition: FlowDefinition, state: FlowState
     if (raw?.kind !== 'choice' || raw.navigation?.singleOption !== 'open-submenu') return [];
     const step = flowStepForState(raw, { ...state, currentStepId: id });
     if (step.navigation?.skip || step.navigation?.keep || step.skipOnSymbolInput
-      || step.privateOnly || step.groupOnly || definition.scopeDisambiguation?.stepId === id
+      || step.privateOnly || step.groupOnly || definition.unitDisambiguation?.stepId === id
       || (step.minSelections ?? 1) !== 1 || (step.maxSelections ?? 1) !== 1
       || step.nextStepIdForState || step.resolveInput || step.resolveInputAsync) return [];
     return (step.options ?? []).map(option => {
@@ -380,7 +380,7 @@ export async function enterFlowSteps(definition: FlowDefinition, initial: FlowSt
     if (!raw?.automaticAnswer) break;
     const step = flowStepForState(raw, state);
     if (step.navigation?.keep ||
-        step.groupOnly || step.privateOnly || definition.scopeDisambiguation?.stepId === step.id) break;
+        step.groupOnly || step.privateOnly || definition.unitDisambiguation?.stepId === step.id) break;
     visited.add(step.id);
     const answer = await raw.automaticAnswer(state);
     if (!answer) break;

@@ -51,7 +51,7 @@ database('scope account transfer with PostgreSQL', () => {
     await db.chatProfile.create({ data: { botProfileId: scope.id, groupId: child.id, directlyAttached: false, inheritedFromCommunityGroupId: root.id,
       derivedByPluginId: COVERAGE_PLUGIN, derivedAt: new Date() } });
     await db.topologyCoverageGrant.create({ data: { runtimeBindingId: source.bindingId, rootGroupId: root.id, pluginId: COVERAGE_PLUGIN, enabled: true, source: 'operator' } });
-    await db.localePreference.create({ data: { whatsAppAccountId: source.accountId, subjectKind: 'SCOPE', subjectId: scope.id, locale: 'pt-PT' } });
+    await db.localePreference.create({ data: { whatsAppAccountId: source.accountId, subjectKind: 'PROFILE', subjectId: scope.id, locale: 'pt-PT' } });
     const member = await db.waIdentity.create({ data: { wid: `${tag}-member@c.us` } });
     await db.accessRestriction.create({ data: { runtimeBindingId: source.bindingId, pluginId: 'test.moderation', ref: `case-${tag}`, capability: 'chat-archive.read',
       unitId: scope.id, identityId: member.id, allowedGroupIds: [child.id], reason: 'test', startedAt: new Date(), active: true } });

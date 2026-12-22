@@ -35,9 +35,9 @@ describe('crew inbox ordering', () => {
     expect(ids(sortInbox(items, 'size')).slice(0, 2)).toEqual(['root@g.us', 'g@g.us']);
     expect(ids(sortInbox(items, 'oldest')).slice(0, 3)).toEqual(['g@g.us', 'root@g.us', 'ana']);
   });
-  it('sorts a community\'s groups by the same key, announcements first', () => {
+  it('sorts a community\'s groups by the same key', () => {
     const block = sortInbox([community], 'recent')[0]!;
-    expect(block.type === 'community' && block.community.children.map(row => row.title)).toEqual(['News', 'Bravo', 'Alpha']);
+    expect(block.type === 'community' && block.community.children.map(row => row.title)).toEqual(['Bravo', 'Alpha', 'News']);
     const byName = sortInbox([community], 'za')[0]!;
     expect(byName.type === 'community' && byName.community.children.map(row => row.title)).toEqual(['News', 'Bravo', 'Alpha']);
   });
@@ -102,4 +102,17 @@ describe('crew inbox filters and pages', () => {
     const archived = ['Alba', 'Bruno', 'Cris'].map(id => one(chat(id, { archived: true })));
     expect(pageInbox(archived, { pageSize: 1 })).toEqual({ items: archived, nextCursor: null });
   });
+});
+
+it('keeps only exclusive groups and fixed private threads in an individual inbox',()=>{
+  const a={bindingId:'a',present:true,acts:true};
+  const b={bindingId:'b',present:true,acts:false};
+  const result=filterInbox([one(chat('dm',{threadBindingId:'a'})),one(chat('dm',{threadBindingId:'b'})),
+    one(chat('shared',{kind:'group',bots:[a,b]})),
+    {type:'community',community:{root:chat('root',{kind:'community',bots:[a,b]}),
+      children:[chat('child',{kind:'group',bots:[a]}),chat('shared2',{kind:'group',bots:[a,b]})],former:[]}}
+  ],{crewId:'c',exclusiveBindingId:'a'});
+  expect(result).toHaveLength(2);
+  expect(result[0]).toMatchObject({chat:{threadBindingId:'a'}});
+  expect(result[1]?.type==='community' && result[1].community.children.map(c=>c.id)).toEqual(['child']);
 });

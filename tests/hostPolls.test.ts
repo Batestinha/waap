@@ -16,7 +16,7 @@ function fixture() {
     platform: { transport }, audit: { record: vi.fn().mockResolvedValue(undefined) },
     logger: { warn: vi.fn() }, ephemeralStore: { admitRateLimit: vi.fn().mockResolvedValue('admitted') },
     enabledFor: vi.fn(async () => enabled),
-    coveredGroupsForScope: vi.fn().mockResolvedValue([{ groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' }]),
+    coveredGroupsForUnit: vi.fn().mockResolvedValue([{ groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'MANAGE' }]),
     resolveStableIdentityById: vi.fn(async (identityId: string) => ({ identityId, canonicalWid: `${identityId}@c.us`, deliveryChatId: `${identityId}@c.us` })),
     resolveIdentityAddress: vi.fn(async (wid: string) => ({ identityId: wid.split('@')[0], canonicalWid: wid, deliveryChatId: wid })),
     getCurrentBotWid: vi.fn().mockResolvedValue('bot@c.us'),
@@ -24,7 +24,7 @@ function fixture() {
   };
   const capabilities = createHostPollCapabilities(context as never);
   return { capabilities, transport, audit: context.audit, sendPoll, getPollSendReceipt, releasePollSendReceipt,
-    coveredGroupsForScope: context.coveredGroupsForScope,
+    coveredGroupsForUnit: context.coveredGroupsForUnit,
     setEnabled: (next: boolean) => { enabled = next; } };
 }
 
@@ -75,7 +75,7 @@ describe('host poll capability', () => {
 
   it('releases its own retained ballots after the poll group left the scope, but nothing else there', async () => {
     const h = fixture();
-    h.coveredGroupsForScope.mockResolvedValue([]);
+    h.coveredGroupsForUnit.mockResolvedValue([]);
     const cleanup = { groupWid: 'old-event@g.us', recipientIdentityId: 'recipient', recipientDeliveryChatId: 'recipient@c.us',
       idempotencyKey: 'poll-1' };
     const request = { unitId: 'scope-1', actorIdentityId: 'actor', groupWid: 'old-event@g.us', input: cleanup };
@@ -91,7 +91,7 @@ describe('host poll capability', () => {
     await expect(h.capabilities.privatePolls.publish({ ...request, input: { ...cleanup, question: 'Ready?', options: ['Yes', 'No'] } }))
       .rejects.toThrow('not an authoritative group');
     await expect(h.capabilities.privatePolls.release({ ...request, groupWid: 'group@g.us' })).rejects.toThrow('must match');
-    h.coveredGroupsForScope.mockResolvedValue([
+    h.coveredGroupsForUnit.mockResolvedValue([
       { groupId: 'a', groupWid: 'old-event@g.us', managementMode: 'MANAGE' },
       { groupId: 'b', groupWid: 'old-event@g.us', managementMode: 'MANAGE' }
     ]);
@@ -104,14 +104,14 @@ describe('host poll capability', () => {
     const h = fixture();
     const request = { unitId: 'deleted-scope', actorIdentityId: 'actor', groupWid: 'group@g.us', input: {
       groupWid: 'group@g.us', recipientIdentityId: 'recipient', recipientDeliveryChatId: 'recipient@c.us', idempotencyKey: 'poll-1' } };
-    h.coveredGroupsForScope.mockRejectedValueOnce(new UnknownScopeError('deleted-scope'));
+    h.coveredGroupsForUnit.mockRejectedValueOnce(new UnknownScopeError('deleted-scope'));
     await expect(h.capabilities.privatePolls.release(request)).resolves.toEqual({ released: true });
     expect(h.audit.record).toHaveBeenCalledWith(expect.objectContaining({
       metadataJson: expect.objectContaining({ outsideScope: 'scope-deleted' })
     }));
-    h.coveredGroupsForScope.mockRejectedValueOnce(new Error('database unavailable'));
+    h.coveredGroupsForUnit.mockRejectedValueOnce(new Error('database unavailable'));
     await expect(h.capabilities.privatePolls.release(request)).rejects.toThrow('authorization failed');
-    h.coveredGroupsForScope.mockRejectedValueOnce(new UnknownScopeError('deleted-scope'));
+    h.coveredGroupsForUnit.mockRejectedValueOnce(new UnknownScopeError('deleted-scope'));
     await expect(h.capabilities.privatePolls.reconcile(request)).rejects.toThrow('authorization failed');
     expect(h.releasePollSendReceipt).toHaveBeenCalledOnce();
   });

@@ -20,10 +20,10 @@ const direct: InboxChat = {
 const group: InboxChat = { ...direct, kind: 'group', id: '123@g.us',
   bots: [{ bindingId: 'default', present: true, acts: false }, { bindingId: 'other', present: true, acts: true }] };
 
-function actions(chat: InboxChat, overrides: Partial<Parameters<typeof useChatRowActions>[0]> = {}) {
+function actions(chat: InboxChat, overrides: Partial<Parameters<typeof useChatRowActions>[0]> = {}, header = false) {
   let menu: ChatListRowAction[] = [];
   function Fixture() {
-    menu = useChatRowActions({ canChangeChats: true, runtimes: [], onSnapshotChanged: vi.fn(), ...overrides })(chat);
+    menu = useChatRowActions({ canChangeChats: true, runtimes: [], onSnapshotChanged: vi.fn(), ...overrides })(chat, { header });
     return null;
   }
   renderToStaticMarkup(React.createElement(Fixture));
@@ -109,6 +109,17 @@ describe('Chats row actions', () => {
     expect(onSnapshotChanged).toHaveBeenCalledOnce();
   });
 
+  it('keeps contact and group management out of the header shortcuts', () => {
+    for (const chat of [direct, group]) {
+      expect(actions(chat, {}, true).map(action => action.key)).toEqual(['unread', 'pin', 'mute', 'archive', 'favourite']);
+    }
+  });
+
+  it('keeps ordinary group exit out of announcement menus', () => {
+    expect(actions({ ...group, role: 'announcement' }).some(action => action.key === 'leave')).toBe(false);
+    expect(actions({ ...group, role: 'linked' }).some(action => action.key === 'leave')).toBe(true);
+  });
+
   it('refreshes after a failed exit and passes the error back to the confirmation dialog', async () => {
     const onSnapshotChanged = vi.fn();
     const failure = new Error('Exit failed.');
@@ -152,10 +163,10 @@ describe('Chats row actions', () => {
     request.mockRejectedValueOnce(new Error('provider unavailable'));
     click(menu.find(action => action.key === 'unpin'));
     click(menu.find(action => action.key === 'unpin'));
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('provider unavailable'));
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('provider unavailable')));
     expect(onSnapshotChanged).toHaveBeenCalledOnce();
     expect(actions(observed).map(action => action.key)).toContain('unpin');
-    expect(request.mock.calls.map(([, options]) => options.bodyJson.operation.kind)).toEqual(['unpin']);
+    expect(request.mock.calls.map(([, options]) => options.bodyJson.operation.kind)).toEqual(['unpin','unpin']);
     click(actions(observed).find(action => action.key === 'read'));
     expect(request.mock.lastCall?.[1].bodyJson.operation.kind).toBe('read');
   });

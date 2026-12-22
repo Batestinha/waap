@@ -80,7 +80,7 @@ describe('community event open-poll replacement', () => {
       audit: { record: vi.fn().mockResolvedValue(undefined) },
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-1',
         groupWid: 'announce@g.us',

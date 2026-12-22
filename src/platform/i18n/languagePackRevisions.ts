@@ -127,7 +127,7 @@ export async function prepareLanguageRevision(db: PrismaClient, config: AppConfi
     for (const namespace of new Set(changes.map(item => item.namespace))) {
       const translator = provider ?? new RoutedTranslationProvider(db, config, {
         feature: namespace === 'core' ? PACK_TRANSLATION_TASK : namespace, accountId: pack.whatsAppAccountId,
-        unitId: pack.scopeKind === 'SCOPE' ? pack.subjectId : undefined, localOnly: pack.scopeKind === 'IDENTITY' || pack.scopeKind === 'GROUP'
+        unitId: pack.scopeKind === 'PROFILE' ? pack.subjectId : undefined, localOnly: pack.scopeKind === 'IDENTITY' || pack.scopeKind === 'GROUP'
       });
       const entries = changes.filter(item => item.namespace === namespace).flatMap(({ key }) => {
         const source = sources[namespace]?.[key];

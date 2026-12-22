@@ -4,7 +4,7 @@ import { groupPluginCommand, requireUnitId } from '../../src/plugins/official/sh
 describe('official plugin command helpers', () => {
   it('adds explicit scope target support to group plugin commands', () => {
     expect(groupPluginCommand('official.test').targets).toEqual([
-      { kind: 'scope', flag: ['scope', 'scope-id'], fallback: 'current_scope' }
+      { kind: 'unit', flag: ['unit', 'unit-id'], fallback: 'current_unit' }
     ]);
   });
 
@@ -12,7 +12,7 @@ describe('official plugin command helpers', () => {
     expect(requireUnitId({
       unitId: 'scope-current',
       targets: {
-        scope: { kind: 'scope', name: 'scope', id: 'scope-explicit', source: 'flag' }
+        scope: { kind: 'unit', name: 'unit', id: 'scope-explicit', source: 'flag' }
       }
     } as never)).toBe('scope-explicit');
   });

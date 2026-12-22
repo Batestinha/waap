@@ -110,6 +110,24 @@ describe('crew.inbox', () => {
     }) }));
   });
 
+  it('keeps private history per bot and lists contacts without history once', async () => {
+    const d = deps();
+    const chats = async () => [
+      ...archiveChats.filter(c => c.chatId !== '1234@lid'),
+      ...['mag', 'giz'].map((threadBindingId, i) => ({ ...archiveChats[2]!, threadBindingId, messageCount: i + 2 }))
+    ];
+    const inbox = await crewInbox(db(), { crewId: 'crew-1', filter: 'people' }, { ...d, archive: { ...d.archive, chats } });
+    const people = inbox.items.flatMap(item => item.type === 'chat' ? [item.chat] : []);
+    expect(people.filter(p => p.title === 'Zé')).toHaveLength(1);
+    const ana = people.filter(p => p.title === 'Ana');
+    expect(ana).toHaveLength(2);
+    for (const [i, id] of ['mag', 'giz'].entries()) {
+      expect(ana.find(p => p.threadBindingId === id)).toMatchObject({
+        defaultSender: id, messageCount: i + 2, lastMessage: { text: 'last in ' + id + '|1234@lid' }
+      });
+    }
+  });
+
   it('lists every person, with or without messages, matching archived chats by alias', async () => {
     const inbox = await crewInbox(db(), { crewId: 'crew-1', filter: 'people', sort: 'az' }, deps());
     const people = inbox.items.flatMap(item => item.type === 'chat' ? [item.chat] : []);

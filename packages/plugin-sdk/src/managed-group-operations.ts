@@ -14,8 +14,8 @@ export interface CommunitySuggestionTarget {
 }
 
 export interface PluginCommunityOperations extends PluginCommunitySubgroupOperations {
-  communityGroupWidForScope(unitId: string): Promise<string | undefined>;
-  communityAnnouncementGroupWidForScope(unitId: string): Promise<string | undefined>;
+  communityGroupWidForUnit(unitId: string): Promise<string | undefined>;
+  communityAnnouncementGroupWidForUnit(unitId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget(input: CommunitySuggestionTargetInput): Promise<CommunitySuggestionTarget>;
   communityParentGroupWidForGroup(groupWid: string): Promise<string | undefined>;
   isCommunityChildGroup(groupWid: string): Promise<boolean>;

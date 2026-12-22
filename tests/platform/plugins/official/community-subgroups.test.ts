@@ -691,7 +691,7 @@ function createHarness(input: {
       configFor: vi.fn(async () => ({}))
     },
     enqueuePluginJob: vi.fn(),
-    communityGroupWidForScope: vi.fn(async () => 'community@g.us'),
+    communityGroupWidForUnit: vi.fn(async () => 'community@g.us'),
     communityParentGroupWidForGroup: vi.fn(async () => {
       const metadata = currentMetadata();
       return metadata.linkedParent && metadata.linkedParent !== metadata.chatId

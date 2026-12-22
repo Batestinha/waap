@@ -10,7 +10,7 @@ export type ControlPlane =
   | 'db-runtime-setting'
   | 'db-bot-setting'
   | 'db-domain-state'
-  | 'plugin-scope-config'
+  | 'plugin-profile-config'
   | 'runtime-bridge-action'
   | 'docker-lifecycle-action'
   | 'internal';
@@ -22,7 +22,7 @@ export type ControlStorage =
   | { kind: 'runtime-binding-config'; key: string }
   | { kind: 'runtime-setting'; key: string; path: string }
   | { kind: 'bot-setting'; key: string }
-  | { kind: 'plugin-scope-config'; pluginId: string; path: string }
+  | { kind: 'plugin-profile-config'; pluginId: string; path: string }
   | { kind: 'message-catalog'; namespace: string; pluginId?: string | undefined }
   | { kind: 'domain'; entity: string; path?: string | undefined }
   | { kind: 'action'; actionId: string }

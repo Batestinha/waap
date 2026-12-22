@@ -3,9 +3,9 @@ import { FlowSessionStatus } from '@prisma/client';
 import { FlowEngine, type FlowPromptLock } from '../flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../flows/flowTypes';
 import {
-  flowScopeSelection,
-  withFlowScopeDisambiguation
-} from '../flows/scopeDisambiguation';
+  flowUnitSelection,
+  withFlowUnitDisambiguation
+} from '../flows/unitDisambiguation';
 import { parseCommand, type ParsedCommand } from './commandParser';
 import type { PrivateManagedTargetSelection } from './commandGuard';
 import { messageActorSchema, type MessageActor } from '../../platform/identity/messageActor';
@@ -205,7 +205,7 @@ function privateManagedTargetFlowDefinition(t: TranslateFn): FlowDefinition {
       }
     }
   };
-  return withFlowScopeDisambiguation(definition, {
+  return withFlowUnitDisambiguation(definition, {
     stepId: PRIVATE_MANAGED_TARGET_STEP_ID,
     prompt: fallbackPrompt,
     promptForState: (state) => pendingSelection(state)?.question ?? fallbackPrompt,
@@ -229,7 +229,7 @@ function selectedTargetFromState(state: FlowState): PendingSelection['choices'][
   if (!pending) {
     return undefined;
   }
-  const selectedId = flowScopeSelection(privateManagedTargetFlowDefinition(() => ''), state)?.choiceIds[0];
+  const selectedId = flowUnitSelection(privateManagedTargetFlowDefinition(() => ''), state)?.choiceIds[0];
   return pending.choices.find((choice) => choice.id === selectedId);
 }
 

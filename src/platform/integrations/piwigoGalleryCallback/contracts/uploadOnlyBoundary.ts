@@ -148,7 +148,7 @@ export function assertPiwigoGalleryPluginManifestBoundary(
   const expectedExternalActions = [{
     actionId: piwigoGalleryUploadOnlyBoundary.inboundPiwigoCallback.action,
     access: 'mutation',
-    scope: 'scope',
+    binding: 'unit',
     timeoutMs: 30_000,
     description: 'Observe a scoped Piwigo album upload and schedule its WhatsApp announcement.'
   }];

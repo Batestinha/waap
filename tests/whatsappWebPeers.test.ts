@@ -39,6 +39,26 @@ it('allows display for an observer and limits devices to the controller', async 
   await service.close(id, 'viewer');
   expect(service.hasDecodedDisplay('viewer')).toBe(false);
 });
+it.each([false, true])('keeps a decoded display when control ends (Primary: %s)', async primary => {
+  const { service, change, context, permissions } = fixture();
+  const controlling = { ...context, primary, primaryAudio: primary };
+  change(controlling);
+  const display = await service.create({ viewerId: 'viewer', kind: 'display' });
+  const microphone = await service.create({ viewerId: 'viewer', kind: 'microphone' });
+  try {
+    await service.answer(display.id, 'viewer', { offer: 'display' });
+    await service.answer(microphone.id, 'viewer', { offer: 'microphone' });
+    await service.renew(display.id, 'viewer', true);
+    change({ ...controlling, controller: false });
+    await service.revoke('viewer', 'control');
+    expect(service.hasDecodedDisplay('viewer')).toBe(true);
+    await expect(service.renew(display.id, 'viewer', true)).resolves.toMatchObject({ leaseMs: 45000 });
+    await expect(service.renew(microphone.id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+    expect(permissions).toHaveBeenLastCalledWith('https://web.whatsapp.com', []);
+  } finally {
+    await service.revoke();
+  }
+});
 it('revokes a pending offer before a late native helper reply can grant access', async () => {
   const { service, permissions } = fixture();
   const { id } = await service.create({ viewerId: 'viewer', kind: 'microphone' });
@@ -143,4 +163,38 @@ it('replaces an abandoned display offer without affecting input devices', async 
   await expect(service.renew(mic.id, 'viewer')).resolves.toMatchObject({ leaseMs: 45000 });
   await expect(service.answer(replacement.id, 'viewer', { offer: 'replacement' })).resolves.toEqual({ answer: 'fixture' });
   await service.revoke();
+});
+
+it('uses the latest size when a resize overlaps display setup before the viewer knows its peer ID', async () => {
+  const { context } = fixture();
+  const region = vi.fn(async () => ({ x: 0, y: 0, width: 878, height: 846 }));
+  const service = new WhatsAppWebPeers(() => context, region);
+  const restart = vi.fn();
+  let ready!: () => void;
+  vi.mocked(issueTurnServers).mockImplementationOnce(() => new Promise(resolve => { ready = () => resolve([]); }));
+  const creating = service.create({ viewerId: 'viewer', kind: 'display' });
+  await vi.waitFor(() => expect(issueTurnServers).toHaveBeenCalledOnce());
+  region.mockResolvedValue({ x: 0, y: 0, width: 602, height: 619 });
+  await service.resetDisplay(restart);
+  ready();
+  const { id } = await creating;
+  expect(restart).not.toHaveBeenCalled();
+  expect(region).not.toHaveBeenCalled();
+  await service.answer(id, 'viewer', { offer: 'fixture' });
+  expect(runtimeRequest).toHaveBeenCalledWith('POST', '/browsers/fixture/peers/' + id,
+    expect.objectContaining({ region: { x: 0, y: 0, width: 602, height: 619 } }));
+  await service.renew(id, 'viewer', true);
+  await service.resetDisplay(restart);
+  expect(restart).toHaveBeenCalledExactlyOnceWith('viewer', id);
+  expect(service.hasDecodedDisplay('viewer')).toBe(false);
+  await expect(service.renew(id, 'viewer')).rejects.toMatchObject({ statusCode: 403 });
+});
+
+it('still revokes a pending display offer when its viewer disconnects', async () => {
+  const { service } = fixture();
+  const { id } = await service.create({ viewerId: 'viewer', kind: 'display' });
+  await service.resetDisplay(vi.fn());
+  await service.revoke('viewer');
+  await expect(service.answer(id, 'viewer', { offer: 'fixture' })).rejects.toMatchObject({ statusCode: 403 });
+  expect(runtimeRequest).not.toHaveBeenCalled();
 });

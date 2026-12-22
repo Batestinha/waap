@@ -33,11 +33,11 @@ const manifest = validatePluginManifest({
     methods: [
       {
         name: 'upcomingPosts', access: 'read',
-        assistantRead: { name: 'example.reader.upcoming-posts', descriptionKey: 'example.reader.read.upcoming', allowScopeMembers: true }
+        assistantRead: { name: 'example.reader.upcoming-posts', descriptionKey: 'example.reader.read.upcoming', allowUnitMembers: true }
       },
       {
         name: 'auditEntries', access: 'read', requiredPermissions: ['example.reader.manage'],
-        assistantRead: { name: 'example.reader.audit', descriptionKey: 'example.reader.read.audit', allowScopeMembers: false }
+        assistantRead: { name: 'example.reader.audit', descriptionKey: 'example.reader.read.audit', allowUnitMembers: false }
       },
       { name: 'plainRead', access: 'read' }
     ]

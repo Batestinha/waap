@@ -1,3 +1,4 @@
+import { liveInput, type LiveInput } from '../../platform/whatsapp/editedInput';
 import { z } from 'zod';
 import type { TemplateMessageMentions } from '../../../packages/plugin-sdk/src/templates';
 import type { FlowPromptOptionInput } from '../../../packages/plugin-sdk/src/flow-prompts';
@@ -81,8 +82,8 @@ import type {
 } from './flowTypes';
 import {
   flowScopeBinding,
-  initialFlowScopeSelection
-} from './scopeDisambiguation';
+  initialFlowUnitSelection
+} from './unitDisambiguation';
 import { resolveRuntimeBindingId } from '../../platform/tenancy/accountTenant';
 import { CommandConversationService, commandConversationExecution, commandConversationId, conversationAudienceChat } from '../router/commandConversation';
 import type { CommandConversationContext } from '../../../packages/plugin-sdk/src/command-interaction';
@@ -1062,7 +1063,11 @@ export class FlowEngine {
       await this.assertAssistantWorkflow(owner);
       return this.prompts.promptForAssistant(input, owner);
     }
-    return this.prompts.prompt(input, transport);
+    const result = await this.prompts.prompt(input, transport);
+    const tracked = liveInput.getStore();
+    if (tracked?.route === 'command' && !input.flowSessionId && input.interactionRole !== 'result'
+      && result.deliveryCompletedNow && commandConversationExecution.getStore()) tracked.promptId = result.flowPromptId;
+    return result;
   }
 
   async recoverAssistantProposalPrompt(purpose: string, runId: string, digest: string): Promise<string[] | undefined> {
@@ -1603,8 +1608,8 @@ export class FlowEngine {
       conversationContext: input.conversationContext ?? input.message.context,
       identityId: actorAddress.identityId,
       ...(input.unitId ? { unitId: input.unitId } : {}),
-      ...(input.preselectedScopeChoiceIds
-        ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+      ...(input.preselectedUnitChoiceIds
+        ? { preselectedUnitChoiceIds: input.preselectedUnitChoiceIds }
         : {}),
       ...(input.initialData ? { initialData: input.initialData } : {}),
       ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -1719,8 +1724,8 @@ export class FlowEngine {
         identityId: input.actorIdentityId,
         externalIdempotencyKey: input.externalIdempotencyKey,
         ...(input.unitId ? { unitId: input.unitId } : {}),
-        ...(input.preselectedScopeChoiceIds
-          ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+        ...(input.preselectedUnitChoiceIds
+          ? { preselectedUnitChoiceIds: input.preselectedUnitChoiceIds }
           : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -1793,8 +1798,8 @@ export class FlowEngine {
         conversationContext: 'private',
         identityId: recipientAddress.identityId,
         ...(input.unitId ? { unitId: input.unitId } : {}),
-        ...(input.preselectedScopeChoiceIds
-          ? { preselectedScopeChoiceIds: input.preselectedScopeChoiceIds }
+        ...(input.preselectedUnitChoiceIds
+          ? { preselectedUnitChoiceIds: input.preselectedUnitChoiceIds }
           : {}),
         ...(input.initialData ? { initialData: input.initialData } : {}),
         ...(input.initialHistory ? { initialHistory: input.initialHistory } : {}),
@@ -1948,12 +1953,12 @@ export class FlowEngine {
         ...(conversation ? { __commandConversationId: conversation.id } : {}), ...(owner ? { [ASSISTANT_FLOW_OWNER]: owner } : {}) }),
       navigationStack: []
     };
-    const initialScope = initialFlowScopeSelection({
+    const initialScope = initialFlowUnitSelection({
       definition: input.definition,
       state: baseState,
       requestedStartStepId,
-      ...(input.preselectedScopeChoiceIds
-        ? { preselectedChoiceIds: input.preselectedScopeChoiceIds }
+      ...(input.preselectedUnitChoiceIds
+        ? { preselectedChoiceIds: input.preselectedUnitChoiceIds }
         : {})
     });
     const entryState = initialScope?.state ?? baseState;
@@ -2033,6 +2038,10 @@ export class FlowEngine {
       throw error;
     }
     this.preparingPromptSessions.add(session.id);
+    const tracked = liveInput.getStore();
+    if (tracked && !owner && tracked.actorId === session.identityId && input.invocationMessageId === tracked.id) {
+      tracked.sessionId = session.id;
+    }
     let promptIntentDurable = !input.onSessionCreated;
 
     try {
@@ -2261,6 +2270,36 @@ export class FlowEngine {
       state: parseFlowState(session.stateJson),
       expiresAt: session.expiresAt
     };
+  }
+
+  async correctAnswer(message: NormalizedMessage, context: FlowLookupContext, prior: LiveInput): Promise<boolean> {
+    const session = await this.findLatestActiveSession(message, context);
+    if (!session || session.id !== prior.sessionId || session.expiresAt <= new Date()
+      || (this.privateContinuationAccess && !await this.privateContinuationAccess(session.id, message.chatId, session.identityId))) return false;
+    const state = parseFlowState(session.stateJson);
+    if (currentStepPromptDelivery(state)?.status !== 'delivered') return false;
+    const raw = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
+    if (!raw) return false;
+    const definition = await this.definitionForSession(session, raw, { message, actor: context.actor, fallback: context.t });
+    const index = state.navigationStack?.findIndex(item => 'inputToken' in item && item.inputToken === prior.token) ?? -1;
+    if (index < 0 && (!prior.answerKey || prior.answerKey !== state.promptDelivery?.deliveryKey)) return false;
+    return this.applyBackNavigation(session, definition, state, { kind: 'edit', index, message });
+  }
+
+  async withdrawCommand(prior: LiveInput, actorId: string): Promise<boolean> {
+    if (prior.promptId && !prior.sessionId) {
+      return (await this.db.flowPrompt.updateMany({
+        where: { id: prior.promptId, flowSessionId: null, status: 'OPEN', commandConversationId: { not: null } },
+        data: { status: 'CANCELLED' }
+      })).count === 1;
+    }
+    if (!prior.sessionId || prior.promptId) return false;
+    const session = await this.db.flowSession.findFirst({ where: { id: prior.sessionId, identityId: actorId,
+      runtimeBindingId: this.runtimeBindingId, status: 'ACTIVE', expiresAt: { gt: new Date() } } });
+    if (!session) return false;
+    const state = parseFlowState(session.stateJson);
+    if (assistantFlowOwner(state.data) || currentStepPromptDelivery(state)?.status !== 'delivered') return false;
+    return this.cancelSessionIfActive(session.id, { expectedState: state, clearExternalIdempotencyKey: true });
   }
 
   async handleFlowInput(message: NormalizedMessage, input: string, context?: FlowLookupContext | undefined): Promise<void> {
@@ -2868,6 +2907,20 @@ export class FlowEngine {
     expectedState: FlowState,
     resolution: FlowInputResolution
   ): Promise<void> {
+    const tracked = liveInput.getStore();
+    if (tracked && tracked.actorId === session.identityId && !assistantFlowOwner(expectedState.data)
+      && tracked.route === 'consumed' && ['text', 'choice'].includes(definition.steps[expectedState.currentStepId]?.kind ?? '')) {
+      const checkpoint = resolution.state.navigationStack?.at(-1);
+      if (resolution.status === 'continue' && checkpoint && checkpoint.stepId === expectedState.currentStepId &&
+        resolution.state.navigationStack!.length > (expectedState.navigationStack?.length ?? 0)) {
+        if (expectedState.promptDelivery?.menuPage !== undefined) tracked.page = expectedState.promptDelivery.menuPage;
+        Object.assign(checkpoint, { inputToken: tracked.token });
+        tracked.sessionId = session.id;
+      } else if (resolution.status === 'error' && expectedState.promptDelivery) {
+        tracked.answerKey = expectedState.promptDelivery.deliveryKey;
+        tracked.sessionId = session.id;
+      }
+    }
     if (resolution.status === 'continue' && resolution.state.currentStepId !== expectedState.currentStepId) {
       const entered = await enterFlowSteps(definition, resolution.state);
       if (entered !== resolution.state) resolution = { status: 'continue', state: entered,
@@ -3020,7 +3073,9 @@ export class FlowEngine {
     const navigationStack = expectedState.navigationStack;
     let index = (navigationStack?.length ?? 0) - 1;
     while (navigationStack?.[index]?.automatic) index--;
-    const checkpoint = navigationStack?.[index];
+    if (source.kind === 'edit') index = source.index < 0 ? navigationStack?.length ?? 0 : source.index;
+    const checkpoint = source.kind === 'edit' && source.index < 0
+      ? { stepId: expectedState.currentStepId } : navigationStack?.[index];
     if (!checkpoint) {
       if (
         source.kind === 'slash'
@@ -3053,19 +3108,46 @@ export class FlowEngine {
     }
 
     const restoredData = { ...expectedState.data };
-    for (const prior of navigationStack!.slice(index).reverse()) {
+    for (const prior of (navigationStack ?? []).slice(index).reverse()) {
       if (prior.priorValuePresent) restoredData[prior.stepId] = prior.priorValue;
       else delete restoredData[prior.stepId];
     }
-    const rewoundState = preserveInitialPromptDelivery(expectedState, {
+    let rewoundState = preserveInitialPromptDelivery(expectedState, {
       currentStepId: checkpoint.stepId,
       history: expectedState.history,
       data: restoredData,
-      navigationStack: navigationStack!.slice(0, index)
+      navigationStack: (navigationStack ?? []).slice(0, index)
     });
+    let target = rawTargetStep;
+    if (source.kind === 'edit') {
+      const tracked = liveInput.getStore();
+      if (!tracked || !['text', 'choice'].includes(target.kind)) return false;
+      let body = source.message.body.trim();
+      const page = tracked.previous?.page;
+      if (page !== undefined) tracked.page = page;
+      if (target.kind === 'choice' && /^[0-9,\s]+$/.test(body)) {
+        const step = flowStepForState(target, rewoundState);
+        const options = menuOptions(step, rewoundState, definition.t);
+        const shown = page === undefined ? options : pageOptions(step, { ...rewoundState,
+          promptDelivery: { ...expectedState.promptDelivery!, stepId: step.id, menuPage: page }
+        }, definition.t, options).options;
+        const values = body.split(/[,\s]+/).map(n => shown[Number(n) - 1]);
+        if (values.some(option => !option || option.control || isPageOption(option.id))) return false;
+        body = values.map(option => options.filter(o => !o.control).indexOf(option!) + 1).join(',');
+      }
+      const result = await resolveFlowStepInputForEngine(definition, rewoundState, body, source.message);
+      // A correction may change the next question. It must never submit a terminal step.
+      if (result.status !== 'continue') return false;
+      const updated = result.state.navigationStack?.[index];
+      if (!updated || updated.stepId !== checkpoint.stepId) return false;
+      Object.assign(updated, { inputToken: tracked.token });
+      rewoundState = await enterFlowSteps(definition, result.state);
+      target = definition.steps[rewoundState.currentStepId]!;
+      if (!target) return false;
+    }
     const pendingState = withNewPromptDelivery(rewoundState, 'pending');
     const scopeBinding = flowScopeBinding(definition, rewoundState);
-    const targetStep = flowStepForState(rawTargetStep, pendingState);
+    const targetStep = flowStepForState(target, pendingState);
     const currentRawStep = definition.steps[expectedState.currentStepId];
     const currentStep = currentRawStep
       ? flowStepForState(currentRawStep, expectedState)
@@ -3455,7 +3537,7 @@ export class FlowEngine {
     const definition = await this.resolveDefinitionForSnapshot(flowSessionSnapshot(session));
     const owner = definition && (this.flowTypeOwners.get(definition.flowType) ?? this.resolvedOwners.get(definition));
     if (owner !== session.ownerPluginId || !definition?.crewContinuation || !definition.steps[state.currentStepId]
-      || definition.context === 'group' || definition.scopeDisambiguation || definition.completionAction || definition.completionOutput
+      || definition.context === 'group' || definition.unitDisambiguation || definition.completionAction || definition.completionOutput
       || Object.values(definition.steps).some(step => step.introduction || step.promptSendOptionsForState)) return false;
     if (!session.commandConversationId) return true;
     const conversation = await new CommandConversationService(this.db).load(session.commandConversationId, session.runtimeBindingId);
@@ -4232,6 +4314,7 @@ export class FlowEngine {
 }
 
 type BackNavigationSource =
+  | { kind: 'edit'; index: number; message: NormalizedMessage }
   | { kind: 'slash' }
   | { kind: 'locked'; flowPromptId: string; deliveryKey: string };
 
@@ -4342,6 +4425,7 @@ function parseFlowNavigationStack(value: unknown): FlowNavigationCheckpoint[] | 
     }
     checkpoints.push({
       stepId: record.stepId,
+      ...(typeof record.inputToken === 'string' ? { inputToken: record.inputToken } : {}),
       ...(record.automatic === true ? { automatic: true } : {}),
       priorValuePresent: record.priorValuePresent,
       ...(record.priorValuePresent ? { priorValue: record.priorValue } : {})

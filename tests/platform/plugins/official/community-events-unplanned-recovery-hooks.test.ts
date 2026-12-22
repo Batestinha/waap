@@ -674,7 +674,7 @@ function runtimeContext(input: {
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
     botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-    communityGroupWidForScope: vi.fn().mockResolvedValue(PARENT_COMMUNITY_CHAT_ID),
+    communityGroupWidForUnit: vi.fn().mockResolvedValue(PARENT_COMMUNITY_CHAT_ID),
     communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
     resolveIdentityAddress: input.resolveIdentityAddress,
     resolveStableIdentityById: input.resolveStableIdentityById

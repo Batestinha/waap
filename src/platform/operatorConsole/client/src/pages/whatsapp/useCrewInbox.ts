@@ -1,3 +1,4 @@
+import { rowId } from '../../../../crewInboxContract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { decodeInboxCursor, inboxItemChat, INBOX_MAX_PAGE_SIZE, INBOX_PAGE_SIZE, type CrewInbox } from '../../../../crewInboxContract';
 import { ApiError, api, errorMessage } from '../../api/client';
@@ -9,7 +10,7 @@ async function readInboxWindowOnce(size: number, read: ReadInboxPage): Promise<C
   const first = await read(Math.min(size, INBOX_MAX_PAGE_SIZE));
   if (!first.nextCursor || size <= INBOX_MAX_PAGE_SIZE) return first;
   const items = [...first.items];
-  const seen = new Set(items.map(item => inboxItemChat(item).id));
+  const seen = new Set(items.map(item => rowId(inboxItemChat(item))));
   // Reload the loaded window from the beginning. An activity change can move
   // a chat across any cursor, and the cursor is an offset in the current order.
   let cursor: CrewInbox['nextCursor'] = first.nextCursor;
@@ -17,7 +18,7 @@ async function readInboxWindowOnce(size: number, read: ReadInboxPage): Promise<C
     const page = await read(Math.min(size - offset, INBOX_MAX_PAGE_SIZE), cursor);
     if (page.pageRevision !== first.pageRevision) return undefined;
     for (const item of page.items) {
-      const { id } = inboxItemChat(item);
+      const id = rowId(inboxItemChat(item));
       if (!seen.has(id)) {
         seen.add(id);
         items.push(item);

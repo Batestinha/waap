@@ -10,8 +10,8 @@ import { I18nService } from '../../i18n/i18nService';
 import { sourceSeededTextInLocale } from '../../i18n/seededTextLocale';
 import { preserveLocalizedTextTree, resolveLocalizedTextTree } from '../../../../packages/plugin-sdk/src/configuration';
 import { importPluginModule } from './pluginModule';
-import { currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
-import { ScopeClockService, bindScopeClockDefaults, preserveStoredScopeClockDefaults, type ScopeClockContext, type GroupTimezoneResolver } from '../../governance/scopes/scopeClock';
+import { currentUnitClockContext } from '../../governance/scopes/unitClockContext';
+import { UnitClockService, bindUnitClockDefaults, preserveStoredUnitClockDefaults, type UnitClockContext, type GroupTimezoneResolver } from '../../governance/scopes/unitClock';
 import {
   rm,
   stat
@@ -135,7 +135,7 @@ export type PluginDispatchConfigResolution =
 
 export interface PluginManagerOptions {
   /** Bot Profiles v2 switch; read from BotSetting (cached) when absent. */
-  enqueueScopeConfigurationChange?: (pluginId: string, profileId: string, jobName?: 'scope.configuration.changed' | 'scope.help.changed') => Promise<void>;
+  enqueueProfileConfigurationChange?: (pluginId: string, profileId: string, jobName?: 'profile.configuration.changed' | 'profile.help.changed') => Promise<void>;
   installDir?: string | undefined;
   registryIndexPaths?: string[] | undefined;
   registryIndexes?: PluginRegistryIndex[] | undefined;
@@ -211,7 +211,7 @@ export interface PluginLifecycleSummary {
   runtimeActivation?: PluginRuntimeActivationRequestResult | undefined;
 }
 
-export interface EnabledPluginScope {
+export interface EnabledPluginProfile {
   profileId: string;
   kind: BotProfile['kind'];
   name: string;
@@ -256,7 +256,7 @@ export type PluginRemovalAbandonResult =
 export interface PluginDatabaseFileSummary {
   name: string;
   engine: 'sqlite';
-  scope: 'account';
+  binding: 'account';
   migrations: string;
   path: string;
   exists: boolean;
@@ -316,28 +316,28 @@ export class PluginManager {
 
   setGroupTimezoneResolver(resolver: GroupTimezoneResolver): void { this.groupTimezoneResolver = resolver; }
 
-  clockFor(profileId: string, context: ScopeClockContext = currentScopeClockContext(profileId)) {
-    return new ScopeClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver).clockFor(profileId, context);
+  clockFor(profileId: string, context: UnitClockContext = currentUnitClockContext(profileId)) {
+    return new UnitClockService(this.db, this.whatsAppAccountId, this.groupTimezoneResolver).clockFor(profileId, context);
   }
 
   /** Bot Profiles v2: a unit's clock where this bot uses no profile there (its own defaults' time, else UTC). */
   defaultsClockFor(unitId: string) {
-    return new ScopeClockService(this.db, this.whatsAppAccountId).defaultsClockFor(unitId);
+    return new UnitClockService(this.db, this.whatsAppAccountId).defaultsClockFor(unitId);
   }
 
-  private async resolvedConfig(manifest: PluginManifest, profileId: string, merged: Record<string, unknown>, clockContext?: ScopeClockContext, forSave = false, actorIdentityId?: string): Promise<Record<string, unknown>> {
-    const paths = manifest.scopeClock?.timezoneConfigPaths;
+  private async resolvedConfig(manifest: PluginManifest, profileId: string, merged: Record<string, unknown>, clockContext?: UnitClockContext, forSave = false, actorIdentityId?: string): Promise<Record<string, unknown>> {
+    const paths = manifest.unitClock?.timezoneConfigPaths;
     const seeded = await seedConfiguredPackMessages(this.db, this.whatsAppAccountId, profileId, manifest, merged);
     const config = paths?.length
-      ? bindScopeClockDefaults(seeded, manifest.scopeClock!, (await this.clockFor(profileId, clockContext)).timezone)
+      ? bindUnitClockDefaults(seeded, manifest.unitClock!, (await this.clockFor(profileId, clockContext)).timezone)
       : seeded;
     if (!forSave && manifest.configuration?.localizedText) {
       let locale = configuredTextLocale(profileId);
       if (!locale) {
         const i18n = new I18nService({ db: this.db, whatsAppAccountId: this.whatsAppAccountId });
         await i18n.loadInstalledLanguagePacks();
-        const resolved = actorIdentityId ? await i18n.resolveIdentityLocale(actorIdentityId, profileId) : await i18n.resolveScopeLocale(profileId);
-        locale = { locale: resolved.locale, fallbackLocales: i18n.localeFallbackChain(resolved.locale, resolved.languagePackScopes) };
+        const resolved = actorIdentityId ? await i18n.resolveIdentityLocale(actorIdentityId, profileId) : await i18n.resolveUnitLocale(profileId);
+        locale = { locale: resolved.locale, fallbackLocales: i18n.localeFallbackChain(resolved.locale, resolved.languagePackSubjects) };
       }
       return (manifest.runtimeConfigSchema ?? manifest.configSchema).parse(resolveLocalizedTextTree(manifest.configuration.configuredMessages ? manifest.configSchema.parse(config) : config, locale.locale, locale.fallbackLocales));
     }
@@ -479,7 +479,7 @@ export class PluginManager {
   }
 
   async resolveDispatchConfigs(input: {
-    clockContexts?: Map<string, ScopeClockContext>;
+    clockContexts?: Map<string, UnitClockContext>;
     pluginIds: string[];
     profileIds: string[];
   }): Promise<Map<string, Map<string, PluginDispatchConfigResolution>>> {
@@ -574,7 +574,7 @@ export class PluginManager {
     return result;
   }
 
-  async listEnabledScopes(pluginId: string): Promise<EnabledPluginScope[]> {
+  async listEnabledProfiles(pluginId: string): Promise<EnabledPluginProfile[]> {
     const runtimeBindingId = this.runtimeBindingId;
     // Bot Profiles v2: the shared profiles this bot uses (in a group it acts in, or privately with someone).
     const usedByThisBot = { OR: [
@@ -962,7 +962,7 @@ export class PluginManager {
       summaries.push({
         name: declaration.name,
         engine: declaration.engine,
-        scope: declaration.scope,
+        binding: declaration.binding,
         migrations: declaration.migrations,
         path: filePath,
         exists: Boolean(main?.exists || sidecars.some((entry) => entry.exists)),
@@ -975,16 +975,16 @@ export class PluginManager {
   }
 
   async scopeConfigurationChanged(manifest: PluginManifest, profileId: string, enabled = true): Promise<void> {
-    const enqueue = this.options.enqueueScopeConfigurationChange;
+    const enqueue = this.options.enqueueProfileConfigurationChange;
     if (!enqueue) return;
-    if (enabled && manifest.backgroundJobs?.includes('scope.configuration.changed')) await enqueue(manifest.pluginId, profileId, 'scope.configuration.changed');
-    const listeners = this.manifests.filter(candidate => candidate.pluginId !== manifest.pluginId && candidate.backgroundJobs?.includes('scope.help.changed'));
+    if (enabled && manifest.backgroundJobs?.includes('profile.configuration.changed')) await enqueue(manifest.pluginId, profileId, 'profile.configuration.changed');
+    const listeners = this.manifests.filter(candidate => candidate.pluginId !== manifest.pluginId && candidate.backgroundJobs?.includes('profile.help.changed'));
     if (!listeners.length) return;
     const changedLineage = await this.scopeLineage(profileId);
     for (const listener of listeners) {
-      for (const owner of await this.listEnabledScopes(listener.pluginId)) {
+      for (const owner of await this.listEnabledProfiles(listener.pluginId)) {
         if (changedLineage.includes(owner.profileId) || (await this.scopeLineage(owner.profileId)).includes(profileId)) {
-          await enqueue(listener.pluginId, owner.profileId, 'scope.help.changed');
+          await enqueue(listener.pluginId, owner.profileId, 'profile.help.changed');
         }
       }
     }
@@ -995,7 +995,7 @@ export class PluginManager {
     if (!manifest.configuration?.localizedText || !config || typeof config !== 'object') return;
     const i18n = new I18nService({ db: this.db, whatsAppAccountId: this.whatsAppAccountId });
     await i18n.loadInstalledLanguagePacks();
-    sourceSeededTextInLocale(config, stored ?? undefined, (await i18n.resolveScopeLocale(profileId)).locale);
+    sourceSeededTextInLocale(config, stored ?? undefined, (await i18n.resolveUnitLocale(profileId)).locale);
   }
 
   async setEnabled(pluginId: string, profileId: string, enabled: boolean): Promise<void> {
@@ -1043,9 +1043,9 @@ export class PluginManager {
       where: { pluginId_botProfileId: { pluginId, botProfileId: profileId } }
     });
     if (manifest.configuration?.localizedText) config = preserveLocalizedTextTree(config, current?.configJson);
-    if (manifest.scopeClock?.timezoneConfigPaths.length && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('Plugin configuration must be an object');
-    const resolved = manifest.scopeClock?.timezoneConfigPaths.length || manifest.configuration?.configuredMessages
-      ? preserveStoredScopeClockDefaults(await this.resolvedConfig(manifest, profileId, asConfigRecord(config), undefined, true), manifest.scopeClock, asConfigRecord(current?.configJson))
+    if (manifest.unitClock?.timezoneConfigPaths.length && (!config || typeof config !== 'object' || Array.isArray(config))) throw new Error('Plugin configuration must be an object');
+    const resolved = manifest.unitClock?.timezoneConfigPaths.length || manifest.configuration?.configuredMessages
+      ? preserveStoredUnitClockDefaults(await this.resolvedConfig(manifest, profileId, asConfigRecord(config), undefined, true), manifest.unitClock, asConfigRecord(current?.configJson))
       : manifest.configSchema.parse(config);
     await this.seedTextInScopeLocale(manifest, profileId, resolved, current?.configJson);
     const defaults = manifest.configuration?.configuredMessages
@@ -2846,9 +2846,9 @@ export class PluginManager {
 
   /**
    * Another account's plugin settings, read with this runtime's plugin manifests: a crew standby uses it to serve
-   * its employer's communities for crew roles (crewRoles.ts). Only for reads such as listEnabledScopes and resolveConfig.
+   * its employer's communities for crew roles (crewRoles.ts). Only for reads such as listEnabledProfiles and resolveConfig.
    */
-  readViewForAccount(whatsAppAccountId: string, runtimeBindingId: string): Pick<PluginManager, 'listEnabledScopes' | 'resolveConfig' | 'isEnabled'> {
+  readViewForAccount(whatsAppAccountId: string, runtimeBindingId: string): Pick<PluginManager, 'listEnabledProfiles' | 'resolveConfig' | 'isEnabled'> {
     return new PluginManager(this.db, this.manifests, this.audit, { ...this.options, whatsAppAccountId, runtimeBindingId });
   }
 
@@ -3089,7 +3089,7 @@ function packageManifestFromRuntime(manifest: PluginManifest): PluginPackageMani
     ...(manifest.assistant ? { assistant: manifest.assistant } : {}),
     ...(manifest.help ? { help: manifest.help } : {}),
     ...(manifest.dataVersion ? { dataVersion: manifest.dataVersion } : {}),
-    ...(manifest.scopeClock ? { scopeClock: manifest.scopeClock } : {}),
+    ...(manifest.unitClock ? { unitClock: manifest.unitClock } : {}),
     ...(manifest.queuePriority ? { queuePriority: manifest.queuePriority } : {}),
     ...(manifest.configuration ? { configuration: manifest.configuration } : {})
   });
@@ -3153,7 +3153,7 @@ function storedManifestFromRuntime(manifest: PluginManifest): Record<string, unk
     databases: manifest.databases ?? [],
     ownedData: manifest.ownedData ?? [],
     dataVersion: manifest.dataVersion,
-    scopeClock: manifest.scopeClock,
+    unitClock: manifest.unitClock,
     ...(manifest.queuePriority ? { queuePriority: manifest.queuePriority } : {}),
     configuration: manifest.configuration,
     assistant: manifest.assistant,

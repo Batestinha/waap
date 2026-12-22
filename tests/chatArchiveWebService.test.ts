@@ -7,7 +7,7 @@ import type { AccessConfinement } from '../src/platform/governance/access/access
 const actor = { issuer: 'https://id.example/realms/topomare', subject: 'subject', topomareUserId: '2d6f9204-3713-4f98-8b7d-4d94762bde88' };
 const request = (extra: object) => ({ schemaVersion: 1, actor, ...extra });
 function harness(
-  currentMemberIdentityIdsForScope?: (unitId: string) => Promise<readonly string[]>,
+  currentMemberIdentityIdsForUnit?: (unitId: string) => Promise<readonly string[]>,
   access: {
     readable?: string[];
     windows?: Array<Record<string, unknown>>;
@@ -49,7 +49,7 @@ function harness(
   const service = new ChatArchiveWebService({
     externalAccess: async () => true,
     memberReader: async () => new Set(access.readable ?? (access.windows ?? [{chatId:'retired@g.us'}]).map(row => String(row.chatId))),
-    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedUnitIds: ['scope'], currentMemberIdentityIdsForScope, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
+    allowLegacyV1: true, installationId: 'installation', scopePluginId: 'official.chat-archive', db: db as never, archive: batchArchive as never, exporter: exporter as never, whatsAppAccountId: 'account', runtimeBindingId: 'runtime', issuer: actor.issuer, allowedUnitIds: ['scope'], currentMemberIdentityIdsForUnit, ...(access.confinements ? { confinements: { confinementsFor: async () => access.confinements! } } : {}), ...(access.now ? { now: () => access.now! } : {}), ...(access.retiredSubgroups ? { retiredSubgroups: access.retiredSubgroups } : {}) });
   return { db, archive: batchArchive, exporter, service };
 }
 describe('archive web service authorization', () => {
@@ -336,7 +336,7 @@ describe('archive web service authorization', () => {
     const envelope = { schemaVersion: 2, request: request({ op: 'catalog' }), authorization: {
       installationId: 'installation', identityIds: ['identity'], unitIds: ['scope'], expiresAt: '2099-01-01T00:00:00Z'
     } };
-    expect(await service.read(envelope)).toMatchObject({ body: { scopes: [{ id: 'scope' }] } });
+    expect(await service.read(envelope)).toMatchObject({ body: { units: [{ id: 'scope' }] } });
     expect(membership).not.toHaveBeenCalled();
     expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ identityId: { in: ['identity'] } }) }));
     expect(JSON.stringify(db.groupRegistry.findMany.mock.calls)).not.toContain('accessRecords');
@@ -360,7 +360,7 @@ describe('archive web service authorization', () => {
       }
     });
     expect(result).toMatchObject({
-      body: { scopes: [{ id: 'scope' }], personal: { available: false } }
+      body: { units: [{ id: 'scope' }], personal: { available: false } }
     });
     expect(membership).not.toHaveBeenCalled();
     expect(JSON.stringify(db.groupRegistry.findMany.mock.calls)).not.toContain('accessRecords');
@@ -646,10 +646,10 @@ describe('archive web service authorization', () => {
     });
     await expect(service.read(request({ op: 'view', selection: { unitId: 'scope' }, chatId: 'retired' }))).rejects.toMatchObject({ statusCode: 404 });
   });
-  it('uses exact verified central subject and exact enabled deployment scopes, with no bot administrator override', async () => {
+  it('uses exact verified central subject and exact enabled deployment units, with no bot administrator override', async () => {
     const { db, service } = harness();
     const response = await service.read(request({ op: 'catalog' }));
-    expect(response).toMatchObject({ kind: 'json', body: { schemaVersion: 1, scopes: [{ id: 'scope' }], personal: { available: true } } });
+    expect(response).toMatchObject({ kind: 'json', body: { schemaVersion: 1, units: [{ id: 'scope' }], personal: { available: true } } });
     // Topomare's site sends topomareUserId; the lookup matches it as the generic account id or the legacy column.
     expect(db.federatedSubjectLink.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       issuer: actor.issuer, subject: actor.subject,

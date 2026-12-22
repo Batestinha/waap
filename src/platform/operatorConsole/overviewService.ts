@@ -100,12 +100,7 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
         result.incidents.push({ id: `plugin-update:${pluginId}:${version}`, severity: 'info', domain: 'plugins', title: 'Plugin update available', detail: `${label}${version ? ` ${version}` : ''} is available.`, primaryLabel: label, referenceId: pluginId, actions: [pluginsAction()] });
       }
     }
-    for (const raw of array(data.registries)) {
-      const registry = record(raw);
-      if (registry.ok !== false) continue;
-      const id = stringValue(registry.id ?? registry.url);
-      result.incidents.push({ id: `plugin-registry:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin source needs attention', detail: stringValue(registry.lastError, 'The plugin source could not be checked.'), primaryLabel: stringValue(registry.name, id), referenceId: id, actions: [pluginsAction()] });
-    }
+    result.incidents.push(...registryIncidents(data.registries));
     for (const raw of array(data.skippedRuntimePlugins)) {
       const plugin = record(raw);
       const id = stringValue(plugin.pluginId, 'unknown');
@@ -179,13 +174,15 @@ export function buildOperatorConsoleOverview(input: {
       skippedPlugins.set(skipped.pluginId, skipped);
     }
   }
-  const plugins = overviewPlugins({ ...store, skippedRuntimePlugins: [...skippedPlugins.values()] });
+  const registryProblems = registryIncidents(store.registries);
+  const plugins = overviewPlugins({ ...store, skippedRuntimePlugins: [...skippedPlugins.values()] }, registryProblems.length);
   const incidents = [
     ...databaseIncidents(input.database),
     ...recoveryIncidents(input.launcher),
     ...runtimeIncidents(runtimes),
     ...whatsappAccountIncidents(input.launcher),
     ...pluginIncidents(plugins),
+    ...registryProblems,
     ...(input.assistantStalled ? [assistantWorkflowIncident(input.assistantStalled)] : [])
   ].slice(0, 12);
   const overallStatus = incidentStatus(incidents, input.database);
@@ -279,7 +276,23 @@ function overviewRuntime(
   };
 }
 
-function overviewPlugins(pluginStore: unknown): OperatorConsoleOverviewState['plugins'] {
+// Health matches open notifications by incident ID. Keep one ID per failing source in both views.
+function registryIncidents(registries: unknown): OperatorConsoleOverviewIncident[] {
+  const incidents: OperatorConsoleOverviewIncident[] = [];
+  for (const registry of array(registries).map(record)) {
+    // The store returns ok=false for a disabled source without attempting a check.
+    if (registry.enabled === false || registry.lastStatus === 'disabled' || registry.ok !== false) continue;
+    const id = stringValue(registry.id ?? registry.url);
+    incidents.push({
+      id: `plugin-registry:${id}`, severity: 'warning', domain: 'plugins', title: 'Plugin source needs attention',
+      detail: stringValue(registry.lastError, 'The plugin source could not be checked.'),
+      primaryLabel: stringValue(registry.name, id), referenceId: id, actions: [pluginsAction()]
+    });
+  }
+  return incidents;
+}
+
+function overviewPlugins(pluginStore: unknown, registryIssues: number): OperatorConsoleOverviewState['plugins'] {
   const store = record(pluginStore);
   const rows = array(store.plugins).map(record).map((plugin): OperatorConsoleOverviewPlugin => ({
     pluginId: stringValue(plugin.pluginId),
@@ -293,14 +306,13 @@ function overviewPlugins(pluginStore: unknown): OperatorConsoleOverviewState['pl
     dangerousActions: array(plugin.dangerousActions).length
   }));
   const installed = rows.filter((plugin) => plugin.installed);
-  const registries = array(store.registries).map(record);
   const skippedRuntimePlugins = array(store.skippedRuntimePlugins);
   return {
     installed: installed.length,
     updatesAvailable: installed.filter((plugin) => plugin.updateAvailable).length,
     incompatible: rows.filter((plugin) => plugin.installed && !plugin.compatible).length,
     skippedRuntimePlugins: skippedRuntimePlugins.length,
-    registryIssues: registries.filter((registry) => registry.ok === false).length,
+    registryIssues,
     dangerousInstalled: installed.filter((plugin) => plugin.dangerousActions > 0).length,
     rows: rows.filter((plugin) =>
       plugin.installed ||
@@ -457,16 +469,6 @@ function whatsappAccountIncidents(launcher: LauncherState): OperatorConsoleOverv
 
 function pluginIncidents(plugins: OperatorConsoleOverviewState['plugins']): OperatorConsoleOverviewIncident[] {
   const incidents: OperatorConsoleOverviewIncident[] = [];
-  if (plugins.registryIssues > 0) {
-    incidents.push({
-      id: 'plugin-registry-issues',
-      severity: 'warning',
-      domain: 'plugins',
-      title: 'Plugin source problem',
-      detail: `${plugins.registryIssues} plugin source${plugins.registryIssues === 1 ? '' : 's'} reported an error.`,
-      actions: [pluginsAction()]
-    });
-  }
   if (plugins.incompatible > 0) {
     incidents.push({
       id: 'plugin-incompatible',
@@ -507,7 +509,7 @@ function overviewAuditEvent(event: AuditEventRecord): OperatorConsoleOverviewAud
     action: event.action,
     actorLabel: event.actorDisplayName?.trim() || event.actorWid?.trim() || 'system',
     targetLabel: targetLabel(event.targetJson),
-    scopeLabel: event.scopeName?.trim() || event.unitId?.trim() || null,
+    unitLabel: event.scopeName?.trim() || event.unitId?.trim() || null,
     groupLabel: event.groupDisplayName?.trim() || event.groupChatId?.trim() || event.groupId?.trim() || null
   };
 }

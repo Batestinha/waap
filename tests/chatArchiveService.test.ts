@@ -39,6 +39,46 @@ describe('ChatArchiveService', () => {
     }));
   });
 
+  it('reconciles crew observations for each group target before rendering reactions and poll events', async () => {
+    const chatId = '123@g.us';
+    const target = `false_${chatId}_original`;
+    const row = { ...pageArchiveRow({ chatId, waMsgId: target }), runtimeBindingId: 'owner', mentions: [] };
+    const seen = (runtimeBindingId: string, reactorWid: string, id: string, at: number, emoji: string) => ({
+      runtimeBindingId, targetWaMsgId: target, reactorWid, emoji, removed: !emoji,
+      reactedAt: new Date(at), message: { waMsgId: `false_${chatId}_${id}` }
+    });
+    const copies = [
+      seen('owner', '111@c.us', 'a', 1, '👍'), seen('worker', '111@c.us', 'a', 1, '👍'),
+      seen('owner', '222@c.us', 'b', 1, '👍'), seen('worker', '222@c.us', 'b', 1, '👍'),
+      seen('owner', '333@c.us', 'c', 1, '👍'), seen('worker', '333@lid', 'd', 2, ''),
+      seen('owner', '444@c.us', 'e', 1, '👍'), seen('worker', '444@lid', 'f', 3, '❤️')
+    ];
+    const votes = ['owner', 'worker'].map(runtimeBindingId => ({
+      runtimeBindingId, id: runtimeBindingId, targetWaMsgId: target, sourceWaMsgId: `false_${chatId}_vote`,
+      eventKind: 'POLL_VOTE', actorWid: '111@c.us', occurredAt: new Date(4), removed: false,
+      payloadJson: { version: 1, kind: 'poll_vote', selectedOptions: [{ id: 'a' }] }
+    }));
+    const findMany = vi.fn(async () => copies);
+    const service = new ChatArchiveService({
+      waMessageSearchDocument: { findMany: vi.fn(async () => [row]) },
+      sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
+      waMessageReaction: { findMany }, waObjectStateEvent: { findMany: vi.fn(async () => votes) }
+    } as never, 'owner', {
+      runtimeBindingId: 'owner',
+      lineage: async () => ({ segments: [{ runtimeBindingId: 'owner' }], extraBindings: ['worker'], primaryGroupChatIds: [chatId] }),
+      identityAddresses: new IdentityAddressTestDouble(['111', '222', '333', '444'].map(id =>
+        ({ wid: id + '@c.us', aliases: [id + '@c.us', id + '@lid'] })))
+    });
+    const [item] = await service.getMessageDetails({ chatId, searchDocumentIds: [row.id] });
+    expect(item?.reactions.map(r => [r.reactorWid, r.emoji])).toEqual([
+      ['111@c.us', '👍'], ['222@c.us', '👍'], ['444@lid', '❤️']
+    ]);
+    expect(item?.objectStateEvents?.map(event => event.id)).toEqual(['owner']);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
+      runtimeBindingId: { in: ['owner', 'worker'] }, message: { chatId }
+    }) }));
+  });
+
   it('fills missing reply copies in one batch before resolving author identities', async () => {
     const chatId = '123@lid';
     const target = `false_${chatId}_original`;

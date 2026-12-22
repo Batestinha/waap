@@ -19,12 +19,12 @@ export interface PluginTemplateMentionContext {
   profileId?: string | undefined;
   resolveStableIdentityById?: ((id: string) => Promise<StableIdentityAddressResolution>) | undefined;
   resolveIdentityAddress?: ((wid: string) => Promise<StableIdentityAddressResolution>) | undefined;
-  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
-  currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<string[]>) | undefined;
+  coveredGroupsForUnit?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  currentMemberIdentityIdsForUnit?: ((unitId: string) => Promise<string[]>) | undefined;
 }
 export interface TemplatePersonTarget { identityId?: string | undefined; wid?: string | undefined }
 
-/** Shared plugin-side resolver. The host remains the authority for identities and scope coverage. */
+/** Shared plugin-side resolver. The host remains the authority for identities and unit coverage. */
 export async function resolvePluginTemplateMentions(fragment: TemplateFragment, input: {
   context: PluginTemplateMentionContext;
   chatId: string;
@@ -45,17 +45,17 @@ export async function resolvePluginTemplateMentions(fragment: TemplateFragment, 
   };
   const segments = await resolveTemplateMentions(fragment, { chatId: input.chatId, resolve: async reference => {
     if (reference.kind === 'person') {
-      if (input.context.currentMemberIdentityIdsForScope) {
-        members ??= input.context.currentMemberIdentityIdsForScope(input.unitId);
-        if (!(await members).includes(reference.id)) throw new Error('Mentioned person is no longer available in this scope.');
+      if (input.context.currentMemberIdentityIdsForUnit) {
+        members ??= input.context.currentMemberIdentityIdsForUnit(input.unitId);
+        if (!(await members).includes(reference.id)) throw new Error('Mentioned person is no longer available in this unit.');
       }
       return [await person({ identityId: reference.id })];
     }
     if (reference.kind === 'group' || reference.id === 'currentGroup') {
-      groups ??= input.context.coveredGroupsForScope?.(input.unitId) ?? Promise.resolve([]);
+      groups ??= input.context.coveredGroupsForUnit?.(input.unitId) ?? Promise.resolve([]);
       const groupId = reference.kind === 'group' ? reference.id : input.currentGroupId ?? input.chatId;
       const group = (await groups).find(candidate => candidate.groupWid === groupId);
-      if (!group) throw new Error('Mentioned group is no longer available in this scope.');
+      if (!group) throw new Error('Mentioned group is no longer available in this unit.');
       const subject = group.groupDisplayName || group.groupWid;
       return [{ text: `@${group.groupWid}`, groupMentions: [{ groupJid: group.groupWid, groupSubject: subject }], atomic: true }];
     }

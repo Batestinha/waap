@@ -2,15 +2,15 @@ import { cloneElement, useRef, useState, type ComponentProps, type ReactElement 
 import { Empty, Popover, SearchField, Sheet, SheetClose, SheetContent, SheetTitle } from '#ui';
 import { Check, X } from '#ui/icons';
 import { Users } from '../components/ActionSymbols';
-import { AccountAvatar } from '../components/AccountAvatar';
+import { AccountAvatar, CrewAvatar } from '../components/AccountAvatar';
 import { useIsPhone } from '../components/modern';
-import { crewDisplayName, type ContextCrew, type ContextMember } from '../app/accountSelection';
+import { crewFaces, crewDisplayName, type ContextCrew, type ContextMember } from '../app/accountSelection';
 import type { WhatsAppAccountGroup } from '../pages/sessions/accountModel';
 
 const standing = { employer: 'Employer', worker: 'Worker', solo: 'Solo bot' };
 
 type Choice =
-  | { mode: 'crew'; choose: (crew: ContextCrew) => void }
+  | { mode: 'crew'; onAll?: (() => void) | undefined; choose: (crew: ContextCrew) => void }
   | { mode: 'account'; choose: (member: ContextMember) => void; idle: WhatsAppAccountGroup[]; selectAccount: (account: WhatsAppAccountGroup) => void }
   | { mode: 'remote'; choose: (member: ContextMember) => void };
 
@@ -32,6 +32,13 @@ export function ContextPicker(props: Choice & {
   const matches = (...values: string[]) => values.some(value => value.toLocaleLowerCase().includes(needle));
   const rows = props.crews.map(crew => ({ crew, members: matches(crew.name, crew.key) ? crew.members :
     crew.members.filter(m => matches(m.name, m.bindingId, m.account.id)) })).filter(row => row.members.length);
+  const chooseCrew = props.mode === 'crew' ? props.choose : undefined;
+  const chooseMember = props.mode === 'crew' ? undefined : props.choose;
+  const solo = rows.filter(row => row.crew.solo).flatMap(row => row.members);
+  const groups = rows.filter(row => !row.crew.solo).map(({crew, members}) =>
+    ({ key: 'crew:' + crew.key, label: crew.name, members, faces: crewFaces(crew), total: crew.members.length, solo: false }));
+  if (solo.length) groups.push({ key: 'solo', label: 'Solo bots', members: solo, faces: [], solo: true,
+    total: props.crews.filter(crew => crew.solo).length });
   const idle = props.mode === 'account' ? props.idle.filter(a => matches(a.displayLabel, a.id)) : [];
   const option = (key: string, name: string, subtitle: string, icon: ReactElement, selected: boolean, select: () => void) =>
     <button type="button" className="context-choice" key={key} aria-pressed={selected} title={name}
@@ -57,24 +64,28 @@ export function ContextPicker(props: Choice & {
     <SearchField autoFocus={!phone} allowClear placeholder="Find a crew or bot" aria-label="Find a crew or bot"
       value={query} onChange={event => setQuery(event.target.value)} />
     <div className="context-picker-list">
-      {rows.map(({crew, members}) => {
-        if (props.mode === 'crew') {
-          const first = crew.members[0]!;
-          const names = crew.members.map(member => member.name);
-          const detail = crew.name === crewDisplayName(names)
-            ? names.length === 1 ? '1 bot' : names.length + ' bots'
-            : names.join(', ');
-          return option(crew.key, crew.solo ? first.name : crew.name,
-            crew.solo ? 'Solo bot' : detail,
-            crew.solo ? avatar(first.account) : <Users size={22} aria-hidden="true" />,
-            crew.members.some(m => m.bindingId === props.selectedBindingId), () => props.choose(crew));
-        }
-        const choose = props.choose;
-        return <div key={crew.key}>
-          {!crew.solo && <h3>{crew.name}</h3>}
-          {members.map(m => option(m.bindingId, m.name, standing[m.standing] + (m.running ? ' · Running' : ' · Stopped'),
-            avatar(m.account), m.bindingId === props.selectedBindingId, () => choose(m)))}
-        </div>;
+      {props.mode === 'crew' && props.onAll && matches('All owners') &&
+        option('all', 'All owners', 'Crews and solo bots', <Users size={22} />, !props.selectedBindingId, props.onAll)}
+      {props.mode === 'crew' ? rows.map(({crew}) => {
+        const first = crew.members[0]!;
+        const names = crew.members.map(member => member.name);
+        const detail = crew.name === crewDisplayName(names)
+          ? names.length === 1 ? '1 bot' : names.length + ' bots'
+          : names.join(', ');
+        return option(crew.key, crew.solo ? first.name : crew.name,
+          crew.solo ? 'Solo bot' : detail,
+          crew.solo ? avatar(first.account) : <CrewAvatar members={crewFaces(crew)} size={26} />,
+          crew.members.some(m => m.bindingId === props.selectedBindingId), () => chooseCrew?.(crew));
+      }) : groups.map(group => {
+        return <section key={group.key} className="bot-choice-group" aria-label={group.label}>
+          <h3>
+            {!group.solo && <CrewAvatar members={group.faces} size={18} />}
+            <span>{group.label}</span>
+            <small>{group.total === 1 ? '1 bot' : group.total + ' bots'}</small>
+          </h3>
+          {group.members.map(m => option(m.bindingId, m.name, standing[m.standing] + (m.running ? ' · Running' : ' · Stopped'),
+            avatar(m.account), m.bindingId === props.selectedBindingId, () => chooseMember?.(m)))}
+        </section>;
       })}
       {props.mode === 'account' && idle.length > 0 && <div><h3>Not Running</h3>
         {idle.map(a => option(a.id, a.displayLabel, 'Account', avatar(a), false, () => props.selectAccount(a)))}

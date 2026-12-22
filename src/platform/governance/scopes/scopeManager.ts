@@ -1,5 +1,5 @@
 import { usableProfileWhere } from '../units/sharedProfiles';
-import { ScopeClockService, ScopeClockResolutionError, scopeTimezoneSchema, type ScopeTimezoneResolution } from './scopeClock';
+import { UnitClockService, UnitClockResolutionError, unitTimezoneSchema, type UnitTimezoneResolution } from './unitClock';
 import { LocalePreferenceSubjectKind, Prisma, BotProfileKind, type EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
@@ -178,14 +178,12 @@ export interface ScopeChildSummary {
 }
 
 export interface ScopeSummary {
-  groupReadReceipts?: boolean;
-  privateReadReceipts?: boolean;
   settingsReview?: string[];
   timezoneError?: string | undefined;
   timezone?: string | null | undefined;
   configuredTimezone?: string | null | undefined;
   effectiveTimezone?: string | undefined;
-  timezoneSource?: ScopeTimezoneResolution['timezoneSource'] | undefined;
+  timezoneSource?: UnitTimezoneResolution['timezoneSource'] | undefined;
   id: string;
   kind: BotProfileKind;
   name: string;
@@ -425,20 +423,20 @@ export class ScopeManager {
       .map(async (scope) => ({ ...scope, ...await this.timezoneMetadata(scope.id) })));
   }
 
-  private clock() { return new ScopeClockService(this.db, this.whatsAppAccountId); }
+  private clock() { return new UnitClockService(this.db, this.whatsAppAccountId); }
 
-  private async timezoneMetadata(profileId: string): Promise<ScopeTimezoneResolution | { timezoneError: string }> {
+  private async timezoneMetadata(profileId: string): Promise<UnitTimezoneResolution | { timezoneError: string }> {
     try { return await this.clock().resolve(profileId); }
     catch (error) {
       // Keep damaged hierarchies inspectable while clock-dependent actions fail closed.
-      if (error instanceof ScopeClockResolutionError) return { timezoneError: error.message };
+      if (error instanceof UnitClockResolutionError) return { timezoneError: error.message };
       throw error;
     }
   }
 
 
-  async setTimezone(profileId: string, value: string | null): Promise<ScopeTimezoneResolution | null> {
-    const timezone = value === null ? null : scopeTimezoneSchema.parse(value);
+  async setTimezone(profileId: string, value: string | null): Promise<UnitTimezoneResolution | null> {
+    const timezone = value === null ? null : unitTimezoneSchema.parse(value);
     const updated = await this.db.botProfile.updateMany({
       where: { id: profileId, ...usableProfileWhere(this.whatsAppAccountId) },
       data: { timezone }
@@ -454,12 +452,6 @@ export class ScopeManager {
     });
   }
 
-  async setReceipts(id: string, field: 'groupReadReceipts' | 'privateReadReceipts', enabled: boolean) {
-    return this.db.botProfile.updateMany({
-      where: { id, kind: { not: BotProfileKind.GLOBAL }, ...usableProfileWhere(this.whatsAppAccountId) },
-      data: { [field]: enabled }
-    });
-  }
 
   async getScope(profileId: string): Promise<ScopeDetail | null> {
     const scope = await this.db.botProfile.findUnique({
@@ -700,10 +692,10 @@ export class ScopeManager {
       await tx.pluginInstance.deleteMany({ where: { botProfileId: { in: profileIds } } });
       await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: { in: profileIds } } });
       await tx.languagePackInstallation.deleteMany({
-        where: { scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
+        where: { scopeKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: profileIds } }
       });
       await tx.localePreference.deleteMany({
-        where: { subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
+        where: { subjectKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: profileIds } }
       });
       await tx.botProfile.deleteMany({ where: { id: { in: profileIds }, kind: { not: BotProfileKind.GLOBAL } } });
     });
@@ -771,10 +763,10 @@ export class ScopeManager {
       this.db.pluginInstance.count({ where: { botProfileId: { in: profileIds } } }),
       this.db.pluginIdentityConfig.count({ where: { botProfileId: { in: profileIds } } }),
       this.db.languagePackInstallation.count({
-        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: profileIds } }
       }),
       this.db.localePreference.count({
-        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } }
+        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: profileIds } }
       }),
     ]);
     return {
@@ -794,7 +786,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.languagePackInstallation?.findMany
       ? db.languagePackInstallation.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } },
+        where: { whatsAppAccountId: this.whatsAppAccountId, scopeKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: profileIds } },
         orderBy: [
           { subjectId: 'asc' },
           { locale: 'asc' },
@@ -809,7 +801,7 @@ export class ScopeManager {
     const db = this.optionalModels();
     return db.localePreference?.findMany
       ? db.localePreference.findMany({
-        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.SCOPE, subjectId: { in: profileIds } },
+        where: { whatsAppAccountId: this.whatsAppAccountId, subjectKind: LocalePreferenceSubjectKind.PROFILE, subjectId: { in: profileIds } },
         orderBy: [
           { subjectId: 'asc' },
           { locale: 'asc' }
@@ -887,8 +879,6 @@ function toSummary(scope: ScopeRecord | ProfileDumpRow): ScopeSummary {
     name: scope.name,
     timezone: scope.timezone ?? null,
     configuredTimezone: scope.timezone ?? null,
-    groupReadReceipts: scope.groupReadReceipts,
-    privateReadReceipts: scope.privateReadReceipts,
     settingsReview: scope.settingsReview,
     parentProfileId: scope.parentProfileId ?? undefined,
     parentName: scope.parent?.name,

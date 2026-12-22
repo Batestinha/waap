@@ -2,15 +2,12 @@ import type { ReactElement, ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 
-/** Shell destinations for page controls. Actions follow the header action layout. */
+/** Shell destinations for page controls. Commands stay in the workspace at every width. */
 export interface HeaderSlotElements {
   selection: HTMLElement | null;
   switcher: HTMLElement | null;
-  /** The only page command in the window header. Provided by PageActions. */
-  primary: HTMLElement | null;
   /** Inside the workspace, below the window title. */
   views: HTMLElement | null;
-  menuActions: HTMLElement | null;
   tools: HTMLElement | null;
   workspaceActions: HTMLElement | null;
   searchAction: HTMLElement | null;
@@ -19,7 +16,7 @@ export interface HeaderSlotElements {
   banner: HTMLElement | null;
 }
 export const HeaderSlotContext = createContext<HeaderSlotElements & { dismissMenu?: (() => void) | undefined }>({
-  selection: null, switcher: null, primary: null, views: null, menuActions: null, tools: null, workspaceActions: null, searchAction: null, filters: null,
+  selection: null, switcher: null, views: null, tools: null, workspaceActions: null, searchAction: null, filters: null,
   search: null, banner: null,
 });
 

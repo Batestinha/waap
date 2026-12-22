@@ -1,5 +1,5 @@
 import { invocationAudience, withInvocationAudience } from './invocationAudience';
-import { currentScopeClockContext, withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { currentUnitClockContext, withUnitClockContext } from '../../governance/scopes/unitClockContext';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
@@ -59,7 +59,7 @@ export interface PluginServiceRegistryDeps {
     groupId?: string | undefined;
     groupWid?: string | undefined;
     requiresCurrentManagedGroupMembership?: boolean | undefined;
-    currentManagedGroupMembershipMode?: 'effective_scope' | 'current_group' | undefined;
+    currentManagedGroupMembershipMode?: 'effective_unit' | 'current_group' | undefined;
     allowCurrentManagedGroupMember?: boolean | undefined;
   }) => Promise<PluginPermissionExplanation>) | undefined;
 }
@@ -148,13 +148,13 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
           }
         });
         if (declaredMethod.assistantRead) {
-          const { name, descriptionKey, allowScopeMembers, membership = 'effective_scope' } = declaredMethod.assistantRead;
+          const { name, descriptionKey, allowUnitMembers, membership = 'effective_unit' } = declaredMethod.assistantRead;
           const description = plugin.manifest.defaultMessages[descriptionKey];
           const record = this.methods.get(key)!;
           if (!name.startsWith(plugin.manifest.pluginId + '.') || !/^[a-z][a-z0-9.-]{1,62}$/.test(name)
             || this.reads.has(name) || !description?.trim() || !method.assistantSchema || memberOffer
             || record.availability !== 'enabled' || method.access !== 'read'
-            || (!allowScopeMembers && !declaredMethod.requiredPermissions?.length)
+            || (!allowUnitMembers && !declaredMethod.requiredPermissions?.length)
             || !this.deps.explainPermission) {
             throw new Error(`Invalid assistant read declaration for ${registration.serviceId}.${method.name}`);
           }
@@ -172,7 +172,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
                 groupId: input.groupId, groupWid: input.groupWid,
                 requiresCurrentManagedGroupMembership: true,
                 currentManagedGroupMembershipMode: membership,
-                allowCurrentManagedGroupMember: allowScopeMembers
+                allowCurrentManagedGroupMember: allowUnitMembers
               });
               if (!permission.allowed) throw new Error('Permission denied for this plugin read.');
             }
@@ -299,8 +299,8 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const output = await this.withCancellation(
         () => {
           handlerEntered = true;
-          return withScopeClockContext({
-            ...(context.groupWid ? { groupWid: context.groupWid } : currentScopeClockContext(context.unitId)),
+          return withUnitClockContext({
+            ...(context.groupWid ? { groupWid: context.groupWid } : currentUnitClockContext(context.unitId)),
             unitId: context.unitId
           }, () => record.method.handler(parsedInput, {
             ...context,
@@ -378,7 +378,7 @@ export class PluginServiceRegistry implements PluginServiceRegistryProvider {
       const actorId = input.actorIdentityId;
       if (member && (!actorId || !actorAddress)) throw new Error('A verified member is required.');
       const context: PluginServiceCallContext = {
-        profileId: await this.deps.pluginManager.profileFor?.(input.unitId, input.groupWid) ?? currentScopeClockContext(input.unitId).botProfileId,
+        profileId: await this.deps.pluginManager.profileFor?.(input.unitId, input.groupWid) ?? currentUnitClockContext(input.unitId).botProfileId,
         invocationAudience: invocationAudience(input.unitId, input.actorIdentityId),
         callerPluginId,
         ...(member && setting && actorId && this.deps.setMemberBoolean ? {

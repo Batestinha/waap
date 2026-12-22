@@ -554,10 +554,10 @@ describe('Community Events start-time agreement', () => {
     vi.spyOn(context.i18n, 'resolveIdentityLocale').mockResolvedValue({
       locale: 'en',
       source: 'DEFAULT',
-      languagePackScopes: []
+      languagePackSubjects: []
     });
-    vi.spyOn(context.i18n, 'resolveScopeLocale').mockResolvedValue({
-      locale: 'pt-PT', source: 'SCOPE', subjectId: event.unitId, languagePackScopes: []
+    vi.spyOn(context.i18n, 'resolveUnitLocale').mockResolvedValue({
+      locale: 'pt-PT', source: 'PROFILE', subjectId: event.unitId, languagePackSubjects: []
     });
     vi.spyOn(context.i18n, 'translatorForIdentity').mockResolvedValue(translate);
 

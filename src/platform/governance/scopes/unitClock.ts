@@ -1,41 +1,41 @@
-import type { ResourceTimezone, ScopeClockContext, GroupTimezoneResolver, ScopeTimezoneResolution, ScopeClock } from '../../../../packages/plugin-sdk/src/clock';
-export type { ResourceTimezone, ScopeClockContext, GroupTimezoneResolver, ScopeTimezoneResolution, ScopeClock } from '../../../../packages/plugin-sdk/src/clock';
+import type { ResourceTimezone, UnitClockContext, GroupTimezoneResolver, UnitTimezoneResolution, UnitClock } from '../../../../packages/plugin-sdk/src/clock';
+export type { ResourceTimezone, UnitClockContext, GroupTimezoneResolver, UnitTimezoneResolution, UnitClock } from '../../../../packages/plugin-sdk/src/clock';
 import { BotProfileKind, type PrismaClient, type BotProfile } from '@prisma/client';
 import { parseLocalizedDateTimeInput } from '../../naturalDate/localizedDateTime';
 import { usableProfileWhere } from '../units/sharedProfiles';
 
-import { canonicalTimezone, scopeClockMetadataSchema, type ScopeClockMetadata } from '../../../../packages/plugin-sdk/src/clock';
-export { canonicalTimezone, scopeTimezoneSchema, scopeClockMetadataSchema, type ScopeClockMetadata } from '../../../../packages/plugin-sdk/src/clock';
+import { canonicalTimezone, unitClockMetadataSchema, type UnitClockMetadata } from '../../../../packages/plugin-sdk/src/clock';
+export { canonicalTimezone, unitTimezoneSchema, unitClockMetadataSchema, type UnitClockMetadata } from '../../../../packages/plugin-sdk/src/clock';
 
-export class ScopeClockResolutionError extends Error {}
+export class UnitClockResolutionError extends Error {}
 
-export class ScopeClockService {
+export class UnitClockService {
 
   constructor(private readonly db: Pick<PrismaClient, 'botProfile'>, private readonly whatsAppAccountId: string, private readonly groupTimezone?: GroupTimezoneResolver) {}
 
-  async clockFor(unitId: string, context: ScopeClockContext = {}): Promise<ScopeClock> {
-    if (context.unitId && context.unitId !== unitId) throw new ScopeClockResolutionError('Clock context belongs to a different scope');
+  async clockFor(unitId: string, context: UnitClockContext = {}): Promise<UnitClock> {
+    if (context.unitId && context.unitId !== unitId) throw new UnitClockResolutionError('Clock context belongs to a different scope');
     const resolution = await this.resolve(unitId);
     const resource = context.resource ?? (context.groupWid ? await this.groupTimezone?.(unitId, context.groupWid) : undefined);
     if (resource) {
-      if (!resource.pluginId.trim() || !resource.resourceId.trim()) throw new ScopeClockResolutionError('Resource timezone requires its owner and resource identity');
-      return createScopeClock(unitId, {
+      if (!resource.pluginId.trim() || !resource.resourceId.trim()) throw new UnitClockResolutionError('Resource timezone requires its owner and resource identity');
+      return createUnitClock(unitId, {
         ...resolution,
         effectiveTimezone: canonicalTimezone(resource.timezone),
         timezoneSource: { kind: 'resource', unitId, pluginId: resource.pluginId, resourceId: resource.resourceId }
       });
     }
-    return createScopeClock(unitId, resolution);
+    return createUnitClock(unitId, resolution);
   }
 
-  async resolve(unitId: string): Promise<ScopeTimezoneResolution> {
+  async resolve(unitId: string): Promise<UnitTimezoneResolution> {
     // Bot Profiles v2: any profile of the shared library, and this bot's own defaults (never another bot's).
 
     let currentUnitId: string | null = unitId;
     let configuredTimezone: string | null = null;
     const visited = new Set<string>();
     while (currentUnitId) {
-      if (visited.has(currentUnitId)) throw new ScopeClockResolutionError(`Scope tree cycle detected at ${currentUnitId}`);
+      if (visited.has(currentUnitId)) throw new UnitClockResolutionError(`Scope tree cycle detected at ${currentUnitId}`);
       visited.add(currentUnitId);
       const scope: Pick<BotProfile, 'id' | 'whatsAppAccountId' | 'parentProfileId' | 'timezone'> | null = await this.db.botProfile.findFirst({
         where: { id: currentUnitId, ...usableProfileWhere(this.whatsAppAccountId) },
@@ -43,14 +43,14 @@ export class ScopeClockService {
       });
       // v2: a shared profile's chain ends where it reaches another bot's own defaults.
       if (!scope && currentUnitId !== unitId) break;
-      if (!scope) throw new ScopeClockResolutionError(`Unknown scope: ${currentUnitId}`);
+      if (!scope) throw new UnitClockResolutionError(`Unknown scope: ${currentUnitId}`);
       const timezone = scope.timezone == null ? null : canonicalTimezone(scope.timezone);
       if (scope.id === unitId) configuredTimezone = timezone;
       if (timezone) {
         return {
           configuredTimezone,
           effectiveTimezone: timezone,
-          timezoneSource: { kind: scope.id === unitId ? 'scope' : 'ancestor', unitId: scope.id }
+          timezoneSource: { kind: scope.id === unitId ? 'unit' : 'ancestor', unitId: scope.id }
         };
       }
       currentUnitId = scope.parentProfileId;
@@ -62,21 +62,21 @@ export class ScopeClockService {
    * Bot Profiles v2: the clock of a unit where this bot uses no Bot Profile. A unit id is no profile id, so the time
    * is this bot's own defaults' (its Global profile), else UTC; the clock still names the unit that was asked for.
    */
-  async defaultsClockFor(unitId: string): Promise<ScopeClock> {
+  async defaultsClockFor(unitId: string): Promise<UnitClock> {
     const defaults = await this.db.botProfile.findFirst({
       where: { whatsAppAccountId: this.whatsAppAccountId, kind: BotProfileKind.GLOBAL, name: 'Global' },
       select: { id: true }
     });
     const resolution = defaults ? await this.resolve(defaults.id) : undefined;
     if (!resolution || resolution.timezoneSource.kind === 'default') {
-      return createScopeClock(unitId, { configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
+      return createUnitClock(unitId, { configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
     }
-    return createScopeClock(unitId, { configuredTimezone: null, effectiveTimezone: resolution.effectiveTimezone,
+    return createUnitClock(unitId, { configuredTimezone: null, effectiveTimezone: resolution.effectiveTimezone,
       timezoneSource: { kind: 'ancestor', unitId: resolution.timezoneSource.unitId } });
   }
 }
 
-export function createScopeClock(unitId: string, resolution: ScopeTimezoneResolution): ScopeClock {
+export function createUnitClock(unitId: string, resolution: UnitTimezoneResolution): UnitClock {
   const timezone = canonicalTimezone(resolution.effectiveTimezone);
   return Object.freeze({
     ...resolution,
@@ -98,8 +98,8 @@ export function createScopeClock(unitId: string, resolution: ScopeTimezoneResolu
 }
 
 /** Bind derived defaults on a copy, after configuration inheritance and before validation. */
-export function bindScopeClockDefaults(config: Record<string, unknown>, metadata: ScopeClockMetadata, timezone: string): Record<string, unknown> {
-  const paths = scopeClockMetadataSchema.parse(metadata).timezoneConfigPaths;
+export function bindUnitClockDefaults(config: Record<string, unknown>, metadata: UnitClockMetadata, timezone: string): Record<string, unknown> {
+  const paths = unitClockMetadataSchema.parse(metadata).timezoneConfigPaths;
   const result = structuredClone(config);
   for (const path of paths) {
     const parts = path.split('.');
@@ -116,10 +116,10 @@ export function bindScopeClockDefaults(config: Record<string, unknown>, metadata
 }
 
 /** Do not turn derived defaults into saved overrides, or overwrite historical values during unrelated edits. */
-export function preserveStoredScopeClockDefaults(config: Record<string, unknown>, metadata: ScopeClockMetadata | undefined, stored: Record<string, unknown>): Record<string, unknown> {
+export function preserveStoredUnitClockDefaults(config: Record<string, unknown>, metadata: UnitClockMetadata | undefined, stored: Record<string, unknown>): Record<string, unknown> {
   if (!metadata?.timezoneConfigPaths.length) return config;
   const result = structuredClone(config);
-  for (const path of scopeClockMetadataSchema.parse(metadata).timezoneConfigPaths) {
+  for (const path of unitClockMetadataSchema.parse(metadata).timezoneConfigPaths) {
     const parts = path.split('.');
     let previous: Record<string, unknown> | undefined = stored;
     let target: Record<string, unknown> = result;

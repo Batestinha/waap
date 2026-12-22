@@ -5,7 +5,7 @@ import { journalEvidence, releaseJournal } from './releaseJournal';
 import type { PrismaClient } from '@prisma/client';
 import type { PluginReleaseCheckpoint, PluginReleaseContext, PluginReleaseEvidence } from '../../../../packages/plugin-sdk/src/ai';
 import { communitySetupFacts, type CommunitySetupSources } from './communitySetup';
-import { currentInvocationUnitId } from '../../governance/scopes/scopeClockContext';
+import { currentInvocationUnitId } from '../../governance/scopes/unitClockContext';
 import type { PluginManager } from '../manager/pluginManager';
 import { MAX_PLUGIN_PACKAGE_MANIFEST_BYTES, PLUGIN_PACKAGE_MANIFEST_FILE } from '../manager/pluginPackageManifest';
 

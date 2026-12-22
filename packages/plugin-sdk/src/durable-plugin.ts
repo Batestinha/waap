@@ -12,7 +12,7 @@ import type { PluginEphemeralStore } from './ephemeral-store';
 import type { StableIdentityAddressResolution } from './identity';
 import type { PollVoteReadback, PollVoteReadbackOptions, GroupParticipantSnapshot, GroupCapabilities, TransportAdapter, NormalizedMessage } from './transport';
 import type { MessageActor } from './message-actor';
-import type { TranslateFn, ResolvedLocale, LanguagePackScope, PluginTranslationService } from './i18n';
+import type { TranslateFn, ResolvedLocale, LanguagePackSubject, PluginTranslationService } from './i18n';
 import type { PluginManifest } from './manifest';
 import type { PluginRuntimeHooks } from './hooks';
 import type { PluginCancellationRegistration } from './cancellations';
@@ -20,13 +20,13 @@ import type { PluginServiceRegistration } from './services';
 import type { AssistantTool } from './assistant-tools';
 import type { CurrentManagedGroupMembershipMode } from './access-types';
 
-export interface PluginScopedI18n extends PluginTranslationService {
+export interface PluginI18n extends PluginTranslationService {
   getDefaultLocale(): string;
-  translator(locale: string, scopes?: LanguagePackScope[]): TranslateFn;
+  translator(locale: string, subjects?: LanguagePackSubject[]): TranslateFn;
   translatorForIdentity(identityId: string, unitId?: string): Promise<TranslateFn>;
-  translatorForScope(unitId: string): Promise<TranslateFn>;
+  translatorForUnit(unitId: string): Promise<TranslateFn>;
   resolveIdentityLocale(identityId: string, unitId?: string): Promise<ResolvedLocale>;
-  resolveScopeLocale(unitId: string): Promise<ResolvedLocale>;
+  resolveUnitLocale(unitId: string): Promise<ResolvedLocale>;
   resolveLocale(context: { message: NormalizedMessage; actor?: MessageActor | undefined; unitId?: string | undefined }): Promise<ResolvedLocale>;
 }
 
@@ -73,7 +73,7 @@ export interface DurablePluginCommandContext<Configuration = unknown> extends Pl
   unitId?: string | undefined;
   profileId?: string | undefined;
   config: Configuration;
-  i18n: PluginScopedI18n;
+  i18n: PluginI18n;
   flowEngine: DurableFlowEngine;
   ephemeralStore?: PluginEphemeralStore | undefined;
   enabledFor?: ((unitId: string) => Promise<boolean>) | undefined;
@@ -83,7 +83,7 @@ export interface DurablePluginCommandContext<Configuration = unknown> extends Pl
 export interface DurablePluginRuntimeContext<Configuration = unknown> extends IntegrationRuntimeContext<Configuration>, DurablePluginCapabilities {
   unitId?: string | undefined;
   profileId?: string | undefined;
-  i18n: PluginScopedI18n;
+  i18n: PluginI18n;
   audit: PluginAuditLogger;
   logger: { warn(fields: Record<string, unknown>, message: string): void; error(fields: Record<string, unknown>, message: string): void };
   flowEngine?: DurableFlowEngine | undefined;

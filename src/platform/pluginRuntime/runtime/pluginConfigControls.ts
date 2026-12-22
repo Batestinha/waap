@@ -7,7 +7,7 @@ const loadedControls = new WeakMap<PluginManifest, readonly ControlDescriptor[]>
 
 export function registerPluginConfigControls(manifest: PluginManifest, controls: readonly ControlDescriptor[]): void {
   loadedControls.set(manifest, controls.filter(control =>
-    control.storage.kind === 'plugin-scope-config' && control.storage.pluginId === manifest.pluginId)
+    control.storage.kind === 'plugin-profile-config' && control.storage.pluginId === manifest.pluginId)
     .sort((left, right) => left.order - right.order || left.id.localeCompare(right.id)));
 }
 

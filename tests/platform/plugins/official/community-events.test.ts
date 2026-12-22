@@ -994,7 +994,7 @@ describe('official.community-events', () => {
     expect(localizedEditedProfile.questions.map((question) => question.prompt)).toEqual(['Meeting point', 'Data', 'Hora', 'Estilo de escalada']);
   });
 
-  it('preserves profile scope-member creation access', () => {
+  it('preserves profile unit-member creation access', () => {
     const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
     const profile = parseEventsConfig({
       eventProfiles: [{
@@ -2556,7 +2556,7 @@ describe('official.community-events', () => {
           chatDeleted: true,
           managementMarkedLeft: true,
         }));
-        const ensureChatArchivePolicyForScope = vi.fn(async () => ({ unitIds: ['scope-1'] }));
+        const ensureChatArchivePolicyForUnit = vi.fn(async () => ({ unitIds: ['scope-1'] }));
         const deleteMessage = vi.fn().mockResolvedValue({ status: 'confirmed' as const, provider: 'test' });
         const sendText = vi.fn()
           .mockRejectedValueOnce(new Error('planned announcement transport unavailable'))
@@ -2644,11 +2644,11 @@ describe('official.community-events', () => {
           },
           resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
           pollVoteReadbackFor,
-          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+          communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
           getGroupInviteCode,
           sendText,
           deleteMessage,
-          ensureChatArchivePolicyForScope,
+          ensureChatArchivePolicyForUnit,
           setConfig,
           dismantleManagedGroup
         });
@@ -2730,7 +2730,7 @@ describe('official.community-events', () => {
             parentCommunityWid: 'community@g.us'
           })
         }));
-        expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
+        expect(ensureChatArchivePolicyForUnit).toHaveBeenCalledWith('scope-1');
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
@@ -3121,9 +3121,9 @@ describe('official.community-events', () => {
           overrides: {
             services: { call: serviceCall as never },
             pollVoteReadbackFor,
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid)),
-            ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ unitIds: ['scope-1'] }),
+            ensureChatArchivePolicyForUnit: vi.fn().mockResolvedValue({ unitIds: ['scope-1'] }),
             getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
             sendText: vi.fn().mockResolvedValue({ messageId: 'event-announcement' })
           }
@@ -3668,7 +3668,7 @@ describe('official.community-events', () => {
             services: {
               call: serviceCall as never
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             getGroupInviteCode: vi.fn().mockResolvedValue('legacy-event-invite'),
             sendText,
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
@@ -3804,7 +3804,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId,
               coverage: 'complete',
@@ -3907,7 +3907,7 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForScope: vi.fn(async () => {
+            communityGroupWidForUnit: vi.fn(async () => {
               vi.setSystemTime(new Date('2026-08-20T12:00:00.000Z'));
               return 'community@g.us';
             }),
@@ -4037,7 +4037,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId,
               coverage: 'complete',
@@ -4206,7 +4206,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             resolveStableIdentityById: vi.fn(async (identityId: string) =>
               identityAddressResolution(
                 'alice@c.us',
@@ -4390,7 +4390,7 @@ describe('official.community-events', () => {
                 serviceCall(request) as Promise<Output>
             },
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn(async () => linkedParent),
             getGroupParticipants: vi.fn().mockResolvedValue([
               { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: true },
@@ -4673,7 +4673,7 @@ describe('official.community-events', () => {
               completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             getGroupParticipants: vi.fn().mockResolvedValue([]),
@@ -4855,7 +4855,7 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('other-community@g.us'),
             getGroupParticipants: vi.fn().mockResolvedValue([])
           }
@@ -5020,8 +5020,8 @@ describe('official.community-events', () => {
         const sendText = vi.fn().mockResolvedValue({ messageId: 'forecast-confirmed' });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const context = eventRecoveryRuntimeContext({ rootDir, registry, config, queueAdd, overrides: { services: { call }, sendText } });
-        vi.spyOn(context.i18n, 'resolveScopeLocale').mockResolvedValue({
-          locale: 'pt-PT', source: 'SCOPE', subjectId: event.unitId, languagePackScopes: []
+        vi.spyOn(context.i18n, 'resolveUnitLocale').mockResolvedValue({
+          locale: 'pt-PT', source: 'PROFILE', subjectId: event.unitId, languagePackSubjects: []
         });
         profile.weather.template = '{weekday} {weatherDate}: {weatherSummary}';
         config.eventProfiles[0]!.weather.template = profile.weather.template;
@@ -6632,8 +6632,8 @@ describe('official.community-events', () => {
             completeThrough: new Date('2099-01-01T00:00:00.000Z'),
             votes: [pollVote('poll-calendar-failure', 'bob@c.us', "I'm going", 1, 'going')]
           }),
-          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
-          ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ unitIds: ['scope-1'] })
+          communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+          ensureChatArchivePolicyForUnit: vi.fn().mockResolvedValue({ unitIds: ['scope-1'] })
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
@@ -6842,7 +6842,7 @@ describe('official.community-events', () => {
               completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             resolveIdentityAddress: vi.fn().mockResolvedValue({
@@ -7059,7 +7059,7 @@ describe('official.community-events', () => {
               completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             resolveIdentityAddress: vi.fn().mockResolvedValue({
@@ -7312,7 +7312,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
           }
@@ -7699,7 +7699,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
           }
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
@@ -7809,7 +7809,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             resolveStableIdentityById: vi.fn().mockResolvedValue(identityAddressResolution(
               'alice@c.us',
               ['alice@c.us', 'alice@lid'],
@@ -7949,7 +7949,7 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             services: { call: serviceCall },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
           }
         });
 
@@ -8078,7 +8078,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             resolveStableIdentityById: vi.fn().mockResolvedValue(identityAddressResolution(
               'alice@c.us',
               ['alice@c.us', 'alice@lid'],
@@ -8204,7 +8204,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
           }
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
@@ -8394,7 +8394,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
           }
@@ -8720,7 +8720,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
           }
         });
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
@@ -8990,7 +8990,7 @@ describe('official.community-events', () => {
                 serviceCall(request) as Promise<Output>
             },
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             getGroupParticipants: vi.fn().mockResolvedValue([
               { wid: 'bob@c.us', isAdmin: false, isSuperAdmin: false }
@@ -9504,7 +9504,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId,
               coverage: 'complete',
@@ -13098,7 +13098,7 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
           }
         });
 
@@ -13176,7 +13176,7 @@ describe('official.community-events', () => {
           throw new Error('Creator reconciliation must not run after cleanup won the lease race.');
         });
         let cleanupWon = false;
-        const communityGroupWidForScope = vi.fn(async () => {
+        const communityGroupWidForUnit = vi.fn(async () => {
           const current = getEvent(db, eventId)!;
           vi.setSystemTime(new Date('2026-08-20T12:00:00.000Z'));
           cleanupWon = expireKnownChildEventProvisioningForCleanup(db, {
@@ -13199,7 +13199,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForScope
+            communityGroupWidForUnit
           }
         });
 
@@ -13212,7 +13212,7 @@ describe('official.community-events', () => {
           runAt: new Date(scheduledAt)
         });
 
-        expect(communityGroupWidForScope).toHaveBeenCalledOnce();
+        expect(communityGroupWidForUnit).toHaveBeenCalledOnce();
         expect(cleanupWon).toBe(true);
         expect(serviceCall).not.toHaveBeenCalled();
         expect(getEvent(db, eventId)).toMatchObject({
@@ -14000,7 +14000,7 @@ function adoptionContext(input: {
   botCapabilitiesFor?: PluginCommandContext['botCapabilitiesFor'] | undefined;
   getGroupMetadataSnapshot?: PluginCommandContext['getGroupMetadataSnapshot'] | undefined;
   getCommunityLinkedGroups?: PluginCommandContext['getCommunityLinkedGroups'] | undefined;
-  communityGroupWidForScope?: PluginCommandContext['communityGroupWidForScope'] | undefined;
+  communityGroupWidForUnit?: PluginCommandContext['communityGroupWidForUnit'] | undefined;
   getGroupInviteCode?: PluginCommandContext['getGroupInviteCode'] | undefined;
   pollVoteReadbackFor?: PluginCommandContext['pollVoteReadbackFor'] | undefined;
   registerManagedGroup?: PluginCommandContext['registerManagedGroup'] | undefined;
@@ -14060,7 +14060,7 @@ function adoptionContext(input: {
     getCommunityLinkedGroups: input.getCommunityLinkedGroups ?? vi.fn().mockResolvedValue([
       { chatId: 'event-group@g.us', displayName: 'Bouldering in Sintra' }
     ]),
-    communityGroupWidForScope: input.communityGroupWidForScope ?? vi.fn().mockResolvedValue('community@g.us'),
+    communityGroupWidForUnit: input.communityGroupWidForUnit ?? vi.fn().mockResolvedValue('community@g.us'),
     ...(input.getGroupInviteCode ? { getGroupInviteCode: input.getGroupInviteCode } : {}),
     ...(input.pollVoteReadbackFor ? { pollVoteReadbackFor: input.pollVoteReadbackFor } : {}),
     ...(input.registerManagedGroup ? { registerManagedGroup: input.registerManagedGroup } : {})

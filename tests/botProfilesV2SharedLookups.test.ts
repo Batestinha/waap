@@ -2,9 +2,9 @@ import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
 import { EnrollmentStatus } from '@prisma/client';
 import { UnitResolver } from '../src/platform/governance/units/unitResolver';
-import { PluginScopeSettings } from '../src/platform/governance/units/pluginScopeSettings';
-import { withScopeClockContext } from '../src/platform/governance/scopes/scopeClockContext';
-import { ScopeClockService } from '../src/platform/governance/scopes/scopeClock';
+import { PluginUnitSettings } from '../src/platform/governance/units/pluginUnitSettings';
+import { withUnitClockContext } from '../src/platform/governance/scopes/unitClockContext';
+import { UnitClockService } from '../src/platform/governance/scopes/unitClock';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { AccessRestrictionService } from '../src/platform/governance/access/accessRestrictionService';
 import { PluginScopeResolver } from '../src/platform/pluginRuntime/runtime/pluginScopeResolver';
@@ -148,20 +148,20 @@ const botB = (db: ReturnType<typeof fakeDb>) => ({
 describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
   it("reads the clock of a shared profile, but never another bot's own defaults", async () => {
     const db = fakeDb({ v2: true });
-    const clocks = new ScopeClockService(db as never, 'acct-b');
-    expect(await clocks.clockFor('walking')).toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon', timezoneSource: { kind: 'scope', unitId: 'walking' } });
+    const clocks = new UnitClockService(db as never, 'acct-b');
+    expect(await clocks.clockFor('walking')).toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon', timezoneSource: { kind: 'unit', unitId: 'walking' } });
     expect((await clocks.clockFor('global-b')).timezone).toBe('America/New_York');
     await expect(clocks.clockFor('global-a')).rejects.toThrow('Unknown scope: global-a');
     // A shared profile's chain ends at another bot's defaults: B keeps UTC where A reads its own Tokyo.
     expect(await clocks.resolve('walking-child')).toEqual({ configuredTimezone: null, effectiveTimezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
-    expect((await new ScopeClockService(db as never, 'acct-a').resolve('walking-child')).effectiveTimezone).toBe('Asia/Tokyo');
+    expect((await new UnitClockService(db as never, 'acct-a').resolve('walking-child')).effectiveTimezone).toBe('Asia/Tokyo');
   });
 
   it('times a unit by the profile this bot uses there, else by its own defaults, keyed by the unit', async () => {
     const db = fakeDb({ v2: true });
     const { units, plugins } = botB(db);
-    const settings = new PluginScopeSettings(units, plugins);
-    const inChat = await withScopeClockContext({ unitId: 'walking', groupWid: 'root@g.us' }, () => settings.clockFor('walking'));
+    const settings = new PluginUnitSettings(units, plugins);
+    const inChat = await withUnitClockContext({ unitId: 'walking', groupWid: 'root@g.us' }, () => settings.clockFor('walking'));
     expect(inChat).toMatchObject({ timezone: 'Europe/Lisbon' });
     expect((await settings.clockFor('unit-0123abcd')).timezone).toBe('Europe/Lisbon');
     // B acts in no chat of unit-elsewhere: the unit id is not read as a profile id (it would be "Unknown scope").
@@ -171,7 +171,7 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
 
     const withoutDefaults = fakeDb({ v2: true, withoutProfiles: ['global-b'] });
     const bare = botB(withoutDefaults);
-    expect(await new PluginScopeSettings(bare.units, bare.plugins).clockFor('unit-elsewhere')).toMatchObject({
+    expect(await new PluginUnitSettings(bare.units, bare.plugins).clockFor('unit-elsewhere')).toMatchObject({
       unitId: 'unit-elsewhere', timezone: 'UTC', timezoneSource: { kind: 'default', unitId: null } });
   });
 
@@ -230,15 +230,15 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
       manager: { isEnabled: vi.fn(async () => true), resolveConfig: vi.fn(), configure: vi.fn() } as never, localeFor: async () => 'en',
       executeRuntimeAction: vi.fn(), actorWid: () => 'operator@system', actorIdentityId: async () => 'operator', audit: vi.fn() });
     try {
-      await expect(context.assertScope('walking')).resolves.toBeUndefined();
+      await expect(context.assertUnit('walking')).resolves.toBeUndefined();
       await expect(context.clockFor('walking')).resolves.toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon' });
-      await expect(context.scopes.lineage('unit-0123abcd')).resolves.toEqual(['unit-0123abcd']);
-      await expect(context.scopes.descendants('walking')).resolves.toEqual(['walking']);
+      await expect(context.profiles.lineage('unit-0123abcd')).resolves.toEqual(['unit-0123abcd']);
+      await expect(context.profiles.descendants('walking')).resolves.toEqual(['walking']);
       // A unit that is no profile keeps the time of the profile B uses there.
       await expect(context.clockFor('unit-0123abcd')).resolves.toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon' });
       await expect(context.configuration.enabled('unit-0123abcd')).resolves.toBe(true);
-      await expect(context.assertScope('global-a')).rejects.toMatchObject({ statusCode: 404 });
-      await expect(context.groups.communityForScope('global-a')).rejects.toMatchObject({ statusCode: 404 });
+      await expect(context.assertUnit('global-a')).rejects.toMatchObject({ statusCode: 404 });
+      await expect(context.groups.communityForUnit('global-a')).rejects.toMatchObject({ statusCode: 404 });
     } finally { close(); }
   });
 
@@ -275,7 +275,7 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
 describe('a database with the retired switch disabled', () => {
   it('uses the shared profile library and keeps sender defaults account-local', async () => {
     const db = fakeDb({ v2: false });
-    expect((await new ScopeClockService(db as never, 'acct-b').resolve('walking-child')).effectiveTimezone).toBe(
-      (await new ScopeClockService(fakeDb({ v2: true }) as never, 'acct-b').resolve('walking-child')).effectiveTimezone);
+    expect((await new UnitClockService(db as never, 'acct-b').resolve('walking-child')).effectiveTimezone).toBe(
+      (await new UnitClockService(fakeDb({ v2: true }) as never, 'acct-b').resolve('walking-child')).effectiveTimezone);
   });
 });

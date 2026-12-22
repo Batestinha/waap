@@ -34,7 +34,7 @@ export interface ManagedGroupExternalActionContext<Configuration = unknown> exte
 }
 
 export interface ManagedGroupCapabilities {
-  listEnabledScopes?(): Promise<import('./integration-plugin').PluginEnabledScope[]>;
+  listEnabledUnits?(): Promise<import('./integration-plugin').PluginEnabledUnit[]>;
   identityAccess?: PluginIdentityAccess | undefined;
   catalog?: {
     listManifests(): PluginManifest[];
@@ -51,8 +51,8 @@ export interface ManagedGroupCapabilities {
   isKnownContact?(wid: string): Promise<boolean>;
   transportProviderReady?(providerId: string): Promise<boolean>;
   protectedWidsForActions?(): Promise<string[]>;
-  communityGroupWidForScope?: ((unitId: string) => Promise<string | undefined>) | undefined;
-  communityAnnouncementGroupWidForScope?(unitId: string): Promise<string | undefined>;
+  communityGroupWidForUnit?: ((unitId: string) => Promise<string | undefined>) | undefined;
+  communityAnnouncementGroupWidForUnit?(unitId: string): Promise<string | undefined>;
   resolveCommunitySuggestionTarget?(
     input: CommunitySuggestionTargetInput
   ): Promise<CommunitySuggestionTarget>;
@@ -101,18 +101,18 @@ export interface ManagedGroupCapabilities {
   ): Promise<OutboundSendResult>;
   deleteMessage?(messageId: string): Promise<MessageDeletionResult>;
   setGroupSubject?(chatId: string, subject: string): Promise<void>;
-  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
-  /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
-  /** Community or standalone scope that owns member preferences and editions. */
-  memberScopeFor?: import('./hook-plugin').PluginMemberScopeFor | undefined;
-  memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
-  /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled scope. */
-  /** Core API 0.3.77: what the plugin could suspend in an enabled scope, and whether the operator allows it. */
-  /** Durable outbox status for a private text sent with this plugin, scope and idempotency key. */
+  coveredGroupsForUnit?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  /** Core API 0.3.24: active moderation standings in a unit where the plugin is enabled. */
+  /** Community or standalone unit that owns member preferences and editions. */
+  memberUnitFor?: import('./hook-plugin').PluginMemberUnitFor | undefined;
+  memberStandingsForUnit?: import('./member-standing').PluginMemberStandingsForUnit | undefined;
+  /** Core API 0.3.77: the plugin's own active permission suspensions in an enabled unit. */
+  /** Core API 0.3.77: what the plugin could suspend in an enabled unit, and whether the operator allows it. */
+  /** Durable outbox status for a private text sent with this plugin, unit and idempotency key. */
   privateTextReceipt?: ((unitId: string, key: string) => Promise<'MISSING' | 'PENDING' | 'RETRYING' | 'SENT' | 'FAILED'>) | undefined;
-  /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
+  /** Core API 0.3.25: a member guide for a unit where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
-  currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<string[]>) | undefined;
+  currentMemberIdentityIdsForUnit?: ((unitId: string) => Promise<string[]>) | undefined;
 }
 export interface ManagedGroupCommandContext<Configuration = unknown> extends DurablePluginCommandContext<Configuration>, ManagedGroupCapabilities {
   unitId?: string | undefined;
@@ -136,13 +136,13 @@ export interface ManagedGroupServiceContext<Configuration = unknown> extends Dur
 }
 export function requireManagedGroupCommandRuntime<Configuration>(context: ManagedGroupOperationContext<Configuration>): ManagedGroupCommandRuntime<Configuration> {
   return { ...requireDurableCommandRuntime(context),
-    ...(context.communityGroupWidForScope ? { communityGroupWidForScope: context.communityGroupWidForScope } : {}),
+    ...(context.communityGroupWidForUnit ? { communityGroupWidForUnit: context.communityGroupWidForUnit } : {}),
     ...(context.sendAssistantStatusText ? { sendAssistantStatusText: context.sendAssistantStatusText } : {}) };
 }
 export type ManagedGroupCommandRuntime<Configuration = unknown> =
   Omit<DurableCommandRuntime<Configuration>, 'databases' | 'mediaStore' | 'services'>
   & Partial<Pick<DurableCommandRuntime<Configuration>, 'databases' | 'mediaStore' | 'services'>>
-  & Pick<ManagedGroupCapabilities, 'communityGroupWidForScope' | 'sendAssistantStatusText'>;
+  & Pick<ManagedGroupCapabilities, 'communityGroupWidForUnit' | 'sendAssistantStatusText'>;
 export function pluginWorkflowOperationContext<Configuration>(context: ManagedGroupServiceContext<Configuration>): ManagedGroupOperationContext<Configuration> {
   if (!context.flowEngine || !context.enqueuePluginJob) throw new Error('Plugin workflow runtime is unavailable');
   return { ...context, flowEngine: context.flowEngine,

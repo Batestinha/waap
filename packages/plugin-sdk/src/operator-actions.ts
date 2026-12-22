@@ -1,5 +1,5 @@
 import type { PluginHookContext, PluginCoveredGroup } from './hook-plugin';
-import type { PluginAuditLogger, PluginScopedI18n } from './durable-plugin';
+import type { PluginAuditLogger, PluginI18n } from './durable-plugin';
 import type { PluginChatArchiveExportInput, ChatArchiveExportDocument, ChatArchiveExportDocumentSet } from './chat-archive';
 import type { PluginAction } from './actions';
 import type { TransportAdapter } from './transport';
@@ -39,6 +39,6 @@ export interface PluginOperatorActionContext extends PluginHookContext {
   unitId?: string | undefined;
   profileId?: string | undefined;
   operator?: PluginOperatorCapabilities | undefined;
-  i18n: Pick<PluginScopedI18n, 'translatorForIdentity'>;
+  i18n: Pick<PluginI18n, 'translatorForIdentity'>;
   audit: PluginAuditLogger;
 }

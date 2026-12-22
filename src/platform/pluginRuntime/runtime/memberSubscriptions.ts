@@ -61,13 +61,13 @@ export class MemberSubscriptions {
   private async invoke(actor: string, source: string, pluginId: string, offer: MemberSubscription, choice?: string, groupWid?:string) {
     const plugins = this.deps.plugins;
     if (!await plugins.isEnabled(pluginId, source) || (await plugins.resolveConfig(pluginId, source, actor)).config.enabled === false) return null;
-    const owner = offer.scope === 'community' ? (await this.deps.memberScope(source, pluginId)).id : source;
+    const owner = offer.binding === 'community' ? (await this.deps.memberScope(source, pluginId)).id : source;
     const check = choice === undefined ? this.deps.isMember : this.freshMember;
     if (owner !== source && !await check(owner, actor)) return null;
     if (choice !== undefined && (offer.kind !== 'internal' || !offer.choices.some(c => c.id === choice))) throw new Error('Invalid subscription choice.');
     const state = memberSubscriptionState.parse(await this.deps.services.callForMember({
       unitId: owner, actorIdentityId: actor, serviceId: offer.serviceId,
-      ...(groupWid && offer.scope==='current'?{groupWid}:{}),
+      ...(groupWid && offer.binding==='current'?{groupWid}:{}),
       method: choice === undefined ? 'read' : 'set', input: choice === undefined ? {} : { choice }
     }));
     if (state && (offer.kind === 'internal'

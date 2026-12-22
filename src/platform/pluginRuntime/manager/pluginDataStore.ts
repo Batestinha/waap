@@ -1,4 +1,4 @@
-import { currentInvocationUnitId, currentScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { currentInvocationUnitId, currentUnitClockContext } from '../../governance/scopes/unitClockContext';
 import type { PluginDataStoreRecord, PluginDataStore } from '../../../../packages/plugin-sdk/src/data-store';
 export type { PluginDataStoreRecord, PluginDataStore } from '../../../../packages/plugin-sdk/src/data-store';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -12,7 +12,7 @@ export class PrismaPluginDataStore implements PluginDataStore {
   get unitId() { return currentInvocationUnitId(); }
   get profileId() {
     const unit = this.unitId;
-    return unit ? currentScopeClockContext(unit).botProfileId : undefined;
+    return unit ? currentUnitClockContext(unit).botProfileId : undefined;
   }
 
   constructor(

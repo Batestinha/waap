@@ -275,21 +275,21 @@ describe('plugin package manifest', () => {
 
   it('validates plugin database declarations', () => {
     expect(pluginPackageManifestSchema.parse(packageManifest({
-      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' }]
+      databases: [{ name: 'catalog', engine: 'sqlite', binding: 'account', migrations: 'migrations/catalog' }]
     }))).toMatchObject({
-      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' }]
+      databases: [{ name: 'catalog', engine: 'sqlite', binding: 'account', migrations: 'migrations/catalog' }]
     });
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
-      databases: [{ name: 'Catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' }]
+      databases: [{ name: 'Catalog', engine: 'sqlite', binding: 'account', migrations: 'migrations/catalog' }]
     }))).toThrow('Invalid database name');
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
       databases: [
-        { name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/catalog' },
-        { name: 'catalog', engine: 'sqlite', scope: 'account', migrations: 'migrations/other' }
+        { name: 'catalog', engine: 'sqlite', binding: 'account', migrations: 'migrations/catalog' },
+        { name: 'catalog', engine: 'sqlite', binding: 'account', migrations: 'migrations/other' }
       ]
     }))).toThrow('Duplicate plugin database');
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
-      databases: [{ name: 'catalog', engine: 'sqlite', scope: 'account', migrations: '../migrations' }]
+      databases: [{ name: 'catalog', engine: 'sqlite', binding: 'account', migrations: '../migrations' }]
     }))).toThrow();
   });
 
@@ -339,7 +339,7 @@ describe('plugin package manifest', () => {
       externalActions: [{
         actionId: 'vendor.callback.albumObserved',
         access: 'mutation',
-        scope: 'scope',
+        binding: 'unit',
         description: 'Accept an album callback.',
         timeoutMs: 30_000
       }]
@@ -348,17 +348,17 @@ describe('plugin package manifest', () => {
     expect(parsed.externalActions).toEqual([{
       actionId: 'vendor.callback.albumObserved',
       access: 'mutation',
-      scope: 'scope',
+      binding: 'unit',
       description: 'Accept an album callback.',
       timeoutMs: 30_000
     }]);
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
-      externalActions: [{ actionId: 'invalid callback', access: 'read', scope: 'account' }]
+      externalActions: [{ actionId: 'invalid callback', access: 'read', binding: 'account' }]
     }))).toThrow('Invalid external action id');
     expect(() => pluginPackageManifestSchema.parse(packageManifest({
       externalActions: [
-        { actionId: 'vendor.callback.received', access: 'read', scope: 'account' },
-        { actionId: 'vendor.callback.received', access: 'mutation', scope: 'scope' }
+        { actionId: 'vendor.callback.received', access: 'read', binding: 'account' },
+        { actionId: 'vendor.callback.received', access: 'mutation', binding: 'unit' }
       ]
     }))).toThrow('Duplicate external action');
   });
@@ -402,7 +402,7 @@ describe('plugin package manifest', () => {
           requiredPrincipal: ['active_subowner'],
           permission: 'vendor.run',
           requiresCurrentManagedGroupMembership: true,
-          currentManagedGroupMembershipMode: 'effective_scope',
+          currentManagedGroupMembershipMode: 'effective_unit',
           allowCurrentManagedGroupMemberConfigPath: 'access.allowMembers',
           requiredBotCapabilities: ['canSend']
         }

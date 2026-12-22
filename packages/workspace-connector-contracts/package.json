@@ -1,6 +1,6 @@
 {
   "name": "@waap/workspace-connector-contracts",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "private": true,
   "type": "commonjs",
   "main": "dist/index.js",

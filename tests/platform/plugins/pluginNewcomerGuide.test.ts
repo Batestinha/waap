@@ -22,7 +22,7 @@ describe('newcomer guide capability', () => {
   it('renders the member guide from the registered help data, in the identity language', async () => {
     const translatorForIdentity = vi.fn(async () => t);
     const guideFor = createNewcomerGuideFor({
-      listEnabledScopes: async () => [{ unitId: 'scope-1' }],
+      listEnabledUnits: async () => [{ unitId: 'scope-1' }],
       commands: () => [member],
       translatorForIdentity,
       catalog,
@@ -36,7 +36,7 @@ describe('newcomer guide capability', () => {
 
   it('is refused outside the plugin enabled scopes', async () => {
     const guideFor = createNewcomerGuideFor({
-      listEnabledScopes: async () => [{ unitId: 'scope-1' }],
+      listEnabledUnits: async () => [{ unitId: 'scope-1' }],
       commands: () => [member],
       translatorForIdentity: async () => t
     })('test.onboarding');
@@ -46,7 +46,7 @@ describe('newcomer guide capability', () => {
   it('maps family filters onto the guide exposure', async () => {
     const build = vi.fn(async () => []);
     const guideFor = createNewcomerGuideFor({
-      listEnabledScopes: async () => [{ unitId: 'scope-1' }],
+      listEnabledUnits: async () => [{ unitId: 'scope-1' }],
       commands: () => [],
       translatorForIdentity: async () => t,
       build

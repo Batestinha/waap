@@ -20,7 +20,7 @@ export const unitChange = z.discriminatedUnion('action', [
   z.object({ action: z.literal('renameProfile'), ...base, name, profileId: id }).strict(),
   z.object({ action: z.literal('defaultProfile'), ...base, profileId: id }).strict(),
   z.object({ action: z.literal('retireProfile'), ...base, profileId: id }).strict(),
-  z.object({ action: z.literal('settings'), ...base, name, publicName: name.nullable(), acceptStrangers: z.boolean() }).strict()
+  z.object({ action: z.literal('settings'), ...base, name, publicName: name.nullable(), acceptStrangers: z.boolean(), groupReadReceipts: z.boolean().optional(), privateReadReceipts: z.boolean().optional() }).strict()
 ]);
 
 export async function unitDirectory(db: Prisma.TransactionClient) {
@@ -180,6 +180,8 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
           throw new Error('Choose a unique public contact name for a community or group.');
         if (input.name !== unit.name) await tx.unit.update({ where: { id: unitId }, data: { name: input.name } });
         patch.acceptStrangers = input.acceptStrangers;
+        if (input.groupReadReceipts !== undefined) patch.groupReadReceipts = input.groupReadReceipts;
+        if (input.privateReadReceipts !== undefined) patch.privateReadReceipts = input.privateReadReceipts;
         patch.publicName = input.publicName;
     }
     await tx.unitAuthority.update({ where: { unitId, revision }, data: patch });

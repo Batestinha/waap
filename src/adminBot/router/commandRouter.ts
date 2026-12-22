@@ -5,7 +5,7 @@ import type { CommandRouteInput, CommandContext, CommandResponse, CommandResult,
 export type { CommandRouteInput, CommandContext, CommandResult, CommandHandler, RoutedCommandResult, RegisteredCommand, AtomicCommandNamespaceAlias } from '../../../packages/plugin-sdk/src/commands';
 import { scopeMessageSlot } from '../../platform/delivery/deliverMessageSlot';
 import { withInvocationAudience } from '../../platform/pluginRuntime/runtime/invocationAudience';
-import { currentScopeClockContext, withScopeClockContext } from '../../platform/governance/scopes/scopeClockContext';
+import { currentUnitClockContext, withUnitClockContext } from '../../platform/governance/scopes/unitClockContext';
 import type { ParsedCommand } from './commandParser';
 import type { NormalizedMessage, TransportAdapter } from '../../platform/transport/transportTypes';
 import { logger } from '../../platform/logging/logger';
@@ -194,6 +194,10 @@ export class CommandRouter {
     return this.inventoryGeneration;
   }
 
+  recognizes(command: ParsedCommand): boolean {
+    return commandRouteCandidates(command).some(route => this.handlers.has(commandKey(route.namespace, route.subcommand)));
+  }
+
   /** The plugin that owns the command as written (undefined for core commands and unknown ones). */
   pluginOfCommand(command: ParsedCommand): string | undefined {
     return commandRouteCandidates(command)
@@ -241,7 +245,7 @@ export class CommandRouter {
       actor,
       unitId: context.unitId
     });
-    const t = this.i18n.translator(resolvedLocale.locale, resolvedLocale.languagePackScopes);
+    const t = this.i18n.translator(resolvedLocale.locale, resolvedLocale.languagePackSubjects);
     const registration = commandRouteCandidates(context.command)
       .map((route) => this.handlers.get(commandKey(route.namespace, route.subcommand)))
       .find((candidate): candidate is CommandRegistration => Boolean(candidate));
@@ -337,7 +341,7 @@ export class CommandRouter {
           unitId: effectiveUnitId
         })
       : resolvedLocale;
-    const scopedT = this.i18n.translator(scopedLocale.locale, scopedLocale.languagePackScopes);
+    const scopedT = this.i18n.translator(scopedLocale.locale, scopedLocale.languagePackSubjects);
     const actorContext = {
       ...baseActorContext,
       locale: scopedLocale.locale,
@@ -397,7 +401,7 @@ export class CommandRouter {
     const inheritedConversation = commandConversationExecution.getStore();
     if (inheritedConversation && address && inheritedConversation.actorIdentityId !== address.identityId) throw new Error('Command requester differs from its conversation.');
     const commandConversation: CommandConversationContext | undefined = inheritedConversation ?? (registration.metadata.interactionPolicy && address ? {
-      id: commandConversationId(resolveRuntimeBindingId(), `${context.message.id}:${registration.namespace}:${registration.subcommand}`),
+      id: commandConversationId(resolveRuntimeBindingId(), `${context.message.archive?.mutation?.kind === 'edit' ? context.message.archive.sourceEventId ?? context.message.id : context.message.id}:${registration.namespace}:${registration.subcommand}`),
       runtimeBindingId: resolveRuntimeBindingId(),
       actorIdentityId: address.identityId,
       originChatId: origin.chatId,
@@ -415,8 +419,8 @@ export class CommandRouter {
             triggerMessageId: delegated?.sourceMessageId ?? context.message.id
           })
         : undefined;
-      const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveUnitId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackScopes), () => withScopeClockContext({ unitId: effectiveUnitId, groupWid: decision.groupWid, botProfileId: decision.botProfileId ?? (effectiveUnitId ? currentScopeClockContext(effectiveUnitId).botProfileId : undefined) }, () => registration.handler({
-        profileId: decision.botProfileId ?? (effectiveUnitId ? currentScopeClockContext(effectiveUnitId).botProfileId : undefined),
+      const run = () => withBotSendOrigin(sendOrigin, () => withConfiguredTextLocale(effectiveUnitId, actorContext.locale, this.i18n.localeFallbackChain(scopedLocale.locale, scopedLocale.languagePackSubjects), () => withUnitClockContext({ unitId: effectiveUnitId, groupWid: decision.groupWid, botProfileId: decision.botProfileId ?? (effectiveUnitId ? currentUnitClockContext(effectiveUnitId).botProfileId : undefined) }, () => registration.handler({
+        profileId: decision.botProfileId ?? (effectiveUnitId ? currentUnitClockContext(effectiveUnitId).botProfileId : undefined),
         ...actorContext,
         ...(commandConversation ? { commandConversation } : {}),
         ...(effectiveUnitId ? { unitId: effectiveUnitId } : {}),

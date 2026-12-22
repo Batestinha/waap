@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
 import { workspaceConnectorManifest } from '../.cache/official-plugin-tests/workspace-connector/src/manifest';
-import { refreshWorkspaceScopeMemberships } from '../.cache/official-plugin-tests/workspace-connector/src/scopeMembershipDirectory';
+import { refreshWorkspaceScopeMemberships } from '../.cache/official-plugin-tests/workspace-connector/src/unitMembershipDirectory';
 import { MemoryPluginDataStore, runtimeContext } from './platform/plugins/official/testUtils';
 
 describe('Workspace connector scope membership directory', () => {
@@ -24,11 +24,11 @@ describe('Workspace connector scope membership directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledScopes: vi.fn().mockResolvedValue([
+      listEnabledUnits: vi.fn().mockResolvedValue([
         { unitId: 'scope-b', kind: 'GROUP', name: 'Beta' },
         { unitId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
       ]),
-      currentMemberIdentityIdsForScope: vi.fn(async (unitId) => memberships.get(unitId) ?? [])
+      currentMemberIdentityIdsForUnit: vi.fn(async (unitId) => memberships.get(unitId) ?? [])
     };
 
     await expect(refreshWorkspaceScopeMemberships(
@@ -74,8 +74,8 @@ describe('Workspace connector scope membership directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledScopes: vi.fn().mockResolvedValue([]),
-      currentMemberIdentityIdsForScope: vi.fn().mockResolvedValue([])
+      listEnabledUnits: vi.fn().mockResolvedValue([]),
+      currentMemberIdentityIdsForUnit: vi.fn().mockResolvedValue([])
     };
     const driftingClient = {
       replaceScopeMembershipsV1: vi.fn().mockResolvedValue({

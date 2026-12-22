@@ -77,7 +77,7 @@ it('opens read-only SQLite connections, including when a statement tries to writ
   const rootDir = mkdtempSync(path.join(tmpdir(), 'wabs-console-database-'));
   directories.push(rootDir);
   const options = { rootDir, whatsAppAccountId: 'account-fixture', pluginId: 'fixture.garden',
-    declarations: [{ name: 'garden', engine: 'sqlite' as const, scope: 'account' as const, migrations: 'migrations/garden' }] };
+    declarations: [{ name: 'garden', engine: 'sqlite' as const, binding: 'account' as const, migrations: 'migrations/garden' }] };
   const writer = createPluginDatabaseRegistry(options);
   writer.open('garden').exec('CREATE TABLE entries (id INTEGER PRIMARY KEY); INSERT INTO entries VALUES (1);');
   writer.closeAll();
@@ -99,9 +99,9 @@ function capabilityFixture(access: 'read' | 'mutation' = 'mutation', authorizati
   const base = fixture();
   const manifest = { ...base.plugin.manifest,
     configSchema: z.object({ title: z.string(), timezone: z.string() }),
-    scopeClock: { timezoneConfigPaths: ['timezone'] },
+    unitClock: { timezoneConfigPaths: ['timezone'] },
     externalActions: [{ actionId: 'fixture.garden.water', access: 'mutation' as const,
-      scope: 'account' as const, description: 'Water the garden' }]
+      binding: 'account' as const, description: 'Water the garden' }]
   };
   const updatedAt = new Date('2026-09-12T12:00:00Z');
   const db = {
@@ -135,7 +135,7 @@ it('rejects scopes from another account before reading or changing plugin settin
       () => f.context.configuration.read('foreign-scope'),
       () => f.context.configuration.configure('foreign-scope', { title: 'Changed' }),
       () => f.context.clockFor('foreign-scope'),
-      () => f.context.groups.communityForScope('foreign-scope')
+      () => f.context.groups.communityForUnit('foreign-scope')
     ]) await expect(operation()).rejects.toMatchObject({ statusCode: 404 });
     expect(f.manager.resolveConfig).not.toHaveBeenCalled();
     expect(f.manager.configure).not.toHaveBeenCalled();

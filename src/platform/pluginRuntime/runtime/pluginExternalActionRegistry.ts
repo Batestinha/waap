@@ -1,4 +1,4 @@
-import { withScopeClockContext } from '../../governance/scopes/scopeClockContext';
+import { withUnitClockContext } from '../../governance/scopes/unitClockContext';
 import type { Logger } from 'pino';
 import type { AuditLogger } from '../../audit/auditLog';
 import type { PluginManifest } from '../manifest';
@@ -55,10 +55,10 @@ export class PluginExternalActionRegistry {
       if (registeredActionIds.has(registration.actionId)) {
         throw new Error(`Plugin ${pluginId} registered duplicate external action ${registration.actionId}.`);
       }
-      if (declaration.scope === 'scope' && !registration.resolveUnitId) {
+      if (declaration.binding === 'unit' && !registration.resolveUnitId) {
         throw new Error(`Scoped external action ${registration.actionId} must register resolveUnitId.`);
       }
-      if (declaration.scope === 'account' && registration.resolveUnitId) {
+      if (declaration.binding === 'account' && registration.resolveUnitId) {
         throw new Error(`Account external action ${registration.actionId} cannot register resolveUnitId.`);
       }
       const existing = this.actions.get(registration.actionId);
@@ -107,11 +107,11 @@ export class PluginExternalActionRegistry {
 
       const controller = new AbortController();
       const output = await this.withTimeout(
-        () => withScopeClockContext({ unitId }, () => Promise.resolve(record.registration.handler(parsedInput, {
+        () => withUnitClockContext({ unitId }, () => Promise.resolve(record.registration.handler(parsedInput, {
           pluginId: record.pluginId,
           actionId,
           access: record.declaration.access,
-          scope: record.declaration.scope,
+          binding: record.declaration.binding,
           ...(unitId ? { unitId } : {}),
           signal: controller.signal
         }))),
@@ -132,7 +132,7 @@ export class PluginExternalActionRegistry {
     record: RegisteredPluginExternalAction,
     input: unknown
   ): Promise<string | undefined> {
-    if (record.declaration.scope === 'account') {
+    if (record.declaration.binding === 'account') {
       return undefined;
     }
     const value = await record.registration.resolveUnitId?.(input);
@@ -161,7 +161,7 @@ export class PluginExternalActionRegistry {
         },
         metadataJson: {
           access: record.declaration.access,
-          scope: record.declaration.scope,
+          binding: record.declaration.binding,
           // A timed-out handler may still finish, so the audit does not record it as a plain failure.
           status: status === 'failed' && (error as { timedOut?: unknown } | undefined)?.timedOut === true ? 'timed_out' : status,
           ...(error ? { reason: error instanceof Error ? error.message : String(error) } : {})

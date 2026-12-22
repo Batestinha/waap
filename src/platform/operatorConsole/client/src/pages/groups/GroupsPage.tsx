@@ -566,7 +566,9 @@ export function GroupDetailWorkspace(props: {
 
   if (!group || !props.selected) return <></>;
   const targetKind = live?.nativeControls?.targetKind;
-  const kind = targetKind === 'community' || targetKind === 'announcement' ? targetKind
+  // A generic child classification must not expose Exit group on Announcements.
+  const kind = props.selected.kind === 'announcement' || group.communityMetadata?.isCommunityAnnounce ? 'announcement'
+    : targetKind === 'community' || targetKind === 'announcement' ? targetKind
     : targetKind === 'general_chat' ? 'general'
     : targetKind === 'community_child' ? 'child' : props.selected.kind;
   return <EmbeddedGroupSettings avatarUrl={props.avatarUrl} group={group} kind={kind} live={live}
@@ -793,7 +795,7 @@ function DangerTab(props: {
   dialogs: ReturnType<typeof useFeedback>['dialogs'];
   run: (work: () => Promise<unknown>, success: string) => Promise<unknown | undefined>;
 }): ReactElement {
-  const canLeave = props.kind !== 'community' && props.live?.capabilities?.botIsMember === true;
+  const canLeave = props.kind !== 'community' && props.kind !== 'announcement' && props.live?.capabilities?.botIsMember === true;
   const hasLifecycleAction = props.live?.nativeControls?.controls.some(control =>
     control.availability.visible && LIFECYCLE_CONTROLS.includes(control.descriptor.id)
   );

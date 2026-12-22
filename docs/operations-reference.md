@@ -628,7 +628,7 @@ private capture/replay can recognize an old address from the same receipt keys.
 The separate archive reader `/v1/internal/topomare-chatarchive/read` requires
 `TOPOMARE_CHATARCHIVE_MODE=active`, `TOPOMARE_OIDC_ISSUER`, a dedicated
 `TOPOMARE_CHATARCHIVE_SERVICE_OIDC_CLIENT_ID` with audience `wabp-chatarchive`,
-explicit `TOPOMARE_CHATARCHIVE_SCOPE_IDS`, and canonical HTTPS
+explicit `TOPOMARE_CHATARCHIVE_UNIT_IDS`, and canonical HTTPS
 `TOPOMARE_CHATARCHIVE_PUBLIC_URL` (normally `https://chatarchive.topomare.de`).
 For crew failover, configure the same archive allowlist, machine client, issuer,
 URL and Workspace Connector installation on the employer and its standby.

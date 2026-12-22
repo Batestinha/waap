@@ -3,14 +3,14 @@ import { pluginPackageManifestSchema, pluginPanelProblems } from '../src/platfor
 import { installedPluginPanelDescriptors } from '../src/platform/operatorConsole/controlCatalog/installedPluginPanels';
 
 const operations = [
-  { operationId: 'vendor.events.eventsForScope', access: 'read', authorization: 'operator', description: 'List events' },
+  { operationId: 'vendor.events.eventsForUnit', access: 'read', authorization: 'operator', description: 'List events' },
   { operationId: 'vendor.events.terminate', access: 'mutation', authorization: 'operator', description: 'End an event' }
 ];
 const panel = {
   id: 'eventsPanel', label: 'Events', description: 'Published events.', order: 68,
-  builderId: 'vendor.events.events.v1', stateOperation: 'eventsForScope',
+  builderId: 'vendor.events.events.v1', stateOperation: 'eventsForUnit',
   builderEndpoints: {
-    state: '/api/v1/plugins/vendor.events/:unitId/operations/eventsForScope',
+    state: '/api/v1/plugins/vendor.events/:unitId/operations/eventsForUnit',
     terminate: '/api/v1/plugins/vendor.events/:unitId/operations/terminate?eventId=:eventId'
   },
   relatedCommandIds: ['/event list']
@@ -29,7 +29,7 @@ function manifest(overrides: Record<string, unknown> = {}) {
 describe('plugin-declared console panels', () => {
   it('limits contextual tools to owned panels and summaries to owned read operations', () => {
     const tool = { id: 'events', label: 'Events', targets: ['community'], panelIds: ['eventsPanel'] };
-    const catalog = { panels: [panel], tools: [tool], workQueues: [{ id: 'pending', label: 'Pending events', stateOperation: 'eventsForScope', toolId: 'events' }] };
+    const catalog = { panels: [panel], tools: [tool], workQueues: [{ id: 'pending', label: 'Pending events', stateOperation: 'eventsForUnit', toolId: 'events' }] };
     expect(pluginPackageManifestSchema.parse(manifest({ operatorConsole: catalog })).operatorConsole.tools).toEqual([tool]);
     for (const change of [{ panelIds: ['foreignPanel'] }, { panelIds: ['eventsPanel', 'eventsPanel'] }, { targets: ['arbitrary'] }]) {
       expect(() => pluginPackageManifestSchema.parse(manifest({ operatorConsole: { ...catalog, tools: [{ ...tool, ...change }] } }))).toThrow();

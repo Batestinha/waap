@@ -13,7 +13,7 @@ describe('official.community-permanent-member-tag', () => {
     const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
     const context = runtimeContext({ pluginId: communityPermanentMemberTagManifest.pluginId,
       manifest: communityPermanentMemberTagManifest, config: {} });
-    context.listEnabledScopes = async () => [{ unitId: 'scope-retained', enabled: true }] as never;
+    context.listEnabledUnits = async () => [{ unitId: 'scope-retained', enabled: true }] as never;
     context.enqueuePluginJob = enqueuePluginJob;
     const hooks = createCommunityPermanentMemberTagHooks(context);
     await hooks.onRuntimeReady?.({ botIdentityId: 'bot-identity', firstReadyForIdentity: true, startupBeforeWorker: true });
@@ -32,7 +32,7 @@ describe('official.community-permanent-member-tag', () => {
       }
     }));
 
-    await expect(hooks.onGroupScopeCovered?.({
+    await expect(hooks.onGroupUnitCovered?.({
       pluginId: communityPermanentMemberTagManifest.pluginId,
       unitId: 'scope-1',
       groupId: 'group-1',
@@ -65,7 +65,7 @@ describe('official.community-permanent-member-tag', () => {
             memberTag: 'Parent tag',
             exemptGroupChatIds: ['exempt@g.us']
           },
-      coveredGroupsForScope: async (unitId) => {
+      coveredGroupsForUnit: async (unitId) => {
         expect(unitId).toBe('scope-parent');
         return [
           {
@@ -106,8 +106,8 @@ describe('official.community-permanent-member-tag', () => {
       config: {
         memberTag: 'Sou um bot.'
       },
-      coveredGroupsForScope: async () => {
-        throw new Error('coveredGroupsForScope should not be called');
+      coveredGroupsForUnit: async () => {
+        throw new Error('coveredGroupsForUnit should not be called');
       }
     }));
 

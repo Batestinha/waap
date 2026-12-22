@@ -201,7 +201,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordHealthyPublication(fixture);
     await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(1);
-    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([]);
+    fixture.context.coveredGroupsForUnit = vi.fn().mockResolvedValue([]);
 
     const actions = await runCalendarHintRecoveryJob(fixture);
 
@@ -230,7 +230,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     fixture.context.sendText = sendText;
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordHealthyPublication(fixture);
-    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([]);
+    fixture.context.coveredGroupsForUnit = vi.fn().mockResolvedValue([]);
 
     await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(0);
 
@@ -253,7 +253,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordHealthyPublication(fixture);
     await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(1);
-    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([
+    fixture.context.coveredGroupsForUnit = vi.fn().mockResolvedValue([
       coveredAnnouncementGroup('OBSERVE')
     ]);
 
@@ -485,7 +485,7 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
     i18n,
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
-    coveredGroupsForScope: vi.fn().mockResolvedValue([coveredAnnouncementGroup('MANAGE')]),
+    coveredGroupsForUnit: vi.fn().mockResolvedValue([coveredAnnouncementGroup('MANAGE')]),
     botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
   });
   return { rootDir, registry, db, event, config, appConfig, queueAdd, context };

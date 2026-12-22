@@ -133,6 +133,7 @@ function AccountConnections(props: {
 
 export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
   accounts: WhatsAppAccountGroup[]; activeTab?: DeviceTab | undefined; linkedDevice?: LinkedDevice | undefined;
+  groups?: { value: string; label: string; accounts: WhatsAppAccountGroup[] }[] | undefined;
   named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
   onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
 }) {
@@ -165,9 +166,13 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
       {phone.error ? <Alert tone="warning" title="Primary device inventory unavailable" detail={phone.error} action={<Button onClick={phone.reload}>Retry</Button>} /> : null}
       {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}
         numbersFailed={Boolean(numbers.error)} phoneFailed={Boolean(phone.error)} />
-        : visible.length > 0 ? <WorkspaceCollection className="m-list account-directory">
-          {directoryRows(visible)}
-        </WorkspaceCollection> : <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />}
+        : !visible.length ? <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />
+        : props.groups ? props.groups.map(group => {
+          const rows = group.accounts.filter(a => visible.includes(a));
+          return rows.length ? <Section key={group.value} title={group.label} className="account-directory-group" flush>
+            <WorkspaceCollection className="m-list account-directory">{directoryRows(rows)}</WorkspaceCollection>
+          </Section> : null;
+        }) : <WorkspaceCollection className="m-list account-directory">{directoryRows(visible)}</WorkspaceCollection>}
     </Section>
     {pool && pool.preview?.activity?.kind !== 'step' && <Section flush title="Device Pool" actions={<Link to="/operations/primary-device">View Pool</Link>}>
       {pool.preview ? <ForecastMessage forecast={pool.preview} /> : <BodyText type="secondary">Placement unavailable</BodyText>}

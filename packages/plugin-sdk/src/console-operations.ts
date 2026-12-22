@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ScopeClock } from './clock';
+import type { UnitClock } from './clock';
 import type { PluginDatabaseRegistry } from './database';
 import type { ChatArchiveExportDocumentSet, ChatArchiveNativeHistoryCount, PluginChatArchiveExportInput } from './chat-archive';
 import { PLUGIN_EXTERNAL_ACTION_ID_PATTERN } from './external-actions';
@@ -56,7 +56,7 @@ export interface PluginConsoleArchivedGroup {
   chatId: string;
   displayName: string;
   groupId: string;
-  scopes: Array<{ id: string; name: string; kind: string }>;
+  profiles: Array<{ id: string; name: string; kind: string }>;
   inheritedFromCommunity: boolean;
   archivedMessageCount: number;
   firstMessageAt: Date | null;
@@ -96,11 +96,11 @@ export interface PluginConsoleContext {
   readonly whatsAppAccountId: string;
   readonly publicOrigin: string;
   readonly dataDirectory: string;
-  assertScope(unitId: string): Promise<void>;
+  assertUnit(unitId: string): Promise<void>;
   localeFor(unitId: string): Promise<string>;
-  clockFor(unitId: string): Promise<ScopeClock>;
+  clockFor(unitId: string): Promise<UnitClock>;
   openDatabases(): PluginDatabaseRegistry;
-  scopes: {
+  profiles: {
     lineage(profileId: string): Promise<string[]>;
     descendants(profileId: string): Promise<string[]>;
   };
@@ -115,7 +115,7 @@ export interface PluginConsoleContext {
     compareAndSet(profileId: string, expected: Pick<PluginConsoleConfigSnapshot, 'id' | 'updatedAt'>, config: unknown): Promise<{ count: number }>;
   };
   groups: {
-    communityForScope(unitId: string): Promise<PluginConsoleChoice | null>;
+    communityForUnit(unitId: string): Promise<PluginConsoleChoice | null>;
     lookup(chatId: string, fallbackLabel: string): Promise<PluginConsoleChoice | null>;
     announcementForCommunity(community: PluginConsoleChoice | null): Promise<PluginConsoleChoice | null>;
     archivedPolls(group: PluginConsoleChoice | null): Promise<PluginConsoleChoice[]>;

@@ -2,7 +2,7 @@ import { FlowSessionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { FlowEngine, type FlowPromptLock } from '../../adminBot/flows/flowEngine';
 import type { FlowDefinition, FlowState } from '../../adminBot/flows/flowTypes';
-import { flowScopeSelection, withFlowScopeDisambiguation } from '../../adminBot/flows/scopeDisambiguation';
+import { flowUnitSelection, withFlowUnitDisambiguation } from '../../adminBot/flows/unitDisambiguation';
 import { messageActorSchema, type MessageActor } from '../../platform/identity/messageActor';
 import type { TranslateFn } from '../../platform/i18n';
 import type { NormalizedMessage } from '../../platform/transport/transportTypes';
@@ -169,7 +169,7 @@ function definition(t: TranslateFn): FlowDefinition {
       }
     }
   };
-  return withFlowScopeDisambiguation(base, {
+  return withFlowUnitDisambiguation(base, {
     stepId: SCOPE_STEP_ID,
     prompt: t('official.nl-assistant.privateTargetQuestion'),
     promptForState: (state) => pendingForState(state)?.question ?? t('official.nl-assistant.privateTargetQuestion'),
@@ -190,7 +190,7 @@ function pendingForState(state: FlowState): Pending | undefined {
 
 function selectedChoice(state: FlowState): Pending['choices'][number] | undefined {
   const pending = pendingForState(state);
-  const selectedId = flowScopeSelection(definition(() => ''), state)?.choiceIds[0];
+  const selectedId = flowUnitSelection(definition(() => ''), state)?.choiceIds[0];
   return pending?.choices.find((choice) => choice.id === selectedId);
 }
 

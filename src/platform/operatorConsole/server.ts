@@ -336,6 +336,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   server.post('/api/v1/whatsapp/messages', request => deps.operations.operatorSend(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.post('/api/v1/whatsapp/link-preview', request =>
     linkPreview(request.body, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId));
+  server.get('/api/v1/operator-console/choices', (request,reply)=>{
+    reply.header('cache-control','no-store');
+    return deps.operations.operatorChoices(requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId);
+  });
+  server.put('/api/v1/operator-console/choices',request=>
+    deps.operations.operatorChoices(requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId,request.body));
   server.get('/api/v1/whatsapp/composer-draft', (request, reply) => {
     reply.header('cache-control', 'no-store');
     return deps.operations.operatorComposerDraft(request.query, requireAuthenticatedPrincipal(authenticatedPrincipals, request).operatorId);
@@ -655,8 +661,8 @@ function createControlReadCoordinator(catalog: ControlCatalogService) {
       const descriptors = allDescriptors
         .filter((control) => query.runtimeBindingId || !controlRequiresRuntime(control))
         .filter((control) => integrationControlIds.has(control.id) || !query.pluginId || (
-          control.storage.kind === 'message-catalog' ? (control.storage.pluginId ?? control.storage.namespace) === query.pluginId : control.plane === 'plugin-scope-config' && (
-            control.storage.kind === 'plugin-scope-config'
+          control.storage.kind === 'message-catalog' ? (control.storage.pluginId ?? control.storage.namespace) === query.pluginId : control.plane === 'plugin-profile-config' && (
+            control.storage.kind === 'plugin-profile-config'
               ? control.storage.pluginId === query.pluginId
               : control.id.startsWith(`plugin.${query.pluginId}.`)
           )
@@ -741,7 +747,7 @@ function requestHeaderValue(request: FastifyRequest, name: string): string {
 function controlRequiresRuntime(control: ControlDescriptor): boolean {
   return control.storage.kind === 'message-catalog' || control.storage.kind === 'runtime-binding-config' ||
     (control.storage.kind === 'runtime-setting' && !isPlatformTransportSetting(control.storage.key)) ||
-    control.storage.kind === 'plugin-scope-config';
+    control.storage.kind === 'plugin-profile-config';
 }
 
 async function selectedLifecycleEnvFile(accountRuntimes: OperatorConsoleAccountRuntimeService, body: unknown): Promise<string> {

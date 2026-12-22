@@ -1,6 +1,6 @@
 /**
- * Core API 0.3.25. A short member guide for one scope, rendered by the host from the same help data as
- * `/help`: only commands an ordinary member of that scope can use, in the identity's language.
+ * Core API 0.3.25. A short member guide for one unit, rendered by the host from the same help data as
+ * `/help`: only commands an ordinary member of that unit can use, in the identity's language.
  */
 export interface PluginNewcomerGuideInput {
   /** Stable help topic identifiers for change detection, independent of the member's language. */

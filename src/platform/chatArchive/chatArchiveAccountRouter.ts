@@ -17,7 +17,7 @@ export interface ChatArchivePeer {
  * The archive site serves units of more than one account (USER 12-14: "Archive serves GIZ's units too"). Each
  * ChatArchiveWebService reads one account, so this routes a request by its unit: the catalog merges every account's
  * units, a unit's request goes to the account that holds the unit, and personal chats stay with the primary account.
- * A peer that fails never takes the primary's answer away (USER 12-14: unrelated scopes must never block access).
+ * A peer that fails never takes the primary's answer away (USER 12-14: unrelated units must never block access).
  */
 export function routedChatArchiveReader(input: {
   primary: ChatArchiveReader;
@@ -54,10 +54,10 @@ export function routedChatArchiveReader(input: {
         if (first?.status === 'rejected') throw first.reason;
         return first!.value;
       }
-      const scopes = new Map<string, { id: string; name: string }>();
-      for (const catalog of catalogs) for (const scope of catalog?.scopes ?? []) if (!scopes.has(scope.id)) scopes.set(scope.id, scope);
+      const units = new Map<string, { id: string; name: string }>();
+      for (const catalog of catalogs) for (const unit of catalog?.units ?? []) if (!units.has(unit.id)) units.set(unit.id, unit);
       return { kind: 'json', body: { schemaVersion: 1,
-        scopes: [...scopes.values()].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)),
+        units: [...units.values()].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)),
         personal: { available: primaryCatalog?.personal.available ?? false } } };
     }
   };

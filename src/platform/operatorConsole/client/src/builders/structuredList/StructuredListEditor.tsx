@@ -1,3 +1,6 @@
+import { dateVariables } from '../../components/templateDates';
+import { PictureContext, Walkthrough, WalkContext } from './FlowTools';
+import { PictureBuilder } from '../PictureBuilder';
 import { useFeedback, Alert, Button, Accordion, Empty, RecordList, DialogPanel, ConfirmAction, ComboBox, Space, Tag, BodyText, ListRow } from "#ui";
 import { RequiresGate } from '../../components/PluginRequirements';
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
@@ -259,7 +262,20 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   const trusted = Boolean(ownDraftCaps) || (sameAsSaved && props.savedCapabilities.size > 0);
   // A wording edit refreshes labels in place. A different source, rule, sample or profile must supply its own records.
   const sameScopeCaps = draftCaps?.scope === scope ? draftCaps.map : sameSavedScope ? props.savedCapabilities : emptyCapabilities;
-  const capabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint ? sameScopeCaps : props.savedCapabilities);
+  const rawCapabilities = ownDraftCaps?.map ?? (layout.draftSamples && draftEndpoint ? sameScopeCaps : props.savedCapabilities);
+  // Text edits do not fetch fresh capabilities. Resolve per-occurrence formats for validation and timeline previews here.
+  const capabilities = useMemo(() => {
+    let expanded: Capabilities | undefined;
+    for (const site of sites) {
+      if (site.field.kind !== 'template') continue;
+      const key = capabilityKey([...site.dataPath, '$text']);
+      const caps = rawCapabilities.get(key);
+      if (!caps) continue;
+      const variables = dateVariables(caps.variables, stringValue(structuredGet(site.owner, site.field.path)));
+      if (variables !== caps.variables) (expanded ??= new Map(rawCapabilities)).set(key, {...caps,variables});
+    }
+    return expanded ?? rawCapabilities;
+  }, [sites,rawCapabilities]);
   // 12-11: while a changed rule, sample or structure waits for its own field data, the fields keep this item's last data
   // in place, disabled (a rule editor that turned into a loading line or raw text moved the page).
   const lastTrusted = useRef<{ owner: string; item: Item; map: Capabilities } | undefined>(undefined);
@@ -299,18 +315,18 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   const priorItem = prior?.item ?? (savedItem && savedIndex === selected ? savedItem : undefined);
   const priorCaps = prior?.map ?? props.savedCapabilities;
   // A wording edit (same scope) keeps the answer it has: only a different rule, sample, structure or profile waits.
-  const waitingForScope = Boolean(layout.draftSamples && draftEndpoint && !ownDraftCaps && draftCaps?.scope !== scope
+  const waitingForUnit = Boolean(layout.draftSamples && draftEndpoint && !ownDraftCaps && draftCaps?.scope !== scope
     && (!sameSavedScope || !props.savedCapabilities.size));
   const pendingAnswers = useMemo(() => {
-    if (!waitingForScope || !priorItem || !requestItem) return [];
+    if (!waitingForUnit || !priorItem || !requestItem) return [];
     const retained = unchangedTimelineAnswers(layout, structuredPrune(priorItem, allFields), requestItem, prior?.samples ?? {}, sampleAnswers);
     return itemVariables(fieldSites(layout, priorItem, selected, configPath), priorCaps).filter(variable => retained.has(variable.token));
-  }, [waitingForScope, priorItem, requestItem, requestSignature, layout, allFields, prior, selected, configPath, priorCaps]);
+  }, [waitingForUnit, priorItem, requestItem, requestSignature, layout, allFields, prior, selected, configPath, priorCaps]);
   // Keep the prompt toolbar and its earlier-answer chips on the same row while its rule refreshes.
   // Picker options and record-specific fields still come from the matching response.
   const pendingFields = useMemo((): Capabilities => {
     const texts: Capabilities = new Map();
-    if (!waitingForScope || !priorItem) return texts;
+    if (!waitingForUnit || !priorItem) return texts;
     const tokens = new Set(pendingAnswers.map(variable => variable.token));
     const previousSites = new Map(fieldSites(layout, priorItem, selected, configPath).map(site => [capabilityKey(site.dataPath), site]));
     for (const site of sites) {
@@ -341,8 +357,8 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
         mentions: caps.mentions, dialect: caps.dialect, activation: caps.activation, maxLength: caps.maxLength, surface: caps.surface });
     }
     return texts;
-  }, [waitingForScope, priorItem, pendingAnswers, layout, selected, configPath, sites, priorCaps]);
-  const availableVariables = waitingForScope ? pendingAnswers : variables;
+  }, [waitingForUnit, priorItem, pendingAnswers, layout, selected, configPath, sites, priorCaps]);
+  const availableVariables = waitingForUnit ? pendingAnswers : variables;
   const display = useMemo(() => {
     const sampleFields = sampleVariables.length ? sampleVariables : availableVariables;
     const label = sampleVariableLabeler(sampleFields, sample);
@@ -419,7 +435,25 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   }, [dirty]);
 
   const edit = (change: (current: Item[]) => Item[]) => { setError(''); setServerIssues([]); setDraft(change); };
-  const update = (next: Item) => edit((current) => current.map((row, index) => index === selected ? next : row));
+  const [testing,setTesting]=useState(false);
+  const [active,setActive]=useState<number>();
+  const history=useRef<{past:Item[];future:Item[]}>({past:[],future:[]});
+  useEffect(()=>{history.current={past:[],future:[]};setTesting(false);setActive(undefined);},[draftKey]);
+  const walkUrl=endpointUrl(props.endpoints.walkthrough,props.context);
+  const tools=asRecord(item?.flowTools);
+  const picture=asRecord(tools.picture);
+  const path=/^[a-zA-Z][a-zA-Z0-9_]*$/.test(stringValue(picture.path))?stringValue(picture.path):'';
+  const upgrade=asRecord(tools.upgrade);
+  const changes=asRecord(upgrade.changes);
+  const replace=(next:Item)=>edit(current=>current.map((row,index)=>index===selected?next:row));
+  const update=(next:Item)=>{
+    if(item && walkUrl) {history.current.past=[...history.current.past.slice(-49),item]; history.current.future=[];}
+    replace(next);
+  };
+  const travel=(from:'past'|'future')=>{
+    const next=history.current[from].pop();
+    if(item && next){history.current[from==='past'?'future':'past'].push(item);replace({...next,serial:item.serial});}
+  };
   // New items remember the item that was open, so Discard changes returns to it.
   const origins = useRef(new Map<string, string>());
   const add = () => {
@@ -463,7 +497,7 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
   };
   const variablesList = layout.item.variables;
   const context: StructuredEditorContextValue = { builder: props, endpoints: props.endpoints, capabilities: display.capabilities, issues: issueMap, focus,
-    ...(waitingForScope ? { pendingAnswers: display.pendingAnswers, pendingFields: display.pendingFields } : {}),
+    ...(waitingForUnit ? { pendingAnswers: display.pendingAnswers, pendingFields: display.pendingFields } : {}),
     ...(heldFields.size ? { heldFields: display.heldFields } : {}),
     ...(layout.draftSamples && draftEndpoint && !trusted ? {
       loadingFields: capabilityError !== requestSignature,
@@ -532,7 +566,29 @@ export function StructuredListBody(props: OperatorControlBuilderProps & {
         newEntries={newEntries > 0} onReview={showFeedback} />
       {effectsToReview.length ? <Alert tone="warning" withIcon title="Review changes to automatic actions before saving"
         detail={<ul>{effectsToReview.map(({ label, action, impact }, index) => <li key={index}><strong>{label} · {action}.</strong> {impact}</li>)}</ul>} /> : null}
-      {body}
+      {item && walkUrl && item.flowTools ? <>
+        <Space wrap>
+          <Button onClick={()=>setTesting(!testing)}>{testing?'Close test':'Test conversation'}</Button>
+          <Button disabled={!history.current.past.length} onClick={()=>travel('past')}>Undo</Button>
+          <Button disabled={!history.current.future.length} onClick={()=>travel('future')}>Redo</Button>
+          <ConfirmAction title={stringValue(tools.presetConfirm)} confirm={{onPress:()=>update({...item,...asRecord(tools.preset)})}}>
+            <Button>{stringValue(tools.presetName)}</Button>
+          </ConfirmAction>
+        </Space>
+        {tools.upgrade?<details><summary>Review proposed changes</summary>
+          {upgrade.ambiguous?<Alert tone="warning" title="Custom content needs manual review. Your messages are unchanged."/>:<Button onClick={()=>update({...item,...changes})}>Apply proposed changes</Button>}
+          <strong>Before</strong><pre>{stringValue(upgrade.before)}</pre>
+          <strong>After</strong><pre>{stringValue(changes.template)}</pre>
+          <strong>Additional message</strong><pre>{stringValue(changes.subgroupMessage)}</pre>
+        </details>:null}
+        <PictureContext.Provider value={{stage:stringValue(picture.stage),picker:path && item[stringValue(picture.enabled)] && item[stringValue(picture.mode)]==='custom'?<PictureBuilder {...props}
+            inlinePath={path} config={{[path]:item[stringValue(picture.value)]}}
+            inlineEndpoints={{icons:props.endpoints.pictureIcons!,upload:props.endpoints.pictureUpload!,photo:props.endpoints.picturePhoto!}}
+            onConfigSaved={config=>update({...item,[stringValue(picture.value)]:config[path]})}/>:null}}>
+        <div className={testing?'flow-split':''}><WalkContext.Provider value={testing?active:undefined}><div>{body}
+        </div></WalkContext.Provider>
+        {testing?<Walkthrough item={item} url={walkUrl} active={setActive} close={()=>setTesting(false)}/>:null}</div></PictureContext.Provider>
+      </>:body}
       {props.singleItem?.footer(dirty || saving)}
       {error || blocking.length > 0 || newEntries > 0 ? <div ref={feedback} tabIndex={-1} aria-label="Save details">
         {error ? <Alert tone="error" withIcon title="Not saved. Your changes are kept."

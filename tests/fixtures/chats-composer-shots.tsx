@@ -63,7 +63,7 @@ const bots = [
   { runtimeBindingId: 'mara', label: 'Mara', whatsAppSessionId: 'mara', whatsAppAccountId: 'mara', whatsAppAccountDisplayName: 'Mara', running: true, whatsAppSessionState: pendingScenario === 'restarting' ? 'STARTING' : 'READY', crew: { role: 'employer', crewId: 'crew-1', employerBindingId: 'mara' } },
   { runtimeBindingId: 'gil', label: 'Gil', whatsAppSessionId: 'gil', whatsAppAccountId: 'account-gil', whatsAppAccountDisplayName: 'Gil', running: true, crew: { role: 'worker', crewId: 'crew-1', employerBindingId: 'mara' } },
   { runtimeBindingId: 'desk', label: 'Helpdesk', whatsAppSessionId: 'desk', whatsAppAccountId: 'desk', whatsAppAccountDisplayName: 'Helpdesk', running: false },
-  ...BIG.map(([id, name], index) => ({ runtimeBindingId: id, label: name, whatsAppSessionId: id, whatsAppAccountId: id, whatsAppAccountDisplayName: name, running: index !== 4,
+  ...BIG.filter(() => !new URLSearchParams(location.search).has('smallRoster')).map(([id, name], index) => ({ runtimeBindingId: id, label: name, whatsAppSessionId: id, whatsAppAccountId: id, whatsAppAccountDisplayName: name, running: index !== 4,
     crew: { role: index ? 'worker' : 'employer', crewId: 'crew-2', employerBindingId: 'ria' } }))
 ];
 
@@ -108,7 +108,8 @@ const items: InboxItem[] = [
   { type: 'chat', chat: person('351910000310', 'Duarte Silva') },
   { type: 'chat', chat: person('351910000555', 'Inês Rocha') }
 ];
-const inboxBots = [{ bindingId: 'mara', name: 'Mara', standing: 'employer' as const }, { bindingId: 'gil', name: 'Gil', standing: 'worker' as const }];
+const longNames = new URLSearchParams(location.search).has('longNames');
+const inboxBots = [{ bindingId: 'mara', name: longNames ? 'Magnélson' : 'Mara', standing: 'employer' as const }, { bindingId: 'gil', name: longNames ? 'Giz.ela' : 'Gil', standing: 'worker' as const }];
 const allChats = items.flatMap(item => item.type === 'chat' ? [item.chat] : [item.community.root, ...item.community.children, ...item.community.former.flatMap(g => g.chats)]);
 const liveOrganization: InboxOrganization = {
   favouritesAvailable: true, listsAvailable: true,
@@ -270,7 +271,7 @@ function managedUnit(id: string, name: string, kind: ManagedUnit['kind'], profil
     id, name, kind, rootChatId, responsible: 'Mara + Gil', gaps: 0,
     chats: chatIds.map(chatId => ({ id: chatId, chatId, unitId: id, name: allChats.find(chat => chat.id === chatId)?.title ?? name,
       origin: chatId === rootChatId ? 'ROOT' : 'GOVERNOR_DERIVED', derivedByPluginId: null, createdAt: new Date(at(0)), updatedAt: new Date(at(0)) })),
-    owner: { unitId: id, revision: 1, crewId: 'crew-1', soloBotId: null, publicName: null, acceptStrangers: false, defaultProfileId: profileId, specialists: [] },
+    owner: { unitId: id, revision: 1, privateReadReceipts: false, groupReadReceipts: false, crewId: 'crew-1', soloBotId: null, publicName: null, acceptStrangers: false, defaultProfileId: profileId, specialists: [] },
     members: inboxBots.map(bot => ({ botId: bot.bindingId, name: bot.name, bindingId: bot.bindingId, ready: true, specialist: false,
       profileId, gaps: 0, coverage: [] })),
     profiles: [{ id: profileId, name, importedFrom: null, retired: false }]
@@ -417,7 +418,9 @@ if (composerShot?.startsWith('recorder-')) {
   const ok = (value: unknown) => new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
   if (path === '/emojiData.json') return localFetch(url, opts);
   if (path === '/api/v1/accounts') return ok(accountsData);
-  if (path === '/api/v1/bots') return ok(directory);
+  if (path === '/api/v1/bots') return ok({ ...directory, bots: bots.map(bot => ({
+    id: bot.runtimeBindingId, name: bot.label, avatar: picture, whatsAppAccountId: bot.whatsAppAccountId
+  })) });
   if (path === '/api/v1/operator-console/overview') return ok(overview);
   if (path === '/api/v1/operator-console/chat-notification-preferences') {
     if (opts.method === 'PATCH') notificationPreferences = { ...notificationPreferences, ...body };
@@ -511,7 +514,7 @@ if (composerShot?.startsWith('recorder-')) {
       html = html.replace(`data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="false"`,
         `data-archive-poll-option-key="${key}" data-archive-poll-option-name="${name}" data-archive-poll-selected="${phaseVote.includes(name)}"`);
     }
-    return ok({ schemaVersion: 1, html, total: source.total, ...(headerPhase ? { mediaTotal: 1 } : {}),
+    return ok({ schemaVersion: 1, html, total: u.searchParams.get('mediaOnly') === 'true' ? 1 : source.total, ...(headerPhase ? { mediaTotal: 1 } : {}),
       pageInfo: { nextCursor: null, hasNextPage: false, snapshot: at(0) } });
   }
   if (phase && path.startsWith('/api/v1/chat/archive/messages/')) return ok(phaseDetail(decodeURIComponent(path.split('/').at(-1) ?? '')));
@@ -594,10 +597,11 @@ if (composerShot?.startsWith('recorder-')) {
   if (path === '/api/v1/chat/archive/messages') return ok({ items: [] });
   if (path === '/api/v1/groups/tree') return ok({ ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings: [], selectedBinding: null, lifecycle: [], historicalRelationships: [] });
   if (path === '/api/v1/groups/walk-root%40g.us/live') return ok({ status: null, metadata: { displayName: 'Walking club' },
+    linkedGroups: walking.community.children.map(chat => ({ chatId: chat.id, displayName: chat.title, isCommunityAnnounce: chat.role === 'announcement' })),
     participants: [], nativeControls: { targetKind: 'community', controls: [], role: { evidence: [] } } });
   if (path.startsWith('/api/v1/groups/') && path.endsWith('/live')) return ok({ status: null, metadata: { displayName: 'Saturday walks', raw: { description: 'Walks every Saturday. Meeting points in the pinned message.' } },
     participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, identityId: `member-${i}`, isAdmin: i < 3 })),
-    nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
+    capabilities: { botIsMember: true }, nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
   if (path === '/api/v1/whatsapp/contacts') return ok({ rows: [
     { wid: '351910000201@s.whatsapp.net', displayName: 'Rita Alves' },
     { wid: '351910000202@lid', displayName: 'Tomás Pereira', aliases: ['351910000202@s.whatsapp.net'] },

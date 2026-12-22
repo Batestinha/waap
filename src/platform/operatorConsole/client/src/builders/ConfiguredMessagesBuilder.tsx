@@ -148,11 +148,11 @@ function SavedTextEditor(props: OperatorControlBuilderProps & { automatic: boole
     const control = props.controls.find(row => {
         const storage = row.descriptor.storage;
         return storage.kind === 'message-catalog' ? row.descriptor.id === props.control.descriptor.id
-          : storage.kind === 'plugin-scope-config' && storage.path.split('.').every((part, index) => part === path[index]);
+          : storage.kind === 'plugin-profile-config' && storage.path.split('.').every((part, index) => part === path[index]);
       });
     try {
-      if (!control || !['plugin-scope-config', 'message-catalog'].includes(control.descriptor.storage.kind)) throw new Error('No editable control owns this message.');
-      const rootLength = control.descriptor.storage.kind === 'plugin-scope-config' ? control.descriptor.storage.path.split('.').length : 1;
+      if (!control || !['plugin-profile-config', 'message-catalog'].includes(control.descriptor.storage.kind)) throw new Error('No editable control owns this message.');
+      const rootLength = control.descriptor.storage.kind === 'plugin-profile-config' ? control.descriptor.storage.path.split('.').length : 1;
       const fieldGuards: Array<{ path: Array<string | number>; expectedValue: string }> = [];
       for (let index = rootLength; index < path.length; index += 1) {
         if (typeof path[index] !== 'number') continue;

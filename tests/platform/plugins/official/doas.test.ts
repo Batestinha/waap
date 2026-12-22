@@ -81,7 +81,7 @@ describe('official.doas', () => {
       audit: { record: vi.fn().mockResolvedValue(undefined) },
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([])
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([])
     } as never);
     const registered = registrations[0]?.methods;
     const registeredPrivate = registrations[1]?.methods;
@@ -739,7 +739,7 @@ describe('official.doas', () => {
       ephemeralStore: new MemoryPluginEphemeralStore('official.doas.private-test'),
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'event@g.us',
@@ -812,7 +812,7 @@ describe('official.doas', () => {
       ephemeralStore: new MemoryPluginEphemeralStore('official.doas.private-rejection-test'),
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'event@g.us',
@@ -891,7 +891,7 @@ describe('official.doas', () => {
       ephemeralStore: new MemoryPluginEphemeralStore('official.doas.private-receipt-test'),
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'event@g.us',
@@ -1083,7 +1083,7 @@ describe('official.doas', () => {
       audit: { record: vi.fn().mockResolvedValue(undefined) },
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
@@ -1127,7 +1127,7 @@ describe('official.doas', () => {
       audit: { record: vi.fn().mockResolvedValue(undefined) },
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
@@ -1170,7 +1170,7 @@ describe('official.doas', () => {
     const transport = Object.assign(new MockTransportAdapter(), {
       getPollSendReceipt: receiptRead
     });
-    const coveredGroupsForScope = vi.fn().mockResolvedValue([{
+    const coveredGroupsForUnit = vi.fn().mockResolvedValue([{
       unitId: 'scope-1',
       groupId: 'authorized-group-id',
       groupWid: 'authorized@g.us',
@@ -1181,7 +1181,7 @@ describe('official.doas', () => {
       audit: { record: vi.fn().mockResolvedValue(undefined) },
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope
+      coveredGroupsForUnit
     } as never)[0];
     const publish = registration!.methods.find((method) => method.name === 'publish')!;
     const reconcile = registration!.methods.find((method) => method.name === 'reconcilePoll')!;
@@ -1231,7 +1231,7 @@ describe('official.doas', () => {
     });
     expect(transport.sentMessages).toEqual([]);
 
-    coveredGroupsForScope.mockResolvedValueOnce([{
+    coveredGroupsForUnit.mockResolvedValueOnce([{
       unitId: 'scope-1',
       groupId: 'authorized-group-id',
       groupWid: 'authorized@g.us',
@@ -1247,7 +1247,7 @@ describe('official.doas', () => {
     });
     expect(transport.sentMessages).toEqual([]);
 
-    coveredGroupsForScope.mockRejectedValueOnce(new Error('scope registry unavailable'));
+    coveredGroupsForUnit.mockRejectedValueOnce(new Error('scope registry unavailable'));
     await expect(Promise.resolve().then(() => publish.handler({
       groupWid: 'authorized@g.us',
       question: 'Climbing?',
@@ -1325,7 +1325,7 @@ describe('official.doas', () => {
       audit,
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
@@ -1389,7 +1389,7 @@ describe('official.doas', () => {
       audit,
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn().mockResolvedValue([{
+      coveredGroupsForUnit: vi.fn().mockResolvedValue([{
         unitId: 'scope-1',
         groupId: 'group-id',
         groupWid: 'group@g.us',
@@ -1450,7 +1450,7 @@ describe('official.doas', () => {
       audit,
       enabledFor: vi.fn().mockResolvedValue(true),
       configFor: vi.fn().mockResolvedValue({ enabled: true }),
-      coveredGroupsForScope: vi.fn(async () => {
+      coveredGroupsForUnit: vi.fn(async () => {
         await groupLookup;
         return [{
           unitId: 'scope-1',

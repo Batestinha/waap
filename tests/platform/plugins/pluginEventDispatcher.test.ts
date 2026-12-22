@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { I18nService } from '../../../src/platform/i18n';
-import { withScopeClockContext } from '../../../src/platform/governance/scopes/scopeClockContext';
+import { withUnitClockContext } from '../../../src/platform/governance/scopes/unitClockContext';
 import { logger } from '../../../src/platform/logging/logger';
 import { PluginEventDispatcher } from '../../../src/platform/pluginRuntime/runtime/pluginEventDispatcher';
 import { PluginServiceRegistry } from '../../../src/platform/pluginRuntime/runtime/pluginServiceRegistry';
@@ -44,13 +44,13 @@ describe('PluginEventDispatcher', () => {
     const dispatcher = dispatcherFor({ plugins: [plugin(owner, [], {})], manager, actionExecutor: actionExecutorMock() });
     const context = dispatcher.runtimeContextForPlugin(owner);
     const input = { text: 'Original wording', sourceLocale: 'en', targetLocale: 'en' };
-    await expect(context.i18n.translateText(input)).resolves.toEqual({ kind: 'unavailable', reason: 'scope' });
-    await expect(withScopeClockContext({ unitId: 'scope-1' }, () => context.i18n.translateText(input)))
+    await expect(context.i18n.translateText(input)).resolves.toEqual({ kind: 'unavailable', reason: 'unit' });
+    await expect(withUnitClockContext({ unitId: 'scope-1' }, () => context.i18n.translateText(input)))
       .resolves.toEqual({ kind: 'translated', text: input.text });
     expect(manager.isEnabled).toHaveBeenLastCalledWith(owner, 'scope-1');
     manager.isEnabled.mockResolvedValueOnce(false);
-    await expect(withScopeClockContext({ unitId: 'other-scope' }, () => context.i18n.translateText(input)))
-      .resolves.toEqual({ kind: 'unavailable', reason: 'scope' });
+    await expect(withUnitClockContext({ unitId: 'other-scope' }, () => context.i18n.translateText(input)))
+      .resolves.toEqual({ kind: 'unavailable', reason: 'unit' });
   });
 
   it('reports only the plugin’s catalog slots with effective attachments in an enabled scope', async () => {
@@ -969,26 +969,26 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
-  it('tells subscribed plugins that a scope moved to this account (onScopeTransfer)', async () => {
-    const onScopeTransfer = vi.fn(async () => [{ type: 'message.sendText' as const, chatId: 'group@g.us', text: 'hi' }]);
+  it('tells subscribed plugins that a scope moved to this account (onUnitTransfer)', async () => {
+    const onUnitTransfer = vi.fn(async () => [{ type: 'message.sendText' as const, chatId: 'group@g.us', text: 'hi' }]);
     const skipped = vi.fn();
     const actionExecutor = actionExecutorMock();
     const dispatcher = dispatcherFor({
       plugins: [
-        plugin('onboarding.plugin', ['scope.transferred'], { onScopeTransfer }),
-        plugin('other.plugin', ['message'], { onScopeTransfer: skipped })
+        plugin('onboarding.plugin', ['unit.transferred'], { onUnitTransfer }),
+        plugin('other.plugin', ['message'], { onUnitTransfer: skipped })
       ],
       manager: managerMock({ enabled: { 'onboarding.plugin': true, 'other.plugin': true } }),
       actionExecutor
     });
 
-    await dispatcher.dispatchScopeTransfer({
+    await dispatcher.dispatchUnitTransfer({
       unitId: 'scope-1', transferId: 'transfer-1', fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag',
       fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag',
       transferredAt: new Date('2026-12-01T12:00:00.000Z'), receivedAt: new Date('2026-12-01T12:00:05.000Z')
     });
 
-    expect(onScopeTransfer).toHaveBeenCalledWith(expect.objectContaining({
+    expect(onUnitTransfer).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'onboarding.plugin', unitId: 'scope-1', transferId: 'transfer-1',
       fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag', fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag'
     }));
@@ -1464,19 +1464,19 @@ describe('PluginEventDispatcher', () => {
   });
 
   it('dispatches group scope coverage events to subscribed plugins', async () => {
-    const onGroupScopeCovered = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'covered' }]);
+    const onGroupUnitCovered = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'covered' }]);
     const skipped = vi.fn();
     const actionExecutor = actionExecutorMock();
     const dispatcher = dispatcherFor({
       plugins: [
-        plugin('coverage.plugin', ['group.scope.covered'], { onGroupScopeCovered }),
-        plugin('message.plugin', ['message'], { onGroupScopeCovered: skipped })
+        plugin('coverage.plugin', ['group.unit.covered'], { onGroupUnitCovered }),
+        plugin('message.plugin', ['message'], { onGroupUnitCovered: skipped })
       ],
       manager: managerMock({ enabled: { 'coverage.plugin': true, 'message.plugin': true } }),
       actionExecutor
     });
 
-    await dispatcher.dispatchGroupScopeCovered({
+    await dispatcher.dispatchGroupUnitCovered({
       unitId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -1491,7 +1491,7 @@ describe('PluginEventDispatcher', () => {
       newManagementMode: 'MANAGE'
     });
 
-    expect(onGroupScopeCovered).toHaveBeenCalledWith(expect.objectContaining({
+    expect(onGroupUnitCovered).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'coverage.plugin',
       unitId: 'scope-1',
       groupId: 'group-1',
@@ -1535,9 +1535,9 @@ describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () 
 
   it('delivers a message in the one context whose profile enables the plugin', async () => {
     const seen: Array<{ unitId: string; privateContext: unknown; clock: unknown }> = [];
-    const { currentScopeClockContext } = await import('../../../src/platform/governance/scopes/scopeClockContext');
+    const { currentUnitClockContext } = await import('../../../src/platform/governance/scopes/unitClockContext');
     const onMessage = vi.fn(async (event: { unitId: string; privateContext?: unknown }) => {
-      seen.push({ unitId: event.unitId, privateContext: event.privateContext, clock: currentScopeClockContext(event.unitId) });
+      seen.push({ unitId: event.unitId, privateContext: event.privateContext, clock: currentUnitClockContext(event.unitId) });
       return [];
     });
     const manager = profileManager({ 'events.plugin': ['p-g5'] });

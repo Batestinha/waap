@@ -570,7 +570,7 @@ function requirePollPublishNotAborted(signal: AbortSignal | undefined, deps: { l
 async function requireAuthorizedServiceGroup(
   requestedGroupWid: string,
   call: PluginServiceCallContext,
-  context: Pick<PluginServiceRegistrationContext, 'coveredGroupsForScope'>,
+  context: Pick<PluginServiceRegistrationContext, 'coveredGroupsForUnit'>,
   options: { allowOutsideScope?: boolean | undefined } = {}
 ): Promise<{
   groupId: string;
@@ -588,7 +588,7 @@ async function requireAuthorizedServiceGroup(
       'delivery_rejected'
     );
   }
-  if (!context.coveredGroupsForScope) {
+  if (!context.coveredGroupsForUnit) {
     throw new TransportDeliveryError(
       'Host poll scope-to-group authorization is unavailable.',
       'not_sent',
@@ -596,10 +596,10 @@ async function requireAuthorizedServiceGroup(
     );
   }
   let coveredGroups: Awaited<ReturnType<NonNullable<
-    PluginServiceRegistrationContext['coveredGroupsForScope']
+    PluginServiceRegistrationContext['coveredGroupsForUnit']
   >>>;
   try {
-    coveredGroups = await context.coveredGroupsForScope(call.unitId);
+    coveredGroups = await context.coveredGroupsForUnit(call.unitId);
   } catch (error) {
     if (options.allowOutsideScope && error instanceof UnknownScopeError) {
       return { outsideScope: 'scope-deleted' };
@@ -637,7 +637,7 @@ function parseHostConfig(input: Record<string, unknown>): { enabled: boolean } {
 
 type HostPollCapabilityContext = Pick<PluginServiceRegistrationContext,
   'pluginId' | 'manifest' | 'platform' | 'audit' | 'logger' | 'ephemeralStore' |
-  'enabledFor' | 'coveredGroupsForScope' | 'resolveStableIdentityById' |
+  'enabledFor' | 'coveredGroupsForUnit' | 'resolveStableIdentityById' |
   'resolveIdentityAddress' | 'getCurrentBotWid' | 'getGroupParticipants'>;
 
 /** Scoped host capability shared by installed plugins; no doas instance is required. */

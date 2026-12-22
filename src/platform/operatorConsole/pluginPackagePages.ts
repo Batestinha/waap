@@ -26,12 +26,12 @@ export function pluginPackageModuleManifest(input: {
   pluginDescription: string;
   operatorConsole: PluginOperatorConsoleMetadata;
   bundledControls?: ControlDescriptor[];
-  scopeClock?: { timezoneConfigPaths: string[] } | undefined;
+  unitClock?: { timezoneConfigPaths: string[] } | undefined;
   messageNamespace?: string | undefined;
   configuredMessages?: boolean | undefined;
 }): OperatorConsoleModuleManifest | null {
   const metadata = input.operatorConsole;
-  const controls: Array<Pick<ControlDescriptor, 'id' | 'section' | 'order' | 'ui'>> = input.bundledControls ? [...input.bundledControls] : metadata.controls.filter(control => !input.scopeClock?.timezoneConfigPaths.includes(control.path)).map(control => ({
+  const controls: Array<Pick<ControlDescriptor, 'id' | 'section' | 'order' | 'ui'>> = input.bundledControls ? [...input.bundledControls] : metadata.controls.filter(control => !input.unitClock?.timezoneConfigPaths.includes(control.path)).map(control => ({
     ...control, id: control.id ?? `plugin.${input.pluginId}.${control.path}`, section: control.section ?? input.pluginName
   }));
   if (input.messageNamespace && !input.configuredMessages) controls.push(messageCatalogControl(input.messageNamespace, input.pluginId));

@@ -130,27 +130,27 @@ export type FlowStepInputHandlerResult =
   /** Core API 0.3.89 renders the current step again when `reprompt` is set. */
   | { status: 'error'; state?: FlowState | undefined; reply: string; reprompt?: true | undefined };
 
-export interface FlowScopeChoice {
+export interface FlowUnitChoice {
   /** Stable opaque identifier used by the owning feature. */
   id: string;
   label: string;
-  /** One logical choice may resolve to more than one effective scope. */
+  /** One logical choice may resolve to more than one effective unit. */
   unitIds: string[];
-  /** True for pseudo-scopes such as Chat Archive's Other conversations. */
-  includesUnscoped?: boolean | undefined;
+  /** True for pseudo-units such as Chat Archive's Other conversations. */
+  includesUnmanaged?: boolean | undefined;
 }
 
-export interface FlowScopeSelection {
+export interface FlowUnitSelection {
   choiceIds: string[];
   unitIds: string[];
-  includesUnscoped: boolean;
+  includesUnmanaged: boolean;
   selectedAll: boolean;
 }
 
-export interface FlowScopeDisambiguation {
+export interface FlowUnitDisambiguation {
   stepId: string;
   selection: 'single' | 'multiple';
-  choicesForState(state: FlowState): FlowScopeChoice[];
+  choicesForState(state: FlowState): FlowUnitChoice[];
   /** All is legal only for multiple selection and is always exclusive. */
   allOption?: { id: string; label: string } | undefined;
 }
@@ -172,8 +172,8 @@ export interface FlowDefinition {
   completionOutput?: FlowOutput | ((state: FlowState) => FlowOutput | undefined) | undefined;
   completionAction?: ((state: FlowState) => FlowCompletionAction | undefined) | undefined;
   steps: Record<string, FlowStep>;
-  /** Metadata used by FlowEngine to own scope selection and session binding. */
-  scopeDisambiguation?: FlowScopeDisambiguation | undefined;
+  /** Metadata used by FlowEngine to own unit selection and session binding. */
+  unitDisambiguation?: FlowUnitDisambiguation | undefined;
 }
 
 export interface FlowNavigationCheckpoint {

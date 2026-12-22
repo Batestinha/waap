@@ -184,7 +184,7 @@ export class PluginRuntimeLoader {
       pluginId: packageManifest.pluginId,
       pluginName: packageManifest.name,
       operatorConsole: packageManifest.operatorConsole,
-      scopeClock: packageManifest.scopeClock
+      unitClock: packageManifest.unitClock
     }));
     return {
       plugin,

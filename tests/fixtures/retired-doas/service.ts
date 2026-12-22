@@ -411,7 +411,7 @@ function isPrivateDeliveryChatId(chatId: string): boolean {
 async function requireAuthorizedServiceGroup(
   requestedGroupWid: string,
   call: PluginServiceCallContext,
-  context: Pick<PluginServiceRegistrationContext, 'coveredGroupsForScope'>
+  context: Pick<PluginServiceRegistrationContext, 'coveredGroupsForUnit'>
 ): Promise<{
   groupId: string;
   groupWid: string;
@@ -428,7 +428,7 @@ async function requireAuthorizedServiceGroup(
       'delivery_rejected'
     );
   }
-  if (!context.coveredGroupsForScope) {
+  if (!context.coveredGroupsForUnit) {
     throw new TransportDeliveryError(
       'Doas poll scope-to-group authorization is unavailable.',
       'not_sent',
@@ -436,10 +436,10 @@ async function requireAuthorizedServiceGroup(
     );
   }
   let coveredGroups: Awaited<ReturnType<NonNullable<
-    PluginServiceRegistrationContext['coveredGroupsForScope']
+    PluginServiceRegistrationContext['coveredGroupsForUnit']
   >>>;
   try {
-    coveredGroups = await context.coveredGroupsForScope(call.unitId);
+    coveredGroups = await context.coveredGroupsForUnit(call.unitId);
   } catch (error) {
     throw new TransportDeliveryError(
       'Doas poll scope-to-group authorization failed before provider delivery began.',

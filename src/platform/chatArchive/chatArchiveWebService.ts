@@ -55,8 +55,8 @@ function preferServingBinding<T extends { chatId: string; runtimeBindingId: stri
   return [...byChat.values()];
 }
 
-interface Grants { scopes: Array<{ id: string; name: string }>; privateAddresses: Map<string, string[]>; identityIds: string[];
-  /** Per scope: groups a suspended viewer belonged to when the suspension started (read as exact membership). */
+interface Grants { units: Array<{ id: string; name: string }>; privateAddresses: Map<string, string[]>; identityIds: string[];
+  /** Per unit: groups a suspended viewer belonged to when the suspension started (read as exact membership). */
   retainedGroupIds?: Map<string, Set<string>> | undefined }
 interface SelectedChat { id: string; chatId: string; runtimeBindingId: string; binding?: { displayName: string | null; account: { displayName: string | null } }; context: string; displayName: string | null; group: { displayName: string; enrollmentStatus: string } | null }
 export type ChatArchiveWebResult = { kind: 'json'; body: ChatArchiveWebJsonResponse } | { kind: 'binary'; buffer: Buffer; mimeType: string; filename: string };
@@ -67,7 +67,7 @@ const notFound = () => new ChatArchiveWebError(404, 'not_found', 'The archive re
 
 export class ChatArchiveWebService {
   private readonly issuer: string;
-  /** Topomare: the deduplicated allowlist. Native: the runtime's live list of account scopes (kept by reference). */
+  /** Topomare: the deduplicated allowlist. Native: the runtime's live list of account units (kept by reference). */
   private readonly allowedUnitIds: readonly string[];
   private readonly identityAddresses: IdentityAddressService;
   private readonly sensitiveMessages: SensitiveMessageSuppressionService;
@@ -78,7 +78,7 @@ export class ChatArchiveWebService {
     db: PrismaClient;
     archive: WebArchiveReader & { forReadBindings?(runtimeBindingIds: readonly string[]): WebArchiveReader };
     exporter: Pick<ChatArchiveExportService, 'exportAuthorizedMessages'>;
-    /** The plugin that owns archive scopes (from the declared chat-archive-access host contract); '' = none. */
+    /** The plugin that owns archive units (from the declared chat-archive-access host contract); '' = none. */
     memberReader?: MemberReader;
     scopePluginId: string;
     externalAccess?: (unitId: string) => Promise<boolean>;
@@ -86,8 +86,8 @@ export class ChatArchiveWebService {
     /** WABP's own archive site: allowedUnitIds is a live list the runtime refreshes, possibly empty at first. */
     liveUnitIds?: boolean | undefined;
     now?: (() => Date) | undefined;
-    currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<readonly string[]>) | undefined;
-    /** Recorded confinements: a confined viewer reaches only the allowed groups of the confined scopes. */
+    currentMemberIdentityIdsForUnit?: ((unitId: string) => Promise<readonly string[]>) | undefined;
+    /** Recorded confinements: a confined viewer reaches only the allowed groups of the confined units. */
     confinements?: ChatReadConfinementSource | undefined;
     /** The retired-subgroups provider (host contract): which of these former chats are retired subgroups of their former community. */
     retiredSubgroups?: ((unitId: string, groups: Array<{ chatId: string; parentId: string; formerParentChatId: string | null;
@@ -99,7 +99,7 @@ export class ChatArchiveWebService {
     this.allowedUnitIds = options.liveUnitIds ? options.allowedUnitIds : [...new Set(options.allowedUnitIds)];
     this.identityAddresses = new IdentityAddressService(options.db);
     this.sensitiveMessages = new SensitiveMessageSuppressionService(options.db, options.runtimeBindingId || 'unbound');
-    if (!options.runtimeBindingId || !options.whatsAppAccountId || (!options.liveUnitIds && !this.allowedUnitIds.length)) throw new Error('Archive requires an explicit account, runtime and workspace scope allowlist.');
+    if (!options.runtimeBindingId || !options.whatsAppAccountId || (!options.liveUnitIds && !this.allowedUnitIds.length)) throw new Error('Archive requires an explicit account, runtime and workspace unit allowlist.');
   }
 
   /** Resolve the same linked viewer and visible history windows used by the website. */
@@ -116,7 +116,7 @@ export class ChatArchiveWebService {
     const viewer = { issuer: actor.issuer, subject: actor.subject, accountId: federatedLinkAccountId(actor) };
     const grants = await this.grants(viewer, now);
     for (const { unitId, chatIds } of requested) {
-      if (!grants.scopes.some(scope => scope.id === unitId)) continue;
+      if (!grants.units.some(unit => unit.id === unitId)) continue;
       const windows = await this.windows({ unitId }, grants, now);
       const visible = new Set(windows.map(window => window.chatId));
       const ids = chatIds.filter(id => visible.has(id));
@@ -154,7 +154,7 @@ export class ChatArchiveWebService {
     const now = this.options.now?.() ?? new Date();
     trace.stage = 'authorization';
     const grants = await this.grants(request.actor, now, authorization);
-    if (request.op === 'catalog') return { kind: 'json', body: { schemaVersion: 1, scopes: grants.scopes, personal: { available: grants.privateAddresses.size > 0 && grants.scopes.length > 0 } } };
+    if (request.op === 'catalog') return { kind: 'json', body: { schemaVersion: 1, units: grants.units, personal: { available: grants.privateAddresses.size > 0 && grants.units.length > 0 } } };
     trace.stage = 'archive';
     const authorized = await this.windows(request.selection, grants, now);
     if (request.op === 'chats') return { kind: 'json', body: await this.chats(request, authorized, now, authorization) };
@@ -341,27 +341,27 @@ export class ChatArchiveWebService {
     authorization?: ChatArchiveBackendAuthorization): Promise<Grants> {
     const granted = await this.membershipGrants(actor, now, authorization);
     const enabled = async (unitId: string) => await this.options.externalAccess?.(unitId) === true;
-    const grants = { ...granted, scopes: (await Promise.all(granted.scopes.map(async scope => await enabled(scope.id) ? scope : undefined)))
-      .filter(scope => scope !== undefined) };
+    const grants = { ...granted, units: (await Promise.all(granted.units.map(async unit => await enabled(unit.id) ? unit : undefined)))
+      .filter(unit => unit !== undefined) };
     if (!this.options.confinements || !grants.identityIds.length) return grants;
     const confinements = await this.options.confinements.confinementsFor(grants.identityIds);
     if (!confinements.length) return grants;
     const confined = confinedUnitGroups(confinements);
     const expelled = new Set([...confined].filter(([, groups]) => groups.size === 0).map(([unitId]) => unitId));
     const retained = new Map([...confined].filter(([, groups]) => groups.size > 0));
-    let scopes = grants.scopes.filter(scope => !expelled.has(scope.id));
+    let units = grants.units.filter(unit => !expelled.has(unit.id));
     if (!authorization) {
       // Platform-authorized reads already list confined viewers; local legacy reads add them here.
-      const known = new Set(scopes.map(scope => scope.id));
+      const known = new Set(units.map(unit => unit.id));
       const missing = [...retained.keys()].filter(unitId => !known.has(unitId) && !expelled.has(unitId)
         && this.allowedUnitIds.includes(unitId));
       const visible = (await Promise.all(missing.map(async id => await enabled(id) ? id : undefined))).filter(id => id !== undefined);
       if (visible.length) {
-        scopes = [...scopes, ...await archiveServingUnits(this.options.db, { accountId: this.options.whatsAppAccountId,
+        units = [...units, ...await archiveServingUnits(this.options.db, { accountId: this.options.whatsAppAccountId,
           bindingId: this.options.runtimeBindingId, unitIds: visible, pluginId: this.options.scopePluginId })].sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
       }
     }
-    return { ...grants, scopes, privateAddresses: scopes.length ? grants.privateAddresses : new Map(), retainedGroupIds: retained };
+    return { ...grants, units, privateAddresses: units.length ? grants.privateAddresses : new Map(), retainedGroupIds: retained };
   }
 
   private async membershipGrants(actor: ChatArchiveWebActor, now: Date,
@@ -370,27 +370,27 @@ export class ChatArchiveWebService {
       || new Date(authorization.expiresAt).getTime() < now.getTime())) {
       throw new ChatArchiveWebError(503, 'authorization_unavailable', 'Archive membership evidence is unavailable.');
     }
-    if (actor.issuer !== this.issuer) return { scopes: [], privateAddresses: new Map(), identityIds: [] };
+    if (actor.issuer !== this.issuer) return { units: [], privateAddresses: new Map(), identityIds: [] };
     const links = await this.options.db.federatedSubjectLink.findMany({ where: { issuer: actor.issuer, subject: actor.subject,
       ...federatedAccountWhere((actor.accountId ?? actor.topomareUserId)!), revokedAt: null, verifiedAt: { lte: now },
       ...(authorization ? { identityId: { in: authorization.identityIds } } : {}) }, select: { identityId: true } });
-    // Platform may authorize a short-lived machine browser to an exact scope
+    // Platform may authorize a short-lived machine browser to an exact unit
     // without claiming that the machine owns a WhatsApp identity. Human
     // authorizations still require every centrally asserted identity to have a
     // live local link so that revocation remains effective.
     if (!links.length && (!authorization || authorization.identityIds.length > 0)) {
-      return { scopes: [], privateAddresses: new Map(), identityIds: [] };
+      return { units: [], privateAddresses: new Map(), identityIds: [] };
     }
     const identityIds = [...new Set(links.map(link => link.identityId))];
-    const scopes = await archiveServingUnits(this.options.db, { accountId: this.options.whatsAppAccountId, bindingId: this.options.runtimeBindingId,
+    const units = await archiveServingUnits(this.options.db, { accountId: this.options.whatsAppAccountId, bindingId: this.options.runtimeBindingId,
       pluginId: this.options.scopePluginId, unitIds: authorization ? this.allowedUnitIds.filter(id => authorization.unitIds.includes(id)) : this.allowedUnitIds,
       ...(!authorization ? { identityIds } : {}) });
     const privateAddresses = new Map((await Promise.all(identityIds.map(async id => [id, await this.identityAddresses.privateArchiveChatIds(id)] as const)))
       .filter(([, addresses]) => addresses.length));
-    if (authorization || !this.options.currentMemberIdentityIdsForScope) return { scopes, privateAddresses, identityIds };
+    if (authorization || !this.options.currentMemberIdentityIdsForUnit) return { units, privateAddresses, identityIds };
     const identities = new Set(identityIds);
-    const current = await Promise.all(scopes.map(async scope => ({ scope, members: await this.options.currentMemberIdentityIdsForScope!(scope.id) })));
-    return { scopes: current.filter(item => item.members.some(id => identities.has(id))).map(item => item.scope), privateAddresses, identityIds };
+    const current = await Promise.all(units.map(async unit => ({ unit, members: await this.options.currentMemberIdentityIdsForUnit!(unit.id) })));
+    return { units: current.filter(item => item.members.some(id => identities.has(id))).map(item => item.unit), privateAddresses, identityIds };
   }
 
   /** The archive reader for these windows' bindings (the serving bot and, after a move, the earlier ones). */
@@ -399,14 +399,14 @@ export class ChatArchiveWebService {
   }
 
   private async windows(selection: ChatArchiveWebSelection, grants: Grants, now: Date): Promise<Window[]> {
-    if (!grants.scopes.length) throw notFound();
+    if (!grants.units.length) throw notFound();
     if ('personal' in selection) {
       if (!grants.privateAddresses.size) throw notFound();
       return this.personalWindows(grants);
     }
-    if (!grants.scopes.some(scope => scope.id === selection.unitId)) throw notFound();
+    if (!grants.units.some(unit => unit.id === selection.unitId)) throw notFound();
     const windows = await this.options.db.waChatArchiveUnitLink.findMany({
-      // Every binding the scope was ever linked through (the scope is authorized above); each link
+      // Every binding the unit was ever linked through (the unit is authorized above); each link
       // only opens its own binding's history within its own validity window.
       where: { unitId: selection.unitId },
       select: { chatId: true, runtimeBindingId: true, displayName: true, linkedParentChatId: true, isHidden: true, visibilityObservedAt: true, validFrom: true, validUntil: true },
@@ -436,7 +436,7 @@ export class ChatArchiveWebService {
       }
     };
     for (const identityId of grants.privateAddresses.keys()) add(identityId, ownBinding);
-    const unitIds = grants.scopes.filter(scope => !grants.retainedGroupIds?.has(scope.id)).map(scope => scope.id);
+    const unitIds = grants.units.filter(unit => !grants.retainedGroupIds?.has(unit.id)).map(unit => unit.id);
     if (!unitIds.length) return [...privateWindows.values()];
 
     // A bot shares a setting with this identity when it uses a profile in a group

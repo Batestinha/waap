@@ -123,20 +123,24 @@ export class WhatsAppWebPeers {
   hasDecodedDisplay(viewerId: string) {
     return [...this.peers.values()].some(p => p.viewerId === viewerId && p.decoded);
   }
-  /** Ends the display peers of the viewers `only` picks (all by default) and asks each to start a new one. */
+  /** Restart captures that may have sampled the old region. An outstanding offer has
+   * no encoder yet. Its viewer may not even know the ID to match the reset event.
+   * answer() will read the current region after the viewer sends its SDP. */
   async resetDisplay(restart: (viewerId: string, id: string) => void, only: (viewerId: string) => boolean = () => true) {
-    await Promise.all([...this.peers.values()].filter(peer => peer.kind === 'display' && only(peer.viewerId)).map(async peer => {
+    await Promise.all([...this.peers.values()].filter(peer => peer.kind === 'display' && peer.state !== 'offered' && only(peer.viewerId)).map(async peer => {
       await this.remove(peer);
       if (this.contextFor(peer.viewerId)?.connection === peer.context.connection) restart(peer.viewerId, peer.id);
     }));
   }
-  async revoke(viewerId?: string) {
+  async revoke(viewerId?: string, scope: 'all' | 'control' = 'all') {
     const browsers = new Set<PermissionTarget>();
     for (const grant of this.temporary) if (!viewerId || grant.viewerId === viewerId) {
       this.temporary.delete(grant);
       browsers.add(grant.context.browser);
     }
-    const closing = [...this.peers.values()].filter(p => !viewerId || p.viewerId === viewerId).map(p => this.remove(p));
+    const closing = [...this.peers.values()]
+      .filter(peer => (!viewerId || peer.viewerId === viewerId) && (scope === 'all' || peer.kind !== 'display'))
+      .map(peer => this.remove(peer));
     await Promise.allSettled([...closing, ...[...browsers].map(browser => this.syncPermissions(browser))]);
   }
   async grant(viewerId: string, permission: Permission) {

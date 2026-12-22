@@ -14,14 +14,14 @@ export function pluginConfigurationMigrator(db: PrismaClient, pluginId: string, 
       const instances = await tx.pluginInstance.findMany({ where: { pluginId, botProfileId: { in: [...profileIds] } } });
       const identities = await tx.pluginIdentityConfig.findMany({ where: { pluginId, whatsAppAccountId } });
       const languagePacks = (await tx.languagePackInstallation.findMany({ where: { whatsAppAccountId, enabled: true } }))
-        .map(row => ({ scopeKind: row.scopeKind, profileId: row.subjectId, locale: row.locale,
+        .map(row => ({ subjectKind: row.scopeKind, profileId: row.subjectId, locale: row.locale,
           catalogs: Object.fromEntries(Object.entries(record(row.catalogsJson))
             .filter(([namespace]) => namespace === pluginId || namespace.startsWith(`${pluginId}.`))) as Record<string, Record<string, string>> }));
       const layers: PluginConfigurationLayer[] = [
         ...instances.map(row => ({ id: row.id, profileId: row.botProfileId, config: record(row.configJson) })),
         ...identities.map(row => ({ id: row.id, profileId: row.botProfileId, identityId: row.identityId, config: record(row.configJson) }))
       ];
-      const patches = transform(structuredClone({ scopes, layers, languagePacks }));
+      const patches = transform(structuredClone({ profiles: scopes, layers, languagePacks }));
       validateConfigurationPatches(patches, profileIds, new Set(identities.map(row => row.identityId)), new Set(instances.map(row => row.botProfileId)));
       for (const patch of patches) {
         if (patch.identityId) {

@@ -93,7 +93,7 @@ export interface StructuredField {
   action?: string | undefined;
   /** Core API 0.3.55: kept in the section's closed "Advanced" part. */
   advanced?: boolean | undefined;
-  /** permission: a boolean path of the item meaning "every scope member may do it" (shown with the permission editor). */
+  /** permission: a boolean path of the item meaning "every unit member may do it" (shown with the permission editor). */
   memberAccessPath?: string | undefined;
   /** v2: the value is kept while the field is hidden by visibleWhen (custom wording survives turning its switch off). */
   keepWhenHidden?: boolean | undefined;
@@ -263,7 +263,7 @@ export type StructuredView = { kind: 'form'; sections: StructuredSection[] }
   | { kind: 'timeline'; stages: StructuredStage[]; settings?: StructuredSection[] | undefined; timelines?: StructuredTimeline[] | undefined; pages?: StructuredTimelinePage[] | undefined };
 
 export interface StructuredListLayout {
-  /** Allow the draft endpoint to scope provider previews to sampled row answers. */
+  /** Allow the draft endpoint to unit provider previews to sampled row answers. */
   draftSamples?: true;
   kind: typeof STRUCTURED_LIST_KIND | typeof STRUCTURED_LIST_V2_KIND;
   item: Omit<StructuredItem, 'fields'>;

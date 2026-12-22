@@ -1,1 +1,1 @@
-export const pluginScopeConfigBindingKind = 'plugin-scope-config' as const;
+export const pluginScopeConfigBindingKind = 'plugin-profile-config' as const;

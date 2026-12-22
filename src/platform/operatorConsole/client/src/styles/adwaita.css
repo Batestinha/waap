@@ -1,7 +1,7 @@
 :root[data-theme] {
-  --operator-browse-width: 1426px;
-  --operator-group-width: 920px;
-  --operator-picker-width: 760px;
+  --operator-browse-width: var(--workspace-browse);
+  --operator-group-width: var(--workspace-group);
+  --operator-picker-width: var(--workspace-picker);
   --console-ink: var(--adw-text);
   --console-bg: var(--adw-window);
   --console-surface: var(--adw-view);
@@ -49,18 +49,14 @@
 [data-theme] .operator-content {
   min-height: 0;
   overflow: auto;
-  padding: clamp(12px, 2.5vw, 32px);
+  padding: var(--workspace-gutter);
 }
 [data-theme] .operator-content:has(.conversation-workspace) { padding: 0; }
 [data-theme] .operator-shell [data-ui="adwaita-headerbar"] { flex-shrink: 0; }
 /* Keep the split header level when a workspace has fewer actions. */
-.operator-shell[data-workspace-desktop] { --operator-action-height: 40px; }
-@media (pointer: coarse) {
-  .operator-shell[data-workspace-desktop] { --operator-action-height: 44px; }
-}
 [data-theme] .operator-shell[data-workspace-desktop] :is(#operator-sidebar, [data-workspace-area="main"]) > [data-ui="adwaita-headerbar"] {
   /* Allow for both padding edges and the bottom border. */
-  min-block-size: calc(var(--operator-action-height) + 2 * 5px + 1px);
+  min-block-size: var(--workspace-header);
   padding-block: 5px;
 }
 [data-theme] .operator-shell .top-context-workspace { display: none; }
@@ -75,8 +71,6 @@
 }
 [data-theme] .operator-shell .operator-context-switcher { border-radius: 6px; }
 [data-theme] .operator-header-tools:empty,
-[data-theme] .operator-page-actions:empty { display: none; }
-[data-theme] .operator-page-actions [data-ui="page-action-toolbar"]:empty { display: none; }
 [data-theme] .operator-shell .operator-chrome-panel {
   background: var(--console-header);
   border: 0;

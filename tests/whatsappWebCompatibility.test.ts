@@ -471,6 +471,16 @@ describe('WABP WhatsApp Web compatibility checks', () => {
     try {
       const input = { browser, phone: '10000000000', matchesAccount: async () => true, signal };
       expect(await checkLinkedViewport(input)).toMatchObject({ status: 'passed', build: firstBuild });
+      page.goto.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Navigation timeout of 30000 ms exceeded'));
+      const timeout = await checkLinkedViewport(input);
+      expect(timeout).toMatchObject({ status: 'unavailable', detail: expect.stringContaining('timed out loading') });
+      const runners = checks();
+      runners.viewport.mockResolvedValueOnce(timeout);
+      const state = await checkWebCompatibility(emptyReport(), [target('test')], runners, signal);
+      expect(state.accounts[0]?.issues).toEqual({ viewportSession: timeout.detail });
+      makeLiveChecksDue(state);
+      const recovered = await checkWebCompatibility(state, [target('test')], runners, signal);
+      expect(recovered.accounts[0]?.issues).toEqual({});
       page.waitForFunction.mockRejectedValueOnce(new Error('waiting for chats'));
       expect(await checkLinkedViewport(input)).toMatchObject({ status: 'unavailable', detail: expect.stringContaining('syncing') });
     } finally { install.mockRestore(); }

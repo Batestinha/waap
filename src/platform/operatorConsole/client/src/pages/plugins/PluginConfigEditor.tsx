@@ -202,7 +202,7 @@ export function PluginConfigEditor(props: { workspacePanel?: (control: ControlVa
     const fields = section && !descriptor.ui.textDefinitions?.some(definition => definition.placement)
       ? [{ value: descriptor.id, label: `${section.title} · ${descriptor.label}`, section: section.id, text: '',
         search: `${descriptor.label} ${descriptor.id} ${JSON.stringify(control.effectiveValue)}` }] : [];
-    const authored = pluginControls.includes(control) && section && descriptor.storage.kind === 'plugin-scope-config'
+    const authored = pluginControls.includes(control) && section && descriptor.storage.kind === 'plugin-profile-config'
       ? configuredTextFields(textAt(config, descriptor.storage.path.split('.')), descriptor.storage.path.split('.'), descriptor.label)
         .map(field => ({ value: `field:${JSON.stringify(field.path)}`, text: `field:${JSON.stringify(field.path)}`,
           label: field.label, section: section.id, search: `${field.label} ${field.text}` })) : [];
@@ -381,7 +381,7 @@ function pluginConfigFromControls(controls: ControlValueResponse[]): JsonRecord 
 
 function pluginConfigPath(control: ControlValueResponse): string | undefined {
   const storage = asRecord(control.descriptor.storage);
-  return stringValue(storage.kind) === 'plugin-scope-config' ? stringValue(storage.path) : undefined;
+  return stringValue(storage.kind) === 'plugin-profile-config' ? stringValue(storage.path) : undefined;
 }
 
 function setConfigPath(config: JsonRecord, path: string, value: unknown): void {

@@ -7,7 +7,7 @@ import { pluginConsoleOperationDeclarationSchema, validatePluginConsoleOperation
 import { pluginOwnsRolePermission, pluginQueuePriorityDeclarationSchema } from '../../../../packages/plugin-sdk/src/manifest';
 import { pluginConfigurationMetadataSchema, validatePluginConfigurationMetadata } from '../../../../packages/plugin-sdk/src/configuration';
 import { pluginTextVariableSetSchema } from '../../../../packages/plugin-sdk/src/integration-text';
-import { scopeClockMetadataSchema } from '../../governance/scopes/scopeClock';
+import { unitClockMetadataSchema } from '../../governance/scopes/unitClock';
 import { constants as fsConstants } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { access, lstat, readFile, realpath } from 'node:fs/promises';
@@ -20,7 +20,7 @@ import { pluginIdentityProblem, pluginRelationshipProblem } from '../manifest';
 import {
   PLUGIN_BACKGROUND_JOB_AVAILABILITY,
   PLUGIN_CANCELLATION_MODES,
-  PLUGIN_CANCELLATION_SCOPES,
+  PLUGIN_CANCELLATION_BINDINGS,
   PLUGIN_EVENT_SUBSCRIPTIONS,
   PLUGIN_HOST_CONTRACT_PATTERN
 } from '../manifest';
@@ -28,7 +28,7 @@ import { PLUGIN_SERVICE_ACCESS, PLUGIN_SERVICE_ID_PATTERN, PLUGIN_SERVICE_METHOD
 import {
   PLUGIN_EXTERNAL_ACTION_ACCESS,
   PLUGIN_EXTERNAL_ACTION_ID_PATTERN,
-  PLUGIN_EXTERNAL_ACTION_SCOPES,
+  PLUGIN_EXTERNAL_ACTION_BINDINGS,
   type PluginExternalActionDeclaration
 } from '../pluginExternalActions';
 import { isSemver, isSemverRange, satisfiesSemverRange } from '../semver';
@@ -113,7 +113,7 @@ export const helpAvailabilityMetadataSchema: z.ZodType<HelpAvailabilityMetadata>
   ]).optional(),
   permission: z.string().trim().min(1).optional(),
   requiresCurrentManagedGroupMembership: z.boolean().optional(),
-  currentManagedGroupMembershipMode: z.enum(['current_group', 'effective_scope']).optional(),
+  currentManagedGroupMembershipMode: z.enum(['current_group', 'effective_unit']).optional(),
   allowCurrentManagedGroupMember: z.boolean().optional(),
   allowCurrentManagedGroupMemberConfigPath: z.string().trim().min(1).optional(),
   requiredConfigBooleanPath: z.string().trim().min(1).optional(),
@@ -164,7 +164,7 @@ export const pluginCancellationWorkflowSchema = z.object({
   id: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid cancellation workflow id'),
   description: z.string().min(1).max(1000),
   mode: z.enum(PLUGIN_CANCELLATION_MODES),
-  scope: z.enum(PLUGIN_CANCELLATION_SCOPES),
+  binding: z.enum(PLUGIN_CANCELLATION_BINDINGS),
   commands: z.array(z.string().min(1)).default([]),
   cancellableStates: z.array(z.string().min(1)).default([]),
   terminalStates: z.array(z.string().min(1)).default([]),
@@ -211,7 +211,7 @@ export const pluginEntrypointSchema = z.string().min(1).superRefine((value, ctx)
 export const pluginDatabaseManifestSchema: z.ZodType<PluginDatabaseManifest> = z.object({
   name: z.string().regex(/^[a-z][a-z0-9_-]*$/, 'Invalid database name'),
   engine: z.literal('sqlite'),
-  scope: z.literal('account'),
+  binding: z.literal('account'),
   migrations: pluginEntrypointSchema,
   operatorMigrations: z.array(
     z.string().regex(/^[0-9]{3}_[a-z0-9_]+\.sql$/u, 'Invalid operator migration filename')
@@ -247,8 +247,8 @@ export const pluginServiceMethodSchema = z.object({
   assistantRead: z.object({
     name: z.string().regex(/^[a-z][a-z0-9.-]{1,62}$/),
     descriptionKey: z.string().min(1),
-    allowScopeMembers: z.boolean(),
-    membership: z.enum(['effective_scope', 'current_group']).optional()
+    allowUnitMembers: z.boolean(),
+    membership: z.enum(['effective_unit', 'current_group']).optional()
   }).strict().optional(),
   description: z.string().min(1).max(1000).optional(),
   requiredPermissions: z.array(z.string().min(1)).default([]),
@@ -283,7 +283,7 @@ export const pluginServiceDeclarationSchema = z.object({
     }
     methodNames.add(method.name);
     if (method.assistantRead && (method.access !== 'read' || method.availability === 'installed'
-      || (!method.assistantRead.allowScopeMembers && !method.requiredPermissions.length))) {
+      || (!method.assistantRead.allowUnitMembers && !method.requiredPermissions.length))) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Assistant reads must have an enabled read handler and an access policy',
@@ -310,7 +310,7 @@ export const pluginServiceDeclarationSchema = z.object({
 export const pluginExternalActionDeclarationSchema: z.ZodType<PluginExternalActionDeclaration> = z.object({
   actionId: z.string().regex(PLUGIN_EXTERNAL_ACTION_ID_PATTERN, 'Invalid external action id'),
   access: z.enum(PLUGIN_EXTERNAL_ACTION_ACCESS),
-  scope: z.enum(PLUGIN_EXTERNAL_ACTION_SCOPES),
+  binding: z.enum(PLUGIN_EXTERNAL_ACTION_BINDINGS),
   description: z.string().trim().min(1).max(1000).optional(),
   timeoutMs: z.number().int().min(1).max(300000).optional()
 }).strict();
@@ -327,9 +327,9 @@ export const pluginOperationPermissionsSchema = z.array(z.object({
   description: z.string().trim().min(1).max(600),
   titleKey: z.string().min(1).max(160).optional(),
   descriptionKey: z.string().min(1).max(160).optional(),
-  allowScopeMembersConfigPath: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.]*$/u).optional(),
-  requiresScopeMembership: z.boolean().optional(),
-  defaultAccess: z.enum(['scope-member', 'bot-admin', 'resource-visibility', 'explicit'])
+  allowUnitMembersConfigPath: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.]*$/u).optional(),
+  requiresUnitMembership: z.boolean().optional(),
+  defaultAccess: z.enum(['unit-member', 'bot-admin', 'resource-visibility', 'explicit'])
 }).strict()).max(64);
 
 export const pluginPackageManifestSchema = z.object({
@@ -375,7 +375,7 @@ export const pluginPackageManifestSchema = z.object({
   ownedData: z.array(pluginOwnedDataDeclarationSchema).default([]),
   dataVersion: z.string().min(1).optional(),
   aiTasks: pluginAiTasksSchema.optional(),
-  scopeClock: scopeClockMetadataSchema.optional(),
+  unitClock: unitClockMetadataSchema.optional(),
   queuePriority: pluginQueuePriorityDeclarationSchema.optional(),
   configuration: pluginConfigurationMetadataSchema.optional(),
   assistant: pluginAssistantMetadataSchema.optional(),
@@ -693,7 +693,7 @@ export function packageManifestToStoredManifest(packageManifest: PluginPackageMa
     ownedData: packageManifest.ownedData,
     dataVersion: packageManifest.dataVersion,
     ...(packageManifest.aiTasks && { aiTasks: packageManifest.aiTasks }),
-    scopeClock: packageManifest.scopeClock,
+    unitClock: packageManifest.unitClock,
     ...(packageManifest.queuePriority ? { queuePriority: packageManifest.queuePriority } : {}),
     configuration: packageManifest.configuration,
     assistant: packageManifest.assistant,
@@ -823,7 +823,7 @@ export function assertRuntimeManifestMatchesPackage(
   compareJson('ownedData', runtimeManifest.ownedData ?? [], packageManifest.ownedData);
   compareField('dataVersion', runtimeManifest.dataVersion ?? '', packageManifest.dataVersion ?? '');
   compareJson('aiTasks', runtimeManifest.aiTasks ?? [], packageManifest.aiTasks ?? []);
-  compareJson('scopeClock', runtimeManifest.scopeClock ?? null, packageManifest.scopeClock ?? null);
+  compareJson('unitClock', runtimeManifest.unitClock ?? null, packageManifest.unitClock ?? null);
   compareJson('consoleOperations', runtimeManifest.consoleOperations ?? [], packageManifest.consoleOperations);
   compareJson('configuration', runtimeManifest.configuration ? pluginConfigurationMetadataSchema.parse(runtimeManifest.configuration) : null, packageManifest.configuration ?? null);
   compareJson('assistant', runtimeManifest.assistant ?? null, packageManifest.assistant ?? null);
@@ -865,7 +865,7 @@ function normalizeExternalActionDeclarations(
   return actions.map((action) => ({
     actionId: action.actionId,
     access: action.access,
-    scope: action.scope,
+    binding: action.binding,
     description: action.description,
     timeoutMs: action.timeoutMs
   }));
@@ -909,7 +909,7 @@ function normalizeCancellationManifest(cancellation: PluginCancellationManifest)
       id: workflow.id,
       description: workflow.description,
       mode: workflow.mode,
-      scope: workflow.scope,
+      binding: workflow.binding,
       commands: workflow.commands ?? [],
       cancellableStates: workflow.cancellableStates ?? [],
       terminalStates: workflow.terminalStates ?? [],

@@ -8,7 +8,8 @@ import { ProviderOperationsPanel } from '../whatsapp/ProviderOperationsPanel';
 import { createArrivalSignal, type ArrivalSignal } from '../whatsapp/arrivalSignal';
 import { useChatEvents } from '../whatsapp/useChatEvents';
 import { useArchiveDelivery } from './useArchiveDelivery';
-import { ArchiveBrowser, type ArchiveAdapter, type ArchiveLanguage, type ArchiveTranscriptActions, type MessageMenuLoader } from '@topomare/archive-ui';
+import { createPortal } from 'react-dom';
+import { ArchiveBrowser, type ArchivePresentation, type ArchiveAdapter, type ArchiveLanguage, type ArchiveTranscriptActions, type MessageMenuLoader } from '@topomare/archive-ui';
 import '@topomare/archive-ui/styles.css';
 import './archive-adwaita.css';
 import { z } from 'zod';
@@ -40,7 +41,32 @@ const archiveUpdatePageSchema = z.object({
   activity: z.object({ at: z.string().datetime(), key: z.string().min(1).max(200) }).optional()
 });
 
-export function ArchivePage(props: RoutedPageProps & { transcriptActions?: ArchiveTranscriptActions | undefined; loadMessageMenu?: MessageMenuLoader | undefined; arrivalSignal?: ArrivalSignal; historyHeaderTarget?: HTMLElement | null | undefined; viewerBindingId?: string | undefined; openingUnread?: OpeningUnread | null | undefined; pendingTranscript?: PendingTranscript | undefined; conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null } }): ReactElement {
+// The gallery has its own cursor stack. Moving through it must never navigate the transcript.
+function MediaReader({ adapter, language, colorMode, initial, presentation }: {
+  adapter: ArchiveAdapter; language: ArchiveLanguage; colorMode: 'light' | 'dark';
+  initial: string; presentation: ArchivePresentation;
+}) {
+  const [route, setRoute] = useState(() => ({ search: initial, state: {} as Record<string, unknown> }));
+  return <ArchiveBrowser adapter={adapter} language={language} colorMode={colorMode} embedded hideContext
+    presentation={presentation} locationSearch={route.search} pageState={route.state}
+    onNavigate={(params, state) => {
+      params.set('section', 'media');
+      setRoute({ search: conversationReaderSearch(params.toString()), state: state ?? {} });
+    }} />;
+}
+
+export function ArchivePage(props: RoutedPageProps & {
+  transcriptActions?: ArchiveTranscriptActions | undefined;
+  loadMessageMenu?: MessageMenuLoader | undefined;
+  arrivalSignal?: ArrivalSignal;
+  historyHeaderTarget?: HTMLElement | null | undefined;
+  presentation?: ArchivePresentation;
+  gallery?: { target: HTMLElement | null; presentation: ArchivePresentation };
+  viewerBindingId?: string | undefined;
+  openingUnread?: OpeningUnread | null | undefined;
+  pendingTranscript?: PendingTranscript | undefined;
+  conversation?: { id: string; title: string; messageCount: number; lastMessageAt: string | null };
+}): ReactElement {
   const location = useLocation();
   const navigate = useNavigate();
   const { resolvedTheme } = useAppearance();
@@ -48,7 +74,15 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
   const conversationId = props.conversation?.id ?? new URLSearchParams(location.search).get('chatId') ?? '';
   const frameHost = useRef<HTMLDivElement>(null);
   const navigatedArchive = useRef(false);
-  const readerSearch = props.conversation ? conversationReaderSearch(location.search) : location.search;
+  const customHeader = Boolean(props.presentation);
+  const readerParams = new URLSearchParams(conversationReaderSearch(location.search));
+  const galleryParams = new URLSearchParams(readerParams);
+  galleryParams.set('section', 'media');
+  for (const key of ['focusMessage', 'cursor', 'page', 'messageSnapshot']) galleryParams.delete(key);
+  if (customHeader) {
+    for (const key of ['section', 'mediaCursor', 'mediaPage', 'mediaSnapshot']) readerParams.delete(key);
+  }
+  const readerSearch = props.conversation ? readerParams.toString() : location.search;
   const openingSearch = useRef(readerSearch);
   const openingUnread = useRef(props.openingUnread).current;
   const unreadPage = openingUnread?.archiveBindingId === runtimeBindingId ? openingUnread?.page : undefined;
@@ -77,7 +111,7 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
   const adapter = useMemo<ArchiveAdapter>(() => ({
     features: { chatWideMediaPagination: true, deferredMedia: true, updateIntervalMs: props.page.refreshIntervalMs ?? 0, arrivalSignal: arrivals },
     async read(body, signal) {
-      if (body.op === 'catalog') return Response.json({ scopes: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
+      if (body.op === 'catalog') return Response.json({ units: [{ id: runtimeBindingId, name: 'Selected bot' }], personal: { available: false } });
       if (body.op === 'chats' && conversation.current) return Response.json({ schemaVersion: 1, items: [{ ...conversation.current, kind: conversation.current.id.endsWith('@g.us') ? 'group' : 'personal', retired: false, firstMessageAt: null }], pageInfo: { nextCursor: null, hasNextPage: false } });
       const { op, selection: _selection, presentation: _presentation, ...criteria } = body;
       const accountView = conversation.current && !conversation.current.id.endsWith('@g.us') ? { perspective: 'account' as const } : {};
@@ -143,6 +177,7 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
     if (props.conversation) {
       params.set('chatId', props.conversation.id);
       const current = new URLSearchParams(location.search);
+      if (customHeader && current.get('section') === 'media') params.set('section', 'media');
       for (const [key, value] of current) {
         if (!READER_PARAMETERS.has(key)) params.set(key, value);
       }
@@ -158,7 +193,7 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
       return;
     }
     navigate(target, { state: navigationState });
-  }, [navigate, location.pathname, location.hash, location.search, location.state, props.conversation?.id]);
+  }, [navigate, location.pathname, location.hash, location.search, location.state, props.conversation?.id, customHeader]);
   const initialSearch = new URLSearchParams(readerSearch);
   if (unreadPage?.cursor && !navigatedArchive.current && openingSearch.current === readerSearch
     && !['cursor', 'section', 'focusMessage', 'query', 'since', 'until', 'order'].some(key => initialSearch.has(key))) {
@@ -168,8 +203,10 @@ export function ArchivePage(props: RoutedPageProps & { transcriptActions?: Archi
   }
   if (!runtimeBindingId) return <Alert tone="info" withIcon title="Select a bot to browse the archive." />;
   return <>
-    <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser {...props.transcriptActions} key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={initialSearch.toString()} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
+    <div ref={frameHost} style={{ display: 'contents' }}><ArchiveBrowser {...props.transcriptActions} key={runtimeBindingId} colorMode={resolvedTheme} adapter={adapter} language={language} loadMessageMenu={props.loadMessageMenu} presentation={props.presentation} historyHeaderTarget={props.historyHeaderTarget} hideContext embedded={Boolean(props.conversation)} locationSearch={initialSearch.toString()} pageState={locationStateRecord(location.state)} onNavigate={onNavigate}
     /></div>
+    {props.gallery?.target && createPortal(<MediaReader adapter={adapter} language={language} colorMode={resolvedTheme}
+      initial={galleryParams.toString()} presentation={props.gallery.presentation} />, props.gallery.target)}
     {!props.conversation && conversationId ? <Space direction="vertical" size="large" className="full-width" style={{marginTop:20}}>
       <MessageComposer key={`${runtimeBindingId}:${conversationId}`} runtimeBindingId={runtimeBindingId} chatId={conversationId} label={chatLabels[`${runtimeBindingId}:${conversationId}`] ?? conversationId} onQueued={arrivals.notify} />
       <Card title="WhatsApp conversation actions"><ProviderOperationsPanel runtimeBindingId={runtimeBindingId} chatId={conversationId} target="chat" /></Card>

@@ -21,7 +21,7 @@ export interface PluginIdentityI18n {
   resolveIdentityLocale(identityId: string, unitId?: string): Promise<ResolvedLocale>;
 }
 
-export interface PluginEnabledScope { unitId: string; kind: string; name: string }
+export interface PluginEnabledUnit { unitId: string; kind: string; name: string }
 
 export interface PluginAccountStickers {
   /** Favourites (or unfavourites) 1–30 WebP stickers on the bot account. Audited. */
@@ -41,10 +41,10 @@ export interface IntegrationCommandContext<Configuration> extends PluginCommandC
   config: Configuration;
   i18n: PluginIdentityI18n;
   mediaStore?: PluginMediaStore | undefined;
-  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
-  /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
-  memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
-  /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
+  coveredGroupsForUnit?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  /** Core API 0.3.24: active moderation standings in a unit where the plugin is enabled. */
+  memberStandingsForUnit?: import('./member-standing').PluginMemberStandingsForUnit | undefined;
+  /** Core API 0.3.25: a member guide for a unit where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
 }
 
@@ -64,18 +64,18 @@ export interface IntegrationRuntimeContext<Configuration> extends IntegrationSer
   mediaStore?: PluginMediaStore | undefined;
   /** Core API 0.3.20: favourite stickers on the bot's own account (synced to its devices). */
   accountStickers?: PluginAccountStickers | undefined;
-  /** Core API 0.3.16: read-only access to archived stickers in the plugin's scopes. */
+  /** Core API 0.3.16: read-only access to archived stickers in the plugin's units. */
   archivedStickers?: import('./chat-archive').PluginArchivedStickers | undefined;
-  /** Catalog keys with saved attachments in this enabled scope, including inherited account attachments. */
+  /** Catalog keys with saved attachments in this enabled unit, including inherited account attachments. */
   messageSlotsWithAttachments?(unitId: string): Promise<ReadonlySet<string>>;
   enqueuePluginJob?: PluginJobContext['enqueuePluginJob'] | undefined;
-  coveredGroupsForScope?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
-  /** Core API 0.3.24: active moderation standings in a scope where the plugin is enabled. */
-  memberStandingsForScope?: import('./member-standing').PluginMemberStandingsForScope | undefined;
-  /** Core API 0.3.25: a member guide for a scope where the plugin is enabled, built from the /help data. */
+  coveredGroupsForUnit?: ((unitId: string) => Promise<PluginCoveredGroup[]>) | undefined;
+  /** Core API 0.3.24: active moderation standings in a unit where the plugin is enabled. */
+  memberStandingsForUnit?: import('./member-standing').PluginMemberStandingsForUnit | undefined;
+  /** Core API 0.3.25: a member guide for a unit where the plugin is enabled, built from the /help data. */
   newcomerGuideFor?: import('./newcomer-guide').PluginNewcomerGuideFor | undefined;
-  listEnabledScopes?(): Promise<PluginEnabledScope[]>;
-  currentMemberIdentityIdsForScope?: ((unitId: string) => Promise<string[]>) | undefined;
+  listEnabledUnits?(): Promise<PluginEnabledUnit[]>;
+  currentMemberIdentityIdsForUnit?: ((unitId: string) => Promise<string[]>) | undefined;
   resolveStableIdentityById?(identityId: string): Promise<StableIdentityAddressResolution>;
   pinMessage?(messageId: string, durationSeconds: number): Promise<void>;
   unpinMessage?(messageId: string): Promise<void>;

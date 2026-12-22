@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryTextTranslationJobStore, TextTranslationQueue, type TextTranslationRunner, type TextTranslationTarget } from '../src/platform/operatorConsole/controlCatalog/textTranslationQueue';
 
-const target: TextTranslationTarget = { kind: 'plugin-scope-config', controlId: 'plugin.example.profiles', runtimeBindingId: 'runtime-1', pluginId: 'example', unitId: 'scope-1' };
+const target: TextTranslationTarget = { kind: 'plugin-profile-config', controlId: 'plugin.example.profiles', runtimeBindingId: 'runtime-1', pluginId: 'example', unitId: 'scope-1' };
 
 function harness(run: TextTranslationRunner = async (_target, fieldIds, commit) => commit(fieldIds)) {
   const store = new MemoryTextTranslationJobStore();

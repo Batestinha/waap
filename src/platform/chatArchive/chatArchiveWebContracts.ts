@@ -135,7 +135,7 @@ export const chatArchiveWebMessageSchema = z.object({
 export const chatArchiveWebChatSchema = z.object({
   avatarDataUrl: z.string().max(400000).regex(/^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/u).optional(), id: chatArchiveWebIdSchema, title: z.string(), kind: z.enum(['group', 'personal']), retired: z.boolean(), community: z.object({ id: chatArchiveWebIdSchema, title: z.string(), avatarDataUrl: z.string().max(400000).regex(/^data:image\/(?:jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/u).optional() }).strict().optional(), lastMessage: z.object({ sentAt: date, authorName: z.string(), text: z.string().max(200), type: z.string() }).strict().optional(), messageCount: z.number().int().nonnegative(), firstMessageAt: date.nullable(), lastMessageAt: date.nullable()
 }).strict();
-export const chatArchiveWebCatalogSchema = z.object({ schemaVersion: z.literal(1), scopes: z.array(z.object({ id: chatArchiveWebIdSchema, name: z.string() }).strict()), personal: z.object({ available: z.boolean() }).strict() }).strict();
+export const chatArchiveWebCatalogSchema = z.object({ schemaVersion: z.literal(1), units: z.array(z.object({ id: chatArchiveWebIdSchema, name: z.string() }).strict()), personal: z.object({ available: z.boolean() }).strict() }).strict();
 export const chatArchiveWebChatsSchema = z.object({ schemaVersion: z.literal(1), items: z.array(chatArchiveWebChatSchema), pageInfo }).strict();
 export const chatArchiveWebAvatarsSchema = z.object({
   schemaVersion: z.literal(1),
