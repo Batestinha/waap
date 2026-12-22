@@ -13,7 +13,8 @@ export function orderedWorkspaces(groups: OperatorConsoleNavGroup[], saved: unkn
   const remaining = new Map([...groups].sort((a, b) => a.order - b.order).map(group => [group.id, group]));
   const result: OperatorConsoleNavGroup[] = [];
   if (Array.isArray(saved)) {
-    for (const id of saved) {
+    for (const key of saved) {
+      const id = key === 'installation' && remaining.has('ai') ? 'ai' : key;
       const group = remaining.get(id);
       if (group) {
         result.push(group);

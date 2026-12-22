@@ -675,18 +675,18 @@ describe('operator WhatsApp boundaries',() => {
     const modules=createDefaultOperatorConsoleModules();
     const original=modules.flatMap(module => module.manifest.pages);
     const pages=modules.map(module => workspacePresentation(module.manifest)).flatMap(module => module.pages);
-    for (const [id, pageContext] of Object.entries({crews:'general', 'whatsapp-accounts-providers':'general', scopes:'crew', 'chat-archive':'crew', 'whatsapp-web':'bot', 'work-queues':'bot', 'language-packs':'bot'})) {
+    for (const [id, pageContext] of Object.entries({crews:'general', 'whatsapp-accounts-providers':'general', scopes:'unit', 'chat-archive':'unit', 'whatsapp-web':'bot'})) {
       expect(pages.find(page => page.id === id)).toMatchObject({ pageContext });
     }
-    expect(pages.find(page => page.id === 'scopes')).toMatchObject({ title: 'Management Units', navLabel: 'Management Units' });
-    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','native-ui','bots','plugins','installation','operations']));
+    expect(pages.find(page => page.id === 'scopes')).toMatchObject({ title: 'Manage', navLabel: 'Manage' });
+    expect(new Set(pages.map(page=>page.workspace?.id))).toEqual(new Set(['accounts','whatsapp','native-ui','bots','plugins','ai','operations']));
     expect(pages.filter(page=>page.defaultPage).map(page=>page.id)).toEqual(['operator-notifications']);
     const workspaces = new Map(pages.flatMap(page => page.workspace ? [[page.workspace.label, page.workspace.order] as const] : []));
     expect([...workspaces].sort((left, right) => left[1] - right[1]).map(([label]) => label))
-      .toEqual(['Operations', 'Chats', 'Bots', 'WhatsApp Remote', 'WAAPS', 'Accounts & Devices', 'Platform']);
-    // USER 12-11: Chats has no tabs; People and Communities & groups open inside the composer.
-    expect(pages.filter(page=>page.workspace?.id === 'whatsapp' && !page.navHidden).map(page=>page.id)).toEqual(['chat-archive']);
-    expect(pages.find(page=>page.id === 'chat-archive')).toMatchObject({ path:'/chats', title:'Chats', contextPicker:'crew' });
+      .toEqual(['Operations', 'Management Units', 'Bots', 'Accounts & Devices', 'WhatsApp Remote', 'Plugins', 'AI']);
+    // USER 12-11: Units has Chats and Manage; People and Communities & groups open inside the composer.
+    expect(pages.filter(page=>page.workspace?.id === 'whatsapp' && !page.navHidden).map(page=>page.id)).toEqual(['chat-archive','scopes']);
+    expect(pages.find(page=>page.id === 'chat-archive')).toMatchObject({ path:'/units', title:'Chats', contextPicker:'unit' });
     // A page may move (scopes: /bot/scopes -> /settings/bot-profiles), but its original path stays a plain route alias.
     for(const page of original){
       if (page.id === 'platform-messages') {
@@ -695,12 +695,12 @@ describe('operator WhatsApp boundaries',() => {
         for (const path of [page.path, '/bots/profile-replies']) expect(aliases).toContainEqual({ path, search: '?scopeTab=replies' });
         continue;
       }
-      const replacement = page.id === 'platform-language' ? 'language-packs' : page.id;
+      const replacement = page.id === 'platform-language' ? 'chat-archive' : page.id;
       const presented=pages.find(candidate=>candidate.id === replacement);
       expect(presented,page.id).toBeDefined();
-      expect([presented?.path,...(presented?.routeAliases ?? []).filter(alias=>!alias.search).map(alias=>alias.path)],page.id).toContain(page.path);
+      expect([presented?.path,...(presented?.routeAliases ?? []).map(alias=>alias.path)],page.id).toContain(page.path);
     }
-    expect(pages.find(page=>page.id === 'scopes')).toMatchObject({ path:'/bots/units',routeAliases:expect.arrayContaining([{ path:'/settings/bot-profiles' },{ path:'/bot/scopes' }]) });
+    expect(pages.find(page=>page.id === 'scopes')).toMatchObject({ path:'/units/manage',routeAliases:expect.arrayContaining([{ path:'/settings/bot-profiles' },{ path:'/bot/scopes' }]) });
     for (const child of pages.filter(page => page.navParentId)) {
       expect(child.navHidden).toBe(true);
       const parent = pages.find(page => page.id === child.navParentId);

@@ -773,7 +773,8 @@ export interface OperatorConsolePageDescriptor {
   navParentId?: string | undefined;
   workspace?: OperatorConsoleNavGroup | undefined;
   navHidden?: boolean | undefined;
-  contextPicker?: 'crew' | 'account';
+  contextPicker?: 'crew' | 'account' | 'unit';
+  pageContext?: 'general' | 'bot' | 'crew' | 'unit';
   accountNavigation?: {
     label: string;
     connectLabel: string;
@@ -812,7 +813,7 @@ export interface OperatorConsoleNavSection {
   icon?: OperatorConsoleNavIcon | undefined;
 }
 
-export type OperatorConsoleNavIcon = 'home' | 'runtime' | 'whatsapp' | 'devices' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity' | 'qr-code' | 'sync-alt' | 'whatsapp-qr';
+export type OperatorConsoleNavIcon = 'units' | 'ai-routing' | 'home' | 'runtime' | 'whatsapp' | 'devices' | 'bot' | 'database' | 'plugins' | 'developer' | 'messages' | 'settings' | 'people' | 'extension' | 'activity' | 'qr-code' | 'sync-alt' | 'whatsapp-qr';
 
 export type OperatorConsolePageRenderer =
   | 'notifications'

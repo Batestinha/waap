@@ -98,7 +98,7 @@ export function OperatorLayout(props: {
   const accounts = useAccountContext();
   const selected = accounts.selectedAccount;
   const activePageId = pageIdForPath(location.pathname, props.pages) || props.pages[0]?.id || '';
-  const activePage: (OperatorConsolePageDescriptor & { pageContext?: 'general' | 'crew' | 'bot' }) | undefined = props.pages.find(page => page.id === activePageId);
+  const activePage: OperatorConsolePageDescriptor | undefined = props.pages.find(page => page.id === activePageId);
   const machineRead = props.pages.length > 0 && props.pages.every(page => page.rendererOptions?.machineRead === true);
   const navigationType = useNavigationType();
   const trail = useRef<Array<{ key: string; url: string }>>([]);

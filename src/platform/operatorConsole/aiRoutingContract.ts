@@ -1,6 +1,6 @@
 import type { AiModelTier, PluginAiTask } from '../../../packages/plugin-sdk/src/ai';
 
-export const AI_ROUTING_PATH = '/settings/ai-routing';
+export const AI_ROUTING_PATH = '/ai';
 export const AI_ROUTING_API = '/api/v1/operator-console/ai-routing';
 export const AI_ACCOUNTS_API = AI_ROUTING_API + '/accounts';
 

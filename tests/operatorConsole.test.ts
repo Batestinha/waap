@@ -287,8 +287,8 @@ describe('operator console', () => {
     const operationsTabs = manifest.modules.flatMap(module => module.pages)
       .filter(page => page.workspace?.id === 'operations' && !page.navHidden)
       .sort((left, right) => left.order - right.order);
-    expect(operationsTabs.find(page => page.id === 'work-queues')?.contextPicker).toBe('account');
-    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'Work queues', 'History']);
+    expect(operationsTabs.find(page => page.id === 'work-queues')).toBeUndefined();
+    expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'History']);
     const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
       .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
     expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device Pool' });
@@ -297,10 +297,8 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
       'operator-history',
       'operator-notifications',
-      'work-queues',
       'ai-routing',
       'chat-archive',
-      'language-packs',
       'whatsapp-accounts-providers',
       'group-control-traffic',
       'message-formats',
@@ -319,7 +317,7 @@ describe('operator console', () => {
     ]);
     const settingsPages = manifest.modules.flatMap(module => module.pages);
     expect(settingsPages.find(page => page.id === 'scopes')).toMatchObject({
-      navLabel: 'Management Units', path: '/bots/units', routeAliases: [{ path: '/settings/bot-profiles' }, { path: '/bot/scopes' }, { path: '/settings/shared-settings' },
+      navLabel: 'Manage', path: '/units/manage', routeAliases: [{ path: '/bots/units' }, { path: '/operations/work', search: '?tab=work' }, { path: '/settings/bot-profiles' }, { path: '/bot/scopes' }, { path: '/settings/shared-settings' },
         { path: '/bots/profile-replies', search: '?scopeTab=replies' }, { path: '/runtime/messages', search: '?scopeTab=replies' }]
     });
     expect(settingsPages.find(page => page.id === 'groups')).toMatchObject({ renderer: 'groups', navHidden: true });
@@ -331,9 +329,9 @@ describe('operator console', () => {
       ] }
     });
     expect(settingsPages.filter(page => page.workspace?.id === 'bots' && !page.navHidden).map(page => page.navLabel).sort())
-      .toEqual(['Management Units', 'Roster']);
+      .toEqual(['Roster']);
     expect(settingsPages.find(page => page.id === 'message-formats')).toMatchObject({
-      path: '/platform/message-formats', controlFilter: { ids: expect.any(Array) }
+      path: '/accounts/message-formats', controlFilter: { ids: expect.any(Array) }
     });
     expect(settingsPages.find(page => page.id === 'access-permissions')).toMatchObject({
       renderer: 'crewChats', rendererOptions: { directory: 'people' }
@@ -374,24 +372,19 @@ describe('operator console', () => {
       description: 'Plugin Store for WAAP',
       apiPath: '/api/v1/plugin-store',
       path: '/plugins/waaps',
-      workspace: { id: 'plugins', label: 'WAAPS' },
+      workspace: { id: 'plugins', label: 'Plugins' },
       order: 20
     });
     expect(manifest.modules.flatMap((module) => module.pages).flatMap((page) => page.navGroup ? [page.navGroup.label] : [])).not.toContain('Plugins');
     expect(settingsPages.find(page => page.id === 'installed-plugins')).toMatchObject({
-      workspace: { id: 'installation', label: 'Platform' }, navLabel: 'Plugins', path: '/platform/plugins',
+      workspace: { id: 'plugins', label: 'Plugins' }, navLabel: 'Installed', path: '/plugins/installed',
       rendererOptions: { installed: true }
     });
 
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'platform-remote-access')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('console-auth-token');
 
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'language-packs')).toMatchObject({
-      title: 'Language packs',
-      renderer: 'language',
-      workspace: { id:'installation' },
-      contextPicker: 'account'
-    });
+    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'language-packs')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-web')).toMatchObject({
       title: 'WhatsApp Remote',
       renderer: 'whatsAppWeb',
@@ -403,9 +396,9 @@ describe('operator console', () => {
     const workspaces = manifest.modules.flatMap(module => module.pages)
       .flatMap(page => !page.navHidden && page.workspace ? [page.workspace] : [])
       .sort((a, b) => a.order - b.order);
-    expect(workspaces.find((group) => group.id === 'whatsapp')?.icon).toBe('messages');
+    expect(workspaces.find((group) => group.id === 'whatsapp')?.icon).toBe('units');
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
-      'Operations', 'Chats', 'Bots', 'WhatsApp Remote', 'WAAPS', 'Accounts & Devices', 'Platform'
+      'Operations', 'Management Units', 'Bots', 'Accounts & Devices', 'WhatsApp Remote', 'Plugins', 'AI'
     ]);
     expect(settingsPages.filter(page => page.navParentId).map(page => [page.id, page.navParentId])).toEqual([
       ['dovecote', 'whatsapp-accounts-providers']
@@ -446,7 +439,7 @@ describe('operator console', () => {
     });
     // Bot Profiles console (user 12-10): the crew's Chats overview is the landing page; communities have their own.
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crew-chats')).toMatchObject({
-      renderer: 'crewChats', navHidden: true, workspace: { id: 'whatsapp', label: 'Chats' }, path: '/crew/chats', defaultPage: false
+      renderer: 'crewChats', navHidden: true, workspace: { id: 'whatsapp', label: 'Management Units' }, path: '/crew/chats', defaultPage: false
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'units')).toMatchObject({
       renderer: 'units', workspace: { id: 'whatsapp' }, path: '/crew/communities'
@@ -467,7 +460,7 @@ describe('operator console', () => {
         ])
       },
       runtimeContext: 'hidden',
-      workspace: { id: 'installation' }
+      workspace: { id: 'accounts' }
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
@@ -694,7 +687,7 @@ describe('operator console', () => {
       }),
       expect.objectContaining({
         id: 'plugin-updates',
-        actions: [expect.objectContaining({ path: '/platform/plugins' })]
+        actions: [expect.objectContaining({ path: '/plugins/installed' })]
       })
     ]));
     expect(overview.recentActivity[0]).toMatchObject({
@@ -3088,7 +3081,7 @@ describe('operator console', () => {
     expect(routeForPage(accountPage)).toBe('/platform/whatsapp-accounts-providers');
     expect(pageIdForPath('/platform/whatsapp-accounts-providers/', pages)).toBe(accountPage.id);
     expect(pages).toContainEqual(expect.objectContaining({ id: 'container-runtime', navHidden: true }));
-    expect(pages).toContainEqual(expect.objectContaining({ id: 'chat-archive', contextPicker: 'crew' }));
+    expect(pages).toContainEqual(expect.objectContaining({ id: 'chat-archive', contextPicker: 'unit' }));
     expect(layout).toContain('<WorkspaceMenu');
     expect(readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/WorkspaceMenu.tsx'), 'utf8'))
       .toContain('aria-label="Workspaces"');

@@ -114,7 +114,7 @@ export function AiRoutingPage(props: RoutedPageProps) {
   const show = (key: string) => { const next = new URLSearchParams(params); next.set('tab', key); setParams(next, { replace: true }); };
   return <div className="m-page pref-page">
     <PageViewSelector label="AI routing view" value={active} onChange={show} options={[
-      { value: 'preview', label: 'Route Preview' }, { value: 'accounts', label: 'Accounts' }, { value: 'usage', label: 'Usage' },
+      { value: 'preview', label: 'Routing' }, { value: 'accounts', label: 'Accounts' }, { value: 'usage', label: 'Usage' },
     ]} />
     {active === 'preview' ? <RoutePreview {...props} /> :
       <AssistantAccountsPanel key={active} refreshKey={props.refreshKey} view={active}

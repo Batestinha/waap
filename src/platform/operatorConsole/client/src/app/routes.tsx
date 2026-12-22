@@ -57,18 +57,18 @@ export function PageRouter(props: {
     return <Result status="404" title="No pages registered" />;
   }
   // USER 12-11: Chats is one composer; the crew's chat overview, its People and its Communities & groups pages open there.
-  if (page.id === 'crew-chats') return <Navigate replace to={'/chats' + location.search} />;
+  if (page.id === 'crew-chats') return <Navigate replace to={'/units' + location.search} />;
   if (page.id === 'units') {
     const next = new URLSearchParams(location.search);
     const unitId = next.get('unitId');
     next.delete('unitId');
     if (unitId) { next.set('unit', unitId); next.set('panel', 'settings'); next.set('info', 'groups'); } else next.set('filter', 'community');
-    return <Navigate replace to={'/chats?' + next} />;
+    return <Navigate replace to={'/units?' + next} />;
   }
   if (page.rendererOptions?.directory === 'people') {
     const next = new URLSearchParams(location.search);
     next.set('filter', 'people');
-    return <Navigate replace to={'/chats?' + next} />;
+    return <Navigate replace to={'/units?' + next} />;
   }
   const accountSetting = page.rendererOptions?.accountSetting === true;
   const named = requested.has('account') || requested.has('runtimeBindingId');

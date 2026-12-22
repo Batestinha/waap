@@ -24,7 +24,7 @@ describe('platform plugin settings workspaces', () => {
       const result = page({ ...metadata({ controls, configPaths: controls.map(row => row.path) }), settings, tools });
       expect(result.pages.map(row => row.renderer)).toEqual(['pluginSettings', 'pluginExtension']);
       for (const entry of workspacePresentation(result).pages) {
-        expect(entry).toMatchObject({ workspace: { id: 'bots' }, navHidden: true, navParentId: 'scopes' });
+        expect(entry).toMatchObject({ workspace: { id: 'whatsapp' }, navHidden: true, navParentId: 'scopes' });
       }
       expect(result.pages[0]?.rendererOptions?.settingsSections).toEqual([]);
       expect(result.pages[1]).toMatchObject({
