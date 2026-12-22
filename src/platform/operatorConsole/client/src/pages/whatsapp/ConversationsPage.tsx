@@ -62,7 +62,7 @@ import { pagePath, useCrew } from '../crew/crewModel';
 import type { CrewInbox, InboxChat, InboxCommunity, InboxItem, InboxSort } from '../../../../crewInboxContract';
 import type { ChatServing } from '../../../../chatServingContract';
 
-const SETTINGS_KEYS = ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info'];
+const SETTINGS_KEYS = ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'linkedPanel', 'info'];
 const SORT_KEY = 'wabp-chat-list-sort';
 const SORTS: InboxSort[] = ['recent', 'az', 'za', 'messages', 'size', 'oldest'];
 /** Old links: the chat's "WhatsApp settings" and "Bot Profile" panels are its Settings now (USER 12-11). */

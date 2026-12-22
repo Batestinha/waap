@@ -80,8 +80,12 @@ export function ChatPanelList({ host, slots, member }: { host: PanelHost; slots:
   const params = new URLSearchParams(location.search);
   const plugin = params.get('linkedPlugin');
   const tool = params.get('linkedTool');
-  const linked = slots.find(slot => slot.pluginId === plugin && slot.toolId === tool &&
+  const panel = params.get('linkedPanel');
+  const matches = slots.filter(slot => slot.pluginId === plugin && (slot.extensionId ?? slot.toolId) === tool &&
     slot.placement === params.get('linkedPlacement'));
+  // Old links identify a section by title. A unique placement also survives a rename.
+  const linked = panel ? matches.find(slot => slot.id === panel)
+    : matches.find(slot => slot.title === params.get('pluginSection')) ?? (matches.length === 1 ? matches[0] : undefined);
   const open = plugin ? linked?.title : params.get('pluginSection');
   const groups = new Map<string, ChatPlacement[]>();
   for (const slot of slots) {

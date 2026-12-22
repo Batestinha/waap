@@ -87,7 +87,7 @@ export function pluginPackageModuleManifest(input: {
         ...(configurationControlIds.length ? { configurationControlIds } : {}),
         ...(metadata.chatPanels ? { chatLocations: metadata.chatPanels.filter(slot => consoleExtensionId(slot) === tool.id &&
           !slot.availableOperation && !slot.inherit && !['member','poll','chat-menu'].includes(slot.placement))
-          .map(slot => ({placement: slot.placement, ...panelTask(slot), title: slot.title, targets: slot.targets,
+          .map(slot => ({ id: slot.id, placement: slot.placement, ...panelTask(slot), title: slot.title, targets: slot.targets,
             controlIds: slot.panelIds.map(id => `plugin.${input.pluginId}.${id}`)})) } : {}),
         queues: metadata.workQueues?.filter(queue => consoleExtensionId(queue) === tool.id) ?? [] },
       runtimeContext: installationExtension ? 'hidden' : 'single-required', mutation: 'durable'

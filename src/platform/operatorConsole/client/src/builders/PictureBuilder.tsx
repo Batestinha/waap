@@ -1,3 +1,4 @@
+import { endpointUrl as builderEndpoint } from './structuredList/endpoints';
 import { PicturePicker } from '../components/PicturePicker';
 import { useFeedback, Alert, Button, Card, Empty, DialogPanel, Space, LoadingIndicator, Tooltip, BodyText, SearchField } from "#ui";
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
@@ -15,9 +16,9 @@ import {
 const catalogs = new Map<string, Promise<PictureCatalog>>();
 
 function endpointUrl(template: string, context: JsonRecord, query: Record<string, string> = {}): string {
-  const path = Object.entries(asRecord(context)).reduce(
-    (current, [key, value]) => current.replaceAll(`:${key}`, encodeURIComponent(stringValue(value))), template);
-  return withQueryParams(path, { ...query, runtimeBindingId: stringValue(context.runtimeBindingId) });
+  const path = builderEndpoint(template, context);
+  if (!path) throw new Error('Missing picture endpoint parameters.');
+  return withQueryParams(path, query);
 }
 
 function configPath(props: OperatorControlBuilderProps): string {
@@ -79,16 +80,17 @@ export function PictureBuilder(props: OperatorControlBuilderProps & { inlinePath
   }, [iconsUrl]);
 
   const photoValue = value.kind === 'photo' ? value.value : null;
+  const photoEndpoint = photoValue && endpoints.photo ? endpointUrl(endpoints.photo, props.context, { value: photoValue }) : null;
   useEffect(() => {
-    if (!photoValue || !endpoints.photo) { setPhotoUrl(null); return; }
+    if (!photoEndpoint) { setPhotoUrl(null); return; }
     let live = true;
     setPhotoLoading(true);
-    api<{ dataUrl?: unknown }>(endpointUrl(endpoints.photo, props.context, { value: photoValue }))
+    api<{ dataUrl?: unknown }>(photoEndpoint)
       .then(result => { if (live) setPhotoUrl(typeof result.dataUrl === 'string' && result.dataUrl.startsWith('data:image/jpeg;base64,') ? result.dataUrl : null); },
         () => { if (live) setPhotoUrl(null); })
       .finally(() => { if (live) setPhotoLoading(false); });
     return () => { live = false; };
-  }, [photoValue, endpoints.photo, props.context.profileId, props.context.runtimeBindingId]);
+  }, [photoEndpoint]);
 
   const shownIcon = value.kind === 'icon' ? value.name : value.kind === 'default' && catalog?.defaultValue && !catalog.defaultValue.startsWith('photo:')
     ? catalog.defaultValue : null;

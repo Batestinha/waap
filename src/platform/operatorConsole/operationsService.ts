@@ -28,7 +28,7 @@ import type { ChatComposerOptions, ConsoleToolContext } from '../../../packages/
 import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
 import { chatComposerDraftResultSchema, chatComposerOptionsSchema, chatSettingsSummarySchema, consoleExtensionTargetSchema } from '../../../packages/plugin-sdk/src/console-extensions';
-import { resolveSettingsPanel, pluginExtensionTargets, resolvePluginExtensionInvocation } from './pluginExtensionContext';
+import { missingExtensionUnit, settingsUnit, resolveSettingsPanel, pluginExtensionTargets, resolvePluginExtensionInvocation } from './pluginExtensionContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
 import { StatisticsService } from '../statistics/service';
@@ -2436,8 +2436,11 @@ export class OperatorConsoleOperationsService {
     await this.migrateOfficialPluginIdsForRuntime(context);
     const scope = await this.scopeManagerForRuntime(context).getConsoleScope(parsed.profileId);
     if (!scope) return null;
-    const enabled = await enabledByProfile(this.db, context, [parsed.profileId]);
-    return { ...scope, enabledToolPlugins: [...(enabled.get(parsed.profileId) ?? [])] };
+    const [enabled, unit] = await Promise.all([
+      enabledByProfile(this.db, context, [parsed.profileId]),
+      settingsUnit(this.db, context.runtimeBindingId, parsed.profileId)
+    ]);
+    return { ...scope, servesSettingsUnit: Boolean(unit), enabledToolPlugins: [...(enabled.get(parsed.profileId) ?? [])] };
   }
 
   async scopeTree(input: unknown = {}) {
@@ -4791,6 +4794,13 @@ export class OperatorConsoleOperationsService {
         actorIdentityId: () => this.ensureOperatorConsoleActorIdentityId(),
         audit: (actionId, input, target) => this.auditOperatorConsoleAction(actionId, input, target)
       })
+    }).catch((error: unknown) => {
+      if (access === 'read' && invocation?.panelState && !unitId &&
+          (tool?.target === 'account' || tool?.target === 'profile') && missingExtensionUnit(error)) {
+        return { kind: 'console-view.v1', blocks: [{ type: 'text',
+          text: 'This panel needs one unit. Choose a Bot Profile serving a single unit, or open the extension from a group.' }] };
+      }
+      throw error;
     });
   }
 

@@ -4224,7 +4224,8 @@ button.conversation-preview-message {
   cursor: pointer;
 }
 
-.chat-panel-list { display:grid; gap:8px; margin-block:12px; }
+.chat-panel-list { display:grid; grid-template-columns:minmax(0, 1fr); gap:8px; margin-block:12px; }
+.chat-panel-list .view-panel { min-inline-size:0; max-inline-size:100%; overflow-wrap:anywhere; }
 .conversation-settings .member-list > div:has(.chat-panel-list) { padding-bottom: 8px; }
 .conversation-settings .member-list .m-row-heading strong { white-space: normal; overflow-wrap: anywhere; }
 

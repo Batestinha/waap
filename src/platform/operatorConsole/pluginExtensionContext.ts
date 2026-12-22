@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { identityAtAddress } from '../identity/identityAddressService';
 import { UnitResolver } from '../governance/units/unitResolver';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
@@ -123,7 +124,24 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
   const toolContext: ConsoleExtensionContext = { target: target as ConsoleExtensionTarget, targetId, profileId, domainId, unitId, ...(typeof memberWid === 'string' && identityId && target !== 'person' ? { memberWid } : {}), ...(identityId ? { identityId } : {}) };
   // The target may be a profile or an installation without any data unit.
   const { unitId: _path, profileId: _profile, ...operationFields } = payload;
-  return { payload: { ...operationFields, ...(unitId ? { unitId } : {}) }, toolContext };
+  const panelState = metadata.panels.some(panel => tool.panelIds.includes(panel.id)
+    && panel.builderId === 'generic.console-view.v1' && panel.stateOperation === operation);
+  return { payload: { ...operationFields, ...(unitId ? { unitId } : {}) }, toolContext, panelState };
+}
+
+/** A profile can have zero or several data units. Some extensions are still usable then.
+ * Recognize only the plugin schema's single missing unit field, never an authorization or other input error. */
+export function missingExtensionUnit(error: unknown): boolean {
+  return z.object({ name: z.literal('ZodError'), issues: z.tuple([z.object({
+    code: z.literal('invalid_type'), expected: z.literal('string'), received: z.literal('undefined'),
+    path: z.tuple([z.literal('unitId')])
+  })]) }).safeParse(error).success;
+}
+
+export async function settingsUnit(db: PrismaClient, runtimeBindingId: string, profileId: string) {
+  const owner = await db.unitProfile.findUnique({ where: { profileId }, select: { unitId: true, retired: true } });
+  if (!owner || owner.retired || await new UnitResolver(db, runtimeBindingId).profileForUnit(owner.unitId) !== profileId) return null;
+  return owner.unitId;
 }
 
 /** A settings panel has a profile selector but no extension target. Resolve
@@ -131,8 +149,7 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
 export async function resolveSettingsPanel(db: PrismaClient, runtimeBindingId: string, fields: Record<string, unknown>) {
   const { profileId, ...payload } = fields;
   if (typeof profileId !== 'string' || !profileId) deny('Select a Bot Profile.');
-  const owner = await db.unitProfile.findUnique({ where: { profileId }, select: { unitId: true, retired: true } });
-  if (!owner || owner.retired || await new UnitResolver(db, runtimeBindingId).profileForUnit(owner.unitId) !== profileId)
-    deny('This bot does not serve the selected profile.');
-  return { unitId: owner.unitId, profileId, payload: { ...payload, unitId: owner.unitId } };
+  const unitId = await settingsUnit(db, runtimeBindingId, profileId);
+  if (!unitId) deny('This bot does not serve the selected profile.');
+  return { unitId, profileId, payload: { ...payload, unitId } };
 }

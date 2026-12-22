@@ -158,7 +158,15 @@ function EditablePluginSettings(props: RoutedPageProps) {
         pluginId={pluginId} pluginName={props.page.title} profileId={profileId} runtimeBindingId={runtimeBindingId} sections={sections} {...(data.integrations ? { integrations: data.integrations } : {})} {...(data.textVariableSets ? { textVariableSets: data.textVariableSets } : {})}
         communityLocale={data.locale ?? 'en'} actions={props.manifest.modules.flatMap(module => module.actions ?? [])} runAction={actions.runAction} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost}
         workspacePanel={panel => {
-          if (!configurationIds.has(panel.descriptor.id)) return undefined;
+          if (!configurationIds.has(panel.descriptor.id)) {
+            const endpoints = Object.values(panel.descriptor.ui.builderEndpoints ?? {});
+            if (isPlugin && profileId && endpoints.some(url => url.includes('/:unitId/operations/'))) {
+              if (selectedSettings.loading && !selectedSettings.data) return <BodyText>Checking Bot Profile…</BodyText>;
+              if (selectedSettings.data?.servesSettingsUnit === false) return <Alert tone="info"
+                title={panel.descriptor.label} detail="Choose a Bot Profile this bot serves to use this panel." />;
+            }
+            return undefined;
+          }
           const pages = profileExtensions.filter(page => asArray(page.rendererOptions?.configurationControlIds).includes(panel.descriptor.id));
           return <AsyncBoundary state={selectedSettings}>{() => instance?.enabled === true
             ? <ConsoleExtensionPicker {...props} pages={pages} inlinePanel={{ panel, controls: data.controls }}

@@ -186,7 +186,7 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
   const active = enabledExtension(enabled.data, pluginId);
   const controls = useOptionalPageData<{ controls: ControlValueResponse[] }>(active
     ? withQueryParams('/api/v1/operator-console/controls', { profileId, runtimeBindingId, pluginId }) : null, props.refreshKey, props.onAuthLost);
-  // Preserve profile/installation tools and explicitly selected specialist panels.
+  // Preserve profile/installation extensions and explicitly selected specialist panels.
   const chats = props.manifest.modules.flatMap(module => module.pages).find(page => page.renderer === 'conversations');
   const locations = asArray(options?.chatLocations).map(asRecord);
   const location = locations.find(slot => asArray(slot.targets).includes(target)
@@ -196,7 +196,7 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
     const info = taskDestination(stringValue(location.task) || undefined, placement, target === 'community');
     return <Navigate replace to={withQueryParams(chats.path, { as: runtimeBindingId, runtimeBindingId, chatId: targetId,
       panel: 'settings', info, pluginSection: stringValue(location.title),
-      linkedPlugin: pluginId, linkedTool: stringValue(options?.toolId), linkedPlacement: placement })} />;
+      linkedPlugin: pluginId, linkedTool: stringValue(options?.extensionId ?? options?.toolId), linkedPlacement: placement, linkedPanel: stringValue(location.id) })} />;
   }
   return <Space direction="vertical" className="full-width">
     {valid && <Space wrap>

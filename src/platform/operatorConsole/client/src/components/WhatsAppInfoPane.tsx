@@ -80,7 +80,7 @@ export function WhatsAppInfoPane(props: {
 
   const open = (id?: string) => {
     const next = new URLSearchParams(params);
-    for (const key of ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement']) next.delete(key);
+    for (const key of ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'linkedPanel']) next.delete(key);
     if (id) {
       savedScroll.current = root.current?.closest('.conversation-settings')?.scrollTop ?? 0;
       next.set('info', id);
