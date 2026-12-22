@@ -1,4 +1,4 @@
-import { chatPool, serving, type AuthorityReader } from './authority';
+import { activeUnit, chatPool, serving, type AuthorityReader } from './authority';
 import { resolveRuntimeBindingId } from '../../tenancy/accountTenant';
 import { currentUnitClockContext } from '../scopes/unitClockContext';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
@@ -21,6 +21,7 @@ export class UnitResolver {
     });
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED || group.standsAside || group.whatsAppDeparture) return null;
     const pool = await chatPool(this.db, chatId);
+    if (pool && !activeUnit(pool.owner)) return null;
     if (pool) return pool.members.find(m => m.bindingId === this.runtimeBindingId)?.profileId ?? null;
     return selectedChatProfile(group.chatProfiles);
   }
@@ -41,6 +42,7 @@ export class UnitResolver {
     if (this.db.unitAuthority && this.db.bot) {
       const pool = await serving({ unitAuthority: this.db.unitAuthority, bot: this.db.bot }, unitId);
       if (pool) {
+        if (!activeUnit(pool.owner)) return null;
         const member = pool.members.find(m => m.bindingId === this.runtimeBindingId);
         if (!member) return null;
         if (chatId && await this.unitForChat(chatId) === unitId) return this.profileForChat(chatId);
@@ -85,7 +87,7 @@ export class UnitResolver {
         const owner = link.unit.authority;
         if (!owner) continue;
         const group = groups.find(g => g.chatId === link.chatId)!;
-        group.chatProfiles = owner.soloBotId === bot.id || bot.memberships.some(m => m.crewId === owner.crewId)
+        group.chatProfiles = activeUnit(owner) && (owner.soloBotId === bot.id || bot.memberships.some(m => m.crewId === owner.crewId))
           ? [{ botProfileId: owner.specialists[0]?.profileId ?? owner.defaultProfileId, directlyAttached: true }] : [];
       }
     }

@@ -345,7 +345,7 @@ export class OperatorConsoleAccountRuntimeService {
     await assertDisposable(db, { accountId: whatsAppAccountId });
     const [profile, unit] = await Promise.all([
       db.botProfile.findFirst({ where: { whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { name: true }, orderBy: { id: 'asc' } }),
-      db.unit.findFirst({ where: { whatsAppAccountId, kind: { not: 'ACCOUNT' } }, select: { name: true }, orderBy: { id: 'asc' } })
+      db.unit.findFirst({ where: { whatsAppAccountId, kind: { not: 'BOT' } }, select: { name: true }, orderBy: { id: 'asc' } })
     ]);
     if (profile || unit) {
       const owners = [profile && `Bot Profile “${profile.name}”`, unit && `group or community “${unit.name}”`].filter(Boolean).join(' and ');

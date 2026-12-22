@@ -71,7 +71,7 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
     // Read-only previews can still run before the roster backfill.
     const document = schema?.roster ? await readCrews(tx) :
       parseCrewDocument((await tx.botSetting.findUnique({ where: { key: CREWS_SETTING_KEY } }))?.valueJson);
-    const bots = await tx.bot.findMany({ include: { routes: true, units: { where: { kind: 'ACCOUNT' }, select: { id: true } },
+    const bots = await tx.bot.findMany({ include: { routes: true, units: { where: { kind: 'BOT' }, select: { id: true } },
       account: { select: { runtimeBinding: { select: { id: true } } } } } });
     const byBinding = new Map(bots.map(b => [b.account.runtimeBinding?.id, b.id]));
     const crews = document.crews.map(c => ({ id: c.id, shared: !!c.sharedData,
@@ -84,7 +84,7 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
       select: { id: true, kind: true, rootChatId: true, whatsAppAccountId: true, chats: true } });
     const groups = await tx.groupRegistry.findMany({ where: { enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
       chatId: { in: pending.flatMap(u => u.chats.map(c => c.chatId)) } }, include: { chatProfiles: true } });
-    const personal = await tx.privateChatProfile.findMany({ where: { botProfileId: { not: null } } });
+    const personal = await tx.privateChatProfile.findMany({ where: { botProfileId: { not: null }, ...(ready && { botProfile: { ownership: null } }) } });
     const rows = pending.map(u => {
       const chats = new Set(u.chats.map(c => c.chatId));
       const links = groups.filter(g => chats.has(g.chatId)).flatMap(g => g.chatProfiles.map(p => ({
@@ -162,7 +162,7 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
     }
     for (const account of accounts) {
       const bot = bots.find(b => b.id === account.botId)!;
-      const unitId = account.units[0] ?? (await tx.unit.create({ data: { kind: 'ACCOUNT', ownerBotId: bot.id, name: bot.name, whatsAppAccountId: bot.whatsAppAccountId } })).id;
+      const unitId = account.units[0] ?? (await tx.unit.create({ data: { kind: 'BOT', ownerBotId: bot.id, name: bot.name, whatsAppAccountId: bot.whatsAppAccountId } })).id;
       if (await tx.unitAuthority.findUnique({ where: { unitId } })) continue;
       const primary = account.profiles[0];
       await activate(tx, unitId, { soloBotId: bot.id }, primary ? { primary, copies: [{ id: primary, inactive: false, specialists: [] }] } : undefined);

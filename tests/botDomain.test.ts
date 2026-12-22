@@ -1,3 +1,5 @@
+import { CrewWorkArbiter } from '../src/platform/governance/crews/crewWork';
+import { contactsFor } from '../src/platform/governance/units/publicContacts';
 import * as consoleSources from '../src/platform/operatorConsole/consolePluginSource';
 import { mkdirSync } from 'node:fs';
 import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
@@ -71,7 +73,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
   async function legacyBot(accountId: string) {
     return db.bot.create({ data: { name: 'Mag', whatsAppAccountId: accountId,
       changes: { create: { actor: 'test', toAccountId: accountId } },
-      units: { create: { kind: 'ACCOUNT', name: 'Mag', whatsAppAccountId: accountId } } } });
+      units: { create: { kind: 'BOT', name: 'Mag', whatsAppAccountId: accountId } } } });
   }
   async function setup() {
     const bot = await legacyBot((await sender()).id);
@@ -258,6 +260,101 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     expect(await db.whatsAppAccount.findUnique({ where: { id: a.id }, include: { bot: true } }))
       .toMatchObject({ retiredAt: null, bot: null });
     await expect(createBot(db, { accountId: b.id, name: 'Already used' })).rejects.toThrow('unassigned');
+  });
+  it('serves independently without membership, gates registration and carries a linked event privately', async () => {
+    const a = await sender(), person = await sender();
+    const bot = await createBot(db, { name: 'Reception', accountId: a.id });
+    const party = { soloBotId: bot.id };
+    const edit = (body: Parameters<typeof changeUnit>[1]) => changeUnit(db, body, 'test');
+    const { unitId } = await edit({ action: 'createUnit', name: 'Support', kind: 'SERVICE', party });
+    const owner = await db.unitAuthority.findUniqueOrThrow({ where: { unitId } });
+    expect(owner).toMatchObject({ state: 'DRAFT', admission: 'PRIVATE' });
+    const profileId = owner.defaultProfileId;
+    for (const plugin of [heartbeat, support, registration])
+      await db.pluginInstance.create({ data: { botProfileId: profileId, pluginId: plugin.manifest.pluginId, enabled: true } });
+    const sendText = vi.fn(async (_chatId: string, _body: string) => ({ messageId: randomUUID() }));
+    const contexts = new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id));
+    const receive = (body: string, groupProfile?: string) => dispatchConversation({
+      db, accountId: a.id, bindingId: a.id, actorId: person.actor, selfId: a.actor, peer: async () => person.actor,
+      message: { ...message, id: randomUUID(), fromMe: false, fromPrimaryPhone: false, body,
+        ...(groupProfile ? { chatId, context: 'group' as const } : {}) },
+      plugins: [support, registration], groupProfile, translator: async () => key => support.manifest.defaultMessages[key] ?? registration.manifest.defaultMessages[key] ?? key, transport: { sendText },
+      contexts, origins: { record: async () => {}, lookup: async () => new Map() } });
+    const chatId = randomUUID() + '@g.us';
+    const contact = { action: 'admission', unitId, publicName: 'Reception', enquiryReply: 'Welcome', confirm: true } as const;
+    const lifecycle = { action: 'lifecycle', unitId, startsAt: null, endsAt: null, confirm: true } as const;
+    await edit({ ...contact, revision: 1, admission: 'OPEN' });
+    expect(await receive('Hi')).toBe(false);
+    await edit({ ...lifecycle, revision: 2, state: 'ACTIVE' });
+    expect(await receive('/support')).toBe(true);
+    expect(await db.botPluginRecord.count({ where: { unitId, key: 'lastRequest' } })).toBe(1);
+    expect(await receive('Hi')).toBe(true);
+    expect(sendText.mock.calls.at(-1)?.[1]).toBe('We received your request.');
+    expect(await db.unitGrant.count({ where: { unitId } })).toBe(0);
+    expect(await runBotTask(db, heartbeat, bot.id, 'background', undefined, unitId)).toHaveProperty('reply');
+    await edit({ ...contact, revision: 3, admission: 'ENQUIRY' });
+    await receive('/support');
+    expect(sendText.mock.calls.at(-1)?.[1]).toBe('Welcome');
+    await edit({ ...contact, revision: 4, admission: 'APPROVAL' });
+    await receive('Hi');
+    expect(sendText.mock.calls.at(-1)?.[1]).toBe('/request Reception');
+    await receive('/request Reception');
+    const key = { unitId, identityId: person.actor };
+    expect(await db.unitGrant.findFirst({ where: key })).toMatchObject({ access: 'REQUESTED' });
+    const grant = { action: 'grant', ...key, confirm: true } as const;
+    await edit({ ...grant, revision: 5, access: 'APPROVED' });
+    expect(await receive('/support')).toBe(true);
+    await edit({ ...contact, revision: 6, admission: 'VERIFIED' });
+    expect(await receive('/support')).toBe(false);
+    await edit({ ...grant, revision: 7, access: 'VERIFIED' });
+    expect(await receive('/support')).toBe(true);
+    await edit({ ...grant, revision: 8, access: null });
+    await edit({ ...contact, revision: 9, admission: 'REGISTER' });
+    await receive('/register Reception');
+    expect(await db.unitGrant.findFirst({ where: key })).toMatchObject({ access: 'REGISTERED' });
+    await db.groupRegistry.create({ data: { chatId, runtimeBindingId: a.id, displayName: 'Club', enrollmentStatus: 'ENROLLED' } });
+    const primary = await edit({ action: 'manage', chatId, party });
+    const group = await db.unitAuthority.findUniqueOrThrow({ where: primary });
+    await db.runtimeBinding.update({ where: { id: a.id }, data: { desiredRunning: true, whatsAppSession: { update: { state: 'READY' } } } });
+    await db.groupRegistry.update({ where: { runtimeBindingId_chatId: { runtimeBindingId: a.id, chatId } },
+      data: { capabilitySnapshots: { create: { botIsMember: true, canSend: true } } } });
+    await edit({ action: 'link', unitId, revision: 10, type: 'channel', target: chatId, enabled: true, confirm: true });
+    const arbiter = new CrewWorkArbiter(db, a.id);
+    const claim = { chatId, channelUnitId: unitId, workKey: 'fixture', pluginId: registration.manifest.pluginId };
+    expect(await arbiter.decide(claim)).toBe('mine');
+    expect(await arbiter.decide(claim)).toBe('theirs');
+    expect(await receive('/unit Reception /join', group.defaultProfileId)).toBe(true);
+    const token = sendText.mock.calls.at(-1)?.[1].match(/\/confirm w1-\w+/)?.[0];
+    expect(token).toBeTruthy();
+    await receive(token!);
+    expect(await db.botPluginRecord.findFirst({ where: { unitId, key: 'registration-' + person.actor } })).toMatchObject({ value: 'confirmed' });
+    expect(await db.unitChat.findUnique({ where: { chatId } })).toMatchObject(primary);
+    const shared = await edit({ action: 'createUnit', name: 'Team', kind: 'SHARED', party });
+    await edit({ ...lifecycle, ...shared, revision: 1, state: 'ACTIVE' });
+    await edit({ action: 'link', ...shared, revision: 2, target: unitId, type: 'audience', enabled: true, confirm: true });
+    const access = async () => (await contactsFor(db, bot.id, { id: person.actor, binding: a.id })).map(c => c.unitId);
+    expect(await access()).toContain(shared.unitId);
+    await edit({ ...grant, revision: 11, access: 'BLOCKED' });
+    expect(await access()).toEqual([]);
+    await edit({ ...lifecycle, revision: 12, state: 'SUSPENDED' });
+    await expect(runBotTask(db, heartbeat, bot.id, 'console', undefined, unitId)).rejects.toThrow('active');
+    await edit({ ...lifecycle, revision: 13, state: 'ARCHIVED' });
+    expect(await db.botPluginRecord.count({ where: { unitId, key: 'lastRequest' } })).toBe(1);
+  }, 20000);
+
+  it('keeps separate personal workspaces and respects a binding-wide opt-out', async () => {
+    const a = await sender(), person = await sender();
+    const bot = await createBot(db, { name: 'Private', accountId: a.id });
+    const create = (name: string) => changeUnit(db, { action: 'personal', identityId: person.actor, name,
+      party: { soloBotId: bot.id } }, 'test');
+    const first = await create('Notebook'), second = await create('Budget');
+    const read = () => new PrivateContextResolver(db, a.id, new UnitResolver(db, a.id)).contextsFor(person.actor);
+    expect((await read()).map(c => c.unitId)).toEqual([second.unitId, first.unitId]);
+    await changeUnit(db, { ...first, action: 'lifecycle', state: 'SUSPENDED', revision: 1,
+      startsAt: null, endsAt: null, confirm: true }, 'test');
+    expect((await read()).map(c => c.unitId)).toEqual([second.unitId]);
+    await db.privateChatProfile.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
+    expect(await read()).toEqual([]);
   });
   it('keeps public PMs closed by default, honours explicit opt-out and handles self input independently', async () => {
     const { bot, profile } = await setup();

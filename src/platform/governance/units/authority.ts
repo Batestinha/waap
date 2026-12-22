@@ -34,5 +34,13 @@ export type AuthorityReader = Partial<Pick<Tx, 'unitAuthority' | 'bot' | 'unitCh
 export async function chatPool(db: AuthorityReader, chatId: string) {
   if (!db.unitAuthority || !db.bot || !db.unitChat) return null;
   const chat = await db.unitChat.findUnique({ where: { chatId }, select: { unitId: true } });
-  return chat ? serving({ bot: db.bot, unitAuthority: db.unitAuthority }, chat.unitId) : null;
+  const pool = chat ? await serving({ bot: db.bot, unitAuthority: db.unitAuthority }, chat.unitId) : null;
+  // A paused owner still owns the chat. Never fall through to legacy profiles.
+  return pool && !activeUnit(pool.owner) ? { ...pool, members: [] } : pool;
+}
+
+/** Admission and scheduling are evaluated again before every independent effect. */
+export function activeUnit(owner: { state?: string; startsAt?: Date | null; endsAt?: Date | null }, now = Date.now()) {
+  return (!owner.state || owner.state === 'ACTIVE') &&
+    (!owner.startsAt || owner.startsAt.getTime() <= now) && (!owner.endsAt || owner.endsAt.getTime() > now);
 }

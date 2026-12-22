@@ -85,7 +85,9 @@ export class PrivateContextResolver {
   private async computeFor(runtimeBindingId: string, identityId: string): Promise<PrivateContext[] | null> {
     const privateRows = await this.db.privateChatProfile.findMany({
       where: { runtimeBindingId, identityId },
-      select: { botProfileId: true },
+      select: { botProfileId: true, botProfile: { select: { ownership: { select: { unit: {
+        select: { id: true, name: true, ownerIdentityId: true, authority: { select: { state: true } } }
+      } } } } } },
       orderBy: { createdAt: 'asc' }
     });
     // A "doesn't act" row excludes everything else: this bot stays out of the person's private chat.
@@ -125,7 +127,10 @@ export class PrivateContextResolver {
     }
     for (const row of privateRows) {
       if (!row.botProfileId) continue;
-      found.push({ key: `PRIVATE:${row.botProfileId}`, source: 'PRIVATE', unitId: directUnitId(identityId), botProfileId: row.botProfileId });
+      const owned = row.botProfile?.ownership?.unit;
+      if (owned && (owned.ownerIdentityId !== identityId || owned.authority?.state !== 'ACTIVE')) continue;
+      found.push({ key: `PRIVATE:${row.botProfileId}`, source: 'PRIVATE', unitId: owned?.id ?? directUnitId(identityId),
+        ...(owned && { unitName: owned.name }), botProfileId: row.botProfileId });
     }
 
     const unique = [...new Map(found.map((context) => [context.key, context])).values()];
@@ -140,7 +145,7 @@ export class PrivateContextResolver {
         ? groupName || unitName || context.unitId
         : context.source === 'COMMUNITY'
           ? `${unitName ?? context.unitId} · ${profileName.get(context.botProfileId) ?? context.botProfileId}`
-          : profileName.get(context.botProfileId) ?? context.botProfileId
+          : unitName ?? profileName.get(context.botProfileId) ?? context.botProfileId
     }));
   }
 
@@ -168,7 +173,7 @@ export class PrivateContextResolver {
 
   /** Remember the person's answer to "which one?". Only a person's own answer is stored. */
   async remember(input: PrivateContextChoiceInput): Promise<void> {
-    const unitId = input.context.source === 'PRIVATE' ? null : input.context.unitId;
+    const unitId = input.context.source === 'PRIVATE' && input.context.unitId === directUnitId(input.identityId) ? null : input.context.unitId;
     const data = { unitId, botProfileId: input.context.botProfileId, chosenAt: new Date(this.now()),
       expiresAt: new Date(this.now() + PRIVATE_CONTEXT_CHOICE_TTL_MS) };
     await this.db.privateContextChoice.upsert({

@@ -26,7 +26,7 @@ const mutation = z.discriminatedUnion('action', [
   z.object({ action: z.literal('profile'), name: label, copyFrom: id.optional() }).strict(),
   z.object({ action: z.literal('account'), botId: id, revision, accountId: id, confirm: z.literal(true) }).strict(),
   z.object({ action: z.literal('enable'), profileId: id, pluginId: id, enabled: z.boolean() }).strict(),
-  z.object({ action: z.literal('run'), botId: id, pluginId: id }).strict()
+  z.object({ action: z.literal('run'), botId: id, pluginId: id, unitId: id.optional() }).strict()
 ]);
 
 export class BotDirectory {
@@ -104,7 +104,7 @@ export class BotDirectory {
     const input = mutation.parse(raw);
     if (input.action === 'rule' || input.action === 'profile') throw new Error('Configure profiles in the owning unit.');
     if (input.action === 'route' && (input.surface !== 'self' || !input.profileId || !await this.db.unitProfile.count({
-      where: { profileId: input.profileId, retired: false, unit: { ownerBotId: input.botId, kind: 'ACCOUNT', authority: { defaultProfileId: input.profileId } } }
+      where: { profileId: input.profileId, retired: false, unit: { ownerBotId: input.botId, kind: 'BOT', authority: { defaultProfileId: input.profileId } } }
     }))) throw new Error('Configure the bot unit first.');
     switch (input.action) {
 
@@ -127,7 +127,7 @@ export class BotDirectory {
         const record = await loadConsolePluginSource(this.db, this.config, input.pluginId);
         const assistant = input.action === 'enable' && record?.verifiedConversation === true;
         if (!record || (!assistant && !record.plugin.manifest.execution)) throw new Error('Choose an installed bot plugin.');
-        if (input.action === 'run') return await runBotTask(this.db, record.plugin, input.botId, 'console', actor) ?? {};
+        if (input.action === 'run') return await runBotTask(this.db, record.plugin, input.botId, 'console', actor, input.unitId) ?? {};
         const key = { botProfileId: input.profileId, pluginId: input.pluginId };
         await this.db.botProfile.findFirstOrThrow({ where: { id: input.profileId, kind: { not: 'GLOBAL' }, ownership: { retired: false, unit: { authority: { isNot: null } } } } });
         const current = await this.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: key } });

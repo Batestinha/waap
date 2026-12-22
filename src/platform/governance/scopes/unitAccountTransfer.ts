@@ -112,7 +112,7 @@ export async function planUnitAccountTransfer(db: Prisma.TransactionClient, inpu
   /** The console's view of each binding's host roles; absent in tools without access to the env files. */
   hostRoles?: ((bindingId: string) => Promise<ScopeTransferHostRoles | undefined>) | undefined;
 }): Promise<ScopeTransferPlan> {
-  const scope = await db.unit.findFirst({ where: { id: input.unitId, kind: { not: 'ACCOUNT' } },
+  const scope = await db.unit.findFirst({ where: { id: input.unitId, kind: { not: 'BOT' } },
     select: { id: true, name: true, whatsAppAccountId: true, chats: { select: { chatId: true } } } });
   if (!scope?.whatsAppAccountId) throw new Error('This community or group has no responsible account.');
   const sourceBinding = await db.runtimeBinding.findUnique({ where: { whatsAppAccountId: scope.whatsAppAccountId }, select: { id: true } });
@@ -314,7 +314,7 @@ export async function applyUnitAccountTransfer(db: Db, input: {
     }
     // 4. Ownership and the rows keyed by account or binding.
     await tx.unit.update({ where: { id: plan.unitId, whatsAppAccountId: plan.from.accountId }, data: { whatsAppAccountId: plan.to.accountId } });
-    receipt.succeededSource = (await tx.unit.count({ where: { whatsAppAccountId: plan.from.accountId, kind: { not: 'ACCOUNT' }, chats: { some: {} } } })) === 0;
+    receipt.succeededSource = (await tx.unit.count({ where: { whatsAppAccountId: plan.from.accountId, kind: { not: 'BOT' }, chats: { some: {} } } })) === 0;
     const ids = async (name: string, rows: Promise<Array<{ id: string }>>) => { receipt.rekeyedIds[name] = (await rows).map(row => row.id); return receipt.rekeyedIds[name]!; };
     const bindingScoped = { runtimeBindingId: plan.from.bindingId, unitId: plan.unitId };
     for (const row of await tx.accessRestriction.findMany({ where: bindingScoped, select: { id: true, allowedGroupIds: true } })) {

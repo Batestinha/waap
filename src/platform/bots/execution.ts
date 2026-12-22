@@ -1,3 +1,4 @@
+import { activeUnit, serving } from '../governance/units/authority';
 import { automationHold } from '../transport/accountRestrictions';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { BotExecutionContext, Environment } from '../../../packages/plugin-sdk/src/execution';
@@ -68,12 +69,24 @@ export async function executePlugin(db: PrismaClient, plugin: BotPlugin, target:
 
 /** Call from an authenticated operator action, scheduler or integration. No WhatsApp config is loaded. */
 export async function runBotTask(db: PrismaClient, plugin: BotPlugin, botId: string,
-  environment: 'console' | 'background' | 'integration', actorId?: string) {
+  environment: 'console' | 'background' | 'integration', actorId?: string, unitId?: string) {
   const where = { botId_surface: { botId, surface: 'bot' } };
   const bot = await db.bot.findUniqueOrThrow({ where: { id: botId }, select: { whatsAppAccountId: true } });
   if (await automationHold(db, bot.whatsAppAccountId)) throw new Error('WhatsApp automation is paused for this account.');
+  if (unitId) {
+    const resolve = async () => {
+      const unit = await db.unit.findUnique({ where: { id: unitId }, select: { kind: true } });
+      if (!unit || !['SERVICE','SHARED'].includes(unit.kind)) return;
+      const pool = await serving(db, unitId);
+      if (pool && activeUnit(pool.owner)) return pool.members.find(m => m.botId === botId)?.profileId;
+    };
+    const profileId = await resolve();
+    if (!profileId) throw new Error('Choose an active unit served by this bot.');
+    return executePlugin(db, plugin, { botId, profileId, unitId, environment, ...(actorId && { actorId }) },
+      async () => !(await automationHold(db, bot.whatsAppAccountId)) && await resolve() === profileId);
+  }
   const route = await db.botRoute.findUnique({ where });
-  const units = await db.unit.findMany({ where: { ownerBotId: botId, kind: 'ACCOUNT' }, take: 2 });
+  const units = await db.unit.findMany({ where: { ownerBotId: botId, kind: 'BOT' }, take: 2 });
   if (!route || units.length !== 1) throw new Error('Assign one bot-wide unit and profile.');
   return executePlugin(db, plugin, { botId, profileId: route.profileId, unitId: units[0]!.id,
     environment, ...(actorId && { actorId }) }, async () => !(await automationHold(db, bot.whatsAppAccountId)) &&

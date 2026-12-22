@@ -84,7 +84,7 @@ export class PluginInstallationExtensions {
   private accountAccess(pluginId: string, installation: { id: string; checksumSha256: string; installedPath: string },
     actor: string, writable: boolean): AccountAccessConsole {
     const unitKey = async (tx: Pick<PrismaClient, 'unit'>, botId: string) => {
-      const units = await tx.unit.findMany({ where: { ownerBotId: botId, kind: 'ACCOUNT' }, select: { id: true }, take: 2 });
+      const units = await tx.unit.findMany({ where: { ownerBotId: botId, kind: 'BOT' }, select: { id: true }, take: 2 });
       if (units.length !== 1) throw error(409, 'This bot needs one account management unit.');
       return { botId, unitId: units[0]!.id, pluginId: accessOwner, key: pluginId };
     };

@@ -1,4 +1,4 @@
-import { chatPool, type AuthorityReader } from '../units/authority';
+import { activeUnit, serving, chatPool, type AuthorityReader } from '../units/authority';
 import { blockingRestriction } from '../../transport/accountRestrictions';
 import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
@@ -68,6 +68,7 @@ type CrewWorkDb = AuthorityReader & Pick<PrismaClient, 'crewRoster' | 'botSettin
 export interface CrewWorkInput {
   chatId: string;
   workKey: string;
+  channelUnitId?: string | undefined;
   /** Only bots whose profile in the chat enables this plugin can do the work; omitted for core work. */
   pluginId?: string | undefined;
   /** The crew bot the work belongs to (it sent the message quoted), which takes it while it is eligible. */
@@ -111,7 +112,7 @@ export class CrewWorkArbiter {
   }
 
   async decide(input: CrewWorkInput): Promise<CrewWorkDecision> {
-    const [decision] = await this.decideMany({ chatId: input.chatId, paceClass: input.paceClass,
+    const [decision] = await this.decideMany({ chatId: input.chatId, channelUnitId: input.channelUnitId, paceClass: input.paceClass,
       items: [{ workKey: input.workKey, pluginId: input.pluginId, ownerBindingId: input.ownerBindingId }] });
     return decision!;
   }
@@ -119,12 +120,32 @@ export class CrewWorkArbiter {
   /** Several pieces of work of one chat at once (one message's plugins): one read of the crew's bots there. */
   async decideMany(input: {
     chatId: string;
+    channelUnitId?: string | undefined;
     paceClass?: CrewWorkInput['paceClass'];
     items: ReadonlyArray<{ workKey: string; pluginId?: string | undefined; ownerBindingId?: string | undefined }>;
   }, afterWait?: { unitId: string; rank: number }): Promise<CrewWorkDecision[]> {
     const solo = input.items.map((): CrewWorkDecision => 'solo');
     if (!input.items.length) return solo;
-    const pool = await chatPool(this.db, input.chatId);
+    let pool = await chatPool(this.db, input.chatId);
+    // Keep channel claims in the addressed unit. The original owner determines
+    // chat coverage but its plugins cannot authorize or veto this command.
+    const extraProfiles = new Map<string, { pluginInstances: { pluginId: string }[] }>();
+    if (input.channelUnitId) {
+      const decline = input.items.map((): CrewWorkDecision => 'theirs');
+      if (!pool || !this.db.bot || !this.db.unitAuthority) return decline;
+      const link = await this.db.unitAuthority.findFirst({ where: { unitId: input.channelUnitId,
+        channels: { some: { chatId: input.chatId } } }, select: { unit: { select: { profiles: {
+          where: { retired: false }, select: { profileId: true, profile: { select: {
+            pluginInstances: { where: { enabled: true }, select: { pluginId: true } }
+          } } }
+        } } } } });
+      if (!link) return decline;
+      const extra = await serving({ bot: this.db.bot, unitAuthority: this.db.unitAuthority }, input.channelUnitId);
+      if (!extra || !activeUnit(extra.owner)) return decline;
+      const covered = new Set(pool.members.map(m => m.botId));
+      pool = { ...extra, members: extra.members.filter(m => covered.has(m.botId)) };
+      for (const p of link.unit.profiles) extraProfiles.set(p.profileId, p.profile);
+    }
     if (afterWait && pool?.owner.unitId !== afterWait.unitId) return input.items.map(() => 'theirs');
     const role = pool ? undefined : crewRoleOf(await this.crewDocument(), this.runtimeBindingId);
     if (!role && !pool) return solo;
@@ -151,7 +172,9 @@ export class CrewWorkArbiter {
       const cap = row.capabilitySnapshots[0];
       const account = row.binding.account;
       const member = pool.members.find(m => m.bindingId === row.runtimeBindingId);
-      row.chatProfiles = row.chatProfiles.filter(p => p.botProfileId === member?.profileId);
+      const override = member && extraProfiles.get(member.profileId);
+      row.chatProfiles = member && override ? [{ botProfileId: member.profileId, botProfile: override }]
+        : row.chatProfiles.filter(p => p.botProfileId === member?.profileId);
       return row.chatProfiles.length && cap?.botIsMember && cap.canSend && !account.retiredAt && !blockingRestriction(account.restrictions, this.now());
     });
     if (!pool && (acting.length < 2 || !acting.some((row) => row.runtimeBindingId === this.runtimeBindingId))) {

@@ -6,7 +6,7 @@ export async function archiveServingUnits(db: Pick<PrismaClient, 'unit' | 'group
   identityIds?: string[]; chatId?: string;
 }): Promise<Array<{ id: string; name: string }>> {
   if (!input.unitIds.length || !input.pluginId) return [];
-  const units = await db.unit.findMany({ where: { id: { in: [...input.unitIds] }, whatsAppAccountId: input.accountId, kind: { not: 'ACCOUNT' } },
+  const units = await db.unit.findMany({ where: { id: { in: [...input.unitIds] }, whatsAppAccountId: input.accountId, kind: { not: 'BOT' } },
     select: { id: true, name: true, chats: { ...(input.chatId ? { where: { chatId: input.chatId } } : {}), select: { chatId: true } } },
     orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   const chats = units.flatMap(unit => unit.chats.map(chat => chat.chatId));

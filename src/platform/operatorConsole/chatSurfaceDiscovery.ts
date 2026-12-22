@@ -43,7 +43,7 @@ export async function chatToolContexts(db: PrismaClient, runtime: Runtime, chatI
       db.dismantledChat.findUnique({ where: { chatId }, select: { chatId: true } })
     ]);
     if (!group || group.enrollmentStatus !== 'ENROLLED' || group.standsAside || group.whatsAppDeparture ||
-      group.capabilitySnapshots[0]?.botIsMember === false || !row || retired || row.unit.kind === 'ACCOUNT') return [];
+      group.capabilitySnapshots[0]?.botIsMember === false || !row || retired || row.unit.kind === 'BOT') return [];
     const profileId = group.chatProfiles[0]?.botProfileId;
     if (!profileId) return [];
     return [{ key: profileId, profileId, target: row.unit.rootChatId === chatId && row.unit.kind === 'COMMUNITY' ? 'community' : 'group',

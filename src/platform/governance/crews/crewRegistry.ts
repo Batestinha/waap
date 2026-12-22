@@ -270,7 +270,7 @@ export class CrewRegistry {
   async ownedUnits(bindingId: string): Promise<Array<{ id: string; name: string; kind: string }>> {
     const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
     if (!binding) return [];
-    return this.db.unit.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'ACCOUNT' }, chats: { some: {} } },
+    return this.db.unit.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'BOT' }, chats: { some: {} } },
       select: { id: true, name: true, kind: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   }
 

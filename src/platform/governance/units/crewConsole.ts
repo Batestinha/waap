@@ -166,7 +166,7 @@ function consoleChat(input: { chatId: string; origin: string | null; members: nu
 export function contextsFromRows(input: {
   identityId: string;
   /** The bot's private rows for the person; a null profile means the bot doesn't act in their private chat. */
-  privateRows: Array<{ botProfileId: string | null }>;
+  privateRows: Array<{ botProfileId: string | null; botProfile?: { ownership: { unitId: string; unit: { name: string } } | null } | null }>;
   /** Groups the person is in with this bot, by chat id → the group's name. */
   memberChats: Map<string, string | null>;
   /** Chats this bot acts in. */
@@ -195,8 +195,8 @@ export function contextsFromRows(input: {
   for (const row of input.privateRows) {
     if (!row.botProfileId) continue;
     const key = `PRIVATE:${row.botProfileId}`;
-    if (!found.has(key)) found.set(key, { order: 2, source: 'PRIVATE', unitId: `direct:person:${input.identityId}`, botProfileId: row.botProfileId,
-      label: input.profileNames.get(row.botProfileId) ?? row.botProfileId });
+    if (!found.has(key)) found.set(key, { order: 2, source: 'PRIVATE', unitId: row.botProfile?.ownership?.unitId ?? `direct:person:${input.identityId}`, botProfileId: row.botProfileId,
+      label: row.botProfile?.ownership?.unit.name ?? input.profileNames.get(row.botProfileId) ?? row.botProfileId });
   }
   return [...found.values()].sort((left, right) => left.order - right.order || left.label.localeCompare(right.label))
     .map(({ order: _order, ...context }) => context);
@@ -234,7 +234,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
       select: { identityId: true, runtimeBindingId: true, group: { select: { chatId: true, displayName: true, runtimeBindingId: true } } }
     }) : [],
     db.privateChatProfile.findMany({ where: { runtimeBindingId: { in: ids } },
-      select: { runtimeBindingId: true, identityId: true, botProfileId: true }, orderBy: { createdAt: 'asc' } }),
+      select: { runtimeBindingId: true, identityId: true, botProfileId: true, botProfile: { select: { ownership: { select: { unitId: true, unit: { select: { name: true } } } } } } }, orderBy: { createdAt: 'asc' } }),
     db.privateContextChoice.findMany({ where: { runtimeBindingId: { in: ids }, expiresAt: { gt: new Date() } }, select: { identityId: true } })
   ]);
   const unitOf = new Map(unitChats.map((row) => [row.chatId, row]));

@@ -112,8 +112,7 @@ export async function changePersonProfiles(db: Db, input: { bindingId: string; c
   if (!identityId) throw new Error('This chat is not with a known person yet.');
   if (db.$transaction && db.botAssignmentOverride) return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
-    const unitId = 'direct:person:' + identityId;
-    if ((input.change.kind === 'add' || input.change.kind === 'remove') && await tx.unitAuthority?.findUnique({ where: { unitId } }))
+    if ((input.change.kind === 'add' || input.change.kind === 'remove') && await tx.unitAuthority?.findFirst({ where: { unit: { ownerIdentityId: identityId } } }))
       throw new Error('Edit this person’s serving profiles in the owning unit.');
     if (input.change.kind !== 'forget-choices') {
       await markOverride(tx, input.bindingId, 'person', identityId);

@@ -17,7 +17,7 @@ export function usableProfileWhere(whatsAppAccountId: string): { OR: Prisma.BotP
 
 export function usableUnitWhere(whatsAppAccountId: string): { OR: Prisma.UnitWhereInput[] } {
   return { OR: [
-    { authority: null, OR: [{ kind: { not: UnitKind.ACCOUNT } }, { whatsAppAccountId }] },
+    { authority: null, OR: [{ kind: { not: UnitKind.BOT } }, { whatsAppAccountId }] },
     { authority: serves(whatsAppAccountId) }
   ] };
 }

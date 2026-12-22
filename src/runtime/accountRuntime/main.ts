@@ -418,7 +418,7 @@ async function main(): Promise<void> {
     // WABP's own archive site covers every scope of this account; each reader still requires the archive owner
     // plugin to be enabled in the scope. The list is shared by reference and refreshed as scopes come and go.
     const refreshNativeArchiveScopes = async () => {
-      const scopes = await prisma.unit.findMany({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'ACCOUNT' }, chats: { some: {} } },
+      const scopes = await prisma.unit.findMany({ where: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, kind: { not: 'BOT' }, chats: { some: {} } },
         select: { id: true }, orderBy: { id: 'asc' } });
       chatArchiveWebConfig.allowedUnitIds.splice(0, chatArchiveWebConfig.allowedUnitIds.length, ...scopes.map((scope) => scope.id));
     };
@@ -1328,7 +1328,7 @@ async function main(): Promise<void> {
     const served = externalArchiveConfig ? await crewServedAccounts(prisma, await crewStanding()) : [];
     const scopeAccounts = [config.WHATSAPP_ACCOUNT_ID, ...served.map(account => account.whatsAppAccountId)];
     const scopes = await prisma.unit.findMany({ where: { id: { in: chatArchiveWebConfig.allowedUnitIds },
-      whatsAppAccountId: { in: scopeAccounts }, kind: { not: 'ACCOUNT' } }, select: { id: true } });
+      whatsAppAccountId: { in: scopeAccounts }, kind: { not: 'BOT' } }, select: { id: true } });
     if (scopes.length !== chatArchiveWebConfig.allowedUnitIds.length) throw new Error('Chat Archive contains an unavailable account scope.');
     if (externalArchiveConfig) {
       // The deployment's units stay served; the console setting adds units of the accounts this bot serves, refreshed in
@@ -1340,7 +1340,7 @@ async function main(): Promise<void> {
         const bindings = new Map((await prisma.runtimeBinding.findMany({ select: { id: true, whatsAppAccountId: true } }))
           .map(binding => [binding.whatsAppAccountId, binding.id] as const));
         const units = await prisma.unit.findMany({ where: { id: { in: [...deploymentUnitIds, ...extra] },
-          whatsAppAccountId: { in: [...bindings.keys()] }, kind: { not: 'ACCOUNT' } }, select: { id: true, whatsAppAccountId: true }, orderBy: { id: 'asc' } });
+          whatsAppAccountId: { in: [...bindings.keys()] }, kind: { not: 'BOT' } }, select: { id: true, whatsAppAccountId: true }, orderBy: { id: 'asc' } });
         const available = units.filter(unit => extra.includes(unit.id)).map(unit => unit.id);
         if (available.length < extra.length) logger.warn({ skipped: extra.filter(id => !available.includes(id)) }, 'Archive site skips units of no account in this deployment');
         chatArchiveWebConfig.allowedUnitIds.splice(0, chatArchiveWebConfig.allowedUnitIds.length, ...deploymentUnitIds, ...available);
@@ -3751,10 +3751,10 @@ async function main(): Promise<void> {
               plugins: loadedPlugins, ...(directAssistant ? { directAssistant } : {}), message: actorMessage, actorId: actorAddress.identityId, selfId: currentBotIdentityId,
               peer: async chatId => (await identityAddresses.resolveStableIdentity(chatId)).identityId,
               origins: botSendOrigins, transport, contexts: privateContexts, groupProfile,
-              ownsGroupWork: async pluginId => {
-                if (await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: actorMessage.chatId })) return false;
+              ownsGroupWork: async (pluginId, channelUnitId) => {
+                if (!channelUnitId && await commandsLeftToAnotherBot(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: actorMessage.chatId })) return false;
                 return await crewWork.decide({ chatId: actorMessage.chatId, workKey: crewMessageWorkKey('command', actorMessage),
-                  pluginId, paceClass: 'groupMessage' }) !== 'theirs';
+                  pluginId, channelUnitId, paceClass: 'groupMessage' }) !== 'theirs';
               },
               translator: async () => {
                 const locale = await i18n.resolveLocale({ message: actorMessage, actor });

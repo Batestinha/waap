@@ -96,7 +96,7 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect(await resolver.profileForChat('sub-one@g.us')).toBe(one.owner.defaultProfileId);
       expect(await resolver.profileForChat('two@g.us')).toBeNull();
       const edit = (body: Parameters<typeof changeUnit>[1]) => changeUnit(db, body, 'test');
-      const self = directory.managed.find(u => u.kind === 'ACCOUNT' && u.owner.soloBotId === 'a')!;
+      const self = directory.managed.find(u => u.kind === 'BOT' && u.owner.soloBotId === 'a')!;
       expect(await db.botRoute.count({ where: { surface: 'self' } })).toBe(0);
       await edit({ action: 'selfChat', unitId: self.id, revision: 1, enabled: true });
       expect(await db.botRoute.findFirst({ where: { botId: 'a', surface: 'self' } })).toMatchObject({
@@ -223,7 +223,7 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect(await db.waMessage.count({ where: { runtimeBindingId: 'c' } })).toBe(1);
       const person = await db.waIdentity.create({ data: { wid: 'person@c.us' } });
       await edit({ action: 'personal', identityId: person.id, party: { soloBotId: 'a' } });
-      expect(await db.unit.findUnique({ where: { ownerIdentityId: person.id } })).toMatchObject({ kind: 'PERSONAL' });
+      expect(await db.unit.findFirst({ where: { ownerIdentityId: person.id } })).toMatchObject({ kind: 'PERSONAL' });
       await expect(db.waIdentity.delete({ where: { id: person.id } })).rejects.toMatchObject({ code: 'P2003' });
       await expect(db.botPluginRecord.create({ data: { botId: 'missing', unitId: 'one', pluginId: 'schedule',
         key: 'one', value: {} } })).rejects.toMatchObject({ code: 'P2003' });

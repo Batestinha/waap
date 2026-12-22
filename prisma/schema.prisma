@@ -616,7 +616,8 @@ model AssistantModelUsage {
 }
 
 model WaIdentity {
-  personalUnit Unit?
+  personalUnits Unit[]
+  unitGrants UnitGrant[]
   voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalityRooms   AssistantPersonalityRoom[]
   assistantPersonalities      AssistantUnitPersonality[]
@@ -1003,11 +1004,12 @@ model ChatProfile {
 
 /// What a community or group owns, independent of which bot acts in it: plugin data (plugins see the unit id as
 /// scope_id), members, archive workspace, roles and permission overrides. A COMMUNITY is a WhatsApp community root
-/// plus the chats Community Governor makes it own; a GROUP is one standalone group; ACCOUNT is one bot's bot-wide
+/// plus the chats Community Governor makes it own; a GROUP is one standalone group; BOT is one bot's bot-wide
 /// level (the former Global profile's roles and overrides). Units made from a Bot Profile of release A keep its id,
 /// so every stored scope_id, archive link and workspace=scope: link stays valid.
 model Unit {
-  ownerIdentityId String? @unique
+  ownerIdentityId String?
+  @@index([ownerIdentityId])
   ownerIdentity WaIdentity? @relation(fields: [ownerIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   botRecords BotPluginRecord[]
   pluginRecords PluginDataRecord[]
@@ -1048,6 +1050,7 @@ model UnitChat {
   id                String         @id @default(cuid())
   unitId            String
   chatId            String         @unique
+  channels          UnitChannel[]
   origin            UnitChatOrigin
   /// The plugin (Community Governor) that made the community own this chat.
   derivedByPluginId String?
@@ -1193,7 +1196,9 @@ model CrewWorkClaim {
 
 enum UnitKind {
   PERSONAL
-  ACCOUNT
+  BOT
+  SERVICE
+  SHARED
   COMMUNITY
   GROUP
 }
@@ -2692,7 +2697,15 @@ model UnitAuthority {
   soloBotId String?
   solo Bot? @relation(fields: [soloBotId], references: [id], onDelete: Restrict)
   publicName String?
-  acceptStrangers Boolean @default(false)
+  state UnitState @default(ACTIVE)
+  startsAt DateTime?
+  endsAt DateTime?
+  admission UnitAdmission @default(PRIVATE)
+  enquiryReply String?
+  grants UnitGrant[]
+  audiences UnitAudience[] @relation("target")
+  sharedWith UnitAudience[] @relation("source")
+  channels UnitChannel[]
   defaultProfileId String
   defaultProfile UnitProfile @relation(fields: [unitId, defaultProfileId], references: [unitId, profileId], onDelete: Restrict)
   specialists UnitSpecialist[]
@@ -2759,4 +2772,60 @@ model PluginNamespace {
 view CrewRoster {
   key String @unique
   valueJson Json
+}
+
+enum UnitState {
+  DRAFT
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum UnitAdmission {
+  PRIVATE
+  OPEN
+  REGISTER
+  APPROVAL
+  VERIFIED
+  ENQUIRY
+}
+
+enum UnitAccess {
+  REQUESTED
+  INVITED
+  REGISTERED
+  APPROVED
+  VERIFIED
+  BLOCKED
+}
+
+model UnitGrant {
+  unitId String
+  identityId String
+  access UnitAccess
+  updatedAt DateTime @updatedAt
+  unit UnitAuthority @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
+  identity WaIdentity @relation(fields: [identityId], references: [id], onDelete: Restrict)
+  @@id([unitId, identityId])
+  @@index([identityId])
+}
+
+/// Only direct membership is shared. No profile, role or data inheritance.
+model UnitAudience {
+  unitId String
+  sourceId String
+  unit UnitAuthority @relation("target", fields: [unitId], references: [unitId], onDelete: Cascade)
+  source UnitAuthority @relation("source", fields: [sourceId], references: [unitId], onDelete: Cascade)
+  @@id([unitId, sourceId])
+  @@index([sourceId])
+}
+
+/// An explicitly addressed secondary channel. UnitChat retains archive ownership.
+model UnitChannel {
+  unitId String
+  chatId String
+  unit UnitAuthority @relation(fields: [unitId], references: [unitId], onDelete: Cascade)
+  chat UnitChat @relation(fields: [chatId], references: [chatId], onDelete: Cascade)
+  @@id([unitId, chatId])
+  @@index([chatId])
 }

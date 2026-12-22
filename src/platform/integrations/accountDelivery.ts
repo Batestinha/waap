@@ -73,7 +73,7 @@ export function accountPolicy(input: {
 export async function botAccess(db: PrismaClient, accountId: string, owner: string) {
   const bot = await db.bot.findUnique({
     where: { whatsAppAccountId: accountId },
-    select: { id: true, units: { where: { kind: 'ACCOUNT' }, select: { id: true }, take: 2 } }
+    select: { id: true, units: { where: { kind: 'BOT' }, select: { id: true }, take: 2 } }
   });
   if (!bot || bot.units.length !== 1) return;
   const unitId = bot.units[0]!.id;

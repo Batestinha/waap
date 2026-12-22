@@ -49,8 +49,8 @@ const profiles = (): Row[] => [
   { id: 'walking-child', whatsAppAccountId: 'acct-a', kind: 'SINGLE_GROUP', name: 'Walking child', parentProfileId: 'global-a', timezone: null }
 ];
 const units = (): Row[] => [
-  { id: 'global-a', kind: 'ACCOUNT', name: 'Global', whatsAppAccountId: 'acct-a', rootChatId: null },
-  { id: 'global-b', kind: 'ACCOUNT', name: 'Global', whatsAppAccountId: 'acct-b', rootChatId: null },
+  { id: 'global-a', kind: 'BOT', name: 'Global', whatsAppAccountId: 'acct-a', rootChatId: null },
+  { id: 'global-b', kind: 'BOT', name: 'Global', whatsAppAccountId: 'acct-b', rootChatId: null },
   { id: 'walking', kind: 'COMMUNITY', name: 'Walking club', whatsAppAccountId: 'acct-a', rootChatId: 'root@g.us' },
   { id: 'unit-0123abcd', kind: 'GROUP', name: 'Choir', whatsAppAccountId: 'acct-a', rootChatId: 'choir@g.us' },
   { id: 'unit-elsewhere', kind: 'GROUP', name: 'Elsewhere', whatsAppAccountId: 'acct-a', rootChatId: 'far@g.us' }

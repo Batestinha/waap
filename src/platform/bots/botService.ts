@@ -39,8 +39,8 @@ export async function createBot(db: PrismaClient, input: z.input<typeof creation
     await requireIdle(tx, [binding.id], [account.id]);
     const bot = await tx.bot.create({ data: { name: values.name, avatar: values.avatar ?? null, whatsAppAccountId: account.id,
       changes: { create: { actor, toAccountId: account.id } },
-      units: { create: { kind: 'ACCOUNT', name: values.name, whatsAppAccountId: account.id } } } });
-    const unit = await tx.unit.findFirstOrThrow({ where: { ownerBotId: bot.id, kind: 'ACCOUNT' } });
+      units: { create: { kind: 'BOT', name: values.name, whatsAppAccountId: account.id } } } });
+    const unit = await tx.unit.findFirstOrThrow({ where: { ownerBotId: bot.id, kind: 'BOT' } });
     const profile = await tx.botProfile.create({ data: { name: 'Default', kind: 'GROUP_BUNDLE', ownership: { create: { unitId: unit.id } } } });
     await tx.unitAuthority.create({ data: { unitId: unit.id, soloBotId: bot.id, defaultProfileId: profile.id } });
     await projectUnit(tx, unit.id, false);
@@ -87,7 +87,7 @@ export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeI
   const key = { botId, surface };
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
-    const owner = await tx.unitAuthority.findFirst({ where: { unit: { kind: 'ACCOUNT', ownerBotId: botId } } });
+    const owner = await tx.unitAuthority.findFirst({ where: { unit: { kind: 'BOT', ownerBotId: botId } } });
     if (surface === 'public_pm' || (owner && (surface !== 'self' || owner.defaultProfileId !== profileId)))
       throw new Error('Change the default in the owning unit.');
     await tx.bot.update({ where: { id: botId }, data: { revision: { increment: 1 } } });
@@ -202,7 +202,7 @@ export async function changeAccount(db: PrismaClient, input: {
       await tx.operationalAssignment.updateMany({ where: { routeKind: 'solo', routeId: source.id, active: true },
         data: { routeId: next.id, revision: { increment: 1 } } });
     }
-    await tx.unit.updateMany({ where: { ownerBotId: bot.id, kind: 'ACCOUNT' }, data: { whatsAppAccountId: target.id } });
+    await tx.unit.updateMany({ where: { ownerBotId: bot.id, kind: 'BOT' }, data: { whatsAppAccountId: target.id } });
     await tx.bot.update({ where: { id: bot.id }, data: {
       whatsAppAccountId: target.id, revision: { increment: 1 },
       changes: { create: { fromAccountId: bot.whatsAppAccountId, toAccountId: target.id, actor: input.actor } }

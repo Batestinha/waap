@@ -12,7 +12,16 @@ const party = z.union([z.object({ crewId: id }).strict(), z.object({ soloBotId: 
 const base = { unitId: id, revision: z.number().int().positive() };
 export const unitChange = z.discriminatedUnion('action', [
   z.object({ action: z.literal('selfChat'), ...base, enabled: z.boolean() }).strict(),
-  z.object({ action: z.literal('personal'), identityId: id, party }).strict(),
+  z.object({ action: z.literal('personal'), identityId: id, name: name.optional(), party }).strict(),
+  z.object({ action: z.literal('createUnit'), kind: z.enum(['SHARED','SERVICE']), name, party }).strict(),
+  z.object({ action: z.literal('lifecycle'), ...base, state: z.enum(['ACTIVE','SUSPENDED','ARCHIVED','DRAFT']),
+    startsAt: z.string().datetime().nullable(), endsAt: z.string().datetime().nullable(), confirm: z.literal(true) }).strict(),
+  z.object({ action: z.literal('admission'), ...base, publicName: name.nullable(), enquiryReply: z.string().trim().min(1).max(2000).nullable(),
+    admission: z.enum(['PRIVATE','OPEN','REGISTER','APPROVAL','VERIFIED','ENQUIRY']), confirm: z.literal(true) }).strict(),
+  z.object({ action: z.literal('grant'), ...base, identityId: id,
+    access: z.enum(['INVITED','APPROVED','VERIFIED','BLOCKED']).nullable(), confirm: z.literal(true) }).strict(),
+  z.object({ action: z.literal('link'), ...base, type: z.enum(['channel','audience']), target: id,
+    enabled: z.boolean(), confirm: z.literal(true) }).strict(),
   z.object({ action: z.literal('manage'), chatId: id, party }).strict(),
   z.object({ action: z.literal('handover'), ...base, party, confirm: z.literal(true) }).strict(),
   z.object({ action: z.literal('role'), ...base, botId: id, profileId: id.nullable() }).strict(),
@@ -29,7 +38,8 @@ export async function unitDirectory(db: Prisma.TransactionClient) {
     db.bot.findMany({ select: { id: true, name: true, memberships: true, account: { select: {
       retiredAt: true, restrictions: true, runtimeBinding: { select: { id: true, desiredRunning: true, whatsAppSession: { select: { state: true } } } }
     } } } }),
-    db.unit.findMany({ orderBy: { name: 'asc' }, include: { chats: true, authority: { include: { specialists: true } },
+    db.unit.findMany({ orderBy: { name: 'asc' }, include: { chats: true, authority: { include: { specialists: true, channels: true, audiences: true,
+        grants: { include: { identity: { select: { displayName: true } } }, orderBy: { updatedAt: 'desc' } } } },
       profiles: { include: { profile: { select: { name: true } } }, orderBy: { profileId: 'asc' } } } }),
     db.groupRegistry.findMany({ select: { displayName: true, runtimeBindingId: true, chatId: true, enrollmentStatus: true, standsAside: true,
       whatsAppDeparture: true, managementMode: true, communityMetadata: { select: { isCommunity: true, linkedParentChatId: true } },
@@ -60,7 +70,7 @@ export async function unitDirectory(db: Prisma.TransactionClient) {
         profileId: specialist?.profileId ?? owner.defaultProfileId, coverage,
         gaps: coverage.length ? coverage.filter(c => c.status !== 'Complete').length : Number(!ready) };
     });
-    return [{ id: u.id, name: u.name, kind: u.kind, rootChatId: u.rootChatId, chats, owner, members,
+    return [{ id: u.id, name: u.name, kind: u.kind, ownerIdentityId: u.ownerIdentityId, rootChatId: u.rootChatId, chats, owner: { ...owner, acceptStrangers: owner.admission === 'OPEN' }, members,
       responsible: crews.find(c => c.id === owner.crewId)?.name ?? members[0]?.name ?? 'Review responsibility',
       gaps: members.reduce((n, m) => n + m.gaps, 0), profiles: u.profiles.map(p => ({ id: p.profileId, name: p.profile.name,
         importedFrom: p.importedFrom, retired: p.retired })) }];
@@ -89,14 +99,16 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
       if ('soloBotId' in party) await tx.bot.findFirstOrThrow({ where: { id: party.soloBotId, account: { retiredAt: null } } });
       else if (!doc.crews.some(c => c.id === party.crewId)) throw new Error('Review the selected crew.');
     }
-    if (input.action === 'personal' || input.action === 'manage') {
+    if (input.action === 'personal' || input.action === 'manage' || input.action === 'createUnit') {
       let unitId: string;
-      if (input.action === 'personal') {
+      if (input.action === 'createUnit') {
+        unitId = (await tx.unit.create({ data: { kind: input.kind, name: input.name } })).id;
+      } else if (input.action === 'personal') {
         const person = await tx.waIdentity.findUniqueOrThrow({ where: { id: input.identityId } });
-        unitId = 'direct:person:' + person.id;
-        if (await tx.privateChatProfile.count({ where: { identityId: person.id, botProfileId: { not: null } } }))
-          throw new Error('Review the existing private assignment first.');
-        await tx.unit.upsert({ where: { id: unitId }, create: { id: unitId, ownerIdentityId: person.id, kind: 'PERSONAL', name: person.displayName || 'Personal' }, update: {} });
+        const label = input.name ?? person.displayName ?? 'Personal';
+        if (await tx.unit.count({ where: { ownerIdentityId: person.id, name: { equals: label, mode: 'insensitive' } } }))
+          throw new Error('Choose a distinct name for this person’s unit.');
+        unitId = (await tx.unit.create({ data: { ownerIdentityId: person.id, kind: 'PERSONAL', name: label } })).id;
       } else {
         const chatId = input.chatId;
         const group = await tx.groupRegistry.findFirstOrThrow({ where: { chatId, enrollmentStatus: { in: ['ENROLLED','DISCOVERED'] },
@@ -121,6 +133,7 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         }, data: { enrollmentStatus: 'ENROLLED' } });
       }
       await activate(tx, unitId, input.party);
+      if (input.action === 'createUnit') await tx.unitAuthority.update({ where: { unitId }, data: { state: 'DRAFT' } });
       return audit(unitId);
     }
     const { unitId, revision } = input;
@@ -131,9 +144,54 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
     const patch: Prisma.UnitAuthorityUncheckedUpdateInput = { revision: { increment: 1 } };
     if ('profileId' in input && input.profileId)
       await tx.unitProfile.findFirstOrThrow({ where: { unitId, profileId: input.profileId, retired: false } });
+    const independent = unit.kind === 'SERVICE' || unit.kind === 'SHARED';
+    if (['grant','link','admission'].includes(input.action) && !independent)
+      throw new Error('Choose a service or shared unit.');
+    if (owner.state === 'ARCHIVED' && input.action !== 'lifecycle') throw new Error('Restore this unit first.');
     switch (input.action) {
+      case 'lifecycle': {
+        if (unit.kind === 'BOT') throw new Error('Use bot runtime controls to stop a bot.');
+        if (input.startsAt && input.endsAt && Date.parse(input.startsAt) >= Date.parse(input.endsAt))
+          throw new Error('End must be after start.');
+        if (!independent && (input.startsAt || input.endsAt)) throw new Error('Only independent units support scheduling.');
+        patch.state = input.state;
+        patch.startsAt = input.startsAt;
+        patch.endsAt = input.endsAt;
+        break;
+      }
+      case 'grant': {
+        const key = { unitId, identityId: input.identityId };
+        if (input.access) await tx.unitGrant.upsert({ where: { unitId_identityId: key },
+          create: { ...key, access: input.access }, update: { access: input.access } });
+        else await tx.unitGrant.deleteMany({ where: key });
+        break;
+      }
+      case 'link': {
+        if (input.type === 'channel') {
+          const data = { unitId, chatId: input.target };
+          if (input.enabled) {
+            await tx.unitChat.findFirstOrThrow({ where: { chatId: input.target, unit: { authority: { state: 'ACTIVE' } } } });
+            await tx.unitChannel.create({ data });
+          } else await tx.unitChannel.deleteMany({ where: data });
+        } else {
+          const data = { unitId, sourceId: input.target };
+          if (input.enabled) {
+            if (data.sourceId === unitId) throw new Error('A unit cannot include itself.');
+            await tx.unitAudience.create({ data });
+          } else await tx.unitAudience.deleteMany({ where: data });
+        }
+        break;
+      }
+      case 'admission':
+        if (input.admission !== 'PRIVATE' && !input.publicName) throw new Error('Set a public contact name.');
+        if (input.admission === 'ENQUIRY' && !input.enquiryReply) throw new Error('Set an enquiry reply.');
+        if (input.publicName && /^\d+$/.test(input.publicName)) throw new Error('Include a letter in the contact name.');
+        patch.admission = input.admission;
+        patch.publicName = input.publicName;
+        patch.enquiryReply = input.enquiryReply;
+        break;
       case 'selfChat': {
-        if (unit.kind !== 'ACCOUNT' || !unit.ownerBotId || unit.ownerBotId !== owner.soloBotId)
+        if (unit.kind !== 'BOT' || !unit.ownerBotId || unit.ownerBotId !== owner.soloBotId)
           throw new Error('Choose a bot unit for self-chat.');
         const key = { botId: unit.ownerBotId, surface: 'self' };
         if (input.enabled) await tx.botRoute.upsert({ where: { botId_surface: key },
@@ -143,7 +201,7 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         break;
       }
       case 'handover':
-        if (unit.kind === 'ACCOUNT') throw new Error('A bot unit stays with its bot.');
+        if (unit.kind === 'BOT') throw new Error('A bot unit stays with its bot.');
         patch.crewId = 'crewId' in input.party ? input.party.crewId : null;
         patch.soloBotId = 'soloBotId' in input.party ? input.party.soloBotId : null;
         await tx.unitSpecialist.deleteMany({ where: { unitId } });
@@ -174,17 +232,19 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         await tx.unitProfile.update({ where: { profileId: input.profileId }, data: { retired: true } });
         break;
       case 'settings':
-        if (input.acceptStrangers && (!['COMMUNITY','GROUP'].includes(unit.kind) || !input.publicName ||
-          await tx.unitAuthority.count({ where: { unitId: { not: unitId }, acceptStrangers: true, publicName: { equals: input.publicName, mode: 'insensitive' } } })))
+        if (independent && (input.publicName !== owner.publicName || input.acceptStrangers !== (owner.admission === 'OPEN')))
+          throw new Error('Change contact settings in Access.');
+        if (!independent && input.acceptStrangers && (!['COMMUNITY','GROUP'].includes(unit.kind) || !input.publicName ||
+          await tx.unitAuthority.count({ where: { unitId: { not: unitId }, admission: { not: 'PRIVATE' }, publicName: { equals: input.publicName, mode: 'insensitive' } } })))
           throw new Error('Choose a unique public contact name for a community or group.');
         if (input.name !== unit.name) await tx.unit.update({ where: { id: unitId }, data: { name: input.name } });
-        patch.acceptStrangers = input.acceptStrangers;
+        if (!independent) patch.admission = input.acceptStrangers ? 'OPEN' : 'PRIVATE';
         if (input.groupReadReceipts !== undefined) patch.groupReadReceipts = input.groupReadReceipts;
         if (input.privateReadReceipts !== undefined) patch.privateReadReceipts = input.privateReadReceipts;
         patch.publicName = input.publicName;
     }
     await tx.unitAuthority.update({ where: { unitId, revision }, data: patch });
-    if (['role','defaultProfile','handover'].includes(input.action)) await projectUnit(tx, unitId);
+    if (['role','defaultProfile','handover','lifecycle','grant','admission','link'].includes(input.action)) await projectUnit(tx, unitId);
     return audit(unitId);
   }, { isolationLevel: 'Serializable', timeout: 30000 });
 }

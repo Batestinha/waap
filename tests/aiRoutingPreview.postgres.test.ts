@@ -44,7 +44,7 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: parent, enabled: true,
       configJson: { enabled: true, model: { provider: 'openai' } } } });
     await db.bot.create({ data: { id: owner, name: 'Test', whatsAppAccountId: account,
-      units: { create: { id: unit, kind: 'ACCOUNT', name: 'Self' } }, routes: { create: { surface: 'self', profileId: scope } } } });
+      units: { create: { id: unit, kind: 'BOT', name: 'Self' } }, routes: { create: { surface: 'self', profileId: scope } } } });
     const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, unitId: scope, ...direction }, now);
     await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', unitId: scope })).rejects.toMatchObject({ statusCode: 404 });
     await expect(aiRoutingPreview(db, { unitId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');

@@ -51,15 +51,17 @@ export async function availableUnits(db: Prisma.TransactionClient, runtimeBindin
   const links = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
     chatProfiles: { some: profileId ? { botProfileId: profileId } : {} } }, select: { chatId: true } });
   const bot = await db.bot.findFirst({ where: { account: { runtimeBinding: { id: runtimeBindingId } } },
-    include: { routes: true } });
+    include: { routes: true, memberships: true } });
   if (!bot) return [];
-  const assigned = await db.privateChatProfile.findMany({ where: { runtimeBindingId,
-    botProfileId: profileId ?? { not: null } }, select: { identityId: true } });
+  const managed = await db.unitAuthority.findMany({ where: {
+    OR: [{ soloBotId: bot.id }, { crewId: { in: bot.memberships.map(m => m.crewId) } }],
+    unit: { kind: { in: ['SERVICE','SHARED','PERSONAL'] } }
+  }, include: { specialists: { where: { botId: bot.id } } } });
   const serves = (surface: string) => bot.routes.some(r => r.surface === surface && (!profileId || profileId === r.profileId));
   const units = await db.unit.findMany({ where: { OR: [
     { chats: { some: { chatId: { in: links.map(g => g.chatId) } } } },
-    ...(serves('self') ? [{ ownerBotId: bot.id, kind: 'ACCOUNT' as const }] : []),
-    { kind: 'PERSONAL', ownerIdentityId: { in: assigned.map(row => row.identityId) } },
+    ...(serves('self') ? [{ ownerBotId: bot.id, kind: 'BOT' as const }] : []),
+    { id: { in: managed.filter(a => !profileId || (a.specialists[0]?.profileId ?? a.defaultProfileId) === profileId).map(a => a.unitId) } },
     ...(serves('public_pm') ? [{ kind: 'PERSONAL' as const, voices: { some: { ownerBotId: bot.id } } }] : [])
   ] }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true } });
   return units;
