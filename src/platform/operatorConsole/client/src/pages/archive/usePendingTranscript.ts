@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { whatsAppTextHtml } from '@topomare/archive-ui/whatsapp-format';
+import { whatsAppTextHtml } from '../../../../../integrations/archiveFormatting';
 import type { PendingTranscript } from '../whatsapp/usePendingSends';
 
 const channel = 'wabp.archive-pending';

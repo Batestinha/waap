@@ -62,9 +62,6 @@
   "src/platform/operatorConsole/client/src/pages/operations/ActivityPage.tsx": {
     "deployment-topomare": 2
   },
-  "src/platform/operatorConsole/client/src/pages/whatsapp/ConversationsPage.tsx": {
-    "deployment-topomare": 1
-  },
   "src/platform/operatorConsole/client/src/pages/whatsapp/MessageComposer.tsx": {
     "deployment-topomare": 1
   },

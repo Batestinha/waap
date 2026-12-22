@@ -1,4 +1,4 @@
-import { parseWhatsAppText, type WhatsAppInline } from '@topomare/archive-ui/whatsapp-format';
+import { parseWhatsAppText, type WhatsAppInline } from '../../../../../integrations/archiveFormatting';
 
 const markers = { bold: '*', italic: '_', strike: '~', monospace: '```', code: '`' };
 const styles = {

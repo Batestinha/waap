@@ -1,4 +1,4 @@
-import type { ArchiveHistoryControls } from '@topomare/archive-ui';
+import { archiveChannel, type ArchiveHistoryControls } from '../../../../../integrations/archiveClient';
 import { IdentityLabel, identityRenderers } from '../../components/AccountAvatar';
 import { useOperatorChoices } from '../../app/AccountContext';
 import { rowId } from '../../../../crewInboxContract';
@@ -63,7 +63,6 @@ import type { CrewInbox, InboxChat, InboxCommunity, InboxItem, InboxSort } from 
 import type { ChatServing } from '../../../../chatServingContract';
 
 const SETTINGS_KEYS = ['pluginSection', 'linkedPlugin', 'linkedTool', 'linkedPlacement', 'info'];
-const archiveChannel = 'topomare.archive';
 const SORT_KEY = 'wabp-chat-list-sort';
 const SORTS: InboxSort[] = ['recent', 'az', 'za', 'messages', 'size', 'oldest'];
 /** Old links: the chat's "WhatsApp settings" and "Bot Profile" panels are its Settings now (USER 12-11). */

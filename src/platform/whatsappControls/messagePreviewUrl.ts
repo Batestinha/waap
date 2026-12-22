@@ -1,4 +1,4 @@
-import { parseWhatsAppInline, type WhatsAppInline } from '@topomare/archive-ui/whatsapp-format';
+import { parseWhatsAppInline, type WhatsAppInline } from '../integrations/archiveFormatting';
 
 // The WhatsApp daemon applies these limits to UTF-8 bytes.
 export const messagePreviewLimits = { url: 2048, title: 512, description: 2048 } as const;

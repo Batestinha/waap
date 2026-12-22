@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 import { z } from 'zod';
+import { archiveChannel } from '../../../../../integrations/archiveClient';
 import { api, ApiError } from '../../api/client';
 import type { ArrivalSignal } from '../whatsapp/arrivalSignal';
 
@@ -65,7 +66,7 @@ export function useArchiveDelivery(
       const current = frame();
       if (!current || event.source !== current) return;
       // A receipt can arrive between rendering a live page and mounting its rows.
-      if (message?.channel === 'topomare.archive' && message.version === 1 && message.type === 'live-appended' && !message.error) {
+      if (message?.channel === archiveChannel && message.version === 1 && message.type === 'live-appended' && !message.error) {
         schedule();
         return;
       }
