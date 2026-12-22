@@ -1,32 +1,47 @@
 {
   "baseImages": {
     "dockerCli": {
-      "reference": "docker.io/library/docker@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25",
-      "reviewedTag": "docker:29.10.1-cli"
+      "reference": "docker.io/library/docker@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08",
+      "reviewedTag": "docker:29.10.2-cli"
     },
     "node": {
-      "reference": "docker.io/library/node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
-      "reviewedTag": "node:22.23.5-bookworm-slim"
+      "reference": "docker.io/library/node@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070",
+      "reviewedTag": "node:22.24.0-bookworm-slim"
     },
     "whatsmeowBuilder": {
-      "reference": "docker.io/library/golang@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52",
-      "reviewedTag": "golang:1.26.11-bookworm"
+      "reference": "docker.io/library/golang@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff",
+      "reviewedTag": "golang:1.26.12-bookworm"
     }
   },
   "debianPackages": {
     "ca-certificates": "20250419~deb12u2",
-    "chromium": "156.0.8078.114-1~deb12u1",
+    "chromium": "156.0.8078.149-1~deb12u1",
     "dumb-init": "1.2.5-2",
+    "ffmpeg": "7:5.1.9-0+deb12u1",
     "fonts-liberation": "1:1.07.4-11",
     "fonts-noto-color-emoji": "2.042-0+deb12u1",
-    "redis-tools": "5:7.0.15-1~deb12u10"
+    "gir1.2-gst-plugins-bad-1.0": "1.22.0-4+deb12u8",
+    "gir1.2-gst-plugins-base-1.0": "1.22.0-3+deb12u7",
+    "gstreamer1.0-nice": "0.1.21-1",
+    "gstreamer1.0-plugins-bad": "1.22.0-4+deb12u8",
+    "gstreamer1.0-plugins-good": "1.22.0-5+deb12u4",
+    "gstreamer1.0-pulseaudio": "1.22.0-5+deb12u4",
+    "gstreamer1.0-tools": "1.22.0-2+deb12u1",
+    "gstreamer1.0-x": "1.22.0-3+deb12u7",
+    "libjemalloc2": "5.3.0-1",
+    "pulseaudio": "16.1+dfsg1-2+b1",
+    "pulseaudio-utils": "16.1+dfsg1-2+b1",
+    "python3-gi": "3.42.2-3+b1",
+    "python3-xlib": "0.33-2",
+    "redis-tools": "5:7.0.15-1~deb12u10",
+    "xvfb": "2:21.1.7-3+deb12u13"
   },
   "debianSnapshot": {
     "archives": [
       "debian",
       "debian-security"
     ],
-    "timestamp": "20261203T000000Z"
+    "timestamp": "20261213T000000Z"
   },
   "postgresPackages": [
     {
@@ -65,7 +80,7 @@
       "version": "16.16-1.pgdg12+1"
     }
   ],
-  "reviewedAt": "2026-12-10",
+  "reviewedAt": "2026-12-22",
   "schemaVersion": 1,
   "supportedArchitectures": [
     "amd64",
