@@ -77,7 +77,7 @@ cannot be rolled back by switching processes.
 Use a disposable PostgreSQL application database initialized with the WAAP
 schema, a separate disposable DBOS database and test Redis. Set
 `DATABASE_URL`, `DBOS_SYSTEM_DATABASE_URL`, `REDIS_URL` and `DURABLE_TEST=1`.
-Run `npm run test:plugin-worker`. The test writes global installation records
+Run `PLUGIN_WORKER_TEST=1 npx vitest run --maxWorkers=1 tests/pluginWorker.integration.test.ts`. The test writes global installation records
 and must never use a real installation. It uses a fake WhatsApp transport,
 loads real test packages, exercises rollback and queueing, resumes a waiting
 workflow, checks removal receipts and forces a worker crash. Run
