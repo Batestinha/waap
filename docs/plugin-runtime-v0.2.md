@@ -15,6 +15,9 @@ A plugin exports a `BotPlugin`: a manifest plus optional `registerCommands`,
 and remove hooks use the `lifecycle` property. Plugins import host types and
 helpers only from the SDK (`packages/plugin-sdk`), never from WAAP's source.
 
+See [replaceable plugin workers](plugin-workers.md) for live activation,
+drain receipts, durable function compatibility and rollback.
+
 ## Package manifest
 
 A package carries `wa-plugin.json` next to its compiled code:

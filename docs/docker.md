@@ -124,6 +124,9 @@ broker authenticates peer UID 62003, resolves the binding through the
 production Tailscale console sidecar is retired; `waap.topomare.de` remains
 Central-authenticated through the shared gateway.
 
+Accounts with [replaceable plugin workers](plugin-workers.md) keep their
+transport process during plugin activation and emit no planned container recycle.
+
 When automatic recovery finds a bot container that has exited, the broker also
 reads `wabp_lifecycle_planned_recycles_v1`, the only other view its role may
 select. It contains the latest account-runtime process per binding and that

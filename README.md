@@ -54,6 +54,9 @@ PostgreSQL, Redis, SearXNG, the console and a small lifecycle service run in
 Compose, and each linked account gets its own bot container. Database migrations
 run when the console starts.
 
+For plugin changes without a WhatsApp disconnect, see
+[replaceable plugin workers](docs/plugin-workers.md) and its per-account rollout instructions.
+
 SearXNG provides the default backend for the assistant's web search on a fresh
 install. Its HTTP service is reachable only over the installation's Docker
 network. Enable **Web search** in the assistant settings for each scope that
