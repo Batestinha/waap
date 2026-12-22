@@ -157,7 +157,9 @@ import {
   PrivateManagedTargetResolver,
   type PrivateManagedTarget
 } from '../../adminBot/router/privateManagedTargetResolver';
-import { botJobQueueFor, createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from '../../platform/jobs/queue';
+import { withFreshGroupEvidence } from '../../platform/transport/paceGate';
+import { CrewAssistanceService } from '../../platform/governance/crews/crewAssistance';
+import { prepareScheduledWork, botJobQueueFor, createJobQueue, createAssistantContinuationQueue, enqueuePluginJob } from '../../platform/jobs/queue';
 import { createPaceEnqueue } from '../../platform/jobs/paceEnqueue';
 import { createPaceOutlook } from '../../platform/transport/paceOutlook';
 import { createRedisGroupControlBudgetStore } from '../../platform/transport/groupControlBudgetStore';
@@ -522,7 +524,10 @@ async function main(): Promise<void> {
   const interactiveOutlook = createPaceOutlook({ ...paceDeps, queued: queuedMessageCounts(prisma, true), requirePrivateSafetyState: true });
   // Bot Profiles v2: which crew bot does the work of a chat several of them act in (crew order or synergetic).
   const crewDataHome = await crewPluginDataHome(prisma, { runtimeBindingId: config.RUNTIME_BINDING_ID, pluginDatabaseDir: config.PLUGIN_DATABASE_DIR });
-  const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook, scope => crewDataHome?.resolve(scope)?.admissionReceipt);
+  const assistanceWarning = (error: unknown) => logger.warn({ error: describeRuntimeError(error) }, 'Crew preparation deferred');
+  const assignments = new OperationalAssignments(prisma, config.RUNTIME_BINDING_ID, paceOutlook,
+    scope => crewDataHome?.resolve(scope)?.admissionReceipt,
+    (route, key) => { void assistance.request(route, key).catch(assistanceWarning); });
   const crewWork = new CrewWorkArbiter(prisma, config.RUNTIME_BINDING_ID, { paceOutlook });
   const crewWorkQueues = createPaceEnqueue(config);
   const crewPrivateDelivery = new CrewPrivateDelivery({
@@ -547,6 +552,7 @@ async function main(): Promise<void> {
     config.RUNTIME_BINDING_ID,
     {
       wake: createOutboxWakeCallback(outboxQueue),
+      privateDeadlineMissed: (unit, id, deadline) => assistance.privateDuty(unit, id, 'Private delivery', deadline).catch(assistanceWarning),
       crewRoute: (row, payload) => crewPrivateDelivery.route(row, payload),
       allowContinuationOffer: (id, chatId) => continuations.maySend(id, chatId),
       allowPluginDelivery: async (guard, recipient) => {
@@ -1425,6 +1431,7 @@ async function main(): Promise<void> {
     identityAddresses
   );
   const continuations = new PrivateFlowContinuations(prisma, config.RUNTIME_BINDING_ID, {
+    blocked: (unit, id, deadline) => assistance.privateDuty(unit, id, 'Private prompt', deadline).catch(assistanceWarning),
     outlook: interactiveOutlook, wake: wakeOutboxOf,
     portable: async session => Boolean(session.ownerPluginId && session.unitId
       && await scopeSettings.isEnabled(session.ownerPluginId, session.unitId) && await flowEngine.portablePrivatePrompt(session)),
@@ -1893,6 +1900,33 @@ async function main(): Promise<void> {
   let assistantWorker: Awaited<ReturnType<typeof createBotJobWorker>> | undefined;
   let outboxWorker: Awaited<ReturnType<typeof createOutboxDeliveryWorker>> | undefined;
   let runtimeDraining = false;
+  const assistance = new CrewAssistanceService(prisma, {
+    binding: config.RUNTIME_BINDING_ID, outlook: paceOutlook, warn: assistanceWarning,
+    enabled: () => !runtimeDraining, observeOnly: process.env.WAAP_CREW_OBSERVE_ONLY === '1',
+    job: (source, id) => botJobQueueFor(source).getJob(id),
+    wake: async (target, requestId, delay) => {
+      await botJobQueueFor(target).add('crew.assist', { type: 'crew.assist', payload: { requestId } },
+        { jobId: 'crew-assist-' + requestId, delay, attempts: 2, priority: 1, removeOnComplete: true });
+    },
+    capabilities: chatId => withFreshGroupEvidence(() => transport.getGroupCapabilities(chatId)),
+    refresh: chatId => withFreshGroupEvidence(() => groupManager.refreshCapabilitySnapshot(chatId, transport)),
+    operations: {
+      groupLiveDetail: async raw => {
+        const { chatId } = raw as { chatId: string };
+        return withFreshGroupEvidence(() => groupLiveDetail({ chatId, transport, identities: identityAddresses, includeDirectory: false,
+          getCachedStatus: () => groupManager.getGroupStatus(chatId) }));
+      },
+      addWhatsappGroupParticipants: async raw => {
+        const { chatId, participantWids } = raw as { chatId: string; participantWids: [string] };
+        return transport.addParticipant(chatId, participantWids[0]);
+      },
+      setWhatsappGroupParticipantAdmin: async raw => {
+        const { chatId, participantWid } = raw as { chatId: string; participantWid: string };
+        return transport.promoteParticipant(chatId, participantWid);
+      }
+    }
+  });
+  prepareScheduledWork(queue, job => assistance.scheduled(job).catch(assistanceWarning));
   let refreshingConversationAvatars = false;
   const canRefreshConversationAvatars = () => !runtimeDraining && !presentationInFlight && runtimeStatus.whatsappReady;
   const conversationAvatarTimer = setInterval(() => {
@@ -2006,6 +2040,11 @@ async function main(): Promise<void> {
     });
     try {
       worker = await createBotJobWorker(config, {
+        assistCrew: async id => {
+          if (runtimeDraining) return;
+          await assistance.scan(id);
+          await recoverOperationalDuties();
+        },
         transport,
         outboxQueue,
         flowEngine,
@@ -2475,10 +2514,12 @@ async function main(): Promise<void> {
     if (runtimeDraining || interactiveMessageOperations || !work.observedBindingId) return;
     const botIdentityIds = currentBotIdentityId ? [currentBotIdentityId] : [];
     if (input.kind === 'job') {
-      const job = await queue.getJob(input.jobId);
+      if (work.observedBindingId !== config.RUNTIME_BINDING_ID && !input.assistance?.transferable) return;
+      const job = await botJobQueueFor(work.observedBindingId).getJob(input.jobId);
       if (!job || job.timestamp !== input.queuedAt || job.data.type !== 'plugin.job'
         || !await pluginEventDispatcher.hasOperationalHook(input.pluginId, 'onPluginJob')) return;
       const payload = job.data.payload;
+      if (work.observedBindingId !== config.RUNTIME_BINDING_ID && !payload.assistance?.transferable) return;
       if (payload.commandConversation || payload.groupWid !== route.groupWid || payload.pluginId !== input.pluginId
         || payload.unitId && payload.unitId !== route.unitId) return;
       const status = await job.getState();
@@ -2518,6 +2559,7 @@ async function main(): Promise<void> {
     if (runtimeDraining) return;
     if (!interactiveMessageOperations) void recoverOperationalDuties()
       .catch(error => logger.warn({ error: describeRuntimeError(error) }, 'Group duty recovery deferred'));
+    void assistance.scan().catch(assistanceWarning);
     void continuations.scan().catch(error => logger.warn({ error: describeRuntimeError(error) }, 'Private continuation scan deferred'));
     void scopeTransferNotices.deliverPending().catch((error) => {
       logger.warn({ error: describeRuntimeError(error) }, 'Scope transfer notices failed');

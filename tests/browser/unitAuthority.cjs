@@ -18,7 +18,9 @@ const members = accounts.slice(0,2).map(a => ({ name: a.name, botId: a.id, profi
 const bindings = accounts.map(account => ({ id: account.id, account, desiredRunning: true }));
 const crews = ['West','East'].map((name,i) => ({ id: name, name, employer: bindings[2*i],
   employerBindingId: bindings[2*i].id, workers: [{ binding: bindings[1], bindingId: 'Blair', duties: ['standby'] }] }));
-const unit = { id: 'u', name: 'Hiking Club', kind: 'COMMUNITY', owner: { defaultProfileId: 'main', crewId: 'West', revision: 1 },
+const unit = { id: 'u', name: 'Hiking Club', kind: 'COMMUNITY', owner: { assistancePolicy: 'APPROVAL', publicName: null, acceptStrangers: false, state: 'ACTIVE', defaultProfileId: 'main', crewId: 'West', revision: 1 },
+  duties: [{ current: true, required: false, kind: 'Scheduled job', id: 'help', operation: 'add', status: 'Approval required',
+    via: 'Alice', target: 'Blair', chat: 'Walking Group', reason: 'Earlier estimated completion', updatedAt: new Date().toISOString() }],
   responsible: 'West', chats: [{ id: 'chat', chatId: 'chat', name: 'Walking Group', origin: 'ROOT' }],
   profiles: [{ id: 'main', name: 'Default', importedFrom: 'legacy' }], members, gaps: 0 };
 const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccountId: a.id, routes: [] })),
@@ -54,12 +56,14 @@ const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccoun
     });
     const open = async (path, label) => {
       await page.goto('https://test.invalid' + path);
-      await page.waitForFunction(t => document.body.innerText.includes(t), {}, label);
+      await page.waitForFunction(t => document.body.innerText.toLowerCase().includes(t.toLowerCase()), {}, label)
+        .catch(async err => { throw Error([path, label, await page.evaluate(() => document.body.innerText.slice(0,350)), ...errors, err].join(' · ')); });
     };
     for (const width of [360,1280]) for (const theme of ['light','dark']) {
       await page.setViewport({ width, height: 820 });
-      for (const [path,needle] of [['/bots','By crew'],['/units','Hiking Club'],['/units?unitId=u','Serving bots'],
-        ['/units?unitId=legacy','Bot profiles'],['/chat','Garden, Schedule +2']]) {
+      for (const [path,needle] of [['/bots','By Crew'],['/units','Hiking Club'],['/units?unitId=u','Serving bots'],
+        ['/units?unitId=u&tab=coverage','Earlier estimated completion'], ['/units?unitId=u&tab=settings','Crew assistance'],
+        ['/units?profileId=legacy','Bot Profiles'],['/chat','Garden, Schedule +2']]) {
         await open(path, needle);
         await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
         await page.keyboard.press('Tab');
@@ -68,11 +72,12 @@ const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccoun
       }
     }
     await open('/bots','Blair');
+    assert(!await page.evaluate(() => document.body.innerText.includes('coverage gap')));
     const count = () => page.evaluate(() => [...document.querySelectorAll('.roster-identities')]
       .reduce((n, node) => n + (node.innerText.match(/Blair/g) || []).length, 0));
     assert.equal(await count(), 1);
-    await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === 'By crew').click());
-    await open('/bots', 'members and assigned units');
+    await page.evaluate(() => [...document.querySelectorAll('button')].find(b => b.innerText === 'By Crew').click());
+    await open('/bots', 'Members and Assigned Management Units');
     await page.evaluate(() => document.querySelectorAll('.roster-crew details').forEach(el => el.open = true));
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('.roster-crew')].filter(el => el.innerText.includes('Blair')).length), 2);
     await open('/edit','Unit name');

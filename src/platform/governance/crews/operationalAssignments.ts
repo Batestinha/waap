@@ -60,7 +60,8 @@ export class OperationalAssignments {
   private recovering = false;
   private recoveryAfterId: string | undefined;
   constructor(private readonly db: Db, private readonly actorId: string, private readonly outlook?: PaceOutlookReader,
-    private readonly admissionReceipt?: string | ((scope: string) => string | undefined)) {
+    private readonly admissionReceipt?: string | ((scope: string) => string | undefined),
+    private readonly assistance?: (route: OperationalRoute, workKey: string) => void) {
   }
 
   private receipt(scope?: string) {
@@ -142,7 +143,8 @@ export class OperationalAssignments {
     if (!group || dismantled || group.managementMode !== route.managementMode || (unit?.unitId ?? assignment.profileId) !== route.unitId) return false;
     if (route.managed && group.chatProfiles[0]?.botProfileId !== route.botProfileId) return false;
     const caps = group.capabilitySnapshots[0];
-    if (!ready) return caps?.botIsMember !== false;
+    // A managed assignment may record an unmet duty. Execution still requires verified membership.
+    if (!ready) return !!route.managed || caps?.botIsMember !== false;
     const preferred = group.chatProfiles[0]?.botProfileId === assignment.profileId;
     if (route.admission) return Boolean((preferred || route.managed) &&
       (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, this.actorId, this.receipt(unit?.unitId))) && caps?.botIsMember &&
@@ -160,7 +162,7 @@ export class OperationalAssignments {
       await tx.operationalWork.createMany({ data: [{ assignmentId: route.assignment.id, workKey,
         observedBindingId: this.actorId, observedRevision: route.assignment.revision, observedUnitId: route.unitId,
         recoveryJson: parsed.data as Prisma.InputJsonObject, expiresAt: new Date(route.observedAt + RECOVERY_MS),
-        localReplayOnly: input.kind === 'job' }], skipDuplicates: true });
+        localReplayOnly: input.kind === 'job' && !input.assistance?.transferable }], skipDuplicates: true });
     });
   }
 
@@ -183,10 +185,18 @@ export class OperationalAssignments {
       where: { pluginId: input.pluginId, enabled: true, botProfileId: { in: route.candidates.flatMap(c => c.profileId ?? []) } },
       select: { botProfileId: true }
     })).map(p => p.botProfileId)) : null;
-    const candidates = route.candidates.filter(candidate => (!enabled || enabled.has(candidate.profileId!)) && (!recovering || candidate.verified) && (!route.admission || candidate.approver));
+    const candidates = route.candidates.filter(candidate =>
+      (input?.kind !== 'job' || input.assistance?.transferable || candidate.bindingId === this.actorId) && (!enabled || enabled.has(candidate.profileId!)) && (!recovering || candidate.verified) && (!route.admission || candidate.approver));
     const declined = (reason: OperationalClaimReason) => ({ lease: null, reason, candidates: candidates.length });
-    if (!candidates.length) return declined('no_eligible_responder');
-    if (!candidates.some(candidate => candidate.bindingId === this.actorId)) return declined('other_responder');
+    const ask = () => {
+      if (route.managed && input && !options.owner && route.assignment.routeKind === 'crew')
+        this.assistance?.(route, workKey);
+    };
+    if (!candidates.length) { ask(); return declined('no_eligible_responder'); }
+    if (!candidates.some(candidate => candidate.bindingId === this.actorId)) {
+      if (input?.kind === 'job') ask();
+      return declined('other_responder');
+    }
     const owned = options.owner !== undefined && candidates.some(candidate => candidate.bindingId === options.owner);
     if (owned && options.owner !== this.actorId) return declined('owner_elsewhere');
     route.starts ??= Promise.all(route.candidates.map(async member => [member.bindingId,
@@ -196,8 +206,24 @@ export class OperationalAssignments {
     // Within one claim step, a bot whose own chat profile is the route's goes first.
     const preferred = new Set(candidates.filter(member => member.preferred && (starts.get(member.bindingId) ?? Infinity) <= now + CREW_CLAIM_STEP_MS).map(member => member.bindingId));
     const ranked = owned ? [this.actorId] : rankCrewBots({ members, eligible: new Set(members), workKey, startAt: starts, preferred, now });
+    // A multi-call step can finish sooner on a peer even when both accounts can start now.
+    // Keep the first-call forecast for the execution guard below.
+    const calls = input?.kind === 'job' && input.assistance?.transferable ? input.assistance.calls ?? 1 : 1;
+    const finishes = calls > 1 && this.outlook && !owned && route.managed && this.assistance && candidates.length > 1
+      ? new Map(await Promise.all(candidates.map(async member => [member.bindingId,
+        await this.outlook!(member.accountId, 'groupMessage', calls, now).then(result => result.doneAt, () => Infinity)] as const)))
+      : starts;
+    if (finishes !== starts && ranked.every(id => Number.isFinite(finishes.get(id))))
+      ranked.sort((a, b) => finishes.get(a)! - finishes.get(b)!);
     const rank = ranked.indexOf(this.actorId);
     const start = starts.get(this.actorId) ?? Infinity;
+    if (input && (rank === 0 || input.kind === 'job') &&
+      (start > now + 30_000 || input.kind === 'job' && (rank !== 0 || input.assistance))) ask();
+    // A transferable job was queued once. Let the faster account recover its immutable input after dispatch returns.
+    if (rank > 0 && input?.kind === 'job' && input.assistance?.transferable && !owned &&
+      Number.isFinite(finishes.get(this.actorId)) &&
+      (finishes.get(ranked[0]!) ?? Infinity) + CREW_CLAIM_STEP_MS < finishes.get(this.actorId)! && this.assistance && route.managed)
+      return declined('other_responder');
     if (rank < 0 || !Number.isFinite(start) || (input || recovering) && start > now + 30_000) return declined('out_of_pace');
     const wait = now + rank * CREW_CLAIM_STEP_MS - Date.now();
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
@@ -319,7 +345,7 @@ export class OperationalAssignments {
             && route.assignment.revision === work.observedRevision && route.unitId === work.observedUnitId);
           if (!route?.candidates.some(candidate => candidate.bindingId === this.actorId && candidate.verified)) continue;
           const parsed = operationalRecoverySchema.safeParse(work.recoveryJson);
-          if (!parsed.success || (parsed.data.kind === 'job' && work.observedBindingId !== this.actorId)) continue;
+          if (!parsed.success || (parsed.data.kind === 'job' && !parsed.data.assistance?.transferable && work.observedBindingId !== this.actorId)) continue;
           if (parsed.data.pluginId && !await this.db.pluginInstance.findUnique({ where: {
             pluginId_botProfileId: { botProfileId: route.botProfileId, pluginId: parsed.data.pluginId }
           }, select: { enabled: true } }).then(row => row?.enabled)) continue;

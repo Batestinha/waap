@@ -45,7 +45,8 @@ describe('OutboxService delivery selection', () => {
     expect(transport.sendScheduledEvent).toHaveBeenCalledWith(row.chatId, expect.objectContaining({
       startsAt: new Date(startsAt), title: 'Town hall', call: 'voice',
     }), 'console:runtime-1:request');
-    expect(transport.sendScheduledEvent.mock.calls[0]).toEqual(transport.sendScheduledEvent.mock.calls[1]);
+    const calls = vi.mocked(transport.sendScheduledEvent).mock.calls;
+    expect(calls[0]).toEqual(calls[1]);
   });
 
   it.each(['accepted', 'rejected', 'retention failure'])('records the outcome of an operator sticker send with %s', async outcome => {
@@ -818,7 +819,7 @@ describe('OutboxService private message safety holds', () => {
       kind: 'text', text: 'Bem-vindo!', deliverBy: '2026-09-01T18:00:00.000Z',
       privateDeliveryFallback: { chatId: 'group@g.us', mentionedWids: ['351900000000@s.whatsapp.net'] }
     } });
-    const db = { outboxMessage: { ...sendDb(row).outboxMessage, upsert: vi.fn(async () => ({ id: 'fallback-1', deliveryClass: row.deliveryClass, status: OutboxStatus.PENDING })) } };
+    const db = { outboxMessage: { ...sendDb(row).outboxMessage, upsert: vi.fn(async (_args: unknown) => ({ id: 'fallback-1', deliveryClass: row.deliveryClass, status: OutboxStatus.PENDING })) } };
     const audit = { record: vi.fn(async () => undefined) };
     const transport = transportMock();
     vi.mocked(transport.sendText).mockRejectedValueOnce(held());
@@ -913,7 +914,7 @@ function sendDb(
 
 function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
   return {
-    operatorPrincipalId:null,providerMessageId:null,
+    operatorPrincipalId: null, providerMessageId: null, operatorRetrySafe: false,
     id: 'outbox-1',
     runtimeBindingId: 'runtime-1',
     dedupeKey: 'dedupe-1',

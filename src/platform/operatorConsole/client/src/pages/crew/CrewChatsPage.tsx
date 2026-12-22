@@ -274,7 +274,7 @@ export function CrewChatsPage(props: RoutedPageProps & { crewBindingId?: string;
 /** Why a former chat is listed: which crew bots left, were removed or dismantled it. */
 function formerLine(chat: CrewChat, bots: CrewBot[]): string {
   const gone = bots.flatMap(bot => { const departure = chat.cells[bot.bindingId]?.departure; return departure ? [{ bot, departure }] : []; });
-  const parts = gone.map(({ bot, departure }) => `${bot.name} ${departure === 'dismantled' ? 'dismantled it' : departure === 'removed' ? 'was removed' : 'left'}`);
+  const parts = gone.map(({ bot, departure }) => `${bot.name} ${departure === 'dismantled' ? 'dismantled it' : departure === 'removed' ? 'was removed' : departure === 'unknown' ? 'has no recorded departure reason' : 'left'}`);
   const via = chat.dismantled?.via === 'community' ? ' with its community' : '';
   return `${parts.join(' · ')}${via}${chat.dismantled ? ` (${new Date(chat.dismantled.at).toLocaleDateString()})` : ''}`;
 }

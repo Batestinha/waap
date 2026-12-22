@@ -1,10 +1,10 @@
 import { chatPool } from './authority';
-import { EnrollmentStatus, UnitKind, WhatsAppGroupDeparture, type PrismaClient } from '@prisma/client';
+import { EnrollmentStatus, UnitKind, type PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
 import { IdentityAddressService } from '../../identity/identityAddressService';
 import { crewChatOverview } from './crewChatProfiles';
 import { crewPersonOverview } from './crewPersonProfiles';
-import { dismantledChats } from './chatDepartures';
+import { departureReason, dismantledChats } from './chatDepartures';
 import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks } from './chatFixtures';
 import type { ChatServing, ServingCrew, ServingMember, ServingProfile } from '../../operatorConsole/chatServingContract';
 
@@ -82,14 +82,13 @@ export async function chatServing(db: Db, input: { chatId: string; bindingId?: s
       const members: ServingMember[] = [];
       for (const bot of overview.bots) {
         const row = rows.find((candidate) => candidate.runtimeBindingId === bot.bindingId);
-        const departure = dismantle?.bindingId === bot.bindingId ? 'dismantled' as const : row?.enrollmentStatus !== EnrollmentStatus.LEFT ? undefined
-          : row.whatsAppDeparture === WhatsAppGroupDeparture.REMOVED ? 'removed' as const : 'left' as const;
+        const departure = dismantle?.bindingId === bot.bindingId ? 'dismantled' as const : departureReason(row);
         const profiles: ServingProfile[] = bot.profile ? [{ id: bot.profile.id, name: bot.profile.name,
           source: bot.profile.derived || !bot.profile.direct ? 'community' : 'direct', ...(bot.profile.derived && overview.unit ? { via: overview.unit.name } : {}) }] : [];
         const language = await storedLanguage(db, { bindingId: bot.bindingId, group: true, chatId: input.chatId, identityId: null, profileId: bot.profile?.id ?? null });
         members.push({ bindingId: bot.bindingId, name: bot.name, standing: bot.standing,
-          present: !dismantle && bot.enrollmentStatus === EnrollmentStatus.ENROLLED, ...(departure ? { departure } : {}),
-          acts: bot.acts && !dismantle, standsAside: bot.standsAside, profiles, ...(language ? { language } : {}) });
+          present: !dismantle && !departure && bot.enrollmentStatus === EnrollmentStatus.ENROLLED, ...(departure ? { departure } : {}),
+          acts: bot.acts && !dismantle && !departure, standsAside: bot.standsAside, profiles, ...(language ? { language } : {}) });
       }
       crews.push({ key, crewId: overview.crewId, name: crewName(key, !overview.crewId), solo: !overview.crewId, members });
     }

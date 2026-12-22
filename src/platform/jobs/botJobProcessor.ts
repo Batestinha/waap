@@ -18,6 +18,7 @@ import { createAssistantContinuationQueue, createJobQueue, type BotJobQueue } fr
 import { commandConversationExecution } from '../../adminBot/router/commandConversation';
 
 export interface BotJobProcessorDeps {
+  assistCrew?: ((requestId: string) => Promise<void>) | undefined;
   recoverHistory?: (job: import('../chatArchive/historyRecovery').RecoveryJob) => Promise<void>;
   prepareLanguageRevision?: ((revisionId: string) => Promise<void>) | undefined;
   transport: TransportAdapter;
@@ -68,6 +69,10 @@ export async function processBotJob(job: BotQueuedJob, deps: BotJobProcessorDeps
     case 'group.communityChild':
       await deps.groups.governCrewChild(job.data.payload);
       break;
+    case 'crew.assist':
+      if (!deps.assistCrew) throw new Error('Crew assistance requires the account runtime.');
+      await deps.assistCrew(job.data.payload.requestId);
+      break;
     case 'group.capabilityCheck':
       await deps.groups.snapshotCapabilities(job.data.payload.chatId, deps.transport);
       break;
@@ -99,7 +104,7 @@ export async function processBotJob(job: BotQueuedJob, deps: BotJobProcessorDeps
         ...(payload.groupId ? { groupId: payload.groupId } : {}),
         ...(payload.groupWid ? { groupWid: payload.groupWid } : {}),
         ...(payload.groupWid && !payload.commandConversation && job.id && deps.flowEngine.workflowRuntimeBindingId ? {
-          queuedJob: { id: job.id, timestamp: job.timestamp, bindingId: deps.flowEngine.workflowRuntimeBindingId }
+          queuedJob: { assistance: payload.assistance, id: job.id, timestamp: job.timestamp, bindingId: deps.flowEngine.workflowRuntimeBindingId }
         } : {}),
         runAt: new Date(job.timestamp)
       });

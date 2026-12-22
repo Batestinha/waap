@@ -6,7 +6,7 @@
  */
 
 export type ServingStanding = 'employer' | 'worker' | 'solo';
-export type ServingDeparture = 'left' | 'removed' | 'dismantled';
+export type ServingDeparture = 'left' | 'removed' | 'unknown' | 'dismantled';
 
 export interface ServingProfile {
   id: string;

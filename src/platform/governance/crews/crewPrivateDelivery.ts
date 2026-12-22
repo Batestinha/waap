@@ -1,3 +1,5 @@
+import { activeUnit } from '../units/authority';
+import { blockingRestriction } from '../../transport/accountRestrictions';
 import { createHash } from 'node:crypto';
 import { OutboxDeliveryClass, OutboxStatus, type OutboxMessage, type Prisma, type PrismaClient } from '@prisma/client';
 import { RuntimeConfigService } from '../../config/configModel';
@@ -73,7 +75,7 @@ export class CrewPrivateDelivery {
     const scope = guard?.unitId ?? payload.unitId;
     const authority = typeof scope === 'string' && this.options.db.unitAuthority
       ? await this.options.db.unitAuthority.findUnique({ where: { unitId: scope } }) : null;
-    if (authority && !authority.crewId) return undefined;
+    if (authority && (!authority.crewId || !activeUnit(authority))) return undefined;
     const workers = await this.shareWorkers(authority?.crewId ?? undefined);
     if (!workers.length) return undefined;
     const now = this.now();
@@ -96,10 +98,17 @@ export class CrewPrivateDelivery {
       unanswered.set(member.bindingId, await peekUnanswered({ store: this.options.store, accountId: member.accountId, chatId: row.chatId, now, aliases }).catch(() => 0));
     }
     const unansweredTotal = [...unanswered.values()].reduce((sum, count) => sum + count, 0);
+    // Keep an established recipient relationship first. Pace only breaks ties between safe senders.
+    const starts = new Map(await Promise.all([employer, ...workers].map(async member => {
+      const known = member === employer ? employerIsContact : contacts.has(member.bindingId);
+      const forecast = await this.options.paceOutlook?.(member.accountId, known ? 'privateKnown' : 'privateNew', 1, now)
+        .catch(() => undefined);
+      return [member.bindingId, forecast?.startAt ?? now] as const;
+    })));
     const order = [employer, ...workers]
       .map((member) => ({ member, contact: contacts.has(member.bindingId), wrote: (unanswered.get(member.bindingId) ?? 0) > 0,
         rank: rendezvous(row.chatId, member.bindingId) }))
-      .sort((a, b) => Number(b.contact) - Number(a.contact) || Number(b.wrote) - Number(a.wrote) || b.rank.localeCompare(a.rank));
+      .sort((a, b) => Number(b.contact) - Number(a.contact) || Number(b.wrote) - Number(a.wrote) || starts.get(a.member.bindingId)! - starts.get(b.member.bindingId)! || b.rank.localeCompare(a.rank));
     for (const { member, contact } of order) {
       const reserved = await reservePrivateSend({
         store: this.options.store, accountId: member.accountId, chatId: row.chatId, isContact: member === employer ? employerIsContact : contact,
@@ -171,9 +180,9 @@ export class CrewPrivateDelivery {
     const ids = membership ? crewMembers(membership.crew).filter(id => id !== this.options.employer.bindingId && (id === membership.crew.employerBindingId || membership.crew.workers.some(worker => worker.bindingId === id && worker.duties.includes('privateMessages')))) : [];
     const bindings = ids.length ? await this.options.db.runtimeBinding.findMany({
       where: { id: { in: ids }, desiredRunning: true },
-      select: { id: true, whatsAppAccountId: true, whatsAppSession: { select: { state: true } } }
+      select: { id: true, whatsAppAccountId: true, whatsAppSession: { select: { state: true } }, account: { select: { retiredAt: true, restrictions: true } } }
     }) : [];
-    const workers = bindings.filter((binding) => READY_STATES.has(String(binding.whatsAppSession?.state)))
+    const workers = bindings.filter((binding) => !binding.account?.retiredAt && !blockingRestriction(binding.account?.restrictions ?? []) && READY_STATES.has(String(binding.whatsAppSession?.state)))
       .map((binding) => ({ bindingId: binding.id, accountId: binding.whatsAppAccountId }));
     if (!crewId) this.crewCache = { at: now, workers };
     return workers;

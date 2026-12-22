@@ -69,7 +69,7 @@ participating accounts even when automatic receipts are off.
 **Chats → Settings → WAAP** opens the same unit editor. Changes apply
 throughout that unit. Community Governor determines the covered chats.
 WhatsApp membership, privileges, departures and explicit exclusions remain
-specific to the chat and account. A serving member can have coverage gaps.
+specific to the chat and account. The [crew assistance service](crew-assistance.md) reports unresolved duties once for the responsible crew. Individual membership checks remain available in Coverage.
 
 New units start private. An operator can publish a contact name for a group, community, service or shared unit and choose who may contact it.
 A sender can use `/services` and `/service NAME` to choose from the public

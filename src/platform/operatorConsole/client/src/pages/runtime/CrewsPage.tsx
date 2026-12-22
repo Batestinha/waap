@@ -7,7 +7,7 @@ import {
 } from "#ui";
 
 import { HeaderSlot } from '../../layout/HeaderSlots';
-import { UnitLinks } from '../groups/UnitWorkspace';
+import { coverageSummary, UnitLinks } from '../groups/UnitWorkspace';
 import { BotDetails, availability } from './BotDirectoryPage';
 import { option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
 import { PageViewSelector } from '../../components/PageViewSelector';
@@ -24,14 +24,13 @@ import { ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AccountAvatar, identityRenderers } from '../../components/AccountAvatar';
 import { EntityRow, RowIcon, Section, EntryRow, ComboRow, ButtonRow } from '../../components/modern';
 import { ScopeTransferPage } from '../groups/ScopeTransferPage';
-import { CrewCoverage, type CoverageGap } from '../crew/CrewCoverage';
 import { CrewChatsPage } from '../crew/CrewChatsPage';
 import { pagePath, runAction } from '../crew/crewModel';
 
 type Binding = { id: string; displayName: string | null; desiredRunning?: boolean; linked?: boolean;
   account?: { bot?: { id: string; name: string } | null; displayName: string | null; phoneNumber: string | null } | null };
-type Crew = { id: string; name?: string; employerBindingId: string; employer: Binding | null;
-  workers: Array<{ bindingId: string; duties: string[]; binding: Binding | null; readiness: { groups: { gaps: CoverageGap[] } } }> };
+type Crew = { id: string; relay?: Array<{ role: string; members: Array<{ bindingId: string; expectedSender: boolean }> }>; name?: string; employerBindingId: string; employer: Binding | null;
+  workers: Array<{ bindingId: string; duties: string[]; binding: Binding | null }> };
 type Overview = { crews: Crew[]; available: Binding[] };
 
 const nameOf = (binding: Binding) => binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id;
@@ -175,6 +174,17 @@ function CrewRoster(props: RoutedPageProps) {
             { value: 'coverage', label: 'Coverage', children: <UnitLinks data={data} path={profilesPath} crewId={crew.id} coverage /> }
           ] : [])
     ];
+    if (crew?.relay?.length) {
+      const panel = panels.find(item => item.value === 'coverage');
+      if (panel) panel.children = <>{panel.children}<Section title="Account duties">
+        {crew.relay.map(duty => {
+          const sender = duty.members.find(member => member.expectedSender);
+          const binding = roster.find(m => m.id === sender?.bindingId);
+          return <EntityRow key={duty.role} title={duty.role}
+            subtitle={binding ? 'Covered · ' + nameOf(binding) : 'Coverage gap · No eligible sender'} />;
+        })}
+      </Section></>;
+    }
     const active = panels.find(item => item.value === params.get('tab')) ?? panels[0];
     return <Space direction="vertical" className="full-width">
       {crew && renaming && <ConfirmationDialog confirm={{ label: "Save name", onPress: () => change('crew.rename', { crewId: crew.id, name: crewName.trim() }), busy: busy, disabled: !crewName.trim() }} open title="Rename crew" onDismiss={() => setRenaming(false)}>
@@ -198,7 +208,6 @@ function CrewRoster(props: RoutedPageProps) {
     const account = accountFor(bot);
     const units = data.units.managed.filter(u => u.members.some(m => m.botId === bot.id));
     const crews = overview.crews.filter(c => members(c).some(m => botFor(m)?.id === bot.id));
-    const gaps = units.reduce((n, u) => n + (u.members.find(m => m.botId === bot.id)?.gaps ?? 0), 0);
     const assignments = [
       crews.map(c => c.name || members(c).map(nameOf).join(' + ')).join(', '),
       units.length + (units.length === 1 ? ' unit' : ' units')
@@ -206,7 +215,7 @@ function CrewRoster(props: RoutedPageProps) {
     return <EntityRow key={bot.id} title={bot.name} leading={<AccountAvatar name={bot.name} src={bot.avatar} size={38} />}
       subtitle={<><span className={account && !account.running ? 'pref-error' : undefined}>{availability(account)}</span>
         {' · '}{assignments}
-        {gaps > 0 && <span className="pref-warning">{' · '}{gaps} {gaps === 1 ? 'coverage gap' : 'coverage gaps'}</span>}</>}
+        </>}
       onClick={() => setParams({ botId: bot.id })} />;
   };
   const grouped = new Set(overview.crews.flatMap(crew => members(crew).map(b => botFor(b)?.id)));
@@ -254,7 +263,8 @@ function CrewRoster(props: RoutedPageProps) {
       return <Section key={crew.id} title="Crew" flush>
         <div className="m-list roster-identities roster-crew">
           <EntityRow title={crew.name ?? (bots.map(b => b.name).join(' + ') || 'Review crew')} leading={<RowIcon><Users size={18} /></RowIcon>}
-            subtitle="Members, assignments, coverage and handover" onClick={() => select(crew.id)} />
+            subtitle={coverageSummary(data.units.managed.filter(u => u.owner.crewId === crew.id),
+              crew.relay?.filter(role => !role.members.some(m => m.expectedSender)).length)} onClick={() => select(crew.id)} />
           <details className="pref-expander"><summary>{bots.length} {bots.length === 1 ? 'Member' : 'Members'} and Assigned Management Units</summary>
             {bots.map(rosterRow)}<UnitLinks data={data} path={profilesPath} crewId={crew.id} />
           </details>

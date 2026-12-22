@@ -98,9 +98,29 @@ export class BotDirectory {
 
   repair(raw: unknown, operations: Parameters<typeof repairCoverage>[2]) { return repairCoverage(this.db, raw, operations); }
 
+  private async wakeAssistance(requestId: string) {
+    const row = await this.db.crewAssistance.findUnique({ where: { id: requestId } });
+    if (!row?.viaId || !row.approved) return;
+    const bot = await this.db.bot.findUnique({ where: { id: row.viaId },
+      select: { account: { select: { runtimeBinding: { select: { id: true } } } } } });
+    const binding = bot?.account.runtimeBinding?.id;
+    if (!binding) return;
+    const { botJobQueueFor } = await import('../jobs/queue');
+    await botJobQueueFor(binding).add('crew.assist', { type: 'crew.assist', payload: { requestId } },
+      { jobId: 'crew-approval-' + requestId + '-' + row.version, priority: 1, attempts: 2, removeOnComplete: true });
+  }
+
   async change(raw: unknown, actor: string) {
     const unit = unitChange.safeParse(raw);
-    if (unit.success) return changeUnit(this.db, unit.data, actor);
+    if (unit.success) {
+      const result = await changeUnit(this.db, unit.data, actor);
+      const decision = unit.data;
+      if (decision.action === 'assistanceDecision' && decision.approve) {
+        // The committed decision remains due for the recovery sweep if the queue is unavailable.
+        await this.wakeAssistance(decision.requestId).catch(() => undefined);
+      }
+      return result;
+    }
     const input = mutation.parse(raw);
     if (input.action === 'rule' || input.action === 'profile') throw new Error('Configure profiles in the owning unit.');
     if (input.action === 'route' && (input.surface !== 'self' || !input.profileId || !await this.db.unitProfile.count({

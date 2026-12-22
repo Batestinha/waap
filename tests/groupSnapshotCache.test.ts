@@ -1,3 +1,4 @@
+import { withFreshGroupEvidence } from '../src/platform/transport/paceGate';
 import { describe, expect, it, vi } from 'vitest';
 import { transportCapabilitySet } from '../src/platform/transport/capabilities';
 import {
@@ -45,6 +46,16 @@ function bot(accountId: string, cache: MemoryGroupSnapshotCache, clock: { now: n
 }
 
 describe('group snapshots: a group read is asked of WhatsApp at most once in 5 minutes', () => {
+  it('uses paced fresh evidence when validating a crew access change', async () => {
+    const clock = { now: T0 };
+    const a = bot('a', new MemoryGroupSnapshotCache(() => clock.now), clock);
+    await a.transport.getGroupParticipants(GROUP);
+    a.members.add('helper@lid');
+    const participants = await withFreshGroupEvidence(() => a.transport.getGroupParticipants(GROUP));
+    expect(participants.some(member => member.wid === 'helper@lid')).toBe(true);
+    expect(a.reads.participants).toBe(2);
+  });
+
   it('answers the same read from the snapshot for 5 minutes, then asks again', async () => {
     const clock = { now: T0 };
     const cache = new MemoryGroupSnapshotCache(() => clock.now);

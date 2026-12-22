@@ -2687,6 +2687,7 @@ model CrewMembership {
 
 /// A row activates unit routing. Units awaiting review have no authority row.
 model UnitAuthority {
+  assistancePolicy String @default("APPROVAL")
   groupReadReceipts Boolean @default(false)
   privateReadReceipts Boolean @default(false)
   unitId String @id
@@ -2828,4 +2829,42 @@ model UnitChannel {
   chat UnitChat @relation(fields: [chatId], references: [chatId], onDelete: Cascade)
   @@id([unitId, chatId])
   @@index([chatId])
+}
+
+// One decision per logical duty. Never store message content, job payloads or credentials here.
+model CrewAssistance {
+  id String @id
+  unitId String
+  crewId String
+  revision Int
+  chatId String
+  kind String
+  workId String? @unique
+  schedule Json?
+  dueAt DateTime?
+  expiresAt DateTime
+  status String
+  reason String
+  required Boolean @default(false)
+  targetId String?
+  viaId String?
+  operation String?
+  proposal String?
+  approved String?
+  actor String?
+  version Int @default(1)
+  nextAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([crewId, nextAt])
+  @@index([unitId, status])
+  @@index([expiresAt])
+}
+
+// An uncertain WhatsApp write must be reconciled before another duty can try it.
+model CrewAccessAttempt {
+  key String @id
+  requestId String
+  operation String
+  createdAt DateTime @default(now())
 }

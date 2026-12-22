@@ -24,7 +24,21 @@ const parties = (data: Directory) => [
   ...data.bots.map(b => ({ label: 'Solo · ' + b.name, value: 'solo:' + b.id }))
 ];
 const party = (key: string) => key.startsWith('crew:') ? { crewId: key.slice(5) } : { soloBotId: key.slice(5) };
-export const coverageLabel = (n: number) => n ? n + (n === 1 ? ' gap' : ' gaps') : 'Complete';
+export const coverageLabel = (n: number) => n ? n + (n === 1 ? ' gap' : ' gaps') : 'Covered';
+
+export function coverageSummary(units: Unit[], unavailableRoles = 0) {
+  const duties = units.flatMap(u => (u.duties ?? []).filter(d => d.current));
+  const gaps = unavailableRoles + units.reduce((n, u) => n + u.gaps, 0);
+  const attention = ['Critical', 'Approval required', 'Preparing assistance', 'Verifying'].find(s => duties.some(d => d.status === s && (s !== 'Approval required' || d.required)));
+  if (gaps) return [coverageLabel(gaps), attention].filter(Boolean).join(' · ');
+  return attention ?? (duties.some(d => d.status === 'Approval required') ? 'Covered · Assistance available' : 'Covered');
+}
+const readiness = (m: Unit['members'][number]) => m.ready ? 'Ready' : 'Disconnected or restricted';
+const assistancePolicies = [
+  { value: 'APPROVAL', label: 'Approval required' },
+  { value: 'MEMBERSHIP', label: 'Automatic membership' },
+  { value: 'ADMIN', label: 'Automatic membership and administration' }
+];
 
 export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
   data: Directory; path: string; botId?: string; crewId?: string; coverage?: boolean; joinCrew?: (id: string) => void
@@ -33,10 +47,10 @@ export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
   return <Section boxed title={coverage ? 'Coverage' : 'Management Units'}>
     {relevant.map(u => <div key={u.id}>
       <EntityRow to={withQueryParams(path, { unitId: u.id, tab: coverage ? 'coverage' : 'overview' })}
-        title={u.name} subtitle={[...new Set([types[u.kind], u.responsible])].join(' · ')} />
+        title={u.name} subtitle={[...new Set([types[u.kind], u.responsible, coverageSummary([u])])].join(' · ')} />
       {u.members.filter(m => !botId || m.botId === botId).map(m => <details className="pref-expander" key={m.botId}>
-        <summary>{m.name} · {m.specialist ? 'Specialist' : 'Generalist'} · {u.profiles.find(p => p.id === m.profileId)?.name} · {coverageLabel(m.gaps)}</summary>
-        {m.coverage.map(c => <div key={c.chatId}>{c.name} · {c.status}</div>)}
+        <summary>{m.name} · {m.specialist ? 'Specialist' : 'Generalist'} · {u.profiles.find(p => p.id === m.profileId)?.name} · {readiness(m)}</summary>
+        {m.coverage.map(c => <div key={c.chatId}>{c.name} · {c.lifecycle === 'Former' && c.status !== 'Former' ? 'Former · ' : ''}{c.status}</div>)}
       </details>)}
     </div>)}
     {!relevant.length && <Empty description="No assigned units" />}
@@ -233,7 +247,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
           const unnamed = !u.name || /^[\d-]+@/.test(u.name);
           if (unnamed) fields.add(u.name || u.id);
           return <EntityRow key={u.id} title={unnamed ? 'Unnamed ' + types[u.kind] : u.name} onClick={() => open(u.id)}
-            subtitle={<>{[...fields].filter(Boolean).join(' · ')} · {count} {count === 1 ? 'profile' : 'profiles'} · <span className={u.gaps ? 'pref-warning' : 'pref-success'}>{coverageLabel(u.gaps)}</span></>} />;
+            subtitle={<>{[...fields].filter(Boolean).join(' · ')} · {count} {count === 1 ? 'profile' : 'profiles'} · <span className={u.gaps ? 'pref-warning' : 'pref-success'}>{coverageSummary([u])}</span></>} />;
         })}
       </Section>
       {!rows.length && <Empty description="No matching managed units" />}
@@ -256,6 +270,9 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState('');
   const { owner } = u;
+  const [policy, selectPolicy] = useState(owner.assistancePolicy ?? 'APPROVAL');
+  const [search, setSearch] = useState('');
+
   const active = u.profiles.filter(p => !p.retired);
   const profile = u.profiles.find(p => p.id === selected) ?? active[0]!;
   const bindingId = u.members.find(m => m.profileId === profile.id)?.bindingId ?? u.members[0]?.bindingId;
@@ -300,7 +317,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       </Space>}
     </Section>
     <Section title="Serving bots" description={'Default profile · ' + active.find(p => p.id === owner.defaultProfileId)?.name}>
-      {u.members.map(m => <SettingRow key={m.botId} label={m.name} help={u.responsible + ' · ' + coverageLabel(m.gaps)}>
+      {u.members.map(m => <SettingRow key={m.botId} label={m.name} help={u.responsible + ' · ' + readiness(m)}>
         <ComboBox aria-label={'Role for ' + m.name} value={m.profileId} disabled={busy} options={active.map(p => ({
           label: (p.id === owner.defaultProfileId ? 'Generalist · ' : 'Specialist · ') + p.name, value: p.id
         }))} onChange={id => change('role', { botId: m.botId, profileId: id === owner.defaultProfileId ? null : id })} />
@@ -347,23 +364,54 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     </Section>}
     {!profile.retired && bindingId && <ProfileEditor key={profile.id} page={page} profileId={profile.id} runtimeBindingId={bindingId} language={language} />}
   </Section>;
-  const coverage = <Section title="Chat Coverage">
-    <ComboBox aria-label="Filter coverage" value={unchecked} onChange={filter} options={['all','gaps','unchecked'].map(value => ({ value, label: value }))} />
+  const assistance = (u.duties ?? []).filter(d => [d.chat, d.kind, d.reason, d.target, d.via, d.status].join(' ').toLowerCase().includes(search.toLowerCase()));
+  const dutyRows = (current: boolean) => assistance.filter(d => d.current === current).map(d => {
+    const action = [d.operation, d.target, d.via && 'using ' + d.via].filter(Boolean).join(' ');
+    const decide = (approve: boolean) => change('assistanceDecision', { requestId: d.id, version: d.version, approve, confirm: true });
+    return <SettingRow key={d.id} label={[d.chat, d.kind, d.status].filter(Boolean).join(' · ')}
+      help={[d.reason, action, new Date(d.updatedAt).toLocaleString()].filter(Boolean).join(' · ')}>
+      {current && d.status === 'Approval required' && <Space>
+        <ConfirmAction title={'Approve ' + action + ' in ' + d.chat + '? Access will be retained.'} confirm={{ onPress: () => decide(true) }}>
+          <Button disabled={busy}>Approve</Button></ConfirmAction>
+        <Button disabled={busy} onClick={() => void decide(false)}>Decline</Button>
+      </Space>}
+    </SettingRow>;
+  });
+  const coverage = <>
+    <Section title="Crew assistance">
+      <SettingRow label={coverageSummary([u])} help="Only unresolved duties count as gaps. Individual access is shown below.">
+        <Button disabled={busy} onClick={reload}>Refresh</Button>
+      </SettingRow>
+      <Input aria-label="Search assistance" placeholder="Search assistance" value={search} onChange={e => setSearch(e.target.value)} />
+      {dutyRows(true)}
+      <details className="pref-expander"><summary>Recent assistance</summary>{dutyRows(false)}</details>
+    </Section>
+    <Section title="Chat readiness">
+    <ComboBox aria-label="Filter coverage" value={unchecked} onChange={filter} options={['all','incomplete','unchecked','former'].map(value => ({ value, label: value }))} />
     {u.members.map(m => <div key={m.botId}>
       <strong>{m.name}{!m.ready && m.specialist ? ' · Specialist unavailable' : !m.ready ? ' · Disconnected or restricted' : ''}</strong>
-      {m.coverage.filter(c => unchecked === 'all' || (unchecked === 'gaps' ? c.status !== 'Complete' : c.status === 'Unchecked')).map(c => {
+      {m.coverage.filter(c => unchecked === 'former' ? ['Former','Dismantled'].includes(c.lifecycle)
+        : !['Former','Dismantled'].includes(c.lifecycle) && (unchecked === 'all' || (unchecked === 'incomplete' ? c.status !== 'Complete' : c.status === 'Unchecked'))).map(c => {
         const op = c.status === 'Missing membership' ? 'add' : c.status === 'Needs admin' ? 'promote' : 'refresh';
-        const helper = u.members.find(b => b.ready && b.coverage.some(cell => cell.chatId === c.chatId && cell.status === 'Complete' &&
+        const helper = u.members.find(b => b.botId !== m.botId && b.ready && b.coverage.some(cell => cell.chatId === c.chatId && cell.status === 'Complete' &&
           (op === 'add' ? cell.cap?.canAddMembers : op === 'promote' ? cell.cap?.canPromoteDemote : true)));
         const label = op + ' ' + m.name + ' using ' + helper?.name;
         return <SettingRow key={c.chatId} label={c.name} help={c.status}>
-          {helper && !['Excluded','Departed','Retired'].includes(c.status) ? <ConfirmAction confirm={{ onPress: () => change('repair', { botId: m.botId, via: helper.botId, operation: op, chatId: c.chatId, confirm: true }) }} title={label + ' in ' + c.name + '?'}>
-            <Button disabled={busy}>{label}</Button></ConfirmAction> : <span>Check membership and administrator rights in WhatsApp.</span>}
+          {helper && c.lifecycle === 'Current' && ['Missing membership','Needs admin','Unchecked'].includes(c.status) ? <ConfirmAction confirm={{ onPress: () => change('repair', { botId: m.botId, via: helper.botId, operation: op, chatId: c.chatId, confirm: true }) }} title={label + ' in ' + c.name + '?'}>
+            <Button disabled={busy}>{label}</Button></ConfirmAction> : null}
         </SettingRow>;
       })}
     </div>)}
-  </Section>;
+  </Section></>;
   const policies = <Section title="Unit settings">
+    {owner.crewId && ['COMMUNITY','GROUP'].includes(u.kind) && <SettingRow label="Crew assistance"
+      help="Access is retained after work finishes. Automatic membership allows voluntary returns. A removal or unknown departure needs review.">
+      <Space wrap>
+        <ComboBox aria-label="Crew assistance policy" value={policy} options={assistancePolicies} onChange={selectPolicy} />
+        {policy !== owner.assistancePolicy && <ConfirmAction title={'Apply ' + assistancePolicies.find(p => p.value === policy)?.label + ' to ' + u.name + '?'}
+          confirm={{ onPress: () => change('assistancePolicy', { policy, confirm: true }) }}><Button disabled={busy}>Apply policy</Button></ConfirmAction>}
+      </Space>
+    </SettingRow>}
     <SettingRow label="Unit name"><Input defaultValue={u.name} aria-label="Unit name" maxLength={100}
       onBlur={e => { if (e.target.value.trim() !== u.name) void settings({ name: e.target.value }); }} /></SettingRow>
     {u.kind === 'BOT' && <SettingRow label="Self-chat commands" help="Only selected plugins can read ordinary notes.">
@@ -380,7 +428,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     <Button onClick={() => navigate('profiles', owner.defaultProfileId, true)}>Edit default language and replies</Button>
   </Section>;
   return <div className="m-page pref-page">
-    <h2>{u.name}</h2><p>{types[u.kind]} · {owner.state} · {u.responsible} · {coverageLabel(u.gaps)}</p>
+    <h2>{u.name}</h2><p>{types[u.kind]} · {owner.state} · {u.responsible} · {coverageSummary([u])}</p>
     <details className="pref-expander"><summary>Changes apply to {u.members.map(m => m.name).join(', ')} across {u.chats.length} managed {u.chats.length === 1 ? 'chat' : 'chats'}</summary>
       {u.chats.map(c => <div key={c.id}>{c.name} · {c.origin}</div>)}
     </details>

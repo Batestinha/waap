@@ -17,7 +17,7 @@ const groups = [
   group('giz', 'g2@g.us', 'Group 2', [link('walk', 'Walking club', false)], true),
   group('giz', 'g5@g.us', 'Group 5', [link('quiet', 'Group 5 · quiet', true)]),
   group('mag', 'book@g.us', 'Book club', [link('book', 'Book club', true)]),
-  // 12-10: chats the crew was in: an event group MAG dismantled (GIZ left with it), a trip group MAG was removed from.
+  // 12-10: chats the crew was in: an event group MAG dismantled (GIZ has no recorded departure reason), a trip group MAG was removed from.
   group('mag', 'ev@g.us', 'Event 1', [link('walk', 'Walking club', false)], false, 'LEFT', 'LEFT'),
   group('giz', 'ev@g.us', 'Event 1', [], false, 'LEFT'),
   group('mag', 'trip@g.us', 'Old trip', [link('walk', 'Walking club', false)], false, 'LEFT', 'REMOVED'),
@@ -103,7 +103,7 @@ describe('crew chats', () => {
     const event = result.groups.find(row => row.chatId === 'ev@g.us')!;
     expect(event.former).toBe(true);
     expect(event.dismantled).toEqual({ at: '2026-12-01T10:00:00.000Z', bindingId: 'mag', via: 'group' });
-    expect([event.cells.mag!.departure, event.cells.giz!.departure]).toEqual(['dismantled', 'left']);
+    expect([event.cells.mag!.departure, event.cells.giz!.departure]).toEqual(['dismantled', 'unknown']);
     expect(event.cells.mag).toMatchObject({ present: false, acts: false });
     const trip = chats.get('Old trip')!;
     expect([trip.former, trip.dismantled, trip.cells.mag!.departure, trip.cells.giz!.departure]).toEqual([true, null, 'removed', null]);

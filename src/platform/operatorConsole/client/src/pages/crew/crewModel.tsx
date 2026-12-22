@@ -10,7 +10,7 @@ import type { RoutedPageProps } from '../../app/routes';
  */
 export type Standing = 'employer' | 'worker' | 'solo';
 export interface CrewBot { bindingId: string; name: string; standing: Standing }
-export type Departure = 'left' | 'removed' | 'dismantled';
+export type Departure = 'left' | 'removed' | 'unknown' | 'dismantled';
 export interface ChatCell { present: boolean; standsAside: boolean; profile: { id: string; name: string; follows: boolean } | null; acts: boolean;
   departure: Departure | null }
 /** The waap fixture flag (12-10): marked on the chat, followed from its community, or a WhatsApp Web canary group. */
@@ -60,8 +60,9 @@ export function ProfileCell(props: { cell: ChatCell | undefined; unitName?: stri
   return <Tag className="crew-pill">{cell.profile.name}</Tag>;
 }
 
-export const DEPARTURE_LABEL: Record<Departure, string> = { left: 'Left', removed: 'Removed', dismantled: 'Dismantled' };
+export const DEPARTURE_LABEL: Record<Departure, string> = { unknown: 'Reason unknown', left: 'Left', removed: 'Removed', dismantled: 'Dismantled' };
 const DEPARTURE_REASON: Record<Departure, string> = {
+  unknown: 'The enrollment ended without a confirmed reason.',
   left: 'The bot left this group.', removed: 'Someone removed the bot from this group.',
   dismantled: 'The bot dismantled this group (removed its members) before leaving.'
 };
