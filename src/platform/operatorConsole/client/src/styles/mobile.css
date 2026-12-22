@@ -34,15 +34,15 @@
   :is(.language-page, .primary-device-page) .m-row-meta { max-width: 100%; white-space: normal; flex-wrap: wrap; }
   .personality-actions[data-ui="space-compact"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .personality-actions[data-ui="space-compact"] > * { width: 100%; min-width: 0; margin: 0; }
-  [data-theme] .operator-preferences [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"]) {
+  [data-theme] :is(.operator-preferences, .plugin-config-rows) [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"]) {
     display: flex; flex-direction: column; align-items: stretch; gap: 8px;
   }
-  [data-theme] .operator-preferences [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"])
+  [data-theme] :is(.operator-preferences, .plugin-config-rows) [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"])
       :is(.preference-copy, .preference-editor, .schema-preference-editor, [data-ui="input-group"], [data-ui="input-number"]) {
     min-width: 0; width: 100%; max-width: 100%; flex: 0 1 auto; box-sizing: border-box;
   }
   [data-theme] .schema-preference-editor [data-ui="input-group"] { flex-wrap: nowrap; }
-  [data-theme] .operator-preferences [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"])
+  [data-theme] :is(.operator-preferences, .plugin-config-rows) [data-ui="preference-row"]:has(.schema-preference-editor):not([data-preference-kind="switch"])
       [data-ui="input-group"] > [data-ui="input-number"] { flex: 1 1 0; width: auto; }
   .diagnostics-list .m-row:has(.m-row-trailing) { flex-direction: column; align-items: stretch; }
   .diagnostics-list .m-row:has(.m-row-trailing) .m-row-main { flex: auto; width: 100%; }
