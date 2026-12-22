@@ -77,6 +77,17 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const tools = useHeaderSlot("workspaceActions");
   const { data, error, reload } = useBotLibrary(page.refreshKey);
   const [params, setParams] = useSearchParams();
+  // Resolve profile bookmarks once, so the picker and Chats both follow the editor's unit.
+  useEffect(() => {
+    const profileId = params.get('profileId');
+    if (!profileId || params.has('unitId') || chatId || !data) return;
+    const owner = data.units.managed.find(unit => unit.profiles.some(profile => profile.id === profileId));
+    if (owner) {
+      const next = new URLSearchParams(params);
+      next.set('unitId', owner.id);
+      setParams(next, { replace: true });
+    }
+  }, [params, data, chatId, setParams]);
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
   const [owner, setOwner] = useState('');

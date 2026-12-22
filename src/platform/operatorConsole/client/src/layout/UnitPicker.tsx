@@ -137,7 +137,7 @@ export function UnitPicker({ menu }: { menu: ReturnType<typeof useUnitMenu> }) {
         <SheetClose aria-label="Close selector"><X size={18} /></SheetClose></div>{panel}
     </SheetContent>
   </Sheet></>;
-  return <Popover open={open} onOpenChange={change} trigger="click" placement="bottomRight"
+  return <Popover open={open} onOpenChange={change} trigger="click" placement="bottomLeft"
     title={title} content={panel} overlayClassName="context-picker-popover">{button}</Popover>;
 }
 

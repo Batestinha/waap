@@ -7,7 +7,7 @@ require('tsx/cjs');
 const {createDefaultOperatorConsoleModules} = require('../../src/platform/operatorConsole/defaultModules.ts');
 const {workspacePresentation} = require('../../src/platform/operatorConsole/workspacePresentation.ts');
 const modules = createDefaultOperatorConsoleModules({primaryDevice:true,dovecote:true}).map(m=>workspacePresentation(m.manifest));
-const manifest = {generatedAt:new Date().toISOString(),product:{name:'WABP',version:'fixture'},
+const manifest = {generatedAt:new Date().toISOString(),product:{name:'WAAP',version:'fixture'},
   frontend:{buildId:null,stale:false}, remote:{enabled:false,mode:'local'},modules};
 const assets = resolve(process.argv[2] || 'dist/operator-console-client');
 const index = fs.readFileSync(join(assets,'index.html'),'utf8');
@@ -46,6 +46,7 @@ const start = async () => {
   try {
     for (const width of [1440, 390]) {
       const page = await browser.newPage();
+      page.setDefaultTimeout(7500);
       await page.setViewport({width,height:900});
       const sectionLink = width < 992 ? '[data-ui=workspace-mobile-bar] a' : '.operator-adwaita-sidebar-pages a';
       const requests = [];
@@ -83,11 +84,18 @@ const start = async () => {
         if(path === '/api/v1/operator-console/actions/crew.overview') return {result:{
           crews:[{id:'fixture-crew',employerBindingId:bot.runtimeBindingId,
             employer:{id:bot.runtimeBindingId,displayName:bot.label,linked:true,desiredRunning:true},
-            workers:[{bindingId:'fixture-worker',binding:{id:'fixture-worker',displayName:'Birch',linked:false,desiredRunning:true},
+            workers:[{bindingId:'fixture-worker',duties:['standby'],binding:{id:'fixture-worker',displayName:'Birch',linked:false,desiredRunning:true},
               readiness:{groups:{gaps:[]}}}]}],
           available:[{id:'fixture-solo',displayName:'Cedar',linked:true,desiredRunning:false}]
         }};
-        if(path === '/api/v1/bots') return { bots: [], accounts: [], profiles: [], units: { managed: [], unassigned: [], crews: [] } };
+        if(path === '/api/v1/bots') {
+          const accounts = [bot.runtimeBindingId,'fixture-worker','fixture-solo'].map((id, i) => ({
+            id, bindingId: id, name: [bot.label, 'Birch', 'Cedar'][i], restrictions: [],
+            linked: i !== 1, running: i === 0, desiredRunning: i !== 2, state: i === 1 ? 'UNLINKED' : 'READY'
+          }));
+          return { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccountId: a.id, routes: [] })),
+            accounts, profiles: [], units: { managed: [], unassigned: [], crews: [] } };
+        }
         if(path === '/api/v1/operator-console/units') {
           const selected = new URL(request.url()).searchParams.get('selected') || 'hiking';
           const units = ['hiking', 'library', 'unassigned'].map((id, i) => ({
@@ -102,6 +110,8 @@ const start = async () => {
           counts: { people: 1, communities: 0, groups: 1, fixtures: 0, former: 0 }
         } };
         if(path === '/api/v1/operator-console/actions/chat.serving') return {result:{crews:[],chatId:chat.id,kind:'person'}};
+        if(path === '/api/v1/whatsapp/opening-unread') return { unread: null, members: [] };
+        if(path === '/api/v1/whatsapp/presence') return { events: [] };
         if(path === '/api/v1/whatsapp/contacts') return {rows:[]};
         if(path === '/api/v1/whatsapp/contact-actions') return {name:chat.title, number:'12025550120', saved:true, commonGroups:[]};
         if(path === '/api/v1/chat/archive/view') return {schemaVersion:1,html:'<html><body></body></html>',total:0,pageInfo:{nextCursor:null,hasNextPage:false}};
@@ -163,7 +173,7 @@ const start = async () => {
       const directoryLink = '.account-directory a';
       const connectionLink = '.account-connections a';
       const openAccount = () => click(directoryLink, 'Giz.ela');
-      const back = width < 992 ? '.operator-phone-app-bar [data-keyboard-back]' : '.m-detail-back';
+      const back = width < 992 ? '.operator-phone-app-bar [data-keyboard-back]' : '[data-keyboard-back]';
       const accountOverview = () => page.click(back);
       try {
         if (process.env.UNIT_NAVIGATION) {
@@ -192,10 +202,10 @@ const start = async () => {
           continue;
         }
         await go(accountPath);
-        await wait(directoryLink, 'Bot · Online');
+        await wait(directoryLink, 'Bot Online');
         assert.equal(await page.$eval('[data-workspace-shell]', el => el.dataset.workspaceShell), 'adwaita');
         assert.equal(await page.$(connectionLink), null);
-        const navLabels = ['Accounts', 'Device pool', 'Number inventory'];
+        const navLabels = ['Accounts', 'Device Pool', 'Numbers', 'Pacing', width < 992 ? 'Formats' : 'Message Formats'];
         assert.deepEqual(await page.$$eval(sectionLink, links => links.map(link => link.textContent)), navLabels);
         assert(!requests.some(r=>r.path.includes('/whatsapp-web/viewers')||r.path.includes('/whatsapp-sessions/')||r.path.includes('workspace-link')||r.method!=='GET'));
         await openAccount();
@@ -223,7 +233,7 @@ const start = async () => {
         await click(connectionLink, 'Primary device');
         await wait('.m-section','Android'); assert(!requests.some(r=>r.path.endsWith('/fixture-session/link')));
         mode='reverse'; source='external'; await go(accountPath);
-        await wait(directoryLink, 'Bot · Unlinked');
+        await wait(directoryLink, 'Bot Unlinked');
         await openAccount();
         await wait(connectionLink, 'External number');
         const reversed = await page.$$eval(connectionLink, links => links.map(link => link.textContent));
@@ -236,8 +246,8 @@ const start = async () => {
         await wait('.m-section','managed outside Dovecote');
         mode='online';source='managed';await go(accountPath);
         await click('a','Connect this number');
-        await page.waitForSelector('input[aria-label="WhatsApp number"]',{visible:true});
-        assert.equal(await page.$eval('input[aria-label="WhatsApp number"]',e=>e.value),number.number);
+        await page.waitForSelector('input[aria-label="WhatsApp Number"]',{visible:true});
+        assert.equal(await page.$eval('input[aria-label="WhatsApp Number"]',e=>e.value),number.number);
         phoneUnavailable=true;
         await go(accountPath);
         await openAccount();
@@ -246,21 +256,22 @@ const start = async () => {
 
         await click(sectionLink, 'Device pool');
         await wait('.primary-device-user', 'Owner');
-        await wait('.primary-device-app', 'Room for one account');
+        await wait('.primary-device-app', 'Placement unknown');
         assert.equal(await page.$$eval('.primary-device-app .m-row', rows => rows.length), 1);
         assert.equal(await page.$('.primary-device-page table'), null);
-        await click('.primary-device-app button', 'Giz.ela');
-        await wait(connectionLink, 'Bot connection');
+        await click('.primary-device-app .m-row-main', 'Giz.ela');
+        await wait('body', 'Show in Device Pool');
+        assert.equal(new URL(page.url()).searchParams.get('account'), account.whatsAppAccountId);
 
-        await click(sectionLink, 'Number inventory');
+        await click(sectionLink, 'Numbers');
         await wait('.dovecote-number-list button', 'Fixture SIM');
         assert.match(await page.$eval('.dovecote-number-list button', row => row.textContent), /Fixture SIM.*Activity due/);
         await page.type('input[aria-label="Find a phone number"]', '0102');
         assert.equal(await page.$$eval('.dovecote-number-list button', rows => rows.length), 1);
         await click('.dovecote-number-list button', 'Fixture SIM');
         await wait('[role="dialog"]', 'Next activity');
-        assert.equal(await page.$('[role="dialog"] .m-facts'), null);
-        await click('[role="dialog"] button', 'Carrier and SIM details');
+        assert(!await page.$eval('[role="dialog"]', el => el.innerText.includes('Fixture carrier')));
+        await click('[role="dialog"] :is(button,summary)', 'Carrier and SIM details');
         await wait('[role="dialog"] .m-facts', 'Fixture carrier');
         assert(await page.$eval('[role="dialog"]', el => el.scrollWidth <= el.clientWidth + 1));
 
@@ -268,9 +279,10 @@ const start = async () => {
         await wait('.whatsapp-info-profile', chat.title);
         const infoRow = '.whatsapp-info-row';
         await wait(infoRow, 'A greeting for this contact');
-        assert.match(await page.$eval('.whatsapp-info-block.is-plugin', el => el.textContent), /From Fixture Tools/);
+        assert.match(await page.$eval('.whatsapp-info-block.is-plugin', el => el.textContent), /Fixture Tools/);
         await click(infoRow, 'Greetings');
         await wait('.whatsapp-info-detail-header h2', 'Greetings');
+        await wait('.whatsapp-info-detail-header', 'From Fixture Tools');
         await page.waitForFunction(() => document.activeElement.matches('.whatsapp-info-detail-header h2'));
         assert.equal(new URL(page.url()).searchParams.get('info'), 'plugin-fixture-tools-greetings');
         await page.click('button[aria-label="Back to Settings"]');
@@ -293,7 +305,9 @@ const start = async () => {
 
         await go('/bot/crews');
         await wait('.roster-identities', 'Cedar');
-        await click('.roster-identities button', 'Birch + Giz.ela');
+        await click('button', 'By Crew');
+        await click('.roster-crew button', 'Giz.ela + Birch');
+        await click('button', 'Members');
         await wait('.roster-identities', 'Link required');
         assert.match(await page.$eval('.roster-identities', el => el.textContent), /Giz\.ela.*Employer/);
         assert.equal(await page.$$eval('.roster-identities [aria-label^="Remove "]', buttons => buttons.length), 2);

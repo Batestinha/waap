@@ -437,7 +437,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   }, [sideOpen, params, expandedGallery]);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [recipientQuery, setRecipientQuery] = useState('');
-  // Search across the crew independently of the current list's filters and pagination.
+  // Search within the active unit independently of the current list's filters and pagination.
   const recipients = useDirectoryRead<CrewInbox>('crew.inbox', creatingConversation && crewId
     ? { crewId, managementUnit, ...(recipientQuery ? { query: recipientQuery } : {}), when: 'current', pageSize: 30 }
     : null, props.refreshKey, props.onAuthLost);

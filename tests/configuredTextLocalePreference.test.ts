@@ -33,7 +33,7 @@ describe('saved text when changing scope language', () => {
   it('stores and validates missing translations with the language preference, then reuses them', async () => {
     const h = harness();
     await h.i18n.setLocalePreference('PROFILE', 'scope-1', 'fr');
-    expect(h.db.pluginInstance.findMany).toHaveBeenCalledWith({ where: { botProfile: { whatsAppAccountId: 'account-1' }, botProfileId: 'scope-1' } });
+    expect(h.db.pluginInstance.findMany).toHaveBeenCalledWith({ where: { botProfile: { OR: [{ whatsAppAccountId: 'account-1' }, { whatsAppAccountId: null }] }, botProfileId: 'scope-1' } });
     expect(h.db.$transaction).toHaveBeenCalledTimes(1);
     expect(h.db.pluginInstance.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'config-1', updatedAt: new Date('2026-10-15') } }));
     expect(h.db.localePreference.upsert).toHaveBeenCalledTimes(1);

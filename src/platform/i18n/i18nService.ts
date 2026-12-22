@@ -657,7 +657,7 @@ export class I18nService {
     const translated: Array<{ id: string; updatedAt: Date; configJson: Prisma.InputJsonObject }> = [];
     if (subjectKind === 'PROFILE' && db.pluginInstance?.findMany) {
       const rows = await db.pluginInstance.findMany({
-        where: { botProfileId: subjectId }
+        where: { botProfileId: subjectId, botProfile: { OR: [{ whatsAppAccountId: ownerAccount }, { whatsAppAccountId: null }] } }
       });
       for (const row of rows) {
         const candidate = row.configJson as Record<string, unknown>;

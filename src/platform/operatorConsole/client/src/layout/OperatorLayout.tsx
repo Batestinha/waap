@@ -198,7 +198,7 @@ export function OperatorLayout(props: {
       row?.focus({ preventScroll: true });
     }) : undefined;
     const focusSelector = restoreList ? undefined : focus.current.get(key);
-    if (focusSelector) element.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
+    if (focusSelector && !element.contains(document.activeElement)) element.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
     const child = element.lastElementChild;
     const observer: ResizeObserver | undefined = previous > 0 && child && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
       element.scrollTop = previous;
@@ -222,7 +222,7 @@ export function OperatorLayout(props: {
   const workspaceId = activePage?.workspace?.id;
   useEffect(() => {
     if (!workspaceId) return;
-    // A legacy package bookmark redirects to Platform. Reopening Bots must stay in the profile editor.
+    // A legacy package bookmark redirects to Plugins. Reopening Management Units must stay in the profile editor.
     const next = new URLSearchParams(location.search);
     if (activePage?.renderer === 'pluginSettings' && ['package', 'health', 'info'].includes(next.get('tab') ?? '')) {
       next.delete('tab');
@@ -421,7 +421,7 @@ export function OperatorLayout(props: {
       {localSignIn ? <ChangePasswordModal open={passwordOpen} onClose={() => setPasswordOpen(false)} /> : null}
       <Content ref={content} className="operator-content" onFocusCapture={event => {
         const node = event.target as HTMLElement;
-        for (const attr of ['id','href','aria-label','name']) {
+        for (const attr of ['id','href','data-info-page','aria-label','name']) {
           const value = node.getAttribute(attr);
           if (value) { focus.current.set(url, '[' + attr + '="' + CSS.escape(value) + '"]'); break; }
         }

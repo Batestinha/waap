@@ -1,3 +1,5 @@
+import { I18nService } from '../src/platform/i18n/i18nService';
+import { unitMenu } from '../src/platform/operatorConsole/unitInbox';
 import { assistanceFixture } from './support/crewAssistanceFixture';
 import { GroupManager } from '../src/platform/governance/groups/groupManager';
 import type { TopologyCoverageProvider } from '../src/platform/governance/groups/topologyCoverage';
@@ -97,6 +99,15 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect(await resolver.profileForChat('sub-one@g.us')).toBe(one.owner.defaultProfileId);
       expect(await resolver.profileForChat('two@g.us')).toBeNull();
       const edit = (body: Parameters<typeof changeUnit>[1]) => changeUnit(db, body, 'test');
+      const menu = await unitMenu(db, { chatId: 'sub-one@g.us' });
+      expect(menu.selected).toBe(one.id);
+      const profile = reviewed.owner.defaultProfileId;
+      const sender = new I18nService({ db, whatsAppAccountId: 'a' });
+      await sender.installFromDirectory('language-packs/pt-PT', { kind: 'PROFILE', subjectId: profile });
+      await sender.setLocalePreference('PROFILE', profile, 'pt-PT');
+      const otherBot = new I18nService({ db, whatsAppAccountId: 'b' });
+      await otherBot.loadInstalledLanguagePacks();
+      expect((await otherBot.resolveUnitLocale(profile)).locale).toBe('pt-PT');
       const picture = 'data:image/jpeg;base64,/9j/2Q==';
       await edit({ action: 'appearance', unitId: reviewed.id, revision: reviewed.owner.revision, name: 'New name', avatar: picture });
       const renamed = (await unitDirectory(db)).managed.find(u => u.id === reviewed.id)!;
