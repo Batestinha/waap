@@ -125,12 +125,24 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       ]));
       expect(organization).toHaveLength(2);
       expect(publish).toHaveBeenCalledTimes(2);
+      // Deleting either parent must roll back completely while the binding has history.
+      const messages = { runtimeBindingId: giz };
+      const count = await db.waMessage.count({ where: messages });
+      expect(count).toBeGreaterThan(0);
+      await expect(db.runtimeBinding.delete({ where: { id: giz } })).rejects.toMatchObject({ code: 'P2003' });
+      await expect(db.whatsAppSession.delete({ where: { id: giz } })).rejects.toMatchObject({ code: 'P2003' });
+      expect(await db.waMessage.count({ where: messages })).toBe(count);
+      expect(await readChatOrganization(db, [mag, giz])).toEqual(organization);
+
+      // Explicitly remove the fixture history before exercising the metadata cascade.
+      await db.waMessage.deleteMany({ where: messages });
       await db.runtimeBinding.delete({ where: { id: giz } });
       expect(await readChatOrganization(db, [mag, giz])).toEqual([]);
       expect(await db.waChatState.count({ where: { runtimeBindingId: giz } })).toBe(0);
       expect(await db.waMessageDelivery.count({ where: { runtimeBindingId: giz } })).toBe(0);
     } finally {
       try {
+        await db.waMessage.deleteMany({ where: { runtimeBindingId: { in: [mag, giz] } } });
         await db.runtimeBinding.deleteMany({ where: { id: { in: [mag, giz] } } });
         await db.whatsAppSession.deleteMany({ where: { id: { in: [mag, giz] } } });
         await db.whatsAppAccount.deleteMany({ where: { id: { in: [mag, giz] } } });
@@ -181,6 +193,7 @@ describe.skipIf(!url)('chat state against the migrated PostgreSQL schema', () =>
       await expect(readMessageActionState(db, target, at(13))).resolves.toMatchObject({ pinned: false, kept: false, deleted: true });
     } finally {
       try {
+        await db.waMessage.deleteMany({ where: { runtimeBindingId: { in: accounts } } });
         await db.runtimeBinding.deleteMany({ where: { id: { in: accounts } } });
         await db.whatsAppSession.deleteMany({ where: { id: { in: accounts } } });
         await db.whatsAppAccount.deleteMany({ where: { id: { in: accounts } } });
@@ -508,6 +521,7 @@ async function withBindings(run: (db: PrismaClient, ids: [string, string]) => Pr
   } finally {
     try {
       await db.outboxMessage.deleteMany({ where: { runtimeBindingId: { in: ids } } });
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: { in: ids } } });
       await db.runtimeBinding.deleteMany({ where: { id: { in: ids } } });
       await db.whatsAppSession.deleteMany({ where: { id: { in: ids } } });
       await db.whatsAppAccount.deleteMany({ where: { id: { in: ids } } });

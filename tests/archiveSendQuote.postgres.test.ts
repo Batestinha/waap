@@ -42,6 +42,7 @@ database('archive send quote resolver with PostgreSQL', () => {
 
   afterAll(async () => {
     try {
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: { in: [bindingId, otherBindingId] } } });
       await db.whatsAppAccount.deleteMany({ where: { id: { in: [bindingId, otherBindingId] } } });
       await db.waIdentity.deleteMany({ where: { wid: { in: [phone, ambiguousPhoneAlias, ambiguousPhone] } } });
     } finally {

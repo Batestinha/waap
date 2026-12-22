@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { resolveFlowStepInput } from '../src/adminBot/flows/flowEngine';
-import type { FlowState } from '../src/adminBot/flows/flowTypes';
+import { resolveFlowStepInput } from '../.cache/official-plugin-tests/piwigo-gallery/node_modules/@wabs/plugin-sdk/dist/flow-input';
+import type { FlowState } from '../.cache/official-plugin-tests/piwigo-gallery/node_modules/@wabs/plugin-sdk/dist/flow-types';
 import type { TranslateFn } from '../src/platform/i18n';
 import {
   createGalleryUploadFlowDefinition,

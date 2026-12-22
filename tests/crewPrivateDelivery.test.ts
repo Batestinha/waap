@@ -19,7 +19,7 @@ const EARLIER = NOW - 60 * 60_000;
 function row(chatId: string, input: Partial<OutboxMessage> = {}): OutboxMessage {
   return { id: `o-${chatId}`, runtimeBindingId: GIZ.bindingId, dedupeKey: `plugin:p:s:${chatId}`, chatId, payloadJson: { kind: 'text', text: 'Olá' },
     deliveryClass: OutboxDeliveryClass.BACKGROUND, status: OutboxStatus.RETRYING, attempts: 1, nextAttemptAt: null, lastError: null,
-    createdAt: new Date(NOW - 1000), sentAt: null, operatorPrincipalId: null, providerMessageId: null, ...input };
+    createdAt: new Date(NOW - 1000), sentAt: null, operatorRetrySafe: false, operatorPrincipalId: null, providerMessageId: null, ...input };
 }
 
 function setup(input: { duties?: string[]; workerState?: string; contactsOf?: Record<string, string[]> } = {}) {

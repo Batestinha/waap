@@ -26,7 +26,7 @@ function fixture() {
     { unitId: foreignScope.id, groupId: group.id, groupWid: group.chatId, managementMode: 'MANAGE' }
   ]);
   const lineage = vi.spyOn(PluginScopeResolver.prototype, 'resolveEffectiveUnitIds').mockResolvedValue(['ancestor', ownScope.id]);
-  const link = { issuer, subject: 'subject', topomareUserId: '22222222-2222-4222-8222-222222222222', identityId: 'identity-1', verifiedAt: new Date(), revokedAt: null };
+  const link = { issuer, subject: 'subject', accountId: '22222222-2222-4222-8222-222222222222', topomareUserId: '22222222-2222-4222-8222-222222222222', identityId: 'identity-1', verifiedAt: new Date(), revokedAt: null };
   const links = { resolveSubjectForIdentity: vi.fn(async () => link) };
   return { db, links, lineage, access: new AccountPluginIdentityAccess(db as unknown as PrismaClient, 'account-1', 'runtime-1', 'fixture.unrelated', issuer, links) };
 }

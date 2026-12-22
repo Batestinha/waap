@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PluginIdentityAccess } from '../packages/plugin-sdk/src/identity-access';
+import type { PluginIdentityAccess } from '../.cache/official-plugin-tests/piwigo-gallery/node_modules/@wabs/plugin-sdk/dist/identity-access';
 import { assertPiwigoGalleryEligibleIdentity, isPiwigoGalleryEligibleIdentity, listConfiguredPiwigoGalleryEligibleScopes } from '../.cache/official-plugin-tests/piwigo-gallery/src/eligibility';
 
 const defaults = {

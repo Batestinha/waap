@@ -55,7 +55,7 @@ function fakeDevice(resizable?: boolean, density?: number) {
 function fakeHost(controller: () => string | null) {
   return {
     frame: vi.fn(), failed: vi.fn(), error: vi.fn(), changed: vi.fn(), surfaceChanged: vi.fn(), clipboard: vi.fn(), link: vi.fn(),
-    location: vi.fn(), notification: vi.fn(), displayReset: vi.fn(async () => undefined), controllerViewerId: controller
+    displayReset: vi.fn(async () => undefined), controllerViewerId: controller
   } satisfies EngineHost;
 }
 
@@ -203,7 +203,7 @@ describe('PrimaryDeviceViewportEngine', () => {
     ]);
     expect(evdevCode('KeyA')).toBe(30);
     expect(evdevCode('MetaLeft')).toBeNull();
-    await expect(engine.action(1, 'viewer-a', { action: 'tree' })).rejects.toThrow(/not available on the primary device/);
+    await expect(engine.action(1, 'viewer-a', { action: 'screenshot' })).rejects.toThrow(/not available on the primary device/);
   });
 
   it('sends a key as a chord inside its modifiers; characters come as text, so nothing stays held', () => {

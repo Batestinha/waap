@@ -7,7 +7,7 @@ import { cleanupOperatorAttachments,openOperatorAttachment,operatorAttachmentRes
 import { PACK_MAX_ANIMATED_BYTES, PACK_MAX_STILL_BYTES, PACK_STICKER_DIMENSION } from '../src/platform/transport/stickerPackConformance';
 const files:string[]=[];
 afterEach(async()=>{await Promise.all(files.splice(0).map(file=>rm(file,{force:true})));});
-function database(){const rows=new Map<string,Record<string,unknown>>();return {operatorConsoleAttachment:{findMany:vi.fn(async()=>[]),findFirst:vi.fn(async()=>null),create:vi.fn(async({data}:{data:Record<string,unknown>})=>{files.push(String(data.path));rows.set(String(data.id),data);return data;}),update:vi.fn(async({where,data}:{where:{id:string};data:Record<string,unknown>})=>{const row={...rows.get(where.id),...data};rows.set(where.id,row);return row;}),delete:vi.fn()},outboxMessage:{findFirst:vi.fn(async()=>null)}};}
+function database(){const rows=new Map<string,Record<string,unknown>>();return {operatorConsoleAttachment:{findMany:vi.fn(async()=>[]),findFirst:vi.fn(async (_query: { where: { id: string; runtimeBindingId: string } }): Promise<Record<string, unknown> | null> => null),create:vi.fn(async({data}:{data:Record<string,unknown>})=>{files.push(String(data.path));rows.set(String(data.id),data);return data;}),update:vi.fn(async({where,data}:{where:{id:string};data:Record<string,unknown>})=>{const row={...rows.get(where.id),...data};rows.set(where.id,row);return row;}),delete:vi.fn()},outboxMessage:{findFirst:vi.fn(async()=>null)}};}
 describe('operator attachment lifecycle',()=>{
  it('streams an account-bound opaque attachment and records its actual hash',async()=>{
   const db=database();const bytes=Buffer.from('attachment content');

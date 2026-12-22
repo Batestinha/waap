@@ -425,19 +425,19 @@ describe('PluginStoreService', () => {
   it('loads only the selected console provider and excludes plugins being removed', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
-    for (const pluginId of ['official.community-events', 'official.piwigo-gallery']) {
+    for (const pluginId of ['official.weather', 'official.piwigo-gallery']) {
       store.pluginInstallations.push(await verifiedInstallation(pluginId));
     }
     const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation');
     const service = new PluginStoreService(store.db, config({ WAAPS_INDEX_URL: officialCatalogPath() }));
     const context = { whatsAppAccountId: 'test-bot', runtimeBindingId: 'test-binding' };
-    const provider = await service.consolePlugin('official.community-events', context);
+    const provider = await service.consolePlugin('official.weather', context);
 
-    expect(provider?.source.plugin.manifest.pluginId).toBe('official.community-events');
+    expect(provider?.source.plugin.manifest.pluginId).toBe('official.weather');
     expect(provider?.manager).toBeInstanceOf(PluginManager);
-    expect(load.mock.calls.map(([installation]) => installation.pluginId)).toEqual(['official.community-events']);
+    expect(load.mock.calls.map(([installation]) => installation.pluginId)).toEqual(['official.weather']);
     store.pluginInstallations[0]!.status = 'REMOVING';
-    expect(await service.consolePlugin('official.community-events', context)).toBeUndefined();
+    expect(await service.consolePlugin('official.weather', context)).toBeUndefined();
     expect(load).toHaveBeenCalledTimes(1);
   });
 
@@ -903,6 +903,8 @@ function packageManifest(pluginId: string, version: string) {
 function config(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
     NODE_ENV: 'test',
+    WABP_ARCHIVE_PUBLIC_URL: '',
+    WABP_DEFAULT_SEARXNG_URL: '',
     DATABASE_URL: 'postgresql://user:pass@localhost:5432/test',
     REDIS_URL: 'redis://localhost:6379',
     WHATSAPP_SESSION_ID: 'test-account',
@@ -958,7 +960,6 @@ function config(overrides: Partial<AppConfig> = {}): AppConfig {
     PLUGIN_ALLOW_LOCAL_DEV: false,
     PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
     PLUGIN_MAX_PACKAGE_BYTES: 52428800,
-    CHAT_ARCHIVE_RETENTION_DAYS: 90,
     LOG_LEVEL: 'silent',
     ...overrides
   };

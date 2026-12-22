@@ -1,40 +1,39 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { PrismaClient } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
-import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
+import versions from '../src/platform/pluginRuntime/manager/upgradeVersions.json';
+import { prepareAdoptionArchive } from './pluginLifecycleTestUtils';
 import { activateWorkspaceSplit, rollbackWorkspaceSplit } from '../src/platform/pluginRuntime/manager/workspaceSplitRelease';
 import { archiveId, calendarId, connectorId, managerId, piwigoId } from '../src/platform/pluginRuntime/manager/workspacePluginCutover';
 
 const database = process.env.WORKSPACE_SPLIT_TEST_DATABASE_URL;
-const archives = process.env.WORKSPACE_SPLIT_TEST_ARCHIVES;
-describe.skipIf(!database || !archives)('Workspace cutover with immutable packages and disposable PostgreSQL', () => {
+describe.skipIf(!database)('Workspace cutover with immutable packages and disposable PostgreSQL', () => {
   it('keeps the same upload, locked prompt and both pre- and post-activation receipts through rollback', async () => {
     const db = new PrismaClient({ datasources: { db: { url: database! } } });
     const dir = await mkdtemp(path.join(os.tmpdir(), 'wabp-workspace-split-'));
     const accountId = randomUUID(), unitId = randomUUID(), excludedScope = randomUUID();
     try {
       if (await db.whatsAppAccount.count() || await db.pluginInstallation.count()) throw new Error('Use an empty disposable test database.');
-      const prepare = new PluginPackageSourceService({ installDir: path.join(dir, 'installations'),
-        requireChecksum: true, policy: { allowLocalDev: false, allowUnverifiedLoad: false } });
-      const packages = [];
+      const releases: Record<string, string> = versions;
+      const storage = (name: string) => ({
+        dataVersion: '1',
+        databases: [{ name, engine: 'sqlite' as const, binding: 'account' as const, migrations: 'migrations/' + name }]
+      });
+      const events = await prepareAdoptionArchive(path.join(dir, 'events'), 'official.community-events', '0.23.0', storage('events'));
+      const packages = [events];
       for (const id of [managerId, calendarId, piwigoId, archiveId]) {
-        const uri = path.join(archives!, id + '-1.0.0.tgz');
-        packages.push(await prepare.prepare({ source: { kind: 'archive', uri,
-          checksumSha256: createHash('sha256').update(await readFile(uri)).digest('hex') }, trustLevel: 'VERIFIED' }));
+        packages.push(await prepareAdoptionArchive(path.join(dir, id), id, releases[id] ?? '1.0.0', id === piwigoId ? storage('gallery') : {}));
       }
-      const eventsUri = path.join(archives!, 'official.community-events-0.23.0.tgz');
-      const events = await prepare.prepare({ source: { kind: 'archive', uri: eventsUri,
-        checksumSha256: createHash('sha256').update(await readFile(eventsUri)).digest('hex') }, trustLevel: 'VERIFIED' });
-      packages.push(events);
       await db.pluginInstallation.create({ data: { pluginId: 'official.community-events', version: '0.22.3',
         sourceKind: 'ARCHIVE', trustLevel: 'VERIFIED', manifestJson: {}, packageManifestJson: { databases: JSON.parse(JSON.stringify(events.packageManifest.databases)) },
         dataVersion: events.packageManifest.dataVersion!, compatibilityJson: {}, dependencyJson: [] } });
       await db.whatsAppAccount.create({ data: { id: accountId } });
       const grants = ['gallery.media.upload.v1', 'calendar.feed.replace.v1', 'account.registration.v1'];
       for (const id of [unitId, excludedScope]) {
+        await db.unit.create({ data: { id, whatsAppAccountId: accountId, kind: 'GROUP', name: id } });
         await db.botProfile.create({ data: { id, whatsAppAccountId: accountId, kind: 'SINGLE_GROUP', name: id } });
         await db.pluginInstance.create({ data: { botProfileId: id, pluginId: connectorId, enabled: true,
           configJson: { enabled: true, allowedCapabilities: grants } } });
@@ -54,7 +53,7 @@ describe.skipIf(!database || !archives)('Workspace cutover with immutable packag
       const consumerKey = 'test-' + accountId;
       await db.pluginRuntimeActivation.create({ data: { consumerKey, consumerKind: 'STANDALONE_WORKER',
         processInstanceId: 'fixture', targetRevision: 1, targetFingerprint: 'fixture', state: 'ACTIVE' } });
-      await expect(activateWorkspaceSplit(db, accounts, packages)).rejects.toThrow('Drain the WABP plugin runtime');
+      await expect(activateWorkspaceSplit(db, accounts, packages)).rejects.toThrow('Drain the waap plugin runtime');
       await db.pluginRuntimeActivation.update({ where: { consumerKey }, data: { state: 'STOPPED' } });
       const receipt = await activateWorkspaceSplit(db, accounts, packages);
       expect(await activateWorkspaceSplit(db, accounts, packages)).toBe(receipt);

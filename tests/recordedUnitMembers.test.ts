@@ -3,7 +3,7 @@ import { recordedUnitMember, recordedUnitMemberIds } from '../src/platform/chatA
 
 describe('recorded archive scope members', () => {
   it('reads stored group membership and does not ask WhatsApp', async () => {
-    const findMany = vi.fn(async () => [{ identityId: 'bea' }, { identityId: 'ada' }, { identityId: 'ada' }]);
+    const findMany = vi.fn(async (_query: { where: unknown }) => [{ identityId: 'bea' }, { identityId: 'ada' }, { identityId: 'ada' }]);
     const ids = await recordedUnitMemberIds({ identityAccessRecord: { findMany } } as never, 'runtime', 'scope');
     expect(ids).toEqual(['ada', 'bea']);
     expect(findMany).toHaveBeenCalledOnce();
@@ -18,7 +18,7 @@ describe('recorded archive scope members', () => {
   });
 
   it('checks one recorded identity and does not ask WhatsApp', async () => {
-    const findFirst = vi.fn(async () => ({ identityId: 'ada' }));
+    const findFirst = vi.fn(async (_query: { where: unknown }) => ({ identityId: 'ada' }));
     const member = await recordedUnitMember(
       { identityAccessRecord: { findFirst } } as never,
       'runtime',

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { historicalManifest } from './fixtures/historicalHost';
 import { historicalListing } from '../src/platform/pluginRuntime/manager/historicalListing';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import type { PluginLifecycleContext, BotPlugin } from '../src/platform/pluginRu
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
-import { eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import { weatherManifest } from '../.cache/official-plugin-tests/weather/src/manifest';
 import { createPluginDb, cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
 
 const TEST_PLUGIN_MANIFESTS = [
@@ -164,18 +165,18 @@ describe('PluginManager', () => {
   it('refreshes official catalog directory installation metadata during definition sync', async () => {
     const store = createPluginDb();
     const directory = makeTempDir();
-    const archived = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'));
+    const archived = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/weather/wa-plugin.json'), 'utf8'));
     const metadata = { ...historicalListing(archived) as Record<string, unknown>, schemaVersion: 2,
-      name: 'Community Events', author: { name: 'Test Maintainers' }, dependencies: [], integrations: [] };
+      name: 'Weather', author: { name: 'Test Maintainers' }, dependencies: [], integrations: [] };
     writeFileSync(path.join(directory, 'wa-plugin.json'), JSON.stringify(metadata));
-    const manifest = { ...eventsManifest, ...metadata } as typeof eventsManifest;
+    const manifest = { ...weatherManifest, ...metadata } as typeof weatherManifest;
     store.pluginInstallations.push({
       id: 'installation-official-catalog',
       pluginId: manifest.pluginId,
       version: manifest.version,
       status: 'INSTALLED',
       sourceKind: 'DIRECTORY',
-      sourceUri: 'file:///app/src/plugins/official-catalog/community-events',
+      sourceUri: 'file:///app/src/plugins/official-catalog/weather',
       installedPath: directory,
       packageName: null,
       checksumSha256: null,
@@ -195,26 +196,26 @@ describe('PluginManager', () => {
       lastVerifiedAt: null,
       lastError: null
     });
-    const manager = new PluginManager(store.db, [manifest]);
+    const manager = new PluginManager(store.db, [historicalManifest(manifest)]);
 
     try { await manager.syncDefinitions(); } finally { cleanupDir(directory); }
 
     expect(store.pluginInstallations[0]).toMatchObject({
-      pluginId: 'official.community-events',
+      pluginId: 'official.weather',
       sourceKind: 'DIRECTORY',
       trustLevel: 'UNSAFE',
       packageManifestJson: expect.objectContaining({
-        name: 'Community Events',
+        name: 'Weather',
         operatorConsole: expect.objectContaining({
           controls: expect.arrayContaining([
-            expect.objectContaining({ id: 'plugin.official.community-events.enabled' })
+            expect.objectContaining({ id: 'plugin.official.weather.enabled' })
           ])
         })
       }),
       manifestJson: expect.objectContaining({
         operatorConsole: expect.objectContaining({
           controls: expect.arrayContaining([
-            expect.objectContaining({ id: 'plugin.official.community-events.enabled' })
+            expect.objectContaining({ id: 'plugin.official.weather.enabled' })
           ])
         })
       })

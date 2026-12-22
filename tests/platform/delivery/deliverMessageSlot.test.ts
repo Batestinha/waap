@@ -1,3 +1,4 @@
+import { MockTransportAdapter } from '../../support/mockTransport';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
 import { bindMessageSlotDelivery } from '../../../src/platform/delivery/deliverMessageSlot';
@@ -11,21 +12,20 @@ const deps = {
 
 function routedTransport(): { transport: TransportAdapter; core: object; sent: () => number } {
   let calls = 0;
-  const core = {
+  const core = Object.assign(new MockTransportAdapter(), {
     async invoke(): Promise<OutboundSendResult> {
       calls += 1;
       return { messageId: 'm1', remoteChatId: '1@lid', ack: 1 };
     }
-  };
+  });
   const router = new Proxy(core, {
     get(target, property, receiver) {
-      if (property in target) return Reflect.get(target, property, receiver);
       if (property === 'sendText') return () => target.invoke();
-      return undefined;
+      return Reflect.get(target, property, receiver);
     }
   });
   const capture = {
-    sendText(chatId: string, text: string, options?: { sensitiveContent?: string }): Promise<OutboundSendResult> {
+    sendText(chatId: string, text: string, options?: Parameters<TransportAdapter['sendText']>[2]): Promise<OutboundSendResult> {
       return router.sendText(chatId, text, options);
     }
   };
@@ -35,7 +35,7 @@ function routedTransport(): { transport: TransportAdapter; core: object; sent: (
       const value = Reflect.get(target, property, target);
       return typeof value === 'function' ? value.bind(target) : value;
     }
-  }) as TransportAdapter;
+  });
   return { transport: archive, core, sent: () => calls };
 }
 
@@ -53,12 +53,12 @@ describe('bindMessageSlotDelivery', () => {
 
   it('leaves a plain transport method in place', async () => {
     let calls = 0;
-    const transport = {
+    const transport = Object.assign(new MockTransportAdapter(), {
       async sendText(): Promise<OutboundSendResult> {
         calls += 1;
         return { messageId: 'plain' };
       }
-    } as TransportAdapter;
+    });
     const original = transport.sendText;
     const bound = bindMessageSlotDelivery(transport, deps);
 

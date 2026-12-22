@@ -16,7 +16,7 @@ describe('dismantleManagedGroupWithArchiveReplay', () => {
     };
 
     await expect(dismantleManagedGroupWithArchiveReplay({
-      config: { CHAT_ARCHIVE_RETENTION_DAYS: 90 },
+      config: {},
       runtimeConfig: {
         chatArchivePolicy: vi.fn(async () => ({ unitIds: ['scope-1'] })),
         setChatArchivePolicy: vi.fn()

@@ -28,7 +28,7 @@ WAAPS lists the versions and the core API range each release needs; see
 | [Calendar](https://github.com/Batestinha/waap-plugin-calendar) | `official.calendar` | Publishes a community's event schedule to the calendar feed of the workspace connected to the bot account. |
 | [Chat Archive](https://github.com/Batestinha/waap-plugin-chat-archive) | `official.chat-archive` | Decides who may read which retained chats on the archive website, and what `/chatarchive` offers. |
 | [Community Governor](https://github.com/Batestinha/waap-plugin-community-governor) | `official.community-governor` | Makes a WhatsApp community work like one server: one policy for who is an admin, how people get in and who creates groups, carried out by Admin Assistant. Owns community inheritance. |
-| [Event Manager](https://github.com/Batestinha/waap-plugin-event-manager) | `official.event-manager` | Creates and edits events, tracks attendance with polls, and manages event groups and announcements (`/event`). |
+| [Event Manager](https://github.com/Batestinha/waap-plugin-unit-events) | `official.unit-events` | Creates and edits events, schedules announcements and manages event groups (`/event`). |
 | [Geocoder](https://github.com/Batestinha/waap-plugin-geocoder) | `official.geocoder` | Service-only: turns place names into coordinates, time zones and map links for other plugins. |
 | [Admin Assistant](https://github.com/Batestinha/waap-plugin-admin-assistant) | `official.admin-assistant` | Membership, join requests, group settings, subgroups, rules and moderation: reports, warnings, suspensions, expulsions, and protection against spam and raids (`/admin`). |
 | [Integration Manager](https://github.com/Batestinha/waap-plugin-integration-manager) | `official.integration-manager` | Connects a bot account to an external workspace, such as a community's website: account registration and linking (`/register`), and requests, replies and notices for the enabled integrations (`/workspace`). |
@@ -141,19 +141,46 @@ IDs, scope settings, enablement, plugin databases and queued work were kept.
 The previous plugin reference, describing the earlier in-image model and the
 retired plugins, is kept with the maintainers' release records.
 
-Integration tests use the exact repository commits and archive versions in
-`tests/fixtures/official-plugins.lock.json`. `npm test` prepares them; run
-`npm run test:fixtures` first if you invoke Vitest directly. The prepared
-sources live in the ignored `.cache` directory and never enter an image.
+### Running the tests
 
-Some historical repositories and release URLs are no longer available.
-Set `WAAP_TEST_FIXTURE_CACHE` to an existing, trusted `.cache/official-plugin-tests`
-directory to seed a fresh checkout. Preparation reads its Git checkouts,
-`index.json` and `archives/`, then verifies the pinned revisions, trees, lockfiles
-and checksums. Missing Git checkouts still require access to their repositories.
-For offline runs, include the source-only Integration Manager checkout, use a full
-WAAP clone with the historical assistant tree and populate npm's cache before
-running `npm_config_offline=true npm run test:fixtures`.
+After `npm ci` and `npm run prisma:generate`, run `npm run typecheck` to check
+WAAP and the console. It prepares the source fixtures automatically. Run
+`npm test` for the suite, or `npm run test:fixtures` before invoking Vitest
+directly. The first preparation needs Git read access to WAAP and the six
+repositories in `tests/fixtures/official-plugins.lock.json`. Git uses SSH
+for an SSH checkout and HTTPS otherwise. The five release downloads require
+an authenticated GitHub CLI with read access to those releases. Their
+original SHA-256 values come from the pinned WAAPS registry. Integration
+Manager contributes source only to the neutrality check.
+
+No existing fixture directory is required. For disconnected work, set
+`WAAP_TEST_FIXTURE_CACHE` to a trusted, previously prepared
+`.cache/official-plugin-tests` directory with the six Git checkouts,
+`index.json` and `archives/`. Use a full WAAP clone with the historical
+assistant tree, prime npm's cache, then run
+`npm_config_offline=true npm run test:fixtures`. Preparation verifies Git
+revisions, trees, lockfiles, registry and archive hashes. Generated files
+stay under the ignored `.cache` directory.
+
+### Where regression tests live
+
+WAAP exercises profile permissions, localized edits, workflow navigation,
+runtime routing, audit and archive authorization with small test providers.
+The adoption tests still use historical IDs, including `official.event-manager`,
+to exercise real database moves and recovery with minimal package manifests.
+Registry history is immutable. It can name retired plugins without fetching them.
+
+| Former plugin | Tests for supported behavior |
+| --- | --- |
+| Community Events | [Event Manager](https://github.com/Batestinha/waap-plugin-unit-events/tree/main/tests) covers commands, versioned profiles, edits, cancellation and recovery. [Calendar](https://github.com/Batestinha/waap-plugin-calendar/tree/main/tests) covers feed ownership and retries. |
+| Community Subgroups | [Admin Assistant](https://github.com/Batestinha/waap-plugin-admin-assistant/tree/main/tests) covers subgroup policy and suggestions. WAAP tests the host's provisioning and recovery operations. |
+| Workspace Connector | [Integration Manager](https://github.com/Batestinha/waap-plugin-integration-manager/tree/main/tests) covers membership, delivery, media, grants and session recovery. |
+| Send Group History | [Archive Courier](https://github.com/Batestinha/waap-plugin-archive-courier/tree/main/tests) covers eligibility, format failures and private delivery. |
+| Community Permanent Member Tag | [Sticky Member Tags](https://github.com/Batestinha/waap-plugin-sticky-member-tags/tree/main/tests) covers startup, inherited settings and exemptions. |
+
+Run `npm ci` and `npm test` in the relevant successor checkout. Archived
+implementations of poll replacement, template rewrites and the former
+calendar subscription UI are outside the current feature suite.
 
 ### Release evidence for Bot News
 

@@ -33,6 +33,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
       await db.sensitiveMessageSuppression.deleteMany({ where: { runtimeBindingId: id } });
       await db.topomareMfaWhatsappReceipt.deleteMany({ where: { whatsAppAccountId: id } });
       await db.topomareMfaWhatsappRateWindow.deleteMany({ where: { whatsAppAccountId: id } });
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: id } });
       await db.whatsAppAccount.delete({ where: { id } });
     }
     await db.$disconnect();

@@ -17,7 +17,7 @@ describe('FederatedSubjectLinkService', () => {
   it('resolves an active subject only from issuer and stable WaIdentity id', async () => {
     const links = reader({
       findByIdentity: vi.fn(async () => ({
-        issuer,
+        issuer, accountId: topomareUserId,
         subject: 'central-subject-1',
         topomareUserId,
         identityId: 'cm4identity0001',
@@ -31,7 +31,7 @@ describe('FederatedSubjectLinkService', () => {
       issuer,
       identityId: 'cm4identity0001'
     })).resolves.toEqual({
-      issuer,
+      issuer, accountId: topomareUserId,
       subject: 'central-subject-1',
       topomareUserId,
       identityId: 'cm4identity0001',
@@ -55,7 +55,7 @@ describe('FederatedSubjectLinkService', () => {
 
     const revoked = new FederatedSubjectLinkService(reader({
       findByIdentity: vi.fn(async () => ({
-        issuer,
+        issuer, accountId: topomareUserId,
         subject: 'central-subject-1',
         topomareUserId,
         identityId: 'cm4identity0001',
@@ -85,7 +85,7 @@ describe('FederatedSubjectLinkService', () => {
 
   it('lists only the repository active links for an exact central subject', async () => {
     const findActiveBySubject = vi.fn(async () => [{
-      issuer,
+      issuer, accountId: topomareUserId,
       subject: 'central-subject-1',
       topomareUserId,
       identityId: 'cm4identity0001',

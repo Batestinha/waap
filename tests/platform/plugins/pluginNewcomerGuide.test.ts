@@ -44,7 +44,7 @@ describe('newcomer guide capability', () => {
   });
 
   it('maps family filters onto the guide exposure', async () => {
-    const build = vi.fn(async () => []);
+    const build = vi.fn(async (_input: { exposure?: unknown; maxEntries?: number | undefined }) => []);
     const guideFor = createNewcomerGuideFor({
       listEnabledUnits: async () => [{ unitId: 'scope-1' }],
       commands: () => [],

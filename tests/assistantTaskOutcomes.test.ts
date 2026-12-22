@@ -197,12 +197,12 @@ describe('assistant task outcomes', () => {
     expect(await f.store.approve(original.id, 'requester', original.state.proposalDigest!, 'confirm')).toBe(true);
 
     const format = {
-      id: 'archive-format', type: 'prompt' as const, kind: 'choice' as const, purpose: 'flow.core.chatarchive.v2.format',
+      id: 'archive-format', question: 'Formato?', type: 'prompt' as const, kind: 'choice' as const, purpose: 'flow.core.chatarchive.v2.format',
       stepId: 'format', options: [{ id: 'html', label: 'Página HTML' }, { id: 'web', label: 'Abrir no site' }],
       minSelections: 1, maxSelections: 2, revision: 'format-open'
     };
     const delivery = {
-      ...format, id: 'archive-delivery', purpose: 'flow.core.chatarchive.v2.delivery-confirm', stepId: 'delivery-confirm',
+      ...format, question: 'Enviar?', id: 'archive-delivery', purpose: 'flow.core.chatarchive.v2.delivery-confirm', stepId: 'delivery-confirm',
       options: [{ id: 'confirm', label: 'Sim, enviar' }], maxSelections: 1, revision: 'delivery-open'
     };
     f.engine.inspectAssistantWorkflow.mockResolvedValue({ inputs: [format], sessions: [], pendingHandlers: 0 });

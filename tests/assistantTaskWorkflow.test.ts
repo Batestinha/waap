@@ -9,7 +9,7 @@ import { scheduleAssistantPreparationProgress, rememberAssistantTaskResponse } f
 import { MemoryAssistantThreadStore } from '../src/platform/nlAssistant/quoteThread';
 import { renderAssistantAcknowledgement } from '../.cache/official-plugin-tests/legacy-assistant/service';
 import { testMessageActor } from './identityAddressTestDouble';
-import { previewAssistantFlow } from '../src/adminBot/flows/assistantFlowPreview';
+import { previewAssistantFlow } from '../.cache/official-plugin-tests/poll-assistant/node_modules/@wabs/plugin-sdk/dist/flow-preview';
 import { createPollCreationFlowDefinition } from '../.cache/official-plugin-tests/poll-assistant/src/flow';
 import { pollAssistantMessages } from '../.cache/official-plugin-tests/poll-assistant/src/messages';
 import type { WorkflowNode } from '../src/platform/workflows/contracts';

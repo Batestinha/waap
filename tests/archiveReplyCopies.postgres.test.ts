@@ -36,6 +36,7 @@ database('archive reply copies with PostgreSQL', () => {
   afterAll(async () => {
     try {
       await db.sensitiveMessageSuppression.deleteMany({ where: { runtimeBindingId: { in: [bindingId, otherBinding] } } });
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: { in: [bindingId, otherBinding] } } });
       await db.whatsAppAccount.deleteMany({ where: { id: { in: [bindingId, otherBinding] } } });
     } finally {
       await db.$disconnect();

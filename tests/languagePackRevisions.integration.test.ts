@@ -21,10 +21,10 @@ describe.skipIf(!url)('durable pack revisions on PostgreSQL', () => {
       await db.whatsAppAccount.createMany({ data: [{ id: account }, { id: foreign }] });
       await db.botProfile.create({ data: { id: parent, name: 'Parent', kind: 'GROUP_BUNDLE', whatsAppAccountId: account } });
       await db.botProfile.create({ data: { id: child, name: 'Child', kind: 'SINGLE_GROUP', whatsAppAccountId: account, parentProfileId: parent } });
-      for (const [owner, unitId, value] of [[account,'global','global'],[account,parent,'parent'],[account,child,'child'],[foreign,'global','foreign']] as const) {
+      for (const [owner, subjectId, value] of [[account,'global','global'],[account,parent,'parent'],[account,child,'child'],[foreign,'global','foreign']] as const) {
         await db.languagePackInstallation.create({ data: { whatsAppAccountId: owner, scopeKind: subjectId === 'global' ? 'GLOBAL' : 'PROFILE', subjectId,
           packId: 'fixture', version: '1', locale: 'pt-PT', displayName: 'Português', manifestJson: {},
-          catalogsJson: { 'fixture.seed': { 'fixture.seed.first': value, ...(unitId === parent && { 'fixture.seed.second': 'inherited' }) } } } });
+          catalogsJson: { 'fixture.seed': { 'fixture.seed.first': value, ...(subjectId === parent && { 'fixture.seed.second': 'inherited' }) } } } });
       }
       const defaults = await seedConfiguredPackMessages(db, account, child, plugin, {});
       expect(defaults.messages).toMatchObject({ catalogs: { 'pt-PT': { 'fixture.seed.first': 'child', 'fixture.seed.second': 'inherited' } } });

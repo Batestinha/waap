@@ -593,8 +593,18 @@ function matchesWhere(row: Record<string, any>, where: Record<string, any>): boo
 }
 
 // Exercise adoption with an immutable archive that the current core can load.
-export async function prepareAdoptionArchive(root: string, pluginId: string, version = '1.0.0') {
-  const source = createPluginPackage(path.join(root, 'source'), { pluginId, version, coreApiRange: '^0.4.0', runtimeConfigDefaults: { enabled: false } });
+export async function prepareAdoptionArchive(
+  root: string, pluginId: string, version = '1.0.0',
+  storage: Pick<Partial<PluginPackageManifestInput>, 'dataVersion' | 'databases'> = {}
+) {
+  const source = createPluginPackage(path.join(root, 'source'), {
+    pluginId, version, coreApiRange: '^0.4.0', runtimeConfigDefaults: { enabled: false }, ...storage
+  });
+  for (const declaration of storage.databases ?? []) {
+    const dir = path.join(source, declaration.migrations);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, '001_init.sql'), 'CREATE TABLE fixture (id INTEGER PRIMARY KEY);');
+  }
   const bytes = readFileSync(createArchiveFromDirectory(source, path.join(root, 'candidate.tgz')));
   const checksumSha256 = createHash('sha256').update(bytes).digest('hex');
   const service = new PluginPackageSourceService({

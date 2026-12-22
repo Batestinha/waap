@@ -268,10 +268,10 @@ const accountsData = (() => {
 type ManagedUnit = Directory['units']['managed'][number];
 function managedUnit(id: string, name: string, kind: ManagedUnit['kind'], profileId: string, rootChatId: string | null, chatIds: string[]): ManagedUnit {
   return {
-    id, name, kind, rootChatId, ownerIdentityId: null, responsible: 'Mara + Gil', gaps: 0,
+    id, name, kind, rootChatId, ownerIdentityId: kind === 'PERSONAL' ? 'ana' : null, responsible: 'Mara + Gil', gaps: 0, duties: [],
     chats: chatIds.map(chatId => ({ id: chatId, chatId, unitId: id, name: allChats.find(chat => chat.id === chatId)?.title ?? name,
-      origin: chatId === rootChatId ? 'ROOT' : 'GOVERNOR_DERIVED', derivedByPluginId: null, createdAt: new Date(at(0)), updatedAt: new Date(at(0)) })),
-    owner: { admission: 'PRIVATE', state: 'ACTIVE', startsAt: null, endsAt: null, enquiryReply: null, grants: [], channels: [], audiences: [], unitId: id, revision: 1, privateReadReceipts: false, groupReadReceipts: false, crewId: 'crew-1', soloBotId: null, publicName: null, acceptStrangers: false, defaultProfileId: profileId, specialists: [] },
+      lifecycle: 'Current', origin: chatId === rootChatId ? 'ROOT' : 'GOVERNOR_DERIVED', derivedByPluginId: null, createdAt: new Date(at(0)), updatedAt: new Date(at(0)) })),
+    owner: { admission: 'PRIVATE', assistancePolicy: 'APPROVAL', state: 'ACTIVE', startsAt: null, endsAt: null, enquiryReply: null, grants: [], channels: [], audiences: [], unitId: id, revision: 1, privateReadReceipts: false, groupReadReceipts: false, crewId: 'crew-1', soloBotId: null, publicName: null, acceptStrangers: false, defaultProfileId: profileId, specialists: [] },
     members: inboxBots.map(bot => ({ botId: bot.bindingId, name: bot.name, bindingId: bot.bindingId, ready: true, specialist: false,
       profileId, gaps: 0, coverage: [] })),
     profiles: [{ id: profileId, name, importedFrom: null, retired: false }]

@@ -1,3 +1,4 @@
+import { historicalManifest } from './fixtures/historicalHost';
 // Pinned external source is prepared only for development/CI by npm run test:fixtures.
 import { nlAssistantControls } from '../.cache/official-plugin-tests/legacy-assistant/controls';
 import { nlAssistantPlugin } from '../.cache/official-plugin-tests/legacy-assistant';
@@ -8,14 +9,6 @@ import { registerPluginConfigControls } from '../src/platform/pluginRuntime/runt
 export { BUNDLED_OFFICIAL_PLUGINS } from '../src/plugins/official';
 import { addressBookSyncPlugin } from '../.cache/official-plugin-tests/address-book-sync/src';
 import { addressBookSyncControls } from '../.cache/official-plugin-tests/address-book-sync/src/controls';
-import { sendGroupHistoryPlugin } from '../.cache/official-plugin-tests/send-group-history/src';
-import { sendGroupHistoryControls } from '../.cache/official-plugin-tests/send-group-history/src/controls';
-import { communityPermanentMemberTagPlugin } from '../.cache/official-plugin-tests/community-permanent-member-tag/src';
-import { communityPermanentMemberTagControls } from '../.cache/official-plugin-tests/community-permanent-member-tag/src/controls';
-import { communitySubgroupsPlugin } from '../.cache/official-plugin-tests/community-subgroups/src';
-import { communitySubgroupsControls } from '../.cache/official-plugin-tests/community-subgroups/src/controls';
-import { eventsPlugin } from '../.cache/official-plugin-tests/community-events/src';
-import { eventsControls } from '../.cache/official-plugin-tests/community-events/src/controls';
 import { geocoderPlugin } from '../.cache/official-plugin-tests/geocoder/src';
 import { geocoderControls } from '../.cache/official-plugin-tests/geocoder/src/controls';
 import { piwigoGalleryPlugin } from '../.cache/official-plugin-tests/piwigo-gallery/src';
@@ -24,32 +17,26 @@ import { pollAssistantPlugin } from '../.cache/official-plugin-tests/poll-assist
 import { pollAssistantControls } from '../.cache/official-plugin-tests/poll-assistant/src/controls';
 import { weatherPlugin } from '../.cache/official-plugin-tests/weather/src';
 import { weatherControls } from '../.cache/official-plugin-tests/weather/src/controls';
-import { workspaceConnectorPlugin } from '../.cache/official-plugin-tests/workspace-connector/src';
-import { workspaceConnectorControls } from '../.cache/official-plugin-tests/workspace-connector/src/controls';
 
-export const OFFICIAL_CATALOG_PLUGINS = defineOfficialPlugins([
+export const HISTORICAL_CATALOG_SOURCES = [
   addressBookSyncPlugin,
-  sendGroupHistoryPlugin,
-  communityPermanentMemberTagPlugin,
-  communitySubgroupsPlugin,
-  eventsPlugin,
   geocoderPlugin,
   piwigoGalleryPlugin,
   pollAssistantPlugin,
   weatherPlugin,
-  workspaceConnectorPlugin
-]);
+];
+
+// Catalog checks consume decoded metadata. They never register an old provider
+// as an executable 0.4 host plugin.
+export const OFFICIAL_CATALOG_PLUGINS = defineOfficialPlugins(
+  HISTORICAL_CATALOG_SOURCES.map(source => ({ manifest: historicalManifest(source.manifest) }))
+);
 export const OFFICIAL_CATALOG_PLUGIN_CONTROLS = [
   ...addressBookSyncControls,
-  ...sendGroupHistoryControls,
-  ...communityPermanentMemberTagControls,
-  ...communitySubgroupsControls,
-  ...eventsControls,
   ...geocoderControls,
   ...piwigoGalleryControls,
   ...pollAssistantControls,
   ...weatherControls,
-  ...workspaceConnectorControls
 ].map(control => ({
   ...control,
   plane: control.plane === 'plugin-scope-config' ? 'plugin-profile-config' as const : control.plane,

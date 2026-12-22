@@ -3,8 +3,8 @@ import { historicalListing } from '../src/platform/pluginRuntime/manager/histori
 import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
 import { nlAssistantControls } from '../.cache/official-plugin-tests/legacy-assistant/controls';
 import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
-import { eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
-import { sendGroupHistoryManifest } from '../.cache/official-plugin-tests/send-group-history/src/manifest';
+import { plannerManifest, plannerPackage, plannerInstallation } from './fixtures/profileContract';
+import { weatherManifest } from '../.cache/official-plugin-tests/weather/src/manifest';
 import { EventEmitter } from 'node:events';
 import { clearConsolePluginSourceCache } from '../src/platform/operatorConsole/consolePluginSource';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -358,8 +358,8 @@ describe('operator console container runtime catalog', () => {
         pluginId: 'official.piwigo-gallery',
         packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/piwigo-gallery/wa-plugin.json'), 'utf8'))
       }, {
-        pluginId: 'official.community-events',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'))
+        pluginId: 'fixture.planner',
+        packageManifestJson: plannerPackage
       }]
     });
     const { service } = fixture({ db });
@@ -428,13 +428,13 @@ describe('operator console container runtime catalog', () => {
     });
   }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
-  it('persists the strict Community Events subgroup suggestion conversion policy per scope', async () => {
+  it('persists the confirmation and allowed settings for a profile policy', async () => {
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
         ? runtimeBridgeStatusFixture()
         : {
             ok: true,
-            actionId: 'official.community-events.recoverJobs',
+            actionId: 'fixture.planner.recoverJobs',
             result: { enqueued: 1 }
           }
     ), {
@@ -445,8 +445,8 @@ describe('operator console container runtime catalog', () => {
     const db = fakeDb({
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
-        pluginId: 'official.community-events',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'))
+        pluginId: 'fixture.planner',
+        packageManifestJson: plannerPackage
       }]
     });
     const { service } = fixture({
@@ -459,9 +459,9 @@ describe('operator console container runtime catalog', () => {
         token: 'bridge-token'
       })
     });
-    const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.policy';
-    const noticeEnabledControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.enabled';
-    const noticeTemplateControlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template';
+    const controlId = 'plugin.fixture.planner.suggestion.policy';
+    const noticeEnabledControlId = 'plugin.fixture.planner.suggestion.notice.enabled';
+    const noticeTemplateControlId = 'plugin.fixture.planner.suggestion.notice.template';
 
     const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, profileId: 'scope-1' });
     const initialNoticeEnabled = await service.controlValue(noticeEnabledControlId, {
@@ -506,7 +506,7 @@ describe('operator console container runtime catalog', () => {
       source: 'default',
       descriptor: { ui: { widget: 'toggle' } }
     });
-    // Saved wording is a localized configured-text value with its own editor (Community Events 0.20+).
+    // Saved wording is a localized configured-text value with its own editor.
     expect(initialNoticeTemplate).toMatchObject({
       effectiveValue: {
         $text: { en: expect.stringContaining('guided event setup') },
@@ -529,13 +529,13 @@ describe('operator console container runtime catalog', () => {
       value: 'I will guide you through event setup now.'
     });
     expect(db.state.pluginInstances[0]).toMatchObject({
-      pluginId: 'official.community-events',
+      pluginId: 'fixture.planner',
       botProfileId: 'scope-1',
       enabled: false,
       configJson: expect.objectContaining({
-        subgroupSuggestionConversion: {
+        suggestion: {
           policy: 'auto_convert',
-          preFlowNotice: {
+          notice: {
             textVersion: 1,
             enabled: false,
             // Stored as localized configured text. Since 12-09 (#348) other languages keep their wording until the
@@ -553,7 +553,7 @@ describe('operator console container runtime catalog', () => {
     });
     expect(db.state.pluginInstances[0]?.configJson).not.toHaveProperty('suggestedTitle');
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      new URL('http://localhost:3000/internal/admin/actions/official.community-events.recoverJobs'),
+      new URL('http://localhost:3000/internal/admin/actions/fixture.planner.recoverJobs'),
       expect.objectContaining({
         method: 'POST',
         headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'bridge-token' })
@@ -594,12 +594,12 @@ describe('operator console container runtime catalog', () => {
       scopeLocales: { 'scope-1': 'pt-PT' },
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [{
-        pluginId: 'official.community-events',
-        packageManifestJson: JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'))
+        pluginId: 'fixture.planner',
+        packageManifestJson: plannerPackage
       }]
     });
     const { service } = fixture({ db });
-    const controlId = 'plugin.official.community-events.subgroupSuggestionConversion.preFlowNotice.template';
+    const controlId = 'plugin.fixture.planner.suggestion.notice.template';
     const initial = await service.controlValue(controlId, { ...SELECTED_RUNTIME, profileId: 'scope-1' });
     const seeded = initial.effectiveValue as { $text: Record<string, string>; defaultLocale: string };
     expect(initial.source).toBe('default');
@@ -613,11 +613,11 @@ describe('operator console container runtime catalog', () => {
     type Stored = {
       messages: { defaultLocale: string };
       eventProfiles: Array<{ label: { defaultLocale: string } }>;
-      subgroupSuggestionConversion: { preFlowNotice: { template: unknown } };
+      suggestion: { notice: { template: unknown } };
     };
     let stored = db.state.pluginInstances[0]?.configJson as Stored;
     // The first edit replaces the corresponding English default in the same save.
-    expect(stored.subgroupSuggestionConversion.preFlowNotice.template).toEqual({
+    expect(stored.suggestion.notice.template).toEqual({
       $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: 'Vou guiar-te na criação do evento.' },
       defaultLocale: 'pt-PT'
     });
@@ -629,7 +629,7 @@ describe('operator console container runtime catalog', () => {
     await service.flushTextTranslation(controlId, scope);
     await service.runDueTextTranslations();
     stored = db.state.pluginInstances[0]?.configJson as Stored;
-    expect(stored.subgroupSuggestionConversion.preFlowNotice.template).toEqual({
+    expect(stored.suggestion.notice.template).toEqual({
       $text: { 'pt-PT': 'Vou guiar-te na criação do evento.', en: 'Vou guiar-te na criação do evento.' },
       defaultLocale: 'pt-PT'
     });
@@ -737,8 +737,8 @@ describe('operator console container runtime catalog', () => {
       scopes: [{ id: 'scope-1', whatsAppAccountId: 'docker-local' }],
       pluginInstallations: [
         {
-          pluginId: 'official.send-group-history',
-          packageManifestJson: officialCatalogPackageWithControlPaths('send-group-history', [])
+          pluginId: 'official.weather',
+          packageManifestJson: officialCatalogPackageWithControlPaths('weather', [])
         },
         {
           pluginId: 'official.piwigo-gallery',
@@ -749,7 +749,7 @@ describe('operator console container runtime catalog', () => {
     const { service } = fixture({ db });
 
     const stalePaths = pluginControlPathsByPlugin(await service.listControls());
-    expect(stalePaths.get('official.send-group-history') ?? []).toEqual([]);
+    expect(stalePaths.get('official.weather') ?? []).toEqual([]);
     expect(stalePaths.get('official.piwigo-gallery')).not.toContain('announcementGroupWid');
     for (const installation of db.state.pluginInstallations) {
       installation.packageManifestJson = catalogContract(officialPluginInstallation(installation.pluginId).packageManifestJson);
@@ -758,15 +758,11 @@ describe('operator console container runtime catalog', () => {
 
     const controls = await adoptedService.listControls();
     const pathsByPlugin = pluginControlPathsByPlugin(controls);
-    const archiveSendOnJoin = await adoptedService.controlValue('plugin.official.send-group-history.sendOnJoin', { ...SELECTED_RUNTIME, profileId: 'scope-1' });
+    const weatherCacheTtl = await adoptedService.controlValue('plugin.official.weather.cacheTtlSeconds', { ...SELECTED_RUNTIME, profileId: 'scope-1' });
     const piwigoAnnouncementGroup = await adoptedService.controlValue('plugin.official.piwigo-gallery.announcementGroupWid', { ...SELECTED_RUNTIME, profileId: 'scope-1' });
 
-    expect(pathsByPlugin.get('official.send-group-history')).toEqual(expect.arrayContaining([
-      'sendOnJoin',
-      'dedupeTtlSeconds',
-      'exemptGroupChatIds',
-      'historyDays',
-      'introText'
+    expect(pathsByPlugin.get('official.weather')).toEqual(expect.arrayContaining([
+      'provider', 'cacheTtlSeconds', 'units.temperatureUnit'
     ]));
     expect(pathsByPlugin.get('official.piwigo-gallery')).toEqual(expect.arrayContaining([
       'announcementGroupWid',
@@ -774,7 +770,7 @@ describe('operator console container runtime catalog', () => {
       'newAlbumAnnouncementDelayMinutes',
       'newAlbumAnnouncementTemplate'
     ]));
-    expect(archiveSendOnJoin).toMatchObject({ effectiveValue: true, source: 'default' });
+    expect(weatherCacheTtl).toMatchObject({ effectiveValue: 600, source: 'default' });
     expect(piwigoAnnouncementGroup).toMatchObject({ effectiveValue: '', source: 'default' });
   }, PLUGIN_PACKAGE_LOAD_TIMEOUT_MS);
 
@@ -2900,7 +2896,7 @@ function fixture(input: {
   const db = input.db ?? fakeDb();
   // These controls are from frozen pre-0.4 fixtures. Use their configuration
   // schemas directly. Current hosts refuse to execute the old archives.
-  const manifests = [piwigoGalleryManifest, eventsManifest, sendGroupHistoryManifest];
+  const manifests = [piwigoGalleryManifest, plannerManifest, weatherManifest];
   vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockImplementation(async installation => {
     const manifest = manifests.find(item => item.pluginId === installation.pluginId);
     if (!manifest) return undefined;
@@ -2940,7 +2936,7 @@ function fixture(input: {
   const get = service.getControlDescriptor.bind(service);
   vi.spyOn(service, 'getControlDescriptor').mockImplementation(async id => {
     const old = nlAssistantControls.find(item => item.id === id);
-    if (!old || !('path' in old.storage)) return get(id);
+    if (!old || !('path' in old.storage) || !old.storage.path) return get(id);
     return { ...old, plane: 'plugin-profile-config', storage: { kind: 'plugin-profile-config', pluginId: assistantManifest.pluginId, path: old.storage.path } };
   });
   return {
@@ -3217,7 +3213,7 @@ function fakeDb(seed: {
     })),
     pluginInstallations: (seed.pluginInstallations ?? []).map((installation) => ({
       id: `installation-${installation.pluginId}`,
-      ...(installation.pluginId === 'official.nl-assistant' ? {} : officialPluginInstallation(installation.pluginId)),
+      ...(installation.pluginId === 'official.nl-assistant' ? {} : installation.pluginId === plannerPackage.pluginId ? plannerInstallation : officialPluginInstallation(installation.pluginId)),
       ...installation,
       packageManifestJson: catalogContract(installation.packageManifestJson),
       version: String(installation.packageManifestJson.version ?? '0.1.0'),

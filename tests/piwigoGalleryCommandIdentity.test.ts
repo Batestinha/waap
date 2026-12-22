@@ -11,7 +11,7 @@ import { registerPiwigoGalleryCommands } from '../.cache/official-plugin-tests/p
 import { PIWIGO_GALLERY_PLUGIN_ID } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import { piwigoGalleryMessages } from '../.cache/official-plugin-tests/piwigo-gallery/src/messages';
 import { identityAddressResolution } from './identityAddressTestDouble';
-import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { HistoricalPluginDataStore as MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { MockTransportAdapter, type NormalizedMessage } from './support/transportTypes';
 
 const eligibilityMocks = vi.hoisted(() => ({
@@ -104,7 +104,7 @@ function commandHarness() {
     (piwigoGalleryMessages[key] ?? key)
       .replace(/\{([^}]+)\}/g, (_, name: string) => String(params[name] ?? ''));
   registerPiwigoGalleryCommands(bindHostPluginJobs({
-    router,
+    router: router.forPlugin,
     config: {
       PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example',
       TOPOMARE_OIDC_ISSUER: 'https://id.example/realms/topomare',

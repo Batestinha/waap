@@ -12,7 +12,8 @@ import {
   TransportCommunitySubgroupPreCreateError,
   TransportGroupNotFoundError
 } from '../../../src/platform/transport/transportErrors';
-import { defaultCommunitySubgroupCreationPolicy } from '../../../.cache/official-plugin-tests/community-subgroups/src/creationPolicy';
+import type { ManagedCommunitySubgroupCreationPolicy } from '../../../packages/plugin-sdk/src/community-operations';
+
 import { buildGroupParticipantIdentityEvidence } from '../../../src/platform/identity/groupParticipantIdentityEvidence';
 import type { RequiredGroupCreatorAddResult } from '../../../src/platform/transport/transportTypes';
 import { requiredCreatorAddIdempotencyKey } from '../../../src/platform/pluginRuntime/runtime/requiredCommunitySubgroupCreator';
@@ -70,6 +71,12 @@ function createPluginCommunityOperations(
     transport
   });
 }
+
+const defaultCommunitySubgroupCreationPolicy: ManagedCommunitySubgroupCreationPolicy = {
+  infoEditPermission: 'admins_only', sendMessagesPermission: 'all_members',
+  memberAddPermission: 'all_members', joinApproval: false, disappearingMessages: 'off',
+  parentGroupCreatePermission: 'community_admins', parentMemberAddPermission: 'everyone'
+};
 
 describe('PluginCommunityOperations', () => {
   it('resolves one exact scoped community and a live joined subgroup suggestion hint', async () => {

@@ -12,7 +12,7 @@ import {
 } from './fixtures/historicalDatabase';
 import { HistoricalActions as PluginExternalActionRegistry } from './fixtures/historicalHost';
 import type { PluginExternalActionRegistrationContext } from '../.cache/official-plugin-tests/piwigo-gallery/src/runtime';
-import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { HistoricalPluginDataStore as MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import {
   createPiwigoGalleryExternalActions
 } from '../.cache/official-plugin-tests/piwigo-gallery/src/externalActions';

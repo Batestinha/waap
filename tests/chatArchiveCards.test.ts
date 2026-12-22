@@ -338,7 +338,7 @@ describe('archive cards', () => {
   });
 
   it('draws native lists, forms and replies like WhatsApp, closed on screen and open in print', async () => {
-    const listPayload = { version: 1, kind: 'prompt', prompt: { controlType: 'list', title: 'Dinner', text: 'Pick a dish', actionLabel: 'See dishes', options: ['Soup', 'Stew'] } } as const;
+    const listPayload = { version: 1, kind: 'prompt', prompt: { controlType: 'list', title: 'Dinner', text: 'Pick a dish', actionLabel: 'See dishes', options: ['Soup', 'Stew'] as string[] } } as const;
     const form = {
       kind: 'inline-form' as const,
       title: 'Colours',
@@ -349,7 +349,7 @@ describe('archive cards', () => {
         { id: 'many', label: 'Also fine', multiple: true, customAnswer: false, choices: [{ id: 'r', title: 'Red' }] }
       ]
     };
-    const replyPayload = { version: 1, kind: 'interactive_response', response: { controlType: 'buttons', selectedId: 'yes', selectedLabel: 'Yes please' } } as const;
+    const replyPayload = { version: 1, kind: 'interactive_response', response: { controlType: 'button', selectedId: 'yes', selectedLabel: 'Yes please' } } as const;
     const messages = [
       row('Pick a dish', { waMsgId: 'list-1', messageType: 'list', payload: listPayload, objectView: buildChatArchiveObjectView({ messageType: 'list', payload: listPayload }) }),
       row('Pick colours', { waMsgId: 'form-1', messageType: 'interactive', nativeContent: { kind: 'form-offer', prompt: form } }),

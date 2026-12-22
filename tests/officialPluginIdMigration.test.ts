@@ -1,22 +1,27 @@
-import { historicalListing } from '../src/platform/pluginRuntime/manager/historicalListing';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PluginInstallationStatus } from '@prisma/client';
 import { afterAll, describe, expect, it } from 'vitest';
 import { migrateOfficialPluginIds } from '../src/platform/pluginRuntime/manager/officialPluginIdMigration';
-import { PLUGIN_REIDS, forward, renameText } from '../src/platform/pluginRuntime/manager/pluginReidMigration';
 import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
 
-// The pinned fixtures predate the 12-2026 plugin ID rename: the migration only reads the manifest, so rename a copy.
-const formerIds = new Map(Object.entries(PLUGIN_REIDS).map(([former, current]) => [current, former]));
+// Adoption consumes the historical package identity, never an executable plugin.
+const adoptionPackages = new Map([
+  ['official.event-manager', { name: 'Community Events', version: '0.20.2' }],
+  ['official.archive-courier', { name: 'Send Group History', version: '0.5.0' }]
+]);
 const renamedPackages: string[] = [];
 const packageDirectoryFor = async (pluginId: string) => {
-  const former = formerIds.get(pluginId) ?? pluginId;
-  const fixture = path.resolve('.cache/official-plugin-tests', former.slice('official.'.length), 'wa-plugin.json');
+  const identity = adoptionPackages.get(pluginId);
+  if (!identity) throw new Error('Unexpected adoption target ' + pluginId);
   const directory = await mkdtemp(path.join(os.tmpdir(), 'renamed-plugin-package-'));
   renamedPackages.push(directory);
-  await writeFile(path.join(directory, 'wa-plugin.json'), JSON.stringify(historicalListing(JSON.parse(renameText(await readFile(fixture, 'utf8'), forward)))));
+  await writeFile(path.join(directory, 'wa-plugin.json'), JSON.stringify({
+    ...identity, schemaVersion: 1, pluginId, kind: 'managed_group', description: 'Migration fixture',
+    coreApiRange: '^0.3.0', entrypoint: 'dist/index.js', eventSubscriptions: ['message'],
+    messageNamespace: pluginId, descriptionKey: pluginId + '.description', cancellation: { workflows: [] }
+  }));
   return directory;
 };
 afterAll(async () => { for (const directory of renamedPackages) await rm(directory, { recursive: true, force: true }); });

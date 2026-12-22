@@ -1,27 +1,23 @@
-import { EventEmitter } from 'node:events';
+import Redis from 'ioredis';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChatEventPublisher, createChatEventSubscriber } from '../src/platform/chatEvents/chatEvents';
 
 const channel = 'wabp:chat-events:binding-a';
 const message = { v: 1, bindingId: 'binding-a', chatId: 'crew@g.us', kind: 'message' };
 
-class FakeRedis extends EventEmitter {
-  status = 'wait';
-  connect = vi.fn(async () => this.ready());
-  subscribe = vi.fn(async (..._channels: string[]) => 1);
-  unsubscribe = vi.fn(async (..._channels: string[]) => 0);
-  publish = vi.fn(async (_channel: string, _message: string) => 1);
-  disconnect = vi.fn(() => this.drop());
-
-  ready() {
-    this.status = 'ready';
-    this.emit('ready');
-  }
-
-  drop() {
-    this.status = 'close';
-    this.emit('close');
-  }
+function fakeRedis() {
+  // A lazy client gives the fake the real event signatures. All I/O is intercepted.
+  const client = new Redis({ lazyConnect: true });
+  const redis = Object.assign(client, {
+    ready() { client.status = 'ready'; client.emit('ready'); },
+    drop() { client.status = 'close'; client.emit('close'); },
+    connect: vi.fn(async () => redis.ready()),
+    subscribe: vi.fn(async (..._channels: string[]) => 1),
+    unsubscribe: vi.fn(async (..._channels: string[]) => 0),
+    publish: vi.fn(async (_channel: string, _message: string) => 1),
+    disconnect: vi.fn(() => redis.drop())
+  });
+  return redis;
 }
 
 afterEach(() => vi.useRealTimers());
@@ -29,7 +25,7 @@ afterEach(() => vi.useRealTimers());
 describe('chat event publisher', () => {
   it('coalesces by chat and kind, with a trailing publish after the last change', async () => {
     vi.useFakeTimers();
-    const redis = new FakeRedis();
+    const redis = fakeRedis();
     const publisher = createChatEventPublisher(redis, 'binding-a');
 
     publisher.publish(message.chatId, 'message');
@@ -53,7 +49,7 @@ describe('chat event publisher', () => {
 
   it('isolates Redis rejection and keeps phone addresses out of the payload', async () => {
     vi.useFakeTimers();
-    const redis = new FakeRedis();
+    const redis = fakeRedis();
     redis.publish.mockRejectedValueOnce(new Error('Redis unavailable'));
     const publisher = createChatEventPublisher(redis, 'binding-a');
     expect(publisher.publish('351912345678@s.whatsapp.net', 'message')).toBeUndefined();
@@ -70,7 +66,7 @@ describe('chat event publisher', () => {
 
   it('bounds pending hints while disconnected', async () => {
     vi.useFakeTimers();
-    const redis = new FakeRedis();
+    const redis = fakeRedis();
     redis.drop();
     const publisher = createChatEventPublisher(redis, 'binding-a');
     for (let id = 0; id < 1500; id++) publisher.publish(`${id}@g.us`, 'message');
@@ -83,7 +79,7 @@ describe('chat event publisher', () => {
 
 describe('chat event subscriber', () => {
   it('drops invalid, oversized, private-phone and cross-channel payloads', async () => {
-    const redis = new FakeRedis();
+    const redis = fakeRedis();
     const subscriber = createChatEventSubscriber(redis);
     const listener = vi.fn();
     const ready = vi.fn();
@@ -104,7 +100,7 @@ describe('chat event subscriber', () => {
   });
 
   it('resubscribes the current bindings on reconnect and unsubscribes only the last listener', async () => {
-    const redis = new FakeRedis();
+    const redis = fakeRedis();
     const subscriber = createChatEventSubscriber(redis);
     const ready = vi.fn();
     const leaveA = subscriber.subscribe(['binding-a'], vi.fn(), ready);

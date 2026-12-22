@@ -45,14 +45,14 @@ it('sends the core decisions and maps answers back, including stale control and 
   const seen: [string, any][] = [];
   const { engine, server } = await sidecar((command, params) => {
     seen.push([command, params]);
-    if (command === 'action' && params.action.action === 'paste') throw Object.assign(new Error('This WhatsApp viewer action is unavailable.'), { stale: true });
+    if (command === 'action' && params.action.action === 'drop') throw Object.assign(new Error('This WhatsApp viewer action is unavailable.'), { stale: true });
     if (command === 'action') return { png: Buffer.from([137, 80, 78, 71]).toString('base64') };
     if (command === 'control') return { released: true };
     return {};
   });
   expect(vi.mocked(runtimeRequest).mock.calls[0]).toEqual(['POST', '/browsers', { profile: '/profiles/a/operator-console-browser', media: true, protocol: 2 }]);
   await engine.control(4);
-  await expect(engine.action(4, 'desktop', { action: 'paste', text: 'x', html: '' })).rejects.toBeInstanceOf(StaleControlError);
+  await expect(engine.action(4, 'desktop', { action: 'drop', x: 10, y: 10 })).rejects.toBeInstanceOf(StaleControlError);
   await expect(engine.action(4, 'desktop', { action: 'screenshot' })).resolves.toEqual(Buffer.from([137, 80, 78, 71]));
   expect(seen[0]).toEqual(['control', { epoch: 4, controller: 'desktop' }]);
   await engine.close();

@@ -1,7 +1,8 @@
 import { timezoneForPoint } from '../../../../.cache/official-plugin-tests/geocoder/src/timezone';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assistantCoverageIssues } from '../../../../src/platform/nlAssistant';
-import type { PluginServiceCallContext } from '../../../../src/platform/pluginRuntime/pluginServices';
+import { historicalManifest } from '../../../fixtures/historicalHost';
+import type { PluginServiceCallContext } from '../../../../.cache/official-plugin-tests/geocoder/node_modules/@wabs/plugin-sdk/dist/services';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { geocoderPlugin } from '../../../../.cache/official-plugin-tests/geocoder/src';
 import { mapLinks } from '../../../../.cache/official-plugin-tests/geocoder/src/service';
@@ -38,7 +39,7 @@ describe('official.geocoder', () => {
     expect(geocoderPlugin).not.toHaveProperty('registerAssistantTools');
     expect(assistantCoverageIssues({
       commands: [],
-      manifests: [geocoderPlugin.manifest],
+      manifests: [historicalManifest(geocoderPlugin.manifest)],
       requirePluginMetadata: true
     })).toEqual([]);
 

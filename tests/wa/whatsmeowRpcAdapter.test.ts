@@ -4050,7 +4050,6 @@ function config(): AppConfig {
     PLUGIN_ALLOW_LOCAL_DEV: false,
     PLUGIN_ALLOW_UNVERIFIED_LOAD: false,
     PLUGIN_MAX_PACKAGE_BYTES: 52428800,
-    CHAT_ARCHIVE_RETENTION_DAYS: 90,
     LOG_LEVEL: 'silent'
   };
 }

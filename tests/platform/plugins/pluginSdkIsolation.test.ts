@@ -5,15 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { isPluginServiceNotInvokedError, PluginServiceNotInvokedError } from '../../../src/platform/pluginRuntime/pluginServices';
 import type { HookPlugin } from '../../../.cache/official-plugin-tests/address-book-sync/node_modules/@wabs/plugin-sdk/dist/hook-plugin';
-import type { CommandPlugin } from '../../../.cache/official-plugin-tests/community-subgroups/node_modules/@wabs/plugin-sdk/dist/command-plugin';
+import type { CommandPlugin } from '../../../.cache/official-plugin-tests/weather/node_modules/@wabs/plugin-sdk/dist/command-plugin';
 import { AssistantCancelledError, isAssistantCancellation } from '../../../src/platform/nlAssistant/cancellation';
 import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../src/platform/chatArchive/chatArchiveExportService';
 import * as transportErrors from '../../../src/platform/transport/transportErrors';
 import * as communityErrors from '../../../packages/plugin-sdk/src/community-errors';
 import { IncompletePollVoteReadbackError } from '../../../src/platform/transport/pollVoteReadback';
-import type { ArchiveHookPluginContext } from '../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/archive-hook-plugin';
-import type { CommunityCommandPluginContext, CommunityServicePluginContext } from '../../../.cache/official-plugin-tests/community-subgroups/node_modules/@wabs/plugin-sdk/dist/community-operations';
-import { testMessageActor } from '../../identityAddressTestDouble';
 import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
 describe('independently bundled plugin SDK', () => {
@@ -53,41 +50,19 @@ describe('independently bundled plugin SDK', () => {
     expect(readback).toBeInstanceOf(IncompletePollVoteReadbackError);
   });
 
-  it('bundles subgroup flows with portable state capabilities and retains disabled settings and actor checks', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/community-subgroups/src';`, ['.cache/official-plugin-tests/community-subgroups/src/']) as {
-      plugin: CommandPlugin<CommunityCommandPluginContext, CommunityServicePluginContext>;
+  it('requires separate unit and profile bindings in a standalone SDK bundle', async () => {
+    const sdk = await isolatedBundle(`
+      export { requireUnitId } from './packages/plugin-sdk/src/commands';
+      export { requireConsoleProfile } from './packages/plugin-sdk/src/console-operations';
+    `) as {
+      requireUnitId: typeof import('../../../packages/plugin-sdk/src/commands').requireUnitId;
+      requireConsoleProfile: typeof import('../../../packages/plugin-sdk/src/console-operations').requireConsoleProfile;
     };
-    const registrations: unknown[][] = [];
-    const context: CommunityCommandPluginContext = {
-      pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
-      router: { register: (...args: unknown[]) => { registrations.push(args); }, listCommands: () => [], replaceNamespaceAliasesAtomically: () => {} },
-      i18n: { translator: () => (key: string) => key, translatorForIdentity: async () => (key: string) => key },
-      configFor: async () => ({ enabled: false, maxParticipants: 7, creationPolicy: { joinApproval: true } }),
-      dataStore: { get: async () => undefined, list: async () => [], set: async () => {}, delete: async () => 0 },
-      flowEngine: {
-        registerDefinitionResolver: () => undefined,
-        startFlow: async () => { throw new Error('Unexpected flow while subgroup plugin is disabled'); },
-        getSessionSnapshot: async () => undefined,
-        registerPromptHandler: () => { throw new Error('Unexpected prompt handler while disabled'); }
-      }
-    };
-    await bundled.plugin.registerCommands?.(context);
-    const create = registrations.find(args => args[0] === 'subgroup' && args[1] === 'create');
-    expect(create).toBeDefined();
-    const handler = create![3] as (context: unknown) => Promise<unknown>;
-    expect(await handler({ actor: testMessageActor('fixture@c.us'), scopeId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.community-subgroups.disabled' });
-    expect(bundled.plugin.manifest.configSchema.parse({ maxParticipants: 7, creationPolicy: { joinApproval: true } })).toMatchObject({ maxParticipants: 7, creationPolicy: { joinApproval: true } });
-    let mutationCalls = 0;
-    const services = bundled.plugin.registerServices?.({
-      pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
-      configFor: async () => ({}), enabledFor: async () => true,
-      ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
-      platform: { communityOperations: { createManagedCommunitySubgroupCandidate: async () => { mutationCalls += 1; throw new Error('Unexpected mutation'); } } as never }
-    });
-    const method = services?.[0]?.methods[0];
-    expect(method).toBeDefined();
-    await expect(method!.handler({ title: 'Fixture subgroup', parentCommunityWid: 'fixture@g.us' }, { scopeId: 'fixture-scope' } as never)).rejects.toThrow('requires an actor');
-    expect(mutationCalls).toBe(0);
+    const binding = { unitId: 'community', profileId: 'walking-club', scopeId: 'obsolete' };
+    expect(sdk.requireUnitId(binding)).toBe('community');
+    expect(sdk.requireConsoleProfile(binding)).toBe('walking-club');
+    expect(() => sdk.requireUnitId({ ...binding, unitId: undefined })).toThrow('managed group unit');
+    expect(() => sdk.requireConsoleProfile({ ...binding, profileId: undefined })).toThrow('bound Bot Profile');
   });
 
   it('recognizes archive export limits across independent SDK copies', async () => {
@@ -97,23 +72,6 @@ describe('independently bundled plugin SDK', () => {
     expect(isChatArchiveExportTooLargeError(error)).toBe(true);
     expect(error.maxBytes).toBe(100);
     expect(isChatArchiveExportTooLargeError(new Error('Archive too large'))).toBe(false);
-  });
-
-  it('bundles history delivery without the host archive renderer or account database', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/send-group-history/src';`, ['.cache/official-plugin-tests/send-group-history/src/']) as { plugin: HookPlugin<ArchiveHookPluginContext> };
-    const scopes: string[] = [];
-    const hooks = bundled.plugin.registerHooks({
-      pluginId: bundled.plugin.manifest.pluginId, manifest: bundled.plugin.manifest,
-      ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
-      enabledFor: async () => true,
-      configFor: async unitId => { scopes.push(unitId); return { enabled: false, introText: 'Preserved caption' }; },
-      logger: { warn: () => { throw new Error('Unexpected disabled-hook diagnostic'); } },
-      i18n: { translatorForIdentity: async () => () => { throw new Error('Unexpected disabled-hook translation'); } },
-      exportChatArchive: async () => { throw new Error('Unexpected export while disabled'); }
-    });
-    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'fixture-scope', eventId: 'fixture-join', chatId: 'fixture@g.us', receivedAt: new Date(), action: 'join', affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
-    expect(scopes).toEqual(['fixture-scope']);
-    expect(bundled.plugin.manifest.configSchema.parse({ introText: 'Preserved caption', formats: ['txt', 'html'] })).toMatchObject({ introText: 'Preserved caption', formats: ['txt', 'html'] });
   });
 
   it('recognizes cancellation across independently installed SDK copies', async () => {
@@ -190,25 +148,6 @@ describe('independently bundled plugin SDK', () => {
     expect(plugin.input.parse({ value: 'ready' })).toEqual({ value: 'ready' });
     expect(plugin.canonicalTimezone(' Europe/Lisbon ')).toBe('Europe/Lisbon');
     expect(plugin.unitClockMetadataSchema.safeParse({ timezoneConfigPaths: ['__proto__.timezone'] }).success).toBe(false);
-  });
-
-  it('bundles member-tag hooks with only their own source and the SDK, preserving inherited scope settings', async () => {
-    const bundled = await isolatedBundle(`export { default as plugin } from './.cache/official-plugin-tests/community-permanent-member-tag/src';`, ['.cache/official-plugin-tests/community-permanent-member-tag/src/']) as { plugin: HookPlugin };
-    const hooks = bundled.plugin.registerHooks({
-      pluginId: bundled.plugin.manifest.pluginId,
-      manifest: bundled.plugin.manifest,
-      ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
-      enabledFor: async () => true,
-      configFor: async unitId => unitId === 'child-scope' ? { memberTag: 'Child customization' } : { memberTag: 'Parent customization' },
-      coveredGroupsForScope: async () => [
-        { scopeId: 'child-scope', groupId: 'child', groupWid: 'child@g.us', managementMode: 'MANAGE' },
-        { scopeId: 'parent-scope', groupId: 'parent', groupWid: 'parent@g.us', managementMode: 'MANAGE' }
-      ]
-    });
-    expect(await hooks?.onPluginJob?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'parent-scope', jobName: 'reconcile-covered-groups', payload: {}, runAt: new Date(), receivedAt: new Date() })).toEqual([
-      { type: 'group.setMemberTag', groupWid: 'child@g.us', tag: 'Child customization', reason: bundled.plugin.manifest.pluginId },
-      { type: 'group.setMemberTag', groupWid: 'parent@g.us', tag: 'Parent customization', reason: bundled.plugin.manifest.pluginId }
-    ]);
   });
 
   it('bundles address-book hooks without a host database or resolver implementation', async () => {

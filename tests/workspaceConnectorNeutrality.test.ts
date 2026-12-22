@@ -1,4 +1,5 @@
 import { readFile, readdir } from 'node:fs/promises';
+import { workspaceConnectorCanonicalJson } from '../packages/workspace-connector-contracts/src';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -48,3 +49,8 @@ async function sourceFiles(directory: string): Promise<string[]> {
       : /\.(?:ts|json)$/u.test(entry.name) ? [candidate] : [];
   }))).flat();
 }
+
+it('canonicalizes wire keys in code-unit order independently of the host locale', () => {
+  expect(workspaceConnectorCanonicalJson({ 'ä': 2, z: 1, nested: { b: 2, a: 1 } }))
+    .toBe('{"nested":{"a":1,"b":2},"z":1,"ä":2}');
+});

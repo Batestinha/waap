@@ -21,7 +21,7 @@ function inheritingCoverage(): TopologyCoverageProvider {
     decide: vi.fn(async ({ root }) => ({
       kind: 'decided' as const,
       pluginId: COVERAGE_PLUGIN,
-      decision: { unitIds: root.attachedUnits.map((scope) => scope.id), enroll: true, managementMode: 'inherit-root' as const }
+      decision: { unitIds: root.attachedUnits.map((scope: { id: string }) => scope.id), enroll: true, managementMode: 'inherit-root' as const }
     })),
     readPolicy: vi.fn(async () => ({ enabled: true, authorized: true, pluginId: COVERAGE_PLUGIN })),
     changePolicy: vi.fn(async ({ enabled }) => ({ enabled, authorized: enabled, pluginId: COVERAGE_PLUGIN }))

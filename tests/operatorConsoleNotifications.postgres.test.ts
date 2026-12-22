@@ -1,7 +1,7 @@
 import { compatibilityIncidents, emptyReport } from '../src/platform/webCompatibility/report';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OperatorConsoleNotificationCenterService } from '../src/platform/operatorConsole/notificationCenterService';
+import { NOTIFICATION_PREFERENCES_KEY, NOTIFICATION_STATE_KEY, OperatorConsoleNotificationCenterService } from '../src/platform/operatorConsole/notificationCenterService';
 import type { OperatorNotificationSnapshot } from '../src/platform/operatorConsole/overviewService';
 import type { OperatorConsoleOverviewIncident } from '../src/platform/operatorConsole/types';
 import { migrateVaultSecrets } from '../scripts/migrate-vault-secrets';
@@ -27,7 +27,9 @@ describe.skipIf(!url)('persisted operator notifications', () => {
   beforeEach(async () => {
     await db.operatorConsoleNotification.deleteMany();
     await db.auditLog.deleteMany();
-    await db.botSetting.deleteMany();
+    await db.botSetting.deleteMany({ where: { key: { in: [
+      NOTIFICATION_PREFERENCES_KEY, NOTIFICATION_STATE_KEY, 'local', 'vault', 'a', 'b'
+    ] } } });
     now = new Date('2030-01-01T12:00:00Z');
     current = { incidents: [], completeDomains: ['database', 'runtime', 'whatsapp', 'plugins'], stoppedByOperator: [], startedByOperator: [] };
     snapshot.mockClear(); center = service(); await center.collect();

@@ -62,6 +62,7 @@
     "posttest": "npm run language-pack:completeness",
     "topomare:port-plan:check": "node scripts/check-topomare-port-plan.mjs",
     "test:whatsmeow": "cd src/platform/transport/whatsmeow && go test ./... && cd internal/third_party/whatsmeow && go test .",
+    "pretypecheck": "npm run test:fixtures -- --sources-only",
     "typecheck": "tsc --noEmit && npm run operator-console:typecheck",
     "worker": "docker compose --profile worker up worker",
     "verify:image:bot": "docker compose --profile account-runtime up -d --build bot",

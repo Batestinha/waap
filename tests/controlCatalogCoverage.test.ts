@@ -140,9 +140,11 @@ describe('operator console control catalog coverage', () => {
       path.join(process.cwd(), '.cache/official-plugin-tests/index.json'),
       'utf8'
     )));
-    // Sticker Thief publishes its console controls as package metadata (wa-plugin.json); it has no
-    // curated descriptors, so it is the one registry plugin outside this fixture set.
-    const packageMetadataOnly = new Set(['official.sticker-thief']);
+    // The pinned registry also records retired packages and metadata-only Sticker Thief.
+    const packageMetadataOnly = new Set([
+      'official.sticker-thief', 'official.community-events', 'official.send-group-history',
+      'official.community-permanent-member-tag', 'official.community-subgroups', 'official.workspace-connector'
+    ]);
     expect(index.plugins.map((plugin) => plugin.pluginId).filter((pluginId) => !packageMetadataOnly.has(pluginId)).sort()).toEqual(
       OFFICIAL_CATALOG_PLUGINS.map((plugin) => plugin.manifest.pluginId).sort()
     );
@@ -203,38 +205,4 @@ describe('operator console control catalog coverage', () => {
     }
   });
 
-  it('advertises only the explicit Community Events command family from operator controls', () => {
-    const expectedConfigCommands = ['/event new', '/event edit', '/event status'];
-    const expectedPanelCommands = ['/event list', '/event edit', '/event cancel'];
-    const sourceControls = OFFICIAL_PLUGIN_CONTROLS.filter((control) =>
-      control.storage.kind === 'plugin-profile-config' &&
-      control.storage.pluginId === 'official.community-events'
-    );
-    const eventPanel = OFFICIAL_PLUGIN_CONTROLS.find((control) =>
-      control.id === 'plugin.official.community-events.eventsPanel'
-    );
-    const packageManifest = pluginPackageManifestSchema.parse(historicalListing(JSON.parse(readFileSync(
-      path.join(process.cwd(), '.cache/official-plugin-tests/community-events/wa-plugin.json'),
-      'utf8'
-    ))));
-    const registry = pluginRegistryIndexSchema.parse(JSON.parse(readFileSync(
-      path.join(process.cwd(), '.cache/official-plugin-tests/index.json'),
-      'utf8'
-    )));
-    const registryVersion = registry.plugins
-      .find((plugin) => plugin.pluginId === 'official.community-events')
-      ?.versions.find((version) => version.version === packageManifest.version);
-
-    expect(sourceControls).not.toHaveLength(0);
-    expect(sourceControls.every((control) =>
-      JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
-    )).toBe(true);
-    expect(eventPanel?.relatedCommandIds).toEqual(expectedPanelCommands);
-    expect(packageManifest.operatorConsole.controls.filter(control => control.path !== 'messages').every((control) =>
-      JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
-    )).toBe(true);
-    expect(registryVersion?.operatorConsole?.controls.filter(control => control.path !== 'messages').every((control) =>
-      JSON.stringify(control.relatedCommandIds) === JSON.stringify(expectedConfigCommands)
-    )).toBe(true);
-  });
 });

@@ -106,6 +106,7 @@ describe('Cloud phone ownership and free delivery', () => {
 const url = process.env.WABP_NATIVE_TEST_DATABASE_URL;
 describe.skipIf(!url)('guided Meta Cloud connection', () => {
   it('gates Business accounts, verifies and rotates encrypted credentials and records separate callback states', async () => {
+    if (!url) throw new Error('Missing test database URL');
     const db = new PrismaClient({ datasourceUrl: url });
     const bind = randomUUID(),
       accountId = randomUUID();

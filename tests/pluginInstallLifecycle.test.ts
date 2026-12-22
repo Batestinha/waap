@@ -646,7 +646,7 @@ describe('plugin install lifecycle', () => {
           description: 'Official catalog test plugin',
           author: { name: 'Test Maintainers' },
           trust: 'official',
-          versions: [{
+          versions: [{ roles: [], hostContracts: [],
             version: '1.0.0',
             sdkVersion: '0.4.0',
             coreApiRange: '>=0.1.0',
@@ -875,7 +875,7 @@ function registryArchiveManager(input: {
         description: 'Remote plugin',
         author: { name: 'Test Maintainers' },
         trust: 'verified',
-        versions: [{
+        versions: [{ roles: [], hostContracts: [],
           version: '1.0.0',
           sdkVersion: '0.4.0',
           coreApiRange: '>=0.1.0',

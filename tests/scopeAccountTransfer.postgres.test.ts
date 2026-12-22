@@ -120,7 +120,7 @@ database('scope account transfer with PostgreSQL', () => {
     expect(await db.accessRestriction.findFirst({ where: { unitId: scope.id } })).toMatchObject({ runtimeBindingId: source.bindingId, allowedGroupIds: [child.id] });
     expect(await db.assistantUnitPersonality.findUnique({ where: { id: originalVoice.id } }))
       .toMatchObject({ ownerBotId: source.owner, unitId: scope.id, mode: 'PAUSED' });
-    expect(await db.assistantVoiceAssignment.count({ where: { unitId: scope.id } })).toBe(0);
+    expect(await db.assistantVoiceAssignment.count({ where: { profileId: scope.id } })).toBe(0);
     expect(await db.waChatArchiveUnitLink.count({ where: { unitId: scope.id, runtimeBindingId: source.bindingId, chatId: child.chatId, validUntil: null } })).toBe(1);
     expect(await db.waChatArchiveUnitLink.count({ where: { unitId: scope.id, runtimeBindingId: target.bindingId, validUntil: null } })).toBe(0);
     expect(member.id).toBeTruthy();

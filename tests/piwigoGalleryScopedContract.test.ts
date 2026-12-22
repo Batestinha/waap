@@ -55,7 +55,7 @@ import {
   saveAlbumAnnouncement,
   type NewGalleryUploadBatch
 } from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
-import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { HistoricalPluginDataStore as MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 
 let databaseRoot: string;
 let databases: PluginDatabaseRegistry;
@@ -285,7 +285,7 @@ describe('Piwigo gallery scoped contract', () => {
       new I18nService()
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
-      router,
+      router: router.forPlugin,
       config: {} as never,
       flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
       queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
@@ -366,7 +366,7 @@ describe('Piwigo gallery scoped contract', () => {
       new I18nService()
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
-      router,
+      router: router.forPlugin,
       config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
@@ -479,7 +479,7 @@ describe('Piwigo gallery scoped contract', () => {
       new I18nService()
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
-      router,
+      router: router.forPlugin,
       config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
@@ -602,7 +602,7 @@ describe('Piwigo gallery scoped contract', () => {
       new I18nService()
     );
     piwigoGalleryPlugin.registerCommands?.(bindHostPluginJobs({
-      router,
+      router: router.forPlugin,
       config: galleryAppConfig() as never,
       flowEngine: {
         register: vi.fn(),
@@ -2307,7 +2307,7 @@ function piwigoCommandRuntimeContext(
 ) {
   stubGallerySubjectContract();
   return bindHostPluginJobs({
-    router,
+    router: router.forPlugin,
     config: galleryAppConfig() as never,
     flowEngine: { register: vi.fn(), registerPromptHandler: vi.fn() } as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,

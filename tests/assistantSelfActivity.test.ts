@@ -332,7 +332,7 @@ function descriptor(name: string): AssistantToolDescriptor {
 
 function outboxRow(input: Partial<OutboxMessage> = {}): OutboxMessage {
   return {
-    operatorPrincipalId: null, providerMessageId: null, id: 'outbox-1', runtimeBindingId: 'runtime-1', dedupeKey: 'dedupe-1',
+    operatorRetrySafe: false, operatorPrincipalId: null, providerMessageId: null, id: 'outbox-1', runtimeBindingId: 'runtime-1', dedupeKey: 'dedupe-1',
     chatId: 'chat@c.us', payloadJson: { kind: 'text', text: 'hello' }, deliveryClass: OutboxDeliveryClass.BACKGROUND,
     status: OutboxStatus.PENDING, attempts: 0, nextAttemptAt: null, lastError: null,
     createdAt: new Date('2026-09-01T09:59:00.000Z'), sentAt: null, ...input

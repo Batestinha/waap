@@ -27,6 +27,7 @@ database('private message target repair with PostgreSQL', () => {
 
   afterAll(async () => {
     try {
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: bindingId } });
       await db.whatsAppAccount.delete({ where: { id: bindingId } });
     } finally {
       await db.$disconnect();

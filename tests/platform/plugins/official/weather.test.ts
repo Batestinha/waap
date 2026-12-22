@@ -2,7 +2,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import { HistoricalRouter as CommandRouter } from '../../../fixtures/historicalHost';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
-import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
+import type { PluginServiceCallInput } from '../../../../.cache/official-plugin-tests/weather/node_modules/@wabs/plugin-sdk/dist/services';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../support/transportTypes';
 import { weatherPlugin } from '../../../../.cache/official-plugin-tests/weather/src';
@@ -718,7 +718,7 @@ function commandHarness(services: { call: <Output = unknown>(input: PluginServic
     enforceRateLimit: async (_context: unknown, _metadata: unknown, decision: unknown) => decision
   } as never, undefined, false, i18n);
   weatherPlugin.registerCommands?.({
-    router,
+    router: router.forPlugin,
     i18n,
     services
   });

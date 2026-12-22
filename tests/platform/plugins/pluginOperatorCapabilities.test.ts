@@ -9,7 +9,7 @@ function fixture() {
     botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) => where.id === 'owned' && where.whatsAppAccountId === 'account' ? { id: 'owned' } : null) },
     auditLog: { findMany: vi.fn(async () => []) }
   };
-  const actions = { executeMany: vi.fn(async () => {}) };
+  const actions = { executeMany: vi.fn(async () => []) };
   const archive = { exportChat: vi.fn(async () => ({})), exportChatSet: vi.fn(async () => ({})) };
   const transport = { unpair: vi.fn(), sendDocument: vi.fn(), getKnownContacts: vi.fn(), getUserProfileNames: vi.fn(),
     getGroupParticipants: vi.fn(), isKnownContact: vi.fn() };

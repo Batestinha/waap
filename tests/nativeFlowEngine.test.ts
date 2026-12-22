@@ -152,7 +152,7 @@ describe('native flow presentation and shared reducer', () => {
     const field = form.prompt.fields[0]!;
     expect(field.multiple).toBe(true);
     const reply = (choices: string[]) => ({ ...typed('123@lid', ''), nativeContent: {
-      kind: 'form-response' as const, form: 'form_message', answers: { [field.id]: choices }
+      kind: 'form-response' as const, form: 'form_message' as const, answers: { [field.id]: choices }
     } });
     expect(nativeReplySelection(form, reply(['w2', 'w3']))).toEqual({ optionId: 'second', additionalOptionIds: ['third'] });
     expect(nativeReplySelection(form, reply(['w2', 'w2']))).toBeUndefined();

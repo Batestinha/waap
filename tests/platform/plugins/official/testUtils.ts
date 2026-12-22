@@ -1,4 +1,4 @@
-import type { ArchiveHookPluginContext } from '../../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/archive-hook-plugin';
+import type { ArchiveHookPluginContext } from '../../../../.cache/official-plugin-tests/address-book-sync/node_modules/@wabs/plugin-sdk/dist/archive-hook-plugin';
 import type { PluginOperatorActionContext } from '../../../../.cache/official-plugin-tests/address-book-sync/node_modules/@wabs/plugin-sdk/dist/operator-actions';
 import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
 import { vi } from 'vitest';
@@ -76,6 +76,13 @@ export class MemoryPluginDataStore implements PluginDataStore {
   }
 }
 
+// Only old SDK consumers see the former scope field.
+export class HistoricalPluginDataStore extends MemoryPluginDataStore {
+  override async list() {
+    return (await super.list()).map(record => ({ ...record, scopeId: record.unitId }));
+  }
+}
+
 // The pinned 0.3 hook plugins receive their own manifest, archive and group types.
 type FrozenHooks = ArchiveHookPluginContext & PluginOperatorActionContext;
 export function historicalHookContext(input: Pick<FrozenHooks, 'manifest' | 'pluginId'> &
@@ -131,7 +138,7 @@ export function runtimeContext(input: {
     ephemeralStore: input.ephemeralStore ?? new MemoryPluginEphemeralStore(input.pluginId),
     queue,
     enqueuePluginJob: (job) => enqueuePluginJob(queue, { ...job, pluginId: input.pluginId }),
-    i18n,
+    i18n: i18n.host,
     configFor: input.configFor ?? vi.fn().mockResolvedValue(input.config ?? {}),
     enabledFor: vi.fn().mockResolvedValue(true),
     resolveIdentityAddress: (input.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid))) as NonNullable<PluginRuntimeContext['resolveIdentityAddress']>,
@@ -184,7 +191,7 @@ export function commandHarness(
     config: {} as never,
     flowEngine: {} as never,
     queue: { add: vi.fn().mockResolvedValue(undefined) } as never,
-    i18n,
+    i18n: i18n.host,
     pluginId: plugin.manifest.pluginId,
     manifest: plugin.manifest,
     dataStore,

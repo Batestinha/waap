@@ -42,7 +42,7 @@ const base = '/api/v1/plugins/fixture.garden/scope-1/operations';
 
 describe('the shared plugin operation route', () => {
   it('passes any plugin operation by name: query fields, the POST body and the path scope, keeping the runtime', async () => {
-    const pluginOperation = vi.fn(async (input: unknown) => ({ ok: input }));
+    const pluginOperation = vi.fn(async (input: unknown, _runtime: unknown) => ({ ok: input }));
     const app = server(pluginOperation);
     const read = await app.inject({ method: 'GET', url: `${base}/gardenState?operation=inspect&runtimeBindingId=binding-1`, headers });
     expect(read.statusCode).toBe(200);

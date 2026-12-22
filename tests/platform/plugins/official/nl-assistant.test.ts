@@ -48,6 +48,7 @@ import {
   type AssistantQuotaUsageRecord
 } from '../../../../src/platform/nlAssistant';
 import { doasManifest } from '../../../fixtures/retired-doas/manifest';
+import { historicalManifest } from '../../../fixtures/historicalHost';
 import { pollAssistantManifest } from '../../../../.cache/official-plugin-tests/poll-assistant/src/manifest';
 import { summarizeOfficialPluginConfig } from '../../../../.cache/official-plugin-tests/legacy-assistant/contextSummaries';
 import { cancelPendingAssistantToolApprovals } from '../../../../.cache/official-plugin-tests/legacy-assistant/execution';
@@ -2639,7 +2640,7 @@ describe('official.nl-assistant', () => {
       assistantConfig: parseAssistantConfig({ enabled: true }),
       permission: { allowed: true, reasons: [] },
       catalog: {
-        listManifests: () => [pollAssistantManifest],
+        listManifests: () => [historicalManifest(pollAssistantManifest)],
         enabledFor: vi.fn().mockResolvedValue(true),
         configFor: vi.fn().mockResolvedValue({})
       },

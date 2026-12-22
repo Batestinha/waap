@@ -19,7 +19,7 @@ import { MockTransportAdapter } from './support/transportTypes';
 describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
   'scoped flow actions and media in PostgreSQL',
   () => {
-    const db = new PrismaClient({ datasourceUrl: process.env.WABP_NATIVE_TEST_DATABASE_URL });
+    const db = new PrismaClient({ datasourceUrl: process.env.WABP_NATIVE_TEST_DATABASE_URL ?? 'postgresql://test@127.0.0.1:1/disabled' });
     const binding = 'action-' + randomUUID(),
       owner = 'fixture.events',
       actor = binding + '-actor',
@@ -55,7 +55,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
           : { postId: 'publication' }
       ),
       sendScheduledEvent: vi.fn(async () => ({ messageId: 'true_' + chat + '_EVENT' })),
-      sendNativeWebMessage: vi.fn(async () => ({ messageId: 'true_' + chat + '_EDIT' })),
+      sendNativeWebMessage: vi.fn(async (_chatId: string, _message: unknown) => ({ messageId: 'true_' + chat + '_EDIT' })),
       getGroupCapabilities: vi.fn(async () => ({ botIsAdmin: true })),
       getGroupMetadataSnapshot: vi.fn(async (id: string) => ({ isCommunity: id === chat })),
       getCommunityLinkedGroups: vi.fn(async () => linked),
@@ -190,11 +190,11 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
         actorWid: peer,
         sourceWaMsgId: 'response-' + seconds,
         removed: false,
-        occurredAt: new Date(1000 * seconds).toISOString(),
-        payload: { kind: 'event_response' as const, response }
+        occurredAt: new Date(1000 * seconds),
+        payload: { kind: 'event_response' as const, version: 1 as const, response }
       });
       for (const u of [update(3, 'going'), update(1, 'not_going'), update(3, 'going')])
-        await observeFlowEventRsvp(db, binding, identities, u as Parameters<typeof observeFlowEventRsvp>[3]);
+        await observeFlowEventRsvp(db, binding, identities, u);
       expect(await db.flowNativeRsvp.findMany({ where: { eventId: event.id } })).toMatchObject([
         { participantId: actor, response: 'going' }
       ]);
@@ -211,7 +211,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
         db,
         binding,
         identities,
-        update(5, 'not_going') as Parameters<typeof observeFlowEventRsvp>[3]
+        update(5, 'not_going')
       );
       expect((await db.flowNativeRsvp.findFirstOrThrow({ where: { eventId: event.id } })).response).toBe(
         'going'
@@ -329,7 +329,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
         fromMe: false,
         transport
       });
-      expect(result.locked).toBe(false);
+      expect(result).toMatchObject({ handled: true, locked: false });
       const posts = () =>
         transport.operateNativeAccount.mock.calls.filter(([op]) => op.kind === 'channel.post').length;
       const before = posts();
@@ -343,8 +343,8 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
         fromMe: false,
         transport
       });
-      expect(approval.locked).toBe(true);
-      if (!approval.locked) throw new Error('Approval missing');
+      expect(approval).toMatchObject({ handled: true, locked: true });
+      if (!approval.handled || !approval.locked) throw new Error('Approval missing');
       await restarted.dispatchPromptLock(approval.lock, transport);
       await service.deliver(flowSessionId);
       expect(posts()).toBe(before + 1);

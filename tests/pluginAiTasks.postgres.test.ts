@@ -12,7 +12,7 @@ import { aiRoutingPreview } from '../src/platform/operatorConsole/aiRoutingPrevi
 const url = process.env.WABP_AI_TASKS_TEST_DATABASE_URL;
 describe.skipIf(!url)('SDK dispatch and Settings preview against the same account', () => {
   const db = new PrismaClient({ datasourceUrl: url ?? 'postgresql://unused@localhost:1/test' });
-  const accountId = randomUUID(), unitId = randomUUID(), pluginId = 'example.notes';
+  const accountId = randomUUID(), unitId = randomUUID(), profileId = randomUUID(), botId = randomUUID(), pluginId = 'example.notes';
   const config = { WHATSAPP_ACCOUNT_ID: accountId, SECRET_ENCRYPTION_KEY: 'test-key-test-key-test-key-test-key-00' } as AppConfig;
   const manifest = { pluginId, aiTasks: [
     { id: 'summarize', descriptionKey: 'example.notes.summary', operation: 'text', requirement: 'optional', tier: 'fast' },
@@ -26,6 +26,11 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
     vi.unstubAllGlobals();
     if (installation) await db.pluginInstallation.deleteMany({ where: { id: installation } });
     if (providerAccount) await db.assistantModelAccount.deleteMany({ where: { id: providerAccount } });
+    await db.unitAuthority.deleteMany({ where: { unitId } });
+    await db.unitProfile.deleteMany({ where: { unitId } });
+    await db.unit.deleteMany({ where: { id: unitId } });
+    await db.botProfile.deleteMany({ where: { id: profileId } });
+    await db.bot.deleteMany({ where: { id: botId } });
     await db.whatsAppAccount.deleteMany({ where: { id: accountId } });
     await db.$disconnect();
   });
@@ -39,8 +44,14 @@ describe.skipIf(!url)('SDK dispatch and Settings preview against the same accoun
       return Response.json({ output_text: JSON.stringify(body.model === 'deep' ? { count: 3 } : { text: 'summary' }),
         usage: { input_tokens: 10, output_tokens: 2 } });
     }));
-    await db.whatsAppAccount.create({ data: { id: accountId } });
-    await db.botProfile.create({ data: { id: unitId, name: 'SDK scope', kind: 'GROUP_BUNDLE', whatsAppAccountId: accountId } });
+    await db.whatsAppAccount.create({ data: { id: accountId,
+      sessions: { create: { id: accountId, localAuthPath: '/unused/' + accountId } } } });
+    await db.runtimeBinding.create({ data: { id: accountId, whatsAppAccountId: accountId, whatsAppSessionId: accountId } });
+    await db.bot.create({ data: { id: botId, name: 'SDK bot', whatsAppAccountId: accountId } });
+    await db.unit.create({ data: { id: unitId, name: 'SDK unit', kind: 'SERVICE' } });
+    await db.botProfile.create({ data: { id: profileId, name: 'SDK profile', kind: 'GROUP_BUNDLE' } });
+    await db.unitProfile.create({ data: { unitId, profileId } });
+    await db.unitAuthority.create({ data: { unitId, defaultProfileId: profileId, soloBotId: botId } });
     const installed = await db.pluginInstallation.create({ data: { pluginId, version: '1.0.0', sourceKind: 'ARCHIVE', trustLevel: 'OFFICIAL',
       manifestJson: { aiTasks: manifest.aiTasks! }, packageManifestJson: {}, compatibilityJson: {}, dependencyJson: {} } });
     installation = installed.id;

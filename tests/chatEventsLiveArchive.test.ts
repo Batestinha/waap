@@ -4,7 +4,7 @@ import { ChatArchiveService, type ChatArchiveEligibleWriteResult } from '../src/
 import type { NormalizedMessage, TransportAdapter } from '../src/platform/transport/transportTypes';
 
 const message: NormalizedMessage = {
-  id: 'm1', chatId: 'room@g.us', senderWid: '42@lid', authorWid: '42@lid', fromMe: false,
+  id: 'm1', mentions: [], chatId: 'room@g.us', senderWid: '42@lid', authorWid: '42@lid', fromMe: false,
   timestamp: new Date(), context: 'group', type: 'chat', body: 'Test', links: [], hasMedia: false
 };
 const archived = { archived: true, waMessageId: 'row', chatId: message.chatId, unitIds: [] } as const;

@@ -1,3 +1,4 @@
+import { assertAssistantProfileUsable } from '../src/platform/nlAssistant/aiRouting';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -93,8 +94,8 @@ database('assistant budgets with PostgreSQL', () => {
     const id = `ai-scope-${randomUUID()}`; accounts.push(id);
     await db.whatsAppAccount.create({ data: { id, sessions: { create: { id, localAuthPath: `/unused/${id}` } } } });
     const profile = await db.botProfile.create({ data: { whatsAppAccountId: id, kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Community' } });
-    await expect(assertAssistantScopeUsable(db, profile.id, id)).resolves.toBeUndefined();
+    await expect(assertAssistantProfileUsable(db, profile.id, id)).resolves.toBeUndefined();
     await expect(assertAssistantScopeUsable(db, undefined)).resolves.toBeUndefined();
-    await expect(assertAssistantScopeUsable(db, randomUUID(), id)).rejects.toThrow('AI scope is unavailable.');
+    await expect(assertAssistantProfileUsable(db, randomUUID(), id)).rejects.toThrow('AI profile is unavailable.');
   });
 });

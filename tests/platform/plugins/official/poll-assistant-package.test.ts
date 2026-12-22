@@ -11,6 +11,7 @@ import {
 import { pluginRegistryIndexSchema } from '../../../../src/platform/pluginRuntime/manager/pluginRegistryIndex';
 import {
   BUNDLED_OFFICIAL_PLUGINS,
+  HISTORICAL_CATALOG_SOURCES,
   OFFICIAL_CATALOG_PLUGINS,
   OFFICIAL_PLUGINS
 } from '../../../officialPluginsFixture';
@@ -22,8 +23,10 @@ const packageRoot = path.join(repoRoot, '.cache/official-plugin-tests/poll-assis
 
 describe('official.poll-assistant package integration', () => {
   it('registers as an official catalog plugin without becoming bundled', () => {
-    expect(OFFICIAL_PLUGINS).toContain(pollAssistantPlugin);
-    expect(OFFICIAL_CATALOG_PLUGINS).toContain(pollAssistantPlugin);
+    expect(HISTORICAL_CATALOG_SOURCES).toContain(pollAssistantPlugin);
+    const catalogEntry = OFFICIAL_CATALOG_PLUGINS.find(plugin => plugin.manifest.pluginId === pollAssistantPlugin.manifest.pluginId);
+    expect(catalogEntry?.manifest).toEqual(historicalManifest(pollAssistantPlugin.manifest));
+    expect(OFFICIAL_PLUGINS).toContain(catalogEntry);
     expect(BUNDLED_OFFICIAL_PLUGINS).not.toContain(pollAssistantPlugin);
     expect(pollAssistantPlugin.registerCommands).toBeTypeOf('function');
     expect(pollAssistantPlugin.registerCancellations).toBeTypeOf('function');

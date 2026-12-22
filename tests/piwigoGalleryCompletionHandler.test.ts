@@ -29,7 +29,7 @@ import {
   getDraft,
   saveDraft
 } from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
-import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { HistoricalPluginDataStore as MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { MockTransportAdapter } from './support/transportTypes';
 
 describe('Piwigo gallery upload-flow completion handler', () => {

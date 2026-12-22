@@ -224,15 +224,15 @@ describe('primary device management', () => {
     const read = (first: SlotInput, last: SlotInput) => fake({ slots: [first, spare, last] }).service.status();
     const moved = await read(source, target);
     expect(moved.slots[0]).toMatchObject({ movedTo: { androidUser: 0, app: 'business' }, takesAccount: false });
-    expect(moved.slots[1].takesAccount).toBe(false);
-    expect(moved.placement?.users[0].apps[0].refusal).toContain('previous registration');
-    expect((await read(source, { ...target, number: OTHER })).slots[0].movedTo).toBeUndefined();
-    expect((await read(source, { ...target, state: 'unknown' })).slots[0].movedTo).toBeUndefined();
+    expect(moved.slots[1]!.takesAccount).toBe(false);
+    expect(moved.placement?.users[0]!.apps[0]!.refusal).toContain('previous registration');
+    expect((await read(source, { ...target, number: OTHER })).slots[0]!.movedTo).toBeUndefined();
+    expect((await read(source, { ...target, state: 'unknown' })).slots[0]!.movedTo).toBeUndefined();
     const alone = await read(source, { ...target, state: 'logged-out' });
-    expect(alone.placement?.users[0].apps[0].refusal).toContain('reserved for sign-in');
+    expect(alone.placement?.users[0]!.apps[0]!.refusal).toContain('reserved for sign-in');
     const cleared = await read({ ...source, number: null, state: 'free' }, target);
-    expect(cleared.slots[0].takesAccount).toBe(true);
-    expect(cleared.slots[0].movedTo).toBeUndefined();
+    expect(cleared.slots[0]!.takesAccount).toBe(true);
+    expect(cleared.slots[0]!.movedTo).toBeUndefined();
     expect(cleared.slots[2]).toEqual(moved.slots[2]);
   });
 

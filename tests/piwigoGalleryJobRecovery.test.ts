@@ -39,7 +39,7 @@ import {
   saveAlbumAnnouncement,
   type NewGalleryUploadBatch
 } from '../.cache/official-plugin-tests/piwigo-gallery/src/store';
-import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { HistoricalPluginDataStore as MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { identityAddressResolution } from './identityAddressTestDouble';
 import { OidcClientCredentialsTokenProvider } from '../.cache/official-plugin-tests/piwigo-gallery/node_modules/@wabs/plugin-sdk/dist/client-credentials';
 import { FederatedTopomareGalleryPrincipalResolver } from '../.cache/official-plugin-tests/piwigo-gallery/src/topomarePrincipal';

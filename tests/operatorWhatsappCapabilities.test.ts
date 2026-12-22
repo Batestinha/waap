@@ -25,7 +25,8 @@ describe('account-specific WhatsApp controls', () => {
     const transport = { deleteChat: vi.fn(), voteInPoll: vi.fn().mockResolvedValue(true) };
     expect(chatOperationSchema.safeParse(vote).success).toBe(false);
     const clear = chatOperationSchema.parse({ ...vote, options: [] });
-    await expect(operateOperatorChat(transport, '12@lid', clear)).resolves.toEqual({ completed: true });
+    if (clear.kind !== 'message' || clear.action !== 'vote' || !clear.options) throw new Error('Expected a poll vote');
+    await expect(operateOperatorChat(transport, '12@lid', { ...vote, options: clear.options })).resolves.toEqual({ completed: true });
     expect(transport.voteInPoll).toHaveBeenCalledExactlyOnceWith('12@lid', vote.messageId, [], 1);
   });
 

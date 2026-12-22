@@ -23,14 +23,14 @@ describe('command interaction policy', () => {
     const legacy = resolveCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation', mutation: 'none', interaction: 'group_same_chat' });
     expect(legacy.interactionPolicy).toBeUndefined();
     expect(effectiveInteractionPolicy(legacy)).toEqual({ kind: 'guided', conversationAudience: 'invoking_chat', resultAudience: 'invoking_chat' });
-    expect(effectiveInteractionPolicy(resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_private_continuation' })))
+    expect(effectiveInteractionPolicy(resolveCommandMetadata({ plane: 'group_operation', mutation: 'none', interaction: 'group_private_continuation' })))
       .toEqual({ kind: 'guided', conversationAudience: 'requester', resultAudience: 'requester' });
-    expect(effectiveInteractionPolicy(resolveCommandMetadata({ plane: 'group_operation', interaction: 'group_ack_private_continuation' })))
+    expect(effectiveInteractionPolicy(resolveCommandMetadata({ plane: 'group_operation', mutation: 'none', interaction: 'group_ack_private_continuation' })))
       .toEqual({ kind: 'guided', conversationAudience: 'requester', resultAudience: 'invoking_chat' });
-    expect(effectiveInteractionPolicy(resolveCommandMetadata({ plane: 'group_operation', interaction: 'silent' })).kind).toBe('immediate');
+    expect(effectiveInteractionPolicy(resolveCommandMetadata({ plane: 'group_operation', mutation: 'none', interaction: 'silent' })).kind).toBe('immediate');
     const declared = resolveCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation', mutation: 'none', invocation: 'either', interactionPolicy: policy });
     expect(effectiveInteractionPolicy(declared)).toBe(policy);
-    expect(() => resolveCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation',
+    expect(() => resolveCommandMetadata({ pluginId: 'test.plugin', plane: 'group_operation', mutation: 'none',
       interactionPolicy: { ...policy, kind: 'long' } as unknown as CommandInteractionPolicy })).toThrow();
   });
 

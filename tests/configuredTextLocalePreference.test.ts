@@ -3,22 +3,21 @@ import type { PrismaClient } from '@prisma/client';
 import { I18nService } from '../src/platform/i18n/i18nService';
 import type { TranslationProviderInput } from '../src/platform/i18n/languagePackTranslation';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
-import { officialPluginInstallation } from './officialPluginInstallationsFixture';
-import { eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import { plannerManifest, plannerInstallation } from './fixtures/profileContract';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 function harness() {
-  // The archived plugin supplies the translation schema. Loader policy is tested separately.
-  vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue({ plugin: { manifest: eventsManifest } } as never);
+  // The test plugin supplies the translation schema. Loader policy is tested separately.
+  vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue({ plugin: { manifest: plannerManifest } } as never);
   vi.stubEnv('DATABASE_URL', 'postgresql://fixture:fixture@127.0.0.1:1/fixture');
   vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
   vi.stubEnv('SECRET_ENCRYPTION_KEY', '0'.repeat(64));
-  let stored = { id: 'config-1', botProfileId: 'scope-1', pluginId: 'official.community-events', updatedAt: new Date('2026-10-15'), configJson: eventsManifest.configSchema.parse({}) };
+  let stored = { id: 'config-1', botProfileId: 'scope-1', pluginId: 'fixture.planner', updatedAt: new Date('2026-10-15'), configJson: plannerManifest.configSchema.parse({}) };
   const provider = { name: 'test', translateBatch: vi.fn(async (input: TranslationProviderInput) => input.entries.map(entry => ({
     namespace: entry.namespace, key: entry.key, translated: entry.source, warnings: []
   }))) };
   const db = {
-    pluginInstallation: { findFirst: vi.fn(async () => officialPluginInstallation('official.community-events')) },
+    pluginInstallation: { findFirst: vi.fn(async () => plannerInstallation) },
     pluginInstance: {
       findMany: vi.fn(async () => [stored]),
       updateMany: vi.fn(async ({ data }: { data: { configJson: typeof stored.configJson } }) => { stored = { ...stored, ...data }; return { count: 1 }; })
@@ -39,7 +38,7 @@ describe('saved text when changing scope language', () => {
     expect(h.db.pluginInstance.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'config-1', updatedAt: new Date('2026-10-15') } }));
     expect(h.db.localePreference.upsert).toHaveBeenCalledTimes(1);
     const config = h.stored().configJson as { messages: { catalogs: Record<string, Record<string, string>> } };
-    expect(config.messages.catalogs.fr!['official.community-events.location.select']).toContain('{displayPlace}');
+    expect(config.messages.catalogs.fr!['fixture.planner.location.select']).toContain('{displayPlace}');
     h.provider.translateBatch.mockClear();
     await h.i18n.setLocalePreference('PROFILE', 'scope-1', 'fr');
     expect(h.provider.translateBatch).not.toHaveBeenCalled();

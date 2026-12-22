@@ -22,7 +22,7 @@ const english = (key: string, params: Record<string, unknown> = {}) =>
   (CORE_EN_MESSAGES[key.replace(/^core\./, '')] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? ''));
 
 function deps(inviteCode: string | null | Error) {
-  const sendText = vi.fn(async () => ({ messageId: 'm1' }));
+  const sendText = vi.fn(async (_dest: string, _text: string) => ({ messageId: 'm1' }));
   return {
     sendText,
     deps: {

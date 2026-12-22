@@ -34,6 +34,7 @@ database('Chats message search with PostgreSQL', () => {
     try {
       await db.jobRecord.deleteMany({ where: { id: localDeletion } });
       await db.sensitiveMessageSuppression.deleteMany({ where: { runtimeBindingId: { in: bindings } } });
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: { in: [...bindings, outsider] } } });
       await db.whatsAppAccount.deleteMany({ where: { id: { in: [...bindings, outsider] } } });
     } finally {
       await db.$disconnect();

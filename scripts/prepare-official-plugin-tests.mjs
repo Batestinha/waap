@@ -16,17 +16,23 @@ const environment = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE:
 const git = (cwd, args) => execFileSync('git', ['-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`,
   '-c', 'core.autocrlf=false', '-c', 'protocol.file.allow=never', ...args], { cwd, env: environment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 }).trim();
 
+// Use the same Git transport as this WAAP checkout. No credentials enter the lock.
+function authenticatedSource(url) {
+  let origin;
+  try { origin = git(root, ['remote', 'get-url', 'origin']); } catch { /* HTTPS for source archives. */ }
+  return origin?.startsWith('git@github.com:') ? url.replace('https://github.com/', 'git@github.com:') : url;
+}
+
 assert.equal(lock.schemaVersion, 1);
-// Source-only pins (12-09: Integration Manager 1.7.2 for the neutrality check) are checked out but not installed or packaged.
-assert.equal(lock.plugins.filter(plugin => !plugin.sourceOnly).length, 10);
+// Only executable fixtures need dependencies and a verified archive.
+assert.equal(lock.plugins.filter(plugin => !plugin.sourceOnly).length, 5);
 assert.equal(new Set(lock.plugins.map(plugin => plugin.directory)).size, lock.plugins.length);
 await mkdir(destination, { recursive: true });
 assert.equal((await lstat(destination)).isSymbolicLink(), false);
 for (const plugin of lock.plugins) {
   assert.match(plugin.directory, /^[a-z]+(?:-[a-z]+)*$/u);
   assert.equal(plugin.pluginId, `official.${plugin.directory}`);
-  const repositoryName = plugin.sourceOnly ? 'waap-plugin-' : 'wabp-plugin-';
-  assert.equal(plugin.repository, `https://github.com/Batestinha/${repositoryName}${plugin.directory}.git`);
+  assert.equal(plugin.repository, `https://github.com/Batestinha/waap-plugin-${plugin.directory}.git`);
   assert.match(plugin.commit, /^[a-f0-9]{40}$/u);
   assert.match(plugin.tree, /^[a-f0-9]{40}$/u);
   assert.match(plugin.packageLockSha256, /^[a-f0-9]{64}$/u);
@@ -41,7 +47,8 @@ for (const plugin of lock.plugins) {
   if (!hasHead) {
     const local = mirror && path.join(mirror, plugin.directory);
     const cached = local && await access(path.join(local, '.git')).then(() => true, () => false);
-    const source = cached ? pathToFileURL(local).href : plugin.repository;
+    if (!cached && environment.npm_config_offline === 'true') throw new Error('Missing offline fixture: ' + plugin.directory);
+    const source = cached ? pathToFileURL(local).href : authenticatedSource(plugin.repository);
     git(checkout, [...(cached ? ['-c', 'protocol.file.allow=always'] : []),
       'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', source, plugin.commit]);
     assert.equal(git(checkout, ['rev-parse', 'FETCH_HEAD']), plugin.commit);
@@ -64,37 +71,39 @@ for (const plugin of lock.plugins) {
   }
   console.log(`Prepared ${plugin.pluginId} ${plugin.version} at ${plugin.commit.slice(0, 12)}`);
 }
-assert.match(lock.registry.commit, /^[a-f0-9]{40}$/u);
-assert.equal(lock.registry.url, `https://raw.githubusercontent.com/Batestinha/waaps/${lock.registry.commit}/index.json`);
-const index = path.join(destination, 'index.json');
-let bytes;
-try { bytes = await readFile(index); } catch { /* First preparation. */ }
-if (!bytes && mirror) {
-  bytes = await readFile(path.join(mirror, 'index.json'));
-  assert.equal(hash(bytes), lock.registry.sha256);
-  await writeFile(index, bytes, { flag: 'wx' });
-}
-if (!bytes || hash(bytes) !== lock.registry.sha256) {
-  const response = await fetch(lock.registry.url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
-  assert.equal(response.status, 200);
-  const chunks = []; let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length; assert.ok(size <= 8 * 1024 * 1024, 'Registry fixture exceeds its byte budget');
-    chunks.push(chunk);
+if (!process.argv.includes('--sources-only')) {
+  assert.match(lock.registry.commit, /^[a-f0-9]{40}$/u);
+  assert.equal(lock.registry.url, `https://raw.githubusercontent.com/Batestinha/waaps/${lock.registry.commit}/index.json`);
+  const index = path.join(destination, 'index.json');
+  let bytes;
+  try { bytes = await readFile(index); } catch { /* First preparation. */ }
+  if (!bytes && mirror) {
+    bytes = await readFile(path.join(mirror, 'index.json'));
+    assert.equal(hash(bytes), lock.registry.sha256);
+    await writeFile(index, bytes, { flag: 'wx' });
   }
-  bytes = Buffer.concat(chunks);
+  if (!bytes || hash(bytes) !== lock.registry.sha256) {
+    assert.notEqual(environment.npm_config_offline, 'true', 'Missing offline registry fixture');
+    const response = await fetch(lock.registry.url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    assert.equal(response.status, 200);
+    const chunks = []; let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length; assert.ok(size <= 8 * 1024 * 1024, 'Registry fixture exceeds its byte budget');
+      chunks.push(chunk);
+    }
+    bytes = Buffer.concat(chunks);
+    assert.equal(hash(bytes), lock.registry.sha256);
+    await writeFile(index, bytes);
+  }
   assert.equal(hash(bytes), lock.registry.sha256);
-  await writeFile(index, bytes);
+  const npmCli = process.env.npm_execpath;
+  assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run this script through npm run test:fixtures');
+  execFileSync(process.execPath, [npmCli, 'exec', '--', 'tsx', 'scripts/prepare-official-plugin-test-archives.ts'], {
+    cwd: root, stdio: 'inherit', timeout: 300_000,
+    env: { ...environment, DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1',
+      SECRET_ENCRYPTION_KEY: '0'.repeat(64), BOT_ENV_FILE: '/dev/null' }
+  });
 }
-assert.equal(hash(bytes), lock.registry.sha256);
-const npmCli = process.env.npm_execpath;
-assert.ok(npmCli?.endsWith('npm-cli.js'), 'Run this script through npm run test:fixtures');
-execFileSync(process.execPath, [npmCli, 'exec', '--', 'tsx', 'scripts/prepare-official-plugin-test-archives.ts'], {
-  cwd: root, stdio: 'inherit', timeout: 300_000,
-  env: { ...environment, DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:1/fixture', REDIS_URL: 'redis://127.0.0.1:1',
-    SECRET_ENCRYPTION_KEY: '0'.repeat(64), BOT_ENV_FILE: '/dev/null' }
-});
-console.log('Official plugin integration inputs are ready outside the production bundle.');
 
 // Freeze the pre-adoption behavior for regression tests. Never ship this historical source in the runtime image.
 const revision = 'f80ebd38b061430ecf4e76484ec56c76ab8d608d';
@@ -112,9 +121,10 @@ catch {
   assert.equal((await lstat(repository)).isSymbolicLink(), false);
   try { git(repository, ['rev-parse', '--verify', object]); }
   catch {
+    assert.notEqual(environment.npm_config_offline, 'true', 'Missing offline WAAP history for the assistant fixture');
     // For shallow local clones use the caller's normal Git authentication.
     git(repository, ['init', '--quiet']);
-    git(repository, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', 'https://github.com/Batestinha/waap.git', revision]);
+    git(repository, ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--depth=1', authenticatedSource('https://github.com/Batestinha/waap.git'), revision]);
   }
 }
 assert.equal(git(repository, ['rev-parse', object]), tree);
@@ -154,3 +164,5 @@ for (const name of git(repository, ['ls-tree', '--name-only', tree]).split('\n')
   }
   await writeFile(target, contents, { flag: existing === undefined ? 'wx' : 'w' });
 }
+
+console.log('Official plugin integration inputs are ready outside the production bundle.');

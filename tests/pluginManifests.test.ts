@@ -1,3 +1,4 @@
+import { HistoricalI18n, HistoricalRouter } from './fixtures/historicalHost';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { BUNDLED_PLUGINS, PLUGIN_MANIFESTS } from '../src/platform/pluginRuntime/registry';
@@ -7,9 +8,24 @@ import { CommandRouter } from '../src/adminBot/router/commandRouter';
 import { registerHelpCommand } from '../src/adminBot/router/help';
 import { assertHelpCoverage } from '../src/adminBot/router/helpCoverage';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import { MemoryPluginDataStore } from './platform/plugins/official/testUtils';
+import { HistoricalPluginDataStore, MemoryPluginDataStore } from './platform/plugins/official/testUtils';
 import { assertAssistantCoverage } from '../src/platform/nlAssistant';
-import { OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_CONTROLS } from './officialPluginsFixture';
+import { HISTORICAL_CATALOG_SOURCES, OFFICIAL_PLUGINS, OFFICIAL_PLUGIN_CONTROLS } from './officialPluginsFixture';
+
+// Manifest discovery can register flows. Any attempt to start one or touch state fails the test.
+function unexpectedExecution(): never { throw new Error('Flow execution during command discovery'); }
+const registrationFlow = {
+  register() {}, registerDefinitionResolver() {}, registerPromptHandler() {},
+  workflowRuntimeBindingId: 'discovery',
+  get workflowRuns(): never { return unexpectedExecution(); },
+  ensureInitialPromptDelivered: unexpectedExecution, whenTransportReady: unexpectedExecution,
+  recoverActiveStepPrompts: unexpectedExecution, enqueueWorkflowRun: unexpectedExecution,
+  promptChoice: unexpectedExecution, cancelPromptBySubject: unexpectedExecution,
+  getLockedPromptLock: unexpectedExecution, acknowledgePromptLock: unexpectedExecution,
+  getPromptLockDecision: unexpectedExecution, recordPromptLockDecision: unexpectedExecution,
+  inspectIdentityFlowStart: unexpectedExecution, startFlowForIdentity: unexpectedExecution,
+  startPrivateContinuation: unexpectedExecution, getSessionSnapshot: unexpectedExecution, startFlow: unexpectedExecution
+};
 
 describe('plugin manifests', () => {
   it('declares valid installed plugin IDs and commands', () => {
@@ -139,7 +155,7 @@ describe('plugin manifests', () => {
   });
 
   it('gives every official command a localized feature, topic, and example', () => {
-    const router = new CommandRouter();
+    const router = new HistoricalRouter();
     const i18n = new I18nService();
     for (const plugin of OFFICIAL_PLUGINS) {
       plugin.registerCommands?.({
@@ -156,6 +172,29 @@ describe('plugin manifests', () => {
         manifest: plugin.manifest,
         dataStore: new MemoryPluginDataStore(),
         ephemeralStore: new MemoryPluginEphemeralStore(plugin.manifest.pluginId),
+        configFor: async () => ({}),
+        enabledFor: async () => true,
+        setConfig: async () => undefined,
+        enqueuePluginJob: async () => undefined
+      });
+    }
+
+    const historicalI18n = new HistoricalI18n();
+    for (const source of HISTORICAL_CATALOG_SOURCES) {
+      if (!('registerCommands' in source)) continue;
+      source.registerCommands?.({
+        router: router.forPlugin,
+        config: {
+          PIWIGO_GALLERY_DEFAULT_BASE_URL: 'https://gallery.example', TOPOMARE_OIDC_ISSUER: 'https://issuer.example',
+          TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'test', TOPOMARE_WABP_PROVIDER_NAMESPACE: 'host',
+          TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: 'gallery', topomareWabpGalleryServiceOidcClientSecret: 'fixture'
+        },
+        flowEngine: registrationFlow,
+        i18n: historicalI18n,
+        pluginId: source.manifest.pluginId,
+        manifest: source.manifest,
+        dataStore: new HistoricalPluginDataStore(),
+        ephemeralStore: new MemoryPluginEphemeralStore(source.manifest.pluginId),
         configFor: async () => ({}),
         enabledFor: async () => true,
         setConfig: async () => undefined,

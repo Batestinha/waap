@@ -921,39 +921,22 @@ describe('flow step resolution', () => {
     });
   });
 
-  it('keeps saved event answers with = through delivered menus and supports numbered choices and Back', async () => {
-    const { parseEventsConfig } = await import('../.cache/official-plugin-tests/community-events/src/config');
-    const { createEventFlowDefinition, eventEditFieldIds, eventFlowAnswers, eventInitialFlowData } = await import('../.cache/official-plugin-tests/community-events/src/flow');
-    const { eventsMessages } = await import('../.cache/official-plugin-tests/community-events/src/messages');
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-07-01T00:00:00Z'));
+  it('keeps saved answers through delivered menus, numbered choices and Back', async () => {
     const fixture = createChoiceFlowEngineFixture();
-    const original = parseEventsConfig({}).eventProfiles[0]!;
-    const profile = {
-      ...original,
-      questions: [...original.questions.map(question => question.key === 'style'
-        ? { ...question, type: 'choice' as const, choices: [{ id: 'sport', label: 'Sport' }, { id: 'trad', label: 'Trad' }] }
-        : question), { key: 'optional', type: 'choice' as const, prompt: 'Optional?', required: false, choices: [{ id: 'yes', label: 'Yes' }] }]
+    const flow: FlowDefinition = {
+      ...definition, navigationControls: true, initialStepId: 'date',
+      steps: {
+        date: { id: 'date', kind: 'text', prompt: 'Date', nextStepId: 'style',
+          navigation: { keep: { value: '2026-07-18', label: '18 July' } } },
+        style: { id: 'style', kind: 'choice', prompt: 'Style', backOptionPosition: 'last', nextStepId: 'confirm',
+          options: [{ label: 'Sport', value: 'sport' }, { label: 'Trad', value: 'trad' }],
+          navigation: { keep: { value: ['trad'], label: 'Trad' } } },
+        confirm: { id: 'confirm', kind: 'choice', prompt: 'Confirm?', backOptionPosition: 'last', options: [{ label: 'Yes', value: true }] }
+      }
     };
-    const prefill = {
-      spanKind: 'multi_day' as const,
-      answers: { place: 'Sintra', startDate: '2026-07-18', style: 'Trad' },
-      endLocalDate: '2026-07-20', endLocalTime: '18:45'
-    };
-    const eventT: typeof t = (key, params) => {
-      const source = eventsMessages[key as keyof typeof eventsMessages];
-      return source ? Object.entries(params ?? {}).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, String(value)), source) : t(key, params);
-    };
-    const initialData = eventInitialFlowData([profile], prefill, { timezone: 'Europe/Lisbon', locale: 'en', now: new Date() });
-    const editDefinition = createEventFlowDefinition({
-      t: eventT, profiles: [profile], prefill, initialData, askPrefilledQuestions: true,
-      // Since Community Events 0.20 an edit first asks what to change; "all" reviews every answer.
-      editFields: [eventEditFieldIds().all],
-      flowTypePrefix: 'official.community-events.update', timezone: 'Europe/Lisbon', locale: 'en', completeMessageKey: false
-    });
-    await fixture.engine.startFlow({ definition: editDefinition, message: message('/event edit'), initialData });
-    for (let index = 0; index < 3; index++) await fixture.engine.handleFlowInput(message('='), '=');
-    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
+    await fixture.engine.startFlow({ definition: flow, message: message('/edit') });
+    await fixture.engine.handleFlowInput(message('='), '=');
+    expect(fixture.session.stateJson.currentStepId).toBe('style');
     expect(fixture.flowPrompts.at(-1)?.optionsJson).toEqual([
       expect.objectContaining({ id: 'option-1', number: 1, label: 'Sport' }),
       expect.objectContaining({ id: 'option-2', number: 2, label: 'Trad' }),
@@ -967,23 +950,21 @@ describe('flow step resolution', () => {
       expect.objectContaining({ optionNumber: 4, valueJson: { id: 'core-flow-control-back', control: 'back' } })
     ]);
     await fixture.engine.handleFlowInput(message('4'), '4');
-    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-startDate');
+    expect(fixture.session.stateJson.currentStepId).toBe('date');
     await fixture.engine.handleFlowInput(message('='), '=');
-    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
+    expect(fixture.session.stateJson.currentStepId).toBe('style');
     await fixture.engine.handleFlowInput(message('1'), '1');
-    expect(fixture.session.stateJson.data['q-climbing-style']).toEqual(['sport']);
+    expect(fixture.session.stateJson.data['style']).toEqual(['sport']);
     await fixture.engine.handleFlowInput(message('/back'), '/back');
-    expect(fixture.session.stateJson.currentStepId).toBe('q-climbing-style');
-    for (let index = 0; index < 4; index++) await fixture.engine.handleFlowInput(message('='), '=');
-    expect(fixture.session.stateJson.currentStepId).toBe('confirm-climbing');
+    expect(fixture.session.stateJson.currentStepId).toBe('style');
+    await fixture.engine.handleFlowInput(message('='), '=');
+    expect(fixture.session.stateJson.currentStepId).toBe('confirm');
     expect(fixture.flowPrompts.at(-1)?.optionsJson[0]).toMatchObject({ number: 1, label: 'Yes' });
     await fixture.engine.handleFlowInput(message('='), '=');
     expect(fixture.session.status).toBe(FlowSessionStatus.ACTIVE);
     await fixture.engine.handleFlowInput(message('1'), '1');
     expect(fixture.session.status).toBe(FlowSessionStatus.COMPLETED);
-    expect(eventFlowAnswers({ state: fixture.session.stateJson } as never, profile, 'Europe/Lisbon')).toMatchObject({
-      spanKind: 'multi_day', answers: prefill.answers, endLocalDate: '2026-07-20', endLocalTime: '18:45'
-    });
+    expect(fixture.session.stateJson.data).toMatchObject({ date: '2026-07-18', style: ['trad'] });
   });
 
   it('consumes a locked Go back control without invoking business handlers', async () => {

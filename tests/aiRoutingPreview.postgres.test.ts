@@ -45,9 +45,9 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
       configJson: { enabled: true, model: { provider: 'openai' } } } });
     await db.bot.create({ data: { id: owner, name: 'Test', whatsAppAccountId: account,
       units: { create: { id: unit, kind: 'BOT', name: 'Self' } }, routes: { create: { surface: 'self', profileId: scope } } } });
-    const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, unitId: scope, ...direction }, now);
-    await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', unitId: scope })).rejects.toMatchObject({ statusCode: 404 });
-    await expect(aiRoutingPreview(db, { unitId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
+    const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, profileId: scope, ...direction }, now);
+    await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', profileId: scope })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(aiRoutingPreview(db, { profileId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');
     const usage = await db.assistantModelUsage.count(), quota = await db.pluginQuotaUsage.count();
     const cloudRow = await db.assistantModelAccount.create({ data: { id: cloud, label: 'Cloud account', provider: 'openai', accessType: 'api',
       model: cloud, position: 0, health: 'ready', encryptedCredential: 'test-secret-marker' } });

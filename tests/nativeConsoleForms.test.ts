@@ -170,6 +170,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('durable incoming fo
       await db.outboxMessage.update({ where: { dedupeKey: key }, data: { status: 'SENT' } });
       expect((await formStates(db, id, chat, [waMsgId])).get(waMsgId)).toBe('submitted');
     } finally {
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: id } });
       await db.whatsAppAccount.deleteMany({ where: { id } });
       await db.$disconnect();
     }

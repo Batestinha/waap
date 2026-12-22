@@ -5,7 +5,6 @@ import { BotProfileKind } from '@prisma/client';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { pluginConfigurationPermissionActions, resolveLocalizedTextTree } from '../packages/plugin-sdk/src/configuration';
 import {
   assertAllowedBind,
@@ -28,7 +27,6 @@ import {
   durableDismantleResultComplete
 } from '../src/platform/operatorConsole/operationsService';
 import { runtimeBridgeErrorMessage } from '../src/platform/operatorConsole/runtimeBridgeClient';
-import { publishEventCalendarFromOperator } from '../.cache/official-plugin-tests/community-events/src/eventCalendarPublication';
 import { OPERATOR_CONSOLE_ACTIONS } from '../src/platform/operatorConsole/actionDefinitions';
 import { OperatorConsoleAccountRuntimeService } from '../src/platform/operatorConsole/accountRuntimeService';
 import { ControlCatalogService } from '../src/platform/operatorConsole/controlCatalog';
@@ -45,37 +43,13 @@ import { AccountManager } from '../src/platform/governance/accounts/accountManag
 import { loadRuntimeEnv } from '../src/platform/config/env';
 import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import { ScopeDuplicationService } from '../src/platform/governance/scopes/scopeDuplicationService';
-import { createPluginDatabaseRegistry, migratePluginDatabases } from './fixtures/historicalDatabase';
 import { readableDisplayNameForRecord } from '../src/platform/operatorConsole/client/src/components/value';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH } from '../src/platform/chatArchive/chatArchiveHtmlEnhancement';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
-import {
-  DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE,
-  DEFAULT_EVENT_EDIT_ANNOUNCEMENT_TEMPLATE,
-  DEFAULT_EVENT_WEATHER_TEMPLATE,
-  parseEventsConfig
-} from '../.cache/official-plugin-tests/community-events/src/config';
-import {
-  eventAttendanceLifecycleRequest,
-  eventAttendanceSnapshotSha256
-} from '../.cache/official-plugin-tests/community-events/src/attendanceLifecycle';
-import { EVENTS_PLUGIN_ID, eventsDatabases, eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
-import type { PollAssistantLifecycleSnapshot } from '../.cache/official-plugin-tests/poll-assistant/src/lifecycleServiceApi';
-import {
-  eventsDatabase,
-  getEvent,
-  insertEvent,
-  recordCalendarPublicationStatus,
-  type NewStoredEventRecord,
-  type StoredEventRecord
-} from '../.cache/official-plugin-tests/community-events/src/store';
-import { EventsConsoleOperations } from '../.cache/official-plugin-tests/community-events/src/consoleOperations';
-import { sendGroupHistoryPlugin } from '../.cache/official-plugin-tests/send-group-history/src';
-import { parseSendGroupHistoryConfig } from '../.cache/official-plugin-tests/send-group-history/src/config';
-import { historicalManifest } from './fixtures/historicalHost';
+import { plannerManifest, plannerInstallation } from './fixtures/profileContract';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
-import { consoleUnitFixture, historicalConsolePlugin, installEventsConsoleFixture } from './eventsConsoleFixture';
+import { consoleUnitFixture, installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 /** The shared plugin operation route's service call, as the removed per-plugin service methods made it. */
@@ -1323,7 +1297,7 @@ describe('operator console', () => {
 
   it('preserves declared permissions and authored wording when event profiles are patched', async () => {
     vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue({
-      plugin: { manifest: historicalManifest(eventsManifest) }
+      plugin: { manifest: plannerManifest }
     } as never);
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
@@ -1346,7 +1320,7 @@ describe('operator console', () => {
       localePreference: { findUnique: vi.fn(async () => null) },
       pluginInstallation: {
         findMany: vi.fn(async () => [{
-          ...officialPluginInstallation('official.community-events')
+          ...plannerInstallation
         }])
       },
       runtimeBinding: {
@@ -1396,95 +1370,17 @@ describe('operator console', () => {
       configurationActionQuietMs: 0,
       configurationActionMaxWaitMs: 0
     });
-    const eventProfiles = [{
-      id: 'night-climb',
-      label: 'Night Climb',
-      permissionSuffix: 'night-climb',
-      allowScopeMemberCreation: false,
-      announcementGroupWid: '',
-      optionalPromptSuffix: '',
-      startsAtDateQuestionKey: 'startDate',
-      startsAtTimeQuestionKey: 'startTime',
-      startTimeAgreement: {
-        enabled: false,
-        voterDisclosure: 'named',
-        bandVotingWindowMinutes: 45,
-        exactTimeVotingWindowMinutes: 20
-      },
-      location: {
-        source: 'question',
-        questionKey: 'place'
-      },
-      questions: [
-        { key: 'startDate', prompt: 'Date', type: 'date', required: true, choices: [] },
-        { key: 'startTime', prompt: 'Time', type: 'time', required: true, choices: [] },
-        { key: 'place', prompt: 'Where', type: 'text', required: true, choices: [] }
-      ],
-      poll: {
-        titleTemplate: '{profileLabel} {place} {weekday}',
-        responseClasses: [{ id: 'going', label: 'Going', includeInEventGroup: true, includeInAttendanceCount: true }],
-        options: [{ id: 'going', label: 'Going', responseClassId: 'going' }],
-        allowMultipleAnswers: false,
-        closeOffsetHoursBeforeStart: 8
-      },
-      group: {
-        titleTemplate: '{profileLabel} {weekday}',
-        cleanupOffsetHoursAfterEnd: 48
-      },
-      eventGroupHint: {
-        template: '{creatorDisplayName} created {groupDisplayName}. Tap this link to join: {groupJoinUrl}',
-        sendForUnplannedEvents: true,
-        sendForPlannedEvents: false,
-        sendForAdoptedEvents: false
-      },
-      calendar: {
-        calendarId: 'events',
-        durationMinutes: 120
-      }
-    }];
+    const eventProfiles = [{ id: 'night-climb', label: 'Night Climb', permissionSuffix: 'night-climb' }];
 
-    const response = await service.patchControl('plugin.official.community-events.eventProfiles', {
+    const response = await service.patchControl('plugin.fixture.planner.eventProfiles', {
       value: eventProfiles,
       runtimeBindingId: 'runtime-1',
       profileId: 'scope-1'
     });
 
-    const expectedProfile = eventProfiles[0]!;
-    expect(resolveLocalizedTextTree(response.effectiveValue, 'en')).toEqual([{
-      ...expectedProfile,
-      textVersion: 1,
-      startTimeAgreement: {
-        enabled: false,
-        voterDisclosure: 'named',
-        bandVotingWindowMinutes: 45,
-        exactTimeVotingWindowMinutes: 20,
-        candidateTimes: {
-          morning: ['06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30'],
-          afternoon: ['12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00', '17:30'],
-          evening: ['18:00', '18:30', '19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30', '23:00', '23:30']
-        }
-      },
-      eventEditAnnouncement: {
-        enabled: false,
-        template: DEFAULT_EVENT_EDIT_ANNOUNCEMENT_TEMPLATE
-      },
-      calendar: {
-        ...expectedProfile.calendar,
-        hint: {
-          enabled: false,
-          template: DEFAULT_EVENT_CALENDAR_HINT_TEMPLATE
-        }
-      },
-      weather: {
-        enabled: false,
-        sendOnPollClose: true,
-        sendDaily: false,
-        sendAtLocalTime: '07:00',
-        template: DEFAULT_EVENT_WEATHER_TEMPLATE
-      }
-    }]);
+    expect(resolveLocalizedTextTree(response.effectiveValue, 'en')).toEqual(eventProfiles);
     const persisted = (pluginInstance as { configJson: unknown }).configJson;
-    expect(pluginConfigurationPermissionActions(eventsManifest.configuration, persisted)).toContain('events.create.night-climb');
+    expect(pluginConfigurationPermissionActions(plannerManifest.configuration, persisted)).toContain('events.create.night-climb');
     expect(db.pluginInstance.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         configJson: expect.objectContaining({
@@ -1493,7 +1389,7 @@ describe('operator console', () => {
       })
     }));
 
-    await service.patchControl('plugin.official.community-events.eventProfiles', {
+    await service.patchControl('plugin.fixture.planner.eventProfiles', {
       value: [{ ...eventProfiles[0], label: 'Night Climb Updated' }],
       runtimeBindingId: 'runtime-1',
       profileId: 'scope-1'
@@ -1503,10 +1399,10 @@ describe('operator console', () => {
     finishFirstRecovery?.();
     await vi.waitFor(() => expect(runPluginConfigurationAction).toHaveBeenCalledTimes(2));
     const fieldEdit = { runtimeBindingId: 'runtime-1', profileId: 'scope-1', fieldPath: [0, 'label', '$text', 'en'], expectedValue: 'Night Climb Updated', value: 'Saved field edit' };
-    await service.patchControl('plugin.official.community-events.eventProfiles', fieldEdit);
-    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, value: 'Stale edit' })).rejects.toThrow('edited elsewhere');
-    await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, fieldPath: ['__proto__', 'polluted'] })).rejects.toThrow();
-    const controlId = 'plugin.official.community-events.eventProfiles';
+    await service.patchControl('plugin.fixture.planner.eventProfiles', fieldEdit);
+    await expect(service.patchControl('plugin.fixture.planner.eventProfiles', { ...fieldEdit, value: 'Stale edit' })).rejects.toThrow('edited elsewhere');
+    await expect(service.patchControl('plugin.fixture.planner.eventProfiles', { ...fieldEdit, fieldPath: ['__proto__', 'polluted'] })).rejects.toThrow();
+    const controlId = 'plugin.fixture.planner.eventProfiles';
     const scope = { runtimeBindingId: 'runtime-1', profileId: 'scope-1' };
     const label = () => (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
     expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
@@ -1521,9 +1417,9 @@ describe('operator console', () => {
     expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
     service.stopBackgroundWork();
     pluginInstance = undefined;
-    const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', profileId: 'scope-1' });
+    const initial = await service.controlValue('plugin.fixture.planner.eventProfiles', { runtimeBindingId: 'runtime-1', profileId: 'scope-1' });
     const initialLabel = (initial.effectiveValue as Array<{ label: { $text: Record<string, string> } }>)[0]!.label.$text.en;
-    await service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: initialLabel, value: 'First saved label' });
+    await service.patchControl('plugin.fixture.planner.eventProfiles', { ...fieldEdit, expectedValue: initialLabel, value: 'First saved label' });
     expect((pluginInstance as unknown as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text.en).toBe('First saved label');
   }, 30_000);
 
@@ -2340,8 +2236,7 @@ describe('operator console', () => {
           scopeName: 'Grupo de ensaio',
           groupId: 'group-1',
           groupWid: '120363425818396328@g.us',
-          groupDisplayName: 'Grupo de ensaio',
-          roleName: 'member'
+          groupDisplayName: 'Grupo de ensaio'
         }],
         botContact: true
       }]
@@ -2526,655 +2421,6 @@ describe('operator console', () => {
         })
       ]
     });
-  });
-
-  it('serves scoped calendar subscriptions and publishes through the selected runtime', async () => {
-    const repoRoot = makeTempDir();
-    await migratePluginDatabases({
-      rootDir: repoRoot,
-      whatsAppAccountId: 'account-1',
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
-    });
-    const calendarPath = path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics');
-    mkdirSync(path.dirname(calendarPath), { recursive: true });
-    writeFileSync(calendarPath, 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', 'utf8');
-    const fetchMock = vi.fn(async (url: URL, _init?: RequestInit) => {
-      if (url.pathname === '/internal/runtime/status') {
-        return new Response(JSON.stringify(runtimeBridgeStatusFixture('session-1', 'runtime-1', 'account-1')));
-      }
-      const publication = {
-        enabled: true, attempted: true, ok: true, generation: 1,
-        endpointUrl: 'workspace-connector', feedId: 'events', label: 'Events Feed',
-        updatedAt: '2026-07-12T12:00:00.000Z'
-      };
-      const registry = createPluginDatabaseRegistry({
-        rootDir: repoRoot, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID,
-        declarations: eventsDatabases
-      });
-      try {
-        recordCalendarPublicationStatus(eventsDatabase(registry), {
-          scopeId: 'scope-1', calendarId: 'events', generation: 1,
-          generatedAt: publication.updatedAt, generatedEventCount: 0, publication
-        });
-      } finally {
-        registry.closeAll();
-      }
-      return new Response(JSON.stringify({ ok: true, result: publication }));
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
-    const climbingProfile = eventsConfig.eventProfiles[0]!;
-    const manager = {
-      resolveConfig: vi.fn(async () => ({
-        config: {
-          ...eventsConfig,
-          calendars: [{
-            ...eventsConfig.calendars[0]!,
-            subscriptionToken: 'calendar-token',
-            publication: {
-              enabled: true,
-              endpointUrl: 'https://receiver.example/calendar/publish',
-              secretFieldName: 'bot_secret',
-              feedId: 'events-published',
-              label: 'Events Feed'
-            }
-          }],
-          eventProfiles: [climbingProfile]
-        }
-      })),
-      configure: vi.fn(async () => undefined)
-    };
-    installEventsConsoleFixture(manager);
-    const db = {
-      unit: consoleUnitFixture(),
-      botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
-      runtimeBinding: {
-        findUnique: vi.fn(async () => ({
-          id: 'runtime-1',
-          whatsAppSessionId: 'session-1',
-          whatsAppAccountId: 'account-1',
-          envFile: '.env.selected-calendar-runtime'
-        }))
-      },
-      waIdentity: {
-        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
-      },
-      auditLog: {
-        create: vi.fn(async () => ({}))
-      }
-    };
-    const operations = new OperatorConsoleOperationsService(
-      db as never,
-      appConfig({
-        WHATSAPP_ACCOUNT_ID: 'operator-console',
-        PLUGIN_DATABASE_DIR: repoRoot,
-        piwigoCalendarPublicationSecret: 'secret'
-      }),
-      repoRoot,
-      {
-        publicOrigin: 'https://console.example.test',
-        identityAddresses: operatorConsoleIdentityAddresses(),
-        runtimeBridgeTarget: () => ({
-          whatsAppSessionId: 'session-1', runtimeBindingId: 'runtime-1', whatsAppAccountId: 'account-1',
-          appBaseUrl: 'http://calendar-runtime:3000', token: 'calendar-bridge-token'
-        })
-      }
-    );
-
-    await expect(pluginCall(operations, 'official.community-events', 'eventsCalendarSubscriptionInfo', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' })).resolves.toMatchObject({
-      calendarId: 'events',
-      tokenConfigured: true,
-      url: 'https://console.example.test/api/v1/plugins/official.community-events/calendar/runtime-1/scope-1/events.ics?token=calendar-token',
-      exportStatus: {
-        generatedEventCount: 0,
-        icsFileUpdatedAt: expect.any(String)
-      },
-      publication: {
-        enabled: true,
-        configured: true
-      }
-    });
-    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
-      .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { unitId: 'scope-empty', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'calendar-token' }))
-      .resolves.toMatchObject({ mimeType: 'text/calendar; charset=utf-8', body: expect.stringContaining('BEGIN:VCALENDAR') });
-    expect(existsSync(path.join(
-      repoRoot,
-      'account-1',
-      'official.community-events',
-      'calendar-exports',
-      'calendar',
-      'scope-empty',
-      'events.ics'
-    ))).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    await expect(operations.pluginCalendarSubscriptionDocument('official.community-events', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }, { token: 'wrong' }))
-      .rejects.toMatchObject({ statusCode: 403 });
-    await expect(pluginCall(operations, 'official.community-events', 'rotateEventsCalendarSubscriptionToken', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
-      .resolves.toMatchObject({ tokenConfigured: true, url: expect.stringContaining('token=') });
-    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', { unitId: 'scope-1', calendarId: 'events', runtimeBindingId: 'runtime-1' }))
-      .resolves.toMatchObject({
-        publication: {
-          enabled: true,
-          configured: true,
-          endpointUrl: 'workspace-connector',
-          feedId: 'events',
-          label: 'Events Feed',
-          updatedAt: '2026-07-12T12:00:00.000Z'
-        }
-      });
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      new URL('http://calendar-runtime:3000/internal/admin/actions/official.community-events.publishCalendar'),
-      expect.objectContaining({
-        method: 'POST',
-        headers: expect.objectContaining({ 'x-wa-bot-admin-token': 'calendar-bridge-token' }),
-        body: JSON.stringify({ unitId: 'scope-1', calendarId: 'events' })
-      })
-    );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(PluginStoreService.prototype.consolePlugin).toHaveBeenCalledWith(EVENTS_PLUGIN_ID, expect.objectContaining({
-      runtimeBindingId: 'runtime-1',
-      whatsAppAccountId: 'account-1'
-    }));
-    expect(manager.configure).toHaveBeenCalledWith('official.community-events', 'scope-1', expect.objectContaining({
-      calendars: [expect.objectContaining({
-        id: 'events',
-        subscriptionToken: expect.any(String)
-      })]
-    }));
-  });
-
-  it('fails closed without overwriting a calendar when its authoritative event schema is unavailable', async () => {
-    const repoRoot = makeTempDir();
-    const calendarPath = path.join(
-      repoRoot,
-      'account-1',
-      'official.community-events',
-      'calendar-exports',
-      'calendar',
-      'scope-1',
-      'events.ics'
-    );
-    mkdirSync(path.dirname(calendarPath), { recursive: true });
-    writeFileSync(calendarPath, 'SENTINEL-CALENDAR', 'utf8');
-    const databaseOptions = {
-      rootDir: repoRoot, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases
-    };
-    const writer = createPluginDatabaseRegistry(databaseOptions);
-    eventsDatabase(writer).exec('PRAGMA user_version = 0;');
-    writer.closeAll();
-    const operations = new EventsConsoleOperations({
-      openDatabases: () => createPluginDatabaseRegistry({ ...databaseOptions, readOnly: true })
-    } as never);
-    const refresh = operations as unknown as {
-      renderEventsCalendarDocumentState(
-        context: {
-          runtimeBindingId: string;
-          whatsAppSessionId: string;
-          whatsAppAccountId: string;
-        },
-        config: ReturnType<typeof parseEventsConfig>,
-        unitId: string,
-        calendarId: string
-      ): Promise<unknown>;
-    };
-
-    await expect(refresh.renderEventsCalendarDocumentState(
-      {
-        runtimeBindingId: 'runtime-1',
-        whatsAppSessionId: 'session-1',
-        whatsAppAccountId: 'account-1'
-      },
-      parseEventsConfig({ enabled: true, timezone: 'UTC' }),
-      'scope-1',
-      'events'
-    )).rejects.toThrow(/no such table/i);
-    expect(readFileSync(calendarPath, 'utf8')).toBe('SENTINEL-CALENDAR');
-  });
-
-  it('assigns unresolved event calendar ownership idempotently and rejects conflicting reassignment', async () => {
-    const { operations, repoRoot } = await legacyOperatorCalendarOwnershipHarness([
-      'evt-calendar-assignment'
-    ]);
-
-    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      unitId: 'scope-1',
-      eventId: 'evt-calendar-assignment',
-      runtimeBindingId: 'runtime-1',
-      calendarId: 'events',
-      confirm: true
-    })).resolves.toMatchObject({
-      ok: true,
-      eventId: 'evt-calendar-assignment',
-      calendarId: 'events',
-      changed: true,
-      unresolvedCount: 0,
-      publications: [expect.objectContaining({ calendarId: 'events' })]
-    });
-    expect(readOperatorCalendarOwnershipEvent(repoRoot, 'evt-calendar-assignment')).toMatchObject({
-      calendarId: 'events',
-      calendarOwnershipStatus: 'assigned'
-    });
-
-    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      unitId: 'scope-1',
-      eventId: 'evt-calendar-assignment',
-      runtimeBindingId: 'runtime-1',
-      calendarId: 'events',
-      confirm: true
-    })).resolves.toMatchObject({
-      changed: false,
-      unresolvedCount: 0
-    });
-
-    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      unitId: 'scope-1',
-      eventId: 'evt-calendar-assignment',
-      runtimeBindingId: 'runtime-1',
-      calendarId: null,
-      confirm: true
-    })).rejects.toMatchObject({
-      statusCode: 409,
-      message: 'Event calendar ownership is already resolved and immutable.'
-    });
-  });
-
-  it('supports intentional no-calendar ownership and blocks publication until every legacy event is resolved', async () => {
-    const { operations, repoRoot } = await legacyOperatorCalendarOwnershipHarness([
-      'evt-calendar-none',
-      'evt-calendar-pending'
-    ]);
-
-    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', {
-      unitId: 'scope-1',
-      calendarId: 'events',
-      runtimeBindingId: 'runtime-1'
-    })).rejects.toThrow(
-      'Calendar publication for scope scope-1 is blocked until authoritative ownership is assigned'
-    );
-
-    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      unitId: 'scope-1',
-      eventId: 'evt-calendar-none',
-      runtimeBindingId: 'runtime-1',
-      calendarId: null,
-      confirm: true
-    })).resolves.toMatchObject({
-      changed: true,
-      calendarId: null,
-      unresolvedCount: 1,
-      publications: []
-    });
-    expect(readOperatorCalendarOwnershipEvent(repoRoot, 'evt-calendar-none')).toMatchObject({
-      calendarId: null,
-      calendarOwnershipStatus: 'none'
-    });
-
-    await expect(pluginCall(operations, 'official.community-events', 'publishEventsCalendar', {
-      unitId: 'scope-1',
-      calendarId: 'events',
-      runtimeBindingId: 'runtime-1'
-    })).rejects.toThrow('evt-calendar-pending');
-
-    await expect(pluginCall(operations, 'official.community-events', 'assignOfficialEventCalendarOwnership', {
-      unitId: 'scope-1',
-      eventId: 'evt-calendar-pending',
-      runtimeBindingId: 'runtime-1',
-      calendarId: 'events',
-      confirm: true
-    })).resolves.toMatchObject({
-      changed: true,
-      unresolvedCount: 0,
-      publications: [expect.objectContaining({ calendarId: 'events' })]
-    });
-    await expect(pluginCall(operations, 'official.community-events', 'eventsCalendarSubscriptionInfo', {
-      unitId: 'scope-1',
-      calendarId: 'events',
-      runtimeBindingId: 'runtime-1'
-    })).resolves.toMatchObject({
-      calendarId: 'events',
-      exportStatus: { generatedEventCount: 1 }
-    });
-
-    const feed = readFileSync(path.join(
-      repoRoot,
-      'account-1',
-      'official.community-events',
-      'calendar-exports',
-      'calendar',
-      'scope-1',
-      'events.ics'
-    ), 'utf8');
-    expect(feed).toContain('evt-calendar-pending@official.community-events.whatsapp-bot-platform');
-    expect(feed).not.toContain('evt-calendar-none@official.community-events.whatsapp-bot-platform');
-  });
-
-  it('marks only exact active adopted child groups as lifecycle completion options', async () => {
-    const repoRoot = makeTempDir();
-    await migratePluginDatabases({
-      rootDir: repoRoot,
-      whatsAppAccountId: 'account-1',
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
-    });
-    const eventRegistry = createPluginDatabaseRegistry({
-      rootDir: repoRoot,
-      whatsAppAccountId: 'account-1',
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases
-    });
-    try {
-      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
-        id: 'evt-incomplete-adoption',
-        origin: 'adopted_group',
-        groupLifecycleStatus: 'poll_closed',
-        pollWaMsgId: undefined,
-        subgroupChatId: 'event-group@g.us'
-      }));
-      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
-        id: 'evt-other-profile',
-        profileId: 'walking',
-        origin: 'adopted_group',
-        groupLifecycleStatus: 'poll_closed',
-        pollWaMsgId: undefined,
-        subgroupChatId: 'event-group@g.us'
-      }));
-      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
-        id: 'evt-completed',
-        origin: 'adopted_group',
-        eventStatus: 'completed',
-        groupLifecycleStatus: 'cleaned',
-        pollWaMsgId: undefined,
-        subgroupChatId: 'normal-group@g.us'
-      }));
-    } finally {
-      eventRegistry.closeAll();
-    }
-
-    const defaultEventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
-    const manager = {
-      resolveConfig: vi.fn(async () => ({
-        config: {
-          ...defaultEventsConfig,
-          eventProfiles: defaultEventsConfig.eventProfiles.map((profile) => profile.id === 'climbing'
-            ? { ...profile, announcementGroupWid: 'announce@g.us' }
-            : profile)
-        }
-      }))
-    };
-    installEventsConsoleFixture(manager);
-    const db = {
-      ...runtimeBindingDb({
-        runtimeBindingId: 'runtime-1',
-        whatsAppSessionId: 'session-1',
-        whatsAppAccountId: 'account-1',
-        envFile: null
-      }),
-      botProfile: {
-        findFirst: vi.fn(async () => ({ id: 'scope-1' }))
-      },
-      unit: { ...consoleUnitFixture(), findMany: vi.fn(async () => [{ rootChatId: 'community@g.us', name: 'Community' }]) },
-      outboxMessage: { findMany: vi.fn(async () => []) },
-      unitChat: { findMany: vi.fn(async () => [{ unitId: 'community-unit', chatId: 'community@g.us' }]) },
-      groupRegistry: {
-        findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & Maré' })),
-        findUnique: vi.fn(async () => ({ chatId: 'announce@g.us', displayName: 'Announcements' })),
-        findMany: vi.fn(async ({ where }: { where: { chatProfiles?: unknown } }) => where.chatProfiles ?
-          [{ chatId: 'community@g.us', displayName: 'Community', chatProfiles: [{ botProfileId: 'scope-1' }], communityMetadata: { isCommunity: true } }] : [
-          {
-            chatId: 'event-group@g.us',
-            displayName: 'Friday event',
-            communityMetadata: { isCommunityAnnounce: false }
-          },
-          {
-            chatId: 'normal-group@g.us',
-            displayName: 'Available child group',
-            communityMetadata: { isCommunityAnnounce: false }
-          }
-        ])
-      },
-      waMessageSearchDocument: {
-        findMany: vi.fn(async () => [])
-      }
-    };
-    const operations = new OperatorConsoleOperationsService(
-      db as never,
-      appConfig({
-        WHATSAPP_ACCOUNT_ID: 'operator-console',
-        PLUGIN_DATABASE_DIR: repoRoot
-      }),
-      repoRoot,
-      { identityAddresses: operatorConsoleIdentityAddresses() }
-    );
-
-    await expect(pluginCall(operations, 'official.community-events', 'officialEventsAdoptionOptions', {
-      unitId: 'scope-1',
-      profileId: 'climbing',
-      runtimeBindingId: 'runtime-1'
-    })).resolves.toMatchObject({
-      groupOptions: [
-        {
-          value: 'event-group@g.us',
-          label: 'Friday event',
-          eventId: 'evt-incomplete-adoption'
-        },
-        {
-          value: 'normal-group@g.us',
-          label: 'Available child group'
-        }
-      ]
-    });
-  });
-
-  it('reports Poll Assistant attendance snapshots in Community Events vote counts', async () => {
-    const repoRoot = makeTempDir();
-    await migratePluginDatabases({
-      rootDir: repoRoot,
-      whatsAppAccountId: 'account-1',
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
-    });
-    const event = operatorCalendarEventFixture({
-      id: 'evt-poll-assistant-summary',
-      groupLifecycleStatus: 'poll_closed',
-      pollGeneration: 1,
-      closedAt: '2026-07-11T00:31:00.000Z',
-      pollOptions: [
-        { id: 'going', label: 'Going', responseClassId: 'attending' },
-        { id: 'ride', label: 'Needs a ride', responseClassId: 'not_attending' }
-      ],
-      responseClasses: [
-        { id: 'attending', label: 'Attending', includeInEventGroup: true, includeInAttendanceCount: true },
-        { id: 'not_attending', label: 'Not attending', includeInEventGroup: false, includeInAttendanceCount: false }
-      ]
-    });
-    const request = eventAttendanceLifecycleRequest({
-      eventId: event.id,
-      generation: 1,
-      groupWid: event.groupWid!,
-      question: event.pollQuestion!,
-      options: event.pollOptions,
-      allowMultipleAnswers: false,
-      closeAt: event.closeAt
-    });
-    const snapshot: PollAssistantLifecycleSnapshot = {
-      schemaVersion: 1,
-      sourcePluginId: EVENTS_PLUGIN_ID,
-      sourceIdempotencyKey: request.sourceIdempotencyKey,
-      groupWid: event.groupWid!,
-      pollId: request.definition.id,
-      roundId: 'round-poll-assistant-summary',
-      pollWaMessageId: event.pollWaMsgId!,
-      cutoffAt: event.closeAt,
-      finalizedAt: '2026-07-11T00:31:00.000Z',
-      ballots: [
-        {
-          voterIdentityId: 'identity-one',
-          voterWid: 'one@c.us',
-          selectedOptionIds: ['going'],
-          sourceWaMessageId: 'vote-one',
-          interactedAt: '2026-07-10T20:00:00.000Z',
-          receivedAt: '2026-07-10T20:00:01.000Z'
-        },
-        {
-          voterIdentityId: 'identity-two',
-          voterWid: 'two@c.us',
-          selectedOptionIds: ['ride'],
-          sourceWaMessageId: 'vote-two',
-          interactedAt: '2026-07-10T20:01:00.000Z',
-          receivedAt: '2026-07-10T20:01:01.000Z'
-        }
-      ]
-    };
-    const registry = createPluginDatabaseRegistry({
-      rootDir: repoRoot,
-      whatsAppAccountId: 'account-1',
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases
-    });
-    try {
-      insertEvent(eventsDatabase(registry), {
-        ...event,
-        attendanceLifecycle: {
-          owner: 'poll_assistant',
-          generation: 1,
-          sourceIdempotencyKey: request.sourceIdempotencyKey,
-          request,
-          pollId: snapshot.pollId,
-          roundId: snapshot.roundId,
-          snapshotSha256: eventAttendanceSnapshotSha256(snapshot),
-          snapshot,
-          finalizedAt: snapshot.finalizedAt
-        }
-      });
-    } finally {
-      registry.closeAll();
-    }
-
-    const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
-    installEventsConsoleFixture({
-      resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
-    });
-    const operations = new OperatorConsoleOperationsService({
-      unit: consoleUnitFixture(),
-      ...runtimeBindingDb({
-        runtimeBindingId: 'runtime-1',
-        whatsAppSessionId: 'session-1',
-        whatsAppAccountId: 'account-1',
-        envFile: null
-      }),
-      botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) }
-    } as never, appConfig({
-      WHATSAPP_ACCOUNT_ID: 'operator-console',
-      PLUGIN_DATABASE_DIR: repoRoot
-    }), repoRoot, { identityAddresses: operatorConsoleIdentityAddresses() });
-
-    await expect(pluginCall(operations, 'official.community-events', 'officialEventsForScope', {
-      unitId: 'scope-1',
-      runtimeBindingId: 'runtime-1'
-    })).resolves.toMatchObject({
-      events: [{
-        id: event.id,
-        groupLifecycleStatus: 'poll_closed',
-        voteCount: 2,
-        attendanceCount: 1
-      }]
-    });
-  });
-
-  it('updates cancelled official event calendar disposition and regenerates the feed', async () => {
-    const repoRoot = makeTempDir();
-    await migratePluginDatabases({
-      rootDir: repoRoot,
-      whatsAppAccountId: 'account-1',
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases,
-      packageDir: path.join(process.cwd(), '.cache/official-plugin-tests/community-events/src')
-    });
-    const eventRegistry = createPluginDatabaseRegistry({
-      rootDir: repoRoot,
-      whatsAppAccountId: 'account-1',
-      pluginId: EVENTS_PLUGIN_ID,
-      declarations: eventsDatabases
-    });
-    try {
-      insertEvent(eventsDatabase(eventRegistry), operatorCalendarEventFixture({
-        eventStatus: 'cancelled',
-        calendarStatus: 'cancelled',
-        cancelledAt: '2026-07-02T00:00:00.000Z',
-        cancelledByWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
-        cancelledByLabel: 'Operator Console'
-      }));
-    } finally {
-      eventRegistry.closeAll();
-    }
-    const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
-    const manager = {
-      resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
-    };
-    installEventsConsoleFixture(manager);
-    const db = {
-      unit: consoleUnitFixture(),
-      botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
-      runtimeBinding: {
-        findUnique: vi.fn(async () => ({
-          id: 'runtime-1',
-          whatsAppSessionId: 'session-1',
-          whatsAppAccountId: 'account-1',
-          envFile: null
-        }))
-      },
-      waIdentity: {
-        upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
-      },
-      auditLog: {
-        create: vi.fn(async () => ({}))
-      }
-    };
-    const operations = new OperatorConsoleOperationsService(
-      db as never,
-      appConfig({
-        WHATSAPP_ACCOUNT_ID: 'operator-console',
-        PLUGIN_DATABASE_DIR: repoRoot
-      }),
-      repoRoot,
-      { identityAddresses: operatorConsoleIdentityAddresses() }
-    );
-
-    simulateCalendarRuntime(operations, repoRoot, eventsConfig);
-    await expect(pluginCall(operations, 'official.community-events', 'setOfficialEventCalendarDisposition', {
-      unitId: 'scope-1',
-      eventId: 'evt-console-calendar',
-      runtimeBindingId: 'runtime-1',
-      calendarDisposition: 'hidden',
-      reason: 'operator removed cancelled event from calendar'
-    })).resolves.toMatchObject({
-      eventId: 'evt-console-calendar',
-      calendarDisposition: 'hidden',
-      changed: true
-    });
-    const hiddenFeed = readFileSync(path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics'), 'utf8');
-    expect(hiddenFeed).toContain('BEGIN:VCALENDAR');
-    expect(hiddenFeed).not.toContain('SUMMARY:Late calendar pull');
-
-    await expect(pluginCall(operations, 'official.community-events', 'setOfficialEventCalendarDisposition', {
-      unitId: 'scope-1',
-      eventId: 'evt-console-calendar',
-      runtimeBindingId: 'runtime-1',
-      calendarDisposition: 'cancelled'
-    })).resolves.toMatchObject({
-      eventId: 'evt-console-calendar',
-      calendarDisposition: 'cancelled',
-      changed: true
-    });
-    const cancelledFeed = readFileSync(path.join(repoRoot, 'account-1', 'official.community-events', 'calendar-exports', 'calendar', 'scope-1', 'events.ics'), 'utf8');
-    expect(cancelledFeed).toContain('STATUS:CANCELLED');
-    expect(cancelledFeed).toContain('SUMMARY:Bouldering in Sintra');
   });
 
   it('passes selected runtime context to official events operations on the shared plugin route, with the payloads the old routes built', async () => {
@@ -3629,7 +2875,6 @@ describe('operator console', () => {
   it('splits plugin acquisition and installed-plugin management surfaces', () => {
     const app = operatorClientSource();
     const css = operatorClientStyles();
-    const eventsControls = readFileSync(path.resolve('.cache/official-plugin-tests/community-events/src/controls.ts'), 'utf8');
     const assistantControls = readFileSync(path.resolve('.cache/official-plugin-tests/legacy-assistant/controls.ts'), 'utf8');
     const schemaForm = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
     const guidedBuilder = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/GuidedBuilder.tsx'), 'utf8');
@@ -3638,7 +2883,6 @@ describe('operator console', () => {
     const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
     const builderRegistry = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/operatorControlBuilderRegistry.tsx'), 'utf8');
     const operationsService = readFileSync(path.resolve('src/platform/operatorConsole/operationsService.ts'), 'utf8');
-    const eventsConsoleProvider = readFileSync(path.resolve('.cache/official-plugin-tests/community-events/src/consoleOperations.ts'), 'utf8');
     const pluginGroupDirectory = readFileSync(path.resolve('src/platform/operatorConsole/pluginConsoleGroupDirectory.ts'), 'utf8');
     const botRuntimeMain = readFileSync(path.resolve('src/runtime/accountRuntime/main.ts'), 'utf8');
     const agents = readFileSync(path.resolve('AGENTS.md'), 'utf8');
@@ -3735,19 +2979,6 @@ describe('operator console', () => {
     expect(guidedBuilder).toContain('No output — runtime rejects this result');
     expect(app).not.toContain("props.pluginId === 'official.community-events'");
     expect(app).not.toContain("props.pluginId === 'official.nl-assistant'");
-    expect(eventsControls).toContain("builderId: 'official.community-events.event-profiles.v1'");
-    expect(eventsControls).not.toContain("builderId: 'official.community-events.calendar-subscription.v1'");
-    expect(eventsControls).toContain('Adopt an existing WhatsApp poll or event group');
-    expect(eventsControls).not.toContain('poll/group pair');
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options'");
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
-    expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
-    expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
-    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
-    expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
-    expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry'");
-    expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay'");
-    expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.reply-mode.v1'");
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
     expect(builderHost).not.toContain('permission.reconcileAllows');
@@ -3765,11 +2996,8 @@ describe('operator console', () => {
     expect(builderHost).not.toContain('Poll message ID');
     expect(builderHost).not.toContain('Event group ID');
     expect(builderHost).not.toContain('Poll and group');
-    expect(eventsConsoleProvider).toContain("mode: z.enum(['poll', 'group'])");
     // Events operations reach the plugin through the shared operation route, with no events code in the host.
     expect(operationsService).not.toContain('officialEventsAdoptionOptions');
-    expect(eventsConsoleProvider).toContain('const reconciliationAuditTarget = parsed.eventId ? { eventId: parsed.eventId } : {}');
-    expect(eventsConsoleProvider).toContain("event.origin !== 'adopted_group'");
     expect(operationsService).not.toContain('officialEventsProfileOptions');
     expect(operationsService).not.toContain('terminateOfficialEvent');
     expect(operationsService).not.toContain('retryOfficialEventCancellationCleanup');
@@ -3865,10 +3093,10 @@ describe('operator console', () => {
     expect(readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/WorkspaceMenu.tsx'), 'utf8'))
       .toContain('aria-label="Workspaces"');
     expect(layout).toContain('label={pageMenuLabel}');
-    for (const adwaita of [false, true]) {
+    for (const enabled of [false, true]) {
       const title = renderToStaticMarkup(React.createElement(TopContextBar, {
-        manifest: { ...manifest, remote: { enabled: true, mode: 'private' } },
-        pages, activePageId: accountPage.id, adwaita,
+        manifest: { ...manifest, remote: { enabled, mode: 'private' } },
+        pages, activePageId: accountPage.id,
       }));
       expect(title).toMatch(/<h1[^>]*>Accounts &amp; Devices<\/h1>/);
       expect(title).not.toMatch(/remote|private/i);
@@ -4013,7 +3241,7 @@ describe('operator console', () => {
     expect(readFileSync(path.resolve('src/platform/operatorConsole/client/src/app/accountSelection.ts'), 'utf8')).toContain("'groupId', 'communityId', 'cursor'");
   });
 
-  it('preflights configured history formats sequentially for groups covered by the selected scope', async () => {
+  it('caps plugin archive exports and preserves coverage for each format', async () => {
     const operations = historyConsoleHarness([{ chatId: 'group@g.us', displayName: 'Principal' }]);
     const renderedFormats: string[] = [];
     vi.spyOn(ChatArchiveExportService.prototype, 'exportChatSet').mockImplementation(async (input) => {
@@ -4066,7 +3294,7 @@ describe('operator console', () => {
       };
     });
 
-    const result = await pluginCall(operations, 'official.send-group-history', 'sendGroupHistoryExportPreflight', {
+    const result = await pluginCall(operations, 'fixture.planner', 'export', {
       runtimeBindingId: 'runtime-1',
       unitId: 'scope-1',
       chatId: 'group@g.us',
@@ -4075,49 +3303,11 @@ describe('operator console', () => {
     });
 
     expect(renderedFormats).toEqual(['html', 'pdf']);
-    expect(result).toMatchObject({
-      chatId: 'group@g.us',
-      displayName: 'Principal',
-      maxDocumentBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-      results: [
-        {
-          status: 'ready',
-          format: 'html',
-          filename: 'principal-archive.html',
-          sizeBytes: Buffer.byteLength('<html>internally paginated history</html>'),
-          aggregateBytes: Buffer.byteLength('<html>internally paginated history</html>'),
-          largestDocumentBytes: Buffer.byteLength('<html>internally paginated history</html>'),
-          documentCount: 1,
-          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: 23,
-          coverage: {
-            completeness: 'partial',
-            totalMessageCount: 30,
-            includedMessageCount: 23,
-            omittedMessageCount: 7,
-            includedRange: {
-              firstMessageAt: '2026-07-08T00:00:00.000Z',
-              lastMessageAt: '2026-07-30T00:00:00.000Z'
-            },
-            omittedRange: {
-              firstMessageAt: '2026-07-01T00:00:00.000Z',
-              lastMessageAt: '2026-07-07T00:00:00.000Z'
-            },
-            overflowStrategy: 'truncate_oldest'
-          }
-        },
-        {
-          status: 'too_large',
-          format: 'pdf',
-          sizeBytes: 441 * 1024 * 1024,
-          aggregateBytes: 441 * 1024 * 1024,
-          largestDocumentBytes: 441 * 1024 * 1024,
-          documentCount: 1,
-          maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
-          messageCount: 23
-        }
-      ]
-    });
+    expect(result).toMatchObject([
+      { format: 'html', coverage: { completeness: 'partial', omittedMessageCount: 7 },
+        documents: [{ filename: 'principal-archive.html' }] },
+      { format: 'pdf', documents: [{ filename: 'principal-archive.pdf' }] }
+    ]);
     expect(ChatArchiveExportService.prototype.exportChatSet).toHaveBeenCalledWith(expect.objectContaining({
       maxBytes: OUTBOUND_DOCUMENT_MAX_BYTES,
       overflowStrategy: 'truncate_oldest',
@@ -4125,11 +3315,11 @@ describe('operator console', () => {
     }));
   });
 
-  it('refuses send-history preflight outside the selected scope before rendering exports', async () => {
+  it('refuses plugin archive exports outside the selected unit before rendering exports', async () => {
     const operations = historyConsoleHarness([]);
     const exportChatSet = vi.spyOn(ChatArchiveExportService.prototype, 'exportChatSet');
 
-    await expect(pluginCall(operations, 'official.send-group-history', 'sendGroupHistoryExportPreflight', {
+    await expect(pluginCall(operations, 'fixture.planner', 'export', {
       runtimeBindingId: 'runtime-1',
       unitId: 'scope-1',
       chatId: 'outside@g.us',
@@ -5826,14 +5016,14 @@ describe('operator console', () => {
     });
   });
 
-  it('terminates official events through the selected account bridge', async () => {
+  it('routes a plugin mutation through the selected account bridge', async () => {
     installEventsConsoleFixture();
     const fetchMock = vi.fn(async (url: URL) => new Response(JSON.stringify(
       String(url).includes('/internal/runtime/status')
         ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
         : {
             ok: true,
-            actionId: 'official.community-events.terminate',
+            actionId: 'fixture.planner.terminate',
             result: {
               status: 'cancelled',
               cancelledAt: '2026-07-12T12:00:00.000Z'
@@ -5879,7 +5069,7 @@ describe('operator console', () => {
       })
     });
 
-    await expect(pluginCall(runtimeOperations, 'official.community-events', 'terminateOfficialEvent', {
+    await expect(pluginCall(runtimeOperations, 'fixture.planner', 'terminate', {
       unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a',
@@ -5889,18 +5079,15 @@ describe('operator console', () => {
       unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a',
-      status: 'cancelled'
+      result: { status: 'cancelled' }
     });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/official.community-events.terminate'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(2, new URL('http://host.docker.internal:3210/internal/admin/actions/fixture.planner.terminate'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         unitId: 'scope-1',
         eventId: 'evt-1',
         actorWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
-        actorLabel: 'Operator Console',
-        reason: 'operator requested termination',
-        calendarDisposition: 'hidden',
-        deleteAnnouncementMessages: true
+        reason: 'operator requested termination'
       }),
       headers: expect.objectContaining({
         'x-wa-bot-admin-token': 'bot-a-token'
@@ -5915,7 +5102,7 @@ describe('operator console', () => {
         ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
         : {
             ok: true,
-            actionId: 'official.community-events.calendarHintReplay',
+            actionId: 'fixture.planner.calendarHintReplay',
             result: {
               status: 'already_sent',
               unitId: 'scope-1',
@@ -5966,12 +5153,11 @@ describe('operator console', () => {
       })
     });
 
-    await expect(pluginCall(runtimeOperations, 'official.community-events', 'replayOfficialEventCalendarHint', {
+    await expect(pluginCall(runtimeOperations, 'fixture.planner', 'calendarHintReplay', {
       unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a'
     })).resolves.toMatchObject({
-      ok: true,
       unitId: 'scope-1',
       eventId: 'evt-1',
       runtimeBindingId: 'binding-a',
@@ -5980,7 +5166,7 @@ describe('operator console', () => {
     });
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      new URL('http://host.docker.internal:3210/internal/admin/actions/official.community-events.calendarHintReplay'),
+      new URL('http://host.docker.internal:3210/internal/admin/actions/fixture.planner.calendarHintReplay'),
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ unitId: 'scope-1', eventId: 'evt-1' }),
@@ -5993,7 +5179,7 @@ describe('operator console', () => {
       data: expect.objectContaining({
         action: 'operator_console.action',
         targetJson: expect.objectContaining({
-          actionId: 'official.community-events.event.calendar_hint_replayed',
+          actionId: 'fixture.planner.replayed',
           eventId: 'evt-1',
           resultStatus: 'already_sent',
           deliveryKey: 'initial'
@@ -6009,7 +5195,7 @@ describe('operator console', () => {
         ? runtimeBridgeStatusFixture('account-a', 'binding-a', 'bot-a')
         : {
             ok: true,
-            actionId: 'official.community-events.adopt',
+            actionId: 'fixture.planner.adopt',
             result: {
               status: 'adopted',
               reconciled: true,
@@ -6056,7 +5242,7 @@ describe('operator console', () => {
       })
     });
 
-    await expect(pluginCall(runtimeOperations, 'official.community-events', 'adoptOfficialEvent', {
+    await expect(pluginCall(runtimeOperations, 'fixture.planner', 'adopt', {
       eventId: 'evt-incomplete-adoption',
       unitId: 'scope-1',
       mode: 'group',
@@ -6075,14 +5261,13 @@ describe('operator console', () => {
       unitId: 'scope-1',
       mode: 'group',
       profileId: 'climbing',
-      answers: {},
       subgroupChatId: 'event-group@g.us',
       actorIdentityId: 'operator-console-actor'
     });
     expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         targetJson: {
-          actionId: 'official.community-events.adopted',
+          actionId: 'fixture.planner.adopted',
           eventId: 'evt-incomplete-adoption'
         },
         metadataJson: expect.objectContaining({
@@ -6368,217 +5553,6 @@ function runtimeBindingDb(input: {
   };
 }
 
-async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promise<{
-  operations: OperatorConsoleOperationsService;
-  repoRoot: string;
-}> {
-  const repoRoot = makeTempDir();
-  const preOwnershipPackageDir = makeTempDir();
-  const sourceMigrationsDir = path.resolve(
-    '.cache/official-plugin-tests/community-events/migrations/events'
-  );
-  const preOwnershipMigrationsDir = path.join(
-    preOwnershipPackageDir,
-    'migrations',
-    'events'
-  );
-  mkdirSync(preOwnershipMigrationsDir, { recursive: true });
-  for (const name of readdirSync(sourceMigrationsDir)
-    .filter((candidate) => candidate.endsWith('.sql') && candidate < '028_')) {
-    copyFileSync(
-      path.join(sourceMigrationsDir, name),
-      path.join(preOwnershipMigrationsDir, name)
-    );
-  }
-
-  const migrationOptions = {
-    rootDir: repoRoot,
-    whatsAppAccountId: 'account-1',
-    pluginId: EVENTS_PLUGIN_ID,
-    declarations: eventsDatabases
-  };
-  await migratePluginDatabases({
-    ...migrationOptions,
-    packageDir: preOwnershipPackageDir
-  });
-  const legacyRegistry = createPluginDatabaseRegistry(migrationOptions);
-  try {
-    const db = eventsDatabase(legacyRegistry);
-    for (const eventId of eventIds) {
-      insertLegacyOperatorCalendarEvent(db, eventId);
-    }
-  } finally {
-    legacyRegistry.closeAll();
-  }
-  await migratePluginDatabases({
-    ...migrationOptions,
-    packageDir: path.resolve('.cache/official-plugin-tests/community-events/src')
-  });
-
-  const eventsConfig = parseEventsConfig({ enabled: true, timezone: 'UTC' });
-  installEventsConsoleFixture({
-    resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
-  });
-  const db = {
-      unit: consoleUnitFixture(),
-    botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
-    runtimeBinding: {
-      findUnique: vi.fn(async () => ({
-        id: 'runtime-1',
-        whatsAppSessionId: 'session-1',
-        whatsAppAccountId: 'account-1',
-        envFile: null
-      }))
-    },
-    waIdentity: {
-      upsert: vi.fn(async () => ({ id: 'operator-console-actor' }))
-    },
-    auditLog: {
-      create: vi.fn(async () => ({}))
-    }
-  };
-  const operations = new OperatorConsoleOperationsService(
-      db as never,
-      appConfig({
-        WHATSAPP_ACCOUNT_ID: 'operator-console',
-        PLUGIN_DATABASE_DIR: repoRoot
-      }),
-      repoRoot,
-      { identityAddresses: operatorConsoleIdentityAddresses() }
-    );
-  simulateCalendarRuntime(operations, repoRoot, eventsConfig);
-  return { repoRoot, operations };
-}
-
-function simulateCalendarRuntime(
-  operations: OperatorConsoleOperationsService,
-  rootDir: string,
-  config: ReturnType<typeof parseEventsConfig>
-): void {
-  const bridge = operations as unknown as {
-    executeRuntimeBridgeActionForBinding(action: string, request: unknown, bindingId: string): Promise<unknown>;
-  };
-  vi.spyOn(bridge, 'executeRuntimeBridgeActionForBinding').mockImplementation(async (action, request, bindingId) => {
-    expect(action).toBe('official.community-events.publishCalendar');
-    expect(bindingId).toBe('runtime-1');
-    const registry = createPluginDatabaseRegistry({
-      rootDir, whatsAppAccountId: 'account-1', pluginId: EVENTS_PLUGIN_ID, declarations: eventsDatabases
-    });
-    try {
-      return await publishEventCalendarFromOperator({
-        context: {
-          config: appConfig({ WHATSAPP_ACCOUNT_ID: 'account-1', PLUGIN_DATABASE_DIR: rootDir }),
-          databases: registry,
-          enabledFor: async () => true,
-          configFor: async () => config
-          // The pinned plugin declares its own runtime context type.
-        } as never,
-        request: Object.fromEntries(Object.entries(request as object).map(([key, value]) => [key === 'unitId' ? 'scopeId' : key, value]))
-      });
-    } finally {
-      registry.closeAll();
-    }
-  });
-}
-
-function insertLegacyOperatorCalendarEvent(
-  db: ReturnType<typeof eventsDatabase>,
-  eventId: string
-): void {
-  db.run(
-    `INSERT INTO event_records (
-      id, scope_id, profile_id, profile_revision, profile_label, origin,
-      event_status, group_lifecycle_status, calendar_status,
-      actor_identity_id, actor_wid, actor_label,
-      response_classes_json, answers_json,
-      starts_at, timezone, close_at, cleanup_at, group_title,
-      calendar_duration_minutes, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    eventId,
-    'scope-1',
-    'climbing',
-    'profile-revision-test',
-    'Climbing',
-    'created',
-    'active',
-    'poll_open',
-    'included',
-    'identity-creator',
-    'creator@c.us',
-    'Creator',
-    '[]',
-    '{}',
-    '2026-07-11T09:00:00.000Z',
-    'UTC',
-    '2026-07-10T23:30:00.000Z',
-    '2026-07-12T09:00:00.000Z',
-    `Event ${eventId}`,
-    180,
-    '2026-07-10T10:00:00.000Z',
-    '2026-07-10T10:00:00.000Z'
-  );
-}
-
-function readOperatorCalendarOwnershipEvent(repoRoot: string, eventId: string): StoredEventRecord | undefined {
-  const registry = createPluginDatabaseRegistry({
-    rootDir: repoRoot,
-    whatsAppAccountId: 'account-1',
-    pluginId: EVENTS_PLUGIN_ID,
-    declarations: eventsDatabases
-  });
-  try {
-    return getEvent(eventsDatabase(registry), eventId);
-  } finally {
-    registry.closeAll();
-  }
-}
-
-function operatorCalendarEventFixture(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
-  return {
-    id: 'evt-console-calendar',
-    scopeId: 'scope-1',
-    groupId: 'group-1',
-    groupWid: 'source@g.us',
-    profileId: 'climbing',
-    profileRevision: 'profile-revision-test',
-    profileLabel: 'Climbing',
-    origin: 'created',
-    eventStatus: 'active',
-    groupLifecycleStatus: 'poll_open',
-    calendarStatus: 'included',
-    calendarId: 'events',
-    calendarOwnershipStatus: 'assigned',
-    actorWid: 'alice@c.us',
-    actorLabel: 'Alice',
-    announcementGroupWid: 'announce@g.us',
-    pollWaMsgId: 'poll-console-calendar',
-    pollQuestion: 'Late calendar pull',
-    pollOptions: [
-      { id: 'going', label: "I'm going", responseClassId: 'event_group_member' }
-    ],
-    responseClasses: [
-      { id: 'event_group_member', label: 'Event group member', includeInEventGroup: true, includeInAttendanceCount: true }
-    ],
-    answers: { place: 'Sintra', style: 'Bouldering', startDate: '2026-07-11', startTime: '09:30' },
-    startsAt: '2026-07-11T08:30:00.000Z',
-    startsAtUtc: '2026-07-11T08:30:00.000Z',
-    timezone: 'Europe/Lisbon',
-    localDate: '2026-07-11',
-    localTime: '09:30',
-    place: 'Sintra',
-    closeAt: '2026-07-11T00:30:00.000Z',
-    cleanupAt: '2026-07-13T08:30:00.000Z',
-    groupTitle: 'Late calendar pull',
-    calendarDurationMinutes: 180,
-    calendarLocation: 'Sintra',
-    calendarDescription: 'Inserted after the first subscription request.',
-    createdAt: '2026-07-01T00:00:00.000Z',
-    updatedAt: '2026-07-01T00:00:00.000Z',
-    ...overrides,
-    actorIdentityId: overrides.actorIdentityId ?? 'identity-alice'
-  };
-}
-
 function hybridFeatureTransportStatus() {
   return {
     mode: 'hybrid' as const,
@@ -6660,10 +5634,7 @@ function remoteAccessDb() {
 
 
 function historyConsoleHarness(groups: Array<{ chatId: string; displayName: string }>): OperatorConsoleOperationsService {
-  vi.spyOn(PluginStoreService.prototype, 'consolePlugin').mockResolvedValue({
-    source: { plugin: historicalConsolePlugin(sendGroupHistoryPlugin), packageDir: path.resolve('.cache/official-plugin-tests/send-group-history/src') },
-    manager: { dataHomeFor: () => undefined, resolveConfig: async () => ({ config: parseSendGroupHistoryConfig({}) }), isEnabled: async () => true } as never
-  });
+  installEventsConsoleFixture();
   const operations = new OperatorConsoleOperationsService({
       unit: consoleUnitFixture(),
     ...runtimeBindingDb({ runtimeBindingId: 'runtime-1', whatsAppSessionId: 'session-1', whatsAppAccountId: 'account-1', envFile: null }),

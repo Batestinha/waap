@@ -1,3 +1,4 @@
+import { crewInbox } from '../src/platform/governance/units/crewInbox';
 import { InboxContactBlocks, readInboxOrganization } from '../src/platform/operatorConsole/inboxOrganization';
 import { OperatorConsoleOperationsService } from '../src/platform/operatorConsole/operationsService';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,7 +6,6 @@ import type { ConsoleChat, CrewChats } from '../src/platform/governance/units/cr
 
 const crewChatsMock = vi.fn();
 vi.mock('../src/platform/governance/units/crewConsole', () => ({ crewChats: (...args: unknown[]) => crewChatsMock(...args) }));
-const { crewInbox } = await import('../src/platform/governance/units/crewInbox');
 
 const cell = (present: boolean, acts = present, departure: 'left' | 'removed' | 'dismantled' | null = null) =>
   ({ present, standsAside: false, acts, profile: present ? { id: 'walk', name: 'Walking club', follows: false } : null, departure });
@@ -15,7 +15,7 @@ const chat = (chatId: string, displayName: string, extra: Partial<ConsoleChat> =
 });
 const person = (chatId: string, name: string, aliases: string[] = [], contexts = 1) => ({ identityId: `id-${name}`, savedBy: [], privateInboundTo: [],
   chatId, aliases, name, units: [], asked: false,
-  cells: { mag: { standsAside: false, contexts: Array.from({ length: contexts }, () => ({ source: 'PRIVATE', label: 'x', botProfileId: 'p', unitId: 'u' })) },
+  cells: { mag: { standsAside: false, contexts: Array.from({ length: contexts }, () => ({ source: 'PRIVATE' as const, label: 'x', botProfileId: 'p', unitId: 'u' })) },
     giz: { standsAside: false, contexts: [] } } });
 
 function base(): CrewChats {

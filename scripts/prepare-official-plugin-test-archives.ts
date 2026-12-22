@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -39,14 +40,16 @@ async function main() {
       await writeFile(archive, bytes, { flag: 'wx' });
     }
     if (!bytes) {
-      const response = await fetch(version.source.uri, { signal: AbortSignal.timeout(60_000) });
-      assert.equal(response.status, 200);
-      const chunks: Uint8Array[] = []; let size = 0;
-      for await (const chunk of response.body!) {
-        size += chunk.length; assert.ok(size <= 50 * 1024 * 1024);
-        chunks.push(chunk);
-      }
-      bytes = Buffer.concat(chunks);
+      // Old registry URLs point to renamed, now private repositories. Locate
+      // the original immutable asset through GitHub CLI using the caller's login.
+      assert.notEqual(process.env.npm_config_offline, 'true', 'Missing offline archive: ' + item.pluginId);
+      assert.match(item.pluginId, /^official\.[a-z]+(?:-[a-z]+)*$/u);
+      assert.match(item.version, /^\d+\.\d+\.\d+$/u);
+      const repository = 'Batestinha/waap-plugin-' + item.pluginId.slice('official.'.length);
+      bytes = execFileSync('gh', ['release', 'download', 'v' + item.version, '--repo', repository,
+        '--pattern', path.basename(archive), '--output', '-'], {
+        maxBuffer: 50 * 1024 * 1024, timeout: 120_000, stdio: ['ignore', 'pipe', 'inherit']
+      });
       assert.equal(createHash('sha256').update(bytes).digest('hex'), version.checksumSha256);
       await writeFile(archive, bytes, { flag: 'wx' });
     }

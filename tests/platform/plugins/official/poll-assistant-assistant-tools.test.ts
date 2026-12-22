@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PluginJobInput } from '../../../../packages/plugin-sdk/src/jobs';
 import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
-import type { AssistantTool, AssistantToolContext } from '../../../../src/platform/nlAssistant';
+import type { AssistantTool, AssistantToolContext } from '../../../../.cache/official-plugin-tests/poll-assistant/node_modules/@wabs/plugin-sdk/dist/assistant-tools';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,

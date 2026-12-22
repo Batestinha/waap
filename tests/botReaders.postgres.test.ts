@@ -11,11 +11,13 @@ it.skipIf(!url)('reads both new row shapes with the compatibility client after a
   try {
     await expect(db.$transaction(async tx => {
       await tx.$executeRaw`INSERT INTO "BotProfile" (id,kind,name) VALUES (${id},'GROUP_BUNDLE','Independent')`;
-      await tx.$executeRaw`INSERT INTO "Unit" (id,kind,name,"updatedAt") VALUES (${id},'PERSONAL','Personal',now())`;
+      const owner = await tx.waIdentity.create({ data: { wid: id + '@c.us' } });
+      await tx.$executeRaw`INSERT INTO "Unit" (id,kind,name,"ownerIdentityId","updatedAt")
+        VALUES (${id},'PERSONAL','Personal',${owner.id},now())`;
       const profile = await tx.botProfile.findUniqueOrThrow({ where: { id }, include: { account: true } });
       expect(profile.whatsAppAccountId).toBeNull();
       expect(profile.account).toBeNull();
-      expect((await tx.unit.findUniqueOrThrow({ where: { id } })).kind).toBe('PERSONAL');
+      expect(await tx.unit.findUniqueOrThrow({ where: { id } })).toMatchObject({ kind: 'PERSONAL', ownerIdentityId: owner.id });
       throw rollback;
     })).rejects.toBe(rollback);
   } finally {
