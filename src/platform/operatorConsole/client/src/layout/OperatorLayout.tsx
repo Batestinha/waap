@@ -52,8 +52,6 @@ export function OperatorLayout(props: {
   }, [resolvedTheme]);
   const [switcher, setSwitcher] = useState<HTMLElement | null>(null);
   const [selectionSlot, setSelectionSlot] = useState<HTMLElement | null>(null);
-  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
-  const [menuActionsSlot, setMenuActionsSlot] = useState<HTMLElement | null>(null);
   const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null);
   const [viewsSlot, setViewsSlot] = useState<HTMLElement | null>(null);
   const [workspaceActions, setWorkspaceActions] = useState<HTMLElement | null>(null);
@@ -89,11 +87,11 @@ export function OperatorLayout(props: {
     return () => { observer.disconnect(); actions.disconnect(); };
   }, [isMobile]);
   const slots = useMemo(() => ({
-    switcher, views: viewsSlot, selection: selectionSlot, primary: actionsSlot, menuActions: menuActionsSlot, tools: toolsSlot, workspaceActions,
+    switcher, views: viewsSlot, selection: selectionSlot, tools: toolsSlot, workspaceActions,
     searchAction: searchActionSlot,
     filters: filtersSlot, search: searchSlot, banner: bannerSlot,
     dismissMenu: compactMenu ? () => setMainMenuOpen(false) : undefined,
-  }), [switcher, selectionSlot, actionsSlot, menuActionsSlot, toolsSlot, viewsSlot, workspaceActions, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
+  }), [switcher, selectionSlot, toolsSlot, viewsSlot, workspaceActions, searchActionSlot, filtersSlot, searchSlot, bannerSlot, compactMenu]);
   const location = useLocation();
   useEffect(() => setMainMenuOpen(false), [location.key, compactMenu]);
   const navigate = useNavigate();
@@ -367,7 +365,6 @@ export function OperatorLayout(props: {
     mobileMenu={compactMenu ? {
       open: mainMenuOpen, setOpen: setMainMenuOpen,
       content: <div className="operator-compact-menu">
-        <div ref={setMenuActionsSlot} />
         <div ref={setToolsSlot} />
         {!machineRead && <NotificationBell pages={props.pages} isMobile menuItem />}
       </div>,
@@ -389,7 +386,6 @@ export function OperatorLayout(props: {
       aria-haspopup="dialog" aria-expanded={mobileNav} onClick={() => setMobileNav(true)} />
     {isDetail && detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={22} />}
       onClick={goBack} />}
-    <div className="operator-page-actions" ref={setActionsSlot} />
     <div className="operator-phone-heading">
       <h1 className="workspace-title">{isDetail || !pageDestinations.length ? activePage?.title ?? workspaceName : workspaceName}</h1>
     </div>
@@ -432,7 +428,6 @@ export function OperatorLayout(props: {
             {sidebarToggle}
             {detailBack && <Button variant="text" aria-label="Back" title="Back" data-keyboard-back icon={<ArrowLeft size={18} />}
               onClick={goBack} />}
-            <div className="operator-page-actions" ref={setActionsSlot} />
           </>}
           end={<>
             <div className="operator-header-search-action" ref={setSearchActionSlot} />

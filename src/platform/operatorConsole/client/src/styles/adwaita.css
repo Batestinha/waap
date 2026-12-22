@@ -71,8 +71,6 @@
 }
 [data-theme] .operator-shell .operator-context-switcher { border-radius: 6px; }
 [data-theme] .operator-header-tools:empty,
-[data-theme] .operator-page-actions:empty { display: none; }
-[data-theme] .operator-page-actions [data-ui="page-action-toolbar"]:empty { display: none; }
 [data-theme] .operator-shell .operator-chrome-panel {
   background: var(--console-header);
   border: 0;

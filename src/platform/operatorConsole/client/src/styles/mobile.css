@@ -104,7 +104,7 @@ html[data-theme], html[data-theme] body { background-color: var(--console-bg); }
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.operator-phone-actions, .operator-phone-actions .operator-page-actions { display: flex; align-items: center; gap: 0; }
+.operator-phone-actions { display: flex; align-items: center; gap: 0; }
 .operator-phone-app-bar .page-overflow {
   display: grid;
   place-items: center;

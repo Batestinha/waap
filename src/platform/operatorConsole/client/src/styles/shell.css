@@ -1,9 +1,8 @@
 /*
- * Shell pieces added by the USER 12-14 review: the account / application menu, the header's page-actions and tools
- * places (Native UI launcher), the drawer's own collapse control and the workspace order edit mode.
+ * Shell pieces added by the USER 12-14 review: the account / application menu, the Remote launcher, the drawer's own collapse control and the workspace order edit mode.
  */
 .operator-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: nowrap; }
-.operator-page-actions, .operator-header-tools { display: contents; }
+.operator-header-tools { display: contents; }
 .operator-brand { position: relative; }
 .operator-collapse-toggle { margin-inline-start: auto; flex: 0 0 auto; }
 .operator-sections-sider:has(.workspace-navigation.is-collapsed) .operator-brand { flex-direction: column; justify-content: center; gap: 4px; padding-block: 8px; }

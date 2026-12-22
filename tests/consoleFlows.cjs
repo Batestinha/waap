@@ -237,7 +237,7 @@ async function run(browser,width,lang){
   const browserContext=await browser.createBrowserContext();
   const page=await browserContext.newPage();
   const errors=[],writes=[],missing=new Set();
-  const touch = width <= 760 && Boolean(process.env.SWITCHER || process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
+  const touch = width <= 760 && Boolean(process.env.PAGE_COMMANDS || process.env.SWITCHER || process.env.UNIT_DIRECTORY || process.env.WAAPS_STORE || pluginAccessibility || process.env.INLINE_PANELS || process.env.WORKSPACE_SETTINGS || process.env.ACCOUNT_AVATAR || process.env.MESSAGE_MENU || process.env.HIG_ACCESSIBILITY);
   await page.setViewport({width,height:width<600?800:940,...(touch ? { isMobile:true,hasTouch:true } : {})});
   await page.evaluateOnNewDocument(language=>Object.defineProperty(navigator,'language',{get:()=>language}),lang);
   await page.setRequestInterception(true);
@@ -377,6 +377,44 @@ async function run(browser,width,lang){
     await page.click('[data-main-menu]');
     await page.locator('[data-ui=main-menu] [role=menuitem]:first-child').click();
   };
+  const windowHeader = '[data-workspace-area=main] > [data-ui=adwaita-headerbar], .operator-phone-app-bar';
+  const checkPageAction = async label => {
+    const selector = 'button[aria-label="' + label + '"]';
+    await page.waitForSelector(selector, { visible: true, timeout: 5000 });
+    assert(await page.$eval(windowHeader, h => h.querySelector('h1')?.getClientRects().length &&
+      !h.querySelector('[data-primary-action], [data-ui=page-action-toolbar]')), 'Only window controls belong in the header');
+    assert.equal(await page.$$eval(selector, buttons => buttons.length), 1, label + ' is unique');
+    assert(await page.$eval(selector, (button, header) => {
+      const bounds = button.getBoundingClientRect();
+      return button.closest('.operator-page-tools') && bounds.top >= document.querySelector(header).getBoundingClientRect().bottom - 1
+        && bounds.left >= 0 && bounds.right <= innerWidth && button.contains(document.elementFromPoint(bounds.x + bounds.width/2, bounds.y + bounds.height/2));
+    }, windowHeader), label + ' is reachable in the workspace at ' + width);
+  };
+  if (process.env.PAGE_COMMANDS) {
+    for (const [route, label] of [
+      ['/installation/language-packs?runtimeBindingId=b0', 'Create a language pack'],
+      ['/whatsapp-accounts-providers', 'Connect account'],
+      [installedPluginsPath + '?view=sources', 'Add plugin source'],
+      ['/chats?inbox=list', 'New chat'],
+      ['/operator-notifications', 'Attention options']
+    ]) {
+      await go(route);
+      await checkPageAction(label);
+      if (label === 'New chat') await checkPageAction('Sync chats and contacts');
+      if (label === 'Attention options') await checkPageAction('Refresh');
+      if (shots) await page.screenshot({path: shots + '/commands-' + label.replaceAll(' ', '-') + '-' + width + '.png'});
+      if (label === 'Create a language pack' || label === 'Add plugin source') {
+        await page.click('.operator-page-tools [data-primary-action]');
+        await page.waitForSelector('[role=dialog]', {visible:true,timeout:3000});
+        await page.keyboard.press('Escape');
+        await page.waitForSelector('[role=dialog]', {hidden:true,timeout:3000});
+      }
+    }
+    assert.deepEqual(errors, []);
+    await browserContext.close();
+    console.log('Workspace commands passed at', width);
+    return;
+  }
   if(process.env.DEVICE_POOL){
     const snapshot=async name=>{
       await wait(150);
@@ -393,15 +431,11 @@ async function run(browser,width,lang){
     assert(previous.includes('Moved to WhatsApp Business') && !previous.includes('Birch'));
     assert.equal(await page.$('#pool-10whatsapp1 button'),null);
     assert(await page.$('#pool-10business1 button'));
-    const windowHeader = '[data-workspace-area=main] > [data-ui=adwaita-headerbar], .operator-phone-app-bar';
-    assert(await page.$eval(windowHeader, h => {
-      const action = h.querySelector('[data-primary-action]');
-      return h.querySelector('h1')?.getClientRects().length && action?.title && h.querySelectorAll('[data-primary-action]').length===1
-        && !h.querySelector('[role=tablist], [role=radiogroup], [role=combobox], [aria-label="Refresh status"]');
-    }), 'Page title and primary action stay in the window header');
+    await checkPageAction('Connect account');
+    await checkPageAction('Refresh status');
+    assert(await page.$eval(windowHeader, h => !h.querySelector('[role=tablist], [role=radiogroup], [role=combobox]')));
     assert.equal(await page.$$eval('.workspace-views [role=radio]',els=>els.length),4);
     assert.equal(await page.$('.pref-bottom:not(:empty)'),null);
-    if(width>=992) assert(await page.$('.operator-page-tools [aria-label="Refresh status"]'));
     await page.focus('.workspace-views [role=radio][aria-checked=true]');
     await page.keyboard.press('End');
     await page.waitForFunction(()=>new URL(location.href).searchParams.get('view')==='activity',{timeout:3000});
@@ -772,7 +806,6 @@ async function run(browser,width,lang){
       await page.keyboard.press('Backspace');
       await page.setViewport({width, height:800, isMobile:true, hasTouch:true});
     }
-    if (width < 760) await openPageActions();
     await page.click('[aria-label="Attention options"]');
     await page.locator('::-p-text(Filters)').click();
     const severity = '[role=combobox][aria-label=Severity]';
@@ -1221,11 +1254,7 @@ async function run(browser,width,lang){
       return sw.left>=title.right-1 && sw.top<title.bottom;
     }));
     await go('/chats?inbox=list');
-    if (phone) {
-      await openPageActions();
-      await visible('[aria-label="Sync chats and contacts"]');
-      assert.equal(await page.$eval('[aria-label="Sync chats and contacts"]',el=>el.innerText.trim()),'Sync Chats and Contacts');
-    }
+    await checkPageAction('Sync chats and contacts');
     assert.deepEqual(errors,[]);
     await browserContext.close();
     return;
@@ -1373,7 +1402,6 @@ async function run(browser,width,lang){
     await shot('consistent-statistics');
 
     await go('/operator-notifications');
-    if (mobile) await openPageActions();
     const attention = 'button[aria-label="Attention options"]';
     await page.waitForSelector(attention, { visible: true });
     assert(await page.$eval(attention, element => !!element.querySelector('.lucide-ellipsis')));
