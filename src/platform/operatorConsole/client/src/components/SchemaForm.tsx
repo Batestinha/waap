@@ -1,4 +1,3 @@
-import { headerLabel } from './headerLabel';
 import {
   Field, AdwaitaPreferencesGroup, Alert, Button, Card, Form, Input, InputNumber, PreferenceField, ComboBox,
   Space, Switch, Tooltip, dialogs, BodyText,
@@ -38,7 +37,9 @@ export function SchemaForm(props: {
   const boxed = props.preferenceRows;
   const requirementScope = useContext(RequirementScope);
   const visible = useMemo(() => props.controls
-    .filter((control) => control.descriptor.visibility !== 'internal')
+    // A broad plugin filter can include transport policies from the configuration API.
+    .filter(({ descriptor }) => descriptor.visibility !== 'internal'
+      && !/^runtime\.transport\.(groupControlGovernor|privateMessageSafety|trafficLimits|nativeControls)\./.test(descriptor.id))
     .sort((left, right) => props.sectionOrder === 'control'
       ? left.descriptor.order - right.descriptor.order || left.descriptor.section.localeCompare(right.descriptor.section)
       : left.descriptor.section.localeCompare(right.descriptor.section) || left.descriptor.order - right.descriptor.order), [props.controls, props.sectionOrder]);
@@ -159,7 +160,6 @@ function ControlField(props: {
       baselineDraft.current = savedDraft;
       setDraft((current: unknown) => sameDraftValue(current, value) ? savedDraft : current);
       setSaved(true);
-      if (pacing) props.onMessage('success', descriptor.label + ' saved');
       props.onSaved?.(savedControl);
       props.onChanged();
     } catch (error) {
@@ -168,16 +168,6 @@ function ControlField(props: {
       setSaving(false);
     }
   };
-
-  // The spin buttons update the draft without necessarily blurring the input.
-  // Coalesce steps, and leave guarded settings on the explicit confirmation path.
-  const [typing, setTyping] = useState(false);
-  const pacing = isPacingControl(descriptor.id);
-  useEffect(() => {
-    if (!pacing || typing || descriptor.dangerous || !dirty || saving || saveError || typeof draft !== 'number') return;
-    const timeout = window.setTimeout(() => void save(draft), 600);
-    return () => window.clearTimeout(timeout);
-  }, [pacing, typing, descriptor.dangerous, draft, dirty, saving, saveError]);
 
   const fieldId = useId();
   const defaultValue = props.control.defaultValue === undefined ? undefined
@@ -206,18 +196,17 @@ function ControlField(props: {
   const inline = inlineControl(props.control);
   const stackPreference = !inline || descriptor.schema.type === 'array' || descriptor.ui.widget === 'tags'
     || Boolean(descriptor.ui.templateDialect || descriptor.ui.textSurface);
-  const feedback = saveError || (saving ? 'Saving…' : saved && !pacing && !dirty ? 'Saved' : undefined);
+  const feedback = saveError || (saving ? 'Saving…' : saved && !dirty ? 'Saved' : undefined);
   const editor = <div
         data-operator-editor
         className={props.preferenceRow ? "schema-preference-editor" : undefined}
         role={props.preferenceRow ? "group" : undefined}
         aria-label={props.preferenceRow ? descriptor.label : undefined}
-        onFocusCapture={event => { setFocused(true); if (pacing) setTyping(event.target instanceof HTMLInputElement); }}
+        onFocusCapture={() => setFocused(true)}
         onBlurCapture={(event) => {
           const nextTarget = event.relatedTarget;
           if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
             setFocused(false);
-            if (pacing) setTyping(false);
           }
         }}
       >
@@ -235,7 +224,7 @@ function ControlField(props: {
       : descriptor.schema.type === 'number' ? 'spin'
       : ['select', 'segmented', 'entity-picker'].includes(descriptor.ui.widget) || descriptor.schema.type === 'enum' ? 'combo'
       : 'entry';
-    return <PreferenceField label={pacing ? headerLabel(descriptor.label) : descriptor.label} help={[help, tooltip].filter(Boolean).join(' ')}
+    return <PreferenceField label={descriptor.label} help={[help, tooltip].filter(Boolean).join(' ')}
       inline={toggle} fullWidth={stackPreference} kind={kind}
       summary={preferenceSummary(props.control, draft)}
       feedback={feedback ? <BodyText type={saveError ? 'danger' : 'secondary'} role={saveError ? 'alert' : undefined}
@@ -306,7 +295,6 @@ function renderControlInput(input: {
   return (
     <SchemaValueInput
       label={descriptor.label}
-      displaySeconds={input.compact && descriptor.schema.unit === 'milliseconds' && isPacingControl(descriptor.id)}
       schema={descriptor.schema}
       ui={descriptor.ui}
       value={input.draft}
@@ -345,7 +333,6 @@ export function SchemaValueInput(props: {
   redacted?: boolean | undefined;
   autoCommitStringLists?: boolean | undefined;
   stringOptions?: ControlValueOption[] | undefined;
-  displaySeconds?: boolean | undefined;
   stringOptionsByPath?: Record<string, Array<{ value: string; label: string }>> | undefined;
   path?: string[] | undefined;
   compact?: boolean | undefined;
@@ -463,19 +450,17 @@ export function SchemaValueInput(props: {
     );
   }
   if (props.schema.type === 'number' || props.ui?.widget === 'number' || props.ui?.widget === 'port' || props.ui?.widget === 'duration') {
-    const scale = props.displaySeconds ? 1000 : 1;
     return (
       <InputNumber
         aria-label={label}
         style={props.compact && !props.schema.unit ? { width: 'min(100%, 14rem)' } : undefined}
         disabled={Boolean(props.disabled)}
-        value={props.value == null ? null : Number(props.value) / scale}
-        onChange={value => props.onChange(value == null || scale === 1 ? value : Math.round(Number(value) * scale))}
+        value={props.value == null ? null : Number(props.value)}
+        onChange={props.onChange}
         onBlur={() => props.onCommit(props.value)}
-        {...(props.displaySeconds ? { precision: 3, step: 0.1 } : {})}
-        {...(props.schema.unit ? { trailingAddon: props.displaySeconds ? 'seconds' : unitLabel(props.schema.unit) } : {})}
-        {...(props.schema.min !== undefined ? { min: props.schema.min / scale } : {})}
-        {...(props.schema.max !== undefined ? { max: props.schema.max / scale } : {})}
+        {...(props.schema.unit ? { trailingAddon: unitLabel(props.schema.unit) } : {})}
+        {...(props.schema.min !== undefined ? { min: props.schema.min } : {})}
+        {...(props.schema.max !== undefined ? { max: props.schema.max } : {})}
       />
     );
   }
@@ -523,10 +508,6 @@ export function SchemaValueInput(props: {
       placeholder={props.redacted ? 'Replace saved value' : props.ui?.placeholder}
     />
   );
-}
-
-export function isPacingControl(id: string) {
-  return /^runtime[.]transport[.](groupControlGovernor|privateMessageSafety)[.]/.test(id);
 }
 
 function unitLabel(unit: NonNullable<ControlSchemaMetadata['unit']>): string {

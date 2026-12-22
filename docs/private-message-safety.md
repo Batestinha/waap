@@ -69,7 +69,7 @@ Nothing fills up for the hour or the day: what is over the pace waits its turn (
 - A policy saved before 12-09 keeps its preset: the new values come from the preset it was saved from
   (told by its first-contact limit or its spacing), and its hourly and daily budgets are dropped when read.
   A saved `firstContactsPerDay: 0` keeps new people stopped.
-- Every value is editable per account within its traffic limits, by default at most double Standard's (see
+- Every value is editable across bots within its traffic limits, by default at most double Standard's (see
   [Traffic limits](#traffic-limits)).
 
 ## The pace gate: no exceptions (12-09)
@@ -191,19 +191,15 @@ User, 2026-12-09: "currently actions are just lost if the quota is exceeded". No
 
 ## Traffic limits
 
-How low or high each traffic setting may be set (group pacing and rates, private and group message
-limits) is itself a setting of the account, not code (12-08). The runtime setting `transport.trafficLimits`
-holds a lowest and highest allowed value per setting; a platform-wide row (no account) is the fallback, and
-anything missing is the default limit, which is the bound the code had before:
+The platform setting `transport.trafficLimits` defines a minimum and maximum for each timing and rate.
+Omitted bounds use the defaults. This example overrides two maximums.
 
 ```json
 { "groupControlGovernor": { "lookupBurst": { "max": 40 } }, "privateMessageSafety": { "newPersonBurst": { "max": 5 } } }
 ```
 
-- The console shows them on the traffic page, collapsed under **Limits: group changes and lookups** and
-  **Limits: messages**: "Lookups at once: highest allowed", and so on. Each change asks first and is
-  audited, because beyond the defaults the account may use WhatsApp faster than a person would.
-- Each traffic setting's control offers only values inside its account's limits, and a limit's lowest can't
+- Use the [transport policy API](operator-console-control-catalog.md#transport-policy-api) to change limits for all bots. Limit changes require confirmation and are audited.
+- Each traffic setting's control offers only values inside the platform limits, and a limit's lowest can't
   pass its highest.
 - Every read of a policy, in the bots and in the console, moves each value into its limits. A limit lowered
   below a saved value wins: the setting reads as the limit, with a warning, until the limit is raised again.

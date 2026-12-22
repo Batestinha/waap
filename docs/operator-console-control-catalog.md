@@ -115,9 +115,22 @@ Normal mutable config lives in the database:
 - `PluginInstance.configJson`: plugin scope config.
 - Domain tables: groups, scopes, permissions, language, audit, outbox, archive, and plugin store state.
 
+### Transport policy API
+
+The console has no pacing or message format editor. Administrators can use authenticated `GET` and `PATCH` requests to `/api/v1/operator-console/controls/:id`. Read the descriptor and effective value first. Send the new `value` with the previous `expectedValue` and include `confirm: true` for changes that require confirmation. These settings apply across bots, with separate counters and cooldowns for each account.
+
+| Policy | Example control ID |
+| --- | --- |
+| Group operations | `runtime.transport.groupControlGovernor.lookupBurst` |
+| Message pacing | `runtime.transport.privateMessageSafety.privateBurst` |
+| Allowed range | `runtime.transport.trafficLimits.groupControlGovernor.lookupBurst.max` |
+| Native message formats | `runtime.transport.nativeControls.list` |
+
+For a complete pacing preset, post `{"presetId":"standard"}`, `{"presetId":"cautious"}` or `{"presetId":"extra-cautious"}` to `/api/v1/operator-console/actions/group-control-traffic.apply-preset`. This replaces the timing and message limits together.
+
 ### Group-Control Traffic Controls
 
-Settings → **Delivery** (formerly WhatsApp Accounts & Providers > Traffic policy) exposes the selected account's `transport.groupControlGovernor` object as individual schema-backed duration and number controls. They auto-save as `NO_RESTART` account `RuntimeSetting` fields; the running account runtime refreshes its cached policy on demand within five seconds. Plugins and platform domains do not own separate pacing settings because every group/community control method enters the same governor at the transport-router boundary. Provider adapters also apply the live mutation spacing and jitter to consecutive provider-native mutation primitives inside a compound public operation.
+The `transport.groupControlGovernor` fields are stored as live `RuntimeSetting` values. The running account runtime refreshes its cached policy on demand within five seconds. Plugins and platform domains do not own separate pacing settings because every group/community control method enters the same governor at the transport-router boundary. Provider adapters also apply the live mutation spacing and jitter to consecutive provider-native mutation primitives inside a compound public operation.
 
 | Field | Default | Purpose |
 | --- | ---: | --- |

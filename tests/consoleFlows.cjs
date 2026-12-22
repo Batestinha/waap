@@ -1059,14 +1059,9 @@ async function run(browser,width,lang){
     if (adaptive && !process.env.LIGHT) fixtures.appearance.phone.theme = fixtures.appearance.desktop.theme = 'dark';
     const phone = width < 761;
     if (phone) await page.setViewport({width,height:800,isMobile:true,hasTouch:true});
-    const controlId = 'runtime.transport.groupControlGovernor.readSpacingMs';
     const panelId = 'plugin.sample0.agenda';
-    const countId = 'runtime.transport.groupControlGovernor.lookupBurst';
-    const groups = adaptive ? require('../src/platform/operatorConsole/trafficControlLayout.ts').TRAFFIC_CONTROL_GROUPS
-      : [{title:'Lookups and changes',ids:[controlId,countId]}];
     manifest.modules[0] = present({id:'demo',permissions:[],actions:[],controls:[],pages:[...pages,
-      {id:'platform-messages',path:'/runtime/messages',title:'Bot messages',renderer:'pluginSettings',rendererOptions:{pluginId:'core'}},
-      {id:'group-control-traffic',path:'/traffic',title:'Pacing',renderer:'controls',rendererOptions:{groups,presets:adaptive?[{label:'Standard',values:{}}]:[]}}]});
+      {id:'platform-messages',path:'/runtime/messages',title:'Bot messages',renderer:'pluginSettings',rendererOptions:{pluginId:'core'}}]});
     manifest.modules[1].pages.find(p=>p.id==='sample-tool').rendererOptions.controlIds = [panelId];
     fixtures.detail.enabledToolPlugins = ['sample0'];
     fixtures.inventory = {available:true,numbers:[],slots:[{takesAccount:true}]};
@@ -1077,26 +1072,10 @@ async function run(browser,width,lang){
         {key:'welcome',order:1,label:'Welcome reply',topic:'Greetings',destination:'Group',variables:[]}
       ]}},validationWarnings:[],effectiveValue:{}});
     fixtures.controls = {controls:[messages('core'),messages('sample0'),
-      {descriptor:{id:controlId,section:'Timing',order:1,configurable:true,restartRequirement:'NO_RESTART',label:'Pause between lookups',
-        description:'Wait after reading group or community information. Longer delays reduce read traffic and make lookups slower. Default: 2 seconds.',schema:{type:'number',unit:'milliseconds'},
-        ui:{widget:'number'},storage:{kind:'internal'},sensitivity:{sensitive:false}},effectiveValue:2000,validationWarnings:[]},
-      {descriptor:{id:countId,section:'Timing',order:2,configurable:true,restartRequirement:'NO_RESTART',label:'Lookups at once',
-        description:'How many lookups may go back to back after a quiet spell, before the pace above applies. Default: 10.',
-        schema:{type:'number'},ui:{widget:'number'},storage:{kind:'internal'},sensitivity:{sensitive:false}},effectiveValue:10,validationWarnings:[]},
       {descriptor:{id:panelId,section:'Events',order:1,label:'Event profiles',schema:{type:'object',properties:{}},
         storage:{kind:'internal'},sensitivity:{sensitive:false},ui:{widget:'builder',builderId:'generic.console-view.v1',
           builderEndpoints:{state:'/api/v1/plugins/sample0/:unitId/operations/agenda',create:'/api/v1/plugins/sample0/:unitId/operations/create'}}}}
     ]};
-    if (adaptive) {
-      // Exercise the real distribution of policies, with synthetic numeric values.
-      for (const group of groups) for (const id of group.ids) {
-        if ([controlId,countId].includes(id)) continue;
-        const source = fixtures.controls.controls.find(c=>c.descriptor.id===(id.endsWith('Ms')?controlId:countId));
-        const label = id.split('.').pop().replace(/Ms$/, '').replace(/[A-Z]/g, c=>' '+c.toLowerCase());
-        fixtures.controls.controls.push({...source,descriptor:{...source.descriptor,id,label,
-          description:'Controls how often the operation can run. Longer delays reduce traffic and allow more time between requests.'}});
-      }
-    }
     fixtures.overview.runtimes = [{...bots[0],running:false,whatsappReady:false,bridgeActionsAvailable:true,
       lifecycleActionsAvailable:true,lastError:'Connection unavailable. Check this account before continuing.'}];
     const visible = selector => page.waitForSelector(selector,{visible:true,timeout:4500});
@@ -1123,60 +1102,7 @@ async function run(browser,width,lang){
       return text.width>200 && text.bottom<=row.querySelector('.m-row-trailing').getBoundingClientRect().top;
     }));
     else if (width >= 992) await checkSidebarBrand(page);
-    await go('/platform/pacing');
-    await visible('.operator-preferences [data-ui=input-group]');
-    await shot('pacing');
-    await labelsFit(['Formats','Languages']);
-    assert(await page.$eval('.operator-preferences [data-ui=input-group]',group=>{
-      const [input,unit]=Array.from(group.children,n=>n.getBoundingClientRect());
-      const card=group.closest('[data-ui=adwaita-preferences-group]').getBoundingClientRect();
-      const heading=group.closest('.m-section').querySelector('.m-section-title').getBoundingClientRect();
-      return Math.abs(input.top-unit.top)<1 && unit.right<=card.right && Math.abs(heading.left-card.left)<4;
-    }));
-    const fields = await page.$$eval('.operator-preferences [data-ui=input-number]', nodes => nodes.map(node => {
-      const field = node.getBoundingClientRect();
-      const row = node.closest('[data-ui=preference-row]').getBoundingClientRect();
-      const copy = node.closest('[data-ui=preference-row]').querySelector('.preference-copy').getBoundingClientRect();
-      return { x:field.x, width:field.width, row:row.width, stacked:field.top >= copy.bottom, fits:field.right <= row.right };
-    }));
     if (adaptive) {
-      const metrics = await page.evaluate(()=>{
-        const page = document.querySelector('.controls-page');
-        const groups = [...page.querySelectorAll('.operator-group-column')].map(e=>e.getBoundingClientRect());
-        const pane = page.closest('.operator-content');
-        const style = getComputedStyle(pane);
-        return {available:pane.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),
-          width:page.offsetWidth, columns:groups.map(g=>[g.left,g.width]),height:page.scrollHeight};
-      });
-      console.log(width,'settings',JSON.stringify(metrics));
-      if (!baseline) {
-        assert(Math.abs(metrics.width-Math.min(1426,metrics.available))<2);
-        const [left,right]=metrics.columns;
-        assert.equal(metrics.columns.length,2);
-        assert.equal(right[0]>left[0],metrics.width>=1320);
-        assert(left[1]<=920 && right[1]<=920);
-        assert(fields.length>=4 && fields.every(f=>f.fits && f.width<=161 && f.stacked===phone),JSON.stringify(fields.slice(0,3)));
-      }
-      if (!baseline && width===1750) {
-        const input = await page.$('.controls-page input[role=spinbutton]');
-        await input.focus();
-        await page.setViewport({width:1280,height:940});
-        await wait();
-        assert(await input.evaluate(el=>el===document.activeElement && el.isConnected));
-        await page.setViewport({width,height:940});
-        await page.click('[aria-label="Hide sidebar"]');
-        await wait();
-        assert.equal(await page.$eval('.controls-page',el=>el.offsetWidth),1426);
-        await page.click('[aria-label="Show sidebar"]');
-        await wait();
-        await page.evaluate(()=>{
-          document.documentElement.style.fontSize='125%';
-          document.querySelector('.preference-help').textContent='Wartezeit zwischen Änderungen an Gruppen und Gemeinschaften. '.repeat(5);
-        });
-        await wait();
-        assert(await page.$eval('.operator-content',el=>el.scrollWidth<=el.clientWidth+1));
-        await page.evaluate(()=>document.documentElement.style.removeProperty('font-size'));
-      }
       for (const [label,path] of [['roster','/crews'],['profiles','/scopes'],['accounts','/whatsapp-accounts-providers'],
         ['plugins',installedPluginsPath],['store',waapsPath],['routing','/ai-routing'],['languages','/installation/language-packs?runtimeBindingId=b0'],
         ['plugin-settings','/sample-settings?profileId=club&runtimeBindingId=b0'],['remote','/whatsapp-web'],['chats','/chats?inbox=list']]) {
@@ -1185,26 +1111,23 @@ async function run(browser,width,lang){
         const sizes = await page.evaluate(()=>{
           const pane=document.querySelector('.operator-content');
           const root=pane.querySelector('.pref-page,.whatsapp-accounts-providers-page,.waaps-store,.language-page,.plugin-config-page,.native-ui-chooser > div,.conversation-workspace');
-          return [root?.offsetWidth,pane.clientWidth,pane.scrollWidth];
+          const style = getComputedStyle(pane);
+          const inner = pane.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return [root?.offsetWidth,pane.clientWidth,pane.scrollWidth,inner];
         });
         console.log(width,label,JSON.stringify(sizes));
         if (!baseline) {
-          const [content,available,scroll]=sizes;
+          const [content,available,scroll,inner]=sizes;
           assert(scroll<=available+1,label+' pane overflow');
           if (label==='remote') assert(content<=760);
           else if (label==='chats') assert.equal(content,available);
-          else assert(Math.abs(content-Math.min(1426,metrics.available))<=2,label+' '+sizes);
+          else assert(Math.abs(content-Math.min(1426,inner))<=2,label+' '+sizes);
         }
       }
       assert.deepEqual(errors,[]);
       await browserContext.close();
       return;
     }
-    assert.equal(fields.length,2);
-    assert(fields.every(field => field.fits && field.stacked === phone), JSON.stringify(fields));
-    assert(Math.abs(fields[0].x-fields[1].x)<1 && Math.abs(fields[0].width-fields[1].width)<1, JSON.stringify(fields));
-    assert(fields[0].width <= 180);
-    assert(fields[0].row <= 920);
     const tool='/sample-tool?profileId=club&runtimeBindingId=b1&target=group&targetId=club%40g.us';
     const table={type:'table',columns:[{key:'name',label:'Name'},{key:'provider',label:'Provider'}],rows:[],emptyText:'No entries'};
     fixtures.agenda={kind:'console-view.v1',title:'Event profiles',blocks:[

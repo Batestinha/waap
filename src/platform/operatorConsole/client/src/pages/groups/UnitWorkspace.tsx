@@ -341,7 +341,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field => {
         const group = field === "groupReadReceipts";
         const label = group ? "Groups" : "Private chats";
-        return <SettingRow key={field} label={label} help={group ? "Each participating bot reads at a different time. Adjust timing in Accounts & Devices → Pacing." : "Only the receiving account marks messages read."}>
+        return <SettingRow key={field} label={label} help={group ? "Each participating bot reads at a different time." : "Only the receiving account marks messages read."}>
           <Switch aria-label={label} checked={owner[field]} disabled={busy} onChange={value => settings({ [field]: value })} />
         </SettingRow>;
       })}

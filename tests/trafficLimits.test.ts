@@ -8,7 +8,7 @@ import {
   validateRuntimeSettingValue
 } from '../src/platform/config/configModel';
 import { builtinControls, TRAFFIC_LIMITED_SETTING_KEYS } from '../src/platform/operatorConsole/controlCatalog/builtinControls';
-import { TRAFFIC_CONTROL_LAYOUT, TRAFFIC_LIMIT_CONTROL_PREFIX } from '../src/platform/operatorConsole/trafficPolicy';
+import { TRAFFIC_LIMIT_CONTROL_PREFIX } from '../src/platform/operatorConsole/trafficPolicy';
 import { TRAFFIC_LIMIT_CEILING } from '../src/platform/transport/trafficLimitBounds';
 import {
   DEFAULT_TRAFFIC_LIMITS,
@@ -159,10 +159,4 @@ describe('traffic limit controls', () => {
     expect(limits.find((control) => control.id.endsWith('groupControlGovernor.mutationSpacingMs.max'))?.description).toContain('Default: 1 min.');
   });
 
-  it('sit on the traffic page in two collapsed groups of their own', () => {
-    const groups = TRAFFIC_CONTROL_LAYOUT.groups.filter((group) => group.ids.some((id) => id.startsWith(TRAFFIC_LIMIT_CONTROL_PREFIX)));
-    expect(groups.map((group) => group.title)).toEqual(['Limits: group changes and lookups', 'Limits: messages']);
-    for (const group of groups) expect(group).toMatchObject({ collapsed: true, description: expect.stringContaining('asks first') });
-    expect(groups.flatMap((group) => group.ids).sort()).toEqual(limits.map((control) => control.id).sort());
-  });
 });

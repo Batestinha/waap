@@ -1,12 +1,22 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { defaultForSchema, SchemaValueInput } from './SchemaForm';
+import type { ControlValueResponse } from '../types';
+import { defaultForSchema, SchemaForm, SchemaValueInput } from './SchemaForm';
 import { chatOperationSchema } from '../../../whatsappOperations';
 
 describe('schema field presentation', () => {
   beforeAll(() => vi.stubGlobal('React', React));
   afterAll(() => vi.unstubAllGlobals());
+  it('keeps transport policies out of generic control forms', () => {
+    const controls = ['groupControlGovernor.lookupBurst', 'privateMessageSafety.privateBurst',
+      'trafficLimits.groupControlGovernor.lookupBurst.max', 'nativeControls.list'].map(key => ({
+      descriptor: { id: 'runtime.transport.' + key, section: 'Transport', label: key }
+    } as ControlValueResponse));
+    const html = renderToStaticMarkup(<SchemaForm controls={controls} onChanged={() => {}} onMessage={() => {}} />);
+    expect(html).toContain('No configurable controls');
+  });
+
   it('submits an untouched empty label list as a valid clear-label operation', () => {
     const draft = defaultForSchema({ type: 'object', properties: { labelIds: { type: 'array', items: { type: 'string' } } } }) as object;
     expect(chatOperationSchema.parse({ kind: 'labels', ...draft })).toEqual({ kind: 'labels', labelIds: [] });

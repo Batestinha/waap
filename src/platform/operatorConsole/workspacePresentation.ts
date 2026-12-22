@@ -1,4 +1,3 @@
-import { NATIVE_CONTROL_IDS, TRAFFIC_CONTROL_GROUPS } from './trafficControlLayout';
 import type { OperatorConsoleModuleManifest, OperatorConsoleNavGroup, OperatorConsolePageDescriptor } from './types';
 
 const workspaces = {
@@ -23,7 +22,6 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   groups: { workspace: 'whatsapp', label: 'Groups & communities', order: 12 },
   'plugin-catalog': { workspace: 'plugins', label: 'Store', order: 20 },
   'installed-plugins': { workspace: 'plugins', label: 'Installed', order: 30 },
-  'group-control-traffic': { workspace: 'accounts', label: 'Pacing', order: 43 },
   'ai-routing': { workspace: 'ai', label: 'AI', order: 31.5 },
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
   scopes: { workspace: 'whatsapp', label: 'Manage', order: 24 },
@@ -49,11 +47,6 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     return { ...rest, workspace: workspaces[presentation.workspace], navLabel: presentation.label,
       order: presentation.order, defaultPage: presentation.home ?? false,
       ...(page.id === 'operator-notifications' ? { title: 'Attention', description: 'Unresolved problems and the next action for each, with the health of the bots, their connections, the database and plugins.' } : {}),
-      ...(page.id === 'group-control-traffic' ? { title: 'Pacing', path: '/accounts/pacing', navHidden: false,
-        runtimeContext: 'hidden' as const, routeAliases: [...(page.routeAliases ?? []), { path: page.path }, { path: '/platform/pacing' }],
-        controlFilter: { ids: TRAFFIC_CONTROL_GROUPS.flatMap(group => group.ids) },
-        rendererOptions: { ...page.rendererOptions, preferenceRows: true },
-        description: 'One policy for all bots. Each account keeps its own counters and cooldowns.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions', 'scopes', 'groups'].includes(page.id) ? { contextPicker: 'unit' as const } : {}),
       ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
       ...(page.id === 'dovecote' ? { title: 'Numbers' } : {}),
@@ -87,10 +80,6 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     page.renderer='crewChats'; page.title='People'; page.description='Contacts and private conversations in the selected management unit.'; page.rendererOptions={directory:'people'};
   }
   if (archive) archive.routeAliases = [...(archive.routeAliases ?? []), { path: '/bot/people/groups' }, { path: '/operations/archive' }];
-  const pacing = presented.find(page => page.id === 'group-control-traffic');
-  if (pacing) presented.push({ ...pacing, id: 'message-formats', title: 'Message Formats', navLabel: 'Message Formats',
-    order: 44, path: '/accounts/message-formats', routeAliases: [{ path: '/platform/message-formats' }], controlFilter: { ids: NATIVE_CONTROL_IDS },
-    rendererOptions: { preferenceRows: true, mobileNavLabel: 'Formats' }, description: 'Choose which native WhatsApp formats all bots may send. Other messages use polls or text.' });
   const installed = presented.find(page => page.id === 'installed-plugins');
   if (installed) {
     installed.title = 'Installed';

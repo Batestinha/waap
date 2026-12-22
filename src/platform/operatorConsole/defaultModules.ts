@@ -12,7 +12,6 @@ import { operatorConsoleActionsForDomain } from './actionDefinitions';
 import { operatorConsoleOverview } from './overviewService';
 import { OperatorConsoleNotificationCenterService } from './notificationCenterService';
 import { chatArchiveHtmlContentSecurityPolicy } from '../chatArchive/chatArchiveHtmlEnhancement';
-import { TRAFFIC_CONTROL_LAYOUT } from './trafficPolicy';
 import { isWhatsAppConnectionProvider } from './whatsappConnection';
 
 const envFileParamsSchema = z.object({
@@ -479,25 +478,6 @@ function whatsAppAccountsProvidersModule(): OperatorConsoleModule {
           order: 30,
           navGroup: NAV_GROUPS.platform,
           refreshIntervalMs: 5000,
-          mutation: 'durable',
-          permission: 'bot.runtime.manage'
-        },
-        {
-          id: 'group-control-traffic',
-          title: 'Traffic policy',
-          navLabel: 'Traffic policy',
-          description: 'Configure read receipts, account-wide pacing, adaptive cooldowns and private message limits for WhatsApp traffic.',
-          path: '/platform/whatsapp-accounts-providers/group-control-traffic',
-          apiPath: '/api/v1/operator-console/controls',
-          renderer: 'controls',
-          controlFilter: { domains: ['whatsapp-accounts-providers'] },
-          rendererOptions: TRAFFIC_CONTROL_LAYOUT,
-          routeAliases: [{ path: '/platform/whatsapp-accounts-providers/group-control-status' }],
-          order: 31,
-          navGroup: NAV_GROUPS.platform,
-          navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-          navSection: NAV_SECTIONS.accountBot,
-          runtimeContext: 'single-required',
           mutation: 'durable',
           permission: 'bot.runtime.manage'
         },

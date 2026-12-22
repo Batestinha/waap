@@ -205,7 +205,7 @@ const start = async () => {
         await wait(directoryLink, 'Bot Online');
         assert.equal(await page.$eval('[data-workspace-shell]', el => el.dataset.workspaceShell), 'adwaita');
         assert.equal(await page.$(connectionLink), null);
-        const navLabels = ['Accounts', 'Device Pool', 'Numbers', 'Pacing', width < 992 ? 'Formats' : 'Message Formats'];
+        const navLabels = ['Accounts', 'Device Pool', 'Numbers'];
         assert.deepEqual(await page.$$eval(sectionLink, links => links.map(link => link.textContent)), navLabels);
         assert(!requests.some(r=>r.path.includes('/whatsapp-web/viewers')||r.path.includes('/whatsapp-sessions/')||r.path.includes('workspace-link')||r.method!=='GET'));
         await openAccount();

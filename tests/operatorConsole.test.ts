@@ -300,8 +300,6 @@ describe('operator console', () => {
       'ai-routing',
       'chat-archive',
       'whatsapp-accounts-providers',
-      'group-control-traffic',
-      'message-formats',
       'container-runtime',
       'primary-device',
       'dovecote',
@@ -330,9 +328,12 @@ describe('operator console', () => {
     });
     expect(settingsPages.filter(page => page.workspace?.id === 'bots' && !page.navHidden).map(page => page.navLabel).sort())
       .toEqual(['Roster']);
-    expect(settingsPages.find(page => page.id === 'message-formats')).toMatchObject({
-      path: '/accounts/message-formats', controlFilter: { ids: expect.any(Array) }
-    });
+    const routes = settingsPages.flatMap(page => [page.path, ...(page.routeAliases ?? []).map(alias => alias.path)]);
+    for (const removed of [
+      '/accounts/pacing', '/platform/pacing', '/accounts/message-formats', '/platform/message-formats',
+      '/platform/whatsapp-accounts-providers/group-control-traffic',
+      '/platform/whatsapp-accounts-providers/group-control-status'
+    ]) expect(routes).not.toContain(removed);
     expect(settingsPages.find(page => page.id === 'access-permissions')).toMatchObject({
       renderer: 'crewChats', rendererOptions: { directory: 'people' }
     });
@@ -446,22 +447,9 @@ describe('operator console', () => {
     });
     expect(manifest.modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden)
       .map(page => page.id)).toContain('whatsapp-accounts-providers');
-    expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-traffic')).toMatchObject({
-      title: 'Pacing',
-      renderer: 'controls',
-      controlFilter: { ids: expect.arrayContaining(['runtime.transport.privateMessageSafety.privateBurst']) },
-      rendererOptions: {
-        groups: expect.arrayContaining([
-          expect.objectContaining({ title: 'Downloads, read receipts and typing' }),
-          expect.objectContaining({ title: 'Private messages', ids: expect.arrayContaining([
-            'runtime.transport.privateMessageSafety.privateIntervalMs',
-            'runtime.transport.privateMessageSafety.privateBurst'
-          ]) })
-        ])
-      },
-      runtimeContext: 'hidden',
-      workspace: { id: 'accounts' }
-    });
+    const pageIds = manifest.modules.flatMap(module => module.pages.map(page => page.id));
+    expect(pageIds).not.toContain('group-control-traffic');
+    expect(pageIds).not.toContain('message-formats');
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'group-control-governor-status')).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('whatsapp-sessions');
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).not.toContain('providers');

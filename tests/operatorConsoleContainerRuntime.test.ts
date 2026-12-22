@@ -899,6 +899,15 @@ describe('operator console container runtime catalog', () => {
     expect(groupPacing(lowMaximumDb)).toEqual(savedLowMaximum);
   });
 
+  it('keeps native message formats configurable by ID without a console page', async () => {
+    const db = fakeDb();
+    const { service } = fixture({ db });
+    const control = 'runtime.transport.nativeControls.list';
+    await service.patchControl(control, { value: false });
+    expect(db.state.runtimeSettingsByKey.get('transport.nativeControls')?.valueJson).toMatchObject({ list: false });
+    expect((await service.controlValue(control, {})).effectiveValue).toBe(false);
+  });
+
   it('applies complete platform traffic presets atomically and rejects unknown selections', async () => {
     const db = fakeDb();
     const { service } = fixture({ db });

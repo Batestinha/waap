@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { builtinControls } from '../src/platform/operatorConsole/controlCatalog';
 import { NATIVE_CONTROL_POLICY_SETTING_KEY, validateRuntimeSettingValue } from '../src/platform/config/configModel';
-import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
-import { NATIVE_CONTROL_IDS } from '../src/platform/operatorConsole/trafficPolicy';
 import {
   DEFAULT_NATIVE_CONTROL_POLICY,
   NATIVE_CONTROL_TYPES,
@@ -31,7 +29,7 @@ describe('per-account native control setting', () => {
     expect(nativeControlType({ prompt: { kind: 'buttons' } })).toBe('buttons');
   });
 
-  it('offers one account toggle per type on the Delivery page', () => {
+  it('retains a configurable API control for every native format', () => {
     for (const type of NATIVE_CONTROL_TYPES) {
       expect(builtinControls.find((control) => control.id === 'runtime.transport.nativeControls.' + type), type).toMatchObject({
         storage: { kind: 'runtime-setting', key: NATIVE_CONTROL_POLICY_SETTING_KEY, path: type },
@@ -40,9 +38,5 @@ describe('per-account native control setting', () => {
         defaultValue: true
       });
     }
-    const layout = workspacePresentation({ pages: [{ id: 'group-control-traffic' }] } as never);
-    expect(layout.pages.find(page => page.id === 'message-formats')).toMatchObject({
-      path: '/accounts/message-formats', routeAliases: [{ path: '/platform/message-formats' }], controlFilter: { ids: NATIVE_CONTROL_IDS }
-    });
   });
 });
