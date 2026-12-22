@@ -7,8 +7,8 @@ import {
   WorkspaceConnectorDeliveryV2Schema,
   WorkspaceConnectorInvocationResultV2Schema,
   WorkspaceConnectorInvocationV2Schema,
-  WorkspaceConnectorScopeDirectoryReceiptV2Schema,
-  WorkspaceConnectorScopeDirectoryReplaceV2Schema,
+  WorkspaceConnectorUnitDirectoryReceiptV2Schema,
+  WorkspaceConnectorUnitDirectoryReplaceV2Schema,
   workspaceConnectorCatalogDigestPreimage,
   workspaceConnectorInteractionIssues
 } from '../packages/workspace-connector-contracts/src';
@@ -24,12 +24,12 @@ describe('workspace connector v2 contract', () => {
     expect(createHash('sha256').update(workspaceConnectorCatalogDigestPreimage(catalog)).digest('hex'))
       .toBe(catalog.digestSha256);
     expect(WorkspaceConnectorInvocationV2Schema.parse(await fixture('invocation.json')).unitId)
-      .toBe('scope-a');
+      .toBe('unit-a');
     expect(WorkspaceConnectorDeliveryV2Schema.parse(await fixture('delivery.json')).action.kind)
       .toBe('media');
   });
 
-  it('rejects duplicate namespaces, capability drift, and mismatched scope evidence', async () => {
+  it('rejects duplicate namespaces, capability drift, and mismatched unit evidence', async () => {
     const catalog = WorkspaceConnectorCatalogV2Schema.parse(await fixture('catalog.json'));
     expect(() => WorkspaceConnectorCatalogV2Schema.parse({
       ...catalog,
@@ -43,11 +43,11 @@ describe('workspace connector v2 contract', () => {
     const invocation = await fixture('invocation.json') as Record<string, unknown>;
     expect(() => WorkspaceConnectorInvocationV2Schema.parse({
       ...invocation,
-      scopeEvidence: {
-        ...(invocation.scopeEvidence as Record<string, unknown>),
-        unitId: 'scope-b'
+      unitEvidence: {
+        ...(invocation.unitEvidence as Record<string, unknown>),
+        unitId: 'unit-b'
       }
-    })).toThrow(/bind the invocation scope/u);
+    })).toThrow(/bind the invocation unit/u);
   });
 
   it('requires sessions for media collection and validates delivery sequence ordering', async () => {
@@ -140,7 +140,7 @@ describe('workspace connector v2 contract', () => {
       { path: ['actions', 2, 'route', 'fallback'], message: 'a declared alias routes actor_private with fallback "none"' }
     ]);
     expect(workspaceConnectorInteractionIssues(guided, response([
-      question, media, reply({ kind: 'origin' }), reply({ kind: 'scope_chat', unitId: 'scope-a', chatId: 'group-a' }), { kind: 'noop' }
+      question, media, reply({ kind: 'origin' }), reply({ kind: 'unit_chat', unitId: 'unit-a', chatId: 'group-a' }), { kind: 'noop' }
     ], session))).toEqual([]);
     expect(workspaceConnectorInteractionIssues(immediate, response([question, media], session)).map((issue) => issue.path))
       .toEqual([['actions', 0, 'kind'], ['actions', 1, 'kind'], ['session']]);
@@ -148,20 +148,20 @@ describe('workspace connector v2 contract', () => {
       .toEqual([]);
   });
 
-  it('binds a scope-directory receipt to one exact replacement generation', () => {
-    expect(WorkspaceConnectorScopeDirectoryReplaceV2Schema.parse({
+  it('binds a unit-directory receipt to one exact replacement generation', () => {
+    expect(WorkspaceConnectorUnitDirectoryReplaceV2Schema.parse({
       protocolVersion: 2,
       installationId: 'wabp-primary',
       generation: 3,
       payloadSha256: 'd'.repeat(64),
-      idempotencyKey: `scope-directory:wabp-primary:3:${'d'.repeat(64)}`,
-      scopes: [{
-        unitId: 'scope-1',
+      idempotencyKey: `unit-directory:wabp-primary:3:${'d'.repeat(64)}`,
+      units: [{
+        unitId: 'unit-1',
         label: 'Lisbon community',
         chats: [{ chatId: 'gallery@g.us', label: 'Gallery', kind: 'group' }]
       }]
     }).generation).toBe(3);
-    expect(WorkspaceConnectorScopeDirectoryReceiptV2Schema.parse({
+    expect(WorkspaceConnectorUnitDirectoryReceiptV2Schema.parse({
       protocolVersion: 2,
       installationId: 'wabp-primary',
       acceptedGeneration: 3,

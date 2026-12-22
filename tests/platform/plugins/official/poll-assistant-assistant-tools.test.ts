@@ -9,7 +9,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import { pollAssistantPlugin } from '../../../../.cache/official-plugin-tests/poll-assistant/src';
 import {
   POLL_ASSISTANT_PLUGIN_ID,
@@ -58,7 +58,7 @@ describe('official.poll-assistant assistant tools', () => {
         tiePolicy: { kind: 'authorized_choice' },
         electorate: { kind: 'members_at_publication' }
       }),
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       groupId: 'group-1',
       creatorIdentityId: 'identity-creator',
@@ -89,7 +89,7 @@ describe('official.poll-assistant assistant tools', () => {
       databases: registry,
       queue,
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(queue as never, {
-        ...input, pluginId: POLL_ASSISTANT_PLUGIN_ID
+        ...input, unitId: (input as { scopeId?: string }).scopeId, pluginId: POLL_ASSISTANT_PLUGIN_ID
       }),
       configFor: vi.fn().mockResolvedValue({ assistantExposeProvisionalResults: true }),
       explainPermission: vi.fn().mockResolvedValue({ allowed: false, reasons: ['not granted'] })
@@ -181,7 +181,7 @@ describe('official.poll-assistant assistant tools', () => {
         tiePolicy: { kind: 'authorized_choice' },
         electorate: { kind: 'members_at_publication' }
       }),
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       groupId: 'group-1',
       creatorIdentityId: 'identity-creator',
@@ -200,7 +200,7 @@ describe('official.poll-assistant assistant tools', () => {
       databases: registry,
       queue,
       enqueuePluginJob: (input: PluginJobInput) => enqueuePluginJob(queue as never, {
-        ...input, pluginId: POLL_ASSISTANT_PLUGIN_ID
+        ...input, unitId: (input as { scopeId?: string }).scopeId, pluginId: POLL_ASSISTANT_PLUGIN_ID
       }),
       configFor: vi.fn().mockResolvedValue({ assistantExposeProvisionalResults: false })
     } as never) ?? [];
@@ -221,7 +221,7 @@ function assistantToolContext(
   identityId = 'identity-creator'
 ): AssistantToolContext {
   return {
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

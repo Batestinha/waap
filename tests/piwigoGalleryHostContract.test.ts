@@ -18,7 +18,7 @@ async function verifier() {
 
 it('reconstructs the pinned protocol and rejects patch conflicts and unexplained edits', async () => {
   const { verifyVendoredContract } = await verifier();
-  await expect(verifyVendoredContract(root)).resolves.toMatchObject({ files: 3, commit: 'b40d0330c8bc555f7e17e91e0b71e836ae38b20c' });
+  await expect(verifyVendoredContract(root)).resolves.toMatchObject({ files: 3, commit: '91b105d4614cfc9260973d2ff56bf3fc5d1a2b9e' });
   const fixture = await mkdtemp(path.join(tmpdir(), 'wabs-protocol-'));
   fixtures.push(fixture);
   await cp(root, fixture, { recursive: true });

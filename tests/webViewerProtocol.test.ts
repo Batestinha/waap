@@ -22,13 +22,13 @@ describe('WhatsApp Web viewer protocol', () => {
     for (const name of ['control', 'input', 'action'] as const) {
       expect(commandSchemas[name].shape).toHaveProperty('epoch');
     }
-    expect(parseCommand('action', { epoch: null, key: 'viewer', action: { action: 'tree' } }).epoch).toBeNull();
+    expect(parseCommand('action', { epoch: null, key: 'viewer', action: { action: 'screenshot' } }).epoch).toBeNull();
     expect(commandSchemas.upload.safeParse({ viewerId: 'v', requestId: '6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e6f', filename: 'a.pdf',
       path: '../etc/passwd' }).success).toBe(false);
     expect(() => parseCommand('input', { epoch: 1, input: { kind: 'key', key: 'a', viewerId: 'v' } })).toThrow();
     expect(parseCommand('input', { epoch: 3, input: { kind: 'insertText', text: 'hi' } }).epoch).toBe(3);
     expect(actionSchema.safeParse({ action: 'paste', text: 'a' }).success).toBe(false);
-    expect(actionSchema.safeParse({ action: 'location', id: '6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e6f', point: null }).success).toBe(true);
+    expect(actionSchema.safeParse({ action: 'location', id: '6d0f4b1e-3c55-4f6f-9e4e-1a2b3c4d5e6f', point: null }).success).toBe(false);
     expect(eventSchemas.link.safeParse({ url: 'not a url' }).success).toBe(false);
   });
 

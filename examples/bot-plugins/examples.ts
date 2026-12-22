@@ -6,7 +6,7 @@ function example(id: string, title: string, environments: Environment[], command
   const pluginId = 'example.' + id;
   const manifest: PluginManifest = {
     pluginId, name: title, author: { name: 'WABP examples' }, version: '1.0.0', kind: 'bot',
-    execution: { version: 1, environments }, coreApiRange: '^0.3.98',
+    execution: { version: 1, environments }, coreApiRange: '^0.4.0', sdkVersion: '0.4.0',
     messageNamespace: pluginId, descriptionKey: pluginId + '.description',
     defaultMessages: { [pluginId + '.description']: title, ...messages },
     commands, memberSubscriptions: [], requiredBotCapabilities: [], requiredPermissions: [], dangerousActions: [], backgroundJobs: [],

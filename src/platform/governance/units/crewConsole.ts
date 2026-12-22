@@ -1,3 +1,4 @@
+import { identityDirectory } from '../../identity/identityAddressService';
 import { Prisma, EnrollmentStatus, KnownAccessSourceKind, UnitKind, WhatsAppGroupDeparture, type PrismaClient } from '@prisma/client';
 import { readCrews } from '../crews/crewRegistry';
 import { dismantledChats, type ChatDismantle } from './chatDepartures';
@@ -292,10 +293,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
           AND m."fromMe"=false AND m."archiveDisposition"='user_content')`
   ]) : [[], []];
   const addresses = [...new Set([...saved.map(row => row.wid), ...inbound.map(row => row.chatId)])];
-  const identities = identityIds.length || addresses.length ? await db.waIdentity.findMany({ where: { OR: [
-    { id: { in: identityIds } }, { wid: { in: addresses } }, { aliases: { some: { wid: { in: addresses } } } }
-  ] }, select: { id: true, wid: true, displayName: true, aliases: { select: { wid: true } } } }) : [];
-  const canonical = new Map(identities.flatMap(identity => [identity.wid, ...(identity.aliases ?? []).map(row => row.wid)].map(wid => [wid, identity.id] as const)));
+  const { identities, canonical } = await identityDirectory(db, identityIds, addresses);
   const byAddress = (wid: string) => canonical.get(wid) ?? `address:${wid}`;
   const accountBinding = new Map(bindings.map(binding => [binding.whatsAppAccountId, binding.id]));
   const savedBy = new Map<string, Set<string>>();
@@ -311,7 +309,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
     if (contact.displayName && !names.has(id)) names.set(id, contact.displayName);
   }
   for (const row of inbound) add(privateInboundTo, byAddress(row.chatId), row.runtimeBindingId);
-  const all = [...identities, ...addresses.filter(wid => !canonical.has(wid)).map(wid => ({ id: byAddress(wid), wid, displayName: null, aliases: [] as Array<{ wid: string }> }))];
+  const all = [...identities, ...addresses.filter(wid => !canonical.has(wid)).map(wid => ({ id: byAddress(wid), wid, displayName: null, otherAddresses: [] as string[] }))];
   const needle = input.query?.trim().toLocaleLowerCase() ?? '';
   const named = all.map(identity => ({ ...identity, name: names.get(identity.id) ?? (identity.displayName?.trim() || maskedWid(identity.wid)) }))
     .filter(identity => (!input.savedBy || savedBy.get(identity.id)?.has(input.savedBy))
@@ -338,7 +336,7 @@ export async function crewChats(db: Db, input: { crewId: string; query?: string 
       savedBy: [...(savedBy.get(identity.id) ?? [])],
       privateInboundTo: [...(privateInboundTo.get(identity.id) ?? [])],
       chatId: identity.wid,
-      aliases: (identity.aliases ?? []).map(alias => alias.wid).filter(wid => wid !== identity.wid),
+      aliases: identity.otherAddresses,
       name: identity.name,
       units: unitNames,
       asked: asked.has(identity.id),

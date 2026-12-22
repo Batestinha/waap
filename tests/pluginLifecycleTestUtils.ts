@@ -413,13 +413,7 @@ export function createPluginPackage(
     integrations: [],
     ...packageManifestInput
   };
-  const sdk = path.join(root, 'node_modules/@waaps/plugin-sdk');
-  mkdirSync(sdk, { recursive: true });
-  const metadata = JSON.stringify({ name: '@waaps/plugin-sdk', version: manifest.sdkVersion });
-  writeFileSync(path.join(sdk, 'package.json'), metadata);
-  writeFileSync(path.join(root, 'provenance.json'), JSON.stringify({
-    sdk: { version: manifest.sdkVersion, sha256: createHash('sha256').update(metadata).digest('hex') }
-  }));
+  writeSdkEvidence(root, manifest.sdkVersion);
   writeFileSync(path.join(root, 'wa-plugin.json'), JSON.stringify(manifest, null, 2));
   writeFileSync(path.join(root, 'dist', 'index.js'), runtimePluginSource(manifest, runtimeConfigDefaults ?? {}));
   return root;
@@ -609,4 +603,14 @@ export async function prepareAdoptionArchive(root: string, pluginId: string, ver
     fetchImpl: async () => new Response(new Uint8Array(bytes))
   });
   return service.prepare({ source: { kind: 'archive', uri: 'https://example.invalid/candidate.tgz', checksumSha256 } });
+}
+
+export function writeSdkEvidence(root: string, version: string | undefined) {
+  const sdk = path.join(root, 'node_modules/@waaps/plugin-sdk');
+  mkdirSync(sdk, { recursive: true });
+  const metadata = JSON.stringify({ name: '@waaps/plugin-sdk', version });
+  writeFileSync(path.join(sdk, 'package.json'), metadata);
+  writeFileSync(path.join(root, 'provenance.json'), JSON.stringify({
+    sdk: { version, sha256: createHash('sha256').update(metadata).digest('hex') }
+  }));
 }

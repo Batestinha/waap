@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ManagedCommunitySubgroupProvisioningError } from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
-import { TransportCommunityLinkPreconditionError } from '../../../../src/platform/transport/transportErrors';
+import { ManagedCommunitySubgroupProvisioningError } from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/community-errors';
+import { TransportCommunityLinkPreconditionError } from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/transport-errors';
 import {
   eventCreatorMembershipPauseKindForFailure,
   renderEventCreatorMembershipNotice
@@ -30,7 +30,7 @@ describe('community event creator membership notice', () => {
     const failure = new ManagedCommunitySubgroupProvisioningError(
       'reconcile_creator',
       {
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         created,
         standaloneRegistered: true,
@@ -172,7 +172,7 @@ describe('community event creator membership notice', () => {
     const failure = new ManagedCommunitySubgroupProvisioningError(
       'reconcile_creator',
       {
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         parentCommunityWid: 'community@g.us',
         created,
         standaloneRegistered: true,

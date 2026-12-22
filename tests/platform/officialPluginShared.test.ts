@@ -8,12 +8,13 @@ describe('official plugin command helpers', () => {
     ]);
   });
 
-  it('prefers resolved scope targets over current context scope', () => {
+  it('uses the authorized unit before the flag and falls back to the resolved target', () => {
     expect(requireUnitId({
       unitId: 'scope-current',
       targets: {
-        scope: { kind: 'unit', name: 'unit', id: 'scope-explicit', source: 'flag' }
+        unit: { kind: 'unit', name: 'unit', id: 'scope-explicit', source: 'flag' }
       }
-    } as never)).toBe('scope-explicit');
+    } as never)).toBe('scope-current');
+    expect(requireUnitId({ targets: { unit: { id: 'scope-explicit' } } } as never)).toBe('scope-explicit');
   });
 });

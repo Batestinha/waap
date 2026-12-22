@@ -1,3 +1,4 @@
+import { summarizeChatArchiveReplay } from '../../platform/chatArchive/replaySummary';
 import { scheduleRead, drainRead, cancelPendingRead } from './crewReads';
 import { archiveAvatarHintId } from '../../platform/chatEvents/chatEventContract';
 import { canEditArchivedMessage, canForwardArchivedMessage, editCaptionTypes, isPairedMessageAction, messageActionPair, pairedMessageAction, readMessageActionState } from '../../platform/chatState/messageActionState';
@@ -4373,8 +4374,8 @@ function createRuntimeAdminActions(input: {
         case 'operator.presenceSubscribe': {
           const { chatId } = z.object({ chatId: operatorChatIdSchema }).parse(body);
           const isGroup = chatId.endsWith('@g.us');
-          const identity = isGroup ? undefined : (await input.identityAddresses.resolvePersistedStableIdentities([chatId]))[0]?.resolution;
-          const addresses = [chatId, ...(identity?.aliases ?? [])];
+          const identity = isGroup ? undefined : await input.identityAddresses.savedConversation(chatId);
+          const addresses = identity?.addresses ?? [chatId];
           if (actionId === 'operator.presenceSubscribe') {
             if (isGroup || !input.transport.subscribeChatPresence) return {};
             await input.chatState.presence.subscribe(addresses, () => input.transport.subscribeChatPresence!(identity?.deliveryChatId ?? chatId));
@@ -5455,37 +5456,6 @@ function stringArrayValue(value: unknown): string[] {
   return [...new Set((Array.isArray(value) ? value : [])
     .map((entry) => stringValue(entry).trim())
     .filter(Boolean))];
-}
-
-function summarizeChatArchiveReplay(results: ChatArchiveReplayResult[]) {
-  const skippedReasons: Record<string, number> = {};
-  let fetched = 0;
-  let considered = 0;
-  let archived = 0;
-  let skipped = 0;
-  let failed = 0;
-
-  for (const result of results) {
-    fetched += result.fetched;
-    considered += result.considered;
-    archived += result.archived;
-    skipped += result.skipped;
-    if (result.error) {
-      failed += 1;
-    }
-    for (const [reason, count] of Object.entries(result.skippedReasons)) {
-      skippedReasons[reason] = (skippedReasons[reason] ?? 0) + count;
-    }
-  }
-
-  return {
-    fetched,
-    considered,
-    archived,
-    skipped,
-    failed,
-    skippedReasons
-  };
 }
 
 function uniqueNonEmptyStrings(values: Array<string | undefined>): string[] {

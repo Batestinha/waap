@@ -21,10 +21,10 @@ describe('access confinement enforcement', () => {
   const linked = new Map([['root', ['a@g.us', 'b@g.us']], ['child', ['c@g.us']], ['other', ['x@g.us']]]);
   const chats = new Map([['group-a', 'a@g.us'], ['group-b', 'b@g.us'], ['group-c', 'c@g.us']]);
 
-  it('keeps only the allowed groups of the scope tree and grants them without membership', () => {
+  it('narrows access without granting any new group', () => {
     const readable = new Set(['b@g.us', 'c@g.us', 'x@g.us']);
     applyConfinements(readable, [confinement({ allowedGroupIds: ['group-a'] })], linked, chats);
-    expect([...readable].sort()).toEqual(['a@g.us', 'x@g.us']);
+    expect([...readable].sort()).toEqual(['x@g.us']);
   });
 
   it('removes the whole scope tree, groups the bot left included, when nothing is allowed', () => {
@@ -34,7 +34,7 @@ describe('access confinement enforcement', () => {
   });
 
   it('requires every confinement governing a chat to allow it', () => {
-    const readable = new Set<string>();
+    const readable = new Set(['a@g.us', 'c@g.us']);
     applyConfinements(readable, [
       confinement({ allowedGroupIds: ['group-a', 'group-c'] }),
       confinement({ unitId: 'child', unitIds: ['child'], allowedGroupIds: [], ref: 'case-2' })
@@ -77,14 +77,11 @@ describe('chat read confinement source', () => {
 describe('AccessRestrictionService', () => {
   function service(rows: Record<string, unknown>[] = []) {
     const db = {
-      botProfile: {
-        findFirst: vi.fn(async () => ({ id: 'root' })),
-        findMany: vi.fn(async (args: { where: { parentProfileId: { in: string[] } } }) =>
-          args.where.parentProfileId.in.includes('root') ? [{ id: 'child' }] : [])
-      },
+      unit: { findFirst: vi.fn(async () => ({ id: 'root' })) },
       waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity' })) },
-      chatProfile: { findMany: vi.fn(async () => [{ groupId: 'group-left', group: { chatId: 'left@g.us' } }]) },
-      groupRegistry: { findMany: vi.fn(async () => [{ id: 'group-a', chatId: 'a@g.us' }]) },
+      unitChat: { findMany: vi.fn(async () => [{ chatId: 'left@g.us' }]) },
+      groupRegistry: { findMany: vi.fn(async ({ where }: { where: { chatId?: unknown } }) => where.chatId
+        ? [{ id: 'group-left', chatId: 'left@g.us' }] : [{ id: 'group-a', chatId: 'a@g.us' }]) },
       accessRestriction: {
         findUnique: vi.fn(async () => rows[0] ?? null),
         upsert: vi.fn(async () => ({})),
@@ -93,7 +90,7 @@ describe('AccessRestrictionService', () => {
       }
     };
     const resolver = { resolveGroupsForEffectiveScope: vi.fn(async (unitId: string) =>
-      unitId === 'child' ? [{ groupId: 'group-a', groupWid: 'a@g.us' }] : []) };
+      unitId === 'root' ? [{ groupId: 'group-a', groupWid: 'a@g.us' }] : []) };
     return { db, service: new AccessRestrictionService(db as never, 'account', 'binding', resolver as never) };
   }
 
@@ -108,7 +105,7 @@ describe('AccessRestrictionService', () => {
 
   it('drops chats outside the scope tree and refuses unknown capabilities', async () => {
     const { db, service: restrictions } = service();
-    db.chatProfile.findMany.mockResolvedValue([]);
+    db.unitChat.findMany.mockResolvedValue([]);
     await expect(restrictions.restrict({ pluginId: 'p', unitId: 'root', capability: 'chat-archive.read', identityId: 'identity',
       ref: 'r', allowedChatIds: ['elsewhere@g.us', 'a@g.us'], reason: 'x' })).resolves.toBe('recorded');
     expect(db.accessRestriction.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ allowedGroupIds: ['group-a'] }) }));

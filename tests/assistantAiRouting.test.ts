@@ -226,7 +226,7 @@ describe('failover with routing and budgets', () => {
   it('sends nothing when the scope cannot be checked', async () => {
     let called = false;
     const model = failover([account('c', 0)], { c: async () => { called = true; return final; } },
-      { assertUnit: async () => { throw new Error('database unavailable'); } });
+      { assertScope: async () => { throw new Error('database unavailable'); } });
     await expect(model.decide(input)).rejects.toThrow('database unavailable');
     expect(called).toBe(false);
   });

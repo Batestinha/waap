@@ -1,20 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { nlAssistantPlugin } from '../.cache/official-plugin-tests/legacy-assistant';
 import { BUNDLED_OFFICIAL_PLUGINS } from '../src/plugins/official';
 import { pluginIdentityProblem, validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { registryPluginSchema } from '../src/platform/pluginRuntime/manager/pluginRegistryIndex';
 
 describe('plugins declare their own title and author', () => {
-  it('has every bundled plugin declare a human title and an author', () => {
-    expect(BUNDLED_OFFICIAL_PLUGINS.map(plugin => [plugin.manifest.pluginId, plugin.manifest.name, plugin.manifest.author?.name])).toEqual([
+  it('keeps plugins external and validates the historical assistant identity', () => {
+    expect(BUNDLED_OFFICIAL_PLUGINS).toEqual([]);
+    expect([nlAssistantPlugin].map(plugin => [plugin.manifest.pluginId, plugin.manifest.name, plugin.manifest.author?.name])).toEqual([
       ['official.nl-assistant', 'AI Assistant', 'Batestinha']
     ]);
-    for (const plugin of BUNDLED_OFFICIAL_PLUGINS) {
+    for (const plugin of [nlAssistantPlugin]) {
       expect(pluginIdentityProblem(plugin.manifest.pluginId, plugin.manifest)).toBeUndefined();
     }
   });
 
   it('validates a runtime manifest that declares part of its identity', () => {
-    const [plugin] = BUNDLED_OFFICIAL_PLUGINS;
+    const plugin = nlAssistantPlugin;
     const { author: _author, ...withoutAuthor } = plugin!.manifest;
     expect(() => validatePluginManifest(withoutAuthor)).toThrow('Plugin author is required');
     expect(() => validatePluginManifest({ ...plugin!.manifest, name: plugin!.manifest.pluginId })).toThrow('not a plugin ID');

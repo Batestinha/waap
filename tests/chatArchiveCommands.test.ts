@@ -170,8 +170,8 @@ describe('chat archive commands', () => {
       hitCounts: [{ chatId: 'launch@g.us', count: 3 }, { chatId: 'ops@g.us', count: 1 }] });
     await route(registeredRouter(harness.services), new MockTransportAdapter(), '/chatarchive --search meeting', { context: 'group', chatId: 'launch@g.us' });
     const start = flowStart(harness.flow.startPrivateContinuation.mock.calls[0]?.[0]);
-    expect(start.startStepId).toBe('scope');
-    const selected = await resolveFlowStepInputForEngine(start.definition, flowState('scope', start.initialData), '2');
+    expect(start.startStepId).toBe('unit');
+    const selected = await resolveFlowStepInputForEngine(start.definition, flowState('unit', start.initialData), '2');
     expect(selected.state.currentStepId).toBe('matches');
     expect(start.definition.steps.matches!.optionsForState!(selected.state).map(option => option.value))
       .toEqual(['core.chatarchive.match.all', 'launch@g.us']);
@@ -248,17 +248,17 @@ describe('chat archive commands', () => {
       externalIdempotencyKey: `chatarchive:identity:${ACTOR_WID}:msg-1`,
       origin: { chatId: ACTOR_WID, context: 'private' }
     });
-    const scopeState = flowState('scope', start.initialData);
-    expect(start.definition.steps.scope?.optionsForState?.(scopeState)).toEqual([
+    const scopeState = flowState('unit', start.initialData);
+    expect(start.definition.steps.unit?.optionsForState?.(scopeState)).toEqual([
       { label: 'All available to you', value: 'core.chatarchive.scope.all', exclusive: true },
       { label: 'Main', value: 'scope-main' },
       { label: 'Operations', value: 'scope-ops' }
     ]);
-    expect(start.definition.steps.scope?.maxSelectionsForState?.(scopeState)).toBe(2);
+    expect(start.definition.steps.unit?.maxSelectionsForState?.(scopeState)).toBe(2);
 
     const allScopeState = flowState('chats', {
       ...start.initialData,
-      scope: ['core.chatarchive.scope.all']
+      unit: ['core.chatarchive.scope.all']
     });
     expect(start.definition.steps.chats?.optionsForState?.(allScopeState)).toEqual([
       { label: 'All available to you', value: 'core.chatarchive.chat.all', exclusive: true },
@@ -282,15 +282,15 @@ describe('chat archive commands', () => {
     await route(router, new MockTransportAdapter(), '/chatarchive');
 
     const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
-    const state = flowState('scope', start.initialData);
-    expect(start.definition.steps.scope?.optionsForState?.(state)).toEqual([
+    const state = flowState('unit', start.initialData);
+    expect(start.definition.steps.unit?.optionsForState?.(state)).toEqual([
       { label: 'All available to you', value: 'core.chatarchive.scope.all', exclusive: true },
       { label: 'Main', value: 'scope-main' },
       { label: 'Other conversations', value: CHAT_ARCHIVE_OTHER_SCOPE_ID }
     ]);
     expect(start.definition.steps.chats?.optionsForState?.(flowState('chats', {
       ...start.initialData,
-      scope: ['core.chatarchive.scope.all']
+      unit: ['core.chatarchive.scope.all']
     })).map((option) => option.value)).toEqual([
       'core.chatarchive.chat.all',
       'managed@g.us',
@@ -335,7 +335,7 @@ describe('chat archive commands', () => {
     const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
     const state = flowState('query', {
       ...start.initialData,
-      scope: ['scope-main'],
+      unit: ['scope-main'],
       chats: ['launch@g.us', 'ops@g.us'],
       action: ['search']
     });
@@ -383,7 +383,7 @@ describe('chat archive commands', () => {
     const start = flowStart(harness.flow.startFlowForIdentity.mock.calls[0]?.[0]);
     const state = flowState('query', {
       ...start.initialData,
-      scope: ['scope-main'],
+      unit: ['scope-main'],
       chats: ['core.chatarchive.chat.all'],
       action: ['search']
     });
@@ -422,7 +422,7 @@ describe('chat archive commands', () => {
     const start = flowStart(h.flow.startFlowForIdentity.mock.calls[0]?.[0]);
     const state = flowState('action', {
       ...start.initialData,
-      scope: ['scope-main'],
+      unit: ['scope-main'],
       chats: ['launch@g.us']
     });
     expect(start.definition.steps.delivery).toBeUndefined();
@@ -448,7 +448,7 @@ describe('chat archive commands', () => {
       ...completedSnapshot('pdf'),
       state: flowState('delivery', {
         ...start.initialData,
-        scope: ['scope-main'],
+        unit: ['scope-main'],
         chats: ['launch@g.us'],
         action: ['delivery'],
         delivery: ['off']
@@ -697,7 +697,7 @@ function completedSnapshot(format: 'pdf' | 'html' | 'both'): FlowSessionSnapshot
     expiresAt: new Date('2026-08-14T12:00:00.000Z'),
     state: flowState('format', {
       pending: pendingData(),
-      scope: ['scope-main'],
+      unit: ['scope-main'],
       chats: ['core.chatarchive.chat.all'],
       action: ['download'],
       format: [format]

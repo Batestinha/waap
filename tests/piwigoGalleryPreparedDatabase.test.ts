@@ -6,7 +6,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from './fixtures/historicalDatabase';
 import {
   PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
   PIWIGO_GALLERY_FINALIZE_JOB,
@@ -69,7 +69,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     }));
     createBatch(database, uploadBatch({
       id: 'claimed-batch',
-      unitId: 'scope-cascais',
+      scopeId: 'scope-cascais',
       groupId: 'group-cascais',
       groupWid: 'cascais@g.us',
       chatId: 'cascais@g.us',
@@ -77,7 +77,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       autoFinalizeAt: '2026-08-03T12:20:00.000Z'
     }));
     expect(claimBatchFinalization(database, {
-      unitId: 'scope-cascais',
+      scopeId: 'scope-cascais',
       batchId: 'claimed-batch',
       deadlineGeneration: 1,
       claimId: 'worker-before-restart',
@@ -100,7 +100,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     expect(enqueueJob.mock.calls.map(([job]) => job)).toEqual([
       expect.objectContaining({
         jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-        unitId: 'scope-cascais',
+        scopeId: 'scope-cascais',
         groupId: 'group-cascais',
         groupWid: 'cascais@g.us',
         payload: { batchId: 'claimed-batch', deadlineGeneration: 1 },
@@ -109,7 +109,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       }),
       expect.objectContaining({
         jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-        unitId: 'scope-topo-mar',
+        scopeId: 'scope-topo-mar',
         groupId: 'group-cordas',
         groupWid: '120363000000111@g.us',
         payload: { batchId: 'collecting-batch', deadlineGeneration: 1 },
@@ -135,7 +135,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       }]
     }));
     expect(claimBatchFinalization(database, {
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       batchId: 'retry-batch',
       deadlineGeneration: 1,
       claimId: 'worker-before-restart',
@@ -144,7 +144,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       forced: true
     })).toMatchObject({ kind: 'claimed' });
     expect(beginBatchFileUpload(database, {
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       batchId: 'retry-batch',
       messageId: 'message-retry',
       claimId: 'worker-before-restart',
@@ -152,7 +152,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       startedAt: '2026-08-03T12:00:01.000Z'
     })).toMatchObject({ kind: 'uploading' });
     expect(recordBatchFileUploadFailure(database, {
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       batchId: 'retry-batch',
       messageId: 'message-retry',
       claimId: 'worker-before-restart',
@@ -171,7 +171,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     expect(enqueueJob).toHaveBeenCalledOnce();
     expect(enqueueJob).toHaveBeenCalledWith(expect.objectContaining({
       jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       payload: { batchId: 'retry-batch', deadlineGeneration: 1 },
       runAt: new Date('2026-08-03T12:15:00.000Z')
     }));
@@ -182,22 +182,22 @@ describe('preparedGalleryDatabase subject runtime', () => {
     const database = await preparedGalleryDatabase(registry);
     saveAlbumAnnouncement(database, albumAnnouncement({
       id: 'future:announcement',
-      unitId: 'scope:topo',
+      scopeId: 'scope:topo',
       announceAt: '2026-08-03T12:30:00.000Z'
     }));
     saveAlbumAnnouncement(database, albumAnnouncement({
       id: 'overdue-announcement',
       dedupeKey: 'album:overdue',
-      unitId: 'scope:overdue',
+      scopeId: 'scope:overdue',
       announceAt: '2026-08-03T11:50:00.000Z'
     }));
     saveAlbumAnnouncement(database, albumAnnouncement({
       id: 'announcement',
-      unitId: 'scope:topo:future',
+      scopeId: 'scope:topo:future',
       announceAt: '2026-08-03T12:00:00.000Z'
     }));
     expect(claimAlbumAnnouncement(database, {
-      unitId: 'scope:topo:future',
+      scopeId: 'scope:topo:future',
       announcementId: 'announcement',
       claimId: 'worker-before-restart',
       claimedAt: '2026-08-03T12:05:00.000Z',
@@ -206,7 +206,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     saveAlbumAnnouncement(database, albumAnnouncement({
       id: 'already-announced',
       dedupeKey: 'album:already-announced',
-      unitId: 'scope:topo',
+      scopeId: 'scope:topo',
       status: 'announced',
       announcedAt: '2026-08-03T12:01:00.000Z'
     }));
@@ -226,7 +226,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     expect(jobs).toEqual([
       expect.objectContaining({
         jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
-        unitId: 'scope:overdue',
+        scopeId: 'scope:overdue',
         payload: { announcementId: 'overdue-announcement' },
         runAt: new Date('2026-08-03T12:10:00.000Z'),
         dedupeKey: expect.stringMatching(
@@ -235,7 +235,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       }),
       expect.objectContaining({
         jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
-        unitId: 'scope:topo:future',
+        scopeId: 'scope:topo:future',
         payload: { announcementId: 'announcement' },
         runAt: new Date('2026-08-03T12:45:00.000Z'),
         dedupeKey: expect.stringMatching(
@@ -244,7 +244,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       }),
       expect.objectContaining({
         jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
-        unitId: 'scope:topo',
+        scopeId: 'scope:topo',
         payload: { announcementId: 'future:announcement' },
         runAt: new Date('2026-08-03T12:30:00.000Z'),
         dedupeKey: expect.stringMatching(
@@ -276,7 +276,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
 
     expect(enqueueJob).toHaveBeenCalledWith(expect.objectContaining({
       jobName: PIWIGO_GALLERY_ANNOUNCE_NEW_ALBUM_JOB,
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       groupWid: 'captured-announcements@g.us',
       payload: { announcementId: 'download-retry-announcement' },
       runAt: new Date('2026-08-03T12:25:00.000Z'),
@@ -327,7 +327,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       }]
     }));
     expect(claimBatchFinalization(database, {
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       batchId: 'failed-batch',
       deadlineGeneration: 1,
       claimId: 'worker-a',
@@ -336,7 +336,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       forced: true
     })).toMatchObject({ kind: 'claimed' });
     expect(completeBatchFinalization(database, {
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       batchId: 'failed-batch',
       claimId: 'worker-a',
       status: 'failed',
@@ -354,7 +354,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
 
     expect(enqueueJob).toHaveBeenCalledWith(expect.objectContaining({
       jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       groupWid: '120363000000111@g.us',
       payload: { batchId: 'failed-batch', deadlineGeneration: 2, phase: 'cleanup' },
       runAt: new Date('2026-08-03T12:10:00.000Z')
@@ -366,7 +366,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     const database = await preparedGalleryDatabase(registry);
     createBatch(database, uploadBatch({ id: 'expired-notification-batch' }));
     expect(claimBatchFinalization(database, {
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       batchId: 'expired-notification-batch',
       deadlineGeneration: 1,
       claimId: 'worker-a',
@@ -375,7 +375,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
       forced: true
     })).toMatchObject({ kind: 'claimed' });
     expect(completeBatchFinalization(database, {
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       batchId: 'expired-notification-batch',
       claimId: 'worker-a',
       status: 'expired',
@@ -398,7 +398,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
     expect(enqueueJob).toHaveBeenCalledOnce();
     expect(enqueueJob).toHaveBeenCalledWith(expect.objectContaining({
       jobName: PIWIGO_GALLERY_FINALIZE_JOB,
-      unitId: 'scope-topo-mar',
+      scopeId: 'scope-topo-mar',
       payload: { batchId: 'expired-notification-batch', deadlineGeneration: 2 },
       runAt: new Date('2026-08-03T12:10:00.000Z')
     }));
@@ -416,7 +416,7 @@ describe('preparedGalleryDatabase subject runtime', () => {
         id: flowSessionId,
         flowType: 'official.piwigo-gallery.upload.v1',
         status: flowSessionId === 'active-flow' ? 'ACTIVE' : 'CANCELLED',
-        unitId: 'scope-topo-mar'
+        scopeId: 'scope-topo-mar'
       } as never;
     });
 
@@ -453,7 +453,7 @@ function subjectDraft(targetGroupWid: string) {
   return {
     flowSessionId: 'legacy-flow',
     flowType: 'official.piwigo-gallery.upload.v1',
-    unitId: 'scope-topo-mar',
+    scopeId: 'scope-topo-mar',
     groupId: 'group-cordas',
     groupWid: targetGroupWid,
     chatId: targetGroupWid,
@@ -476,7 +476,7 @@ function uploadBatch(
   return {
     id: 'batch-1',
     status: 'collecting',
-    unitId: 'scope-topo-mar',
+    scopeId: 'scope-topo-mar',
     groupId: 'group-cordas',
     groupWid: '120363000000111@g.us',
     chatId: '120363000000111@g.us',
@@ -505,7 +505,7 @@ function albumAnnouncement(overrides: Record<string, unknown> = {}) {
   return {
     id: 'announcement-1',
     dedupeKey: 'album:42',
-    unitId: 'scope-topo-mar',
+    scopeId: 'scope-topo-mar',
     announcementGroupWid: 'announcements@g.us',
     albumId: '42',
     albumName: 'Summer album',

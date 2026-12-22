@@ -1,3 +1,4 @@
+import { parseReplayDate } from '../src/platform/chatArchive/replayDate';
 import { loadConfig } from '../src/platform/config/runtimeConfig';
 
 interface ReplayArgs {
@@ -24,6 +25,10 @@ interface ReplayResult {
     skippedReasons: Record<string, number>;
   }>;
   totals: {
+    failed: number;
+    empty?: number;
+    noAnchor?: number;
+    syncFailed?: number;
     fetched: number;
     considered: number;
     archived: number;
@@ -83,6 +88,7 @@ async function main(): Promise<void> {
     ? await readReplayStream(response, args.json)
     : replayResultFromJson(await response.text());
 
+  if (result.totals.failed > 0) process.exitCode = 1;
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));
     return;
@@ -91,7 +97,9 @@ async function main(): Promise<void> {
   console.log(`Chat archive replay complete: ${result.chatCount} chat(s)`);
   console.log(
     `Totals: fetched=${result.totals.fetched}, considered=${result.totals.considered}, ` +
-    `archived=${result.totals.archived}, skipped=${result.totals.skipped}`
+    `archived=${result.totals.archived}, skipped=${result.totals.skipped}, failed=${result.totals.failed}` +
+    ` (sync failures=${result.totals.syncFailed ?? 0}), empty readbacks=${result.totals.empty ?? 0}` +
+    ` (no anchor=${result.totals.noAnchor ?? 0})`
   );
   for (const chat of result.results) {
     console.log(
@@ -212,11 +220,11 @@ function parseArgs(argv: string[]): ReplayArgs {
         index += 1;
         break;
       case '--since':
-        args.since = parseIsoString(nextValue(argv, index, arg), arg);
+        args.since = parseReplayDate(nextValue(argv, index, arg), arg);
         index += 1;
         break;
       case '--until':
-        args.until = parseIsoString(nextValue(argv, index, arg), arg);
+        args.until = parseReplayDate(nextValue(argv, index, arg), arg);
         index += 1;
         break;
       case '--from-me':
@@ -277,14 +285,6 @@ function parsePositiveInteger(value: string, flag: string): number {
   return parsed;
 }
 
-function parseIsoString(value: string, flag: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    throw new Error(`${flag} must be a valid ISO date/time.`);
-  }
-  return date.toISOString();
-}
-
 function parseBoolean(value: string, flag: string): boolean {
   if (['true', '1', 'yes', 'on'].includes(value.toLowerCase())) {
     return true;
@@ -315,7 +315,7 @@ function printUsage(): void {
     '  --mode <mode>         Target policy, allKnownNonEmptyChats, or knownPrivateChats.',
     '  --limit <count>       Messages to fetch per chat. Runtime max is 5000.',
     '  --since <iso>         Ignore fetched messages before this time.',
-    '  --until <iso>         Ignore fetched messages after this time.',
+    '  --until <iso>         Exclusive timestamp or inclusive UTC day.',
     '  --from-me <boolean>   Filter WhatsApp fetch by sender direction.',
     '  --app-base-url <url>  Runtime base URL. Defaults to http://127.0.0.1:$APP_PORT.',
     '  --token <token>       Runtime admin token. Defaults to BOT_INTERNAL_ADMIN_TOKEN.',

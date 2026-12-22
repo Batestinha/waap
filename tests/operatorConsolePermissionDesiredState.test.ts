@@ -1,69 +1,39 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { StructuredListLayout } from '../packages/plugin-sdk/src/structured-list';
+import { listPermissions, rebaseItems } from '../src/platform/operatorConsole/client/src/builders/structuredList/model';
 
-const builderHost = readFileSync(
-  path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'),
-  'utf8'
-);
+const sections: StructuredListLayout['sections'] = [{ title: 'Access', fields: [
+    { path: 'start', label: 'Start', kind: 'permission', action: 'demo.start.{permission}', memberAccessPath: 'access.open' },
+    { path: 'close', label: 'Close', kind: 'permission', action: 'demo.close' }
+  ] }];
+const layout = {
+  kind: 'structured-list.v1',
+  item: { idPath: 'id', labelPath: 'name', noun: 'Profile', newItem: {} },
+  sections,
+  view: { kind: 'form', sections }
+} satisfies StructuredListLayout;
 
-function sourceBetween(start: string, end: string): string {
-  const startIndex = builderHost.indexOf(start);
-  const endIndex = builderHost.indexOf(end, startIndex + start.length);
-  expect(startIndex).toBeGreaterThanOrEqual(0);
-  expect(endIndex).toBeGreaterThan(startIndex);
-  return builderHost.slice(startIndex, endIndex);
-}
-
-describe('operator-console desired permission editors', () => {
-  it('uses one canonical-identity desired-state mutation for every permission editor', () => {
-    const selector = sourceBetween(
-      'function DesiredPermissionSelector',
-      'function EffectiveScopeMembershipToggle'
-    );
-
-    expect(selector.match(/runOperatorAction\('permission\.reconcileAllows'/g)).toHaveLength(1);
-    expect(selector).toContain('identityIds: selection');
-    expect(selector).toContain('...(previousAction ? { previousAction } : {})');
-    expect(selector).toContain('saveInFlight.current');
-    expect(selector).not.toContain("runOperatorAction('permission.allow'");
-    expect(selector).not.toContain("runOperatorAction('permission.clearOverride'");
-    expect(selector).not.toContain('targetWid');
-    expect(selector).toContain('permissionAccessRows');
-    expect(selector).toContain('checked={row.allowed}');
-    expect(selector).toContain('Search all members');
-    expect(selector).toContain('Without access');
-    expect(selector).toContain('current members have access');
-
-    expect(builderHost).toContain("'generic.operation-permissions.v1'");
-    expect(builderHost.match(/<DesiredPermissionSelector/g)).toHaveLength(2);
-    expect(builderHost).toContain('previousAction={previousAction}');
-    expect(builderHost).toContain('previousPersistedAction.current');
-    expect(builderHost).toContain('function eventAccountIdentityId');
-    expect(builderHost).toContain('override.principalIdentityId');
-    expect(builderHost).not.toContain('function eventAccountForWid');
-    expect(builderHost).not.toContain('function eventAccountIdentityKey');
-    expect(builderHost).not.toContain('eventAliasSplitDisplayNames');
-    expect(builderHost).not.toContain('eventAccountAliasWids');
-    expect(builderHost).not.toContain('preferredEventWid');
+describe('profile permission editor', () => {
+  it('keeps membership decisions separate for profiles with the same name and shared action', () => {
+    const rows = listPermissions(layout, [
+      { id: 'a', name: 'Team', permission: 'shared', access: { open: true } },
+      { id: 'b', name: 'Team', permission: 'shared', access: { open: 'true' } }
+    ]);
+    expect(rows.map(row => row.action)).toEqual(['demo.start.shared', 'demo.close']);
+    expect(rows[0]?.members).toEqual([
+      { id: 'a', label: 'Team', path: 'access.open', allowed: true },
+      { id: 'b', label: 'Team', path: 'access.open', allowed: false }
+    ]);
+    expect(rows[1]?.members).toEqual([]);
   });
 
-  it('keeps effective-scope membership independent, confirmation-backed, and single-flight', () => {
-    const toggle = sourceBetween(
-      'function EffectiveScopeMembershipToggle',
-      'function PluginActionPermissionAssignment'
-    );
-
-    expect(toggle).toContain('confirmOpen.current');
-    expect(toggle).toContain('saveInFlight.current');
-    expect(toggle).toContain('modal.confirm');
-    expect(toggle).toContain("okText: nextValue ? 'Enable access' : 'Disable access'");
-    expect(toggle).toContain('Only explicit grants and other applicable permissions will continue to grant access.');
-    expect(builderHost.match(/<EffectiveScopeMembershipToggle/g)).toHaveLength(2);
-    expect(builderHost).not.toContain('official.nl-assistant.access.v1');
-    expect(builderHost).not.toContain('Allow active managed-scope members to download');
-    expect(builderHost).toContain('Every current member');
-    expect(builderHost).not.toContain('Allow current and future scope members');
+  it('keeps a pending membership change on its own profile when the saved order changes', () => {
+    const before = [{ id: 'a', permission: 'one' }, { id: 'b', permission: 'two' }];
+    const draft = [{ ...before[0], access: { open: true } }, before[1]!];
+    const after = [before[1]!, { ...before[0], name: 'Renamed' }];
+    const rows = listPermissions(layout, rebaseItems(draft, before, after, 'id'));
+    expect(rows.find(row => row.action === 'demo.start.one')?.members)
+      .toEqual([{ id: 'a', label: 'Renamed', path: 'access.open', allowed: true }]);
+    expect(rows.find(row => row.action === 'demo.start.two')?.members[0]?.allowed).toBe(false);
   });
-
 });

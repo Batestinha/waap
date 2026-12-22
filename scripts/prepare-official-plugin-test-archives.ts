@@ -33,6 +33,11 @@ async function main() {
     try { bytes = await readFile(archive); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    if (!bytes && process.env.WAAP_TEST_FIXTURE_CACHE) {
+      bytes = await readFile(path.join(process.env.WAAP_TEST_FIXTURE_CACHE, 'archives', path.basename(archive)));
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), version.checksumSha256);
+      await writeFile(archive, bytes, { flag: 'wx' });
+    }
     if (!bytes) {
       const response = await fetch(version.source.uri, { signal: AbortSignal.timeout(60_000) });
       assert.equal(response.status, 200);

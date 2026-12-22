@@ -7,7 +7,7 @@ const operations = [
   { operationId: 'vendor.events.terminate', access: 'mutation', authorization: 'operator', description: 'End an event' }
 ];
 const panel = {
-  id: 'eventsPanel', label: 'Events', description: 'Published events.', order: 68,
+  id: 'eventsPanel', purpose: 'task', label: 'Events', description: 'Published events.', order: 68,
   builderId: 'vendor.events.events.v1', stateOperation: 'eventsForUnit',
   builderEndpoints: {
     state: '/api/v1/plugins/vendor.events/:unitId/operations/eventsForUnit',
@@ -18,7 +18,7 @@ const panel = {
 function manifest(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: 2, pluginId: 'vendor.events', name: 'Vendor Events', description: 'Events.', author: { name: 'Vendor' },
-    kind: 'managed_group', version: '1.0.0', coreApiRange: '>=0.3.0', entrypoint: 'dist/index.js',
+    kind: 'managed_group', version: '1.0.0', coreApiRange: '^0.4.0', sdkVersion: '0.4.0', entrypoint: 'dist/index.js',
     messageNamespace: 'vendor.events', descriptionKey: 'vendor.events.description', commands: ['/event list'],
     eventSubscriptions: [], requiredPermissions: [], requiredBotCapabilities: [], dangerousActions: [], backgroundJobs: [],
     cancellation: { workflows: [] }, dependencies: [], dataVersion: '1', consoleOperations: operations,
@@ -71,14 +71,13 @@ describe('plugin-declared console panels', () => {
     expect(() => pluginPackageManifestSchema.parse(manifest({ operatorConsole: { panels: [{ ...panel, builderId: 'other.plugin.events.v1' }] } }))).toThrow();
   });
 
-  it('renders every declared operation permission on the generic card, with no plugin special-cased', () => {
+  it('preserves declared permissions without manufacturing an undeclared panel', () => {
     const parsed = pluginPackageManifestSchema.parse(manifest({
       requiredPermissions: ['events.upload'],
       operationPermissions: [{ id: 'vendor.events.upload', action: 'events.upload', title: 'Upload', description: 'Upload photos.', defaultAccess: 'explicit' }],
       operatorConsole: {}
     }));
-    const [permissions] = installedPluginPanelDescriptors(parsed as never);
-    expect(permissions).toMatchObject({ id: 'plugin.vendor.events.operationPermissions', ui: { builderId: 'generic.operation-permissions.v1' } });
-    expect(permissions?.defaultValue).toEqual([expect.objectContaining({ action: 'events.upload' })]);
+    expect(parsed.operationPermissions).toMatchObject([{ action: 'events.upload', defaultAccess: 'explicit' }]);
+    expect(installedPluginPanelDescriptors(parsed as never)).toEqual([]);
   });
 });

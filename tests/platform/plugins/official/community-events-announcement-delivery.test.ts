@@ -8,7 +8,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import { sendClaimedEventAnnouncement } from '../../../../.cache/official-plugin-tests/community-events/src/announcementDelivery';
 import { repairEventEdit } from '../../../../.cache/official-plugin-tests/community-events/src/editRepair';
 import {
@@ -78,7 +78,7 @@ describe('official.community-events edit-announcement persistence', () => {
          calendar_duration_minutes, created_at, updated_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       legacyEvent.id,
-      legacyEvent.unitId,
+      legacyEvent.scopeId,
       legacyEvent.profileId,
       legacyEvent.profileLabel,
       legacyEvent.origin,
@@ -157,7 +157,7 @@ describe('official.community-events edit-announcement persistence', () => {
     const send = (deliveryKey: string) => sendClaimedEventAnnouncement({
       db,
       eventId: 'event-1',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       kind: 'event_edit',
       deliveryKey,
       chatId: 'announce@g.us',
@@ -254,7 +254,7 @@ describe('official.community-events edit-announcement persistence', () => {
     const db = eventsDatabase(recoveredRegistry);
     expect(claimEventAnnouncementDelivery(db, {
       eventId: event.id,
-      unitId: event.unitId,
+      scopeId: event.scopeId,
       kind: 'event_edit',
       deliveryKey: operationId,
       chatId: 'announce@g.us',
@@ -338,7 +338,7 @@ describe('official.community-events edit-announcement persistence', () => {
       ...update,
       repairIntent: {
         operationId,
-        unitId: event.unitId,
+        scopeId: event.scopeId,
         targetGroupTitle: 'Updated Bouldering',
         calendarId: 'events',
         calendarHintDeliveryKey: operationId,
@@ -729,7 +729,7 @@ function persistRepairOnlyEdit(
        ) VALUES (?, ?, ?, ?, NULL, ?, ?, NULL, 'pending', NULL, ?, ?, NULL)`,
       input.operationId,
       event.id,
-      event.unitId,
+      event.scopeId,
       input.updatedAt,
       input.groupTitle,
       'events',
@@ -768,7 +768,7 @@ function structuredUpdate(event: StoredEventRecord, input: {
     expectedUpdatedAt: event.updatedAt,
     updatedAt: input.updatedAt,
     announcementIntent: {
-      unitId: event.unitId,
+      scopeId: event.scopeId,
       kind: 'event_edit' as const,
       deliveryKey: input.operationId,
       chatId: 'announce@g.us',
@@ -777,7 +777,7 @@ function structuredUpdate(event: StoredEventRecord, input: {
     },
     repairIntent: {
       operationId: input.operationId,
-      unitId: event.unitId,
+      scopeId: event.scopeId,
       ...(event.subgroupChatId ? { subgroupChatId: event.subgroupChatId } : {}),
       targetGroupTitle: input.groupTitle,
       calendarId: 'events',
@@ -804,7 +804,7 @@ function appConfig(rootDir: string): AppConfig {
 function eventFixture(): NewStoredEventRecord & StoredEventRecord {
   return {
     id: 'event-1',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     profileId: 'climbing',
     profileRevision: 'profile-revision-1',
     profileLabel: 'Climbing',

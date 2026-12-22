@@ -44,7 +44,7 @@ function fixture() {
         where.id === 'forbidden' ? null : { id: where.id, whatsAppSessionId: where.id, whatsAppAccountId: where.id + '-account' }),
       findMany: vi.fn(async () => []),
     },
-    botSetting: { findUnique: vi.fn(async () => ({ valueJson: {
+    crewRoster: { findUnique: vi.fn(async () => ({ valueJson: {
       crews: [{ id: 'crew', employerBindingId: 'employer', workers: [{ bindingId: 'worker' }] },
         { id: 'other-crew', employerBindingId: 'outsider', workers: [] }]
     } })) },

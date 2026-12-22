@@ -108,7 +108,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('reads private history and quote targets across persisted phone/LID aliases within one runtime', async () => {
-    const findMany = vi.fn(async () => [{ id: 'document', message: { waMsgId: 'message' } }]);
+    const findMany = vi.fn(async (_args: { where: { AND: unknown[] } }) => [{ id: 'document', message: { waMsgId: 'message' } }]);
     const identities = new IdentityAddressTestDouble([{ wid: '351900000001@c.us',
       aliases: ['351900000001@c.us', '351900000001@s.whatsapp.net', '123@lid', 'unrelated@g.us'] }]);
     const service = new ChatArchiveService({
@@ -124,7 +124,7 @@ describe('ChatArchiveService', () => {
     expect(JSON.stringify(base)).not.toContain('unrelated@g.us');
   });
   it('projects bounded chat previews with readable identities and safe mention text', async () => {
-    const findMany = vi.fn(async () => [{ id: 'last', chatId: 'group@g.us', timestamp: new Date('2026-11-06T18:42:00Z'),
+    const findMany = vi.fn(async (_args: unknown) => [{ id: 'last', chatId: 'group@g.us', timestamp: new Date('2026-11-06T18:42:00Z'),
       authorWid: '111@c.us', fromMe: false, bodyText: 'Hello @222\n' + '🙂'.repeat(170), messageType: 'chat',
       mentions: [{ mentionedWid: '222@c.us', token: '@222', startOffset: 6, length: 4 }] }]);
     const identityAddresses = new IdentityAddressTestDouble([{ wid: '111@c.us', displayName: 'Ana' }, { wid: '222@c.us', displayName: 'Bruno' }]);
@@ -143,7 +143,7 @@ describe('ChatArchiveService', () => {
 
   it('loads cached group and private thumbnails through persisted aliases without downloading', async () => {
     const read = vi.fn(async () => Buffer.from('photo'));
-    const findMany = vi.fn(async () => [{ wid: '111@c.us', mimeType: 'image/jpeg', storageKey: 'private-photo' }, { wid: 'group@g.us', mimeType: 'image/png', storageKey: 'group-photo' }]);
+    const findMany = vi.fn(async (_args: unknown) => [{ wid: '111@c.us', mimeType: 'image/jpeg', storageKey: 'private-photo' }, { wid: 'group@g.us', mimeType: 'image/png', storageKey: 'group-photo' }]);
     const service = new ChatArchiveService({ waArchiveAvatar: { findMany } } as never, 'test', { runtimeBindingId: 'runtime',
       identityAddresses: new IdentityAddressTestDouble([{ wid: '111@c.us', aliases: ['111@c.us', '111@lid'] }]),
       mediaStore: { read, write: vi.fn(), delete: vi.fn() } });
@@ -2252,7 +2252,7 @@ describe('ChatArchiveService', () => {
     });
   });
 
-  it('archives unmanaged group chat history when manual replay allows all known chats', async () => {
+  it('archives available group history during manual replay', async () => {
     const tx = transactionHarness();
     const groupRegistryFindUnique = vi.fn(async () => null);
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
@@ -2269,7 +2269,7 @@ describe('ChatArchiveService', () => {
     await expect(service.replayChatHistoryIfEligible(
       { prepareChatHistoryForArchive, getChatMessages } as never,
       'unmanaged@g.us',
-      { limit: 25, allowUnmanagedGroupChats: true }
+      { limit: 25 }
     )).resolves.toMatchObject({
       chatId: 'unmanaged@g.us',
       fetched: 1,
@@ -2343,6 +2343,34 @@ describe('ChatArchiveService', () => {
       syncMessageCount: 25
     });
     expect(getChatMessages).toHaveBeenCalledWith('group@g.us', { limit: 25 });
+  });
+
+  it.each([
+    { first: false, second: true, pages: 1, fetched: 1 },
+    { first: false, second: false, pages: 1, fetched: 0 },
+    { first: true, second: false, pages: 2, fetched: 1 }
+  ])('handles a cold or reset provider journal ($first, $second)', async ({ first, second, pages, fetched }) => {
+    const tx = transactionHarness();
+    const chatId = 'group@g.us';
+    const service = new ChatArchiveService({
+      topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) },
+      sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      groupRegistry: { findUnique: vi.fn(async () => ({
+        id: 'group-1', chatId, enrollmentStatus: EnrollmentStatus.ENROLLED,
+        communityMetadata: null, chatProfiles: [{ botProfileId: 'profile-1' }]
+      })) },
+      $transaction: vi.fn(async callback => callback(tx))
+    } as never, 'test-bot');
+    const prepareChatHistoryForArchive = vi.fn(async () => ({ chatId, historySync: { requested: true, started: true } }));
+    const page = (present: boolean) => ({ messages: present ? [message({ id: 'from-phone', chatId })] : [],
+      pollVotes: [], objectStateUpdates: [] });
+    const getChatHistoryForArchive = vi.fn().mockResolvedValueOnce(page(first)).mockResolvedValueOnce(page(second));
+    const result = await service.replayChatHistoryIfEligible({ prepareChatHistoryForArchive, getChatHistoryForArchive } as never,
+      chatId, { limit: first ? 2 : 1, syncWaitMs: 1 });
+    expect(result).toMatchObject({ fetched, considered: fetched, archived: fetched, skipped: 0 });
+    expect(tx.waMessage.upsert).toHaveBeenCalledTimes(fetched);
+    expect(prepareChatHistoryForArchive).toHaveBeenCalledTimes(pages);
+    expect(getChatHistoryForArchive).toHaveBeenCalledTimes(2);
   });
 
   it('continues requesting older history pages until the replay limit is filled', async () => {
@@ -3134,7 +3162,7 @@ describe('ChatArchiveService', () => {
   });
 
   it('uses the newest reaction or object-state time, including a removal, as the live activity', async () => {
-    const findReaction = vi.fn(async () => ({ id: 'reaction-row', reactedAt: new Date('2026-06-12T10:05:00.000Z') }));
+    const findReaction = vi.fn(async (_args: unknown): Promise<{ id: string; reactedAt: Date } | null> => ({ id: 'reaction-row', reactedAt: new Date('2026-06-12T10:05:00.000Z') }));
     const findState = vi.fn(async () => ({ sourceWaMsgId: 'vote 1', occurredAt: new Date('2026-06-12T10:04:00.000Z') }));
     const service = new ChatArchiveService({
       waMessageReaction: { findFirst: findReaction },

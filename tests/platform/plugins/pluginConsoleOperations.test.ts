@@ -105,6 +105,7 @@ function capabilityFixture(access: 'read' | 'mutation' = 'mutation', authorizati
   };
   const updatedAt = new Date('2026-09-12T12:00:00Z');
   const db = {
+    unit: { findFirst: vi.fn(async ({ where }) => where.id === 'owned-scope' ? { id: where.id } : null) },
     botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string; OR: unknown } }) =>
       where.id === 'owned-scope' && isDeepStrictEqual(where.OR, usableProfileWhere('account-fixture').OR)
         ? { id: where.id, whatsAppAccountId: 'account-fixture', parentProfileId: null, timezone: 'Europe/Lisbon' } : null) },
@@ -119,7 +120,7 @@ function capabilityFixture(access: 'read' | 'mutation' = 'mutation', authorizati
   const executeRuntimeAction = vi.fn(async () => ({ ok: true }));
   const actorIdentityId = vi.fn(async () => 'actor-fixture');
   const audit = vi.fn(async () => undefined);
-  const invocation = createPluginConsoleContext({ db: db as never, manifest,
+  const invocation = createPluginConsoleContext({ db: db as never, manifest, unitId: 'owned-scope', profileId: 'owned-scope',
     declaration: { ...base.declaration, access, authorization },
     runtime: { runtimeBindingId: 'runtime-fixture', whatsAppAccountId: 'account-fixture' },
     databaseRoot: tmpdir(), publicOrigin: 'https://console.example.test', manager: manager as never,
@@ -133,7 +134,9 @@ it('rejects scopes from another account before reading or changing plugin settin
     for (const operation of [
       () => f.context.configuration.resolve('foreign-scope'),
       () => f.context.configuration.read('foreign-scope'),
-      () => f.context.configuration.configure('foreign-scope', { title: 'Changed' }),
+      () => f.context.configuration.configure('foreign-scope', { title: 'Changed' })
+    ]) await expect(operation()).rejects.toMatchObject({ statusCode: 403 });
+    for (const operation of [
       () => f.context.clockFor('foreign-scope'),
       () => f.context.groups.communityForUnit('foreign-scope')
     ]) await expect(operation()).rejects.toMatchObject({ statusCode: 404 });

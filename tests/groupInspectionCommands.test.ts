@@ -671,6 +671,9 @@ describe('group inspection commands', () => {
   it('persists community metadata while discovering known groups', async () => {
     const upsertedMetadata: unknown[] = [];
     const db = {
+      $transaction: vi.fn(async (run: (tx: unknown) => Promise<unknown>) => run({
+        $executeRaw: vi.fn(), crewRoster: { findUnique: vi.fn().mockResolvedValue(null) }
+      })),
       groupRegistry: {
         findMany: vi.fn(async () => []),
         upsert: vi.fn(async () => ({ id: 'group-1' })),
@@ -854,6 +857,9 @@ describe('group inspection commands', () => {
     ]);
     const upsertedMetadata: unknown[] = [];
     const db = {
+      $transaction: vi.fn(async (run: (tx: unknown) => Promise<unknown>) => run({
+        $executeRaw: vi.fn(), crewRoster: { findUnique: vi.fn().mockResolvedValue(null) }
+      })),
       groupRegistry: {
         findMany: vi.fn(async () => []),
         upsert: vi.fn(async (input: {
@@ -991,6 +997,9 @@ describe('group inspection commands', () => {
     const communityChatId = '120363111111111111@g.us';
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
+      $transaction: vi.fn(async (run: (tx: unknown) => Promise<unknown>) => run({
+        $executeRaw: vi.fn(), crewRoster: { findUnique: vi.fn().mockResolvedValue(null) }
+      })),
       unitChat: { findUnique: vi.fn(async () => null) },
       groupRegistry: {
         findMany: vi.fn(async () => []),

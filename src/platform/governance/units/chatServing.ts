@@ -106,9 +106,9 @@ export async function chatServing(db: Db, input: { chatId: string; bindingId?: s
   }
 
   // A person: the bots that have a private chat with them or a private profile row, and the page's own crew.
-  const identity = await new IdentityAddressService(db).findByWid(input.chatId);
-  const addresses = identity ? [identity.wid, ...((await db.waIdentity.findUnique({ where: { id: identity.id },
-    select: { aliases: { select: { wid: true } } } }))?.aliases ?? []).map((alias) => alias.wid)] : [input.chatId];
+  const directory = new IdentityAddressService(db);
+  const identity = await directory.findByWid(input.chatId);
+  const addresses = identity ? await directory.privateArchiveChatIds(identity.id) : [input.chatId];
   const [chats, privateRows] = await Promise.all([
     db.waChat.findMany({ where: { chatId: { in: addresses }, context: 'PRIVATE' }, select: { runtimeBindingId: true } }),
     identity ? db.privateChatProfile.findMany({ where: { identityId: identity.id }, select: { runtimeBindingId: true } }) : []

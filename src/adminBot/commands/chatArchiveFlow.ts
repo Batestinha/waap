@@ -217,7 +217,7 @@ export async function startChatArchiveFlow(
   const initialData: Record<string, unknown> = { pending };
   let startStepId: string | undefined;
   if (input.selfService && input.scopeChoices.length === 1) {
-    initialData.scope = [input.scopeChoices[0]!.unitId];
+    initialData[SCOPE_STEP_ID] = [input.scopeChoices[0]!.unitId];
     if (input.candidates.length === 1) {
       initialData.chats = [input.candidates[0]!.chatId];
       startStepId = FORMAT_STEP_ID;
@@ -228,11 +228,11 @@ export async function startChatArchiveFlow(
   if (input.searchQuery) {
     initialData.action = ['search'];
     initialData.chats = [ALL_CHATS_ID];
-    initialData.scope = [ALL_SCOPES_ID];
+    initialData[SCOPE_STEP_ID] = [ALL_SCOPES_ID];
     initialData.query = await searchArchives(services, pending, input.candidates.map(c => c.chatId), input.searchQuery);
     const state: FlowState = { currentStepId: SCOPE_STEP_ID, history: [], data: initialData };
     if (input.chooseScope) {
-      delete initialData.scope;
+      delete initialData[SCOPE_STEP_ID];
       startStepId = SCOPE_STEP_ID;
     } else if (input.selectOneChat && input.candidates.length > 1) {
       startStepId = CHATS_STEP_ID;
@@ -769,7 +769,7 @@ function selectedOutputChatIds(state: FlowState): string[] {
     : selected.filter((chatId) => matches.some((match) => match.chatId === chatId));
 }
 function singleScope(state: FlowState): string | undefined {
-  let scopes = selectedStrings(state.data.scope);
+  let scopes = selectedStrings(state.data[SCOPE_STEP_ID]);
   if (scopes.includes(ALL_SCOPES_ID)) scopes = pendingArchiveFlow(state)?.scopeChoices.map(scope => scope.unitId) ?? [];
   return scopes.length === 1 && scopes[0] !== CHAT_ARCHIVE_OTHER_SCOPE_ID ? scopes[0] : undefined;
 }

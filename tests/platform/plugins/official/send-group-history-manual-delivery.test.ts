@@ -2,11 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ChatArchiveExportTooLargeError,
   type ChatArchiveExportFormat,
-  type ChatArchiveExportInput
-} from '../../../../src/platform/chatArchive';
+  type PluginChatArchiveExportInput as ChatArchiveExportInput
+} from '../../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/chat-archive';
 import type { AuditLogger } from '../../../../src/platform/audit/auditLog';
 import type { TranslateFn } from '../../../../src/platform/i18n';
-import { TransportFileTooLargeError } from '../../../../src/platform/transport/transportErrors';
+import { TransportFileTooLargeError } from '../../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/transport-errors';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../../src/platform/transport/transportFileLoader';
 import { parseSendGroupHistoryConfig } from '../../../../.cache/official-plugin-tests/send-group-history/src/config';
 import { deliverConfiguredGroupHistoryManually } from '../../../../.cache/official-plugin-tests/send-group-history/src/manualDelivery';
@@ -28,7 +28,7 @@ describe('send-group-history manual delivery', () => {
     });
 
     const result = await deliverConfiguredGroupHistoryManually({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({
@@ -55,7 +55,7 @@ describe('send-group-history manual delivery', () => {
       })
     );
     expect(result).toMatchObject({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       formats: ['html', 'pdf'],
       results: [
@@ -93,7 +93,7 @@ describe('send-group-history manual delivery', () => {
     const audit: AuditLogger = { record: auditRecord };
 
     const result = await deliverConfiguredGroupHistoryManually({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({ enabled: true, formats: ['pdf'], introText: '' }),
@@ -146,7 +146,7 @@ describe('send-group-history manual delivery', () => {
     }));
 
     const result = await deliverConfiguredGroupHistoryManually({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({ enabled: true, formats: ['html'], introText: 'Catch up.' }),
@@ -215,7 +215,7 @@ describe('send-group-history manual delivery', () => {
     });
 
     const result = await deliverConfiguredGroupHistoryManually({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({
@@ -260,7 +260,7 @@ describe('send-group-history manual delivery', () => {
       const transport = new MockTransportAdapter();
       const sendDocument = vi.spyOn(transport, 'sendDocument');
       await deliverConfiguredGroupHistoryManually({
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         chatId: 'group@g.us',
         recipientWids: ['new@c.us'],
         config,
@@ -285,7 +285,7 @@ describe('send-group-history manual delivery', () => {
     const auditRecord = vi.fn<AuditLogger['record']>(async () => undefined);
 
     await deliverConfiguredGroupHistoryManually({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       recipientWids: ['new@c.us'],
       config: parseSendGroupHistoryConfig({ enabled: true, formats: ['pdf'] }),

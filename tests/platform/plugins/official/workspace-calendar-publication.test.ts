@@ -6,7 +6,7 @@ import {
   workspaceCalendarProjectionEvent
 } from '../../../../.cache/official-plugin-tests/community-events/src/workspaceCalendarPublication';
 import { WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID } from '../../../../.cache/official-plugin-tests/workspace-connector/src/serviceApi';
-import { PluginServiceNotInvokedError } from '../../../../src/platform/pluginRuntime/pluginServices';
+import { PluginServiceNotInvokedError } from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/services';
 import type { StoredEventRecord } from '../../../../.cache/official-plugin-tests/community-events/src/store';
 
 const configuredApp = {
@@ -24,7 +24,7 @@ describe('Workspace calendar publication', () => {
     const outcome = await publishWorkspaceCalendarProjection({
       appConfig: configuredApp,
       services: { call },
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       timezone: 'Europe/Lisbon',
       calendar: defaultEventsCalendarResource,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
@@ -46,7 +46,7 @@ describe('Workspace calendar publication', () => {
     expect(call).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID,
       method: 'replace',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       input: expect.objectContaining({
         capabilityId: 'calendar.feed.replace.v1',
         resourceKey: 'events',
@@ -98,7 +98,7 @@ describe('Workspace calendar publication', () => {
     await expect(publishWorkspaceCalendarProjection({
       appConfig: {} as unknown as AppConfig,
       services: { call },
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       timezone: 'Europe/Lisbon',
       calendar: defaultEventsCalendarResource,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
@@ -115,7 +115,7 @@ describe('Workspace calendar publication', () => {
     await expect(publishWorkspaceCalendarProjection({
       appConfig: configuredApp,
       services: { call },
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       timezone: 'Europe/Lisbon',
       calendar: defaultEventsCalendarResource,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
@@ -135,7 +135,7 @@ function calendarEvent(
 ): StoredEventRecord {
   return {
     id,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     profileId: 'climbing',
     profileRevision: `revision-${id}`,
     profileLabel: 'Climbing',

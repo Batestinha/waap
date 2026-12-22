@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Logger } from 'pino';
 import { describe, expect, it, vi } from 'vitest';
-import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
-import type { PluginCommandContext, PluginMessageEvent } from '../src/platform/pluginRuntime/types';
+import type { PluginRuntimeContext, PluginCommandContext } from '../.cache/official-plugin-tests/workspace-connector/src/runtime';
+import type { PluginMessageEvent } from '../.cache/official-plugin-tests/workspace-connector/node_modules/@wabs/plugin-sdk/dist/hooks';
 import { registerWorkspaceConnectorCancellations } from '../.cache/official-plugin-tests/workspace-connector/src/cancellations';
 import {
   handleWorkspaceSessionMessage,
@@ -53,7 +53,7 @@ describe('Workspace connector sessions', () => {
       catalogRevision: 7,
       catalogDigestSha256,
       capabilityId: 'documents.submit.v1',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'group@g.us',
       actor,
       input: { kind: 'choice', choiceId: 'choice-b' }
@@ -159,12 +159,12 @@ describe('Workspace connector sessions', () => {
       actor,
       actorPrivateChatId: '351911111111@c.us',
       actorMentionWid: '351911111111@c.us',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       origin: { chatId: 'group@g.us', surface: 'group' },
       groupWid: 'group@g.us',
       scopeEvidence: {
         kind: 'group_membership',
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         groupChatId: 'group@g.us',
         actorIsCurrentMember: true,
         checkedAt: '2026-08-25T00:00:00.000Z'
@@ -382,7 +382,7 @@ describe('Workspace connector sessions', () => {
       'wabp-primary',
       {
         pluginId: workspaceConnectorManifest.pluginId,
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         groupWid: 'group@g.us',
         receivedAt: new Date('2026-08-25T00:00:00.000Z'),
         runAt: new Date(timer.fireAt),
@@ -427,7 +427,7 @@ describe('Workspace connector sessions', () => {
       }),
       actorIdentityId: actor.identityId,
       actorWid: '351911111111@c.us',
-      unitIds: ['scope-1'],
+      scopeIds: ['scope-1'],
       cancelledFlows: []
     })).resolves.toMatchObject({ cancelled: true, text: 'Cancelled.' });
     expect(continueSessionV2).toHaveBeenCalledWith(expect.objectContaining({
@@ -452,7 +452,7 @@ async function remember(
     },
     actorIdentityId: actor.identityId,
     actor,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     chatId: 'group@g.us',
     groupWid: 'group@g.us',
     capabilityId: 'documents.submit.v1',
@@ -494,12 +494,12 @@ async function rememberV2(
     actor,
     actorPrivateChatId: '351911111111@c.us',
     actorMentionWid: '351911111111@c.us',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     origin: { chatId: 'group@g.us', surface: 'group' },
     groupWid: 'group@g.us',
     scopeEvidence: {
       kind: 'group_membership',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       groupChatId: 'group@g.us',
       actorIsCurrentMember: true,
       checkedAt: '2026-08-25T00:00:00.000Z'
@@ -563,7 +563,7 @@ function messageEvent(
 ): PluginMessageEvent {
   return {
     pluginId: workspaceConnectorManifest.pluginId,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

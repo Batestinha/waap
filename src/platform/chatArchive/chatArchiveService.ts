@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { MESSAGE_SEARCH_PAGE, messageSearchSnippet, operatorMessageSearchQuery, usesRecentMessageWindow, type MessageSearchCursor, type MessageSearchRow } from './operatorMessageSearch';
 import { messageStanzaSql, pinnedMessagesQuery, starredMessagesQuery, type StarCursor } from '../chatState/messageMarkerReads';
 import type { readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
@@ -663,10 +664,22 @@ export class ChatArchiveService {
     });
     let historyReadback = await this.readChatHistoryForReplay(transport, chatId, fetchOptions);
     let messages = historyReadback.messages;
+    // A successful peer request is asynchronous. On a cold journal, allow one
+    // more local read before deciding the phone did not supply a page. An
+    // empty page offers no new anchor for another WhatsApp request.
+    if (!messages.length && historyPreparation.historySync?.started) {
+      const waitMs = Math.min(DEFAULT_REPLAY_SYNC_WAIT_MS, options.syncWaitMs ?? DEFAULT_REPLAY_SYNC_WAIT_MS);
+      if (waitMs > 0) await delay(waitMs);
+      const refreshed = await this.readChatHistoryForReplay(transport, chatId, fetchOptions);
+      if (refreshed.messages.length) {
+        historyReadback = refreshed;
+        messages = refreshed.messages;
+      }
+    }
     let progress = replayHistoryProgress(messages);
     const syncRounds = options.syncHistory === false ? 1 : replayHistorySyncRoundLimit(replayLimit);
     for (let round = 1; round < syncRounds; round += 1) {
-      if (messages.length >= replayLimit || historyPreparation.historySync?.started !== true) {
+      if (!messages.length || messages.length >= replayLimit || historyPreparation.historySync?.started !== true) {
         break;
       }
       historyPreparation = await this.prepareChatHistoryBeforeReplay(transport, chatId, {
@@ -677,6 +690,8 @@ export class ChatArchiveService {
       });
       const nextReadback = await this.readChatHistoryForReplay(transport, chatId, fetchOptions);
       const nextMessages = nextReadback.messages;
+      // Never discard an already fetched page if the provider journal resets.
+      if (!nextMessages.length) break;
       const nextProgress = replayHistoryProgress(nextMessages);
       messages = nextMessages;
       historyReadback = nextReadback;

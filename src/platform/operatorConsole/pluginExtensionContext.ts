@@ -1,3 +1,4 @@
+import { identityAtAddress } from '../identity/identityAddressService';
 import { UnitResolver } from '../governance/units/unitResolver';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
@@ -98,7 +99,7 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
   } else if (target === 'person') {
     const known = await db.waChat.findUnique({ where: { runtimeBindingId_chatId: { runtimeBindingId: runtime.runtimeBindingId, chatId: targetId } }, select: { context: true } });
     const contact = known?.context === 'PRIVATE' || await db.whatsAppAccountContact.findFirst({ where: { whatsAppAccountId: runtime.whatsAppAccountId, wid: targetId, active: true }, select: { id: true } })
-      || await db.identityAccessRecord.findFirst({ where: { runtimeBindingId: runtime.runtimeBindingId, active: true, identity: { OR: [{ wid: targetId }, { aliases: { some: { wid: targetId } } }] } }, select: { id: true } });
+      || await db.identityAccessRecord.findFirst({ where: { runtimeBindingId: runtime.runtimeBindingId, active: true, identity: identityAtAddress(targetId) }, select: { id: true } });
     if (!contact) deny('This person is outside the account directory.');
     const contexts = (await chatToolContexts(db, runtime, targetId)).filter(context => context.profileId === profileId);
     const match = contextKey === undefined && contexts.length === 1 ? contexts[0]

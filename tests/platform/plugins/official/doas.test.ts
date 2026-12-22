@@ -19,7 +19,6 @@ import {
   DOAS_PRIVATE_POLL_RECONCILE_TIMEOUT_MS,
   DOAS_PRIVATE_POLL_RELEASE_METHOD,
   DOAS_PRIVATE_POLL_RELEASE_TIMEOUT_MS,
-  DOAS_PRIVATE_POLL_SENDS_PER_MINUTE,
   DOAS_PRIVATE_POLL_SERVICE_ID,
   DOAS_POLL_IDEMPOTENCY_KEY_MAX_BYTES,
   DOAS_POLL_PUBLISH_METHOD,
@@ -943,7 +942,7 @@ describe('official.doas', () => {
     expect(getGroupParticipants).not.toHaveBeenCalled();
   });
 
-  it('rate-limits new private poll issuances without charging idempotent retries twice', async () => {
+  it('leaves private poll pacing to transport, preserves its refusal and passes the idempotency key', async () => {
     const transport = new MockTransportAdapter();
     const rateLimiter = new MemoryPluginEphemeralStore('official.doas.private-rate-test');
     const admissionSpy = vi.spyOn(rateLimiter, 'admitRateLimit');
@@ -969,29 +968,15 @@ describe('official.doas', () => {
       deliveryChatId: 'recipient@lid'
     };
 
+    const send = vi.spyOn(transport, 'sendPoll');
     await publishDoasPrivatePoll(deps, input);
-    await publishDoasPrivatePoll(deps, input);
-    for (let index = 2; index <= DOAS_PRIVATE_POLL_SENDS_PER_MINUTE; index += 1) {
-      await publishDoasPrivatePoll(deps, {
-        ...input,
-        idempotencyKey: `private-poll-key-${index}`
-      });
-    }
-    await expect(publishDoasPrivatePoll(deps, {
-      ...input,
-      idempotencyKey: `private-poll-key-${DOAS_PRIVATE_POLL_SENDS_PER_MINUTE + 1}`
-    })).rejects.toMatchObject({
-      code: 'rate_overlimit',
-      source: 'local_cooldown',
-      outcome: 'not_attempted'
-    });
-    expect(transport.sentMessages).toHaveLength(DOAS_PRIVATE_POLL_SENDS_PER_MINUTE + 1);
-    expect(admissionSpy).toHaveBeenCalledWith(expect.objectContaining({
-      dimensions: [
-        { key: 'private-poll:sends:runtime', limit: DOAS_PRIVATE_POLL_SENDS_PER_MINUTE },
-        { key: 'private-poll:sends:scope-1', limit: DOAS_PRIVATE_POLL_SENDS_PER_MINUTE }
-      ]
-    }));
+    expect(send).toHaveBeenCalledWith(input.deliveryChatId, input.question, input.options,
+      expect.objectContaining({ idempotencyKey: input.idempotencyKey, requiredRemoteChatId: input.deliveryChatId }));
+    const refusal = Object.assign(new Error('paced'), { code: 'rate_overlimit', source: 'local_cooldown', outcome: 'not_attempted' });
+    send.mockRejectedValueOnce(refusal);
+    await expect(publishDoasPrivatePoll(deps, { ...input, idempotencyKey: 'second' })).rejects.toBe(refusal);
+    expect(transport.sentMessages).toHaveLength(1);
+    expect(admissionSpy).not.toHaveBeenCalled();
   });
 
   it('returns an accepted private receipt even when the immediate audit sink is unavailable', async () => {

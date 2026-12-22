@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { PollSelectionRule } from '@prisma/client';
 import type { FlowDefinition } from '../../../../src/adminBot/flows/flowTypes';
 import type { FlowDefinitionResolverRegistration, FlowPromptLockHandler, FlowSessionSnapshot, FlowStartInput } from '../../../../src/adminBot/flows/flowEngine';
-import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
+import { HistoricalRouter as CommandRouter } from '../../../fixtures/historicalHost';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
-import { I18nService } from '../../../../src/platform/i18n';
+import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
 import { MockTransportAdapter, type GroupMetadataSnapshot, type NormalizedMessage } from '../../../support/transportTypes';
 import { MemoryPluginDataStore, normalizedMessage } from './testUtils';
 import { communitySubgroupsPlugin } from '../../../../.cache/official-plugin-tests/community-subgroups/src';
@@ -54,7 +54,7 @@ describe('official.community-subgroups', () => {
       .map(([registration]) => registration).find((registration) => definition.flowType.startsWith(registration.flowTypePrefix))!;
     const snapshot: FlowSessionSnapshot = {
       id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: 'group@g.us',
-      identityId: 'identity:user@c.us', unitId: 'scope-1',
+      identityId: 'identity:user@c.us', scopeId: 'scope-1',
       state: { currentStepId: definition.initialStepId, history: [], data: {} },
       expiresAt: new Date('2099-01-01T00:00:00Z')
     };
@@ -75,10 +75,10 @@ describe('official.community-subgroups', () => {
     const resolver = restarted.flowEngine.registerDefinitionResolver.mock.calls[0]![0];
     const snapshot: FlowSessionSnapshot = {
       id: 'flow-1', flowType: definition.flowType, status: 'ACTIVE', chatId: 'group@g.us',
-      identityId: 'identity:user@c.us', unitId: 'scope-1',
+      identityId: 'identity:user@c.us', scopeId: 'scope-1',
       state: { currentStepId: 'title', history: [], data: {} }, expiresAt: new Date('2099-01-01T00:00:00Z')
     };
-    for (const changed of [{ unitId: 'other-scope' }, { identityId: 'other-identity' }, { chatId: 'other@g.us' }, { id: 'other-session' }, { flowType: 'unrelated.flow' }]) {
+    for (const changed of [{ scopeId: 'other-scope' }, { identityId: 'other-identity' }, { chatId: 'other@g.us' }, { id: 'other-session' }, { flowType: 'unrelated.flow' }]) {
       expect(await resolver.resolve({ ...snapshot, ...changed })).toBeUndefined();
     }
     expect(restarted.flowEngine.registerPromptHandler).not.toHaveBeenCalled();
@@ -162,7 +162,7 @@ describe('official.community-subgroups', () => {
     expect(eventOwnershipServiceCall).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: EVENT_SUBGROUP_OWNERSHIP_SERVICE_ID,
       method: EVENT_SUBGROUP_OWNERSHIP_RESOLVE_METHOD,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       groupWid: 'group@g.us',
       input: {
         subgroupChatId: 'group@g.us'
@@ -228,7 +228,7 @@ describe('official.community-subgroups', () => {
       status: 'ACTIVE',
       chatId: 'group@g.us',
       identityId: 'user@c.us',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       state: {
         currentStepId: 'duration',
         history: ['duration'],
@@ -267,7 +267,7 @@ describe('official.community-subgroups', () => {
       status: 'ACTIVE',
       chatId: 'group@g.us',
       identityId: 'user@c.us',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       state: {
         currentStepId: 'duration',
         history: ['duration'],
@@ -316,7 +316,7 @@ describe('official.community-subgroups', () => {
       status: 'ACTIVE',
       chatId: 'group@g.us',
       identityId: 'user@c.us',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       state: {
         currentStepId: 'duration',
         history: ['duration'],
@@ -374,7 +374,7 @@ describe('official.community-subgroups', () => {
       status: 'ACTIVE',
       chatId: 'group@g.us',
       identityId: 'user@c.us',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       state: {
         currentStepId: 'confirm',
         history: ['title', 'description', 'members', 'confirm'],
@@ -403,7 +403,7 @@ describe('official.community-subgroups', () => {
     expect(createSubgroupServiceCall).toHaveBeenNthCalledWith(1, expect.objectContaining({
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
       method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       input: {
         title: 'Launch Crew',
@@ -481,14 +481,14 @@ describe('official.community-subgroups', () => {
       providerPluginId: communitySubgroupsPlugin.manifest.pluginId,
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
       method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       actorWid: 'user@c.us'
     })).resolves.toMatchObject({
       created: { chatId: 'child@g.us', title: 'Launch Crew' }
     });
     expect(createManagedCommunitySubgroupCandidate).toHaveBeenCalledWith({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       title: 'Launch Crew',
       parentCommunityWid: 'community@g.us',
       creatorIdentityId: 'identity:user@c.us'
@@ -575,7 +575,7 @@ describe('official.community-subgroups', () => {
       providerPluginId: communitySubgroupsPlugin.manifest.pluginId,
       serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
       method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       actorWid: 'user@c.us'
     });
@@ -606,7 +606,7 @@ describe('official.community-subgroups', () => {
       parentCommunityWid: 'community@g.us'
     }).success).toBe(false);
     expect(completeManagedCommunitySubgroup).toHaveBeenCalledWith({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: 'child@g.us',
       title: 'Launch Crew',
       requiredCreator: REQUIRED_CREATOR,
@@ -691,7 +691,7 @@ function createHarness(input: {
       configFor: vi.fn(async () => ({}))
     },
     enqueuePluginJob: vi.fn(),
-    communityGroupWidForUnit: vi.fn(async () => 'community@g.us'),
+    communityGroupWidForScope: vi.fn(async () => 'community@g.us'),
     communityParentGroupWidForGroup: vi.fn(async () => {
       const metadata = currentMetadata();
       return metadata.linkedParent && metadata.linkedParent !== metadata.chatId

@@ -1,3 +1,4 @@
+import { savedPrivateChatIds } from '../../identity/identityAddressService';
 import { randomUUID } from 'node:crypto';
 import { Prisma, type FlowContinuation, type FlowSession, type PrismaClient } from '@prisma/client';
 import type { PaceOutlook, PaceOutlookReader } from '../../transport/paceOutlook';
@@ -97,9 +98,7 @@ export class PrivateFlowContinuations {
         && targets.some(duty => duty.targetId === group.chatId && (authority || duty.profileId === group.chatProfiles[0]?.botProfileId));
     }).map(group => group.runtimeBindingId));
 
-    const identity = await db.waIdentity.findUnique({ where: { id: session.identityId }, select: { wid: true, aliases: { select: { wid: true } } } });
-    if (!identity) return;
-    const aliases = [...new Set([identity.wid, ...identity.aliases.map(alias => alias.wid)])].filter(wid => /@(s\.whatsapp\.net|lid|c\.us)$/.test(wid));
+    const aliases = await savedPrivateChatIds(db, session.identityId);
     const originalChat = session.conversationChatId ?? session.chatId;
     if (!aliases.includes(originalChat)) return;
     const bindings = await db.runtimeBinding.findMany({ where: { id: { in: [...eligible, session.runtimeBindingId] } },

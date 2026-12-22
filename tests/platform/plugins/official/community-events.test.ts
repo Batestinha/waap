@@ -1,26 +1,27 @@
+import { historicalManifest } from '../../../fixtures/historicalHost';
 import { bindHostPluginJobs } from './testUtils';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { resolveFlowStepInput } from '../../../../src/adminBot/flows/flowEngine';
-import { I18nService } from '../../../../src/platform/i18n';
+import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
 import { logger } from '../../../../src/platform/logging/logger';
-import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
+import type { PluginServiceCallInput } from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/services';
 import {
   ManagedCommunitySubgroupPreCreateError,
   ManagedCommunitySubgroupProvisioningError
-} from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+} from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/community-errors';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseValue
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginRuntimeContext } from '../../../../.cache/official-plugin-tests/community-events/src/runtime';
 import { validatePluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
-import type { PluginCommandContext, PluginPollVote } from '../../../../src/platform/pluginRuntime/types';
+import type { PluginCommandContext, PluginPollVote } from '../../../../.cache/official-plugin-tests/community-events/src/runtime';
 import type {
   CreatedCommunitySubgroupCandidate,
   CreatedGroupParticipantResult,
@@ -33,7 +34,7 @@ import {
   TransportCommunityLinkPreconditionError,
   TransportCommunitySubgroupPreCreateError,
   TransportProviderUnavailableError
-} from '../../../../src/platform/transport/transportErrors';
+} from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/transport-errors';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import {
   COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
@@ -511,7 +512,7 @@ describe('official.community-events', () => {
   });
 
   it('validates its manifest and renders the default climbing profile', () => {
-    expect(() => validatePluginManifest(eventsManifest)).not.toThrow();
+    expect(() => validatePluginManifest(historicalManifest(eventsManifest))).not.toThrow();
     const config = parseEventsConfig({});
     const profile = config.eventProfiles[0]!;
     expect(profile.eventGroupHint).toMatchObject({
@@ -994,7 +995,7 @@ describe('official.community-events', () => {
     expect(localizedEditedProfile.questions.map((question) => question.prompt)).toEqual(['Meeting point', 'Data', 'Hora', 'Estilo de escalada']);
   });
 
-  it('preserves profile unit-member creation access', () => {
+  it('preserves profile scope-member creation access', () => {
     const baseProfile = parseEventsConfig({}).eventProfiles[0]!;
     const profile = parseEventsConfig({
       eventProfiles: [{
@@ -1074,28 +1075,28 @@ describe('official.community-events', () => {
     expect(eventsCalendarSubscriptionUrl({
       operatorConsolePublicOrigin: 'https://operator.example/base',
       runtimeBindingId: 'runtime-1',
-      unitId: 'scope 1',
+      scopeId: 'scope 1',
       calendarId: 'events',
       token: 'abc'
     })).toBe('https://operator.example/api/v1/plugins/official.community-events/calendar/runtime-1/scope%201/events.ics?token=abc');
     expect(eventsCalendarSubscriptionUrl({
       operatorConsolePublicOrigin: '',
       runtimeBindingId: 'runtime-1',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       calendarId: 'events',
       token: 'abc'
     })).toBe('');
     expect(eventsCalendarSubscriptionUrl({
       operatorConsolePublicOrigin: 'https://operator.example',
       runtimeBindingId: '',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       calendarId: 'events',
       token: 'abc'
     })).toBe('');
     expect(eventsCalendarSubscriptionUrl({
       operatorConsolePublicOrigin: 'https://operator.example',
       runtimeBindingId: 'runtime-1',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       calendarId: 'events',
       token: ''
     })).toBe('');
@@ -1553,13 +1554,13 @@ describe('official.community-events', () => {
     const ics = renderScopeCalendar(config, 'scope-topo', 'events', [
       eventFixture({
         id: 'evt-topo',
-        unitId: 'scope-topo',
+        scopeId: 'scope-topo',
         calendarId: 'events',
         groupTitle: 'Topo event'
       }),
       eventFixture({
         id: 'evt-testing',
-        unitId: 'scope-testing',
+        scopeId: 'scope-testing',
         calendarId: 'events',
         groupTitle: 'Testing event'
       })
@@ -1612,13 +1613,13 @@ describe('official.community-events', () => {
 
         await hooks.onPollVote?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date('2026-07-01T12:00:00.000Z'),
           vote: pollVote('true_announce@g.us_poll-1', 'bob@lid', "I'm going ✅", 1, undefined, 'identity-bob')
         });
         await hooks.onPollVote?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date('2026-07-01T12:01:00.000Z'),
           vote: pollVote(
             'true_announce@g.us_poll-1',
@@ -2435,7 +2436,7 @@ describe('official.community-events', () => {
         const eventId = newEventId();
         insertEvent(db, {
           id: eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           profileId: 'climbing',
@@ -2475,7 +2476,7 @@ describe('official.community-events', () => {
         });
         const pollArtifact = recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -2556,7 +2557,7 @@ describe('official.community-events', () => {
           chatDeleted: true,
           managementMarkedLeft: true,
         }));
-        const ensureChatArchivePolicyForUnit = vi.fn(async () => ({ unitIds: ['scope-1'] }));
+        const ensureChatArchivePolicyForScope = vi.fn(async () => ({ scopeIds: ['scope-1'] }));
         const deleteMessage = vi.fn().mockResolvedValue({ status: 'confirmed' as const, provider: 'test' });
         const sendText = vi.fn()
           .mockRejectedValueOnce(new Error('planned announcement transport unavailable'))
@@ -2644,11 +2645,11 @@ describe('official.community-events', () => {
           },
           resolveIdentityAddress: async (wid: string) => identityAddressResolution(wid),
           pollVoteReadbackFor,
-          communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
           getGroupInviteCode,
           sendText,
           deleteMessage,
-          ensureChatArchivePolicyForUnit,
+          ensureChatArchivePolicyForScope,
           setConfig,
           dismantleManagedGroup
         });
@@ -2656,7 +2657,7 @@ describe('official.community-events', () => {
         upsertVote(db, eventId, pollVote('poll-1', 'stale@c.us', "I'm going ✅", 1, 'going'));
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -2708,7 +2709,7 @@ describe('official.community-events', () => {
         expect(createSubgroupServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
           method: COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           actorIdentityId: 'identity-alice',
           groupWid: 'community@g.us',
           input: {
@@ -2730,7 +2731,7 @@ describe('official.community-events', () => {
             parentCommunityWid: 'community@g.us'
           })
         }));
-        expect(ensureChatArchivePolicyForUnit).toHaveBeenCalledWith('scope-1');
+        expect(ensureChatArchivePolicyForScope).toHaveBeenCalledWith('scope-1');
         expect(getEvent(db, eventId)).toMatchObject({
           eventStatus: 'active',
           groupLifecycleStatus: 'poll_closed',
@@ -2762,7 +2763,7 @@ describe('official.community-events', () => {
         )).toMatchObject({ status: 'uncertain' });
         await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -2802,7 +2803,7 @@ describe('official.community-events', () => {
 
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -2812,7 +2813,7 @@ describe('official.community-events', () => {
         });
 
         expect(dismantleManagedGroup).toHaveBeenCalledWith({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           reason: 'event cleanup'
         });
@@ -2964,11 +2965,11 @@ describe('official.community-events', () => {
           }
         }));
         if (manual) {
-          expect(requestEventPollClose(db, { eventId, unitId: 'scope-1', actorIdentityId: 'identity-alice', requestedAt: new Date() })?.pollCloseCutoffAt).toBe(closeAt);
+          expect(requestEventPollClose(db, { eventId, scopeId: 'scope-1', actorIdentityId: 'identity-alice', requestedAt: new Date() })?.pollCloseCutoffAt).toBe(closeAt);
         }
         const pollArtifact = recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: edited ? 'edit-operation-1' : 'attendance:1',
           chatId: 'announce@g.us',
@@ -3121,9 +3122,9 @@ describe('official.community-events', () => {
           overrides: {
             services: { call: serviceCall as never },
             pollVoteReadbackFor,
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             resolveIdentityAddress: vi.fn(async (wid: string) => identityAddressResolution(wid)),
-            ensureChatArchivePolicyForUnit: vi.fn().mockResolvedValue({ unitIds: ['scope-1'] }),
+            ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] }),
             getGroupInviteCode: vi.fn().mockResolvedValue('invite-code'),
             sendText: vi.fn().mockResolvedValue({ messageId: 'event-announcement' })
           }
@@ -3139,13 +3140,13 @@ describe('official.community-events', () => {
         );
         await hooks.onPollVote?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date('2026-08-29T19:00:01.000Z'),
           vote: duplicateVote
         });
         await hooks.onPollVote?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date('2026-08-29T19:00:02.000Z'),
           vote: duplicateVote
         });
@@ -3153,7 +3154,7 @@ describe('official.community-events', () => {
 
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date('2026-08-30T12:00:00.000Z'),
@@ -3267,7 +3268,7 @@ describe('official.community-events', () => {
         }), { recoverJobs: false });
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date('2026-08-29T12:00:00.000Z'),
@@ -3369,7 +3370,7 @@ describe('official.community-events', () => {
         });
         const close = createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -3448,7 +3449,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -3535,7 +3536,7 @@ describe('official.community-events', () => {
         });
         const close = createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -3668,7 +3669,7 @@ describe('official.community-events', () => {
             services: {
               call: serviceCall as never
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             getGroupInviteCode: vi.fn().mockResolvedValue('legacy-event-invite'),
             sendText,
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
@@ -3684,7 +3685,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -3804,7 +3805,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId,
               coverage: 'complete',
@@ -3818,7 +3819,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -3907,7 +3908,7 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForUnit: vi.fn(async () => {
+            communityGroupWidForScope: vi.fn(async () => {
               vi.setSystemTime(new Date('2026-08-20T12:00:00.000Z'));
               return 'community@g.us';
             }),
@@ -3924,7 +3925,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -4002,7 +4003,7 @@ describe('official.community-events', () => {
         const membershipFailure = new ManagedCommunitySubgroupProvisioningError(
           'reconcile_creator',
           {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
             created,
             standaloneRegistered: true,
@@ -4037,7 +4038,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId,
               coverage: 'complete',
@@ -4061,7 +4062,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         await hooks.onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -4099,7 +4100,7 @@ describe('official.community-events', () => {
         };
         await hooks.onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -4179,7 +4180,7 @@ describe('official.community-events', () => {
         const membershipFailure = new ManagedCommunitySubgroupProvisioningError(
           'reconcile_creator',
           {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
             created,
             standaloneRegistered: true,
@@ -4206,7 +4207,7 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             resolveStableIdentityById: vi.fn(async (identityId: string) =>
               identityAddressResolution(
                 'alice@c.us',
@@ -4222,7 +4223,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -4390,7 +4391,7 @@ describe('official.community-events', () => {
                 serviceCall(request) as Promise<Output>
             },
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn(async () => linkedParent),
             getGroupParticipants: vi.fn().mockResolvedValue([
               { wid: 'bot@c.us', isAdmin: true, isSuperAdmin: true },
@@ -4435,7 +4436,7 @@ describe('official.community-events', () => {
 
         const recovery = await resumeEventProvisioning({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId: 'evt-resume',
           subgroupChatId: 'existing-event-group@g.us',
           actorWid: 'operator-console@system',
@@ -4461,7 +4462,7 @@ describe('official.community-events', () => {
         expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
           method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupWid: 'community@g.us',
           input: expect.objectContaining({
             chatId: 'existing-event-group@g.us',
@@ -4502,7 +4503,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -4603,7 +4604,7 @@ describe('official.community-events', () => {
         const settingsFailure = new ManagedCommunitySubgroupProvisioningError(
         'reconcile_settings',
           {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
             created,
             standaloneRegistered: true,
@@ -4673,7 +4674,7 @@ describe('official.community-events', () => {
               completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             getGroupParticipants: vi.fn().mockResolvedValue([]),
@@ -4694,7 +4695,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -4757,7 +4758,7 @@ describe('official.community-events', () => {
         ]);
         const firstRecovery = await resumeEventProvisioning({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator@system',
@@ -4855,7 +4856,7 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('other-community@g.us'),
             getGroupParticipants: vi.fn().mockResolvedValue([])
           }
@@ -4863,7 +4864,7 @@ describe('official.community-events', () => {
 
         const rejectedRecovery = await resumeEventProvisioning({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId: 'evt-recovery-rejected',
           subgroupChatId: 'existing-event-group@g.us'
         });
@@ -5020,8 +5021,8 @@ describe('official.community-events', () => {
         const sendText = vi.fn().mockResolvedValue({ messageId: 'forecast-confirmed' });
         const queueAdd = vi.fn().mockResolvedValue(undefined);
         const context = eventRecoveryRuntimeContext({ rootDir, registry, config, queueAdd, overrides: { services: { call }, sendText } });
-        vi.spyOn(context.i18n, 'resolveUnitLocale').mockResolvedValue({
-          locale: 'pt-PT', source: 'PROFILE', subjectId: event.unitId, languagePackSubjects: []
+        vi.spyOn(context.i18n, 'resolveScopeLocale').mockResolvedValue({
+          locale: 'pt-PT', source: 'SCOPE', subjectId: event.scopeId, languagePackScopes: []
         });
         profile.weather.template = '{weekday} {weatherDate}: {weatherSummary}';
         config.eventProfiles[0]!.weather.template = profile.weather.template;
@@ -5187,7 +5188,7 @@ describe('official.community-events', () => {
         };
         const actions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -5197,7 +5198,7 @@ describe('official.community-events', () => {
         });
         const duplicateActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -5209,7 +5210,7 @@ describe('official.community-events', () => {
         expect(weatherServiceCall).toHaveBeenCalledWith(expect.objectContaining({
           serviceId: WEATHER_SERVICE_ID,
           method: WEATHER_QUERY_METHOD,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           input: {
             selection: { startDay: 0, endDay: 0 },
             includeMarine: true,
@@ -5376,7 +5377,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -5393,7 +5394,7 @@ describe('official.community-events', () => {
 
         const wrongScopeActions = await hooks.onPluginJob?.({
           ...job,
-          unitId: 'scope-other'
+          scopeId: 'scope-other'
         });
         expect(wrongScopeActions).toEqual([{
           type: 'audit.record',
@@ -5401,8 +5402,8 @@ describe('official.community-events', () => {
           metadataJson: {
             jobName: EVENTS_JOBS.weatherForecast,
             eventId,
-            eventUnitId: 'scope-1',
-            jobUnitId: 'scope-other',
+            eventScopeId: 'scope-1',
+            jobScopeId: 'scope-other',
             reason: 'scope_mismatch'
           }
         }]);
@@ -5622,7 +5623,7 @@ describe('official.community-events', () => {
 
         const pendingActions = hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -5702,7 +5703,7 @@ describe('official.community-events', () => {
         }));
         const editedActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -5836,7 +5837,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const actions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -5984,7 +5985,7 @@ describe('official.community-events', () => {
 
         const actions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -6062,7 +6063,7 @@ describe('official.community-events', () => {
         }));
         const pollArtifact = recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'external-cleanup-order',
           chatId: 'announce@g.us',
@@ -6096,7 +6097,7 @@ describe('official.community-events', () => {
 
         await hooks.onGroupDismantled?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'event-group@g.us',
           managementMode: 'MANAGE',
@@ -6136,7 +6137,7 @@ describe('official.community-events', () => {
 
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -6192,7 +6193,7 @@ describe('official.community-events', () => {
         }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -6200,7 +6201,7 @@ describe('official.community-events', () => {
         });
         expect(claimEventAnnouncementDelivery(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'event_edit',
           deliveryKey: 'in-flight-edit',
           chatId: 'announce@g.us',
@@ -6236,7 +6237,7 @@ describe('official.community-events', () => {
 
         await hooks.onGroupDismantled?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'external-delivery-fence@g.us',
           managementMode: 'MANAGE',
@@ -6273,7 +6274,7 @@ describe('official.community-events', () => {
         });
         const externalCleanupJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -6368,7 +6369,7 @@ describe('official.community-events', () => {
         }));
         expect(claimEventAnnouncementDelivery(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'event_edit',
           deliveryKey: 'scheduled-in-flight',
           chatId: 'announce@g.us',
@@ -6399,7 +6400,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -6472,7 +6473,7 @@ describe('official.community-events', () => {
         }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -6519,7 +6520,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const cleanup = hooks.onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -6632,13 +6633,13 @@ describe('official.community-events', () => {
             completeThrough: new Date('2099-01-01T00:00:00.000Z'),
             votes: [pollVote('poll-calendar-failure', 'bob@c.us', "I'm going", 1, 'going')]
           }),
-          communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
-          ensureChatArchivePolicyForUnit: vi.fn().mockResolvedValue({ unitIds: ['scope-1'] })
+          communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
+          ensureChatArchivePolicyForScope: vi.fn().mockResolvedValue({ scopeIds: ['scope-1'] })
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date('2026-07-10T00:30:00.000Z'),
@@ -6675,7 +6676,7 @@ describe('official.community-events', () => {
           action: 'events.close.failed'
         }));
         expect(contextLogger.warn).toHaveBeenCalledWith(
-          expect.objectContaining({ eventId, unitId: 'scope-1' }),
+          expect.objectContaining({ eventId, scopeId: 'scope-1' }),
           'Event calendar publication failed after poll closure was persisted'
         );
         expect(db.all<{ action: string }>(
@@ -6685,7 +6686,7 @@ describe('official.community-events', () => {
 
         await hooks.onGroupDismantled?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'event-group@g.us',
           managementMode: 'MANAGE',
@@ -6778,7 +6779,7 @@ describe('official.community-events', () => {
         const candidateFailure = new ManagedCommunitySubgroupProvisioningError(
           'create_candidate',
           {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
             created: candidate,
             standaloneRegistered: true,
@@ -6842,7 +6843,7 @@ describe('official.community-events', () => {
               completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             resolveIdentityAddress: vi.fn().mockResolvedValue({
@@ -6862,7 +6863,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -6958,7 +6959,7 @@ describe('official.community-events', () => {
           localDate: startsAt.toISOString().slice(0, 10)
         }));
         const noChildFailure = new ManagedCommunitySubgroupPreCreateError({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sesimbra',
           creatorIdentityId: 'identity-alice',
@@ -6986,7 +6987,7 @@ describe('official.community-events', () => {
         const postCreateFailure = new ManagedCommunitySubgroupProvisioningError(
           'link_parent',
           {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             parentCommunityWid: 'community@g.us',
             created,
             standaloneRegistered: true,
@@ -7059,7 +7060,7 @@ describe('official.community-events', () => {
               completeThrough: new Date('2099-01-01T00:00:00.000Z'),
               votes: [pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')]
             }),
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
             resolveIdentityAddress: vi.fn().mockResolvedValue({
@@ -7079,7 +7080,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const closeJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -7272,7 +7273,7 @@ describe('official.community-events', () => {
           unavailable
         );
         const providerHealthFailure = new ManagedCommunitySubgroupPreCreateError({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
           creatorIdentityId: 'identity-alice',
@@ -7312,7 +7313,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
           }
@@ -7320,7 +7321,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = (receivedAt: Date) => ({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt,
@@ -7448,21 +7449,21 @@ describe('official.community-events', () => {
 
         const first = await enqueueEventPreCreateProvisioningRecovery({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           expectedUpdatedAt,
           now: runAt
         });
         const second = await enqueueEventPreCreateProvisioningRecovery({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           expectedUpdatedAt,
           now: new Date('2026-08-09T13:00:00.000Z')
         });
         const stale = await enqueueEventPreCreateProvisioningRecovery({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId: 'evt-explicit-pre-create-stale',
           expectedUpdatedAt: '2026-08-08T23:00:01.448Z',
           now: runAt
@@ -7506,7 +7507,7 @@ describe('official.community-events', () => {
         }, expect.any(Object));
         expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
           action: 'official.community-events.provisioning.precreate_recovery_requested',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           targetJson: { eventId },
           metadataJson: expect.objectContaining({
             expectedUpdatedAt,
@@ -7574,21 +7575,21 @@ describe('official.community-events', () => {
 
         const rearmed = await enqueueEventPreCreateProvisioningRecovery({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId: 'evt-manual-rearm-ready',
           expectedUpdatedAt,
           now: requestedAt
         });
         const stale = await enqueueEventPreCreateProvisioningRecovery({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId: 'evt-manual-rearm-stale',
           expectedUpdatedAt: '2026-08-20T08:59:59.999Z',
           now: requestedAt
         });
         const unhealthy = await enqueueEventPreCreateProvisioningRecovery({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId: 'evt-manual-rearm-unhealthy',
           expectedUpdatedAt,
           now: requestedAt
@@ -7675,7 +7676,7 @@ describe('official.community-events', () => {
           pollVote(pollWaMsgId, 'bob@lid', "I'm going", 1, 'going')
         );
         const unknownFailure = new ManagedCommunitySubgroupPreCreateError({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
           creatorIdentityId: 'identity-alice',
@@ -7699,14 +7700,14 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
           }
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
 
         const actions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -7783,7 +7784,7 @@ describe('official.community-events', () => {
           'going'
         ));
         const definitiveFailure = new ManagedCommunitySubgroupPreCreateError({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
           creatorIdentityId: 'identity-alice',
@@ -7809,7 +7810,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             resolveStableIdentityById: vi.fn().mockResolvedValue(identityAddressResolution(
               'alice@c.us',
               ['alice@c.us', 'alice@lid'],
@@ -7823,7 +7824,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -7876,7 +7877,7 @@ describe('official.community-events', () => {
         });
         expect(haltClaimedEventPreCreateProvisioning(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           generation,
           expectedAttempt: EVENT_PROVISIONING_PRECREATE_MAX_ATTEMPTS - 1,
           reason: 'stale CAS loser must not overwrite the terminal reason',
@@ -7949,13 +7950,13 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             services: { call: serviceCall },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
           }
         });
 
         await expect(enqueueEventPreCreateProvisioningRecovery({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           expectedUpdatedAt: getEvent(db, eventId)!.updatedAt,
           now
@@ -7967,7 +7968,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -8052,7 +8053,7 @@ describe('official.community-events', () => {
           'going'
         ));
         const definitiveFailure = new ManagedCommunitySubgroupPreCreateError({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
           creatorIdentityId: 'identity-alice',
@@ -8078,7 +8079,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             resolveStableIdentityById: vi.fn().mockResolvedValue(identityAddressResolution(
               'alice@c.us',
               ['alice@c.us', 'alice@lid'],
@@ -8091,7 +8092,7 @@ describe('official.community-events', () => {
         });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -8180,7 +8181,7 @@ describe('official.community-events', () => {
           'going'
         ));
         const unknownFailure = new ManagedCommunitySubgroupPreCreateError({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           title: 'Bouldering in Sintra',
           creatorIdentityId: 'identity-alice',
@@ -8204,13 +8205,13 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
           }
         });
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -8310,7 +8311,7 @@ describe('official.community-events', () => {
           }
         );
         const provisioning = {
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           parentCommunityWid: 'community@g.us',
           created,
           standaloneRegistered: true,
@@ -8394,7 +8395,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
           }
@@ -8402,7 +8403,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const firstJob = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -8590,7 +8591,7 @@ describe('official.community-events', () => {
         }));
         expect(claimScheduledKnownChildEventProvisioningAttempt(db, {
           eventId: interruptedEventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId,
           generation,
           attempt: 3,
@@ -8599,7 +8600,7 @@ describe('official.community-events', () => {
         })).toBe(true);
         expect(claimScheduledKnownChildEventProvisioningAttempt(db, {
           eventId: haltedEventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId,
           generation,
           attempt: 3,
@@ -8720,12 +8721,12 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
           }
         });
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -8800,7 +8801,7 @@ describe('official.community-events', () => {
         });
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: now,
@@ -8990,7 +8991,7 @@ describe('official.community-events', () => {
                 serviceCall(request) as Promise<Output>
             },
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             communityParentGroupWidForGroup: vi.fn().mockResolvedValue('community@g.us'),
             getGroupParticipants: vi.fn().mockResolvedValue([
               { wid: 'bob@c.us', isAdmin: false, isSuperAdmin: false }
@@ -9038,7 +9039,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const recoveryActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date('2026-07-12T00:00:01.000Z'),
@@ -9301,7 +9302,7 @@ describe('official.community-events', () => {
         insertEvent(db, initial);
         expect(claimInitialEventPreCreateProvisioningAttempt(db, {
           eventId,
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           expectedUpdatedAt: initial.updatedAt,
           generation,
           attempt,
@@ -9309,7 +9310,7 @@ describe('official.community-events', () => {
         })).toBe(true);
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -9430,7 +9431,7 @@ describe('official.community-events', () => {
         const claimedAt = new Date(now.getTime() - 2_000).toISOString();
         expect(claimInitialEventPreCreateProvisioningAttempt(db, {
           eventId,
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           expectedUpdatedAt: initial.updatedAt,
           generation,
           attempt,
@@ -9439,7 +9440,7 @@ describe('official.community-events', () => {
         const boundAt = new Date(now.getTime() - 1_000).toISOString();
         expect(bindClaimedInitialPlannedEventProvisioningChild(db, {
           eventId,
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           generation,
           expectedAttempt: attempt,
           subgroupChatId,
@@ -9504,7 +9505,7 @@ describe('official.community-events', () => {
               call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
                 serviceCall(request) as Promise<Output>
             },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us'),
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us'),
             pollVoteReadbackFor: vi.fn().mockResolvedValue({
               pollWaMsgId,
               coverage: 'complete',
@@ -9537,7 +9538,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           groupId: initial.groupId,
           groupWid: initial.groupWid,
           receivedAt: now,
@@ -9618,7 +9619,7 @@ describe('official.community-events', () => {
         insertEvent(db, initial);
         expect(claimInitialEventPreCreateProvisioningAttempt(db, {
           eventId,
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           expectedUpdatedAt: initial.updatedAt,
           generation,
           attempt,
@@ -9746,7 +9747,7 @@ describe('official.community-events', () => {
         expect(auditRecord).toHaveBeenCalledTimes(3);
         expect(markClaimedEventPreCreateProvisioningMissed(db, {
           eventId,
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           generation,
           expectedAttempt: attempt,
           expectedCleanupAt: initial.cleanupAt,
@@ -9760,7 +9761,7 @@ describe('official.community-events', () => {
           provisioningRecoveryHaltedAt: recoveryAt.toISOString()
         });
         expect(auditRecord).toHaveBeenCalledWith({
-          unitId: initial.unitId,
+          scopeId: initial.scopeId,
           groupId: initial.groupId,
           action: 'official.community-events.provisioning.precreate_interrupted_at_startup',
           targetJson: { eventId },
@@ -10000,7 +10001,7 @@ describe('official.community-events', () => {
             resolveStableIdentityById
           }),
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'poll',
             profileId: 'climbing',
             answers: {
@@ -10046,7 +10047,7 @@ describe('official.community-events', () => {
         expect(botCapabilitiesFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.close,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           payload: { eventId: result.event.id },
           dedupeKey: `${EVENTS_JOBS.close}:${result.event.id}`
         }));
@@ -10116,7 +10117,7 @@ describe('official.community-events', () => {
             enqueuePluginJob
           }),
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'poll',
             profileId: 'climbing',
             answers: {
@@ -10152,7 +10153,7 @@ describe('official.community-events', () => {
         expect(pollVoteReadbackFor).toHaveBeenCalledWith('poll-adopt');
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.close,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           payload: { eventId: result.event.id }
         }));
       } finally {
@@ -10221,7 +10222,7 @@ describe('official.community-events', () => {
             enqueuePluginJob
           }),
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'poll',
             profileId: 'climbing',
             answers: {
@@ -10265,7 +10266,7 @@ describe('official.community-events', () => {
         expect(existsSync(calendarPath)).toBe(false);
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.close,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           payload: { eventId: result.event.id }
         }));
       } finally {
@@ -10314,7 +10315,7 @@ describe('official.community-events', () => {
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
           }),
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'group',
             profileId: 'climbing',
             answers: {
@@ -10344,14 +10345,14 @@ describe('official.community-events', () => {
           subgroupChatId: 'event-group@g.us'
         });
         expect(registerManagedGroup).toHaveBeenCalledWith({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           displayName: 'Bouldering in Sintra'
         });
         expect(pollVoteReadbackFor).not.toHaveBeenCalled();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.cleanup,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           payload: { eventId: result.event.id, attempt: 0 },
           dedupeKey: `${EVENTS_JOBS.cleanup}:${result.event.id}:adopted`
         }));
@@ -10412,7 +10413,7 @@ describe('official.community-events', () => {
             botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
           }),
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'group',
             profileId: 'climbing',
             answers: {
@@ -10434,7 +10435,7 @@ describe('official.community-events', () => {
         expect(getEvent(eventsDatabase(registry), result.event.id)?.eventLocation).toEqual(eventLocation);
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.weatherForecast,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           payload: expect.objectContaining({ eventId: result.event.id })
         }));
       } finally {
@@ -10488,7 +10489,7 @@ describe('official.community-events', () => {
           }),
           activeTransport,
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'group',
             profileId: 'climbing',
             answers: {
@@ -10611,7 +10612,7 @@ describe('official.community-events', () => {
           runtime: eventsRuntime({ rootDir, registry, config }),
           activeTransport,
           trigger: 'unplanned_recovery' as const,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           announcementGroupWid: 'announce@g.us',
           event,
           profile,
@@ -10735,12 +10736,12 @@ describe('official.community-events', () => {
         });
         expect(runtime.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.cleanup,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           payload: { eventId: event.id, attempt: 0 }
         }));
         expect(runtime.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.weatherForecast,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           payload: expect.objectContaining({ eventId: event.id })
         }));
         expect(activeTransport.sendText).toHaveBeenCalledWith(
@@ -10816,7 +10817,7 @@ describe('official.community-events', () => {
           runtime: eventsRuntime({ rootDir, registry, config }),
           activeTransport,
           trigger: 'poll_published',
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           announcementGroupWid: event.announcementGroupWid!,
           event,
           profile,
@@ -10999,7 +11000,7 @@ describe('official.community-events', () => {
           runtime,
           activeTransport,
           trigger: 'unplanned_recovery',
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           announcementGroupWid: event.announcementGroupWid!,
           event,
           profile,
@@ -11189,7 +11190,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           receivedAt: new Date(),
           runAt: new Date(),
           jobName: EVENTS_JOBS.unplannedFinalization,
@@ -11263,7 +11264,7 @@ describe('official.community-events', () => {
         });
         const job = {
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           receivedAt: new Date(),
           runAt: new Date(),
           jobName: EVENTS_JOBS.unplannedFinalization,
@@ -11326,7 +11327,7 @@ describe('official.community-events', () => {
         await expect(sendClaimedEventAnnouncement({
           db,
           eventId: event.id,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           kind: 'event_group_hint',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -11357,7 +11358,7 @@ describe('official.community-events', () => {
           payload: expect.objectContaining({
             pluginId: EVENTS_PLUGIN_ID,
             jobName: EVENTS_JOBS.announcementDelivery,
-            unitId: event.unitId,
+            unitId: event.scopeId,
             payload: {
               eventId: event.id,
               kind: 'event_group_hint',
@@ -11369,7 +11370,7 @@ describe('official.community-events', () => {
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob!({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           groupId: event.groupId,
           groupWid: event.groupWid,
           receivedAt: new Date(),
@@ -11444,7 +11445,7 @@ describe('official.community-events', () => {
         const delivery = () => sendClaimedEventAnnouncement({
           db,
           eventId: event.id,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           kind: 'calendar_hint',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -11546,14 +11547,14 @@ describe('official.community-events', () => {
         }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'event_group_hint',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
           messageId: 'group-hint-existing'
         });
         recordCalendarPublicationStatus(db, {
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           calendarId: baseProfile.calendar.calendarId,
           generation: 1,
           generatedAt: '2026-07-31T14:00:00.000Z',
@@ -11630,7 +11631,7 @@ describe('official.community-events', () => {
         });
         const adoption = {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           mode: 'group' as const,
           profileId: 'climbing',
           answers: {},
@@ -11678,13 +11679,13 @@ describe('official.community-events', () => {
         expect(enqueuePluginJob).toHaveBeenCalledOnce();
         expect(enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.cleanup,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           payload: { eventId, attempt: 0 },
           dedupeKey: `${EVENTS_JOBS.cleanup}:${eventId}:adopted`
         }));
         expect(registerManagedGroup).toHaveBeenCalledOnce();
         expect(registerManagedGroup).toHaveBeenCalledWith({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           displayName: 'Bouldering in Sintra'
         });
@@ -11753,7 +11754,7 @@ describe('official.community-events', () => {
             }))
           }),
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'group',
             profileId: 'climbing',
             answers: {
@@ -11837,7 +11838,7 @@ describe('official.community-events', () => {
           }),
           activeTransport,
           adoption: {
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             mode: 'group',
             profileId: 'climbing',
             answers: {
@@ -11891,7 +11892,7 @@ describe('official.community-events', () => {
         insertEvent(db, eventFixture({ id: eventId }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12206,7 +12207,7 @@ describe('official.community-events', () => {
         insertEvent(db, eventFixture({ id: eventId }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12215,7 +12216,7 @@ describe('official.community-events', () => {
         });
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'calendar_hint',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12224,7 +12225,7 @@ describe('official.community-events', () => {
         });
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'event_group_hint',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12271,7 +12272,7 @@ describe('official.community-events', () => {
         expect(deleteMessage).not.toHaveBeenCalled();
         expect(runtime.enqueuePluginJob).toHaveBeenCalledWith(expect.objectContaining({
           jobName: EVENTS_JOBS.cancellationCleanup,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           payload: { eventId }
         }));
 
@@ -12285,7 +12286,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(hookContext, { recoverJobs: false });
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -12339,7 +12340,7 @@ describe('official.community-events', () => {
         vi.setSystemTime(new Date(firstRetryAt!));
         await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.cancellationCleanup,
           payload: { eventId },
@@ -12352,7 +12353,7 @@ describe('official.community-events', () => {
         vi.setSystemTime(new Date(secondRetryAt!));
         await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.cancellationCleanup,
           payload: { eventId },
@@ -12373,7 +12374,7 @@ describe('official.community-events', () => {
 
         await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.cancellationCleanup,
           payload: { eventId },
@@ -12382,7 +12383,7 @@ describe('official.community-events', () => {
         expect(sendText).toHaveBeenCalledOnce();
         const confirmationActions = await hooks.onMessage?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date(),
           message: {
             type: 'message_deleted',
@@ -12440,7 +12441,7 @@ describe('official.community-events', () => {
         }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12528,7 +12529,7 @@ describe('official.community-events', () => {
         }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12627,7 +12628,7 @@ describe('official.community-events', () => {
         }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12704,7 +12705,7 @@ describe('official.community-events', () => {
         }));
         recordEventAnnouncementMessage(db, {
           eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           kind: 'poll',
           deliveryKey: 'initial',
           chatId: 'announce@g.us',
@@ -12840,7 +12841,7 @@ describe('official.community-events', () => {
 
         const staleActions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: now,
           jobName: EVENTS_JOBS.provisioningRecovery,
           payload: {
@@ -12935,7 +12936,7 @@ describe('official.community-events', () => {
         const hooks = createEventsHooks(context, { recoverJobs: false });
         const job = (eventId: string) => ({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.cleanup,
           payload: { eventId, attempt: 0 },
@@ -12945,7 +12946,7 @@ describe('official.community-events', () => {
         vi.setSystemTime(new Date('2026-08-20T11:59:59.999Z'));
         expect(renewClaimedEventCommunityLinkLease(db, {
           eventId: 'evt-fresh-claim',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'fresh-claim@g.us',
           expectedUpdatedAt: '2026-08-20T11:44:00.000Z',
           generation,
@@ -12984,7 +12985,7 @@ describe('official.community-events', () => {
         expect(getEvent(db, 'evt-stale-claim')).not.toHaveProperty('provisioningRecoveryGeneration');
         expect(renewClaimedEventCommunityLinkLease(db, {
           eventId: 'evt-stale-claim',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'stale-claim@g.us',
           expectedUpdatedAt: '2026-08-20T11:44:00.000Z',
           generation,
@@ -13080,7 +13081,7 @@ describe('official.community-events', () => {
           vi.setSystemTime(new Date('2026-08-20T12:00:00.000Z'));
           cleanupWon = expireKnownChildEventProvisioningForCleanup(db, {
             eventId,
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             subgroupChatId,
             expectedUpdatedAt: current.updatedAt,
             expectedCleanupAt: current.cleanupAt,
@@ -13098,13 +13099,13 @@ describe('official.community-events', () => {
           queueAdd,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
+            communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
           }
         });
 
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date('2026-08-20T11:59:00.000Z'),
           jobName: EVENTS_JOBS.provisioningRecovery,
           payload: { eventId, subgroupChatId, generation, attempt: 2 },
@@ -13176,12 +13177,12 @@ describe('official.community-events', () => {
           throw new Error('Creator reconciliation must not run after cleanup won the lease race.');
         });
         let cleanupWon = false;
-        const communityGroupWidForUnit = vi.fn(async () => {
+        const communityGroupWidForScope = vi.fn(async () => {
           const current = getEvent(db, eventId)!;
           vi.setSystemTime(new Date('2026-08-20T12:00:00.000Z'));
           cleanupWon = expireKnownChildEventProvisioningForCleanup(db, {
             eventId,
-            unitId: 'scope-1',
+            scopeId: 'scope-1',
             subgroupChatId,
             expectedUpdatedAt: current.updatedAt,
             expectedCleanupAt: current.cleanupAt,
@@ -13199,20 +13200,20 @@ describe('official.community-events', () => {
           registry,
           overrides: {
             services: { call: serviceCall as never },
-            communityGroupWidForUnit
+            communityGroupWidForScope
           }
         });
 
         await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date('2026-08-20T11:59:00.000Z'),
           jobName: EVENTS_JOBS.provisioningRecovery,
           payload: { eventId, subgroupChatId, generation, attempt: 2 },
           runAt: new Date(scheduledAt)
         });
 
-        expect(communityGroupWidForUnit).toHaveBeenCalledOnce();
+        expect(communityGroupWidForScope).toHaveBeenCalledOnce();
         expect(cleanupWon).toBe(true);
         expect(serviceCall).not.toHaveBeenCalled();
         expect(getEvent(db, eventId)).toMatchObject({
@@ -13275,7 +13276,7 @@ describe('official.community-events', () => {
         });
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           receivedAt: new Date(),
           jobName: EVENTS_JOBS.cleanup,
           payload: { eventId, attempt: 0 },
@@ -13397,7 +13398,7 @@ describe('official.community-events', () => {
         const eventId = newEventId();
         insertEvent(db, {
           id: eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           profileId: 'climbing',
@@ -13462,7 +13463,7 @@ describe('official.community-events', () => {
 
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -13472,7 +13473,7 @@ describe('official.community-events', () => {
         });
 
         expect(dismantleManagedGroup).toHaveBeenCalledWith({
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           chatId: 'event-group@g.us',
           reason: 'event cleanup'
         });
@@ -13583,7 +13584,7 @@ describe('official.community-events', () => {
         });
         const actions = await createEventsHooks(context, { recoverJobs: false }).onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           groupId: event.groupId,
           groupWid: event.groupWid,
           receivedAt: new Date('2026-08-04T11:00:00.000Z'),
@@ -13690,7 +13691,7 @@ describe('official.community-events', () => {
 
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -13749,7 +13750,7 @@ describe('official.community-events', () => {
         const eventId = newEventId();
         insertEvent(db, {
           id: eventId,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           profileId: 'climbing',
@@ -13837,7 +13838,7 @@ describe('official.community-events', () => {
 
         const closeActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -13847,7 +13848,7 @@ describe('official.community-events', () => {
         });
         const cleanupActions = await hooks.onPluginJob?.({
           pluginId: EVENTS_PLUGIN_ID,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           receivedAt: new Date(),
@@ -14000,7 +14001,7 @@ function adoptionContext(input: {
   botCapabilitiesFor?: PluginCommandContext['botCapabilitiesFor'] | undefined;
   getGroupMetadataSnapshot?: PluginCommandContext['getGroupMetadataSnapshot'] | undefined;
   getCommunityLinkedGroups?: PluginCommandContext['getCommunityLinkedGroups'] | undefined;
-  communityGroupWidForUnit?: PluginCommandContext['communityGroupWidForUnit'] | undefined;
+  communityGroupWidForScope?: PluginCommandContext['communityGroupWidForScope'] | undefined;
   getGroupInviteCode?: PluginCommandContext['getGroupInviteCode'] | undefined;
   pollVoteReadbackFor?: PluginCommandContext['pollVoteReadbackFor'] | undefined;
   registerManagedGroup?: PluginCommandContext['registerManagedGroup'] | undefined;
@@ -14060,7 +14061,7 @@ function adoptionContext(input: {
     getCommunityLinkedGroups: input.getCommunityLinkedGroups ?? vi.fn().mockResolvedValue([
       { chatId: 'event-group@g.us', displayName: 'Bouldering in Sintra' }
     ]),
-    communityGroupWidForUnit: input.communityGroupWidForUnit ?? vi.fn().mockResolvedValue('community@g.us'),
+    communityGroupWidForScope: input.communityGroupWidForScope ?? vi.fn().mockResolvedValue('community@g.us'),
     ...(input.getGroupInviteCode ? { getGroupInviteCode: input.getGroupInviteCode } : {}),
     ...(input.pollVoteReadbackFor ? { pollVoteReadbackFor: input.pollVoteReadbackFor } : {}),
     ...(input.registerManagedGroup ? { registerManagedGroup: input.registerManagedGroup } : {})
@@ -14120,7 +14121,7 @@ function eventFixture(
   const derivedEndsAt = new Date(new Date(startsAt).getTime() + durationMinutes * 60_000).toISOString();
   return {
     id: 'evt-fixture',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
@@ -14216,7 +14217,7 @@ function pendingUnplannedEvent(
   const recoveryGeneration = 'unplanned-finalization-seed';
   expect(claimInitialEventPreCreateProvisioningAttempt(db, {
     eventId: intent.id,
-    unitId: intent.unitId,
+    scopeId: intent.scopeId,
     expectedUpdatedAt: intent.updatedAt,
     generation: recoveryGeneration,
     attempt: 1,
@@ -14232,7 +14233,7 @@ function pendingUnplannedEvent(
   };
   expect(checkpointClaimedEventProvisioningChild(db, {
     eventId: intent.id,
-    unitId: intent.unitId,
+    scopeId: intent.scopeId,
     generation: recoveryGeneration,
     expectedAttempt: 1,
     nextAttempt: 1,
@@ -14243,7 +14244,7 @@ function pendingUnplannedEvent(
   })).toBe(true);
   expect(markClaimedEventReadyForCommunityLink(db, {
     eventId: intent.id,
-    unitId: intent.unitId,
+    scopeId: intent.scopeId,
     subgroupChatId: 'unplanned-event-group@g.us',
     subgroupTitle: intent.groupTitle,
     recoveryGeneration,
@@ -14253,7 +14254,7 @@ function pendingUnplannedEvent(
   })).toBe(true);
   expect(completeUnplannedEventProvisioning(db, {
     eventId: intent.id,
-    unitId: intent.unitId,
+    scopeId: intent.scopeId,
     subgroupChatId: 'unplanned-event-group@g.us',
     subgroupTitle: intent.groupTitle,
     participants,

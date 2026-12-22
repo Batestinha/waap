@@ -4,7 +4,7 @@ import {
   createCommunityPermanentMemberTagHooks
 } from '../../../../.cache/official-plugin-tests/community-permanent-member-tag/src/hooks';
 import { communityPermanentMemberTagManifest } from '../../../../.cache/official-plugin-tests/community-permanent-member-tag/src/manifest';
-import { runtimeContext } from './testUtils';
+import { historicalHookContext as runtimeContext } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 
@@ -13,12 +13,12 @@ describe('official.community-permanent-member-tag', () => {
     const enqueuePluginJob = vi.fn().mockResolvedValue(undefined);
     const context = runtimeContext({ pluginId: communityPermanentMemberTagManifest.pluginId,
       manifest: communityPermanentMemberTagManifest, config: {} });
-    context.listEnabledUnits = async () => [{ unitId: 'scope-retained', enabled: true }] as never;
+    context.listEnabledScopes = async () => [{ scopeId: 'scope-retained', enabled: true }] as never;
     context.enqueuePluginJob = enqueuePluginJob;
     const hooks = createCommunityPermanentMemberTagHooks(context);
     await hooks.onRuntimeReady?.({ botIdentityId: 'bot-identity', firstReadyForIdentity: true, startupBeforeWorker: true });
     expect(enqueuePluginJob).toHaveBeenCalledExactlyOnceWith({ jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
-      unitId: 'scope-retained', payload: { trigger: 'runtime-ready' } });
+      scopeId: 'scope-retained', payload: { trigger: 'runtime-ready' } });
     await hooks.onRuntimeReady?.({ botIdentityId: 'bot-identity', firstReadyForIdentity: false, startupBeforeWorker: false });
     expect(enqueuePluginJob).toHaveBeenCalledOnce();
   });
@@ -32,9 +32,9 @@ describe('official.community-permanent-member-tag', () => {
       }
     }));
 
-    await expect(hooks.onGroupUnitCovered?.({
+    await expect(hooks.onGroupScopeCovered?.({
       pluginId: communityPermanentMemberTagManifest.pluginId,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
@@ -57,7 +57,7 @@ describe('official.community-permanent-member-tag', () => {
     const hooks = createCommunityPermanentMemberTagHooks(runtimeContext({
       pluginId: communityPermanentMemberTagManifest.pluginId,
       manifest: communityPermanentMemberTagManifest,
-      configFor: async (unitId) => unitId === 'scope-child'
+      configFor: async (scopeId) => scopeId === 'scope-child'
         ? {
             memberTag: 'Child tag'
           }
@@ -65,17 +65,17 @@ describe('official.community-permanent-member-tag', () => {
             memberTag: 'Parent tag',
             exemptGroupChatIds: ['exempt@g.us']
           },
-      coveredGroupsForUnit: async (unitId) => {
-        expect(unitId).toBe('scope-parent');
+      coveredGroupsForScope: async (scopeId) => {
+        expect(scopeId).toBe('scope-parent');
         return [
           {
-            unitId: 'scope-child',
+            scopeId: 'scope-child',
             groupId: 'group-1',
             groupWid: 'group@g.us',
             managementMode: 'MANAGE'
           },
           {
-            unitId: 'scope-parent',
+            scopeId: 'scope-parent',
             groupId: 'group-2',
             groupWid: 'exempt@g.us',
             managementMode: 'MANAGE'
@@ -86,7 +86,7 @@ describe('official.community-permanent-member-tag', () => {
 
     await expect(hooks.onPluginJob?.({
       pluginId: communityPermanentMemberTagManifest.pluginId,
-      unitId: 'scope-parent',
+      scopeId: 'scope-parent',
       receivedAt: new Date('2026-07-14T10:00:00Z'),
       jobName: COMMUNITY_MEMBER_TAG_RECONCILE_JOB,
       payload: { trigger: 'runtime-ready' },
@@ -106,14 +106,14 @@ describe('official.community-permanent-member-tag', () => {
       config: {
         memberTag: 'Sou um bot.'
       },
-      coveredGroupsForUnit: async () => {
-        throw new Error('coveredGroupsForUnit should not be called');
+      coveredGroupsForScope: async () => {
+        throw new Error('coveredGroupsForScope should not be called');
       }
     }));
 
     await expect(hooks.onPluginJob?.({
       pluginId: communityPermanentMemberTagManifest.pluginId,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       receivedAt: new Date('2026-07-14T10:00:00Z'),
       jobName: 'other-job',
       payload: {},
@@ -133,7 +133,7 @@ describe('official.community-permanent-member-tag', () => {
 
     await expect(hooks.onParticipantChange?.({
       pluginId: communityPermanentMemberTagManifest.pluginId,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
       receivedAt: new Date('2026-07-13T10:00:00Z'),
@@ -163,7 +163,7 @@ describe('official.community-permanent-member-tag', () => {
 
     await expect(hooks.onParticipantChange?.({
       pluginId: communityPermanentMemberTagManifest.pluginId,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',
       receivedAt: new Date('2026-07-13T10:00:00Z'),
@@ -176,7 +176,7 @@ describe('official.community-permanent-member-tag', () => {
 
     await expect(hooks.onParticipantChange?.({
       pluginId: communityPermanentMemberTagManifest.pluginId,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       groupWid: 'exempt@g.us',
       managementMode: 'MANAGE',
       receivedAt: new Date('2026-07-13T10:00:00Z'),

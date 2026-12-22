@@ -12,9 +12,9 @@ import {
   revisionRequiresRecycle
 } from '../../../src/platform/pluginRuntime/runtime/pluginRuntimeActivationSession';
 import { fingerprintPluginRuntimeInventory } from '../../../src/platform/pluginRuntime/runtime/pluginRuntimeRevisionService';
-import { PLUGIN_MANIFESTS } from '../../../src/platform/pluginRuntime/registry';
+import { notes } from '../../../examples/bot-plugins/examples';
 
-const TEST_PLUGIN_MANIFEST = PLUGIN_MANIFESTS[0]!;
+const TEST_PLUGIN_MANIFEST = notes.manifest;
 
 describe('PluginRuntimeActivationSession', () => {
   it('captures one target revision and reports the immutable graph active', async () => {

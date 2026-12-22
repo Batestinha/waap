@@ -101,7 +101,7 @@
     {
       "pluginId": "official.integration-manager",
       "directory": "integration-manager",
-      "repository": "https://github.com/Batestinha/wabp-plugin-integration-manager.git",
+      "repository": "https://github.com/Batestinha/waap-plugin-integration-manager.git",
       "commit": "0e275e632d4e4f8e050fe40b227dd14bee1d3636",
       "tree": "ffc373af520391e28bee392a1c0e1d49643543ba",
       "version": "1.8.0",

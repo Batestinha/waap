@@ -103,7 +103,7 @@ describe('native crew contact delivery', () => {
     const sourceEnabled = vi.fn(async () => true);
     const item = { id: 'item', crewId: 'unit/original-unit', sourceUnitId: 'original-unit', sourceBindingId: 'publisher', value: {
       kind: 'saved-contact', wid: f.request.wid, name: 'Crew name', audience, requiredConfig } };
-    const db = { botSetting: { findUnique: async () => ({ valueJson: {
+    const db = { crewRoster: { findUnique: async () => ({ valueJson: {
       crews: [{ id: 'crew', employerBindingId: 'publisher', workers: [{ bindingId: 'receiver' }] }] } }) },
       unitAuthority: { findUnique: async () => ({ crewId: 'crew' }) },
       pluginCrewItem: { findFirst: async () => item, count: async () => 1 },

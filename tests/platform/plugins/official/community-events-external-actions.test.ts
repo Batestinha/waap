@@ -2,8 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createPluginDatabaseRegistry, migratePluginDatabases, type PluginDatabaseRegistry } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import { PluginExternalActionRegistry } from '../../../../src/platform/pluginRuntime/runtime/pluginExternalActionRegistry';
+import { createPluginDatabaseRegistry, migratePluginDatabases, type PluginDatabaseRegistry } from '../../../fixtures/historicalDatabase';
+import { HistoricalActions as PluginExternalActionRegistry } from '../../../fixtures/historicalHost';
 import { logger } from '../../../../src/platform/logging/logger';
 import { eventsDatabases, eventsManifest } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import { registerEventsExternalActions } from '../../../../.cache/official-plugin-tests/community-events/src/externalActions';
@@ -39,17 +39,17 @@ it('retains event recovery action URLs and scope fences through the generic host
   // The host registers whatever the plugin declares; the count follows the pinned plugin version.
   expect(actions.map((action) => action.actionId)).toEqual(expect.arrayContaining(['official.community-events.terminate',
     'official.community-events.retryCancellationCleanup', 'official.community-events.publishCalendar', 'official.community-events.replaceRejectedChild']));
-  await expect(registry.execute('official.community-events.terminate', { unitId: 'other-scope', eventId: 'unknown' }))
+  await expect(registry.execute('official.community-events.terminate', { scopeId: 'other-scope', eventId: 'unknown' }))
     .resolves.toMatchObject({ status: 'not_found' });
-  await expect(registry.execute('official.community-events.retryCancellationCleanup', { unitId: 'retained', eventId: 'unknown' }))
+  await expect(registry.execute('official.community-events.retryCancellationCleanup', { scopeId: 'retained', eventId: 'unknown' }))
     .resolves.toMatchObject({ status: 'not_available' });
-  await expect(registry.execute('official.community-events.publishCalendar', { unitId: 'disabled', calendarId: 'events' }))
+  await expect(registry.execute('official.community-events.publishCalendar', { scopeId: 'disabled', calendarId: 'events' }))
     .rejects.toMatchObject({ statusCode: 403 });
-  await expect(registry.execute('official.community-events.replaceRejectedChild', { unitId: 'retained', eventId: 'unknown', confirm: false }))
+  await expect(registry.execute('official.community-events.replaceRejectedChild', { scopeId: 'retained', eventId: 'unknown', confirm: false }))
     .rejects.toMatchObject({ statusCode: 400 });
   expect(context.queue.add).not.toHaveBeenCalled();
   loaded = false;
-  await expect(registry.execute('official.community-events.terminate', { unitId: 'retained', eventId: 'unknown' }))
+  await expect(registry.execute('official.community-events.terminate', { scopeId: 'retained', eventId: 'unknown' }))
     .rejects.toMatchObject({ statusCode: 404 });
 });
 

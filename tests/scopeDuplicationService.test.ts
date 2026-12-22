@@ -1,4 +1,4 @@
-import { PermissionEffect, BotProfileKind } from '@prisma/client';
+import { BotProfileKind } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ScopeDuplicationGlobalSourceError,
@@ -64,7 +64,7 @@ describe('ScopeDuplicationService', () => {
         kind: BotProfileKind.SINGLE_GROUP,
         name: 'Source copy'
       },
-      sourceUnitId: SOURCE_ID,
+      sourceProfileId: SOURCE_ID,
       counts: {
         pluginInstances: 2,
         pluginIdentityConfigs: 0,
@@ -167,12 +167,15 @@ describe('ScopeDuplicationService', () => {
     expect(result.counts.pluginIdentityConfigs).toBe(1);
   });
 
-  it('duplicates receipt choices without writing any account archive settings', async () => {
+  it('leaves unit receipt choices and account archive settings out of a profile copy', async () => {
     const source = { id: SOURCE_ID, whatsAppAccountId: ACCOUNT_ID, parentProfileId: null, kind: BotProfileKind.SINGLE_GROUP,
       name: 'Source', timezone: null, groupReadReceipts: true, privateReadReceipts: false };
     const harness = createHarness({ source });
     await harness.service.duplicate(defaultInput(), defaultContext());
-    expect(harness.tx.botProfile.create.mock.calls[0]?.[0].data).toMatchObject({ groupReadReceipts: true, privateReadReceipts: false });
+    const copy = harness.tx.botProfile.create.mock.calls[0]?.[0].data;
+    expect(copy).toMatchObject({ name: 'Source copy' });
+    expect(copy).not.toHaveProperty('groupReadReceipts');
+    expect(copy).not.toHaveProperty('privateReadReceipts');
     expect(harness.tx.runtimeSetting.update).not.toHaveBeenCalled();
   });
 
@@ -196,11 +199,10 @@ describe('ScopeDuplicationService', () => {
     expect(harness.tx.auditLog.create).toHaveBeenCalledWith({
       data: {
         actorIdentityId: 'operator-identity',
-        unitId: DESTINATION_ID,
         action: 'scope.duplicated',
         targetJson: {
-          sourceUnitId: SOURCE_ID,
-          destinationUnitId: DESTINATION_ID
+          sourceProfileId: SOURCE_ID,
+          destinationProfileId: DESTINATION_ID
         },
         metadataJson: {
           actorWid: 'operator-console@system',
@@ -223,7 +225,7 @@ describe('ScopeDuplicationService', () => {
     expect(harness.rateLimiter.attempt).toHaveBeenCalledWith({
       actorIdentityId: 'operator-identity',
       action: 'scope.duplicate',
-      unitId: SOURCE_ID
+      profileId: SOURCE_ID
     });
     expect(harness.db.$transaction).not.toHaveBeenCalled();
   });
@@ -367,7 +369,7 @@ function createForbiddenModel(_name: string) {
 
 function defaultInput(): ScopeDuplicationInput {
   return {
-    sourceUnitId: SOURCE_ID,
+    sourceProfileId: SOURCE_ID,
     name: 'Source copy',
     copyPlugins: true,
     copyLanguage: true,

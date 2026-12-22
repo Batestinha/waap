@@ -64,7 +64,7 @@ describe('PluginEventDispatcher', () => {
     const sticker = { id: 'd7ecd56b-8dff-46fb-90b8-54829c1c0c0b', kind: 'sticker', placement: 'after' };
     const rows = new Map([
       [deliveryAttachmentSettingKey(null), { [inherited]: [sticker], [cleared]: [sticker], [other]: [sticker], [uncataloged]: [sticker] }],
-      [deliveryAttachmentSettingKey('scope-1'), { [cleared]: [], [scoped]: [sticker] }]
+      [deliveryAttachmentSettingKey('profile-1'), { [cleared]: [], [scoped]: [sticker] }]
     ]);
     const findUnique = vi.fn(async ({ where }) => ({ valueJson: { version: 1, slots: rows.get(where.whatsAppAccountId_key.key) } }));
     const messageAttachmentStore = new MessageAttachmentStore({ runtimeSetting: { findUnique } } as never, 'account-1');
@@ -198,7 +198,7 @@ describe('PluginEventDispatcher', () => {
     const owner = 'identity.plugin';
     const actionExecutor = actionExecutorMock();
     const dispatcher = dispatcherFor({ plugins: [plugin(owner, [], {})], manager: managerMock({ enabled: { [owner]: true } }), actionExecutor,
-      scopeResolver: { ...scopeResolverMock(), resolveGroupScopes: vi.fn(async () => [{ unitId: 'scope-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'OBSERVE' }]) } });
+      scopeResolver: { ...scopeResolverMock(), resolveGroupScopes: vi.fn(async () => [{ unitId: 'scope-1', botProfileId: 'profile-1', groupId: 'group-1', groupWid: 'group@g.us', managementMode: 'OBSERVE' }]) } });
     const context = dispatcher.runtimeContextForPlugin(owner) as unknown as {
       executeGroupActions(input: { unitId: string; groupWid: string; actions: unknown[] }): Promise<Array<{ status: string; reason: string }>> };
     await expect(context.executeGroupActions({ unitId: 'scope-1', groupWid: 'group@g.us', actions: [{ type: 'group.setSubject', groupWid: 'group@g.us', subject: 'x', reason: 'test' }] }))
@@ -307,8 +307,8 @@ describe('PluginEventDispatcher', () => {
     expect(actionExecutor.executeMany.mock.calls[0]?.[0]).not.toHaveProperty('deliveryClass');
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['owner.plugin'],
-      unitIds: ['scope-1'],
-      clockContexts: new Map([['scope-1', { unitId: 'scope-1', groupWid: 'group@g.us' }]])
+      profileIds: ['profile-1'],
+      clockContexts: new Map([['profile-1', { unitId: 'profile-1', groupWid: 'group@g.us' }]])
     });
   });
 
@@ -348,8 +348,8 @@ describe('PluginEventDispatcher', () => {
     }));
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['direct.plugin'],
-      unitIds: ['direct:installation-1'],
-      clockContexts: new Map([['direct:installation-1', { unitId: 'direct:installation-1', groupWid: undefined }]])
+      profileIds: [],
+      clockContexts: new Map()
     });
   });
 
@@ -581,8 +581,8 @@ describe('PluginEventDispatcher', () => {
     }));
     expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith({
       pluginIds: ['enabled.plugin', 'disabled.plugin'],
-      unitIds: ['scope-1'],
-      clockContexts: new Map([['scope-1', { unitId: 'scope-1', groupWid: 'group@g.us' }]])
+      profileIds: ['profile-1'],
+      clockContexts: new Map([['profile-1', { unitId: 'profile-1', groupWid: 'group@g.us' }]])
     });
     expect(manager.isEnabled).not.toHaveBeenCalled();
     expect(manager.resolveConfig).not.toHaveBeenCalled();
@@ -670,7 +670,7 @@ describe('PluginEventDispatcher', () => {
     expect(onPluginJob).not.toHaveBeenCalled();
   });
 
-  it("Bot Profiles v2: skips a unit's job on a bot that acts in no chat of the unit and runs every other job", async () => {
+  it("Bot Profiles v2: dispatches configured jobs only through a serving profile", async () => {
     const onPluginJob = vi.fn();
     const info = vi.spyOn(logger, 'info');
     const run = async (input: { v2: boolean; acting: boolean; isUnit?: boolean; withScope?: boolean }) => {
@@ -700,8 +700,8 @@ describe('PluginEventDispatcher', () => {
         'Plugin job skipped: this bot acts in no chat of the unit');
       // v2, acting: the hook runs, with the profile this bot uses there.
       expect(await run({ v2: true, acting: true })).toEqual(['unit-1']);
-      // v2, an id that names no unit (a private context's direct: id), a job without a scope, and v1: unchanged.
-      expect(await run({ v2: true, acting: false, isUnit: false })).toEqual(['unit-1']);
+      // A non-unit ID cannot supply an enabled profile. A group can still resolve one.
+      expect(await run({ v2: true, acting: false, isUnit: false })).toEqual([]);
       expect(await run({ v2: true, acting: false, withScope: false })).toEqual(['scope-1']);
       expect(await run({ v2: false, acting: false })).toEqual([]);
       expect(info.mock.calls.filter(([, message]) => message === 'Plugin job skipped: this bot acts in no chat of the unit')).toHaveLength(2);
@@ -989,7 +989,7 @@ describe('PluginEventDispatcher', () => {
     });
 
     expect(onUnitTransfer).toHaveBeenCalledWith(expect.objectContaining({
-      pluginId: 'onboarding.plugin', unitId: 'scope-1', transferId: 'transfer-1',
+      pluginId: 'onboarding.plugin', unitId: 'scope-1', profileId: 'profile-1', transferId: 'transfer-1',
       fromRuntimeBindingId: 'bot-giz', toRuntimeBindingId: 'bot-mag', fromBotIdentityId: 'identity-giz', toBotIdentityId: 'identity-mag'
     }));
     expect(skipped).not.toHaveBeenCalled();
@@ -1463,6 +1463,23 @@ describe('PluginEventDispatcher', () => {
     }));
   });
 
+  it('ignores a stale group coverage notification after the chat moves to a different unit', async () => {
+    const onGroupUnitCovered = vi.fn();
+    const manager = managerMock({ enabled: { 'coverage.plugin': true } });
+    const dispatcher = dispatcherFor({
+      plugins: [plugin('coverage.plugin', ['group.unit.covered'], { onGroupUnitCovered })],
+      manager, actionExecutor: actionExecutorMock()
+    });
+    await dispatcher.dispatchGroupUnitCovered({
+      unitId: 'old-unit', groupId: 'group-1', groupWid: 'group@g.us',
+      managementMode: 'MANAGE', source: 'community-inheritance',
+      previousEnrollmentStatus: 'DISCOVERED', newEnrollmentStatus: 'ENROLLED',
+      previousManagementMode: 'OBSERVE', newManagementMode: 'MANAGE'
+    });
+    expect(manager.resolveDispatchConfigs).not.toHaveBeenCalled();
+    expect(onGroupUnitCovered).not.toHaveBeenCalled();
+  });
+
   it('dispatches group scope coverage events to subscribed plugins', async () => {
     const onGroupUnitCovered = vi.fn().mockReturnValue([{ type: 'audit.record', action: 'covered' }]);
     const skipped = vi.fn();
@@ -1494,6 +1511,7 @@ describe('PluginEventDispatcher', () => {
     expect(onGroupUnitCovered).toHaveBeenCalledWith(expect.objectContaining({
       pluginId: 'coverage.plugin',
       unitId: 'scope-1',
+      profileId: 'profile-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       chatId: 'group@g.us',
@@ -1551,10 +1569,10 @@ describe('PluginEventDispatcher private profile contexts (Bot Profiles v2)', () 
     expect(ask).not.toHaveBeenCalled();
     expect(seen).toEqual([{
       unitId: 'unit-walk',
-      privateContext: { source: 'COMMUNITY', unitId: 'unit-walk', botProfileId: 'p-g5', label: 'Walking club · Group 5' },
+      privateContext: { source: 'COMMUNITY', unitId: 'unit-walk', profileId: 'p-g5', botProfileId: 'p-g5', label: 'Walking club · Group 5' },
       clock: expect.objectContaining({ unitId: 'unit-walk', botProfileId: 'p-g5' })
     }]);
-    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith(expect.objectContaining({ unitIds: ['p-g5'] }));
+    expect(manager.resolveDispatchConfigs).toHaveBeenCalledWith(expect.objectContaining({ profileIds: ['p-g5'] }));
   });
 
   it('asks once for every waiting plugin when several contexts could answer, and delivers the answer', async () => {
@@ -1730,17 +1748,17 @@ function managerMock(input: { enabled: Record<string, boolean> }) {
   return {
     isEnabled: vi.fn((pluginId: string) => Promise.resolve(input.enabled[pluginId] ?? false)),
     resolveConfig: vi.fn(() => Promise.resolve({ config: {}, sources: [] })),
-    resolveDispatchConfigs: vi.fn(async ({ pluginIds, unitIds }: { pluginIds: string[]; unitIds: string[] }) => {
+    resolveDispatchConfigs: vi.fn(async ({ pluginIds, profileIds }: { pluginIds: string[]; profileIds: string[] }) => {
       const result = new Map<string, Map<string, unknown>>();
-      for (const unitId of unitIds) {
+      for (const profileId of profileIds) {
         const scopeResult = new Map<string, unknown>();
         for (const pluginId of pluginIds) {
           if (input.enabled[pluginId]) {
-            scopeResult.set(pluginId, { kind: 'enabled', pluginId, unitId, config: {}, sources: [] });
+            scopeResult.set(pluginId, { kind: 'enabled', pluginId, profileId, config: {}, sources: [] });
           }
         }
         if (scopeResult.size > 0) {
-          result.set(unitId, scopeResult);
+          result.set(profileId, scopeResult);
         }
       }
       return result;
@@ -1760,7 +1778,7 @@ function scopeResolverMock() {
     resolveEffectiveUnitIds: vi.fn(async (unitId: string) => [unitId]),
     resolveGroupScopes: vi.fn(async (groupWid: string) => groupWid === 'group@g.us'
       ? [{
-          unitId: 'scope-1',
+          unitId: 'scope-1', botProfileId: 'profile-1',
           groupId: 'group-1',
           groupWid: 'group@g.us',
           managementMode: 'MANAGE'
@@ -1768,14 +1786,14 @@ function scopeResolverMock() {
       : []),
     resolveGroupLifecycleScopes: vi.fn().mockResolvedValue([
       {
-        unitId: 'scope-1',
+        unitId: 'scope-1', botProfileId: 'profile-1',
         groupId: 'group-1',
         groupWid: 'group@g.us',
         managementMode: 'MANAGE'
       }
     ]),
     resolveScope: vi.fn().mockResolvedValue({
-      unitId: 'scope-1',
+      unitId: 'scope-1', botProfileId: 'profile-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE'

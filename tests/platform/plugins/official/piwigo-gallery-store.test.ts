@@ -6,7 +6,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import {
   PIWIGO_GALLERY_PLUGIN_ID,
   PIWIGO_GALLERY_SUBJECT_CUTOVER_APPROVAL,
@@ -65,13 +65,13 @@ describe('official.piwigo-gallery SQLite store', () => {
       chatId: 'sibling@g.us',
       version: 1
     })).toThrow(GalleryStorageInvariantError);
-    expect(getDraft(first.db, draft.unitId, draft.flowSessionId)).toMatchObject({
+    expect(getDraft(first.db, draft.scopeId, draft.flowSessionId)).toMatchObject({
       groupWid: 'target@g.us',
       chatId: 'target@g.us',
       collectionChatId: 'target@g.us',
       version: 1
     });
-    expect(getDraft(second.db, draft.unitId, draft.flowSessionId)).toBeUndefined();
+    expect(getDraft(second.db, draft.scopeId, draft.flowSessionId)).toBeUndefined();
   });
 
   it('keeps draft ownership stable by identity when the actor address changes aliases', async () => {
@@ -99,7 +99,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     const stored = createBatch(db, uploadBatch(), { draftFlowSessionId: draft.flowSessionId });
 
     expect(stored).toMatchObject({ status: 'collecting', version: 1, deadlineGeneration: 1 });
-    expect(getDraft(db, draft.unitId, draft.flowSessionId)).toBeUndefined();
+    expect(getDraft(db, draft.scopeId, draft.flowSessionId)).toBeUndefined();
     expect(getActiveBatch(db, 'scope-1', 'target@g.us', 'identity-1'))
       .toMatchObject({ id: 'batch-1' });
     expect(getActiveBatch(db, 'scope-1', 'target@g.us', 'actor@lid')).toBeUndefined();
@@ -183,13 +183,13 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(getActiveBatch(db, 'scope-1', 'target@g.us', 'identity-1'))
       .toBeUndefined();
     expect(getActiveBatchAcrossScopes(db, collectionChatId, 'identity-1'))
-      .toMatchObject({ id: 'batch-1', unitId: 'scope-1' });
+      .toMatchObject({ id: 'batch-1', scopeId: 'scope-1' });
     expect(getActiveBatchAcrossScopes(db, collectionChatId, 'actor@lid')).toBeUndefined();
 
     expect(() => createBatch(db, {
       ...uploadBatch(),
       id: 'batch-2',
-      unitId: 'scope-2',
+      scopeId: 'scope-2',
       groupId: 'group-record-2',
       groupWid: 'other-target@g.us',
       chatId: 'other-target@g.us',
@@ -204,7 +204,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     createBatch(db, uploadBatch());
 
     const first = appendBatchFile(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       file: stagedFile('message-1', 'media-1'),
       acceptedAt: '2026-08-02T12:01:00.000Z',
@@ -217,7 +217,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     });
 
     const second = appendBatchFile(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       file: stagedFile('message-2', 'media-2'),
       acceptedAt: '2026-08-02T12:02:00.000Z',
@@ -226,7 +226,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(second).toMatchObject({ kind: 'appended', fileCount: 2, batch: { version: 3, deadlineGeneration: 3 } });
 
     const duplicate = appendBatchFile(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       file: stagedFile('message-2', 'discard-this-media'),
       acceptedAt: '2026-08-02T12:03:00.000Z',
@@ -235,7 +235,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(duplicate).toMatchObject({ kind: 'duplicate', fileCount: 2, batch: { version: 3, deadlineGeneration: 3 } });
 
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 2,
       claimId: 'worker-stale',
@@ -244,7 +244,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     })).toMatchObject({ kind: 'stale_deadline', batch: { deadlineGeneration: 3 } });
 
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 3,
       claimId: 'worker-a',
@@ -253,7 +253,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     })).toMatchObject({ kind: 'claimed', batch: { status: 'finalizing', finalizationClaimId: 'worker-a' } });
 
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 3,
       claimId: 'worker-b',
@@ -264,7 +264,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     for (const [messageId, imageId] of [['message-1', 101], ['message-2', 102]] as const) {
       const attemptId = `v4:attempt-${messageId}`;
       expect(beginBatchFileUpload(db, {
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         batchId: 'batch-1',
         messageId,
         claimId: 'worker-a',
@@ -272,7 +272,7 @@ describe('official.piwigo-gallery SQLite store', () => {
         startedAt: '2026-08-02T12:41:30.000Z'
       })).toMatchObject({ kind: 'uploading', file: { status: 'uploading', uploadAttemptId: attemptId } });
       expect(markBatchFileUploaded(db, {
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         batchId: 'batch-1',
         messageId,
         claimId: 'worker-a',
@@ -284,7 +284,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     }
 
     expect(completeBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       claimId: 'worker-a',
       status: 'completed',
@@ -297,7 +297,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     const { db } = await isolatedStore();
     createBatch(db, uploadBatch());
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 1,
       claimId: 'worker-a',
@@ -306,14 +306,14 @@ describe('official.piwigo-gallery SQLite store', () => {
       forced: true
     })).toMatchObject({ kind: 'claimed' });
     expect(renewBatchFinalizationClaim(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       claimId: 'worker-a',
       renewedAt: '2026-08-02T12:04:00.000Z',
       claimExpiresAt: '2026-08-02T12:10:00.000Z'
     })).toMatchObject({ kind: 'renewed', batch: { finalizationClaimExpiresAt: '2026-08-02T12:10:00.000Z' } });
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 1,
       claimId: 'worker-b',
@@ -322,7 +322,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       forced: true
     })).toMatchObject({ kind: 'already_claimed', batch: { finalizationClaimId: 'worker-a' } });
     expect(renewBatchFinalizationClaim(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       claimId: 'worker-b',
       renewedAt: '2026-08-02T12:06:00.000Z',
@@ -334,7 +334,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     const { db } = await isolatedStore();
     createBatch(db, uploadBatch());
     appendBatchFile(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       file: stagedFile('message-1', 'media-1'),
       acceptedAt: '2026-08-02T12:01:00.000Z',
@@ -342,13 +342,13 @@ describe('official.piwigo-gallery SQLite store', () => {
     });
 
     const requested = requestBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       requestedAt: '2026-08-02T12:05:00.000Z'
     });
     expect(requested).toMatchObject({ kind: 'queued', batch: { deadlineGeneration: 3, autoFinalizeAt: '2026-08-02T12:05:00.000Z' } });
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 2,
       claimId: 'old-job',
@@ -356,7 +356,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       claimExpiresAt: '2026-08-02T12:36:00.000Z'
     })).toMatchObject({ kind: 'stale_deadline' });
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 3,
       claimId: 'manual-job',
@@ -371,7 +371,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     saveAlbumAnnouncement(db, {
       id: 'announcement-1',
       dedupeKey: 'event:1',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       albumName: 'Album',
       siteLabel: 'gallery.example',
       userDisplayName: 'Actor',
@@ -381,21 +381,21 @@ describe('official.piwigo-gallery SQLite store', () => {
       status: 'pending'
     });
     expect(claimAlbumAnnouncement(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-1',
       claimId: 'announcer-a',
       claimedAt: '2026-08-02T13:00:00.000Z',
       claimExpiresAt: '2026-08-02T13:05:00.000Z'
     })).toMatchObject({ kind: 'claimed', announcement: { claimId: 'announcer-a', version: 2 } });
     expect(claimAlbumAnnouncement(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-1',
       claimId: 'announcer-b',
       claimedAt: '2026-08-02T13:01:00.000Z',
       claimExpiresAt: '2026-08-02T13:06:00.000Z'
     })).toMatchObject({ kind: 'already_claimed' });
     expect(completeAlbumAnnouncement(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-1',
       claimId: 'announcer-a',
       status: 'announced',
@@ -408,7 +408,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     expect(() => saveAlbumAnnouncement(db, {
       id: 'announcement-unstable',
       dedupeKey: 'event:unstable',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       albumName: 'Album',
       siteLabel: 'gallery.example',
       userDisplayName: 'Actor',
@@ -424,7 +424,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     const base = {
       id: 'announcement-digest',
       dedupeKey: 'event:digest',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       albumName: 'Album',
       siteLabel: 'gallery.example',
       userDisplayName: 'Actor',
@@ -455,7 +455,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     saveAlbumAnnouncement(db, {
       id: 'announcement-progress',
       dedupeKey: 'event:progress',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       albumName: 'Album',
       siteLabel: 'gallery.example',
       userDisplayName: 'Actor',
@@ -465,20 +465,20 @@ describe('official.piwigo-gallery SQLite store', () => {
       status: 'pending'
     });
     expect(claimAlbumAnnouncement(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-progress',
       claimId: 'announcer-a',
       claimedAt: '2026-08-02T13:00:00.000Z',
       claimExpiresAt: '2026-08-02T13:05:00.000Z'
     })).toMatchObject({ kind: 'claimed' });
     expect(renewAlbumAnnouncementClaim(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-progress',
       claimId: 'announcer-a',
       claimExpiresAt: '2026-08-02T13:10:00.000Z'
     })).toMatchObject({ kind: 'renewed', announcement: { claimExpiresAt: '2026-08-02T13:10:00.000Z' } });
     expect(beginAlbumAnnouncementFileDelivery(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-progress',
       claimId: 'announcer-a',
       position: 0,
@@ -488,7 +488,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       file: { position: 0, deliveryStatus: 'dispatching', deliveryClaimId: 'announcer-a' }
     });
     expect(completeAlbumAnnouncementFileDelivery(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-progress',
       claimId: 'announcer-a',
       position: 0,
@@ -498,7 +498,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       file: { position: 0, deliveryStatus: 'delivered', deliveredAt: '2026-08-02T13:02:00.000Z' }
     });
     expect(renewAlbumAnnouncementClaim(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       announcementId: 'announcement-progress',
       claimId: 'announcer-b',
       claimExpiresAt: '2026-08-02T13:20:00.000Z'
@@ -509,7 +509,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     const { db } = await isolatedStore();
     createBatch(db, { ...uploadBatch(), files: [stagedFile('message-1', 'media-1')] });
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 1,
       claimId: 'worker-a',
@@ -519,7 +519,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     })).toMatchObject({ kind: 'claimed' });
     const attemptId = 'v4:upload-attempt-0001';
     expect(beginBatchFileUpload(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       messageId: 'message-1',
       claimId: 'worker-a',
@@ -527,7 +527,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       startedAt: '2026-08-02T13:00:01.000Z'
     })).toMatchObject({ kind: 'uploading', file: { uploadAttemptId: attemptId } });
     expect(recordBatchFileUploadFailure(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       messageId: 'message-1',
       claimId: 'worker-a',
@@ -547,7 +547,7 @@ describe('official.piwigo-gallery SQLite store', () => {
     });
     expect(getBatch(db, 'scope-1', 'batch-1')).not.toHaveProperty('finalizationClaimId');
     expect(claimBatchFinalization(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       deadlineGeneration: 1,
       claimId: 'worker-b',
@@ -556,7 +556,7 @@ describe('official.piwigo-gallery SQLite store', () => {
       forced: true
     })).toMatchObject({ kind: 'claimed' });
     expect(recordBatchFileUploadFailure(db, {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       batchId: 'batch-1',
       messageId: 'message-1',
       claimId: 'worker-b',
@@ -618,7 +618,7 @@ function uploadDraft() {
   return {
     flowSessionId: 'flow-1',
     flowType: 'official.piwigo-gallery.upload.v1',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-record-1',
     groupWid: 'target@g.us',
     chatId: 'target@g.us',
@@ -639,7 +639,7 @@ function uploadBatch(): NewGalleryUploadBatch {
   return {
     id: 'batch-1',
     status: 'collecting',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-record-1',
     groupWid: 'target@g.us',
     chatId: 'target@g.us',

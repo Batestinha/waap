@@ -16,7 +16,7 @@ import { IdentityAddressTestDouble, identityAddressResolution, testMessageActor 
 import { startChatArchiveFlow } from '../src/adminBot/commands/chatArchiveFlow';
 
 describe('Chat Archive prompt regression', () => {
-  it.each(['scope', 'chats', 'matches'])('delivers the %s step through the real engine and prompt validator', async step => {
+  it.each(['unit', 'chats', 'matches'])('delivers the %s step through the real engine and prompt validator', async step => {
     const transport = new MockTransportAdapter();
     const db = flowDatabaseStub();
     const engine = new FlowEngine(transport, db, { record: vi.fn() }, undefined,
@@ -26,7 +26,7 @@ describe('Chat Archive prompt regression', () => {
     }));
     const startFlowForIdentity = vi.fn(async input => engine.startFlow({
       message: message('/chatarchive'), definition: input.definition, startStepId: step,
-      initialData: { ...input.initialData, scope: ['core.chatarchive.scope.all'], chats: ['core.chatarchive.chat.all'],
+      initialData: { ...input.initialData, unit: ['core.chatarchive.scope.all'], chats: ['core.chatarchive.chat.all'],
         query: { query: 'needle', matches: candidates.map(({ chatId }) => ({ chatId, count: 1 })) } }
     }));
     await expect(startChatArchiveFlow({

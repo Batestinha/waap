@@ -1,3 +1,5 @@
+import { historicalListing } from '../src/platform/pluginRuntime/manager/historicalListing';
+import { historicalManifest } from './fixtures/historicalHost';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -5,9 +7,7 @@ import { officialPluginInstallation } from './officialPluginInstallationsFixture
 import { appConfigSchema, APP_CONFIG_ENV_BOOTSTRAP_KEYS } from '../src/platform/config/runtimeConfig';
 import {
   RUNTIME_BINDING_BOOTSTRAP_KEYS,
-  CHAT_ARCHIVE_POLICY_SETTING_KEY,
   GROUP_CONTROL_GOVERNOR_SETTING_KEY,
-  READ_RECEIPT_POLICY_SETTING_KEY,
   PLATFORM_BOOTSTRAP_KEYS
 } from '../src/platform/config/configModel';
 import {
@@ -15,9 +15,7 @@ import {
   builtinControls,
   RUNTIME_BINDING_CONFIG_CONTROL_KEYS,
   BOOTSTRAP_ENV_KEYS,
-  CHAT_ARCHIVE_CONTROL_PATHS,
   GROUP_CONTROL_GOVERNOR_CONTROL_PATHS,
-  READ_RECEIPT_POLICY_CONTROL_PATHS,
   pluginControlCoverageIssues
 } from '../src/platform/operatorConsole/controlCatalog';
 import {
@@ -61,17 +59,12 @@ describe('operator console control catalog coverage', () => {
 
   it('covers known RuntimeSetting keys and chat archive fields', () => {
     const runtimeControls = builtinControls.filter((control) => control.storage.kind === 'runtime-setting');
-    for (const path of CHAT_ARCHIVE_CONTROL_PATHS) {
-      expect(runtimeControls.find((control) =>
-        control.storage.kind === 'runtime-setting' &&
-        control.storage.key === CHAT_ARCHIVE_POLICY_SETTING_KEY &&
-        control.storage.path === path
-      ), path).toMatchObject({
-        id: `runtime.chatArchive.${path}`,
-        domain: 'chat-archive',
-        section: path === 'noticeTemplate' ? 'Private archive notice' : 'Chat Archive Policy'
-      });
-    }
+    expect(runtimeControls).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'runtime.chatArchive.servedUnitIds',
+        storage: expect.objectContaining({ key: 'chatArchive.servedUnits', path: 'unitIds' }) }),
+      expect.objectContaining({ id: 'runtime.chatArchive.noticeUrl',
+        storage: expect.objectContaining({ key: 'chatArchive.notice', path: 'archiveUrl' }) })
+    ]));
     for (const path of GROUP_CONTROL_GOVERNOR_CONTROL_PATHS) {
       expect(runtimeControls.find((control) =>
         control.storage.kind === 'runtime-setting' &&
@@ -84,19 +77,7 @@ describe('operator console control catalog coverage', () => {
         restartRequirement: 'NO_RESTART'
       });
     }
-    for (const path of READ_RECEIPT_POLICY_CONTROL_PATHS) {
-      expect(runtimeControls.find((control) =>
-        control.storage.kind === 'runtime-setting' &&
-        control.storage.key === READ_RECEIPT_POLICY_SETTING_KEY &&
-        control.storage.path === path
-      ), path).toMatchObject({
-        id: `runtime.transport.readReceipts.${path}`,
-        domain: 'whatsapp-accounts-providers',
-        section: 'Read Receipts',
-        restartRequirement: 'NO_RESTART',
-        schema: { type: 'enum' }
-      });
-    }
+    expect(runtimeControls.some(control => control.id.startsWith('runtime.transport.readReceipts.'))).toBe(false);
   });
 
   it('offers no primary-provider choice and no Baileys setting: each bot has one WhatsApp connection', () => {
@@ -169,12 +150,12 @@ describe('operator console control catalog coverage', () => {
     for (const plugin of OFFICIAL_CATALOG_PLUGINS) {
       const packageDir = plugin.manifest.pluginId.replace(/^official\./, '');
       const installedPackageDir = officialPluginInstallation(plugin.manifest.pluginId).installedPath;
-      const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(readFileSync(
+      const packageManifest = pluginPackageManifestSchema.parse(historicalListing(JSON.parse(readFileSync(
         path.join(installedPackageDir, 'wa-plugin.json'),
         'utf8'
-      )));
+      ))));
       expect(packageManifest.pluginId).toBe(plugin.manifest.pluginId);
-      expect(() => assertRuntimeManifestMatchesPackage(plugin.manifest, packageManifest)).not.toThrow();
+      expect(() => assertRuntimeManifestMatchesPackage(historicalManifest(plugin.manifest), packageManifest)).not.toThrow();
       const registryVersion = index.plugins
         .find((entry) => entry.pluginId === plugin.manifest.pluginId)
         ?.versions.find((version) => version.version === packageManifest.version);
@@ -232,10 +213,10 @@ describe('operator console control catalog coverage', () => {
     const eventPanel = OFFICIAL_PLUGIN_CONTROLS.find((control) =>
       control.id === 'plugin.official.community-events.eventsPanel'
     );
-    const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(readFileSync(
+    const packageManifest = pluginPackageManifestSchema.parse(historicalListing(JSON.parse(readFileSync(
       path.join(process.cwd(), '.cache/official-plugin-tests/community-events/wa-plugin.json'),
       'utf8'
-    )));
+    ))));
     const registry = pluginRegistryIndexSchema.parse(JSON.parse(readFileSync(
       path.join(process.cwd(), '.cache/official-plugin-tests/index.json'),
       'utf8'

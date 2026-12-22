@@ -80,7 +80,7 @@ describe('a crew shares one archive', () => {
   function crewDb() {
     return {
       ...db([{ from: 'mag', to: 'giz', at: T1, succeeded: true }]),
-      botSetting: { findUnique: vi.fn(async () => ({ valueJson: { version: 1, crews: [
+      crewRoster: { findUnique: vi.fn(async () => ({ valueJson: { version: 1, crews: [
         { id: 'c1', employerBindingId: 'giz', createdAt: '', createdBy: '', workers: [{ bindingId: 'tb1', duties: ['standby'], addedAt: '', addedBy: '' }] }
       ] } })) },
       waChat: { findMany: vi.fn(async () => [{ chatId: 'tm@g.us' }, { chatId: 'tm@g.us' }, { chatId: 'solo@g.us' }]) }
@@ -144,7 +144,7 @@ describe('archive scope segments (a community moved away and back keeps its hist
     const fake = {
       unitAccountTransfer: { findMany: vi.fn(async () => transfers) },
       runtimeBinding: { findMany: vi.fn(async () => []) },
-      botSetting: { findUnique: vi.fn(async () => null) },
+      crewRoster: { findUnique: vi.fn(async () => null) },
       waChat: { findMany: vi.fn(async () => []) }
     };
     const view = await archiveView(fake as never, 'mag');

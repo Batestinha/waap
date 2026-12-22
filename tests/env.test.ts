@@ -1,7 +1,6 @@
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ConfigRestartRequirement } from '@prisma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRuntimeEnv, resolveBotEnvPath } from '../src/platform/config/env';
 import {
@@ -12,10 +11,9 @@ import {
   resetConfigForTests
 } from '../src/platform/config/runtimeConfig';
 import {
-  CHAT_ARCHIVE_POLICY_SETTING_KEY,
-  DEFAULT_READ_RECEIPT_POLICY,
+  CHAT_ARCHIVE_SERVED_UNITS_SETTING_KEY,
+  validateRuntimeSettingValue,
   GROUP_CONTROL_GOVERNOR_SETTING_KEY,
-  READ_RECEIPT_POLICY_SETTING_KEY,
   RuntimeConfigService,
   loadConfigWithDbOverrides
 } from '../src/platform/config/configModel';
@@ -204,7 +202,7 @@ describe('runtime env loading', () => {
     const enabledConfig = loadConfig(loadRuntimeEnv({
       NODE_ENV: 'test', BOT_ENV_FILE: path.join(dir, '.env')
     }, dir).env);
-    expect(enabledConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
+    expect(enabledConfig).not.toHaveProperty('CHAT_ARCHIVE_RETENTION_DAYS');
 
     resetConfigForTests();
     const defaultDir = makeTempDir();
@@ -219,7 +217,7 @@ describe('runtime env loading', () => {
     const defaultConfig = loadConfig(loadRuntimeEnv({
       NODE_ENV: 'test', BOT_ENV_FILE: path.join(defaultDir, '.env')
     }, defaultDir).env);
-    expect(defaultConfig.CHAT_ARCHIVE_RETENTION_DAYS).toBe(90);
+    expect(defaultConfig).not.toHaveProperty('CHAT_ARCHIVE_RETENTION_DAYS');
   });
 
   it('ignores plugin runtime policy in env and keeps code defaults', () => {
@@ -431,95 +429,45 @@ describe('runtime env loading', () => {
     expect(config.TOPOMARE_WABP_PROVIDER_NAMESPACE).toBe('wabp-production');
     expect(config.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE).toBe('piwigo-production');
     expect(config).not.toHaveProperty('PIWIGO_GALLERY_DEFAULT_BOT_SECRET');
-    expect(config.CHAT_ARCHIVE_RETENTION_DAYS).toBe(14);
+    expect(config).not.toHaveProperty('CHAT_ARCHIVE_RETENTION_DAYS');
   });
 
-  it('loads chat archive include policy from scopePolicies only', async () => {
-    const service = new RuntimeConfigService({
-      runtimeSetting: {
-        findUnique: vi.fn(async () => ({
-          valueJson: {
-            unitIds: ['scope-global'],
-            scopePolicies: {
-              'scope-global': {
-                includePrivateChats: true,
-                includeBotMessages: false,
-                includeCommands: true,
-                communityMemberAccess: true
-              }
-            }
-          }
-        })),
-        findFirst: vi.fn()
-      }
-    } as never, 'bot-a');
-
-    await expect(service.chatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({
-      unitIds: ['scope-global'],
-      scopePolicies: {
-        'scope-global': {
-          includePrivateChats: true,
-          includeBotMessages: false,
-          includeCommands: true,
-          communityMemberAccess: true
-        }
-      }
-    });
+  it('uses the account’s served units, removes duplicates and applies changes without a restart', async () => {
+    const findUnique = vi.fn().mockResolvedValueOnce({ valueJson: { unitIds: [' unit-a ', 'unit-a', 'direct:person:p'] } })
+      .mockResolvedValueOnce({ valueJson: { unitIds: [] } });
+    const findFirst = vi.fn();
+    const service = new RuntimeConfigService({ runtimeSetting: { findUnique, findFirst } } as never, 'bot-a');
+    await expect(service.chatArchiveServedUnitIds()).resolves.toEqual(['unit-a', 'direct:person:p']);
+    await expect(service.chatArchiveServedUnitIds()).resolves.toEqual([]);
+    expect(findUnique).toHaveBeenCalledWith({ where: { whatsAppAccountId_key: {
+      whatsAppAccountId: 'bot-a', key: CHAT_ARCHIVE_SERVED_UNITS_SETTING_KEY
+    } } });
+    expect(findFirst).not.toHaveBeenCalled();
   });
 
-  it('treats stored chat archive policy without retention days as indefinite retention', async () => {
-    const service = new RuntimeConfigService({
-      runtimeSetting: {
-        findUnique: vi.fn(async () => ({
-          valueJson: {
-            archiveAllManagedGroups: false,
-            communityMemberAccess: false,
-            unitIds: []
-          }
-        })),
-        findFirst: vi.fn()
-      }
-    } as never, 'bot-a');
-
-    await expect(service.chatArchivePolicy(loadConfig(baseEnv()))).resolves.toEqual({
-      archiveAllManagedGroups: false,
-      archivePrivateChats: true,
-      communityMemberAccess: false,
-      unitIds: [],
-      scopePolicies: {}
-    });
+  it.each([
+    { unitIds: ['bad id'] }, { unitIds: [''] }, { unitIds: [null] },
+    { scopePolicies: {} }, { unitIds: Array(101).fill('unit-a') }
+  ])('rejects invalid served units on write and fails closed on read (%#)', async valueJson => {
+    expect(() => validateRuntimeSettingValue(CHAT_ARCHIVE_SERVED_UNITS_SETTING_KEY, valueJson)).toThrow();
+    const findUnique = vi.fn().mockResolvedValue({ valueJson });
+    const service = new RuntimeConfigService({ runtimeSetting: { findUnique } } as never, 'bot-a');
+    await expect(service.chatArchiveServedUnitIds()).resolves.toEqual([]);
   });
 
-  it('caches chat archive policy for hot runtime reads and expires it by ttl', async () => {
-    let now = 1_000;
-    let retentionDays = 14;
+  it('uses only platform defaults when the account has no saved units', async () => {
+    const findFirst = vi.fn().mockResolvedValue({ valueJson: { unitIds: ['platform'] } });
+    const findUnique = vi.fn().mockResolvedValue(null);
+    const service = new RuntimeConfigService({ runtimeSetting: { findFirst, findUnique } } as never, 'bot-a');
+    await expect(service.chatArchiveServedUnitIds()).resolves.toEqual(['platform']);
+    expect(findFirst).toHaveBeenCalledWith({ where: { whatsAppAccountId: null, key: CHAT_ARCHIVE_SERVED_UNITS_SETTING_KEY },
+      orderBy: { updatedAt: 'desc' } });
+  });
+
+  it('merges bounded platform group-control policy with safe defaults', async () => {
     const runtimeSetting = {
-      findUnique: vi.fn(async () => ({
-        valueJson: {
-          retentionDays
-        }
-      })),
-      findFirst: vi.fn()
-    };
-    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a', undefined, {
-      hotCacheTtlMs: 1_000,
-      now: () => now
-    });
-
-    await expect(service.cachedChatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({ retentionDays: 14 });
-    retentionDays = 30;
-    await expect(service.cachedChatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({ retentionDays: 14 });
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(1);
-
-    now = 2_001;
-    await expect(service.cachedChatArchivePolicy(loadConfig(baseEnv()))).resolves.toMatchObject({ retentionDays: 30 });
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
-  });
-
-  it('merges bounded account group-control policy with safe defaults', async () => {
-    const runtimeSetting = {
-      findUnique: vi.fn(async (input: { where: { whatsAppAccountId_key: { key: string } } }) => (
-        input.where.whatsAppAccountId_key.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY
+      findFirst: vi.fn(async (input: { where: { key: string } }) => (
+        input.where.key === GROUP_CONTROL_GOVERNOR_SETTING_KEY
           ? {
               valueJson: {
                 mutationSpacingMs: 3_000,
@@ -528,7 +476,7 @@ describe('runtime env loading', () => {
             }
           : null
       )),
-      findFirst: vi.fn()
+      findUnique: vi.fn()
     };
     const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
 
@@ -539,17 +487,17 @@ describe('runtime env loading', () => {
     });
   });
 
-  it('caches account group-control policy for hot transport reads', async () => {
+  it('caches platform group-control policy for hot transport reads', async () => {
     let now = 1_000;
     let mutationSpacingMs = 2_500;
     const runtimeSetting = {
-      findUnique: vi.fn(async ({ where }: { where: { whatsAppAccountId_key: { key: string } } }) =>
-        where.whatsAppAccountId_key.key === 'transport.groupControlGovernor' ? { valueJson: { mutationSpacingMs } } : null),
-      findFirst: vi.fn(async () => null)
+      findFirst: vi.fn(async ({ where }: { where: { key: string } }) =>
+        where.key === 'transport.groupControlGovernor' ? { valueJson: { mutationSpacingMs } } : null),
+      findUnique: vi.fn(async () => null)
     };
     // The policy and its traffic limits are read together, once per cache window.
-    const policyReads = () => runtimeSetting.findUnique.mock.calls
-      .filter(([{ where }]) => where.whatsAppAccountId_key.key === 'transport.groupControlGovernor').length;
+    const policyReads = () => runtimeSetting.findFirst.mock.calls
+      .filter(([{ where }]) => where.key === 'transport.groupControlGovernor').length;
     const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a', undefined, {
       hotCacheTtlMs: 1_000,
       now: () => now
@@ -559,100 +507,23 @@ describe('runtime env loading', () => {
     mutationSpacingMs = 4_000;
     await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 2_500 });
     expect(policyReads()).toBe(1);
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
+    expect(runtimeSetting.findFirst).toHaveBeenCalledTimes(2);
 
     now = 2_001;
     await expect(service.cachedGroupControlGovernorPolicy()).resolves.toMatchObject({ mutationSpacingMs: 4_000 });
     expect(policyReads()).toBe(2);
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(4);
+    expect(runtimeSetting.findFirst).toHaveBeenCalledTimes(4);
   });
 
-  it('rejects account group-control policy that disables preventive mutation spacing', async () => {
+  it('rejects platform group-control policy that disables preventive mutation spacing', async () => {
     const service = new RuntimeConfigService({
       runtimeSetting: {
-        findUnique: vi.fn(async () => ({ valueJson: { mutationSpacingMs: 0 } })),
-        findFirst: vi.fn()
+        findFirst: vi.fn(async () => ({ valueJson: { mutationSpacingMs: 0 } })),
+        findUnique: vi.fn()
       }
     } as never, 'bot-a');
 
     await expect(service.groupControlGovernorPolicy()).rejects.toThrow();
-  });
-
-  it('defaults and validates the account read-receipt policy', async () => {
-    const runtimeSetting = {
-      findUnique: vi.fn(async () => null),
-      findFirst: vi.fn(async () => null)
-    };
-    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
-
-    await expect(service.readReceiptPolicy()).resolves.toEqual(DEFAULT_READ_RECEIPT_POLICY);
-
-    runtimeSetting.findUnique.mockResolvedValueOnce({
-      valueJson: { groups: 'all', privateChats: 'none' }
-    } as never);
-    await expect(service.readReceiptPolicy()).resolves.toEqual({
-      groups: 'all',
-      privateChats: 'none'
-    });
-
-    runtimeSetting.findUnique.mockResolvedValueOnce({
-      valueJson: { groups: 'sometimes' }
-    } as never);
-    await expect(service.readReceiptPolicy()).rejects.toThrow();
-  });
-
-  it('caches read-receipt policy for hot runtime reads and expires it by ttl', async () => {
-    let now = 1_000;
-    let groups: 'none' | 'scoped' | 'all' = 'scoped';
-    const runtimeSetting = {
-      findUnique: vi.fn(async () => ({ valueJson: { groups } })),
-      findFirst: vi.fn()
-    };
-    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a', undefined, {
-      hotCacheTtlMs: 1_000,
-      now: () => now
-    });
-
-    await expect(service.cachedReadReceiptPolicy()).resolves.toMatchObject({ groups: 'scoped' });
-    groups = 'none';
-    await expect(service.cachedReadReceiptPolicy()).resolves.toMatchObject({ groups: 'scoped' });
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(1);
-
-    now = 2_001;
-    await expect(service.cachedReadReceiptPolicy()).resolves.toMatchObject({ groups: 'none' });
-    expect(runtimeSetting.findUnique).toHaveBeenCalledTimes(2);
-  });
-
-  it('stores read-receipt policy as a no-restart runtime setting', async () => {
-    const runtimeSetting = {
-      upsert: vi.fn(async (_input: unknown) => ({}))
-    };
-    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
-
-    await expect(service.setReadReceiptPolicy({
-      groups: 'none',
-      privateChats: 'all'
-    })).resolves.toEqual({
-      groups: 'none',
-      privateChats: 'all'
-    });
-
-    expect(runtimeSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        whatsAppAccountId_key: {
-          whatsAppAccountId: 'bot-a',
-          key: READ_RECEIPT_POLICY_SETTING_KEY
-        }
-      },
-      create: expect.objectContaining({
-        valueJson: { groups: 'none', privateChats: 'all' },
-        restartRequirement: ConfigRestartRequirement.NO_RESTART
-      }),
-      update: expect.objectContaining({
-        valueJson: { groups: 'none', privateChats: 'all' },
-        restartRequirement: ConfigRestartRequirement.NO_RESTART
-      })
-    }));
   });
 
   it('keeps Puppeteer env defaults when account config does not override them', async () => {
@@ -679,61 +550,6 @@ describe('runtime env loading', () => {
     expect(config.PUPPETEER_ARGS).toEqual(['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']);
   });
 
-  it('stores chat archive policy as a no-restart runtime setting', async () => {
-    const runtimeSetting = {
-      upsert: vi.fn(async (_input: unknown) => ({}))
-    };
-    const service = new RuntimeConfigService({ runtimeSetting } as never, 'bot-a');
-
-    await service.setChatArchivePolicy({
-      unitIds: ['scope-global'],
-      scopePolicies: {
-        'scope-global': {
-          includePrivateChats: false,
-          includeBotMessages: true,
-          includeCommands: false,
-          communityMemberAccess: true
-        }
-      },
-      retentionDays: 30
-    });
-
-    const upsertInput = runtimeSetting.upsert.mock.calls[0]?.[0] as {
-      create: { valueJson: Record<string, unknown> };
-      update: { valueJson: Record<string, unknown> };
-    } | undefined;
-    expect(upsertInput?.create.valueJson).toMatchObject({
-      archivePrivateChats: true,
-      unitIds: ['scope-global'],
-      scopePolicies: {
-        'scope-global': {
-          includePrivateChats: false,
-          includeBotMessages: true,
-          includeCommands: false,
-          communityMemberAccess: true
-        }
-      },
-      retentionDays: 30
-    });
-    expect(upsertInput?.create.valueJson).not.toHaveProperty('enabled');
-    expect(upsertInput?.create.valueJson).not.toHaveProperty('includeCommands');
-    expect(upsertInput?.create.valueJson).not.toHaveProperty('requireScope');
-    expect(upsertInput?.update.valueJson).toEqual(upsertInput?.create.valueJson);
-    expect(runtimeSetting.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: {
-        whatsAppAccountId_key: {
-          whatsAppAccountId: 'bot-a',
-          key: CHAT_ARCHIVE_POLICY_SETTING_KEY
-        }
-      },
-      create: expect.objectContaining({
-        restartRequirement: ConfigRestartRequirement.NO_RESTART
-      }),
-      update: expect.objectContaining({
-        restartRequirement: ConfigRestartRequirement.NO_RESTART
-      })
-    }));
-  });
 
   it('ignores a primary-provider key stored in runtime binding config', async () => {
     const db = {

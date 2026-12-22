@@ -8,7 +8,7 @@ import { pendingMessageRetentionMs } from '../src/platform/operatorConsole/opera
 describe('shared operator archive browser', () => {
   it('refreshes thumbnails across the same crew as the initial conversation list', async () => {
     const db = {
-      botSetting: { findUnique: vi.fn(async () => ({
+      crewRoster: { findUnique: vi.fn(async () => ({
         valueJson: { crews: [{ id: 'crew', employerBindingId: 'employer', workers: [{ bindingId: 'worker' }] }] }
       })) },
       unitAccountTransfer: { findMany: vi.fn(async () => []) }
@@ -121,7 +121,7 @@ describe('shared operator archive browser', () => {
   it('keeps bot-session direction and loads page avatars in the waap archive viewer', async () => {
     const recordedMessage = { id: 'stored-message-1', chatId: 'group@g.us', waMsgId: 'message-1', authorWid: null };
     const db = {
-      botSetting: { findUnique: vi.fn(async () => null) },
+      crewRoster: { findUnique: vi.fn(async () => null) },
       runtimeBinding: { findMany: vi.fn(async () => []) },
       waMessage: { findMany: vi.fn(async () => [recordedMessage]) },
       waMessageDelivery: { findMany: vi.fn(async () => [{ waMsgId: 'message-1', deliveredAt: new Date(), readAt: null }]) },
@@ -199,7 +199,7 @@ describe('shared operator archive browser', () => {
     const db = {
       $queryRaw: vi.fn(async () => []),
       jobRecord: { findMany: vi.fn(async () => []) },
-      botSetting: { findUnique: vi.fn(async () => null) },
+      crewRoster: { findUnique: vi.fn(async () => null) },
       runtimeBinding: { findMany: vi.fn(async () => [{ account: { wid: ownWid, identityId: null, identity: null }, whatsAppSession: { wid: ownWid } }]) },
       waMessage: { findMany: vi.fn(async () => details.filter(row => row.fromMe).map(row => ({ id: row.waMessageId,
         chatId, waMsgId: row.waMsgId, authorWid: null }))) },

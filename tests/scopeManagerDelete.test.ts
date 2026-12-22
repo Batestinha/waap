@@ -73,8 +73,8 @@ describe('ScopeManager.deleteScope', () => {
 
     expect(result).toMatchObject({
       deleted: true,
-      unitId: 'scope-root',
-      deletedUnitIds: unitIds
+      profileId: 'scope-root',
+      deletedProfileIds: unitIds
     });
     expect(tx.chatProfile.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });
     expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });

@@ -61,7 +61,7 @@ describe('PiwigoGalleryClient subject-contract validation', () => {
   it('requires the exact callback-v3 payload field tuple in integration status', async () => {
     const result = statusResult();
     result.capabilities.album_upload_observed_callback.payload_fields = [
-      'unitId', 'eventId', 'albumId', 'albumName', 'siteLabel',
+      'scopeId', 'eventId', 'albumId', 'albumName', 'siteLabel',
       'userDisplayName', 'observedAt', 'files'
     ];
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ stat: 'ok', result })));
@@ -185,7 +185,7 @@ function uploadInput() {
       wabpIdentityId: 'identity-1'
     },
     piwigoUserId: 17,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     onde: 'Sintra',
     quando: '04-08-2026',
     withUserIds: [4],
@@ -281,7 +281,7 @@ function statusResult() {
         delivery_mode: 'durable_per_file_outbox',
         file_sha256_required: true,
         payload_fields: [
-          'eventId', 'unitId', 'albumId', 'albumName', 'siteLabel',
+          'eventId', 'scopeId', 'albumId', 'albumName', 'siteLabel',
           'userDisplayName', 'observedAt', 'files'
         ]
       },

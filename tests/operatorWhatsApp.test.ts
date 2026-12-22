@@ -450,7 +450,7 @@ describe('operator WhatsApp boundaries',() => {
             findMany: async ({ where, take }: { where: Where; take: number }) => select(where).slice(0, take)
           },
           waIdentity: { findMany: async () => [{ id: 'peer', wid: phone, aliases: [{ wid: lid }] }] },
-          botSetting: { findUnique: async () => null },
+          crewRoster: { findUnique: async () => null },
           waChat: { findFirst: async () => ({ id: 'known-destination' }) }
         },
         inboxContactBlocks: { blocked: () => false },

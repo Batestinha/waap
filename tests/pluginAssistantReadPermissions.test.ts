@@ -4,9 +4,6 @@ import { PluginManager, pluginPermissionActions } from '../src/platform/pluginRu
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { createPluginDb } from './pluginLifecycleTestUtils';
 
-// PluginServiceRegistry authorizes an assistant read without method permissions by its own
-// name, and the policy engine refuses an action it has no Permission row for. Without these
-// rows no member was ever offered such a read.
 const manifest = validatePluginManifest({
   pluginId: 'example.reader',
   name: 'Example Reader',
@@ -53,22 +50,12 @@ describe('assistant read permission actions', () => {
     })).toEqual(['a.read']);
   });
 
-  it('seeds the read actions during definition sync so the policy engine can evaluate them', async () => {
+  it('preserves assistant reads in the synced manifest without creating permission grants', async () => {
     const store = createPluginDb();
-    const permissionUpsert = (store.db as any).permission.upsert;
-
     await new PluginManager(store.db, [manifest]).syncDefinitions();
-
-    const synced = permissionUpsert.mock.calls.map(([call]: [{ where: { action: string } }]) => call.where.action);
-    expect(synced).toEqual(expect.arrayContaining(['example.reader.manage', 'example.reader.upcoming-posts']));
-    expect(synced).not.toContain('example.reader.audit');
-    expect(permissionUpsert).toHaveBeenCalledWith({
-      where: { action: 'example.reader.upcoming-posts' },
-      create: {
-        action: 'example.reader.upcoming-posts',
-        description: 'Allows example.reader.upcoming-posts for example.reader.'
-      },
-      update: {}
-    });
+    const [row] = store.pluginDefinitions;
+    expect(row?.manifestJson.services).toMatchObject(manifest.services!);
+    expect(pluginPermissionActions(row?.manifestJson)).toEqual(['example.reader.manage', 'example.reader.upcoming-posts']);
+    expect((store.db as any).permission.upsert).not.toHaveBeenCalled();
   });
 });

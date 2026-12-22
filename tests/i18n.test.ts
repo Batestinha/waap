@@ -440,7 +440,7 @@ function createI18nDb(): PrismaClient {
     id: string;
     whatsAppAccountId?: string | undefined;
     scopeKind: LocalePreferenceSubjectKind;
-    unitId: string;
+    subjectId: string;
     packId: string;
     version: string;
     locale: string;
@@ -471,7 +471,7 @@ function createI18nDb(): PrismaClient {
         const existing = packs.find((pack) =>
           (key.whatsAppAccountId === undefined || pack.whatsAppAccountId === key.whatsAppAccountId) &&
           pack.scopeKind === key.scopeKind &&
-          pack.subjectId === key.unitId &&
+          pack.subjectId === key.subjectId &&
           pack.packId === key.packId &&
           pack.version === key.version &&
           pack.locale === key.locale
@@ -491,7 +491,7 @@ function createI18nDb(): PrismaClient {
           enabled?: boolean;
           locale?: string;
           scopeKind?: LocalePreferenceSubjectKind;
-          unitId?: string;
+          subjectId?: string;
           source?: { not?: null };
         };
         orderBy?: unknown;
@@ -501,7 +501,7 @@ function createI18nDb(): PrismaClient {
           (where?.enabled === undefined || pack.enabled === where.enabled) &&
           (where?.locale === undefined || pack.locale === where.locale) &&
           (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
-          (where?.unitId === undefined || pack.subjectId === where.unitId) &&
+          (where?.subjectId === undefined || pack.subjectId === where.subjectId) &&
           (where?.source?.not === undefined || pack.source != null)
         );
         return structuredClone(orderBy ? [...rows].sort((left, right) => left.locale.localeCompare(right.locale)) : rows);
@@ -535,7 +535,7 @@ function createI18nDb(): PrismaClient {
       }) => {
         let count = 0;
         for (const pack of packs) {
-          if (pack.scopeKind === where.scopeKind && pack.subjectId === where.unitId && pack.locale === where.locale) {
+          if (pack.scopeKind === where.scopeKind && pack.subjectId === where.subjectId && pack.locale === where.locale) {
             pack.enabled = data.enabled;
             count += 1;
           }

@@ -185,12 +185,6 @@ export class AccessRestrictionService {
         where: { runtimeBindingId: this.runtimeBindingId, chatId: { in: unitChats.map((row) => row.chatId) } }, select: { id: true, chatId: true }
       }) : [];
       groups.forEach((group) => covered.set(group.chatId, group.id));
-    } else if (missing.length > 0) {
-      const links = await this.db.chatProfile.findMany({
-        where: { botProfileId: { in: await this.scopeTreeIds(unitId) }, group: { runtimeBindingId: this.runtimeBindingId, chatId: { in: missing } } },
-        select: { groupId: true, group: { select: { chatId: true } } }
-      });
-      links.forEach((link) => covered.set(link.group.chatId, link.groupId));
     }
     // Chats outside the plugin's scope tree are dropped: a restriction can only narrow access there.
     return [...new Set(wanted.flatMap((chatId) => covered.get(chatId) ?? []))].sort();
@@ -206,13 +200,12 @@ export class AccessRestrictionService {
     if (!identity) throw new Error('Access restriction identity is unknown.');
   }
 
-  /** Bot Profiles v2: scopes are units. Resolvers built without the mode (tests) are v1. */
 }
 
 /**
  * Enforces confinements on a readable chat set. Each confinement governs the chats linked to its
  * scope tree; a governed chat stays readable only when every confinement governing it allows it,
- * and an allowed chat becomes readable even without membership.
+ * and a restriction alone never grants access.
  */
 export function applyConfinements(
   readable: Set<string>,

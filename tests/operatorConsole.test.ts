@@ -45,8 +45,8 @@ import { AccountManager } from '../src/platform/governance/accounts/accountManag
 import { loadRuntimeEnv } from '../src/platform/config/env';
 import { ScopeManager } from '../src/platform/governance/scopes/scopeManager';
 import { ScopeDuplicationService } from '../src/platform/governance/scopes/scopeDuplicationService';
-import { createPluginDatabaseRegistry, migratePluginDatabases } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
-import type { ChatArchivePolicy } from '../src/platform/chatArchive/chatArchiveService';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from './fixtures/historicalDatabase';
+import { readableDisplayNameForRecord } from '../src/platform/operatorConsole/client/src/components/value';
 import { ChatArchiveExportService } from '../src/platform/chatArchive/chatArchiveExportService';
 import { CHAT_ARCHIVE_HTML_ENHANCEMENT_HASH } from '../src/platform/chatArchive/chatArchiveHtmlEnhancement';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../src/platform/transport/transportFileLoader';
@@ -73,7 +73,9 @@ import {
 import { EventsConsoleOperations } from '../.cache/official-plugin-tests/community-events/src/consoleOperations';
 import { sendGroupHistoryPlugin } from '../.cache/official-plugin-tests/send-group-history/src';
 import { parseSendGroupHistoryConfig } from '../.cache/official-plugin-tests/send-group-history/src/config';
-import { installEventsConsoleFixture } from './eventsConsoleFixture';
+import { historicalManifest } from './fixtures/historicalHost';
+import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
+import { consoleUnitFixture, historicalConsolePlugin, installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 /** The shared plugin operation route's service call, as the removed per-plugin service methods made it. */
@@ -1320,6 +1322,9 @@ describe('operator console', () => {
   });
 
   it('preserves declared permissions and authored wording when event profiles are patched', async () => {
+    vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue({
+      plugin: { manifest: historicalManifest(eventsManifest) }
+    } as never);
     const repoRoot = makeTempDir();
     const config = loadOperatorConsoleConfig({
       repoRoot,
@@ -1441,7 +1446,7 @@ describe('operator console', () => {
     const response = await service.patchControl('plugin.official.community-events.eventProfiles', {
       value: eventProfiles,
       runtimeBindingId: 'runtime-1',
-      unitId: 'scope-1'
+      profileId: 'scope-1'
     });
 
     const expectedProfile = eventProfiles[0]!;
@@ -1491,18 +1496,18 @@ describe('operator console', () => {
     await service.patchControl('plugin.official.community-events.eventProfiles', {
       value: [{ ...eventProfiles[0], label: 'Night Climb Updated' }],
       runtimeBindingId: 'runtime-1',
-      unitId: 'scope-1'
+      profileId: 'scope-1'
     });
     expect(runPluginConfigurationAction).toHaveBeenCalledTimes(1);
 
     finishFirstRecovery?.();
     await vi.waitFor(() => expect(runPluginConfigurationAction).toHaveBeenCalledTimes(2));
-    const fieldEdit = { runtimeBindingId: 'runtime-1', unitId: 'scope-1', fieldPath: [0, 'label', '$text', 'en'], expectedValue: 'Night Climb Updated', value: 'Saved field edit' };
+    const fieldEdit = { runtimeBindingId: 'runtime-1', profileId: 'scope-1', fieldPath: [0, 'label', '$text', 'en'], expectedValue: 'Night Climb Updated', value: 'Saved field edit' };
     await service.patchControl('plugin.official.community-events.eventProfiles', fieldEdit);
     await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, value: 'Stale edit' })).rejects.toThrow('edited elsewhere');
     await expect(service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, fieldPath: ['__proto__', 'polluted'] })).rejects.toThrow();
     const controlId = 'plugin.official.community-events.eventProfiles';
-    const scope = { runtimeBindingId: 'runtime-1', unitId: 'scope-1' };
+    const scope = { runtimeBindingId: 'runtime-1', profileId: 'scope-1' };
     const label = () => (pluginInstance as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text;
     expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
     expect((await service.textTranslationStatus(controlId, scope)).pending).toBe(0);
@@ -1516,7 +1521,7 @@ describe('operator console', () => {
     expect(label()).toMatchObject({ en: 'Saved field edit', 'pt-PT': 'Saved field edit' });
     service.stopBackgroundWork();
     pluginInstance = undefined;
-    const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', unitId: 'scope-1' });
+    const initial = await service.controlValue('plugin.official.community-events.eventProfiles', { runtimeBindingId: 'runtime-1', profileId: 'scope-1' });
     const initialLabel = (initial.effectiveValue as Array<{ label: { $text: Record<string, string> } }>)[0]!.label.$text.en;
     await service.patchControl('plugin.official.community-events.eventProfiles', { ...fieldEdit, expectedValue: initialLabel, value: 'First saved label' });
     expect((pluginInstance as unknown as { configJson: { eventProfiles: Array<{ label: { $text: Record<string, string> } }> } }).configJson.eventProfiles[0]!.label.$text.en).toBe('First saved label');
@@ -2491,7 +2496,7 @@ describe('operator console', () => {
       installedPacks: [{
         whatsAppAccountId: 'docker-local',
         scopeKind: 'GLOBAL',
-        unitId: 'global',
+        subjectId: 'global',
         packId: 'community.pt-pt',
         version: '0.1.0',
         locale: 'pt-PT',
@@ -2550,7 +2555,7 @@ describe('operator console', () => {
       });
       try {
         recordCalendarPublicationStatus(eventsDatabase(registry), {
-          unitId: 'scope-1', calendarId: 'events', generation: 1,
+          scopeId: 'scope-1', calendarId: 'events', generation: 1,
           generatedAt: publication.updatedAt, generatedEventCount: 0, publication
         });
       } finally {
@@ -2583,6 +2588,7 @@ describe('operator console', () => {
     };
     installEventsConsoleFixture(manager);
     const db = {
+      unit: consoleUnitFixture(),
       botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
       runtimeBinding: {
         findUnique: vi.fn(async () => ({
@@ -2911,7 +2917,8 @@ describe('operator console', () => {
       botProfile: {
         findFirst: vi.fn(async () => ({ id: 'scope-1' }))
       },
-      unit: { findMany: vi.fn(async () => [{ rootChatId: 'community@g.us', name: 'Community' }]) },
+      unit: { ...consoleUnitFixture(), findMany: vi.fn(async () => [{ rootChatId: 'community@g.us', name: 'Community' }]) },
+      outboxMessage: { findMany: vi.fn(async () => []) },
       unitChat: { findMany: vi.fn(async () => [{ unitId: 'community-unit', chatId: 'community@g.us' }]) },
       groupRegistry: {
         findFirst: vi.fn(async () => ({ chatId: 'community@g.us', displayName: 'Topo & Maré' })),
@@ -3054,6 +3061,7 @@ describe('operator console', () => {
       resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
     });
     const operations = new OperatorConsoleOperationsService({
+      unit: consoleUnitFixture(),
       ...runtimeBindingDb({
         runtimeBindingId: 'runtime-1',
         whatsAppSessionId: 'session-1',
@@ -3066,7 +3074,7 @@ describe('operator console', () => {
       PLUGIN_DATABASE_DIR: repoRoot
     }), repoRoot, { identityAddresses: operatorConsoleIdentityAddresses() });
 
-    await expect(pluginCall(operations, 'official.community-events', 'officialEventsForUnit', {
+    await expect(pluginCall(operations, 'official.community-events', 'officialEventsForScope', {
       unitId: 'scope-1',
       runtimeBindingId: 'runtime-1'
     })).resolves.toMatchObject({
@@ -3111,6 +3119,7 @@ describe('operator console', () => {
     };
     installEventsConsoleFixture(manager);
     const db = {
+      unit: consoleUnitFixture(),
       botProfile: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id })) },
       runtimeBinding: {
         findUnique: vi.fn(async () => ({
@@ -3589,14 +3598,10 @@ describe('operator console', () => {
   });
 
   it('routes generic account labels through readable display-name helpers', () => {
-    const valueHelper = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/value.tsx'), 'utf8');
-    const builderHost = readFileSync(path.resolve('src/platform/operatorConsole/client/src/builders/OperatorControlBuilderHost.tsx'), 'utf8');
-
-    expect(valueHelper).toContain('export function readableDisplayNameForRecord');
-    expect(valueHelper).toContain('normalizeLabelPlaceholderCandidates');
-    expect(valueHelper).toContain('record.principalDisplayName');
-    // The Bot Profile page no longer lists role assignments: roles moved to the plugins that own them (12-04).
-    expect(builderHost).toContain('readableDisplayNameForRecord(account)');
+    const account = { id: 'account-1', principalDisplayName: 'Garden club' };
+    expect(readableDisplayNameForRecord(account)).toBe('Garden club');
+    expect(readableDisplayNameForRecord({ ...account, displayName: 'Club bot' })).toBe('Club bot');
+    expect(readableDisplayNameForRecord({ id: account.id })).toBeNull();
   });
 
   it('has no provider method catalog or policy page, client types or API', () => {
@@ -3665,9 +3670,9 @@ describe('operator console', () => {
     expect(pluginsPage).not.toContain('EntityWorkspace');
     expect(pluginsPage).not.toContain('Package & health');
     expect(pluginsPage).toContain('aria-label="Get this plugin"');
-    expect(pluginsPage).toContain("label: 'Manage plugin'");
-    expect(pluginsPage).toContain('What it may do');
-    expect(pluginsPage).toContain('Technical details');
+    expect(pluginsPage).toContain("label: 'Manage ' + name");
+    expect(pluginsPage).toContain("permissions.join(', ')");
+    expect(pluginsPage).toContain('<summary>Technical Details</summary>');
     expect(pluginsPage).not.toContain("key: 'scopes'");
     expect(pluginsPage).not.toContain("label: 'Scopes & Config'");
     expect(app).not.toContain('/api/v1/plugins/scopes/enable');
@@ -3677,8 +3682,9 @@ describe('operator console', () => {
     expect(pluginsPage).toContain('Removal is waiting');
     expect(pluginsPage).toContain('Search consumer or process ID');
     expect(pluginsPage).toContain('Abandon drain proof');
-    expect(pluginsPage).toContain("props.plugin.removalPending === true ? 'Continue plugin removal' : 'Remove plugin'");
-    expect(pluginsPage).toContain('purgeData: props.plugin.removalPending === true ? props.plugin.removalPurgeData === true : purgeData');
+    expect(pluginsPage).toContain("removalPending === true ? 'Continue Removal?'");
+    expect(pluginsPage).toContain('const purge = props.plugin.removalPending === true ? props.plugin.removalPurgeData === true : purgeData');
+    expect(pluginsPage).toContain('purgeData: purge');
     expect(app).toContain('function PluginConfigEditor');
     expect(app).toContain("withQueryParams('/api/v1/operator-console/controls'");
     expect(app).toContain('runtimeBindingId: props.runtimeBindingId');
@@ -3686,11 +3692,11 @@ describe('operator console', () => {
     expect(app).toContain('inlineBuilderControlsFor');
     expect(app).toContain('pluginSettingsSections(pluginControls.filter(row => !integrationControls.has(row.descriptor.id)).map(');
     // The sections a package declares list every control: integration settings must not also show in their own section.
-    expect(app).toContain('section.controlIds.filter(id => !permissionToggles.has(id) && !integrationControls.has(id))');
+    expect(app).toContain('section.controlIds.filter(id => !integrationControls.has(id))');
     // A section that is one console view shows the view's own title, not a second heading above it.
     expect(app).toContain("&& !(page.id === 'general' && item === items[0]) && !titledPanel(item)");
     expect(app).toContain('This plugin has no settings here.');
-    expect(scopesPage).toContain('href={withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, unitId })}');
+    expect(scopesPage).toContain('withQueryParams(pluginSettingsPath(pluginId), { runtimeBindingId: props.runtimeBindingId, profileId })');
     expect(pluginsPage).not.toContain('OperatorControlBuilderHost');
     expect(pluginsPage).not.toContain('builderControlsFor');
     expect(pluginsPage).not.toContain('OPERATOR_CONTROL_BUILDERS');
@@ -3733,31 +3739,26 @@ describe('operator console', () => {
     expect(eventsControls).not.toContain("builderId: 'official.community-events.calendar-subscription.v1'");
     expect(eventsControls).toContain('Adopt an existing WhatsApp poll or event group');
     expect(eventsControls).not.toContain('poll/group pair');
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:unitId/options'");
-    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:unitId/options'");
-    expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:unitId/:calendarId'");
-    expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:unitId/:calendarId/publish'");
-    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:unitId/:calendarId/token'");
-    expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:unitId/:eventId/terminate'");
-    expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:unitId/:eventId/cancellation-cleanup/retry'");
-    expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:unitId/:eventId/calendar-hint/replay'");
-    expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:unitId'");
+    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/adoptions/:scopeId/options'");
+    expect(eventsControls).toContain("options: '/api/v1/plugins/official.community-events/profiles/:scopeId/options'");
+    expect(eventsControls).toContain("calendarState: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId'");
+    expect(eventsControls).toContain("publish: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/publish'");
+    expect(eventsControls).toContain("rotateToken: '/api/v1/plugins/official.community-events/calendar/:scopeId/:calendarId/token'");
+    expect(eventsControls).toContain("terminate: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/terminate'");
+    expect(eventsControls).toContain("retryCancellationCleanup: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/cancellation-cleanup/retry'");
+    expect(eventsControls).toContain("calendarHintReplay: '/api/v1/plugins/official.community-events/events/:scopeId/:eventId/calendar-hint/replay'");
+    expect(eventsControls).not.toContain("state: '/api/v1/plugins/official.community-events/calendar/:scopeId'");
     expect(assistantControls).toContain("builderId: 'official.nl-assistant.reply-mode.v1'");
-    expect(builderHost).toContain('Every current member');
     expect(builderHost).toContain('key={operatorControlBuilderKey(builderId, props.context)}');
-    expect(builderHost).toContain('Access through group membership was not saved');
-    expect(builderHost).toContain('Give access to current members of the groups covered by this Bot Profile.');
-    expect(builderHost).toContain('Not applied yet');
-    expect(builderHost).toContain('explicit grants');
-    expect(builderHost).toContain('Apply permission changes');
+    expect(builderHost).not.toContain('permission.reconcileAllows');
     expect(builderHost).not.toContain('applyPermissionSelection(false, next)');
-    expect(builderHost).toContain('permissionConfirmOpen.current = true');
+    expect(app).toContain('listPermissions(');
     expect(builderHost).not.toContain('key={`${index}-${choice.id}`}');
     expect(builderHost).not.toContain('key={`${index}-${responseClass.id}`}');
     expect(builderHost).not.toContain('key={`${index}-${option.id}`}');
     expect(builderHost).not.toContain('<Statistic title="Scheduled"');
     expect(builderHost).not.toContain('<span>Shared secret</span>');
-    expect(builderHost).toContain('reloadControls: false');
+    expect(app).toContain('onSaved={applySavedControl}');
     expect(builderHost).not.toContain('Edit calendar names and other wording in Messages.');
     expect(app).toContain('throw error;');
     expect(builderHost).not.toContain('setSubgroupTitle');
@@ -3860,7 +3861,9 @@ describe('operator console', () => {
     expect(pageIdForPath('/platform/whatsapp-accounts-providers/', pages)).toBe(accountPage.id);
     expect(pages).toContainEqual(expect.objectContaining({ id: 'container-runtime', navHidden: true }));
     expect(pages).toContainEqual(expect.objectContaining({ id: 'chat-archive', contextPicker: 'crew' }));
-    expect(layout).toContain('label="Workspaces"');
+    expect(layout).toContain('<WorkspaceMenu');
+    expect(readFileSync(path.resolve('src/platform/operatorConsole/client/src/layout/WorkspaceMenu.tsx'), 'utf8'))
+      .toContain('aria-label="Workspaces"');
     expect(layout).toContain('label={pageMenuLabel}');
     for (const adwaita of [false, true]) {
       const title = renderToStaticMarkup(React.createElement(TopContextBar, {
@@ -3925,40 +3928,33 @@ describe('operator console', () => {
     expect(app).toContain('function widOptionsForNativeControl');
     expect(app).toContain('memberOptionPathsForNativeControl(control)');
     expect(app).toContain('optionsByPath[path] = options');
-    expect(app).toContain('optionFilterProp="label"');
-    expect(app).toContain('Add to a Bot Profile');
+    expect(app).toContain('searchField="label"');
+    expect(app).toContain('Bot Profile (optional)');
     expect(modules).toContain('Groups & Communities');
     expect(modules).toContain('/api/v1/groups/:chatId/enrollment');
-    expect(modules).toContain('/api/v1/groups/:chatId/scopes/:unitId');
+    expect(modules).toContain('/api/v1/groups/:chatId/scopes/:profileId');
     expect(app).toContain("/api/v1/scopes");
-    expect(app).toContain("/api/v1/scopes/tree");
+    expect(app).toContain("/api/v1/scopes/detail");
     expect(app).toContain('WorkbenchLayout');
     expect(app).toContain('EntityWorkspace');
     expect(app).toContain('function ScopeDetail');
-    expect(scopesPage).toContain('function ScopeHierarchy');
-    expect(scopesPage).toContain('className="full-width scope-hierarchy-panel"');
-    expect(scopesPage).toContain('selectedKeys={props.selectedUnitId ? [props.selectedUnitId] : []}');
-    expect(scopesPage).toContain('onSelect={(keys) =>');
-    expect(scopesPage).toContain('aria-label="Rename"');
-    expect(scopesPage).toContain('function RenameScopeDrawer');
-    expect(scopesPage).toContain("actionId: 'scope.rename'");
-    expect(scopesPage).toContain('Save name');
-    expect(scopesPage).toContain('disabled={!trimmedName || trimmedName === scopeName}');
-    expect(scopesPage).toContain('Delete this Bot Profile');
-    expect(scopesPage).toContain('label={`Type ${scopeName} to confirm`}');
-    expect(scopesPage).toContain('body: { unitId, confirm: true }');
-    expect(scopesPage).toContain('disabled={confirmationText.trim() !== scopeName.trim()}');
+    expect(scopesPage).toContain('function ProfileEditor');
+    expect(scopesPage).toContain("withQueryParams('/api/v1/scopes/detail', { runtimeBindingId, profileId })");
+    expect(scopesPage).toContain('target="profile" targetId={profileId}');
+    expect(scopesPage).toContain('botProfileId={profileId}');
+    expect(scopesPage).toContain("actionId: 'scope.reviewSettings', body: { profileId }");
+    expect(scopesPage).not.toContain('function ScopeHierarchy');
     expect(scopesPage).not.toContain('<Card title="Scope Tree">');
     expect(scopesPage).not.toContain("preferredColumns={['id', 'kind', 'name'");
     expect(scopesPage).not.toContain("setFieldValue('unitId'");
-    expect(app).toContain('Community member archive access');
+    expect(scopesPage).toContain('<ProfileUsagePanel');
     expect(app).not.toContain('Command history fetch');
     expect(scopesPage).toContain('<ProfileRepliesPanel');
     expect(scopesPage).not.toContain('/bots/profile-replies');
-    expect(app).toContain('function ArchiveEntryPolicy');
-    expect(app).toContain('Enabled by the account policy');
+    expect(app).not.toContain('function ArchiveEntryPolicy');
+    expect(scopesPage).not.toContain('copyArchivePolicy');
     expect(app).not.toContain('Global toggle enabled: /history fetch is on for all archived groups.');
-    expect(app).toContain('Leave empty to keep messages forever.');
+    expect(app).not.toContain('Leave empty to keep messages forever.');
     expect(scopesPage).toContain('pluginSettingsPath(pluginId)');
     expect(scopesPage).not.toContain('function PluginConfigEditor');
     const toggle = readFileSync(path.resolve('src/platform/operatorConsole/client/src/pages/plugins/ProfilePluginToggle.tsx'), 'utf8');
@@ -3966,24 +3962,16 @@ describe('operator console', () => {
     expect(pluginSettingsWorkspace).toContain('<ProfilePluginToggle');
     expect(pluginSettingsWorkspace).not.toContain('PluginDetailPage');
     expect(toggle).toContain("actionId: enabled ? 'plugin.enable' : 'plugin.disable',");
-    expect(toggle).toContain('body: { pluginId, unitId }, confirm: true,');
+    expect(toggle).toContain('body: { pluginId, profileId }, confirm: true,');
     expect(app).toContain('function PluginRelatedActions');
-    expect(app).toContain('body: { ...(action.defaultInput ?? {}), unitId: props.unitId }');
+    expect(app).toContain('body: { ...(action.defaultInput ?? {}), profileId: props.profileId }');
     expect(app).toContain('function relatedControlActions');
-    expect(scopesPage).toContain('function DuplicateScopeDrawer');
-    expect(scopesPage).toContain("actionId: 'scope.duplicate'");
-    expect(scopesPage).toContain('icon={<Copy size={15} />}');
-    expect(scopesPage).toContain("selectedScopeKind === 'GLOBAL'");
-    expect(scopesPage).toContain('name: `${sourceName} copy`');
-    expect(scopesPage).toContain('copyPlugins: true');
-    expect(scopesPage).toContain('copyLanguage: true');
-    expect(scopesPage).toContain('copyArchivePolicy: true');
-    expect(scopesPage).not.toContain('copyGroups: false');
-    expect(scopesPage).not.toContain('copyAccess: false');
-    expect(scopesPage).toContain('copyIdentityPluginConfig: false');
+    expect(scopesPage).not.toContain('function DuplicateScopeDrawer');
+    expect(scopesPage).not.toContain('copyGroups: true');
+    expect(scopesPage).not.toContain('copyAccess: true');
     expect(scopesPage).not.toContain('Direct group attachments will be shared');
     expect(scopesPage).not.toContain('Current access grants will be copied');
-    expect(scopesPage).toContain('Children, plugin data, quotas, flow sessions, assistant threads, rate limits, audits, and history are never copied.');
+    expect(scopesPage).toContain('function PluginQuotaUsageDrawer');
     expect(scopesPage).not.toContain('JSON.stringify(values');
     expect(app).not.toContain('<Drawer title={unitLabel');
     expect(app).not.toContain('Require managed groups');
@@ -4163,7 +4151,7 @@ describe('operator console', () => {
     expect(app).not.toContain('function ArchiveTranscriptWorkbench');
     expect(app).not.toContain('View transcript');
     expect(app).toContain('Open in Chats');
-    expect(app).toContain('download-conversation');
+    expect(app).toContain('exportApiPath="/api/v1/chat/archive-export"');
     expect(app).toContain('archiveExportUrl({');
     expect(app).not.toContain('ArchiveManagementPage');
     expect(app).toContain('window.location.assign(exportUrl())');
@@ -4252,26 +4240,20 @@ describe('operator console', () => {
     expect(descriptor).toMatchObject({
       mutation: 'durable',
       dangerous: true,
-      permission: 'group.scope.manage',
+      permission: 'bot.runtime.manage',
       runtime: 'operator-console',
       confirmation: { required: true },
       defaultInput: {
         copyPlugins: true,
         copyLanguage: true,
-        copyArchivePolicy: true,
-
-
         copyIdentityPluginConfig: false
       }
     });
     expect(descriptor?.inputSchema?.properties).toMatchObject({
-      sourceUnitId: { type: 'string', required: true },
+      sourceProfileId: { type: 'string', required: true },
       name: { type: 'string', required: true },
-
-
       confirm: { type: 'boolean', required: true }
     });
-
     expect(descriptor?.inputSchema?.properties).not.toHaveProperty('copyGroups');
     expect(descriptor?.inputSchema?.properties).not.toHaveProperty('copyAccess');
     const duplicate = vi.spyOn(ScopeDuplicationService.prototype, 'duplicate').mockResolvedValue({
@@ -4282,11 +4264,10 @@ describe('operator console', () => {
         kind: BotProfileKind.SINGLE_GROUP,
         name: 'Ops copy'
       },
-      sourceUnitId: 'scope-source',
+      sourceProfileId: 'scope-source',
       options: {
         copyPlugins: true,
         copyLanguage: true,
-        copyArchivePolicy: true,
         copyGroups: false,
         copyAccess: false,
         copyIdentityPluginConfig: false
@@ -4297,10 +4278,6 @@ describe('operator console', () => {
         languagePackInstallations: 1,
         localePreferences: 1,
         scopeGroups: 0,
-        roleAssignments: 0,
-        permissionOverrides: 0,
-        archiveScopePolicies: 1,
-        archiveScopeEnrollments: 1
       }
     });
     const db = {
@@ -4315,30 +4292,21 @@ describe('operator console', () => {
     const operations = new OperatorConsoleOperationsService(db as never, appConfig({
       WHATSAPP_ACCOUNT_ID: 'docker-local'
     }), process.cwd(), { identityAddresses: operatorConsoleIdentityAddresses() });
-    (operations as unknown as {
-      runtimeConfigForRuntime: () => { chatArchivePolicy: () => Promise<ChatArchivePolicy> };
-    }).runtimeConfigForRuntime = () => ({
-      chatArchivePolicy: vi.fn(async () => ({
-        unitIds: ['scope-source'],
-        scopePolicies: { 'scope-source': { includeBotMessages: true } }
-      }))
-    });
 
     await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
-      sourceUnitId: 'scope-source',
+      sourceProfileId: 'scope-source',
       name: 'Ops copy',
       runtimeBindingId: 'docker-local'
     })).rejects.toMatchObject({ statusCode: 409 });
     await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
-      sourceUnitId: 'scope-source',
+      sourceProfileId: 'scope-source',
       name: 'Ops copy',
       runtimeBindingId: 'docker-local',
       confirm: true,
       unexpected: true
     })).rejects.toThrow();
-
     await expect(operations.executeOperatorConsoleAction('scope.duplicate', {
-      sourceUnitId: 'scope-source',
+      sourceProfileId: 'scope-source',
       name: 'Ops copy',
       runtimeBindingId: 'docker-local',
       confirm: true
@@ -4351,21 +4319,16 @@ describe('operator console', () => {
       }
     });
     expect(duplicate).toHaveBeenCalledWith({
-      sourceUnitId: 'scope-source',
+      sourceProfileId: 'scope-source',
       name: 'Ops copy',
       copyPlugins: true,
       copyLanguage: true,
-      copyArchivePolicy: true,
       copyGroups: false,
       copyAccess: false,
       copyIdentityPluginConfig: false
     }, {
       actorIdentityId: 'operator-console-actor',
       actorWid: `topomare-${TEST_CONSOLE_OWNER_USER_ID}@system`,
-      archivePolicy: {
-        unitIds: ['scope-source'],
-        scopePolicies: { 'scope-source': { includeBotMessages: true } }
-      }
     });
   });
 
@@ -4374,12 +4337,12 @@ describe('operator console', () => {
     expect(descriptor).toMatchObject({
       mutation: 'durable',
       dangerous: false,
-      permission: 'group.scope.manage',
+      permission: 'bot.runtime.manage',
       runtime: 'operator-console'
     });
     expect(descriptor?.inputSchema?.properties).toMatchObject({
       runtimeBindingId: { type: 'string', required: true },
-      unitId: { type: 'string', required: true },
+      profileId: { type: 'string', required: true },
       name: { type: 'string', required: true }
     });
 
@@ -4403,14 +4366,14 @@ describe('operator console', () => {
     }), process.cwd(), { identityAddresses: operatorConsoleIdentityAddresses() });
 
     await expect(operations.executeOperatorConsoleAction('scope.rename', {
-      unitId: 'scope-1',
+      profileId: 'scope-1',
       name: 'New scope',
       runtimeBindingId: 'docker-local',
       unexpected: true
     })).rejects.toThrow();
 
     await expect(operations.executeOperatorConsoleAction('scope.rename', {
-      unitId: 'scope-1',
+      profileId: 'scope-1',
       name: 'New scope',
       runtimeBindingId: 'docker-local'
     })).resolves.toMatchObject({
@@ -4436,7 +4399,7 @@ describe('operator console', () => {
     const modules = readFileSync(path.resolve('src/platform/operatorConsole/defaultModules.ts'), 'utf8');
 
     expect(app).toContain('function HealthPanel');
-    expect(app).toContain('<HealthPanel state={health} focused=');
+    expect(app).toContain('<HealthPanel healthStatus={healthStatus} state={health} focused=');
     expect(app).toContain('/api/v1/runtimes/${encodeURIComponent(runtime.envFile)}');
     expect(app).toContain("runtime.running ? 'restart' : 'start'");
     expect(modules).toContain("id: 'operator-overview'");
@@ -4621,11 +4584,12 @@ describe('operator console', () => {
     expect(app).toContain('BuilderTokenTemplateInput');
     expect(app).toContain("supportedValuesOf('timeZone')");
     expect(app).toContain("schema.format !== 'timezone'");
-    expect(app).toContain('showSearch={options.length > 8}');
-    expect(app).toContain('window.confirm');
+    expect(app).toContain('searchable={options.length > 8}');
+    expect(app).toContain('dialogs.confirm');
     expect(app).toContain('descriptor.dangerous');
     expect(app).toContain("...(confirmed ? { confirm: true } : {})");
-    expect(app).not.toContain('window.location.reload');
+    const form = readFileSync(path.resolve('src/platform/operatorConsole/client/src/components/SchemaForm.tsx'), 'utf8');
+    expect(form).not.toContain('window.location.reload');
     expect(app).toContain('const savedDraft = controlDraft(savedControl)');
     expect(app).toContain('baselineDraft.current = savedDraft');
     expect(app).toContain('setDraft(baselineDraft.current)');
@@ -4855,12 +4819,12 @@ describe('operator console', () => {
     expect(operations.updateGroupManagementMode).not.toHaveBeenCalled();
     expect(operations.attachGroupScope).toHaveBeenCalledWith({
       chatId: '123@g.us',
-      unitId: 'scope-1',
+      profileId: 'scope-1',
       runtimeBindingId: 'binding-1'
     });
     expect(operations.detachGroupScope).toHaveBeenCalledWith({
       chatId: '123@g.us',
-      unitId: 'scope-1',
+      profileId: 'scope-1',
       runtimeBindingId: 'binding-1'
     });
   });
@@ -5220,31 +5184,9 @@ describe('operator console', () => {
     });
     const byCommand = new Map(inventory.map((command) => [command.command, command]));
 
-    expect(byCommand.get('/gm restore')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['group.restore']
-    });
-    expect(byCommand.get('/whoami')).toMatchObject({
-      invocation: 'either',
-      conversation: 'same_chat',
-      requiredBotCapabilities: [],
-      newcomerGuideEligible: true
-    });
-    expect(byCommand.get('/om accept')).toMatchObject({
-      invocation: 'private_only',
-      newcomerGuideEligible: false
-    });
-    expect([...byCommand.keys()].filter((command) => command.startsWith('/gm ')).sort()).toEqual([
-      '/gm health', '/gm ignore', '/gm ignored', '/gm leave', '/gm restore', '/gm status', '/gm unignore'
-    ]);
-    expect(byCommand.get('/ops outbox-retry')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['outbox.retry']
-    });
-    expect(byCommand.get('/language install')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['language.install']
-    });
+    expect(byCommand.get('/subscriptions')).toBeDefined();
+    for (const retired of ['/gm restore', '/om revoke', '/om accept', '/so revoke', '/am inspect', '/am refresh-contacts',
+      '/ops outbox-retry', '/language install']) expect(byCommand.has(retired), retired).toBe(false);
     expect(byCommand.get('/chatarchive')).toMatchObject({
       usage: '/chatarchive [--get [--<groupname>--] | --search [--<groupname>--] <query>]',
       invocation: 'either',
@@ -5253,26 +5195,6 @@ describe('operator console', () => {
     expect(byCommand.has('/chatarchive search')).toBe(false);
     expect(byCommand.has('/archive export')).toBe(false);
     expect(byCommand.has('/history fetch')).toBe(false);
-    expect(byCommand.get('/om revoke')).toMatchObject({
-      operatorConsoleStatus: 'missing',
-      operatorConsoleActionIds: []
-    });
-    expect(byCommand.get('/om accept')).toMatchObject({
-      operatorConsoleStatus: 'missing',
-      operatorConsoleActionIds: []
-    });
-    expect(byCommand.get('/so revoke')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['subowner.revoke']
-    });
-    expect(byCommand.get('/am inspect')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['account.inspect']
-    });
-    expect(byCommand.get('/am refresh-contacts')).toMatchObject({
-      operatorConsoleStatus: 'implemented',
-      operatorConsoleActionIds: ['account.refreshContacts']
-    });
     expect(
       inventory.filter((command) =>
         command.plane === 'bot_admin' &&
@@ -5858,7 +5780,7 @@ describe('operator console', () => {
       runtimeBindingId: 'binding-a',
       title: 'Ordinary group',
       participantWids: ['member@c.us', 'member@c.us'],
-      unitId: 'scope-1',
+      profileId: 'scope-1',
       autoSendInviteV4: true
     })).resolves.toBeDefined();
     await expect(operations.createWhatsappGroup({
@@ -5874,7 +5796,7 @@ describe('operator console', () => {
         title: 'Authoritative child',
         creatorParticipantIdentityId: 'identity:creator',
         participantWids: ['attendee@c.us', 'attendee@c.us'],
-        unitId: 'scope-1'
+        profileId: 'scope-1'
       }
     })).resolves.toBeDefined();
     await expect(operations.createWhatsappCommunityChildGroup({
@@ -5891,7 +5813,7 @@ describe('operator console', () => {
     expect(JSON.parse(String((actionCalls[0]?.[1] as RequestInit | undefined)?.body))).toEqual({
       title: 'Ordinary group',
       participantWids: ['member@c.us'],
-      unitId: 'scope-1',
+      profileId: 'scope-1',
       autoSendInviteV4: true
     });
     expect(String(actionCalls[1]?.[0])).toContain('/internal/admin/actions/community.child.create');
@@ -5900,7 +5822,7 @@ describe('operator console', () => {
       creatorParticipantIdentityId: 'identity:creator',
       participantWids: ['attendee@c.us'],
       parentCommunityChatId: 'community@g.us',
-      unitId: 'scope-1'
+      profileId: 'scope-1'
     });
   });
 
@@ -5923,6 +5845,8 @@ describe('operator console', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
     const db = {
+      unit: consoleUnitFixture(),
+      botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
       ...runtimeBindingDb({
         runtimeBindingId: 'binding-a',
         whatsAppSessionId: 'account-a',
@@ -6008,6 +5932,8 @@ describe('operator console', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
     const db = {
+      unit: consoleUnitFixture(),
+      botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
       ...runtimeBindingDb({
         runtimeBindingId: 'binding-a',
         whatsAppSessionId: 'account-a',
@@ -6096,6 +6022,8 @@ describe('operator console', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
     const db = {
+      unit: consoleUnitFixture(),
+      botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
       ...runtimeBindingDb({
         runtimeBindingId: 'binding-a',
         whatsAppSessionId: 'account-a',
@@ -6492,6 +6420,7 @@ async function legacyOperatorCalendarOwnershipHarness(eventIds: string[]): Promi
     resolveConfig: vi.fn(async () => ({ config: eventsConfig }))
   });
   const db = {
+      unit: consoleUnitFixture(),
     botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
     runtimeBinding: {
       findUnique: vi.fn(async () => ({
@@ -6544,7 +6473,7 @@ function simulateCalendarRuntime(
           configFor: async () => config
           // The pinned plugin declares its own runtime context type.
         } as never,
-        request
+        request: Object.fromEntries(Object.entries(request as object).map(([key, value]) => [key === 'unitId' ? 'scopeId' : key, value]))
       });
     } finally {
       registry.closeAll();
@@ -6607,7 +6536,7 @@ function readOperatorCalendarOwnershipEvent(repoRoot: string, eventId: string): 
 function operatorCalendarEventFixture(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'evt-console-calendar',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
@@ -6732,10 +6661,11 @@ function remoteAccessDb() {
 
 function historyConsoleHarness(groups: Array<{ chatId: string; displayName: string }>): OperatorConsoleOperationsService {
   vi.spyOn(PluginStoreService.prototype, 'consolePlugin').mockResolvedValue({
-    source: { plugin: sendGroupHistoryPlugin, packageDir: path.resolve('.cache/official-plugin-tests/send-group-history/src') },
-    manager: { resolveConfig: async () => ({ config: parseSendGroupHistoryConfig({}) }), isEnabled: async () => true } as never
+    source: { plugin: historicalConsolePlugin(sendGroupHistoryPlugin), packageDir: path.resolve('.cache/official-plugin-tests/send-group-history/src') },
+    manager: { dataHomeFor: () => undefined, resolveConfig: async () => ({ config: parseSendGroupHistoryConfig({}) }), isEnabled: async () => true } as never
   });
   const operations = new OperatorConsoleOperationsService({
+      unit: consoleUnitFixture(),
     ...runtimeBindingDb({ runtimeBindingId: 'runtime-1', whatsAppSessionId: 'session-1', whatsAppAccountId: 'account-1', envFile: null }),
     botProfile: {
       findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId: string } }) =>

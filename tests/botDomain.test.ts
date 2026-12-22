@@ -3,7 +3,7 @@ import { contactsFor } from '../src/platform/governance/units/publicContacts';
 import * as consoleSources from '../src/platform/operatorConsole/consolePluginSource';
 import { mkdirSync } from 'node:fs';
 import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
-import { pluginDatabaseDirectory } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { pluginDatabaseDirectory } from './fixtures/historicalDatabase';
 import { automationHold, observeRestriction } from '../src/platform/transport/accountRestrictions';
 import { CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
 import { changeCrewRule, joinPreview } from '../src/platform/governance/crews/profileRules';

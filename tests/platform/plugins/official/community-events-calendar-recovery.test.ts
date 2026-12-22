@@ -7,8 +7,8 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+} from '../../../fixtures/historicalDatabase';
+import type { PluginRuntimeContext } from '../../../../.cache/official-plugin-tests/community-events/src/runtime';
 import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
 import { recoverDirtyEventCalendarPublications } from '../../../../.cache/official-plugin-tests/community-events/src/hooks';
 import {
@@ -50,8 +50,8 @@ describe('official.community-events dirty calendar startup recovery', () => {
     const registry = createPluginDatabaseRegistry(migrationOptions);
     registries.push(registry);
     const db = eventsDatabase(registry);
-    for (const unitId of ['scope-active', 'scope-deleted', 'scope-unconfigured']) {
-      insertEvent(db, eventRecord(`evt-${unitId}`, unitId));
+    for (const scopeId of ['scope-active', 'scope-deleted', 'scope-unconfigured']) {
+      insertEvent(db, eventRecord(`evt-${scopeId}`, scopeId));
     }
     let activeConfig = parseEventsConfig({});
     const unconfiguredConfig = parseEventsConfig({
@@ -65,8 +65,8 @@ describe('official.community-events dirty calendar startup recovery', () => {
     const context = {
       config: appConfig,
       databases: registry,
-      enabledFor: vi.fn(async (unitId: string) => unitId !== 'scope-deleted'),
-      configFor: vi.fn(async (unitId: string) => unitId === 'scope-unconfigured'
+      enabledFor: vi.fn(async (scopeId: string) => scopeId !== 'scope-deleted'),
+      configFor: vi.fn(async (scopeId: string) => scopeId === 'scope-unconfigured'
         ? unconfiguredConfig
         : activeConfig),
       logger: {
@@ -182,10 +182,10 @@ describe('official.community-events dirty calendar startup recovery', () => {
   });
 });
 
-function eventRecord(id: string, unitId: string): NewStoredEventRecord {
+function eventRecord(id: string, scopeId: string): NewStoredEventRecord {
   return {
     id,
-    unitId,
+    scopeId,
     profileId: 'climbing',
     profileRevision: `revision-${id}`,
     profileLabel: 'Climbing',

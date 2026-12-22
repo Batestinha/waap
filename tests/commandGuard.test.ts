@@ -380,7 +380,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
         groupWid: 'alpha@g.us',
         managementMode: 'MANAGE',
         targets: {
-          scope: { id: 'scope-alpha', source: 'current_unit' }
+          unit: { id: 'scope-alpha', source: 'current_unit' }
         },
         remainingArgs: ['relay', 'text']
       });
@@ -584,7 +584,7 @@ describe('CommandGuard private plugin managed target authorization', () => {
       groupWid: 'beta@g.us',
       targets: {
         chat: { id: 'Beta Group', source: 'flag' },
-        scope: { id: 'scope-beta', source: 'current_unit' }
+        unit: { id: 'scope-beta', source: 'current_unit' }
       },
       remainingArgs: ['payload']
     });

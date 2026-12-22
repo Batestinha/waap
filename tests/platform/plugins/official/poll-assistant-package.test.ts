@@ -1,3 +1,5 @@
+import { historicalListing } from '../../../../src/platform/pluginRuntime/manager/historicalListing';
+import { historicalManifest } from '../../../fixtures/historicalHost';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -27,15 +29,15 @@ describe('official.poll-assistant package integration', () => {
     expect(pollAssistantPlugin.registerCancellations).toBeTypeOf('function');
     expect(pollAssistantPlugin.registerHooks).toBeTypeOf('function');
     expect(pollAssistantPlugin.registerAssistantTools).toBeTypeOf('function');
-    expect(() => validatePluginManifest(pollAssistantPlugin.manifest)).not.toThrow();
+    expect(() => validatePluginManifest(historicalManifest(pollAssistantPlugin.manifest))).not.toThrow();
   });
 
   it('keeps package and registry lifecycle declarations in exact parity', () => {
-    const packageManifest = pluginPackageManifestSchema.parse(readJson(
+    const packageManifest = pluginPackageManifestSchema.parse(historicalListing(readJson(
       path.join(packageRoot, 'wa-plugin.json')
-    ));
+    )));
     expect(() => assertRuntimeManifestMatchesPackage(
-      pollAssistantPlugin.manifest,
+      historicalManifest(pollAssistantPlugin.manifest),
       packageManifest
     )).not.toThrow();
     expect(packageManifest.dataVersion).toBe('9');

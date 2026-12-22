@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { I18nService } from '../src/platform/i18n/i18nService';
 import type { TranslationProviderInput } from '../src/platform/i18n/languagePackTranslation';
+import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
 import { officialPluginInstallation } from './officialPluginInstallationsFixture';
 import { eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 function harness() {
+  // The archived plugin supplies the translation schema. Loader policy is tested separately.
+  vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation').mockResolvedValue({ plugin: { manifest: eventsManifest } } as never);
   vi.stubEnv('DATABASE_URL', 'postgresql://fixture:fixture@127.0.0.1:1/fixture');
   vi.stubEnv('REDIS_URL', 'redis://127.0.0.1:1');
   vi.stubEnv('SECRET_ENCRYPTION_KEY', '0'.repeat(64));
@@ -30,7 +33,7 @@ function harness() {
 describe('saved text when changing scope language', () => {
   it('stores and validates missing translations with the language preference, then reuses them', async () => {
     const h = harness();
-    await h.i18n.setLocalePreference('SCOPE', 'scope-1', 'fr');
+    await h.i18n.setLocalePreference('PROFILE', 'scope-1', 'fr');
     expect(h.db.pluginInstance.findMany).toHaveBeenCalledWith({ where: { botProfile: { whatsAppAccountId: 'account-1' }, botProfileId: 'scope-1' } });
     expect(h.db.$transaction).toHaveBeenCalledTimes(1);
     expect(h.db.pluginInstance.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'config-1', updatedAt: new Date('2026-10-15') } }));
@@ -38,14 +41,14 @@ describe('saved text when changing scope language', () => {
     const config = h.stored().configJson as { messages: { catalogs: Record<string, Record<string, string>> } };
     expect(config.messages.catalogs.fr!['official.community-events.location.select']).toContain('{displayPlace}');
     h.provider.translateBatch.mockClear();
-    await h.i18n.setLocalePreference('SCOPE', 'scope-1', 'fr');
+    await h.i18n.setLocalePreference('PROFILE', 'scope-1', 'fr');
     expect(h.provider.translateBatch).not.toHaveBeenCalled();
     expect(h.db.$transaction).toHaveBeenCalledTimes(1);
   });
   it('does not switch language when translation fails', async () => {
     const h = harness(); const before = structuredClone(h.stored());
     h.provider.translateBatch.mockRejectedValueOnce(new Error('offline'));
-    await expect(h.i18n.setLocalePreference('SCOPE', 'scope-1', 'fr')).rejects.toThrow('Nothing was saved');
+    await expect(h.i18n.setLocalePreference('PROFILE', 'scope-1', 'fr')).rejects.toThrow('Nothing was saved');
     expect(h.db.localePreference.upsert).not.toHaveBeenCalled();
     expect(h.db.pluginInstance.updateMany).not.toHaveBeenCalled();
     expect(h.stored()).toEqual(before);
@@ -53,7 +56,7 @@ describe('saved text when changing scope language', () => {
   it('does not switch language or overwrite a source edited during translation', async () => {
     const h = harness();
     h.db.pluginInstance.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(h.i18n.setLocalePreference('SCOPE', 'scope-1', 'fr')).rejects.toThrow('Messages changed while translating');
+    await expect(h.i18n.setLocalePreference('PROFILE', 'scope-1', 'fr')).rejects.toThrow('Messages changed while translating');
     expect(h.db.localePreference.upsert).not.toHaveBeenCalled();
   });
 });

@@ -135,8 +135,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     return { jobs, message };
   }
   async function reply(store: AssistantPersonalityStore, a: PersonalityAddress, text: string, memberId?: string) {
-    // The frozen pre-adoption assistant names its unit argument scopeId.
-    return personalizeReply({ store, botIdentityId: a.botIdentityId, scopeId: a.unitId,
+    return personalizeReply({ store, botIdentityId: a.botIdentityId, unitId: a.unitId,
       audience: memberId ? { memberIdentityId: memberId } : { groupWid: a.groupWid }, model, config,
       question: 'Where do we stand?', result: { kind: 'final', text, history: [] } });
   }

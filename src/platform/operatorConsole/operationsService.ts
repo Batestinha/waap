@@ -1363,8 +1363,8 @@ export class OperatorConsoleOperationsService {
     const body = operatorTargetSchema.extend({ kind: composerPresenceKind }).strict().parse(input);
     const context = await this.runtimeContextFromBody(body);
     if (!body.chatId.endsWith('@g.us')) {
-      const identity = (await new IdentityAddressService(this.db).resolvePersistedStableIdentities([body.chatId]))[0]?.resolution;
-      if (this.inboxContactBlocks.blocked(context.runtimeBindingId, [body.chatId, ...(identity?.aliases ?? [])])) return {};
+      const identity = await new IdentityAddressService(this.db).savedConversation(body.chatId);
+      if (this.inboxContactBlocks.blocked(context.runtimeBindingId, identity.addresses)) return {};
     }
     await this.executeRuntimeBridgeActionForBinding('operator.composerPresence', { chatId: body.chatId, kind: body.kind },
       context.runtimeBindingId, { requireWhatsappReady: true, timeoutMs: 3000 }).catch(() => undefined);
@@ -1381,8 +1381,8 @@ export class OperatorConsoleOperationsService {
   async operatorOpeningUnread(input: unknown) {
     const { chatId, runtimeBindingId, crewId } = await this.authorizeChatPresence(input);
     const identity = chatId.endsWith('@g.us') ? undefined
-      : (await new IdentityAddressService(this.db).resolvePersistedStableIdentities([chatId]))[0]?.resolution;
-    const target = { chatId, bindingId: runtimeBindingId, aliases: identity?.aliases ?? [] };
+      : await new IdentityAddressService(this.db).savedConversation(chatId);
+    const target = { chatId, bindingId: runtimeBindingId, aliases: identity?.addresses ?? [] };
     const participants=chatId.endsWith('@g.us') ? await this.db.groupRegistry.findMany({
       where:{chatId,whatsAppDeparture:null,enrollmentStatus:'ENROLLED',runtimeBindingId:{in:await this.crewInboxEventBindings(crewId)}},
       select:{runtimeBindingId:true}
@@ -1433,24 +1433,20 @@ export class OperatorConsoleOperationsService {
     const chatId = heads[0]?.chatId;
     if (!chatId) return [];
     const identity = chatId.endsWith('@g.us') ? undefined
-      : (await new IdentityAddressService(this.db).resolvePersistedStableIdentities([chatId]))[0]?.resolution;
-    const facts = await readInboxListState(this.db, [{ chatId, bindingId: runtimeBindingId, aliases: identity?.aliases ?? [] }], false);
+      : await new IdentityAddressService(this.db).savedConversation(chatId);
+    const facts = await readInboxListState(this.db, [{ chatId, bindingId: runtimeBindingId, aliases: identity?.addresses ?? [] }], false);
     if (facts.get(chatId)?.mutedUntil) return [];
     const { context } = await this.resolveCrewInbox(crewId);
     const archive = this.chatArchiveForRuntime(context);
-    const own = await this.db.runtimeBinding.findMany({ where: { id: { in: bindings } },
-      select: { account: { select: { wid: true, identity: { select: { wid: true, aliases: { select: { wid: true } } } } } } } });
-    const normalize = (address: string) => address.replace(/:[0-9]+@/u, '@').replace(/@s\.whatsapp\.net$/u, '@c.us');
-    const ownAddresses = new Set(own.flatMap(({ account }) => [account.wid, account.identity?.wid,
-      ...(account.identity?.aliases.map(alias => alias.wid) ?? [])]).flatMap(wid => wid ? [normalize(wid)] : []));
-    const incoming = heads.filter(row => !row.authorWid || !ownAddresses.has(normalize(row.authorWid)));
+    const isOwn = await readRuntimeAccountIdentityMatcher(this.db, bindings);
+    const incoming = heads.filter(row => !row.authorWid || !isOwn(undefined, [row.authorWid]));
     const previews = await archive.inboxMessagePreviews(incoming.flatMap(row => row.searchDocument ? [row.searchDocument.id] : []));
     return previews.flatMap(({ searchDocumentId, ...preview }) => {
       const row = incoming.find(candidate => candidate.searchDocument?.id === searchDocumentId);
       if (!row?.searchDocument) return [];
       const chat = row.searchDocument.chat;
       const messageId = parseSerializedWhatsAppMessageId(row.waMsgId)?.stanzaId ?? row.waMsgId;
-      return [{ chatId, aliases: identity?.aliases ?? [], messageId, runtimeBindingId,
+      return [{ chatId, aliases: identity?.addresses ?? [], messageId, runtimeBindingId,
         title: identity?.displayName || chat.displayName || chat.group?.displayName || chatId, preview }];
     });
   }
@@ -2998,7 +2994,6 @@ export class OperatorConsoleOperationsService {
         const input = actionSchemas.scopeDuplicate.parse(body);
         const context = await this.runtimeContextFromBody(input);
         const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
-        const runtimeConfig = this.runtimeConfigForRuntime(context);
         try {
           return await new ScopeDuplicationService(
             this.db,

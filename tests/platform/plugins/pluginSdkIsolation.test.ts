@@ -4,15 +4,15 @@ import * as crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { isPluginServiceNotInvokedError, PluginServiceNotInvokedError } from '../../../src/platform/pluginRuntime/pluginServices';
-import type { HookPlugin } from '../../../packages/plugin-sdk/src/hook-plugin';
-import type { CommandPlugin } from '../../../packages/plugin-sdk/src/command-plugin';
+import type { HookPlugin } from '../../../.cache/official-plugin-tests/address-book-sync/node_modules/@wabs/plugin-sdk/dist/hook-plugin';
+import type { CommandPlugin } from '../../../.cache/official-plugin-tests/community-subgroups/node_modules/@wabs/plugin-sdk/dist/command-plugin';
 import { AssistantCancelledError, isAssistantCancellation } from '../../../src/platform/nlAssistant/cancellation';
 import { ChatArchiveExportTooLargeError, isChatArchiveExportTooLargeError } from '../../../src/platform/chatArchive/chatArchiveExportService';
 import * as transportErrors from '../../../src/platform/transport/transportErrors';
 import * as communityErrors from '../../../packages/plugin-sdk/src/community-errors';
 import { IncompletePollVoteReadbackError } from '../../../src/platform/transport/pollVoteReadback';
-import type { ArchiveHookPluginContext } from '../../../packages/plugin-sdk/src/archive-hook-plugin';
-import type { CommunityCommandPluginContext, CommunityServicePluginContext } from '../../../packages/plugin-sdk/src/community-operations';
+import type { ArchiveHookPluginContext } from '../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/archive-hook-plugin';
+import type { CommunityCommandPluginContext, CommunityServicePluginContext } from '../../../.cache/official-plugin-tests/community-subgroups/node_modules/@wabs/plugin-sdk/dist/community-operations';
 import { testMessageActor } from '../../identityAddressTestDouble';
 import { MemoryPluginEphemeralStore } from '../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 
@@ -75,7 +75,7 @@ describe('independently bundled plugin SDK', () => {
     const create = registrations.find(args => args[0] === 'subgroup' && args[1] === 'create');
     expect(create).toBeDefined();
     const handler = create![3] as (context: unknown) => Promise<unknown>;
-    expect(await handler({ actor: testMessageActor('fixture@c.us'), unitId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.community-subgroups.disabled' });
+    expect(await handler({ actor: testMessageActor('fixture@c.us'), scopeId: 'fixture-scope', t: (key: string) => key })).toMatchObject({ handled: true, text: 'official.community-subgroups.disabled' });
     expect(bundled.plugin.manifest.configSchema.parse({ maxParticipants: 7, creationPolicy: { joinApproval: true } })).toMatchObject({ maxParticipants: 7, creationPolicy: { joinApproval: true } });
     let mutationCalls = 0;
     const services = bundled.plugin.registerServices?.({
@@ -86,7 +86,7 @@ describe('independently bundled plugin SDK', () => {
     });
     const method = services?.[0]?.methods[0];
     expect(method).toBeDefined();
-    await expect(method!.handler({ title: 'Fixture subgroup', parentCommunityWid: 'fixture@g.us' }, { unitId: 'fixture-scope' } as never)).rejects.toThrow('requires an actor');
+    await expect(method!.handler({ title: 'Fixture subgroup', parentCommunityWid: 'fixture@g.us' }, { scopeId: 'fixture-scope' } as never)).rejects.toThrow('requires an actor');
     expect(mutationCalls).toBe(0);
   });
 
@@ -111,7 +111,7 @@ describe('independently bundled plugin SDK', () => {
       i18n: { translatorForIdentity: async () => () => { throw new Error('Unexpected disabled-hook translation'); } },
       exportChatArchive: async () => { throw new Error('Unexpected export while disabled'); }
     });
-    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, unitId: 'fixture-scope', eventId: 'fixture-join', chatId: 'fixture@g.us', receivedAt: new Date(), action: 'join', affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
+    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'fixture-scope', eventId: 'fixture-join', chatId: 'fixture@g.us', receivedAt: new Date(), action: 'join', affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
     expect(scopes).toEqual(['fixture-scope']);
     expect(bundled.plugin.manifest.configSchema.parse({ introText: 'Preserved caption', formats: ['txt', 'html'] })).toMatchObject({ introText: 'Preserved caption', formats: ['txt', 'html'] });
   });
@@ -200,12 +200,12 @@ describe('independently bundled plugin SDK', () => {
       ephemeralStore: new MemoryPluginEphemeralStore(bundled.plugin.manifest.pluginId),
       enabledFor: async () => true,
       configFor: async unitId => unitId === 'child-scope' ? { memberTag: 'Child customization' } : { memberTag: 'Parent customization' },
-      coveredGroupsForUnit: async () => [
-        { unitId: 'child-scope', groupId: 'child', groupWid: 'child@g.us', managementMode: 'MANAGE' },
-        { unitId: 'parent-scope', groupId: 'parent', groupWid: 'parent@g.us', managementMode: 'MANAGE' }
+      coveredGroupsForScope: async () => [
+        { scopeId: 'child-scope', groupId: 'child', groupWid: 'child@g.us', managementMode: 'MANAGE' },
+        { scopeId: 'parent-scope', groupId: 'parent', groupWid: 'parent@g.us', managementMode: 'MANAGE' }
       ]
     });
-    expect(await hooks?.onPluginJob?.({ pluginId: bundled.plugin.manifest.pluginId, unitId: 'parent-scope', jobName: 'reconcile-covered-groups', payload: {}, runAt: new Date(), receivedAt: new Date() })).toEqual([
+    expect(await hooks?.onPluginJob?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'parent-scope', jobName: 'reconcile-covered-groups', payload: {}, runAt: new Date(), receivedAt: new Date() })).toEqual([
       { type: 'group.setMemberTag', groupWid: 'child@g.us', tag: 'Child customization', reason: bundled.plugin.manifest.pluginId },
       { type: 'group.setMemberTag', groupWid: 'parent@g.us', tag: 'Parent customization', reason: bundled.plugin.manifest.pluginId }
     ]);
@@ -221,7 +221,7 @@ describe('independently bundled plugin SDK', () => {
       enabledFor: async () => true,
       configFor: async unitId => { scopes.push(unitId); return { enabled: false, suffix: 'Preserved customization' }; }
     });
-    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, unitId: 'own-scope', eventId: 'fixture-event', chatId: 'fixture@g.us', action: 'join', receivedAt: new Date(), affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
+    expect(await hooks?.onParticipantChange?.({ pluginId: bundled.plugin.manifest.pluginId, scopeId: 'own-scope', eventId: 'fixture-event', chatId: 'fixture@g.us', action: 'join', receivedAt: new Date(), affectedIdentities: [], botIdentityIds: [] })).toBeUndefined();
     expect(scopes).toEqual(['own-scope']);
   });
 });

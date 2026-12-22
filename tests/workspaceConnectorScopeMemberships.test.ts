@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginRuntimeContext } from '../.cache/official-plugin-tests/workspace-connector/src/runtime';
 import { workspaceConnectorManifest } from '../.cache/official-plugin-tests/workspace-connector/src/manifest';
-import { refreshWorkspaceScopeMemberships } from '../.cache/official-plugin-tests/workspace-connector/src/unitMembershipDirectory';
+import { refreshWorkspaceScopeMemberships } from '../.cache/official-plugin-tests/workspace-connector/src/scopeMembershipDirectory';
 import { MemoryPluginDataStore, runtimeContext } from './platform/plugins/official/testUtils';
 
 describe('Workspace connector scope membership directory', () => {
@@ -24,11 +24,11 @@ describe('Workspace connector scope membership directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledUnits: vi.fn().mockResolvedValue([
-        { unitId: 'scope-b', kind: 'GROUP', name: 'Beta' },
-        { unitId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
+      listEnabledScopes: vi.fn().mockResolvedValue([
+        { scopeId: 'scope-b', kind: 'GROUP', name: 'Beta' },
+        { scopeId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
       ]),
-      currentMemberIdentityIdsForUnit: vi.fn(async (unitId) => memberships.get(unitId) ?? [])
+      currentMemberIdentityIdsForScope: vi.fn(async (scopeId) => memberships.get(scopeId) ?? [])
     };
 
     await expect(refreshWorkspaceScopeMemberships(
@@ -54,14 +54,14 @@ describe('Workspace connector scope membership directory', () => {
       installationId: 'wabp-primary',
       generation: 1,
       scopes: [
-        { unitId: 'scope-a', memberIdentityIds: ['identity-a', 'identity-z'] },
-        { unitId: 'scope-b', memberIdentityIds: [] }
+        { scopeId: 'scope-a', memberIdentityIds: ['identity-a', 'identity-z'] },
+        { scopeId: 'scope-b', memberIdentityIds: [] }
       ]
     }));
     expect(replaceScopeMembershipsV1).toHaveBeenNthCalledWith(2, expect.objectContaining({
       generation: 2,
       scopes: expect.arrayContaining([
-        { unitId: 'scope-b', memberIdentityIds: ['identity-b'] }
+        { scopeId: 'scope-b', memberIdentityIds: ['identity-b'] }
       ])
     }));
   });
@@ -74,8 +74,8 @@ describe('Workspace connector scope membership directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledUnits: vi.fn().mockResolvedValue([]),
-      currentMemberIdentityIdsForUnit: vi.fn().mockResolvedValue([])
+      listEnabledScopes: vi.fn().mockResolvedValue([]),
+      currentMemberIdentityIdsForScope: vi.fn().mockResolvedValue([])
     };
     const driftingClient = {
       replaceScopeMembershipsV1: vi.fn().mockResolvedValue({

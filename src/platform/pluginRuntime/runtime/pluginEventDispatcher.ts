@@ -951,8 +951,12 @@ export class PluginEventDispatcher {
   }
 
   async dispatchGroupUnitCovered(input: DispatchGroupUnitCoveredInput): Promise<void> {
+    const current = (await this.deps.scopeResolver.resolveGroupLifecycleScopes(input.groupWid))
+      .find(row => row.unitId === input.unitId && row.groupId === input.groupId);
+    if (!current?.botProfileId) return;
     const scope: DispatchScope = {
       unitId: input.unitId,
+      botProfileId: current.botProfileId,
       groupId: input.groupId,
       groupWid: input.groupWid,
       ...(input.groupDisplayName ? { groupDisplayName: input.groupDisplayName } : {}),
@@ -1166,10 +1170,12 @@ export class PluginEventDispatcher {
     fromBotIdentityId?: string | undefined; toBotIdentityId?: string | undefined; transferredAt: Date; receivedAt?: Date | undefined;
   }): Promise<void> {
     const receivedAt = input.receivedAt ?? new Date();
+    const current = await this.deps.scopeResolver.resolveScope(input.unitId);
+    if (!current?.botProfileId) return;
     await this.dispatchToPlugins({
       subscription: 'unit.transferred',
       hookName: 'onUnitTransfer',
-      scopes: [{ unitId: input.unitId }],
+      scopes: [{ unitId: input.unitId, botProfileId: current.botProfileId }],
       buildEvent: (plugin): PluginUnitTransferredEvent => ({
         pluginId: plugin.manifest.pluginId,
         unitId: input.unitId,
@@ -1821,6 +1827,7 @@ function flattenDismantleResults(result: DismantleManagedGroupResult): Dismantle
 
 function toDispatchScope(scope: ResolvedPluginScope): DispatchScope {
   return {
+    botProfileId: scope.botProfileId,
     unitId: scope.unitId,
     groupId: scope.groupId,
     groupWid: scope.groupWid,

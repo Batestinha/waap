@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PluginRuntimeContext } from '../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginRuntimeContext } from '../.cache/official-plugin-tests/workspace-connector/src/runtime';
 import { workspaceConnectorManifest } from '../.cache/official-plugin-tests/workspace-connector/src/manifest';
 import { refreshWorkspaceScopeDirectory } from '../.cache/official-plugin-tests/workspace-connector/src/scopeDirectory';
 import { MemoryPluginDataStore, runtimeContext } from './platform/plugins/official/testUtils';
@@ -20,19 +20,19 @@ describe('Workspace connector v2 scope directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledUnits: vi.fn().mockResolvedValue([
-        { unitId: 'scope-b', kind: 'GROUP', name: 'Beta' },
-        { unitId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
+      listEnabledScopes: vi.fn().mockResolvedValue([
+        { scopeId: 'scope-b', kind: 'GROUP', name: 'Beta' },
+        { scopeId: 'scope-a', kind: 'COMMUNITY', name: 'Alpha' }
       ]),
-      coveredGroupsForUnit: vi.fn(async (unitId) => unitId === 'scope-a'
+      coveredGroupsForScope: vi.fn(async (scopeId) => scopeId === 'scope-a'
         ? [{
-            unitId,
+            scopeId,
             groupId: 'group-z',
             groupWid: 'z@g.us',
             groupDisplayName: 'Zeta photos',
             managementMode: 'MANAGE' as const
           }, {
-            unitId,
+            scopeId,
             groupId: 'group-a',
             groupWid: 'a@g.us',
             groupDisplayName: 'Alpha photos',
@@ -58,14 +58,14 @@ describe('Workspace connector v2 scope directory', () => {
       installationId: 'wabp-primary',
       generation: 1,
       scopes: [{
-        unitId: 'scope-a',
+        scopeId: 'scope-a',
         label: 'Alpha',
         chats: [
           { chatId: 'a@g.us', label: 'Alpha photos', kind: 'group' },
           { chatId: 'z@g.us', label: 'Zeta photos', kind: 'group' }
         ]
       }, {
-        unitId: 'scope-b',
+        scopeId: 'scope-b',
         label: 'Beta',
         chats: []
       }]
@@ -80,8 +80,8 @@ describe('Workspace connector v2 scope directory', () => {
         manifest: workspaceConnectorManifest,
         dataStore
       }),
-      listEnabledUnits: vi.fn().mockResolvedValue([]),
-      coveredGroupsForUnit: vi.fn().mockResolvedValue([])
+      listEnabledScopes: vi.fn().mockResolvedValue([]),
+      coveredGroupsForScope: vi.fn().mockResolvedValue([])
     };
     const replaceScopeDirectoryV2 = vi.fn().mockResolvedValue({
       protocolVersion: 2,

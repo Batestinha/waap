@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildGroupParticipantIdentityEvidence } from '../../../../src/platform/identity/groupParticipantIdentityEvidence';
-import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
-import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../fixtures/historicalDatabase';
+import type { PluginRuntimeContext } from '../../../../.cache/official-plugin-tests/community-events/src/runtime';
 import { reconcileRequiredCommunitySubgroupCreator } from '../../../../src/platform/pluginRuntime/runtime/requiredCommunitySubgroupCreator';
 import type {
   CommunitySubgroupLinkProbe,
@@ -74,7 +74,7 @@ describe('rejected legacy event child replacement', () => {
     expect(probeRejectedChildLink).toHaveBeenCalledTimes(2);
     expect(dismantleManagedGroup).toHaveBeenCalledOnce();
     expect(dismantleManagedGroup).toHaveBeenCalledWith({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       chatId: originalChild,
       reason: `replace rejected event subgroup (${operationId})`
     });
@@ -115,7 +115,7 @@ describe('rejected legacy event child replacement', () => {
     );
     expect(resumeHaltedKnownChildEventProvisioning(harness.db, {
       eventId: repaired.id,
-      unitId: repaired.unitId,
+      scopeId: repaired.scopeId,
       subgroupChatId: originalChild,
       generation,
       attempt: 4,
@@ -457,7 +457,7 @@ function replacementInput(
 ) {
   return {
     context,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     eventId,
     rejectedSubgroupChatId: originalChild,
     expectedUpdatedAt: haltedAt,
@@ -614,7 +614,7 @@ function successfulDismantle() {
 function failedRejectedEvent(id: string): NewStoredEventRecord {
   return {
     id,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',

@@ -6,7 +6,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from './fixtures/historicalDatabase';
 import {
   PIWIGO_GALLERY_DATABASE,
   PIWIGO_GALLERY_PLUGIN_ID,

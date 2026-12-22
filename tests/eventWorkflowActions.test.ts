@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { createPluginDatabaseRegistry, migratePluginDatabases, type PluginDatabaseRegistry } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { createPluginDatabaseRegistry, migratePluginDatabases, type PluginDatabaseRegistry } from './fixtures/historicalDatabase';
 import type { PluginServiceRegistrationContext } from '../src/platform/pluginRuntime/types';
 import type { WorkflowActionResult, PreparedAction } from '../src/platform/workflows/contracts';
-import { I18nService } from '../src/platform/i18n';
+import { HistoricalI18n as I18nService } from './fixtures/historicalHost';
 import { parseEventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
 import { eventsDatabases, eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
 import { registerEventWorkflowServices } from '../.cache/official-plugin-tests/community-events/src/workflowActions';
@@ -47,7 +47,7 @@ async function fixture() {
   const materialized = materializeEventLifecycle({ profile: selected, answers, timezone: 'Europe/Lisbon', creatorDisplayName: 'Requester', eventLocation: location });
   const db = eventsDatabase(registry);
   const actor = identityAddressResolution('requester@c.us');
-  insertEvent(db, { ...materialized, id: 'event', unitId: 'scope', profileId: selected.id, profileRevision: eventProfileQuestionSchemaRevision(selected), profileLabel: selected.label,
+  insertEvent(db, { ...materialized, id: 'event', scopeId: 'scope', profileId: selected.id, profileRevision: eventProfileQuestionSchemaRevision(selected), profileLabel: selected.label,
     origin: 'created', eventStatus: 'active', groupLifecycleStatus: 'poll_closed', calendarStatus: 'included', calendarId: null, calendarOwnershipStatus: 'none',
     actorIdentityId: actor.identityId, actorWid: actor.canonicalWid, actorLabel: 'Requester', timezone: 'Europe/Lisbon',
     startsAt: materialized.startsAt.toISOString(), endsAt: materialized.endsAt.toISOString(), lifecycleCompleteAt: materialized.lifecycleCompleteAt.toISOString(),
@@ -69,7 +69,7 @@ async function fixture() {
   const invoke = async <T>(name: string, input: unknown, overrides = {}) => {
     const method = methods.find((method) => method.name === name)!;
     return method.handler(method.inputSchema.parse(input), { callerPluginId: 'official.poll-assistant', providerPluginId: eventsManifest.pluginId,
-      serviceId: EVENT_WORKFLOW_SERVICE_ID, method: name, unitId: 'scope', actorIdentityId: actor.identityId, ...overrides }) as Promise<T>;
+      serviceId: EVENT_WORKFLOW_SERVICE_ID, method: name, scopeId: 'scope', actorIdentityId: actor.identityId, ...overrides }) as Promise<T>;
   };
   return { db, invoke, context, actor, sender };
 }
@@ -122,7 +122,7 @@ describe('declared event actions', () => {
 
   it('rejects targets outside the requester scope and changed permissions', async () => {
     const f = await fixture();
-    await expect(f.invoke('editPrepare', { input: { eventId: 'event', patch: { answers: { style: 'Sport' } } } }, { unitId: 'other' })).rejects.toThrow('unavailable');
+    await expect(f.invoke('editPrepare', { input: { eventId: 'event', patch: { answers: { style: 'Sport' } } } }, { scopeId: 'other' })).rejects.toThrow('unavailable');
     const input = { eventId: 'event', calendarDisposition: 'hidden', deleteAnnouncementMessages: true };
     f.db.run('UPDATE event_records SET actor_identity_id = ? WHERE id = ?', 'another-creator', 'event');
     f.context.explainPermission.mockResolvedValue({ allowed: true, reasons: [] });

@@ -32,9 +32,9 @@ it('runs the declared enablement operation for an unrelated installed provider a
     id: 'runtime-fixture', whatsAppAccountId: 'account-fixture', whatsAppSessionId: 'session-fixture', envFile: null
   }) } } as never, { WHATSAPP_ACCOUNT_ID: 'console-fixture', PLUGIN_DATABASE_DIR: tmpdir() } as never);
   vi.spyOn(operations, 'runPluginConfigurationAction').mockResolvedValue(undefined);
-  await expect(operations.enablePluginScope({ pluginId: 'fixture.garden', unitId: 'scope-fixture', runtimeBindingId: 'runtime-fixture' }))
+  await expect(operations.enablePluginScope({ pluginId: 'fixture.garden', profileId: 'scope-fixture', runtimeBindingId: 'runtime-fixture' }))
     .resolves.toEqual({ kind: 'enabled', unitEnabledResult: { prepared: true,
-      payload: { unitId: 'scope-fixture', runtimeBindingId: 'runtime-fixture' } } });
+      payload: { profileId: 'scope-fixture', runtimeBindingId: 'runtime-fixture' } } });
   expect(enable).toHaveBeenCalledWith('fixture.garden', 'scope-fixture', expect.objectContaining({ whatsAppAccountId: 'account-fixture' }));
   expect(discover).toHaveBeenCalledTimes(1);
   expect(handler).toHaveBeenCalledTimes(1);

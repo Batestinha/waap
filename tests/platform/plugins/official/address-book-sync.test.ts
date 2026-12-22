@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
-import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
-import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
+import type { PluginAction } from '../../../../.cache/official-plugin-tests/address-book-sync/node_modules/@wabs/plugin-sdk/dist/actions';
+import type { PluginParticipantChangeEvent } from '../../../../.cache/official-plugin-tests/address-book-sync/node_modules/@wabs/plugin-sdk/dist/hooks';
 import { createAddressBookSyncHooks } from '../../../../.cache/official-plugin-tests/address-book-sync/src/hooks';
 import { addressBookSyncManifest } from '../../../../.cache/official-plugin-tests/address-book-sync/src/manifest';
 import { parseAddressBookSyncConfig } from '../../../../.cache/official-plugin-tests/address-book-sync/src/config';
@@ -17,7 +17,7 @@ import {
 } from '../../../../.cache/official-plugin-tests/address-book-sync/src/repair';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
-import { runtimeContext } from './testUtils';
+import { historicalHookContext as runtimeContext } from './testUtils';
 
 describe('official.address-book-sync', () => {
   it('defaults disabled with arrival triggers enabled', () => {
@@ -284,7 +284,7 @@ describe('official.address-book-sync', () => {
         isKnownContact: vi.fn(async () => false)
       },
       target: {
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         chatId: 'group@g.us',
         participantAction: 'backfill'
       },
@@ -329,7 +329,7 @@ describe('official.address-book-sync', () => {
         isKnownContact: vi.fn(async (wid: string) => wid === '351900000030@c.us')
       },
       target: {
-        unitId: 'scope-1',
+        scopeId: 'scope-1',
         chatId: 'group@g.us',
         participantAction: 'backfill'
       },
@@ -369,7 +369,7 @@ async function hookActions(value: Promise<PluginAction[] | void> | PluginAction[
 function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {}): PluginParticipantChangeEvent {
   return {
     pluginId: addressBookSyncManifest.pluginId,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nService } from '../../../../src/platform/i18n';
+import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
-import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../fixtures/historicalDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginRuntimeContext } from '../../../../.cache/official-plugin-tests/community-events/src/runtime';
 import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
 import {
   COMMUNITY_SUBGROUPS_CANDIDATE_METHOD,
@@ -151,7 +151,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       const hooks = createEventsHooks(context, { recoverJobs: false });
       const recoveryActions = await hooks.onPluginJob?.({
         pluginId: EVENTS_PLUGIN_ID,
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         groupId: 'group-1',
         groupWid: 'announcement@g.us',
         receivedAt: new Date('2026-08-06T22:45:01.000Z'),
@@ -183,7 +183,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
         serviceId: COMMUNITY_SUBGROUPS_SERVICE_ID,
         method: COMMUNITY_SUBGROUPS_COMPLETE_METHOD,
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         actorIdentityId: CREATOR_IDENTITY_ID,
         groupWid: PARENT_COMMUNITY_CHAT_ID,
         input: expect.objectContaining({
@@ -202,7 +202,7 @@ describe('official.community-events unplanned recovery hooks', () => {
 
       const retryTwo = getUnplannedEventFinalization(db, EVENT_ID);
       expect(retryTwo).toMatchObject({
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         status: 'pending',
         attempt: 2,
         lastError: expect.stringContaining('getGroupInviteCode')
@@ -236,7 +236,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         workspaceConnectorOidcClientSecret: 'test-client-secret'
       });
       markEventCalendarPublicationDirty(db, {
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         calendarId: 'events',
         updatedAt: '2026-08-06T22:45:59.000Z'
       });
@@ -251,7 +251,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       });
       const retryActions = await hooks.onPluginJob?.({
         pluginId: EVENTS_PLUGIN_ID,
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         groupId: 'group-1',
         groupWid: 'announcement@g.us',
         receivedAt: new Date('2026-08-06T22:46:00.000Z'),
@@ -272,7 +272,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       expect(serviceCall).toHaveBeenCalledWith(expect.objectContaining({
         serviceId: WORKSPACE_CONNECTOR_PROJECTION_SERVICE_ID,
         method: WORKSPACE_CONNECTOR_PROJECTION_REPLACE_METHOD,
-        unitId: SCOPE_ID
+        scopeId: SCOPE_ID
       }));
       expect(retryThree).toMatchObject({
         generation: retryTwo?.generation,
@@ -296,7 +296,7 @@ describe('official.community-events unplanned recovery hooks', () => {
       queueAdd.mockClear();
       const staleActions = await hooks.onPluginJob?.({
         pluginId: EVENTS_PLUGIN_ID,
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         receivedAt: new Date('2026-08-06T22:46:01.000Z'),
         jobName: EVENTS_JOBS.unplannedFinalization,
         payload: {
@@ -385,7 +385,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         subgroupChatId: EXACT_SUBGROUP_CHAT_ID
       });
       expect(getUnplannedEventFinalization(db, EVENT_ID)).toMatchObject({
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         status: 'pending',
         attempt: 1
       });
@@ -446,7 +446,7 @@ describe('official.community-events unplanned recovery hooks', () => {
         subgroupChatId: EXACT_SUBGROUP_CHAT_ID
       });
       expect(getUnplannedEventFinalization(db, EVENT_ID)).toMatchObject({
-        unitId: SCOPE_ID,
+        scopeId: SCOPE_ID,
         status: 'pending',
         attempt: 1
       });
@@ -574,7 +574,7 @@ function completedSubgroup() {
 function provisioningRecoveryJob(generation: string) {
   return {
     pluginId: EVENTS_PLUGIN_ID,
-    unitId: SCOPE_ID,
+    scopeId: SCOPE_ID,
     groupId: 'group-1',
     groupWid: 'announcement@g.us',
     receivedAt: new Date('2026-08-06T22:45:01.000Z'),
@@ -592,7 +592,7 @@ function provisioningRecoveryJob(generation: string) {
 function failedUnplannedEvent(): NewStoredEventRecord {
   return {
     id: EVENT_ID,
-    unitId: SCOPE_ID,
+    scopeId: SCOPE_ID,
     groupId: 'group-1',
     groupWid: 'announcement@g.us',
     profileId: 'climbing',
@@ -674,7 +674,7 @@ function runtimeContext(input: {
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
     botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities()),
-    communityGroupWidForUnit: vi.fn().mockResolvedValue(PARENT_COMMUNITY_CHAT_ID),
+    communityGroupWidForScope: vi.fn().mockResolvedValue(PARENT_COMMUNITY_CHAT_ID),
     communityParentGroupWidForGroup: vi.fn().mockResolvedValue(undefined),
     resolveIdentityAddress: input.resolveIdentityAddress,
     resolveStableIdentityById: input.resolveStableIdentityById

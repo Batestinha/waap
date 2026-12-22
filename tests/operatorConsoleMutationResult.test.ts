@@ -64,16 +64,15 @@ describe('operator console mutation result validation', () => {
   it('formats blocked scope deletes with cleanup blockers', () => {
     expect(mutationCompletionError({
       deleted: false,
-      unitId: 'scope-1',
+      profileId: 'scope-1',
       blockers: {
         children: 1,
         groups: 2,
         pluginInstances: 0,
-        roleAssignments: 1,
         actionRateLimits: 1,
         chatArchivePolicies: 1
       },
-      deletedUnitIds: []
-    })).toBe('Could not delete Bot Profile (scope-1). Related data remains: children=1, groups=2, role assignments=1, action rate limits=1, chat archive policies=1.');
+      deletedProfileIds: []
+    })).toBe('Could not delete Bot Profile (scope-1). Related data remains: children=1, groups=2, action rate limits=1, chat archive policies=1.');
   });
 });

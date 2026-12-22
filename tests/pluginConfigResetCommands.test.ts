@@ -57,7 +57,7 @@ describe('plugin configuration changes', () => {
     await expect(manager.unsetConfig('example.plugin', 'scope-global', 'apiKey', 'identity-admin')).resolves.toEqual({
       kind: 'updated',
       pluginId: 'example.plugin',
-      unitId: 'scope-global',
+      profileId: 'scope-global',
       removedKeys: 1,
       removedKey: 'apiKey'
     });
@@ -74,9 +74,9 @@ describe('plugin configuration changes', () => {
     });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: 'identity-admin',
-      unitId: 'scope-global',
       action: 'plugin.config.unset',
       targetJson: expect.objectContaining({
+        profileId: 'scope-global',
         pluginId: 'example.plugin',
         removedKey: 'apiKey',
         sensitiveKey: true
@@ -105,7 +105,7 @@ describe('plugin configuration changes', () => {
     await expect(manager.resetConfig('example.plugin', 'scope-global', 'identity-admin')).resolves.toEqual({
       kind: 'updated',
       pluginId: 'example.plugin',
-      unitId: 'scope-global',
+      profileId: 'scope-global',
       removedKeys: 2
     });
     await expect(manager.status('example.plugin', 'scope-global')).resolves.toBe([
@@ -118,9 +118,9 @@ describe('plugin configuration changes', () => {
     ].join('\n'));
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
       actorIdentityId: 'identity-admin',
-      unitId: 'scope-global',
       action: 'plugin.config.reset',
       targetJson: expect.objectContaining({
+        profileId: 'scope-global',
         removedKeys: 2,
         sensitiveKeysRemoved: ['apiKey', 'authMode']
       })
@@ -169,7 +169,7 @@ describe('plugin configuration changes', () => {
       kind: 'noop',
       reason: 'key-not-set',
       pluginId: 'example.plugin',
-      unitId: 'scope-global',
+      profileId: 'scope-global',
       key: 'apiKey',
       removedKeys: 0
     });
@@ -177,7 +177,7 @@ describe('plugin configuration changes', () => {
       kind: 'noop',
       reason: 'already-default',
       pluginId: 'example.plugin',
-      unitId: 'scope-global',
+      profileId: 'scope-global',
       removedKeys: 0
     });
   });

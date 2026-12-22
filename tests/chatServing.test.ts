@@ -8,9 +8,10 @@ const personOverview = vi.fn();
 vi.mock('../src/platform/governance/units/crewChatProfiles', () => ({ crewChatOverview: (...args: unknown[]) => chatOverview(...args) }));
 vi.mock('../src/platform/governance/units/crewPersonProfiles', () => ({ crewPersonOverview: (...args: unknown[]) => personOverview(...args) }));
 vi.mock('../src/platform/identity/identityAddressService', () => ({ IdentityAddressService: class {
+  async privateArchiveChatIds(id: string) { return id === 'ana' ? ['351910000001@s.whatsapp.net', '1234@lid'] : []; }
   async findByWid(wid: string) { return wid === '351910000001@s.whatsapp.net' ? { id: 'ana', wid } : null; }
 } }));
-const { chatServing } = await import('../src/platform/governance/units/chatServing');
+import { chatServing } from '../src/platform/governance/units/chatServing';
 
 const bot = (bindingId: string, name: string, standing: string, extra: Record<string, unknown> = {}) => ({ bindingId, name, standing,
   enrollmentStatus: 'ENROLLED', standsAside: false, profile: { id: 'walk', name: 'Walking club', direct: false, derived: true }, acts: true, enabledPluginIds: [], ...extra });
@@ -36,7 +37,6 @@ function db(overrides: Record<string, unknown> = {}) {
       { runtimeBindingId: 'desk', enrollmentStatus: 'ENROLLED', whatsAppDeparture: null }]) },
     unitChat: { findUnique: vi.fn(async () => ({ origin: 'GOVERNOR_DERIVED', unit: { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'root@g.us' } })) },
     dismantledChat: { findMany: vi.fn(async () => []) },
-    waIdentity: { findUnique: vi.fn(async () => ({ aliases: [{ wid: '1234@lid' }] })) },
     waChat: { findMany: vi.fn(async () => [{ runtimeBindingId: 'giz' }]) },
     privateChatProfile: { findMany: vi.fn(async () => [{ runtimeBindingId: 'mag' }]) },
     ...overrides

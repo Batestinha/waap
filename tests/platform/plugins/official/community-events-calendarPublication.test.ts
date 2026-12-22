@@ -30,7 +30,7 @@ describe('official.community-events scoped calendar publication', () => {
 
     await expect(publishCalendarBody({
       appConfig: publicationAppConfig(),
-      unitId: 'scope-topo',
+      scopeId: 'scope-topo',
       calendar,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       generation: 7
@@ -49,7 +49,7 @@ describe('official.community-events scoped calendar publication', () => {
 
     await expect(publishCalendarBody({
       appConfig: publicationAppConfig(),
-      unitId: 'scope-topo',
+      scopeId: 'scope-topo',
       calendar: configuredCalendar(),
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       generation: 7
@@ -70,7 +70,7 @@ describe('official.community-events scoped calendar publication', () => {
 
     const outcome = await publishCalendarBody({
       appConfig: publicationAppConfig('current-deployment-secret'),
-      unitId: 'scope-topo',
+      scopeId: 'scope-topo',
       calendar,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       generation: 8
@@ -103,7 +103,7 @@ describe('official.community-events scoped calendar publication', () => {
         TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: 'topomare-wabp-gallery-service',
         topomareWabpGalleryServiceOidcClientSecret: 'gallery-service-client-secret'
       }),
-      unitId: 'scope-topo',
+      scopeId: 'scope-topo',
       calendar: configuredCalendar(),
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       generation: 9
@@ -117,7 +117,7 @@ describe('official.community-events scoped calendar publication', () => {
 
     await expect(publishCalendarBody({
       appConfig: publicationAppConfig(''),
-      unitId: 'scope-topo',
+      scopeId: 'scope-topo',
       calendar: configuredCalendar(),
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       generation: 9
@@ -143,7 +143,7 @@ describe('official.community-events scoped calendar publication', () => {
 
     const outcome = await publishCalendarBody({
       appConfig: publicationAppConfig('current-deployment-secret'),
-      unitId: 'scope-topo',
+      scopeId: 'scope-topo',
       calendar,
       icsBody: 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n',
       generation: 10

@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { PrismaClient } from '@prisma/client';
-import { z } from 'zod';
 import {
   createOutboxDeliveryQueue,
   createOutboxWakeCallback
@@ -136,7 +135,6 @@ async function main(): Promise<void> {
   const prisma = new PrismaClient();
   const runtimeBindingId = resolveRuntimeBindingId();
   const outboxQueue = createOutboxDeliveryQueue({
-    REDIS_URL: z.string().url().parse(process.env.REDIS_URL),
     RUNTIME_BINDING_ID: runtimeBindingId
   });
   try {

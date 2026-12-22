@@ -28,6 +28,31 @@ export type ConfiguredAccountAddressMatch =
   | { ok: true; identityId: string; accountWid: string; phoneNumber: string | null }
   | { ok: false; expected: string; actual: string };
 
+export async function savedPrivateChatIds(db: Pick<PrismaClient, 'waIdentity'>, identityId: string): Promise<string[]> {
+  const identity = await db.waIdentity.findUnique({
+    where: { id: identityId.trim() }, select: { wid: true, aliases: { select: { wid: true } } }
+  });
+  return identity ? normalizedAliases([identity.wid, ...identity.aliases.map(alias => alias.wid)]).filter(isPrivateWid) : [];
+}
+
+/** Resolve directory labels and their saved addresses together, without contacting WhatsApp. */
+export async function identityDirectory(db: Pick<PrismaClient, 'waIdentity'>, identityIds: string[], addresses: string[]) {
+  const identities = identityIds.length || addresses.length ? await db.waIdentity.findMany({ where: { OR: [
+    { id: { in: identityIds } }, { wid: { in: addresses } }, { aliases: { some: { wid: { in: addresses } } } }
+  ] }, select: { id: true, wid: true, displayName: true, aliases: { select: { wid: true } } } }) : [];
+  const canonical = new Map(identities.flatMap(identity => [identity.wid, ...(identity.aliases ?? []).map(row => row.wid)].map(wid => [wid, identity.id] as const)));
+  return {
+    canonical,
+    identities: identities.map(({ aliases, ...identity }) => ({
+      ...identity, otherAddresses: (aliases ?? []).map(row => row.wid).filter(wid => wid !== identity.wid)
+    }))
+  };
+}
+
+export function identityAtAddress(wid: string) {
+  return { OR: [{ wid }, { aliases: { some: { wid } } }] };
+}
+
 /** Match observed senders to the accounts behind the supplied runtime bindings using persisted evidence. */
 export async function readRuntimeAccountIdentityMatcher(
   db: Pick<PrismaClient, 'runtimeBinding'>,
@@ -368,11 +393,19 @@ export class IdentityAddressService {
     return normalizedAliases([identities[0]!.wid, ...identities[0]!.aliases.map(alias => alias.wid)]).filter(isPrivateWid);
   }
 
+  /** Stored addresses for passive chat reads, preserving the original chat on a miss. */
+  async savedConversation(chatId: string) {
+    const identity = (await this.resolvePersistedStableIdentities([chatId]))[0]?.resolution;
+    return {
+      addresses: [...new Set([chatId, ...(identity?.aliases ?? [])])],
+      deliveryChatId: identity?.deliveryChatId ?? chatId,
+      displayName: identity?.displayName
+    };
+  }
+
   /** Private archive addresses proven by persisted identity evidence only. */
   async privateArchiveChatIds(identityId: string): Promise<string[]> {
-    const identity = await this.identities.findById(identityId.trim());
-    if (!identity) return [];
-    return normalizedAliases([identity.wid, ...identity.aliases.map(alias => alias.wid)]).filter(isPrivateWid);
+    return savedPrivateChatIds(this.db, identityId);
   }
 
   /**

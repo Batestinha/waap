@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { builtinControls } from '../src/platform/operatorConsole/controlCatalog';
 import { NATIVE_CONTROL_POLICY_SETTING_KEY, validateRuntimeSettingValue } from '../src/platform/config/configModel';
-import { NATIVE_CONTROL_IDS, TRAFFIC_CONTROL_LAYOUT } from '../src/platform/operatorConsole/trafficPolicy';
+import { workspacePresentation } from '../src/platform/operatorConsole/workspacePresentation';
+import { NATIVE_CONTROL_IDS } from '../src/platform/operatorConsole/trafficPolicy';
 import {
   DEFAULT_NATIVE_CONTROL_POLICY,
   NATIVE_CONTROL_TYPES,
@@ -39,6 +40,9 @@ describe('per-account native control setting', () => {
         defaultValue: true
       });
     }
-    expect(TRAFFIC_CONTROL_LAYOUT.groups).toContainEqual({ title: 'Native WhatsApp controls', ids: NATIVE_CONTROL_IDS });
+    const layout = workspacePresentation({ pages: [{ id: 'group-control-traffic' }] } as never);
+    expect(layout.pages.find(page => page.id === 'message-formats')).toMatchObject({
+      path: '/platform/message-formats', controlFilter: { ids: NATIVE_CONTROL_IDS }
+    });
   });
 });

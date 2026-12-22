@@ -2399,7 +2399,7 @@ function executorFor(input: {
     ...(input.dismantleManagedGroup ? { dismantleManagedGroup: input.dismantleManagedGroup } : {}),
     ...(input.dismantleCommunity ? { dismantleCommunity: input.dismantleCommunity } : {}),
     ...(input.afterGroupDismantle ? { afterGroupDismantle: input.afterGroupDismantle } : {}),
-    ...(input.afterMessageSend ? { afterMessageSend: input.afterMessageSend } : {}),
+    ...(input.afterMessageSend ? { postSendPluginId: 'official.nl-assistant', afterMessageSend: input.afterMessageSend } : {}),
     ...(input.knownGroupSettings ? { knownGroupSettings: input.knownGroupSettings } : {}),
     ...(input.actionIntents ? { actionIntents: { store: input.actionIntents, accountId: 'account-1' } } : {}),
     authorizeArrivalArchive: input.authorizeArrivalArchive

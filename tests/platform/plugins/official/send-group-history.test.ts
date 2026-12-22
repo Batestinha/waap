@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ChatArchiveExportTooLargeError,
   type ChatArchiveExportFormat
-} from '../../../../src/platform/chatArchive/chatArchiveExportService';
-import type { PluginAction } from '../../../../src/platform/pluginRuntime/runtime/pluginActionTypes';
-import type { PluginParticipantChangeEvent } from '../../../../src/platform/pluginRuntime/types';
+} from '../../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/chat-archive';
+import type { PluginAction } from '../../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/actions';
+import type { PluginParticipantChangeEvent } from '../../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/hooks';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { pluginParticipantIdentity } from '../../../../src/platform/pluginRuntime/runtime/pluginParticipantIdentity';
 import { createSendGroupHistoryHooks } from '../../../../.cache/official-plugin-tests/send-group-history/src/hooks';
@@ -18,7 +18,7 @@ import {
   isSendGroupHistorySystemMessageType,
   sendableGroupHistoryMessageCount
 } from '../../../../.cache/official-plugin-tests/send-group-history/src/systemMessages';
-import { runtimeContext } from './testUtils';
+import { historicalHookContext as runtimeContext } from './testUtils';
 import { identityAddressResolution } from '../../../identityAddressTestDouble';
 import { OUTBOUND_DOCUMENT_MAX_BYTES } from '../../../../src/platform/transport/transportFileLoader';
 
@@ -113,7 +113,7 @@ describe('official.send-group-history', () => {
     const actions = await hookActions(hooks.onParticipantChange?.(participantEvent({ action: 'join' })));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
@@ -586,7 +586,7 @@ describe('official.send-group-history', () => {
     await hookActions(hooks.onParticipantChange?.(participantEvent()));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       actorWid: 'new@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
@@ -895,7 +895,7 @@ describe('official.send-group-history', () => {
     const first = await hookActions(hooks.onParticipantChange?.(event));
     const second = await hookActions(hooks.onParticipantChange?.({
       ...event,
-      unitId: 'scope-2'
+      scopeId: 'scope-2'
     }));
 
     expect(first.some((action) => action.type === 'message.sendTextAndDocument')).toBe(true);
@@ -933,7 +933,7 @@ describe('official.send-group-history', () => {
     })));
 
     expect(exportChatArchive).toHaveBeenCalledWith({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       actorWid: '351999000104@c.us',
       chatId: 'group@g.us',
       format: 'pdf',
@@ -1002,7 +1002,7 @@ async function hookActions(value: Promise<PluginAction[] | void> | PluginAction[
 function participantEvent(overrides: Partial<PluginParticipantChangeEvent> = {}): PluginParticipantChangeEvent {
   return {
     pluginId: sendGroupHistoryManifest.pluginId,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'group@g.us',
     managementMode: 'MANAGE',

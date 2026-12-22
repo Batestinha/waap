@@ -9,7 +9,7 @@ describe('local operator-console machine command', () => {
     expect(parseMachineCommand([
       'assistant-acknowledgement', 'scope-1', 'binding-1', 'Estou a pensar…', '10'
     ])).toEqual({
-      kind: 'assistant-acknowledgement', unitId: 'scope-1', runtimeBindingId: 'binding-1',
+      kind: 'assistant-acknowledgement', profileId: 'scope-1', runtimeBindingId: 'binding-1',
       text: 'Estou a pensar…', delaySeconds: 10
     });
   });

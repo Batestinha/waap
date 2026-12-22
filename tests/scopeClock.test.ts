@@ -19,7 +19,7 @@ function harness() {
   const instances = [{ pluginId: 'example.glasshouse', botProfileId: 'child', enabled: true, configJson: { local: { zone: 'invalid legacy timezone' }, value: 7 } }];
   // The foreign fixture is another account's Global profile. Other profiles are reusable.
   const accessible = (item: typeof scopes[number], where: any) => item.id === where.id &&
-    (where.OR ?? [where]).some((clause: any) => clause.whatsAppAccountId === item.whatsAppAccountId ||
+    (where.OR?.[0]?.OR ?? where.OR ?? [where]).some((clause: any) => clause.whatsAppAccountId === item.whatsAppAccountId ||
       (clause.kind?.not === 'GLOBAL' && item.id !== 'foreign'));
   const db = {
     botProfile: {
@@ -166,7 +166,7 @@ describe('scope clock', () => {
     });
     const manager = new PluginManager(db, [manifest], undefined, { whatsAppAccountId: 'account' });
     const single = await manager.resolveConfig(manifest.pluginId, 'child');
-    const batch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], unitIds: ['child'] })).get('child')?.get(manifest.pluginId);
+    const batch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], profileIds: ['child'] })).get('child')?.get(manifest.pluginId);
     expect(single.config).toEqual({ local: { zone: 'Europe/Lisbon' }, value: 7 });
     expect(batch).toMatchObject({ kind: 'enabled', config: single.config });
     expect(instances[0]!.configJson.local.zone).toBe('invalid legacy timezone');
@@ -174,7 +174,7 @@ describe('scope clock', () => {
       ? { timezone: 'Asia/Tokyo', pluginId: 'example.glasshouse', resourceId: 'glasshouse-1' } : undefined);
     const clockContext = { unitId: 'child', groupWid: 'tokyo@g.us' };
     const contextual = await withUnitClockContext(clockContext, () => manager.resolveConfig(manifest.pluginId, 'child'));
-    const contextualBatch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], unitIds: ['child'], clockContexts: new Map([['child', clockContext]]) })).get('child')?.get(manifest.pluginId);
+    const contextualBatch = (await manager.resolveDispatchConfigs({ pluginIds: [manifest.pluginId], profileIds: ['child'], clockContexts: new Map([['child', clockContext]]) })).get('child')?.get(manifest.pluginId);
     expect(contextual.config.local).toEqual({ zone: 'Asia/Tokyo' });
     expect(contextualBatch).toMatchObject({ kind: 'enabled', config: contextual.config });
     expect((await manager.resolveConfig(manifest.pluginId, 'child')).config.local).toEqual({ zone: 'Europe/Lisbon' });

@@ -7,7 +7,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import {
   eventsDatabases,
   eventsManifest,
@@ -15,7 +15,7 @@ import {
 } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import { registerDoasServices } from '../../../fixtures/retired-doas/service';
 import { MockTransportAdapter } from '../../../support/transportTypes';
-import { TransportDeliveryError } from '../../../../src/platform/transport/transportErrors';
+import { TransportDeliveryError } from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/transport-errors';
 import {
   eventPollReplacementPublishIdempotencyKey,
   releaseEligibleEventPollReplacementReceipts,
@@ -114,7 +114,7 @@ describe('community event open-poll replacement', () => {
     const event = insertOpenEvent(db);
     const oldHint = recordEventAnnouncementMessage(db, {
       eventId: event.id,
-      unitId: event.unitId,
+      scopeId: event.scopeId,
       kind: 'calendar_hint',
       deliveryKey: 'initial',
       chatId: 'announce@g.us',
@@ -174,7 +174,7 @@ describe('community event open-poll replacement', () => {
     const replacement = beginReplacement(db, event, {
       target: {
         announcementIntent: {
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           kind: 'event_edit',
           deliveryKey: 'replace-presentation',
           chatId: 'announce@g.us',
@@ -183,7 +183,7 @@ describe('community event open-poll replacement', () => {
         },
         repairIntent: {
           operationId: 'replace-presentation',
-          unitId: event.unitId,
+          scopeId: event.scopeId,
           subgroupChatId: 'bound-event@g.us',
           targetGroupTitle: 'Trad in Cascais',
           calendarId: 'events',
@@ -1004,7 +1004,7 @@ describe('community event open-poll replacement', () => {
       const transitioned = terminalTransition === 'close'
         ? markEventClosed(db, {
             eventId: current.id,
-            unitId: current.unitId,
+            scopeId: current.scopeId,
             expectedUpdatedAt: current.updatedAt,
             closedAt: terminalAt
           })
@@ -1067,7 +1067,7 @@ describe('community event open-poll replacement', () => {
     const event = insertOpenEvent(db);
     expect(claimEventAnnouncementDelivery(db, {
       eventId: event.id,
-      unitId: event.unitId,
+      scopeId: event.scopeId,
       kind: 'calendar_hint',
       deliveryKey: 'replacement-presentation',
       chatId: 'announce@g.us',
@@ -1092,7 +1092,7 @@ describe('community event open-poll replacement', () => {
     beginReplacement(second.db, secondEvent);
     expect(claimEventAnnouncementDelivery(second.db, {
       eventId: secondEvent.id,
-      unitId: secondEvent.unitId,
+      scopeId: secondEvent.scopeId,
       kind: 'calendar_hint',
       deliveryKey: 'stale-after-edit-started',
       chatId: 'announce@g.us',
@@ -1109,7 +1109,7 @@ describe('community event open-poll replacement', () => {
     beginReplacement(first.db, firstEvent);
     expect(() => beginEventQuestionKeyRename(first.db, {
       operationId: 'rename-after-replacement',
-      unitId: firstEvent.unitId,
+      scopeId: firstEvent.scopeId,
       profileId: firstEvent.profileId,
       oldKey: 'style',
       newKey: 'discipline',
@@ -1123,7 +1123,7 @@ describe('community event open-poll replacement', () => {
     const secondEvent = insertOpenEvent(second.db);
     beginEventQuestionKeyRename(second.db, {
       operationId: 'rename-before-replacement',
-      unitId: secondEvent.unitId,
+      scopeId: secondEvent.scopeId,
       profileId: secondEvent.profileId,
       oldKey: 'style',
       newKey: 'discipline',
@@ -1143,7 +1143,7 @@ describe('community event open-poll replacement', () => {
 
     expect(claimInitialEventPreCreateProvisioningAttempt(db, {
       eventId: event.id,
-      unitId: event.unitId,
+      scopeId: event.scopeId,
       expectedUpdatedAt: event.updatedAt,
       generation: 'close-generation',
       attempt: 1,
@@ -1157,7 +1157,7 @@ describe('community event open-poll replacement', () => {
     })).toBe(false);
     expect(markUnclaimedEventPreCreateProvisioningMissed(db, {
       eventId: event.id,
-      unitId: event.unitId,
+      scopeId: event.scopeId,
       expectedUpdatedAt: event.updatedAt,
       expectedCleanupAt: event.cleanupAt,
       reason: 'stale startup close',
@@ -1417,7 +1417,7 @@ function insertOpenEvent(
 ) {
   const event: NewStoredEventRecord = {
     id: 'evt-replace',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'community@g.us',
     profileId: 'climbing',
@@ -1470,7 +1470,7 @@ function insertOpenEvent(
   insertEvent(db, event);
   recordEventAnnouncementMessage(db, {
     eventId: event.id,
-    unitId: event.unitId,
+    scopeId: event.scopeId,
     kind: 'poll',
     deliveryKey: 'initial',
     chatId: 'announce@g.us',
@@ -1538,7 +1538,7 @@ function beginReplacement(
   return beginEventPollReplacement(db, {
     operationId,
     eventId: event.id,
-    unitId: event.unitId,
+    scopeId: event.scopeId,
     expectedEventUpdatedAt: event.updatedAt,
     expectedPollWaMsgId: event.pollWaMsgId!,
     expectedPollGeneration: event.pollGeneration,

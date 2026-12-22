@@ -213,6 +213,7 @@ describe('OutboxService delivery selection', () => {
     const buffer = await readFile(path);
     const db = {
       ...sendDb(row),
+      unit: { findUnique: vi.fn().mockResolvedValue(null) },
       runtimeSetting: { findUnique: vi.fn(async () => ({ valueJson: { version: 1, slots: { [key]: [{
         id: 'd7ecd56b-8dff-46fb-90b8-54829c1c0c0b', kind: 'sticker', placement: 'after',
         mediaId: '430d4782-aee7-4087-952f-63bdc67c84a2'

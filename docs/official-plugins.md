@@ -146,6 +146,15 @@ Integration tests use the exact repository commits and archive versions in
 `npm run test:fixtures` first if you invoke Vitest directly. The prepared
 sources live in the ignored `.cache` directory and never enter an image.
 
+Some historical repositories and release URLs are no longer available.
+Set `WAAP_TEST_FIXTURE_CACHE` to an existing, trusted `.cache/official-plugin-tests`
+directory to seed a fresh checkout. Preparation reads its Git checkouts,
+`index.json` and `archives/`, then verifies the pinned revisions, trees, lockfiles
+and checksums. Missing Git checkouts still require access to their repositories.
+For offline runs, include the source-only Integration Manager checkout, use a full
+WAAP clone with the historical assistant tree and populate npm's cache before
+running `npm_config_offline=true npm run test:fixtures`.
+
 ### Release evidence for Bot News
 
 Bot News drafts from the deployed core and the plugin versions enabled in the selected scope. Each source is read as a journal of first-parent commits, each with its description (squash merges say there what changed for people). Bot News reads a journal window by window, about 2,550 characters each, from the last edition's checkpoint until it comes back empty.

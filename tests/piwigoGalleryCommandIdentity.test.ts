@@ -1,8 +1,8 @@
 import { bindHostPluginJobs } from './platform/plugins/official/testUtils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { CommandRouter } from '../src/adminBot/router/commandRouter';
+import { HistoricalRouter as CommandRouter } from './fixtures/historicalHost';
 import { parseCommand } from '../src/adminBot/router/commandParser';
-import { I18nService } from '../src/platform/i18n';
+import { HistoricalI18n as I18nService } from './fixtures/historicalHost';
 import type { StableIdentityAddressResolution } from '../src/platform/identity/identityAddressService';
 import { messageActorSchema } from '../src/platform/identity/messageActor';
 import { MemoryPluginEphemeralStore } from '../src/platform/pluginRuntime/runtime/pluginEphemeralStore';

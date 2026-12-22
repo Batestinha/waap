@@ -4,16 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../../../src/platform/config/runtimeConfig';
-import { I18nService } from '../../../../src/platform/i18n';
+import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
 import { logger } from '../../../../src/platform/logging/logger';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import { MemoryPluginDataStore } from './testUtils';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginRuntimeContext } from '../../../../.cache/official-plugin-tests/community-events/src/runtime';
 import type { GroupCapabilities } from '../../../../src/platform/transport/transportTypes';
 import { sendEventCalendarHint } from '../../../../.cache/official-plugin-tests/community-events/src/calendarHint';
 import { parseEventsConfig } from '../../../../.cache/official-plugin-tests/community-events/src/config';
@@ -88,7 +88,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     fixture.context.sendText = sendText;
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordCalendarPublicationStatus(fixture.db, {
-      unitId: fixture.event.unitId,
+      scopeId: fixture.event.scopeId,
       calendarId: 'events',
       generation: 1,
       generatedAt: '2026-08-15T12:01:00.000Z',
@@ -201,7 +201,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordHealthyPublication(fixture);
     await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(1);
-    fixture.context.coveredGroupsForUnit = vi.fn().mockResolvedValue([]);
+    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([]);
 
     const actions = await runCalendarHintRecoveryJob(fixture);
 
@@ -230,7 +230,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     fixture.context.sendText = sendText;
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordHealthyPublication(fixture);
-    fixture.context.coveredGroupsForUnit = vi.fn().mockResolvedValue([]);
+    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([]);
 
     await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(0);
 
@@ -253,7 +253,7 @@ describe('official.community-events durable calendar-hint recovery', () => {
     await expect(prepareUnavailableHint(fixture, sendText)).resolves.toBe('skipped');
     recordHealthyPublication(fixture);
     await expect(recoverEventAnnouncementDeliveryJobs(fixture.context)).resolves.toBe(1);
-    fixture.context.coveredGroupsForUnit = vi.fn().mockResolvedValue([
+    fixture.context.coveredGroupsForScope = vi.fn().mockResolvedValue([
       coveredAnnouncementGroup('OBSERVE')
     ]);
 
@@ -485,7 +485,7 @@ async function recoveryFixture(): Promise<RecoveryFixture> {
     i18n,
     configFor: vi.fn().mockResolvedValue(config),
     enabledFor: vi.fn().mockResolvedValue(true),
-    coveredGroupsForUnit: vi.fn().mockResolvedValue([coveredAnnouncementGroup('MANAGE')]),
+    coveredGroupsForScope: vi.fn().mockResolvedValue([coveredAnnouncementGroup('MANAGE')]),
     botCapabilitiesFor: vi.fn().mockResolvedValue(groupCapabilities())
   });
   return { rootDir, registry, db, event, config, appConfig, queueAdd, context };
@@ -502,7 +502,7 @@ async function prepareUnavailableHint(
     db: fixture.db,
     activeTransport: { sendText },
     trigger: 'poll_published',
-    unitId: fixture.event.unitId,
+    scopeId: fixture.event.scopeId,
     announcementGroupWid: 'announce@g.us',
     event: fixture.event,
     profile,
@@ -515,7 +515,7 @@ async function prepareUnavailableHint(
 
 function recordHealthyPublication(fixture: RecoveryFixture): void {
   recordCalendarPublicationStatus(fixture.db, {
-    unitId: fixture.event.unitId,
+    scopeId: fixture.event.scopeId,
     calendarId: 'events',
     generation: 1,
     generatedAt: '2026-08-15T12:01:00.000Z',
@@ -536,7 +536,7 @@ function recordHealthyPublication(fixture: RecoveryFixture): void {
 
 function recordUnhealthyPublication(fixture: RecoveryFixture): void {
   recordCalendarPublicationStatus(fixture.db, {
-    unitId: fixture.event.unitId,
+    scopeId: fixture.event.scopeId,
     calendarId: 'events',
     generation: 2,
     generatedAt: '2026-08-15T12:02:30.000Z',
@@ -557,7 +557,7 @@ function recordUnhealthyPublication(fixture: RecoveryFixture): void {
 async function runCalendarHintRecoveryJob(fixture: RecoveryFixture) {
   return createEventsHooks(fixture.context, { recoverJobs: false }).onPluginJob!({
     pluginId: EVENTS_PLUGIN_ID,
-    unitId: fixture.event.unitId,
+    scopeId: fixture.event.scopeId,
     receivedAt: new Date('2026-08-15T12:02:00.000Z'),
     jobName: EVENTS_JOBS.announcementDelivery,
     payload: {
@@ -573,7 +573,7 @@ async function runCalendarHintRecoveryJob(fixture: RecoveryFixture) {
 function eventFixture(): NewStoredEventRecord & StoredEventRecord {
   return {
     id: 'event-calendar-hint-recovery',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
@@ -612,7 +612,7 @@ function eventFixture(): NewStoredEventRecord & StoredEventRecord {
 
 function coveredAnnouncementGroup(managementMode: 'OBSERVE' | 'ASSIST' | 'MANAGE') {
   return {
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'announcement-group',
     groupWid: 'announce@g.us',
     managementMode

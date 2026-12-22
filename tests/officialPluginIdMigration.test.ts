@@ -1,3 +1,4 @@
+import { historicalListing } from '../src/platform/pluginRuntime/manager/historicalListing';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ const packageDirectoryFor = async (pluginId: string) => {
   const fixture = path.resolve('.cache/official-plugin-tests', former.slice('official.'.length), 'wa-plugin.json');
   const directory = await mkdtemp(path.join(os.tmpdir(), 'renamed-plugin-package-'));
   renamedPackages.push(directory);
-  await writeFile(path.join(directory, 'wa-plugin.json'), renameText(await readFile(fixture, 'utf8'), forward));
+  await writeFile(path.join(directory, 'wa-plugin.json'), JSON.stringify(historicalListing(JSON.parse(renameText(await readFile(fixture, 'utf8'), forward)))));
   return directory;
 };
 afterAll(async () => { for (const directory of renamedPackages) await rm(directory, { recursive: true, force: true }); });

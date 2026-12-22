@@ -91,7 +91,7 @@ function operations() {
   const marker = new Date('2026-12-18T12:00:00Z');
   const db = {
     $queryRaw: vi.fn().mockResolvedValue([{ marker, count: 0 }]),
-    groupRegistry: { findUnique: vi.fn().mockResolvedValue(null) },
+    groupRegistry: { findMany: vi.fn().mockResolvedValue([{ runtimeBindingId: 'sender' }]), findUnique: vi.fn().mockResolvedValue(null) },
     waMessageSearchDocument: { findFirst: vi.fn().mockResolvedValue(null) },
     waMessage: { findMany: vi.fn().mockResolvedValue([{ chatId: '123@g.us' }]) }
   };
@@ -153,7 +153,7 @@ describe('authorised chat reads', () => {
     const db = {
       $queryRaw: vi.fn().mockImplementationOnce((_query: TemplateStringsArray, tables: Prisma.Sql) =>
         tables.values.map(table_name => ({ table_name }))).mockResolvedValueOnce([{ marker: new Date(marker), count: 2 }]),
-      botSetting: { findUnique: vi.fn().mockResolvedValue({ valueJson: { crews: [
+      crewRoster: { findUnique: vi.fn().mockResolvedValue({ valueJson: { crews: [
         { id: 'crew', employerBindingId: 'leader', workers: [{ bindingId: 'sender' }] }
       ] } }) },
       runtimeBinding: { findUnique: vi.fn(async ({ where: { id } }) =>

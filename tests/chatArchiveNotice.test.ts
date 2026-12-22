@@ -37,7 +37,7 @@ describe('private archive notice', () => {
   it('uses the account default for missing or ambiguous scope and appends a missing canonical URL', async () => {
     const h = harness({ archiveUrl: url, template: 'Account {userDisplayName}', scopeTemplates: { scope: 'Scope' } });
     const ctx = context('scope');
-    ctx.targets = { scope: { id: 'other', kind: 'unit', name: 'Scope', source: 'flag' } };
+    ctx.targets = { unit: { id: 'other', kind: 'unit', name: 'Scope', source: 'flag' } };
     await h.service.sendForInvocation(ctx);
     expect([...h.rows.values()][0]?.payload).toMatchObject({ text: `Account Alex\n\n${url}` });
     expect(renderChatArchiveNotice({ archiveUrl: url, defaultSource: 'Open {archiveUrl}', template: `Look at ${url}.evil` })).toBe(`Look at ${url}.evil\n\n${url}`);

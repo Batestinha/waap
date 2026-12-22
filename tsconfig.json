@@ -23,13 +23,7 @@
     "baseUrl": ".",
     "paths": {
       "@waaps/plugin-sdk": ["packages/plugin-sdk/src/index.ts"],
-      "@waaps/plugin-sdk/*": ["packages/plugin-sdk/src/*"],
-      "@wabs/plugin-sdk": [
-        "packages/plugin-sdk/src/index.ts"
-      ],
-      "@wabs/plugin-sdk/*": [
-        "packages/plugin-sdk/src/*"
-      ]
+      "@waaps/plugin-sdk/*": ["packages/plugin-sdk/src/*"]
     }
   },
   "include": [

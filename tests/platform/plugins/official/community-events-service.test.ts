@@ -7,7 +7,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import { eventsPlugin } from '../../../../.cache/official-plugin-tests/community-events/src';
 import {
   eventsDatabases,
@@ -57,7 +57,7 @@ describe('official.community-events album-source service', () => {
       place: 'Serra da Azóia'
     }));
     insertEvent(db, event({ id: 'cancelled', eventStatus: 'cancelled', cancelledAt: '2026-08-03T09:00:00.000Z' }));
-    insertEvent(db, event({ id: 'other-scope', unitId: 'scope-2' }));
+    insertEvent(db, event({ id: 'other-scope', scopeId: 'scope-2' }));
     insertEvent(db, event({ id: 'no-place', place: undefined, calendarLocation: undefined }));
 
     const method = serviceMethod(registry, EVENT_ALBUM_SOURCE_LIST_METHOD);
@@ -100,7 +100,7 @@ describe('official.community-events album-source service', () => {
         timezone: 'Europe/Lisbon'
       }
     }));
-    insertEvent(db, event({ id: 'private-to-other-scope', unitId: 'scope-2' }));
+    insertEvent(db, event({ id: 'private-to-other-scope', scopeId: 'scope-2' }));
     const method = serviceMethod(registry, EVENT_ALBUM_SOURCE_RESOLVE_METHOD);
 
     const found = await method.handler(
@@ -208,7 +208,7 @@ function callContext(method: string, serviceId = EVENT_ALBUM_SOURCE_SERVICE_ID) 
     providerPluginId: EVENTS_PLUGIN_ID,
     serviceId,
     method,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     actorWid: 'user@c.us'
   };
 }
@@ -217,7 +217,7 @@ function event(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRec
   const id = overrides.id ?? 'event-1';
   return {
     id,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     profileId: 'climbing',
     profileRevision: 'profile-revision-test',
     profileLabel: 'Climbing',

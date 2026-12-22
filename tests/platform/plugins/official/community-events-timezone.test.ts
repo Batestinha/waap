@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+import { createPluginDatabaseRegistry, migratePluginDatabases } from '../../../fixtures/historicalDatabase';
 import { EVENTS_PLUGIN_ID, eventsDatabases } from '../../../../.cache/official-plugin-tests/community-events/src/manifest';
 import { eventsDatabase, getEvent, getEventTimezoneForGroup, insertEvent } from '../../../../.cache/official-plugin-tests/community-events/src/store';
 import { eventAnswersInTimezone } from '../../../../.cache/official-plugin-tests/community-events/src/locationTimezone';
@@ -68,7 +68,7 @@ describe('event timezone declarations', () => {
       await migratePluginDatabases({ ...options, packageDir: path.resolve('.cache/official-plugin-tests/community-events/src') });
       const db = eventsDatabase(registry);
       const event = {
-        id: 'event-tokyo', unitId: 'scope-1', groupId: 'source-group', groupWid: 'source@g.us', profileId: 'climbing',
+        id: 'event-tokyo', scopeId: 'scope-1', groupId: 'source-group', groupWid: 'source@g.us', profileId: 'climbing',
         profileRevision: 'test-revision', profileLabel: 'Climbing', actorIdentityId: 'creator', actorWid: 'creator@lid', actorLabel: 'Creator',
         announcementGroupWid: 'announce@g.us', pollOptions: [], responseClasses: [], answers: {},
         startsAt: '2026-07-18T00:30:00Z', timezone: 'Asia/Tokyo', closeAt: '2026-07-17T00:30:00Z', cleanupAt: '2026-07-19T00:30:00Z',

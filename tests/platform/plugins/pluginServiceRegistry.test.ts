@@ -32,6 +32,7 @@ describe('PluginServiceRegistry', () => {
   it('rechecks membership when invoking a typed assistant read', async () => {
     const explainPermission = vi.fn().mockResolvedValue({ allowed: true, reasons: [] });
     const registry = new PluginServiceRegistry({
+      conversationPluginId: 'official.nl-assistant',
       pluginManager: managerMock({ 'provider.plugin': true, 'official.nl-assistant': true }),
       identityAddresses: identityAddressesMock(), audit: auditMock(), logger, explainPermission
     });

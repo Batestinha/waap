@@ -1,3 +1,4 @@
+import { historicalManifest } from '../../../fixtures/historicalHost';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,12 +33,10 @@ const officialPluginIds = [
   'official.workspace-connector'
 ];
 
-const bundledOfficialPluginIds = [
-  'official.nl-assistant'
-];
+const bundledOfficialPluginIds: string[] = [];
 
 describe('official plugin registry', () => {
-  it('validates all official manifests and keeps bundled official plugins discoverable', () => {
+  it('validates all official manifests and keeps optional plugins out of the bundled registry', () => {
     expect(DEFAULT_PLUGINS).toEqual([]);
     expect(OFFICIAL_PLUGINS.map((plugin) => plugin.manifest.pluginId).sort()).toEqual([...officialPluginIds].sort());
     expect(BUNDLED_SOURCE_PLUGINS.map(plugin => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
@@ -48,7 +47,7 @@ describe('official plugin registry', () => {
     for (const pluginId of officialPluginIds) {
       const manifest = OFFICIAL_PLUGINS.find((plugin) => plugin.manifest.pluginId === pluginId)?.manifest;
       expect(manifest?.pluginId).toBe(pluginId);
-      expect(() => validatePluginManifest(manifest!)).not.toThrow();
+      expect(() => validatePluginManifest(historicalManifest(manifest!))).not.toThrow();
     }
     for (const pluginId of bundledOfficialPluginIds) {
       expect(getPluginManifest(pluginId)?.pluginId).toBe(pluginId);
@@ -66,7 +65,7 @@ describe('official plugin registry', () => {
         expect(dangerous.has(action), `${manifest.pluginId} declares ${action}`).toBe(true);
       }
     }
-    expect(getPluginManifest('official.nl-assistant')?.dangerousActions).toEqual([]);
+    expect(getPluginManifest('official.nl-assistant')).toBeUndefined();
   });
 
   it('publishes a localized hierarchical help catalog for every official feature', () => {
@@ -214,7 +213,7 @@ describe('official plugin registry', () => {
     const runtime = await new PluginRuntimeLoader({ db: db as never, bundledPlugins: BUNDLED_PLUGIN_SOURCES,
       policy: { allowLocalDev: false, allowUnverifiedLoad: false } }).loadPlugins();
     expect(runtime.plugins.map(plugin => plugin.manifest.pluginId)).toEqual(bundledOfficialPluginIds);
-    expect(runtime.skipped).toEqual([{ pluginId, reason: 'not loadable by trust or compatibility policy' }]);
+    expect(runtime.skipped).toEqual([{ pluginId, reason: expect.stringContaining('missing or outdated SDK') }]);
   });
 
   it('does not import transport or old plugin paths from official plugins', () => {

@@ -1,3 +1,4 @@
+import { historicalListing } from '../src/platform/pluginRuntime/manager/historicalListing';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,14 +13,14 @@ describe('official Piwigo Gallery catalog parity', () => {
   it('packages the exact runtime version, data epoch, database contract, and schema-011 bytes', async () => {
     const sourceRoot = path.resolve('.cache/official-plugin-tests/piwigo-gallery/src');
     const catalogRoot = path.resolve('.cache/official-plugin-tests/piwigo-gallery');
-    const packageManifest = pluginPackageManifestSchema.parse(JSON.parse(
+    const packageManifest = pluginPackageManifestSchema.parse(historicalListing(JSON.parse(
       await readFile(path.join(catalogRoot, 'wa-plugin.json'), 'utf8')
-    ));
+    )));
 
     expect(packageManifest.pluginId).toBe(PIWIGO_GALLERY_PLUGIN_ID);
     expect(packageManifest.version).toBe(piwigoGalleryManifest.version);
     expect(packageManifest.dataVersion).toBe(piwigoGalleryManifest.dataVersion);
-    expect(packageManifest.databases).toEqual(piwigoGalleryManifest.databases);
+    expect(packageManifest.databases).toEqual(piwigoGalleryManifest.databases!.map(({ scope, ...db }) => ({ ...db, binding: scope })));
     await expect(readFile(
       path.join(catalogRoot, 'migrations/gallery', PIWIGO_GALLERY_SUBJECT_CUTOVER_MIGRATION),
       'utf8'

@@ -55,7 +55,7 @@ describe('plugin configuration migrations', () => {
     };
     const db = { $transaction: vi.fn(async (operation: any) => operation(tx)) };
     const migrate = pluginConfigurationMigrator(db as never, 'official.poll-assistant', 'account-a');
-    const transform = vi.fn((input: any) => { input.layers[0].config.messages.publication = '{{default}}'; return [{ unitId: 'scope-a', config: input.layers[0].config }]; });
+    const transform = vi.fn((input: any) => { input.layers[0].config.messages.publication = '{{default}}'; return [{ profileId: 'scope-a', config: input.layers[0].config }]; });
     expect(await migrate('messages-v2', transform)).toMatchObject({ changed: 1 });
     expect(backup.valueJson.layers[0].config.messages.publication).toBe('Custom prose');
     expect(source.messages.publication).toBe('Custom prose');
@@ -66,8 +66,8 @@ describe('plugin configuration migrations', () => {
   });
   it('rejects another account, an unknown identity, or conflicting layer updates', () => {
     const scopes = new Set(['scope-a']); const identities = new Set(['person-a']);
-    expect(() => validateConfigurationPatches([{ unitId: 'scope-b', config: {} }], scopes, identities, scopes)).toThrow('account scope');
-    expect(() => validateConfigurationPatches([{ unitId: null, identityId: 'person-b', config: {} }], scopes, identities, scopes)).toThrow('unknown owner');
-    expect(() => validateConfigurationPatches([{ unitId: 'scope-a', config: {} }, { unitId: 'scope-a', config: {} }], scopes, identities, scopes)).toThrow('duplicate');
+    expect(() => validateConfigurationPatches([{ profileId: 'scope-b', config: {} }], scopes, identities, scopes)).toThrow('account scope');
+    expect(() => validateConfigurationPatches([{ profileId: null, identityId: 'person-b', config: {} }], scopes, identities, scopes)).toThrow('unknown owner');
+    expect(() => validateConfigurationPatches([{ profileId: 'scope-a', config: {} }, { profileId: 'scope-a', config: {} }], scopes, identities, scopes)).toThrow('duplicate');
   });
 });

@@ -24,7 +24,7 @@ describe('Chats message search', () => {
         findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
           where.id === 'missing' ? null : { id: where.id, whatsAppSessionId: where.id, whatsAppAccountId: where.id + '-account' })
       },
-      botSetting: { findUnique: vi.fn(async () => ({ valueJson: {
+      crewRoster: { findUnique: vi.fn(async () => ({ valueJson: {
         crews: [{ id: 'crew', employerBindingId: 'owner', workers: [{ bindingId: 'worker' }] },
           { id: 'other-crew', employerBindingId: 'outsider', workers: [] }]
       } })) },

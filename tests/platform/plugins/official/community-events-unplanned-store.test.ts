@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import {
   advanceUnplannedEventFinalization,
   checkpointClaimedEventProvisioningChild,
@@ -49,7 +49,7 @@ describe('official.community-events unplanned provisioning store', () => {
         const db = eventsDatabase(registry);
         insertEvent(db, {
           id: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           groupId: 'group-1',
           groupWid: 'source@g.us',
           profileId: 'climbing',
@@ -88,7 +88,7 @@ describe('official.community-events unplanned provisioning store', () => {
 
         expect(claimInitialEventPreCreateProvisioningAttempt(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           expectedUpdatedAt: '2026-07-31T12:30:00.000Z',
           generation: 'recovery-generation-1',
           attempt: 1,
@@ -96,7 +96,7 @@ describe('official.community-events unplanned provisioning store', () => {
         })).toBe(true);
         expect(claimInitialEventPreCreateProvisioningAttempt(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           expectedUpdatedAt: '2026-07-31T12:30:00.000Z',
           generation: 'competing-generation',
           attempt: 1,
@@ -104,7 +104,7 @@ describe('official.community-events unplanned provisioning store', () => {
         })).toBe(false);
         expect(checkpointClaimedEventProvisioningChild(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           generation: 'recovery-generation-1',
           expectedAttempt: 1,
           nextAttempt: 2,
@@ -131,7 +131,7 @@ describe('official.community-events unplanned provisioning store', () => {
         ]);
         expect(completeUnplannedEventProvisioning(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'replacement-event-group@g.us',
           subgroupTitle: 'Replacement Group',
           participants: {},
@@ -147,7 +147,7 @@ describe('official.community-events unplanned provisioning store', () => {
 
         expect(claimScheduledKnownChildEventProvisioningAttempt(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'exact-event-group@g.us',
           generation: 'recovery-generation-1',
           attempt: 2,
@@ -156,7 +156,7 @@ describe('official.community-events unplanned provisioning store', () => {
         })).toBe(true);
         expect(markClaimedEventReadyForCommunityLink(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'exact-event-group@g.us',
           subgroupTitle: 'Exact Climbing Group',
           recoveryGeneration: 'recovery-generation-1',
@@ -177,7 +177,7 @@ describe('official.community-events unplanned provisioning store', () => {
         });
         expect(includeClaimedEventCalendarBeforeCommunityLink(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'exact-event-group@g.us',
           recoveryGeneration: 'recovery-generation-1',
           recoveryAttempt: 2,
@@ -189,7 +189,7 @@ describe('official.community-events unplanned provisioning store', () => {
         });
         expect(markClaimedEventReadyForCommunityLink(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'exact-event-group@g.us',
           subgroupTitle: 'Must not replace the fenced title',
           recoveryGeneration: 'recovery-generation-1',
@@ -212,7 +212,7 @@ describe('official.community-events unplanned provisioning store', () => {
         };
         expect(completeUnplannedEventProvisioning(db, {
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           subgroupChatId: 'exact-event-group@g.us',
           subgroupTitle: 'Exact Climbing Group',
           participants: completedParticipants,
@@ -233,7 +233,7 @@ describe('official.community-events unplanned provisioning store', () => {
         expect(getEvent(db, 'evt-unplanned-intent')).not.toHaveProperty('provisioningRecoveryGeneration');
         expect(getUnplannedEventFinalization(db, 'evt-unplanned-intent')).toMatchObject({
           eventId: 'evt-unplanned-intent',
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           status: 'pending',
           attempt: 1,
           nextRunAt: '2026-07-31T12:33:00.000Z'
@@ -247,7 +247,7 @@ describe('official.community-events unplanned provisioning store', () => {
         ]);
         expect(advanceUnplannedEventFinalization(db, {
           eventId: pending.eventId,
-          unitId: pending.unitId,
+          scopeId: pending.scopeId,
           generation: pending.generation,
           expectedAttempt: 1,
           nextAttempt: 2,
@@ -263,7 +263,7 @@ describe('official.community-events unplanned provisioning store', () => {
         });
         expect(completeUnplannedEventFinalization(db, {
           eventId: pending.eventId,
-          unitId: pending.unitId,
+          scopeId: pending.scopeId,
           generation: pending.generation,
           attempt: 2,
           completedAt: '2026-07-31T12:35:00.000Z'

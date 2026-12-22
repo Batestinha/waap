@@ -8,7 +8,7 @@ describe('persisted identity archive chat addresses', () => {
     const service = new IdentityAddressService({ waIdentity: { findUnique } } as never);
     service.bindSource(source);
     expect(await service.privateArchiveChatIds('verified')).toEqual(['351900000001@c.us', '351900000001@s.whatsapp.net', '123@lid']);
-    expect(findUnique).toHaveBeenCalledWith({ where: { id: 'verified' }, include: { aliases: { select: { wid: true } } } });
+    expect(findUnique).toHaveBeenCalledWith({ where: { id: 'verified' }, select: { wid: true, aliases: { select: { wid: true } } } });
     expect(source.getContactAliases).not.toHaveBeenCalled();
   });
 

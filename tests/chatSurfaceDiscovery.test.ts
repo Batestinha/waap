@@ -10,7 +10,7 @@ const group = { enrollmentStatus: 'ENROLLED', standsAside: false, displayName: '
 function fixture() {
   const installation = { pluginId: 'vendor.events', status: 'INSTALLED', trustLevel: 'VERIFIED', packageManifestJson: {
     schemaVersion: 1, pluginId: 'vendor.events', name: 'Events', kind: 'managed_group', description: 'Events',
-    version: '1.2.3', coreApiRange: '^0.3.0', entrypoint: 'dist/index.js', messageNamespace: 'vendor.events',
+    version: '1.2.3', coreApiRange: '^0.4.0', sdkVersion: '0.4.0', entrypoint: 'dist/index.js', messageNamespace: 'vendor.events',
     descriptionKey: 'vendor.events.description', commands: ['/vendor events'], cancellation: { workflows: [] }
   } };
   const db = {

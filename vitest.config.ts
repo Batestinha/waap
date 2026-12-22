@@ -4,8 +4,8 @@ import path from 'node:path';
 export default defineConfig({
   resolve: {
     alias: [
-      { find: /^@wabs\/plugin-sdk\/(.+)$/u, replacement: path.resolve(__dirname, 'packages/plugin-sdk/src/$1.ts') },
-      { find: '@wabs/plugin-sdk', replacement: path.resolve(__dirname, 'packages/plugin-sdk/src/index.ts') }
+      { find: /^@waaps\/plugin-sdk\/(.+)$/u, replacement: path.resolve(__dirname, 'packages/plugin-sdk/src/$1.ts') },
+      { find: '@waaps/plugin-sdk', replacement: path.resolve(__dirname, 'packages/plugin-sdk/src/index.ts') }
     ]
   },
   test: {

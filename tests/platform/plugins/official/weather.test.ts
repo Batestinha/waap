@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { CommandRouter } from '../../../../src/adminBot/router/commandRouter';
+import { HistoricalRouter as CommandRouter } from '../../../fixtures/historicalHost';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
-import { I18nService } from '../../../../src/platform/i18n';
+import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
 import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
 import { MockTransportAdapter } from '../../../support/transportTypes';
@@ -62,7 +62,7 @@ describe('official.weather', () => {
     expect(callMock).toHaveBeenCalledWith(expect.objectContaining({
       serviceId: WEATHER_SERVICE_ID,
       method: WEATHER_QUERY_METHOD,
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       actorIdentityId: 'identity:user@c.us',
       groupId: 'group-1',
       groupWid: 'group@g.us',
@@ -686,7 +686,7 @@ function serviceContext() {
     providerPluginId: weatherPlugin.manifest.pluginId,
     serviceId: WEATHER_SERVICE_ID,
     method: WEATHER_QUERY_METHOD,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     actorWid: 'user@c.us'
   };
 }
@@ -770,7 +770,7 @@ function assistantToolHarness(services: { call: <Output = unknown>(input: Plugin
   return {
     tool,
     toolContext: {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       groupId: 'group-1',
       groupWid: 'group@g.us',
       managementMode: 'MANAGE',

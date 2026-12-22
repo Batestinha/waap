@@ -42,7 +42,7 @@ describe('FlowEngine scope disambiguation contract', () => {
   it('builds an exclusive multi-select All menu and accepts arbitrary subsets', () => {
     const definition = multiScopeDefinition();
     const state = scopeState();
-    const step = definition.steps.scope!;
+    const step = definition.steps.unit!;
     expect(step.optionsForState?.(state)).toEqual([
       { label: 'All available scopes', value: 'all', exclusive: true },
       { label: 'Alpha', value: 'alpha' },
@@ -54,7 +54,7 @@ describe('FlowEngine scope disambiguation contract', () => {
 
     const subset = resolveFlowStepInput(definition, {
       ...state,
-      currentStepId: 'scope'
+      currentStepId: 'unit'
     }, '2 3');
     expect(subset.status).toBe('continue');
     if (subset.status !== 'continue') return;
@@ -94,21 +94,21 @@ describe('FlowEngine scope disambiguation contract', () => {
     const initial = initialFlowUnitSelection({
       definition,
       state: scopeState(),
-      requestedStartStepId: 'scope'
+      requestedStartStepId: 'unit'
     });
     expect(initial).toMatchObject({
       startStepId: 'business',
       unitId: 'scope-alpha',
       state: {
         currentStepId: 'business',
-        history: ['scope'],
-        data: { scope: ['alpha'] }
+        history: ['unit'],
+        data: { unit: ['alpha'] }
       }
     });
     expect(() => initialFlowUnitSelection({
       definition,
       state: scopeState(),
-      requestedStartStepId: 'scope',
+      requestedStartStepId: 'unit',
       preselectedChoiceIds: ['missing']
     })).toThrow('invalid scope preselection');
   });
@@ -125,7 +125,7 @@ function multiScopeDefinition(): FlowDefinition {
 
 function scopeState(): FlowState {
   return {
-    currentStepId: 'scope',
+    currentStepId: 'unit',
     history: [],
     data: {},
     navigationStack: []

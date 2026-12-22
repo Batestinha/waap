@@ -3,16 +3,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { I18nService } from '../../../../src/platform/i18n';
+import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
 import { logger } from '../../../../src/platform/logging/logger';
 import {
   buildGroupParticipantIdentityEvidence,
   GroupParticipantIdentityCorrelationError
 } from '../../../../src/platform/identity/groupParticipantIdentityEvidence';
-import type { PluginServiceCallInput } from '../../../../src/platform/pluginRuntime/pluginServices';
+import type { PluginServiceCallInput } from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/services';
 import {
   ManagedCommunitySubgroupProvisioningError
-} from '../../../../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
+} from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/community-errors';
 import {
   reconcileRequiredCommunitySubgroupCreator,
   verifyRequiredCommunitySubgroupCreator
@@ -20,13 +20,13 @@ import {
 import {
   createPluginDatabaseRegistry,
   migratePluginDatabases
-} from '../../../../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from '../../../fixtures/historicalDatabase';
 import { MemoryPluginEphemeralStore } from '../../../../src/platform/pluginRuntime/runtime/pluginEphemeralStore';
-import type { PluginRuntimeContext } from '../../../../src/platform/pluginRuntime/runtime/pluginRuntimeContext';
+import type { PluginRuntimeContext } from '../../../../.cache/official-plugin-tests/community-events/src/runtime';
 import {
   TransportCommunityLinkError,
   type TransportCommunityLinkRecoveryDisposition
-} from '../../../../src/platform/transport/transportErrors';
+} from '../../../../.cache/official-plugin-tests/community-events/node_modules/@wabs/plugin-sdk/dist/transport-errors';
 import type {
   ManagedCommunitySubgroup,
   RequiredGroupCreatorAddClaim,
@@ -260,7 +260,7 @@ describe('operator event provisioning resume recovery', () => {
 
         const result = await resumeEventProvisioningFromOperator({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -397,7 +397,7 @@ describe('operator event provisioning resume recovery', () => {
         const verifyAt = initialNow;
         const verifyResult = await resumeEventProvisioningFromOperator({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -417,7 +417,7 @@ describe('operator event provisioning resume recovery', () => {
         vi.setSystemTime(mutationAt);
         const mutationResult = await resumeEventProvisioningFromOperator({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -437,7 +437,7 @@ describe('operator event provisioning resume recovery', () => {
         vi.setSystemTime(operatorAt);
         const operatorResult = await resumeEventProvisioningFromOperator({
           context,
-          unitId: 'scope-1',
+          scopeId: 'scope-1',
           eventId,
           subgroupChatId,
           actorWid: 'operator-console@system',
@@ -507,7 +507,7 @@ function failedKnownChildEvent(input: {
 }): NewStoredEventRecord {
   return {
     id: input.id,
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     groupId: 'group-1',
     groupWid: 'source@g.us',
     profileId: 'climbing',
@@ -585,7 +585,7 @@ function linkFailure(
   return new ManagedCommunitySubgroupProvisioningError(
     'link_parent',
     {
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       parentCommunityWid: 'community@g.us',
       created,
       standaloneRegistered: true,
@@ -641,6 +641,6 @@ function recoveryContext(input: {
       call: <Output = unknown>(request: PluginServiceCallInput): Promise<Output> =>
         input.serviceCall(request) as Promise<Output>
     },
-    communityGroupWidForUnit: vi.fn().mockResolvedValue('community@g.us')
+    communityGroupWidForScope: vi.fn().mockResolvedValue('community@g.us')
   });
 }

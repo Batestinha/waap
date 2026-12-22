@@ -7,7 +7,7 @@ import {
   createPluginDatabaseRegistry,
   migratePluginDatabases,
   type PluginDatabaseRegistry
-} from '../src/platform/pluginRuntime/runtime/pluginDatabase';
+} from './fixtures/historicalDatabase';
 import { parseEventsConfig, type EventsConfig } from '../.cache/official-plugin-tests/community-events/src/config';
 import { eventsDatabases, EVENTS_PLUGIN_ID } from '../.cache/official-plugin-tests/community-events/src/manifest';
 import { eventProfileQuestionSchemaRevision } from '../.cache/official-plugin-tests/community-events/src/profileRevision';
@@ -23,7 +23,7 @@ import {
 } from '../.cache/official-plugin-tests/community-events/src/store';
 import { recoverEventQuestionKeyRenames } from '../.cache/official-plugin-tests/community-events/src/questionKeyRenameRecovery';
 import { EventsConsoleOperations } from '../.cache/official-plugin-tests/community-events/src/consoleOperations';
-import { installEventsConsoleFixture } from './eventsConsoleFixture';
+import { consoleUnitFixture, installEventsConsoleFixture } from './eventsConsoleFixture';
 import { IdentityAddressTestDouble } from './identityAddressTestDouble';
 
 /** The shared plugin operation route's service call, as the removed per-plugin service methods made it. */
@@ -186,7 +186,7 @@ describe('operator-console event question key rename', () => {
     const renameFlow = source.slice(start, end);
 
     expect(renameFlow).toContain("await api(url, { method: 'POST'");
-    expect(renameFlow).toContain('catch (reason) { message.error(errorMessage(reason)); }');
+    expect(renameFlow).toContain('catch (reason) { toast.error(errorMessage(reason)); }');
     expect(renameFlow).not.toContain('EVENT_SYSTEM_TEMPLATE_TOKENS');
     for (const file of ['StructuredListEditor.tsx', 'structuredList/fields.tsx']) {
       expect(await readFile(path.join(builders, file), 'utf8')).not.toContain('EVENT_SYSTEM_TEMPLATE_TOKENS');
@@ -235,7 +235,7 @@ describe('operator-console event question key rename', () => {
     const newProfileRevision = renamedProfileRevision(oldProfile, 'style', 'activity');
     const rename = beginEventQuestionKeyRename(fixture.db, {
       operationId: 'rename-concurrent-writes',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -371,7 +371,7 @@ describe('operator-console event question key rename', () => {
     const oldProfile = fixture.currentConfig().eventProfiles[0]!;
     beginEventQuestionKeyRename(fixture.db, {
       operationId: 'rename-startup-recovery',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -419,7 +419,7 @@ describe('operator-console event question key rename', () => {
     expect(getEvent(fixture.db, 'matching-event')?.answers).not.toHaveProperty('style');
     expect(listPendingEventQuestionKeyRenames(fixture.db)).toEqual([]);
     expect(auditRecord).toHaveBeenCalledWith(expect.objectContaining({
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       action: 'events.question_key_rename.recovered'
     }));
   });
@@ -429,7 +429,7 @@ describe('operator-console event question key rename', () => {
     const profile = fixture.currentConfig().eventProfiles[0]!;
     beginEventQuestionKeyRename(fixture.db, {
       operationId: 'rename-expired-options-read',
-      unitId: 'scope-1',
+      scopeId: 'scope-1',
       profileId: 'climbing',
       oldKey: 'style',
       newKey: 'activity',
@@ -488,7 +488,7 @@ async function renameFixture() {
   registries.push(registry);
   const db = eventsDatabase(registry);
   insertEvent(db, eventFixture({ id: 'matching-event' }));
-  insertEvent(db, eventFixture({ id: 'other-scope-event', unitId: 'scope-2', answers: {
+  insertEvent(db, eventFixture({ id: 'other-scope-event', scopeId: 'scope-2', answers: {
     place: 'Ericeira', startDate: '2026-08-10', startTime: '10:00', style: 'Sport'
   } }));
   insertEvent(db, eventFixture({ id: 'other-profile-event', profileId: 'walking', answers: {
@@ -556,6 +556,7 @@ async function renameFixture() {
   });
   const auditCreate = vi.fn(async () => ({}));
   const prisma = {
+    unit: consoleUnitFixture(),
     runtimeBinding: {
       findUnique: vi.fn(async () => ({
         id: 'runtime-1',
@@ -628,7 +629,7 @@ function profileTemplates(profile: EventsConfig['eventProfiles'][number]): strin
 function eventFixture(overrides: Partial<NewStoredEventRecord> = {}): NewStoredEventRecord {
   return {
     id: 'matching-event',
-    unitId: 'scope-1',
+    scopeId: 'scope-1',
     profileId: 'climbing',
     profileRevision: eventProfileQuestionSchemaRevision(parseEventsConfig({}).eventProfiles[0]!),
     profileLabel: 'Climbing',

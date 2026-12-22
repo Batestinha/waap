@@ -481,7 +481,7 @@ describe('operator-console central authorization boundary', () => {
     );
     const request = {
       method: 'GET' as const,
-      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&unitId=scope-1',
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&profileId=scope-1',
       headers: authenticatedHeaders(canonicalOrigin)
     };
 
@@ -491,7 +491,7 @@ describe('operator-console central authorization boundary', () => {
 
     expect([...responses, cached].map((response) => response.statusCode)).toEqual([200, 200, 200]);
     expect(controlCatalog.listControls).toHaveBeenCalledTimes(1);
-    expect(controlCatalog.createReadSession).toHaveBeenCalledExactlyOnceWith({ runtimeBindingId: 'runtime-1', unitId: 'scope-1' });
+    expect(controlCatalog.createReadSession).toHaveBeenCalledExactlyOnceWith({ runtimeBindingId: 'runtime-1', profileId: 'scope-1' });
     expect(listedControlValue).toHaveBeenCalledTimes(descriptors.length);
     expect(maximumActiveReads).toBe(4);
   });
@@ -502,19 +502,19 @@ describe('operator-console central authorization boundary', () => {
     let maximum = 0;
     const controlCatalog = {
       listControls: vi.fn(async () => [{ id: 'control', ui: { widget: 'text' } }]),
-      createReadSession: vi.fn((query: { unitId: string }) => async (descriptor: unknown) => {
+      createReadSession: vi.fn((query: { profileId: string }) => async (descriptor: unknown) => {
         active += 1;
         maximum = Math.max(maximum, active);
-        await new Promise<void>((resolve) => releases.set(query.unitId, resolve));
+        await new Promise<void>((resolve) => releases.set(query.profileId, resolve));
         active -= 1;
-        return { descriptor, value: query.unitId };
+        return { descriptor, value: query.profileId };
       }),
       catalog: vi.fn(async () => ({})), search: vi.fn(async () => ({})), getActionDescriptor: vi.fn()
     };
     const server = testServer(testConfig(), vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
       Date.now, controlCatalog as never);
-    const get = (unitId: string) => server.inject({ method: 'GET',
-      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&unitId=' + unitId,
+    const get = (profileId: string) => server.inject({ method: 'GET',
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&profileId=' + profileId,
       headers: authenticatedHeaders(canonicalOrigin) }).then((response) => response);
     const slow = get('slow');
     await vi.waitFor(() => expect(releases.has('slow')).toBe(true));
@@ -552,7 +552,7 @@ describe('operator-console central authorization boundary', () => {
     const server = testServer(testConfig(), vi.fn(async () => projectionResponse(canonicalOrigin)) as typeof fetch,
       Date.now, controlCatalog as never);
     const get = (pluginId: string) => server.inject({ method: 'GET',
-      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&unitId=scope-1&pluginId=' + pluginId,
+      url: '/api/v1/operator-console/controls?runtimeBindingId=runtime-1&profileId=scope-1&pluginId=' + pluginId,
       headers: authenticatedHeaders(canonicalOrigin) });
     try {
       const alpha = await get('vendor.alpha');

@@ -5,7 +5,7 @@ import { it, expect } from 'vitest';
 import * as examples from '../examples/bot-plugins/examples';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
-import { cleanupDir, createArchiveFromDirectory, createPluginDb, makeTempDir } from './pluginLifecycleTestUtils';
+import { writeSdkEvidence, cleanupDir, createArchiveFromDirectory, createPluginDb, makeTempDir } from './pluginLifecycleTestUtils';
 
 it.each(Object.entries(examples))('installs and reloads the %s example as an independent archive', async (name, example) => {
   const root = makeTempDir();
@@ -16,6 +16,7 @@ it.each(Object.entries(examples))('installs and reloads the %s example as an ind
     writeFileSync(path.join(source, 'wa-plugin.json'), JSON.stringify({
       ...manifest, configSchema: undefined, schemaVersion: 3, description: manifest.name, entrypoint: 'index.js'
     }));
+    writeSdkEvidence(source, manifest.sdkVersion);
     buildSync({
       stdin: { contents: `import { ${name} } from './examples/bot-plugins/examples'; module.exports = ${name};`, resolveDir: process.cwd() },
       bundle: true, platform: 'node', format: 'cjs', outfile: path.join(source, 'index.js')

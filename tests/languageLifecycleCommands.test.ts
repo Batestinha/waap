@@ -59,7 +59,7 @@ describe('language lifecycle commands', () => {
       targetJson: expect.objectContaining({
         locale: 'pt',
         scopeKind: 'GLOBAL',
-        unitId: 'global',
+        subjectId: 'global',
         removedCount: 1,
         sourceFilesTouched: false
       })
@@ -177,7 +177,7 @@ function createI18nDb(seed: {
     id?: string;
     whatsAppAccountId?: string;
     scopeKind: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
-    unitId: string;
+    subjectId: string;
     packId: string;
     version: string;
     locale: string;
@@ -206,7 +206,7 @@ function createI18nDb(seed: {
           const key = where.whatsAppAccountId_scopeKind_subjectId_packId_version_locale ?? where.scopeKind_subjectId_packId_version_locale;
           const existing = packs.find((pack) =>
             pack.scopeKind === key.scopeKind &&
-            pack.subjectId === key.unitId &&
+            pack.subjectId === key.subjectId &&
             pack.packId === key.packId &&
             pack.version === key.version &&
             pack.locale === key.locale
@@ -224,7 +224,7 @@ function createI18nDb(seed: {
             whatsAppAccountId?: string;
             enabled?: boolean;
             scopeKind?: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
-            unitId?: string;
+            subjectId?: string;
             locale?: string;
             source?: { not?: null };
           };
@@ -234,14 +234,14 @@ function createI18nDb(seed: {
             (where?.whatsAppAccountId === undefined || pack.whatsAppAccountId === where.whatsAppAccountId) &&
             (where?.enabled === undefined || pack.enabled === where.enabled) &&
             (where?.scopeKind === undefined || pack.scopeKind === where.scopeKind) &&
-            (where?.unitId === undefined || pack.subjectId === where.unitId) &&
+            (where?.subjectId === undefined || pack.subjectId === where.subjectId) &&
             (where?.locale === undefined || pack.locale === where.locale) &&
             (where?.source?.not === undefined || pack.source != null)
           );
           const sorted = orderBy
             ? [...rows].sort((left, right) =>
               left.scopeKind.localeCompare(right.scopeKind) ||
-              left.unitId.localeCompare(right.unitId) ||
+              left.subjectId.localeCompare(right.subjectId) ||
               left.locale.localeCompare(right.locale) ||
               left.packId.localeCompare(right.packId) ||
               left.version.localeCompare(right.version))
@@ -267,14 +267,14 @@ function createI18nDb(seed: {
         updateMany: vi.fn(async ({ where, data }: {
           where: {
             scopeKind: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
-            unitId: string;
+            subjectId: string;
             locale: string;
           };
           data: { enabled: boolean };
         }) => {
           let count = 0;
           for (const pack of packs) {
-            if (pack.scopeKind === where.scopeKind && pack.subjectId === where.unitId && pack.locale === where.locale) {
+            if (pack.scopeKind === where.scopeKind && pack.subjectId === where.subjectId && pack.locale === where.locale) {
               pack.enabled = data.enabled;
               count += 1;
             }
@@ -284,14 +284,14 @@ function createI18nDb(seed: {
         deleteMany: vi.fn(async ({ where }: {
           where: {
             scopeKind: 'GLOBAL' | 'PROFILE' | 'GROUP' | 'IDENTITY';
-            unitId: string;
+            subjectId: string;
             locale: string;
           };
         }) => {
           const before = packs.length;
           for (let index = packs.length - 1; index >= 0; index -= 1) {
             const pack = packs[index]!;
-            if (pack.scopeKind === where.scopeKind && pack.subjectId === where.unitId && pack.locale === where.locale) {
+            if (pack.scopeKind === where.scopeKind && pack.subjectId === where.subjectId && pack.locale === where.locale) {
               packs.splice(index, 1);
             }
           }

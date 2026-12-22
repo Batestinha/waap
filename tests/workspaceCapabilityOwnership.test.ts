@@ -21,7 +21,7 @@ describe('Workspace activation', () => {
   });
   it('exposes the machine credential only to the connection owner', () => {
     const config = { workspaceConnectorOidcClientSecret: 'fixture', WORKSPACE_CONNECTOR_OIDC_CLIENT_SECRET_FILE: '/fixture' } as AppConfig;
-    expect(pluginDeploymentConfig(config, 'official.integration-manager')).toBe(config);
+    expect(pluginDeploymentConfig(config, 'official.integration-manager')).toEqual({});
     expect(pluginDeploymentConfig(config, owner.pluginId)).toEqual({});
     const legacy = pluginDeploymentConfig(config, 'official.community-events', { dependencies: [{ pluginId: 'official.workspace-connector' }] });
     expect(legacy.workspaceConnectorOidcClientSecret).toBeTruthy();

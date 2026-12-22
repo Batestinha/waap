@@ -1,7 +1,9 @@
+import type { ArchiveHookPluginContext } from '../../../../.cache/official-plugin-tests/send-group-history/node_modules/@wabs/plugin-sdk/dist/archive-hook-plugin';
+import type { PluginOperatorActionContext } from '../../../../.cache/official-plugin-tests/address-book-sync/node_modules/@wabs/plugin-sdk/dist/operator-actions';
 import { enqueuePluginJob } from '../../../../src/platform/jobs/queue';
 import { vi } from 'vitest';
 import type { Logger } from 'pino';
-import { I18nService } from '../../../../src/platform/i18n';
+import { HistoricalI18n as I18nService } from '../../../fixtures/historicalHost';
 import { logger } from '../../../../src/platform/logging/logger';
 import type { PluginManifest } from '../../../../src/platform/pluginRuntime/manifest';
 import type {
@@ -17,7 +19,7 @@ import type {
 import type { StableIdentityAddressResolution } from '../../../../src/platform/identity/identityAddressService';
 import type { BotPlugin } from '../../../../src/platform/pluginRuntime/types';
 import type { CommandRouter, RegisteredCommand } from '../../../../src/adminBot/router/commandRouter';
-import { CommandRouter as Router } from '../../../../src/adminBot/router/commandRouter';
+import { HistoricalRouter as Router } from '../../../fixtures/historicalHost';
 import { parseCommand } from '../../../../src/adminBot/router/commandParser';
 import { MockTransportAdapter, type NormalizedMessage } from '../../../support/transportTypes';
 import { identityAddressResolution, testMessageActor } from '../../../identityAddressTestDouble';
@@ -30,7 +32,8 @@ export function bindHostPluginJobs<T extends object>(context: T, preserveExistin
     ...context, enqueuePluginJob: existing ?? ((input) => {
       const current = bound as typeof bound & JobFixture;
       if (!current.pluginId || !current.queue) throw new Error('Fixture requires a plugin owner and queue');
-      return enqueuePluginJob(current.queue, { ...input, pluginId: current.pluginId });
+      const { scopeId, ...job } = input as typeof input & { scopeId?: string };
+      return enqueuePluginJob(current.queue, { ...job, unitId: job.unitId ?? scopeId, pluginId: current.pluginId });
     }) };
   return bound;
 }
@@ -73,6 +76,26 @@ export class MemoryPluginDataStore implements PluginDataStore {
   }
 }
 
+// The pinned 0.3 hook plugins receive their own manifest, archive and group types.
+type FrozenHooks = ArchiveHookPluginContext & PluginOperatorActionContext;
+export function historicalHookContext(input: Pick<FrozenHooks, 'manifest' | 'pluginId'> &
+  Partial<FrozenHooks> & {
+    config?: Record<string, unknown>;
+    getGroupParticipants?: PluginRuntimeContext['getGroupParticipants'];
+  }): FrozenHooks & { audit: PluginRuntimeContext['audit'] } {
+  const { config, ...overrides } = input;
+  const i18n = new I18nService();
+  i18n.registerDefaultCatalog(i18n.getDefaultLocale(), input.manifest.messageNamespace, input.manifest.defaultMessages);
+  return {
+    logger, i18n, ephemeralStore: new MemoryPluginEphemeralStore(input.pluginId),
+    configFor: vi.fn().mockResolvedValue(config ?? {}),
+    enabledFor: vi.fn().mockResolvedValue(true),
+    resolveIdentityAddress: async wid => identityAddressResolution(wid),
+    ...overrides,
+    audit: { record: vi.fn().mockResolvedValue(undefined) }
+  };
+}
+
 export function runtimeContext(input: {
   pluginId: string;
   manifest: PluginManifest;
@@ -87,6 +110,7 @@ export function runtimeContext(input: {
   commandInventory?: (() => RegisteredCommand[]) | undefined;
   catalog?: PluginRuntimeCatalog | undefined;
   configFor?: PluginRuntimeContext['configFor'] | undefined;
+  coveredGroupsForScope?: PluginRuntimeContext['coveredGroupsForUnit'] | undefined;
   coveredGroupsForUnit?: PluginRuntimeContext['coveredGroupsForUnit'] | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<PluginGroupCapabilities | undefined>) | undefined;
   getGroupParticipants?: PluginRuntimeContext['getGroupParticipants'] | undefined;
@@ -116,6 +140,7 @@ export function runtimeContext(input: {
     ...(input.exportChatArchiveSet ? { exportChatArchiveSet: input.exportChatArchiveSet } : {}),
     ...(input.commandInventory ? { commandInventory: input.commandInventory } : {}),
     ...(input.catalog ? { catalog: input.catalog } : {}),
+    ...(input.coveredGroupsForScope ? { coveredGroupsForScope: input.coveredGroupsForScope } : {}),
     ...(input.coveredGroupsForUnit ? { coveredGroupsForUnit: input.coveredGroupsForUnit } : {}),
     ...(input.botCapabilitiesFor ? { botCapabilitiesFor: input.botCapabilitiesFor } : {}),
     ...(input.getGroupParticipants ? { getGroupParticipants: input.getGroupParticipants } : {}),
@@ -166,6 +191,7 @@ export function commandHarness(
     ephemeralStore,
     configFor: async () => config,
     enabledFor: async () => true,
+    ...{ communityGroupWidForScope: async () => 'community@g.us' },
     communityGroupWidForUnit: async () => 'community@g.us',
     getCurrentBotWid: identityOverrides.getCurrentBotWid ?? (async () => 'bot@mock'),
     resolveIdentityAddress: identityOverrides.resolveIdentityAddress ?? (async (wid) => identityAddressResolution(wid)),
