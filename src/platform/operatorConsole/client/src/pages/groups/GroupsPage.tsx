@@ -15,7 +15,7 @@ import { CollectionPreview } from '../../components/CollectionPreview';
 import type { ReactElement, ReactNode } from 'react';
 import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { DangerRow, EntityRow, sentenceCase } from '../../components/modern';
+import { DangerRow, EntityRow } from '../../components/modern';
 import { Bell, GitBranch, Link2, MessageSquare, Play, Shield, ShieldAlert, Users } from "../../components/ActionSymbols";
 import { Pencil, Plus, Settings, Trash2 } from "#ui/icons";
 import { api, errorMessage, withQueryParams } from '../../api/client';
@@ -205,14 +205,19 @@ function NativeControlsPanel(props: {
     );
   }
   if (!controls.length) return <></>;
-  return <Accordion className="whatsapp-info-editors" sections={controls.map(control => ({
-    key: control.descriptor.id,
-      label: control.descriptor.label,
-      extra: nativeValueLabel(control),
+  return <Accordion className="whatsapp-info-editors" sections={controls.map(control => {
+    const value = nativeValueLabel(control);
+    return {
+      key: control.descriptor.id,
+      label: <span className="native-control-heading">
+        <span>{control.descriptor.label}</span>
+        {value && <bdi className="native-control-value">{value}</bdi>}
+      </span>,
       children: <NativeControlField chatId={props.chatId} runtimeBindingId={props.runtimeBindingId}
         control={control} defaultValue={props.defaults?.[control.descriptor.id]} live={props.live}
         dialogs={props.dialogs} run={props.run} onRetry={props.onRetry} onOperationStarted={props.onOperationStarted} />
-    }))} />;
+    };
+  })} />;
 }
 
 function nativeValueLabel({ currentValue, descriptor }: NativeControlState) {
@@ -220,7 +225,7 @@ function nativeValueLabel({ currentValue, descriptor }: NativeControlState) {
   if (typeof currentValue === 'boolean') return currentValue ? 'On' : 'Off';
   if (typeof currentValue === 'string' || typeof currentValue === 'number') {
     const option = descriptor.schema.enum?.find(option => option.value === String(currentValue))?.label;
-    return option ?? (typeof currentValue === 'string' ? sentenceCase(currentValue) : String(currentValue));
+    return option ?? String(currentValue);
   }
   return 'Unknown';
 }

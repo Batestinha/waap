@@ -206,6 +206,23 @@ function serving(body: any): ChatServing {
         profiles: body.chatId === 'walk-trail@g.us' ? [] : [profile('p-quiet', 'Quiet helper', 'direct')] }] },
       ...(body.chatId === 'walk-sat@g.us' ? [{ ...helpdesk, members: [{ ...helpdesk.members[0]!, profiles: [profile('p-help', 'Helpdesk', 'direct')] }] }] : [])] };
 }
+// Long, mixed-case values catch both overflow and accidental label formatting of user data.
+const communityIdentity = [
+  ['name', 'Community name', 'Walking Club'],
+  ['description', 'Community description', 'Join the walking group at https://example.invalid/AbCdEF0123456789-long_InviteCode']
+].map(([key, label, currentValue], order) => ({
+  descriptor: { id: 'community.' + key, section: 'Community Identity', order, label, description: label,
+    implementation: 'implemented', currentValuePaths: [key], schema: { type: 'string' }, ui: { widget: 'text' } },
+  availability: { visible: true, enabled: true }, currentValue
+}));
+const mainChat = { descriptor: {
+  id: 'plugin.club.mainChat', label: 'Main chat', section: 'Groups', order: 1,
+  description: 'Where the posts from the announcement group can be repeated so everyone can discuss them. Leave empty to use the community’s general chat.',
+  configurable: true, restartRequirement: 'NO_RESTART', sensitivity: { sensitive: false },
+  storage: { kind: 'plugin-profile-config', pluginId: 'club', path: 'mainChat' },
+  schema: { type: 'string' }, ui: { widget: 'entity-picker', label: 'Group', placeholder: 'The general chat WhatsApp made' }
+}, effectiveValue: 'Saturday walks and community announcements', validationWarnings: [] };
+
 function surfaces(chatId: string) {
   const chat = allChats.find(c => c.id === chatId);
   const group = chat?.kind !== 'personal';
@@ -214,6 +231,11 @@ function surfaces(chatId: string) {
   const news = { pluginId: 'official.bot-news', pluginName: 'Bot News' };
   const governor = { pluginId: 'official.community-governor', pluginName: 'Community Governor' };
   return { chatId, runtimeBindingId: 'mara', profileId: 'p-walk',
+    panels: chat?.kind === 'community' ? [{
+      id: 'directory', title: 'Main groups', pluginId: 'club', pluginName: 'Walking club', task: 'groups', placement: 'groups',
+      order: 1, controlIds: [mainChat.descriptor.id], panelIds: [],
+      contexts: [{ key: 'p-walk', label: 'Walking club', profileId: 'p-walk', target: 'community' }]
+    }] : [],
     composerTools: [
       { ...em, id: 'event', contextKey: 'p-walk', label: 'Event from this profile', description: 'Next outing, with place and reminders', icon: 'calendar',
         input: { type: 'object', properties: { day: { type: 'enum', label: 'Day', required: true, enum: [{ value: 'sat', label: 'Saturday 13 Dec' }, { value: 'sun', label: 'Sunday 14 Dec' }] },
@@ -436,6 +458,7 @@ if (composerShot?.startsWith('recorder-')) {
   if (path.includes('/notifications')) return ok({ unread: 0, active: 0, actionable: 0, notifications: [] });
   if (path === '/api/v1/scopes/list') return ok([{ id: 'p-walk', name: 'Walking club' }, { id: 'p-quiet', name: 'Quiet helper' }, { id: 'p-trail', name: 'Trail runners' }]);
   if (path === '/api/v1/scopes/tree') return ok({ roots: [{ id: 'p-walk', name: 'Walking club', kind: 'GROUP', children: [] }] });
+  if (path === '/api/v1/operator-console/controls' && u.searchParams.get('pluginId') === 'club') return ok({ controls: [mainChat] });
   if (path === '/api/v1/scopes/detail') return ok({ id: 'p-walk', name: 'Walking club', kind: 'GROUP' });
   const action = path.startsWith('/api/v1/operator-console/actions/') ? path.split('/').pop() : null;
   if (action === 'crew.inbox') return ok({ result: inbox(body) });
@@ -598,7 +621,7 @@ if (composerShot?.startsWith('recorder-')) {
   if (path === '/api/v1/groups/tree') return ok({ ok: true, groups: [], communities: [], standaloneGroups: [], orphanChildGroups: [], bindings: [], selectedBinding: null, lifecycle: [], historicalRelationships: [] });
   if (path === '/api/v1/groups/walk-root%40g.us/live') return ok({ status: null, metadata: { displayName: 'Walking club' },
     linkedGroups: walking.community.children.map(chat => ({ chatId: chat.id, displayName: chat.title, isCommunityAnnounce: chat.role === 'announcement' })),
-    participants: [], nativeControls: { targetKind: 'community', controls: [], role: { evidence: [] } } });
+    participants: [], nativeControls: { targetKind: 'community', controls: communityIdentity, role: { evidence: [] } } });
   if (path.startsWith('/api/v1/groups/') && path.endsWith('/live')) return ok({ status: null, metadata: { displayName: 'Saturday walks', raw: { description: 'Walks every Saturday. Meeting points in the pinned message.' } },
     participants: Array.from({ length: 88 }, (_, i) => ({ wid: `p${i}@s.whatsapp.net`, identityId: `member-${i}`, isAdmin: i < 3 })),
     capabilities: { botIsMember: true }, nativeControls: { targetKind: 'community_child', controls: [], role: { evidence: [] } } });
