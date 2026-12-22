@@ -48,7 +48,7 @@ if (out)
 
         const workspaceLinks = '#operator-sidebar .workspace-navigation a';
         const workspaceLabels = () => page.$$eval(workspaceLinks, links => links.map(link => link.textContent.trim()));
-        const defaultOrder = ['Operations', 'Chats', 'WhatsApp Remote', 'Accounts & Devices'];
+        const defaultOrder = ['Operations', 'Management Units', 'Accounts & Devices', 'WhatsApp Remote'];
         const expectOrder = labels => page.waitForFunction((selector, expected) =>
             JSON.stringify([...document.querySelectorAll(selector)].map(link => link.textContent.trim())) === JSON.stringify(expected),
         { timeout: 5000 }, workspaceLinks, labels).catch(async () => {
@@ -117,9 +117,9 @@ if (out)
                 assert.deepEqual(await workspaceLabels(), defaultOrder);
                 assert.equal(await page.$('.workspace-drag-handle'), null);
                 await openNavigationPreferences();
-                const chatsGrip = '[aria-label="Drag Chats"]';
-                const neighbourGrip = '[aria-label="Drag WhatsApp Remote"]';
-                const from = await page.$eval(chatsGrip, button => button.getBoundingClientRect().toJSON());
+                const unitsGrip = '[aria-label="Drag Management Units"]';
+                const neighbourGrip = '[aria-label="Drag Accounts & Devices"]';
+                const from = await page.$eval(unitsGrip, button => button.getBoundingClientRect().toJSON());
                 const to = await page.$eval(neighbourGrip, button => button.getBoundingClientRect().toJSON());
                 const neighbourTop = await page.$eval(neighbourGrip, button => button.closest('li').getBoundingClientRect().top);
                 const dragX = from.x + from.width / 2;
@@ -136,13 +136,13 @@ if (out)
                 { timeout: 5000 }, neighbourGrip, neighbourTop);
                 await page.mouse.up();
                 await closeNavigationPreferences();
-                const reordered = ['Operations', 'WhatsApp Remote', 'Chats', 'Accounts & Devices'];
+                const reordered = ['Operations', 'Accounts & Devices', 'Management Units', 'WhatsApp Remote'];
                 await expectOrder(reordered);
                 assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
                 await page.reload({ waitUntil: 'networkidle0' });
                 await expectOrder(reordered);
                 await openNavigationPreferences();
-                await page.focus(chatsGrip);
+                await page.focus(unitsGrip);
                 await page.keyboard.press('Space');
                 await page.waitForSelector('.workspace-nav-row.is-dragging');
                 const neighbourRowTop = await page.$eval(neighbourGrip, button => button.closest('li').getBoundingClientRect().top);
