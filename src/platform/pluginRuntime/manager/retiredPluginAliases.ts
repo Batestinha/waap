@@ -1,7 +1,7 @@
 /**
  * Historical adapter: plugin IDs and job names from before the Workspace split (workspace-connector →
  * integration-manager) and the Moderation merge into Group Administration. Queued and delayed jobs
- * can still carry the old IDs, and a pre-cutover worker must still read new ones during a rollback.
+ * can still carry old IDs. Resolve these on dispatch only.
  * Steady-state host code calls these functions and names no plugin itself.
  */
 import { PluginInstallationStatus, type Prisma } from '@prisma/client';
@@ -16,13 +16,6 @@ const FORMER_GROUP_ADMINISTRATION = 'official.community-admin';
 const ONBOARDING = 'official.onboarding';
 const PIWIGO = 'official.piwigo-gallery';
 const MODERATION_JOBS = ['suspension.end', 'lock.expire'];
-
-/** The plugin ID a newly queued job is written under, readable by both sides of a cutover rollback. */
-export function queuedJobPluginId(pluginId: string, jobName: string): string {
-  if (pluginId === INTEGRATION_MANAGER) return WORKSPACE_CONNECTOR;
-  if ([GROUP_ADMINISTRATION, FORMER_GROUP_ADMINISTRATION].includes(pluginId) && MODERATION_JOBS.includes(jobName)) return MODERATION;
-  return pluginId;
-}
 
 /** The loaded plugin a queued job belongs to, whichever ID it was written under. */
 export function dispatchedJobPluginId(pluginId: string, jobName: string, loaded: (pluginId: string) => boolean): string {

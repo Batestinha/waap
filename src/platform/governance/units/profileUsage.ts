@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { readCrews } from '../crews/crewRegistry';
 
-type Db = Pick<PrismaClient, 'chatProfile' | 'privateChatProfile' | 'runtimeBinding'> & Partial<Pick<PrismaClient, 'botSetting' | 'botRoute' | 'crewProfileRule'>>;
+type Db = Pick<PrismaClient, 'chatProfile' | 'privateChatProfile' | 'runtimeBinding'> & Partial<Pick<PrismaClient, 'crewRoster' | 'botRoute' | 'crewProfileRule'>>;
 
 export interface ProfileUsage {
   botProfileId: string;
@@ -40,7 +40,7 @@ export async function profileUsage(db: Db, botProfileId: string): Promise<Profil
     select: { id: true, displayName: true, account: { select: { displayName: true, bot: { select: { name: true } } } } } }) : [];
   const nameOf = new Map(bindings.map((binding) => [binding.id, binding.account?.bot?.name ?? binding.account?.displayName ?? binding.displayName ?? binding.id]));
   const peopleOf = new Map(privateRows.map((row) => [row.runtimeBindingId, row._count._all]));
-  const settings = db.botSetting && typeof db.botSetting.findUnique === 'function' ? db as Pick<PrismaClient, 'botSetting'> : null;
+  const settings = db.crewRoster && typeof db.crewRoster.findUnique === 'function' ? db as Pick<PrismaClient, 'crewRoster'> : null;
   const crews = settings ? (await readCrews(settings)).crews : [];
   const crewOf = (bindingId: string): { crewId: string; standing: 'employer' | 'worker' | 'solo' } => {
     const crew = crews.find((candidate) => candidate.employerBindingId === bindingId || candidate.workers.some((worker) => worker.bindingId === bindingId));

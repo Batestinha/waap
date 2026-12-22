@@ -100,6 +100,7 @@ module.exports = {
     kind: 'managed_group',
     version: '1.0.0',
     coreApiRange: '>=0.1.0',
+    sdkVersion: '0.4.0',
     messageNamespace: 'vendor.unsafe',
     descriptionKey: 'vendor.unsafe.description',
     defaultMessages: { 'vendor.unsafe.description': 'vendor.unsafe description' },

@@ -15,7 +15,7 @@ const groups = [
 describe('crew units', () => {
   it('lists communities first with their main group first, each crew bot\'s profile per chat, and members once each', async () => {
     const db = {
-      botSetting: { findUnique: vi.fn(async () => ({ valueJson: crews })) },
+      crewRoster: { findUnique: vi.fn(async () => ({ valueJson: crews })) },
       groupRegistry: { findMany: vi.fn(async () => groups) },
       unitChat: { findMany: vi.fn(async () => [
         { chatId: 'root@g.us', origin: 'ROOT', unit: { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'root@g.us' } },
@@ -52,7 +52,7 @@ describe('profile usage', () => {
       { bindingId: 'mag', name: 'MAG', crewId: 'mag', standing: 'solo', privatePeople: 0, chats: [{ chatId: 'g1@g.us', displayName: 'Walkers 1', direct: false, derived: true, acts: true }] }
     ] });
     // With the crew document and the switch: each bot's crew and standing.
-    const settings = { botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'runtime.crews.v1'
+    const settings = { crewRoster: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'runtime.crews.v1'
       ? { valueJson: { version: 1, crews: [{ id: 'crew-mag', employerBindingId: 'mag', workers: [{ bindingId: 'giz', duties: ['standby'], addedAt: '2026-12-01T00:00:00.000Z' }], createdAt: '2026-12-01T00:00:00.000Z' }] } }
       : { valueJson: { enabled: true } }) } };
     const withCrew = await profileUsage({ ...db, ...settings } as never, 'walk');

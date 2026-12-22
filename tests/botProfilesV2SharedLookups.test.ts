@@ -12,7 +12,7 @@ import { chatArchiveScopeName } from '../src/platform/chatArchive/chatArchiveNot
 import { createPluginConsoleContext } from '../src/platform/operatorConsole/pluginConsoleContext';
 import { createPluginContactCapabilities } from '../src/platform/pluginRuntime/runtime/pluginContactCapabilities';
 import { createPluginCommunityOperations } from '../src/platform/pluginRuntime/runtime/pluginCommunityOperations';
-import { assertAssistantScopeUsable } from '../src/platform/nlAssistant/aiRouting';
+import { assertAssistantScopeUsable, assertAssistantProfileUsable } from '../src/platform/nlAssistant/aiRouting';
 
 /*
  * Two bots: A (account acct-a, binding bind-a) set up the "walking" community (its unit has the id of A's Bot Profile)
@@ -88,6 +88,7 @@ function fakeDb(input: { v2: boolean; withoutProfiles?: string[] }) {
   });
   const db = {
     world,
+    runtimeBinding: { findUniqueOrThrow: async () => ({ id: 'bind-b' }) },
     botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
       where.key === 'platform.profiles.v2' ? { valueJson: { enabled: input.v2 } } : null) },
     botProfile: model(() => world.profiles),
@@ -177,24 +178,24 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
 
   it("allows AI for a shared profile, but never for another bot's own defaults", async () => {
     const db = fakeDb({ v2: true });
-    await expect(assertAssistantScopeUsable(db as never, 'walking', 'acct-b')).resolves.toBeUndefined();
-    await expect(assertAssistantScopeUsable(db as never, 'walking-child', 'acct-b')).resolves.toBeUndefined();
-    await expect(assertAssistantScopeUsable(db as never, 'global-a', 'acct-b')).rejects.toThrow('AI scope is unavailable.');
-    await expect(assertAssistantScopeUsable(fakeDb({ v2: false }) as never, 'walking', 'acct-b')).resolves.toBeUndefined();
+    await expect(assertAssistantProfileUsable(db as never, 'walking', 'acct-b')).resolves.toBeUndefined();
+    await expect(assertAssistantProfileUsable(db as never, 'walking-child', 'acct-b')).resolves.toBeUndefined();
+    await expect(assertAssistantProfileUsable(db as never, 'global-a', 'acct-b')).rejects.toThrow('AI profile is unavailable.');
+    await expect(assertAssistantProfileUsable(fakeDb({ v2: false }) as never, 'walking', 'acct-b')).resolves.toBeUndefined();
   });
 
   it('allows AI for a unit through the profiles of its chats (12-14)', async () => {
     // A plugin names its unit: "unit-0123abcd" has no profile row; its chat links "walking" for both bots.
     const db = fakeDb({ v2: true });
     await expect(assertAssistantScopeUsable(db as never, 'unit-0123abcd', 'acct-b')).resolves.toBeUndefined();
-    await expect(assertAssistantScopeUsable(db as never, 'unit-elsewhere', 'acct-b')).resolves.toBeUndefined();
+    await expect(assertAssistantScopeUsable(db as never, 'unit-elsewhere', 'acct-b')).rejects.toThrow('No Bot Profile serves this unit.');
     // A unit none of whose chats has a usable profile, and an unknown id, stay unavailable.
     const bare = fakeDb({ v2: true });
     bare.world.units.push({ id: 'unit-bare', kind: 'GROUP', name: 'Bare', whatsAppAccountId: 'acct-a', rootChatId: 'bare@g.us' });
     bare.world.unitChats.push({ unitId: 'unit-bare', chatId: 'bare@g.us', createdAt: new Date(5) });
     bare.world.groups.push(group('bind-b', 'bare@g.us', null));
-    await expect(assertAssistantScopeUsable(bare as never, 'unit-bare', 'acct-b')).rejects.toThrow('AI scope is unavailable.');
-    await expect(assertAssistantScopeUsable(bare as never, 'no-such-id', 'acct-b')).rejects.toThrow('AI scope is unavailable.');
+    await expect(assertAssistantScopeUsable(bare as never, 'unit-bare', 'acct-b')).rejects.toThrow('No Bot Profile serves this unit.');
+    await expect(assertAssistantScopeUsable(bare as never, 'no-such-id', 'acct-b')).rejects.toThrow('No Bot Profile serves this unit.');
     await expect(assertAssistantScopeUsable(bare as never, null, 'acct-b')).resolves.toBeUndefined();
   });
 
@@ -223,6 +224,7 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
   it('opens plugin console operations on a shared profile and on a unit', async () => {
     const db = fakeDb({ v2: true });
     const { context, close } = createPluginConsoleContext({ db: db as never,
+      unitId: 'unit-0123abcd', profileId: 'walking',
       tool: { target: 'group', profileId: 'walking', targetId: 'choir@g.us', domainId: 'unit-0123abcd' },
       manifest: { pluginId: 'acme.moderation', databases: [] } as never,
       declaration: { operationId: 'acme.moderation.read', authorization: 'operator', access: 'read' } as never,
@@ -235,7 +237,7 @@ describe('Bot Profiles v2: a crew bot in a unit another bot set up', () => {
       await expect(context.profiles.lineage('unit-0123abcd')).resolves.toEqual(['unit-0123abcd']);
       await expect(context.profiles.descendants('walking')).resolves.toEqual(['walking']);
       // A unit that is no profile keeps the time of the profile B uses there.
-      await expect(context.clockFor('unit-0123abcd')).resolves.toMatchObject({ unitId: 'walking', timezone: 'Europe/Lisbon' });
+      await expect(context.clockFor('unit-0123abcd')).resolves.toMatchObject({ unitId: 'unit-0123abcd', timezone: 'Europe/Lisbon' });
       await expect(context.configuration.enabled('unit-0123abcd')).resolves.toBe(true);
       await expect(context.assertUnit('global-a')).rejects.toMatchObject({ statusCode: 404 });
       await expect(context.groups.communityForUnit('global-a')).rejects.toMatchObject({ statusCode: 404 });

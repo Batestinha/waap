@@ -37,7 +37,7 @@ async function identityForChat(db: Db, chatId: string): Promise<string | null> {
   return (await new IdentityAddressService(db).findByWid(chatId))?.id ?? null;
 }
 
-async function membersOf(db: Pick<Db, 'botSetting'>, bindingId: string) {
+async function membersOf(db: Pick<Db, 'crewRoster' | 'botSetting'>, bindingId: string) {
   const membership = crewRoleOf(await readCrews(db), bindingId);
   const crew = membership?.crew;
   return {

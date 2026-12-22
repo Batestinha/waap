@@ -63,7 +63,7 @@ export function rankCrewBots(input: {
     || rendezvous(input.workKey, left).localeCompare(rendezvous(input.workKey, right)));
 }
 
-type CrewWorkDb = AuthorityReader & Pick<PrismaClient, 'botSetting' | 'groupRegistry' | 'crewWorkClaim'>;
+type CrewWorkDb = AuthorityReader & Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'groupRegistry' | 'crewWorkClaim'>;
 
 export interface CrewWorkInput {
   chatId: string;

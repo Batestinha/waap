@@ -4,7 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
 import { assistantAccountModelFactory, FailoverAssistantModel, PrismaAssistantAccountRouteStore, type AssistantAccountRecord } from '../nlAssistant/accounts';
 import { PrismaAssistantBudgetStore } from '../nlAssistant/aiBudget';
-import { assistantAccountContextTokens, assertAssistantScopeUsable, type AssistantLocalityInput } from '../nlAssistant/aiRouting';
+import { assistantAccountContextTokens, assertAssistantScopeUsable, assertAssistantProfileUsable, type AssistantLocalityInput } from '../nlAssistant/aiRouting';
 import { modelCandidates, translationTask } from '../nlAssistant/modelTiers';
 import type { AiModelTier, PluginAiReasoning } from '../../../packages/plugin-sdk/src/ai';
 import { normalizeLocale } from './locale';
@@ -20,6 +20,7 @@ export interface TranslationContext {
   tier?: AiModelTier | undefined;
   reasoning?: PluginAiReasoning | undefined;
   unitId?: string | null | undefined;
+  profileId?: string | null | undefined;
   accountId?: string | undefined;
   localOnly?: boolean | undefined;
   provider?: string | undefined;
@@ -96,7 +97,12 @@ export class RoutedTranslationProvider implements TranslationProvider {
       store, budget: new PrismaAssistantBudgetStore(this.db), createModel: assistantAccountModelFactory(this.config, { subscriptionTimeoutMs: 45_000 }),
       attemptTimeoutMs: 45_000, task: { pluginId: this.context.feature, id: this.context.taskId ?? translationTask.id, tier, reasoning: this.context.reasoning,
         locality: this.context.localOnly ? 'local-only' : 'local-first' },
-      assertScope: () => assertAssistantScopeUsable(this.db, this.context.unitId, this.context.accountId)
+      assertScope: async () => {
+        const { profileId, unitId, accountId } = this.context;
+        if (!profileId) return assertAssistantScopeUsable(this.db, unitId, accountId);
+        if (!accountId || unitId) throw new Error('Choose a single translation target and account.');
+        await assertAssistantProfileUsable(this.db, profileId, accountId);
+      }
     });
     const results: TranslationProviderResult[] = [];
     let batch: LanguagePackTranslationEntry[] = [];

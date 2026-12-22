@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { PluginPackageSourceService } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -44,6 +46,7 @@ export function createPluginDb(): TestPluginDb {
   };
   const db = {
     // The store resolves the account context against crew settings. Fixtures start with no crews.
+    crewRoster: { findUnique: vi.fn(async () => null) },
     botSetting: { findUnique: vi.fn(async () => null) },
     whatsAppAccount: {
       findMany: vi.fn(async () => state.whatsAppAccounts)
@@ -391,6 +394,7 @@ export function createPluginPackage(
   const { runtimeConfigDefaults, ...packageManifestInput } = manifestInput;
   const manifest = {
     schemaVersion: 2,
+    sdkVersion: '0.4.0',
     name: testPluginTitle(packageManifestInput.pluginId),
     author: { name: 'Test Maintainers' },
     description: `${packageManifestInput.pluginId} description`,
@@ -409,6 +413,13 @@ export function createPluginPackage(
     integrations: [],
     ...packageManifestInput
   };
+  const sdk = path.join(root, 'node_modules/@waaps/plugin-sdk');
+  mkdirSync(sdk, { recursive: true });
+  const metadata = JSON.stringify({ name: '@waaps/plugin-sdk', version: manifest.sdkVersion });
+  writeFileSync(path.join(sdk, 'package.json'), metadata);
+  writeFileSync(path.join(root, 'provenance.json'), JSON.stringify({
+    sdk: { version: manifest.sdkVersion, sha256: createHash('sha256').update(metadata).digest('hex') }
+  }));
   writeFileSync(path.join(root, 'wa-plugin.json'), JSON.stringify(manifest, null, 2));
   writeFileSync(path.join(root, 'dist', 'index.js'), runtimePluginSource(manifest, runtimeConfigDefaults ?? {}));
   return root;
@@ -474,6 +485,7 @@ const manifest = ${JSON.stringify({
     pluginId: manifest.pluginId,
     kind: manifest.kind,
     version: manifest.version,
+    sdkVersion: manifest.sdkVersion,
     coreApiRange: manifest.coreApiRange,
     messageNamespace: manifest.messageNamespace,
     descriptionKey: manifest.descriptionKey,
@@ -584,4 +596,17 @@ function matchesWhere(row: Record<string, any>, where: Record<string, any>): boo
     }
   }
   return true;
+}
+
+// Exercise adoption with an immutable archive that the current core can load.
+export async function prepareAdoptionArchive(root: string, pluginId: string, version = '1.0.0') {
+  const source = createPluginPackage(path.join(root, 'source'), { pluginId, version, coreApiRange: '^0.4.0', runtimeConfigDefaults: { enabled: false } });
+  const bytes = readFileSync(createArchiveFromDirectory(source, path.join(root, 'candidate.tgz')));
+  const checksumSha256 = createHash('sha256').update(bytes).digest('hex');
+  const service = new PluginPackageSourceService({
+    installDir: path.join(root, 'installed'), requireChecksum: true,
+    policy: { allowLocalDev: false, allowUnverifiedLoad: false },
+    fetchImpl: async () => new Response(new Uint8Array(bytes))
+  });
+  return service.prepare({ source: { kind: 'archive', uri: 'https://example.invalid/candidate.tgz', checksumSha256 } });
 }

@@ -259,9 +259,10 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     ...z.object({ unitId: z.string().trim().min(1) }).parse(request.params),
     ...z.object({ runtimeBindingId: z.string().trim().min(1) }).parse(request.query)
   });
-  server.get(personalityEndpoint + '/units', request => {
-    const { runtimeBindingId, unitId } = personalityContext(request);
-    return deps.operations.assistantPersonality.units(runtimeBindingId, unitId);
+  server.get('/api/v1/plugins/official.nl-assistant/:profileId/personality/units', request => {
+    const { runtimeBindingId } = z.object({ runtimeBindingId: z.string().trim().min(1) }).parse(request.query);
+    const { profileId } = z.object({ profileId: z.string().trim().min(1) }).parse(request.params);
+    return deps.operations.assistantPersonality.units(runtimeBindingId, profileId);
   });
   server.get(personalityEndpoint, request => {
     const context = personalityContext(request);
@@ -498,6 +499,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
         ...(mutation.auditContext.runtimeBindingId
           ? { runtimeBindingId: mutation.auditContext.runtimeBindingId }
           : {}),
+        ...(mutation.auditContext.profileId ? { profileId: mutation.auditContext.profileId } : {}),
         ...(mutation.auditContext.unitId ? { unitId: mutation.auditContext.unitId } : {})
       });
     }

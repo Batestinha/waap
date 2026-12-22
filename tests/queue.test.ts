@@ -1,3 +1,4 @@
+import { dispatchedJobPluginId } from '../src/platform/pluginRuntime/manager/retiredPluginAliases';
 import { describe, expect, it, vi } from 'vitest';
 import { enqueueJob, enqueuePluginJob, getBotQueueName, JOB_PRIORITIES, type BotJobQueue } from '../src/platform/jobs/queue';
 
@@ -30,4 +31,16 @@ describe('interactive queue priority', () => {
       JOB_PRIORITIES.maintenance
     ]);
   });
+});
+
+it('writes current plugin IDs and can still dispatch delayed jobs with retired IDs', async () => {
+  for (const [pluginId, former, jobName] of [
+    ['official.integration-manager', 'official.workspace-connector', 'sync'],
+    ['official.admin-assistant', 'official.moderation', 'suspension.end']
+  ] as const) {
+    const add = vi.fn();
+    await enqueuePluginJob({ add } as unknown as BotJobQueue, { pluginId, jobName, payload: {} });
+    expect(add.mock.calls[0]?.[1].payload.pluginId).toBe(pluginId);
+    expect(dispatchedJobPluginId(former, jobName, id => id === pluginId)).toBe(pluginId);
+  }
 });

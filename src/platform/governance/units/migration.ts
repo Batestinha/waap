@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { copyProfileIn } from '../../bots/botService';
-import { CREWS_SETTING_KEY, readCrews } from '../crews/crewRegistry';
-import { projectUnit, syncMemberships } from './authority';
+import { CREWS_SETTING_KEY, parseCrewDocument, readCrews } from '../crews/crewRegistry';
+import { projectUnit } from './authority';
 
 type Link = { botId: string; profileId: string; root: boolean };
 type Party = { crewId: string } | { soloBotId: string };
@@ -64,11 +64,14 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
   return db.$transaction(async tx => {
     if (apply) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
     else await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
-    const [schema] = await tx.$queryRaw<{ ready: boolean }[]>`SELECT to_regclass('"UnitAuthority"') IS NOT NULL AS ready`;
+    const [schema] = await tx.$queryRaw<{ ready: boolean; roster: boolean }[]>
+      `SELECT to_regclass('"UnitAuthority"') IS NOT NULL AS ready, to_regclass('"CrewRoster"') IS NOT NULL AS roster`;
     const ready = !!schema?.ready;
-    if (apply && !ready) throw new Error('Apply the additive unit schema first.');
-    const document = await readCrews(tx);
-    const bots = await tx.bot.findMany({ include: { routes: true, units: { where: { kind: 'ACCOUNT' } },
+    if (apply && (!ready || !schema?.roster)) throw new Error('Apply the domain integrity schema first.');
+    // Read-only previews can still run before the roster backfill.
+    const document = schema?.roster ? await readCrews(tx) :
+      parseCrewDocument((await tx.botSetting.findUnique({ where: { key: CREWS_SETTING_KEY } }))?.valueJson);
+    const bots = await tx.bot.findMany({ include: { routes: true, units: { where: { kind: 'ACCOUNT' }, select: { id: true } },
       account: { select: { runtimeBinding: { select: { id: true } } } } } });
     const byBinding = new Map(bots.map(b => [b.account.runtimeBinding?.id, b.id]));
     const crews = document.crews.map(c => ({ id: c.id, shared: !!c.sharedData,
@@ -77,7 +80,8 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
         if (!bot) throw new Error('Review missing crew member.');
         return bot;
       }) }));
-    const pending = await tx.unit.findMany({ where: { ...(ready && { authority: null }), kind: { in: ['GROUP','COMMUNITY'] } }, include: { chats: true } });
+    const pending = await tx.unit.findMany({ where: { ...(ready && { authority: null }), kind: { in: ['GROUP','COMMUNITY'] } },
+      select: { id: true, kind: true, rootChatId: true, whatsAppAccountId: true, chats: true } });
     const groups = await tx.groupRegistry.findMany({ where: { enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
       chatId: { in: pending.flatMap(u => u.chats.map(c => c.chatId)) } }, include: { chatProfiles: true } });
     const personal = await tx.privateChatProfile.findMany({ where: { botProfileId: { not: null } } });
@@ -87,12 +91,12 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
         botId: byBinding.get(g.runtimeBindingId) ?? '', profileId: p.botProfileId,
         root: g.chatId === u.rootChatId || (u.kind === 'GROUP' && chats.size === 1)
       })));
-      return { id: u.id, kind: u.kind, links, leader: bots.find(b => b.whatsAppAccountId === u.whatsAppAccountId)?.id };
+      return { id: u.id, kind: u.kind, identityId: undefined as string | undefined, links, leader: bots.find(b => b.whatsAppAccountId === u.whatsAppAccountId)?.id };
     });
     for (const identityId of new Set(personal.map(p => p.identityId))) {
       const id = 'direct:person:' + identityId;
       if (ready && await tx.unitAuthority.findUnique({ where: { unitId: id } })) continue;
-      rows.push({ id, kind: 'PERSONAL', leader: undefined, links: personal.filter(p => p.identityId === identityId).map(p => ({
+      rows.push({ id, identityId, kind: 'PERSONAL', leader: undefined, links: personal.filter(p => p.identityId === identityId).map(p => ({
         botId: byBinding.get(p.runtimeBindingId) ?? '', profileId: p.botProfileId!, root: true
       })) });
     }
@@ -114,12 +118,12 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
           (owners.has(id) && !roots.has(id)) || (unassigned.has(id) && row.links.length))
         throw new Error('Review must identify one pending community and a single decision.');
     }
-    const plans = rows.map(({ links, id, kind, leader }) => {
+    const plans = rows.map(({ links, id, kind, identityId, leader }) => {
       const root = roots.get(id);
       if (root && (links.some(l => l.root) || !links.some(l => l.profileId === root)))
         throw new Error('Select an existing subgroup profile for a community missing its root.');
       const reviewed = root ? links.map(l => ({ ...l, root: l.profileId === root })) : links;
-      return { id, kind, links, deferred: deferred.has(id), unassigned: unassigned.has(id),
+      return { id, kind, identityId, links, deferred: deferred.has(id), unassigned: unassigned.has(id),
         decision: links.some(l => !l.botId) ? { issue: 'Unknown sender' } : reviewUnit(reviewed, crews, leader, owners.get(id)) };
     });
     const accounts = bots.map(bot => ({ botId: bot.id, units: bot.units.map(u => u.id), routes: bot.routes,
@@ -148,12 +152,11 @@ export async function migrateUnits(db: PrismaClient, apply = false, review: Migr
     if (inactiveAssignments.length) await tx.operationalAssignment.updateMany({
       where: { id: { in: inactiveAssignments.map(r => r.id) } }, data: { active: false, revision: { increment: 1 } }
     });
-    await syncMemberships(tx, document);
-    for (const { id, kind, decision, deferred } of plans) {
+    for (const { id, kind, identityId, decision, deferred } of plans) {
       if (deferred || 'issue' in decision) continue;
       if (kind === 'PERSONAL') {
-        const identity = await tx.waIdentity.findUniqueOrThrow({ where: { id: id.slice('direct:person:'.length) } });
-        await tx.unit.upsert({ where: { id }, create: { id, name: identity.displayName || 'Personal', kind }, update: {} });
+        const identity = await tx.waIdentity.findUniqueOrThrow({ where: { id: identityId! } });
+        await tx.unit.upsert({ where: { id }, create: { id, ownerIdentityId: identity.id, name: identity.displayName || 'Personal', kind }, update: {} });
       }
       await activate(tx, id, decision.party, decision);
     }

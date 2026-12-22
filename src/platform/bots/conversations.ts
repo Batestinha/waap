@@ -103,7 +103,9 @@ export async function dispatchConversation(input: {
   };
   const target = await resolve(true);
   if (!target) return answered || !!token;
-  const personal = target.environment === 'self' || target.unitId === 'direct:person:' + actorId;
+  const personal = target.environment === 'self' || !!await db.unit.findFirst({
+    where: { id: target.unitId, ownerIdentityId: actorId }, select: { id: true }
+  });
   const handlers = input.directAssistant && personal ? [...plugins, input.directAssistant] : plugins;
   const prompt = self && message.replyTo ? await db.botPluginRecord.findUnique({
     where: { botId_unitId_pluginId_key: { botId, unitId: target.unitId, pluginId: '$prompt', key: message.replyTo.messageId } }

@@ -13,7 +13,7 @@ interface Acting { bindingId: string; accountId: string; plugins: string[] }
 function setup(input: { acting: Acting[]; v2?: boolean; document?: unknown; outlook?: Record<string, number> }) {
   const claims = new Map<string, string>();
   const db = {
-    botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
+    crewRoster: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
       where.key === CREWS_SETTING_KEY ? { valueJson: input.document ?? crewDocument() } : null) },
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: { in: string[] } } }) => input.acting
       .filter((row) => where.runtimeBindingId.in.includes(row.bindingId))
@@ -144,7 +144,7 @@ describe('legacy crew distribution properties', () => {
       startingDefault: { chats: [{ chatId: 'g@g.us', botProfileId: 'p1' }], people: [], capturedAt: 'x', capturedBy: 'op', capturedFrom: 'mag' } });
     let stored: unknown = legacy;
     const tx = {
-      botSetting: {
+      crewRoster: {
         findUnique: vi.fn(async () => ({ valueJson: stored })),
         upsert: vi.fn(async ({ create, update }: { create: { valueJson: unknown }; update: { valueJson: unknown } }) => { stored = update.valueJson ?? create.valueJson; })
       },
@@ -162,3 +162,9 @@ describe('legacy crew distribution properties', () => {
     expect(crew.workers).toEqual([expect.objectContaining({ bindingId: 'giz', duties: ['standby', 'privateMessages'] })]);
   });
 });
+
+// Exercise the command API with an in-memory roster. PostgreSQL coverage lives in unitAuthority.
+vi.mock('../src/platform/governance/crews/crewStore', () => ({
+  saveRoster: async (tx: { crewRoster: { upsert: (input: unknown) => Promise<void> } }, valueJson: unknown) =>
+    tx.crewRoster.upsert({ where: { key: CREWS_SETTING_KEY }, create: { valueJson }, update: { valueJson } })
+}));

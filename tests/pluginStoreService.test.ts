@@ -5,12 +5,10 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../src/platform/config/runtimeConfig';
 import { CONSOLE_REGISTRY_CACHE_TTL_MS, PluginStoreService } from '../src/platform/operatorConsole/pluginStoreService';
-import { piwigoGalleryManifest } from '../.cache/official-plugin-tests/piwigo-gallery/src/manifest';
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
 import { PluginRuntimeLoader } from '../src/platform/pluginRuntime/manager/pluginRuntimeLoader';
-import { createArchiveFromDirectory, createPluginDb, createPluginPackage } from './pluginLifecycleTestUtils';
-import { officialPluginInstallation } from './officialPluginInstallationsFixture';
+import { createArchiveFromDirectory, createPluginDb, createPluginPackage, prepareAdoptionArchive } from './pluginLifecycleTestUtils';
 
 const tempDirs: string[] = [];
 const OPERATOR_IDENTITY_ID = 'identity-operator-console';
@@ -292,7 +290,7 @@ describe('PluginStoreService', () => {
     expect(store.pluginInstallations.find((row) => row.pluginId === 'official.piwigo-gallery'))
       .toMatchObject({ status: 'INSTALLED', sourceKind: 'BUNDLED', removedAt: null });
     expect(response.plugins.find((plugin) => plugin.pluginId === 'official.piwigo-gallery'))
-      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: piwigoGalleryManifest.version });
+      .toMatchObject({ installed: true, sourceSummary: 'mixed', latestCompatibleVersion: undefined });
   });
 
   it('keeps a removing installation visible with retry-safe purge metadata', async () => {
@@ -428,7 +426,7 @@ describe('PluginStoreService', () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
     for (const pluginId of ['official.community-events', 'official.piwigo-gallery']) {
-      store.pluginInstallations.push(installedPlugin(pluginId, officialPluginInstallation(pluginId)));
+      store.pluginInstallations.push(await verifiedInstallation(pluginId));
     }
     const load = vi.spyOn(PluginRuntimeLoader.prototype, 'loadInstallation');
     const service = new PluginStoreService(store.db, config({ WAAPS_INDEX_URL: officialCatalogPath() }));
@@ -443,10 +441,10 @@ describe('PluginStoreService', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it('enables an official plugin using its installed signed package manifest', async () => {
+  it('enables an official plugin using its verified archive manifest', async () => {
     const store = createPluginDb();
     addPluginStoreDbModels(store);
-    store.pluginInstallations.push(installedPlugin('official.piwigo-gallery', officialPluginInstallation('official.piwigo-gallery')));
+    store.pluginInstallations.push(await verifiedInstallation('official.piwigo-gallery'));
     const service = new PluginStoreService(store.db, config({
       WAAPS_INDEX_URL: officialCatalogPath()
     }));
@@ -849,6 +847,7 @@ function registryIndex(pluginId: string) {
       trust: 'verified',
       versions: [{
         version: '1.0.0',
+        sdkVersion: '0.4.0',
         coreApiRange: '>=0.1.0',
         source: { kind: 'archive', uri: 'https://plugins.example.test/registry.tgz' },
         checksumSha256: 'b'.repeat(64),
@@ -969,4 +968,13 @@ function tempDir(): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'wa-plugin-store-'));
   tempDirs.push(dir);
   return dir;
+}
+
+async function verifiedInstallation(pluginId: string) {
+  const prepared = await prepareAdoptionArchive(tempDir(), pluginId, '2.0.0');
+  return installedPlugin(pluginId, {
+    version: prepared.packageManifest.version, sourceUri: prepared.sourceUri, sourceKind: prepared.sourceKind,
+    installedPath: prepared.packageDir, checksumSha256: prepared.checksumSha256,
+    trustLevel: prepared.trustLevel, packageManifestJson: prepared.packageManifest
+  });
 }

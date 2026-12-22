@@ -36,7 +36,7 @@ export interface CrewBotIdentity {
   identityIds: string[];
 }
 
-type Db = AuthorityReader & Pick<PrismaClient, 'botSetting' | 'groupRegistry'>;
+type Db = AuthorityReader & Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'groupRegistry'>;
 const CACHE_MS = 30_000;
 
 export class CrewAddressingResolver {

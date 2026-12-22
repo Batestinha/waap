@@ -26,6 +26,7 @@ function fakeDb(input: {
     })
   };
   const db = {
+    crewRoster: botSetting,
     botSetting,
     $executeRaw: vi.fn(async () => 0),
     runtimeBinding: {
@@ -293,3 +294,9 @@ describe('crew roles behind the crew relay', () => {
       .rejects.toThrow('Unknown crew role');
   });
 });
+
+// Exercise the command API with an in-memory roster. PostgreSQL coverage lives in unitAuthority.
+vi.mock('../src/platform/governance/crews/crewStore', () => ({
+  saveRoster: async (tx: { crewRoster: { upsert: (input: unknown) => Promise<void> } }, valueJson: unknown) =>
+    tx.crewRoster.upsert({ where: { key: CREWS_SETTING_KEY }, create: { valueJson }, update: { valueJson } })
+}));

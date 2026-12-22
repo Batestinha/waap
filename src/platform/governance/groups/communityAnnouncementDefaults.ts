@@ -1,17 +1,17 @@
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 
-export async function defaultCommunityAnnouncementGroupWidForUnit(input: {
+export async function defaultCommunityAnnouncementGroupWidForProfile(input: {
   db: PrismaClient;
   runtimeBindingId: string;
-  unitId: string;
+  profileId: string;
 }): Promise<string | undefined> {
-  const communityGroupWid = await communityGroupWidForUnit(input);
+  const communityGroupWid = await communityGroupWidForProfile(input);
   if (!communityGroupWid) {
     return undefined;
   }
   const announcementGroup = await input.db.groupRegistry.findFirst({
     where: {
-      runtimeBindingId: input.runtimeBindingId,
+      runtimeBindingId: input.runtimeBindingId, standsAside: false, whatsAppDeparture: null,
       enrollmentStatus: EnrollmentStatus.ENROLLED,
       communityMetadata: {
         is: {
@@ -26,18 +26,18 @@ export async function defaultCommunityAnnouncementGroupWidForUnit(input: {
   return announcementGroup?.chatId;
 }
 
-async function communityGroupWidForUnit(input: {
+async function communityGroupWidForProfile(input: {
   db: PrismaClient;
   runtimeBindingId: string;
-  unitId: string;
+  profileId: string;
 }): Promise<string | undefined> {
   const policyGroup = await input.db.groupRegistry.findFirst({
     where: {
-      runtimeBindingId: input.runtimeBindingId,
+      runtimeBindingId: input.runtimeBindingId, standsAside: false, whatsAppDeparture: null,
       topologyCoverageGrants: { some: { enabled: true } },
       chatProfiles: {
         some: {
-          botProfileId: input.unitId,
+          botProfileId: input.profileId,
           directlyAttached: true
         }
       }
@@ -50,9 +50,9 @@ async function communityGroupWidForUnit(input: {
   }
   const scopedCommunityGroup = await input.db.groupRegistry.findFirst({
     where: {
-      runtimeBindingId: input.runtimeBindingId,
+      runtimeBindingId: input.runtimeBindingId, standsAside: false, whatsAppDeparture: null,
       chatProfiles: {
-        some: { botProfileId: input.unitId }
+        some: { botProfileId: input.profileId }
       },
       communityMetadata: {
         is: {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryTextTranslationJobStore, TextTranslationQueue, type TextTranslationRunner, type TextTranslationTarget } from '../src/platform/operatorConsole/controlCatalog/textTranslationQueue';
+import { PrismaTextTranslationJobStore, TEXT_TRANSLATION_JOB_TYPE, MemoryTextTranslationJobStore, TextTranslationQueue, type TextTranslationRunner, type TextTranslationTarget } from '../src/platform/operatorConsole/controlCatalog/textTranslationQueue';
 
-const target: TextTranslationTarget = { kind: 'plugin-profile-config', controlId: 'plugin.example.profiles', runtimeBindingId: 'runtime-1', pluginId: 'example', unitId: 'scope-1' };
+const target: TextTranslationTarget = { kind: 'plugin-profile-config', controlId: 'plugin.example.profiles', runtimeBindingId: 'runtime-1', pluginId: 'example', profileId: 'scope-1' };
 
 function harness(run: TextTranslationRunner = async (_target, fieldIds, commit) => commit(fieldIds)) {
   const store = new MemoryTextTranslationJobStore();
@@ -112,4 +112,17 @@ describe('saved text translation queue (12-09)', () => {
     await Promise.all([slow, next]);
     expect(order).toEqual(['save-1', 'save-1 done', 'commit']);
   });
+});
+
+it('resumes saved profile translations across both historical selector names', async () => {
+  const { profileId, ...rest } = target;
+  for (const key of ['scopeId', 'unitId']) {
+    const row = { id: 'old', type: TEXT_TRANSLATION_JOB_TYPE,
+      payloadJson: { target: { ...rest, [key]: profileId }, fieldIds: ['title'], attempts: 0 } };
+    const store = new PrismaTextTranslationJobStore({ jobRecord: {
+      findUnique: async () => row, findMany: async () => [row]
+    } } as never);
+    expect((await store.load('old'))?.target).toEqual(target);
+    expect((await store.pending())[0]?.job.target).toEqual(target);
+  }
 });

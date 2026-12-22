@@ -263,6 +263,8 @@ model WhatsmeowCompanion {
 
 /// Durable actor, independent of the current transport and session.
 model Bot {
+  binding RuntimeBinding @relation(fields: [whatsAppAccountId], references: [whatsAppAccountId], onDelete: Restrict, onUpdate: Restrict, map: "Bot_binding_fkey")
+  pluginRecords BotPluginRecord[]
   memberships CrewMembership[]
   responsibilities UnitAuthority[]
   specialties UnitSpecialist[]
@@ -339,6 +341,9 @@ model BotRoute {
 }
 
 model BotPluginRecord {
+  bot Bot @relation(fields: [botId], references: [id], onDelete: Restrict)
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  namespace PluginNamespace @relation(fields: [pluginId], references: [id], onDelete: Restrict)
   botId String
   unitId String
   pluginId String
@@ -440,6 +445,7 @@ model WhatsAppProviderLink {
 }
 
 model RuntimeBinding {
+  assignedBot Bot?
   id                         String                             @id
   whatsAppAccountId          String                             @unique
   whatsAppSessionId          String
@@ -456,7 +462,7 @@ model RuntimeBinding {
   firstReadyAt               DateTime?
   lastReadyAt                DateTime?
   account                    WhatsAppAccount                    @relation(fields: [whatsAppAccountId], references: [id], onDelete: Cascade)
-  whatsAppSession            WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Cascade)
+  whatsAppSession            WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Restrict)
   config                     RuntimeBindingConfig?
   groups                     GroupRegistry[]
   privateChatProfiles        PrivateChatProfile[]
@@ -610,6 +616,7 @@ model AssistantModelUsage {
 }
 
 model WaIdentity {
+  personalUnit Unit?
   voiceAssignments AssistantVoiceAssignment[]
   assistantPersonalityRooms   AssistantPersonalityRoom[]
   assistantPersonalities      AssistantUnitPersonality[]
@@ -1000,6 +1007,10 @@ model ChatProfile {
 /// level (the former Global profile's roles and overrides). Units made from a Bot Profile of release A keep its id,
 /// so every stored scope_id, archive link and workspace=scope: link stays valid.
 model Unit {
+  ownerIdentityId String? @unique
+  ownerIdentity WaIdentity? @relation(fields: [ownerIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  botRecords BotPluginRecord[]
+  pluginRecords PluginDataRecord[]
   authority UnitAuthority?
   profiles UnitProfile[]
   ownerBotId String?
@@ -1119,6 +1130,8 @@ model PluginCrewReceipt {
 }
 
 model OperationalAssignment {
+  /// Active profile, target and polymorphic route FKs use generated columns in SQL.
+  /// Inactive rows keep the original identifiers for work history.
   id         String   @id @default(cuid())
   targetKind String
   targetId   String
@@ -1725,6 +1738,8 @@ model PluginRegistrySource {
 }
 
 model PluginDataRecord {
+  unit Unit? @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  namespace PluginNamespace @relation(fields: [pluginId], references: [id], onDelete: Restrict)
   id        String   @id @default(cuid())
   pluginId  String
   unitId   String?
@@ -1983,7 +1998,7 @@ model WaMessage {
   albumItemIndex             Int?
   pollId                     String?
   processedAt                DateTime?
-  binding                    RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  binding                    RuntimeBinding           @relation(fields: [runtimeBindingId], references: [id], onDelete: Restrict)
   searchDocument             WaMessageSearchDocument?
   media                      WaMessageMedia[]
   reply                      WaMessageReply?
@@ -2640,12 +2655,23 @@ model StatisticCoverage {
 
 /// Stable membership. Binding-specific coordination duties remain in the crew registry.
 model CrewIdentity {
+  position Int
+  name String?
+  createdAt String
+  createdBy String
+  sharedData Json?
+  startingDefault Json?
   id String @id
   members CrewMembership[]
   responsibilities UnitAuthority[]
 }
 
 model CrewMembership {
+  /// Position zero is the employer. Positions also determine standby priority.
+  position Int
+  duties String[] @default([])
+  addedAt String
+  addedBy String
   crewId String
   crew CrewIdentity @relation(fields: [crewId], references: [id], onDelete: Restrict)
   botId String
@@ -2720,4 +2746,17 @@ view ArchivePeerCopy {
   binding String
   document WaMessageSearchDocument @relation(fields: [documentId], references: [id])
   @@unique([documentId,peerId])
+}
+
+/// Stable across installation upgrades and removal. Includes host-reserved namespaces.
+model PluginNamespace {
+  id String @id
+  botRecords BotPluginRecord[]
+  pluginRecords PluginDataRecord[]
+}
+
+/// Read-only transport representation derived from stable bot memberships.
+view CrewRoster {
+  key String @unique
+  valueJson Json
 }

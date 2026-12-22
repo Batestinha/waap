@@ -43,7 +43,8 @@ const ReadPanel = createContext<(params: Record<string, string>) => void>(() => 
 
 function extensionQuery(context: Record<string, string>) {
   const { target, targetId, consoleExtension, contextKey, memberWid } = context;
-  return target && targetId ? { target, targetId, consoleExtension, contextKey, memberWid, profileId: context.profileId } : {};
+  return target && targetId ? { target, targetId, consoleExtension, contextKey, memberWid, profileId: context.profileId }
+    : context.unitId === '_target' && context.profileId ? { profileId: context.profileId } : {};
 }
 
 export function GenericConsoleView(props: OperatorControlBuilderProps): ReactElement {

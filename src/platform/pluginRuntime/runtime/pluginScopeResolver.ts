@@ -1,6 +1,7 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
+import { serving } from '../../governance/units/authority';
 import { selectedChatProfile, UnitResolver } from '../../governance/units/unitResolver';
 
 export interface ResolvedPluginScope {
@@ -38,14 +39,18 @@ export class PluginScopeResolver {
   private async servingGroupScope(groupWid: string, lifecycle: boolean): Promise<ResolvedPluginScope[]> {
     const group = await this.db.groupRegistry.findUnique({
       where: { runtimeBindingId_chatId: { runtimeBindingId: this.runtimeBindingId, chatId: groupWid } },
-      select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, managementMode: true, standsAside: true,
-        chatProfiles: { select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } }
+      select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, whatsAppDeparture: true, managementMode: true, standsAside: true,
+        chatProfiles: { where: { botProfile: { ownership: null } }, select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } }
     });
     const enrolled = group?.enrollmentStatus === EnrollmentStatus.ENROLLED;
-    if (!group || group.standsAside || (!lifecycle && !enrolled)) return [];
-    const profile = selectedChatProfile(group.chatProfiles);
-    const unitId = profile ? await this.units.unitForChat(groupWid) : null;
-    if (!profile || !unitId) return [];
+    if (!group || group.standsAside || (!lifecycle && (!enrolled || group.whatsAppDeparture))) return [];
+    const unitId = await this.units.unitForChat(groupWid);
+    if (!unitId) return [];
+    const pool = this.db.unitAuthority && await serving(this.db, unitId);
+    const profile = pool
+      ? pool.members.find(member => member.bindingId === this.runtimeBindingId)?.profileId
+      : selectedChatProfile(group.chatProfiles);
+    if (!profile) return [];
     return [{
       unitId,
       botProfileId: profile,

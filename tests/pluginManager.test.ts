@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { historicalListing } from '../src/platform/pluginRuntime/manager/historicalListing';
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -6,8 +8,8 @@ import type { PluginLifecycleContext, BotPlugin } from '../src/platform/pluginRu
 import { PluginManager } from '../src/platform/pluginRuntime/manager/pluginManager';
 import { validatePluginManifest } from '../src/platform/pluginRuntime/manifest';
 import { assistantManifest } from '../.cache/official-plugin-tests/legacy-assistant/manifest';
-import { eventsPlugin } from '../.cache/official-plugin-tests/community-events/src';
-import { createPluginDb } from './pluginLifecycleTestUtils';
+import { eventsManifest } from '../.cache/official-plugin-tests/community-events/src/manifest';
+import { createPluginDb, cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
 
 const TEST_PLUGIN_MANIFESTS = [
   validatePluginManifest({
@@ -161,7 +163,12 @@ describe('PluginManager', () => {
 
   it('refreshes official catalog directory installation metadata during definition sync', async () => {
     const store = createPluginDb();
-    const manifest = eventsPlugin.manifest;
+    const directory = makeTempDir();
+    const archived = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/community-events/wa-plugin.json'), 'utf8'));
+    const metadata = { ...historicalListing(archived) as Record<string, unknown>, schemaVersion: 2,
+      name: 'Community Events', author: { name: 'Test Maintainers' }, dependencies: [], integrations: [] };
+    writeFileSync(path.join(directory, 'wa-plugin.json'), JSON.stringify(metadata));
+    const manifest = { ...eventsManifest, ...metadata } as typeof eventsManifest;
     store.pluginInstallations.push({
       id: 'installation-official-catalog',
       pluginId: manifest.pluginId,
@@ -169,7 +176,7 @@ describe('PluginManager', () => {
       status: 'INSTALLED',
       sourceKind: 'DIRECTORY',
       sourceUri: 'file:///app/src/plugins/official-catalog/community-events',
-      installedPath: path.resolve('.cache/official-plugin-tests/community-events'),
+      installedPath: directory,
       packageName: null,
       checksumSha256: null,
       trustLevel: 'UNSAFE',
@@ -190,7 +197,7 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(store.db, [manifest]);
 
-    await manager.syncDefinitions();
+    try { await manager.syncDefinitions(); } finally { cleanupDir(directory); }
 
     expect(store.pluginInstallations[0]).toMatchObject({
       pluginId: 'official.community-events',
@@ -558,11 +565,11 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          unitId: 'global',
+          profileId: 'global',
           config: { baseUrl: 'https://photos.example.test/' }
         },
         {
-          unitId: 'group',
+          profileId: 'group',
           config: { authMode: 'session_login' }
         }
       ]
@@ -595,7 +602,7 @@ describe('PluginManager', () => {
 
     const configs = await manager.resolveDispatchConfigs({
       pluginIds: ['example.plugin'],
-      unitIds: ['group']
+      profileIds: ['group']
     });
     const entry = configs.get('group')?.get('example.plugin');
 
@@ -609,11 +616,11 @@ describe('PluginManager', () => {
     });
     expect(entry.sources).toEqual([
       {
-        unitId: 'global',
+        profileId: 'global',
         config: { baseUrl: 'https://photos.example.test/' }
       },
       {
-        unitId: 'group',
+        profileId: 'group',
         config: { authMode: 'session_login' }
       }
     ]);
@@ -676,7 +683,7 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          unitId: 'global',
+          profileId: 'global',
           config: {
             acknowledgement: {
               enabled: true,
@@ -685,7 +692,7 @@ describe('PluginManager', () => {
           }
         },
         {
-          unitId: 'group',
+          profileId: 'group',
           config: {
             acknowledgement: {
               text: 'Child ack'
@@ -745,21 +752,21 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          unitId: 'global',
+          profileId: 'global',
           config: { baseUrl: 'https://photos.example.test/', authMode: 'api_key' }
         },
         {
-          unitId: 'group',
+          profileId: 'group',
           config: { defaultCloseMinutes: 30 }
         },
         {
           identityId: 'identity-1',
-          unitId: null,
+          profileId: null,
           config: { authMode: 'session_login' }
         },
         {
           identityId: 'identity-1',
-          unitId: 'group',
+          profileId: 'group',
           config: { defaultCloseMinutes: 10 }
         }
       ]
@@ -826,11 +833,11 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          unitId: 'global'
+          profileId: 'global'
         },
         {
           identityId: 'identity-1',
-          unitId: 'group'
+          profileId: 'group'
         }
       ]
     });
@@ -919,7 +926,7 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          unitId: 'global',
+          profileId: 'global',
           config: { authMode: 'api_key' }
         }
       ]
@@ -956,7 +963,7 @@ describe('PluginManager', () => {
     )).resolves.toMatchObject({
       kind: 'updated',
       pluginId: 'example.plugin',
-      unitId: 'group',
+      profileId: 'group',
       identityId: 'identity-1',
       updatedKeys: ['defaultCloseMinutes']
     });
@@ -972,7 +979,7 @@ describe('PluginManager', () => {
     expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         actorIdentityId: 'identity-admin',
-        unitId: 'group',
+        metadataJson: expect.objectContaining({ profileId: 'group' }),
         action: 'plugin.identity_config.updated'
       })
     }));
@@ -1013,7 +1020,7 @@ describe('PluginManager', () => {
     );
   });
 
-  it('includes inherited community scope config only while inherited coverage exists', async () => {
+  it('keeps profile settings independent of historical community coverage', async () => {
     const db = createDb({
       scopes: {
         global: null,
@@ -1048,22 +1055,10 @@ describe('PluginManager', () => {
     });
     const manager = new PluginManager(db, TEST_PLUGIN_MANIFESTS);
 
-    await expect(manager.isEnabled('example.plugin', 'group')).resolves.toBe(true);
+    await expect(manager.isEnabled('example.plugin', 'group')).resolves.toBe(false);
     await expect(manager.resolveConfig('example.plugin', 'group')).resolves.toEqual({
-      config: {
-        defaultCloseMinutes: 30,
-        authMode: 'session_login'
-      },
-      sources: [
-        {
-          unitId: 'community',
-          config: { defaultCloseMinutes: 30, authMode: 'api_key' }
-        },
-        {
-          unitId: 'group',
-          config: { authMode: 'session_login' }
-        }
-      ]
+      config: { authMode: 'session_login' },
+      sources: [{ profileId: 'group', config: { authMode: 'session_login' } }]
     });
 
     const child = db.__groups.find((group) => group.chatId === 'child@g.us');
@@ -1079,7 +1074,7 @@ describe('PluginManager', () => {
       },
       sources: [
         {
-          unitId: 'group',
+          profileId: 'group',
           config: { authMode: 'session_login' }
         }
       ]

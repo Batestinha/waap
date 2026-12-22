@@ -669,7 +669,7 @@ export class I18nService {
         const config = structuredClone(candidate);
         await translateMissingConfiguredLocale({ config, namespace: row.pluginId, locale: normalizedLocale,
           defaults: defaults.success ? defaults.data : undefined,
-          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: row.pluginId, accountId: this.whatsAppAccountId, unitId: row.botProfileId }) });
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: row.pluginId, accountId: this.whatsAppAccountId, profileId: row.botProfileId }) });
         const parsed = schema.parse(config);
         translated.push({ id: row.id, updatedAt: row.updatedAt, configJson: parsed as Prisma.InputJsonObject });
       }
@@ -682,14 +682,14 @@ export class I18nService {
       } });
       for (const row of rows) {
         const saved = savedMessageCatalogSchema.parse(row.valueJson);
-        if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.unitId)) throw new Error('Saved message catalog ownership mismatch.');
+        if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.profileId)) throw new Error('Saved message catalog ownership mismatch.');
         const seeds = this.defaultCatalogs.filter(entry => entry.namespace === saved.messages.namespace);
         const defaults = seeds.some(entry => entry.locale === 'en')
           ? { messages: seedMessageCatalog(saved.messages.namespace, Object.fromEntries(seeds.map(entry => [entry.locale, entry.catalog]))) }
           : undefined;
         const changed = await translateMissingConfiguredLocale({ config: { messages: saved.messages }, namespace: saved.messages.namespace,
           locale: normalizedLocale, defaults,
-          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: saved.messages.namespace, accountId: this.whatsAppAccountId, unitId: saved.unitId }) });
+          provider: async () => this.options.translationProvider ?? configuredTextTranslationProvider(db, loadConfig(), { feature: saved.messages.namespace, accountId: this.whatsAppAccountId, profileId: saved.profileId }) });
         if (changed) translatedCatalogs.push({ id: row.id, updatedAt: row.updatedAt, valueJson: saved as unknown as Prisma.InputJsonObject });
       }
     }
@@ -1123,10 +1123,10 @@ export class I18nService {
     for (const unitId of scopes) this.savedCatalogs.set(unitId, new Map());
     for (const row of rows) {
       const saved = savedMessageCatalogSchema.parse(row.valueJson);
-      if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.unitId) || !scopes.includes(saved.unitId ?? '')) {
+      if (row.key !== messageCatalogSettingKey(saved.messages.namespace, saved.profileId) || !scopes.includes(saved.profileId ?? '')) {
         throw new Error('Saved message catalog ownership mismatch.');
       }
-      this.savedCatalogs.get(saved.unitId ?? '')!.set(saved.messages.namespace, saved.messages);
+      this.savedCatalogs.get(saved.profileId ?? '')!.set(saved.messages.namespace, saved.messages);
     }
   }
 

@@ -31,7 +31,7 @@ export interface CrewReservationMarker {
   reservedAt: string;
 }
 
-type Db = Partial<Pick<PrismaClient, 'unitAuthority'>> & Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'runtimeSetting' | 'waMessage' | 'outboxMessage'>;
+type Db = Partial<Pick<PrismaClient, 'unitAuthority'>> & Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding' | 'runtimeSetting' | 'waMessage' | 'outboxMessage'>;
 
 interface Member { bindingId: string; accountId: string }
 

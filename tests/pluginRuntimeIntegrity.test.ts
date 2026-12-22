@@ -48,7 +48,9 @@ describe('installed package verification before runtime import', () => {
     const { installation, loader } = await fixture();
     await expect(loader.loadInstallation({ ...installation, packageManifestJson: { ...installation.packageManifestJson, name: 'Changed controls owner' } }))
       .rejects.toThrow('package metadata changed');
-    await expect(loader.loadInstallation({ ...installation, version: '2.0.0' })).rejects.toThrow('identity differs');
+    await expect(loader.loadInstallation({ ...installation, version: '2.0.0' })).rejects.toThrow('SDK build evidence missing or inconsistent');
+    await expect(loader.loadInstallation({ ...installation, packageManifestJson: { ...installation.packageManifestJson, version: '2.0.0' } }))
+      .rejects.toThrow('identity differs');
     await expect(loader.loadInstallation({ ...installation, checksumSha256: '1'.repeat(64) })).rejects.toThrow('artifact identity');
   });
 

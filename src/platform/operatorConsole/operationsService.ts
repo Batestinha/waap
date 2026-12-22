@@ -28,7 +28,7 @@ import type { ChatComposerOptions, ConsoleToolContext } from '../../../packages/
 import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
 import { chatComposerDraftResultSchema, chatComposerOptionsSchema, chatSettingsSummarySchema, consoleExtensionTargetSchema } from '../../../packages/plugin-sdk/src/console-extensions';
-import { pluginExtensionTargets, resolvePluginExtensionInvocation } from './pluginExtensionContext';
+import { resolveSettingsPanel, pluginExtensionTargets, resolvePluginExtensionInvocation } from './pluginExtensionContext';
 import { retryLanguageRevision, rollbackLanguageRevision, scheduleLanguageRevisions } from '../i18n/languagePackRevisions';
 import { createJobQueue as createLanguageJobQueue } from '../jobs/queue';
 import { StatisticsService } from '../statistics/service';
@@ -3249,7 +3249,7 @@ export class OperatorConsoleOperationsService {
     const scope = languageScope(input.scope);
     return {
       provider: new RoutedTranslationProvider(this.db, this.configForRuntime(context), { feature: PACK_TRANSLATION_TASK,
-        accountId: context.whatsAppAccountId, unitId: scope.kind === 'PROFILE' ? scope.subjectId : undefined,
+        accountId: context.whatsAppAccountId, profileId: scope.kind === 'PROFILE' ? scope.subjectId : undefined,
         localOnly: scope.kind === 'GROUP' || scope.kind === 'IDENTITY', provider: input.provider, model: input.translationModel }),
       sourceLocale: input.sourceLocale, translateExisting: input.translateExisting,
       translateStale: input.translateStale, batchSize: input.translationBatchSize
@@ -4753,14 +4753,16 @@ export class OperatorConsoleOperationsService {
       ? await resolvePluginExtensionInvocation(this.db, runtime, pluginId, operationId.slice(pluginId.length + 1), fields, profileId => loaded.manager.isEnabled(pluginId, profileId))
       : null;
     const tool = toolContext ?? invocation?.toolContext;
+    const panel = !tool && fields?.unitId === '_target' && authorization === 'operator'
+      ? await resolveSettingsPanel(this.db, runtime.runtimeBindingId, fields) : undefined;
     const unitId = tool
       ? tool.unitId ?? (['group', 'community', 'person'].includes(tool.target) ? tool.domainId : undefined)
-      : typeof fields?.unitId === 'string' ? fields.unitId : undefined;
-    const profileId = tool?.profileId ?? (unitId
+      : panel?.unitId ?? (typeof fields?.unitId === 'string' ? fields.unitId : undefined);
+    const profileId = tool?.profileId ?? panel?.profileId ?? (unitId
       ? await new UnitResolver(this.db, runtime.runtimeBindingId).profileForUnit(unitId) ?? undefined : undefined);
     const bound = { unitId, profileId };
     return executePluginConsoleOperation({ plugin: loaded.source.plugin,
-      operationId, authorization, access, payload: invocation?.payload ?? payload,
+      operationId, authorization, access, payload: invocation?.payload ?? panel?.payload ?? payload,
       createContext: async declaration => createPluginConsoleContext({
         tool, ...bound,
         db: this.db, manifest: loaded.source.plugin.manifest, declaration, runtime,
@@ -4979,21 +4981,26 @@ export class OperatorConsoleOperationsService {
     plane: string;
     storageKind: string;
     runtimeBindingId?: string | undefined;
+    profileId?: string | undefined;
     unitId?: string | undefined;
     clear: boolean;
     sensitive: boolean;
   }): Promise<void> {
     const actorIdentityId = await this.ensureOperatorConsoleActorIdentityId();
+    const unitId = input.profileId
+      ? (await this.db.unitProfile.findUnique({ where: { profileId: input.profileId }, select: { unitId: true } }))?.unitId
+      : input.unitId;
     await new PrismaAuditLogger(this.db).record({
       actorIdentityId,
-      ...(input.unitId ? { unitId: input.unitId } : {}),
+      ...(unitId ? { unitId } : {}),
       action: input.auditAction,
       targetJson: {
         controlId: input.controlId,
         plane: input.plane,
         storageKind: input.storageKind,
         runtimeBindingId: input.runtimeBindingId ?? null,
-        unitId: input.unitId ?? null
+        ...(input.profileId ? { profileId: input.profileId } : {}),
+        unitId: unitId ?? null
       },
       metadataJson: {
         source: 'operator-console',

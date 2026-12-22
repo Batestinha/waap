@@ -17,6 +17,7 @@ const bot = (bindingId: string, name: string, standing: string, extra: Record<st
 
 function db(overrides: Record<string, unknown> = {}) {
   return {
+    crewRoster: { findUnique: async () => ({ valueJson: crews }) },
     botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'runtime.crews.v1' ? { valueJson: crews } : null),
       findMany: vi.fn(async () => []) },
     runtimeBinding: {

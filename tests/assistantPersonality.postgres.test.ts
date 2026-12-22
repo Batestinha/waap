@@ -20,11 +20,15 @@ const url = process.env.WABP_PERSONALITY_TEST_DATABASE_URL;
 describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
   const db = new PrismaClient({ datasourceUrl: url ?? 'postgresql://unused@localhost:1/unused' });
   const members: string[] = [];
-  const created: { account: string; identity: string }[] = [];
+  const created: { account: string; identity: string; binding: string }[] = [];
   const model = new DeterministicAssistantModel();
   const config = parseAssistantConfig({ enabled: true });
   afterAll(async () => {
     for (const row of created) {
+      await db.waMessage.deleteMany({ where: { runtimeBindingId: row.binding } });
+      await db.assistantUnitPersonality.deleteMany({ where: { ownerBot: { whatsAppAccountId: row.account } } });
+      await db.bot.deleteMany({ where: { whatsAppAccountId: row.account } });
+      await db.runtimeBinding.deleteMany({ where: { whatsAppAccountId: row.account } });
       await db.whatsAppAccount.deleteMany({ where: { id: row.account } });
       await db.waIdentity.deleteMany({ where: { id: row.identity } });
     }
@@ -36,7 +40,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const id = randomUUID();
     const bot = await db.waIdentity.create({ data: { wid: id+'@c.us' } });
     const account = await db.whatsAppAccount.create({ data: { identityId: bot.id } });
-    created.push({ account: account.id, identity: bot.id });
+    created.push({ account: account.id, identity: bot.id, binding: id });
     const session = await db.whatsAppSession.create({ data: { id, whatsAppAccountId: account.id, localAuthPath: '' } });
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: account.id, whatsAppSessionId: session.id } });
     const persistent = await db.bot.create({ data: { name: 'Test bot', whatsAppAccountId: account.id } });
@@ -131,7 +135,8 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     return { jobs, message };
   }
   async function reply(store: AssistantPersonalityStore, a: PersonalityAddress, text: string, memberId?: string) {
-    return personalizeReply({ store, botIdentityId: a.botIdentityId, unitId: a.unitId,
+    // The frozen pre-adoption assistant names its unit argument scopeId.
+    return personalizeReply({ store, botIdentityId: a.botIdentityId, scopeId: a.unitId,
       audience: memberId ? { memberIdentityId: memberId } : { groupWid: a.groupWid }, model, config,
       question: 'Where do we stand?', result: { kind: 'final', text, history: [] } });
   }

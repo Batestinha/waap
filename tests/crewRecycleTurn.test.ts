@@ -38,6 +38,7 @@ function crewDb(workers: Array<{ bindingId: string; duties: string[] }> = [{ bin
   return {
     settings,
     activations,
+    crewRoster: { findUnique: vi.fn(async () => ({ valueJson: settings.get(CREWS_SETTING_KEY) })) },
     botSetting: {
       findUnique: vi.fn(async ({ where }: { where: { key: string } }) => (settings.has(where.key) ? { key: where.key, valueJson: settings.get(where.key) } : null)),
       findMany: vi.fn(async ({ where }: { where: { key: { in: string[] } } }) =>
