@@ -1,3 +1,4 @@
+import { stagingWorker } from '../worker/channel';
 import { DBOS } from '@dbos-inc/dbos-sdk';
 import type { OperationalAssignments, OperationalRoute } from '../../governance/crews/operationalAssignments';
 import { operationalArchiveReference, type OperationalRecovery } from '../../governance/crews/operationalWorkRecovery';
@@ -424,6 +425,7 @@ export class PluginEventDispatcher {
             reason: error instanceof Error ? error.message : String(error)
           }
         });
+        if (stagingWorker) throw error;
       }
     }
   }

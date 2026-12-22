@@ -1,3 +1,4 @@
+import { workerChannel } from '../pluginRuntime/worker/channel';
 import { randomUUID } from 'node:crypto';
 import { DBOS, DBOSClient, type WorkflowStatus } from '@dbos-inc/dbos-sdk';
 import { prisma } from '../db/prisma';
@@ -85,6 +86,7 @@ export function durableSystemDatabaseUrl(env: NodeJS.ProcessEnv = process.env): 
 let schemaReady: Promise<void> | undefined;
 /** Creates or migrates the system database once per process, one process at a time (DBOS migrations race). */
 export function ensureDurableSchema(): Promise<void> {
+  if (workerChannel) return Promise.resolve(); // the supervisor has launched DBOS before forking
   schemaReady ??= prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtext('wabp.dbos.migrate'))`);
     await DBOS.migrate(durableSystemDatabaseUrl());
@@ -296,6 +298,7 @@ void jobWorkflow;
  * is recorded, so a recovered job does not run a finished step again.
  */
 export function runJobStep<T>(job: QueuedJob, fn: (attempt: number) => Promise<T>): Promise<T> {
+  if (workerChannel) return fn(job.attemptsMade + 1); // parent owns runStep and its retry loop
   const attempts = Math.max(1, job.opts.attempts ?? 1);
   let attempt = 0;
   return DBOS.runStep(async () => {
@@ -307,6 +310,7 @@ export function runJobStep<T>(job: QueuedJob, fn: (attempt: number) => Promise<T
 
 /** Adds the job again to run at `at` (rate limit or pace): a new workflow, so the queue slot is free meanwhile. */
 export async function deferJob(queue: DurableJobQueue, job: QueuedJob, at: number): Promise<void> {
+  if (workerChannel) { deferredJobs.set(job, at); return; }
   const deferrals = (job.opts.deferrals ?? 0) + 1;
   await DBOS.runStep(async () => {
     const client = await durableClient();
@@ -337,6 +341,7 @@ let launchedQueues: string[] = [];
 
 /** Launches DBOS for a runtime: recovers its unfinished jobs and listens to its queues only. */
 export function launchDurableJobs(input: { executorId: string; queues: string[] }): Promise<void> {
+  if (workerChannel) return Promise.resolve();
   launched ??= (async () => {
     await ensureDurableSchema();
     launchedQueues = input.queues;
@@ -357,11 +362,31 @@ export function interactiveWorkRunning(): boolean {
 }
 
 export function durableJobsLaunched(): boolean {
-  return launched !== undefined;
+  return Boolean(workerChannel) || launched !== undefined;
 }
+
+const deferredJobs = new WeakMap<QueuedJob, number>();
+const registrations: Array<[string, DurableWorkerOptions]> = [];
+export function registeredQueues() { return registrations; }
+
+if (workerChannel) workerChannel.handle('job', async (job: QueuedJob) => {
+  const local = workers.get(baseQueueName(job.queueName));
+  if (!local) throw new Error('Queue unavailable in this worker');
+  job.getState = async () => 'active';
+  job.remove = async () => { throw new Error('A running job can not be removed.'); };
+  await local.handler(job);
+  return deferredJobs.get(job);
+});
 
 /** Starts running a queue's jobs in this process. */
 export async function startDurableWorker(queue: DurableJobQueue, handler: JobHandler, options: DurableWorkerOptions): Promise<{ close(): Promise<void> }> {
+  if (workerChannel) {
+    const { interactiveActive, ...settings } = options;
+    interactiveProbe ??= interactiveActive;
+    registrations.push([queue.name, settings]);
+    workers.set(queue.name, { handler, maintenance: Boolean(options.maintenance) });
+    return { close: async () => { workers.delete(queue.name); } };
+  }
   if (!launched) throw new Error('Durable job queues are not launched in this process.');
   await launched;
   if (!launchedQueues.includes(queue.name)) throw new Error(`This process does not listen to ${queue.name}.`);

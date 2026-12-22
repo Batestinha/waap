@@ -1,3 +1,6 @@
+import { workerChannel, stagingWorker } from '../pluginRuntime/worker/channel';
+import { supervise } from '../pluginRuntime/worker/supervisor';
+import { workerTransport } from '../transport/pluginWorkerTransport';
 import { createRedisChatEventPublisher } from '../chatEvents/chatEvents';
 import { recoverHistory } from '../chatArchive/historyRecovery';
 import { OperationalAssignments } from '../governance/crews/operationalAssignments';
@@ -112,7 +115,7 @@ async function main(): Promise<void> {
   const privateChatAliases = persistedPrivateChatAliases(identityAddresses);
   // Set once the plugins are loaded (below): whether a loaded plugin declares queue priority (pluginQueuePriority.ts).
   let declaresQueuePriority: ((pluginId: string) => boolean) | undefined;
-  const runtimeTransport = createRuntimeTransport(config, {
+  const runtimeTransport = workerChannel ? workerTransport(workerChannel) : createRuntimeTransport(config, {
     restrictionDb: prisma,
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
     identityAddresses,
@@ -125,6 +128,10 @@ async function main(): Promise<void> {
     privateChatAliases
   });
   identityAddresses.bindSource(runtimeTransport);
+  if (!workerChannel && process.env.WAAP_PLUGIN_WORKERS === '1') {
+    return supervise({ entry: __filename, config, db: prisma, transport: runtimeTransport,
+      activate: priority => { declaresQueuePriority = id => priority.has(id); } });
+  }
   // Classified command conversations announce a private handoff before any private send.
   const transport: TransportAdapter = withPromotionPolicy(() => deliveryEvents, commandConversationTransport(bindMessageSlotDelivery(createChatArchiveTransport(
     runtimeTransport,
@@ -146,11 +153,11 @@ async function main(): Promise<void> {
     new PrismaAuditLogger(prisma),
     identityAddresses
   );
-  await migrateOfficialPluginIds(prisma, {
+  if (!stagingWorker) await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
   });
-  await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
+  if (!stagingWorker) await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
   await i18n.loadInstalledLanguagePacks();
   const activePluginRuntime = await PluginRuntimeActivationSession.begin({
     db: prisma,
@@ -163,10 +170,12 @@ async function main(): Promise<void> {
   startupPluginRuntimeActivation = activePluginRuntime;
 
   const pluginRuntime = await new PluginRuntimeLoader({
+    failOnLoadError: stagingWorker,
     db: prisma,
     bundledPlugins: BUNDLED_PLUGIN_SOURCES,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
+
   for (const plugin of pluginRuntime.plugins) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), plugin.manifest.messageNamespace, plugin.manifest.defaultMessages);
   }
@@ -189,7 +198,7 @@ async function main(): Promise<void> {
     }
   );
   declaresQueuePriority = (pluginId) => Boolean(pluginManager.getManifest(pluginId)?.queuePriority);
-  await pluginManager.prepareSourceBackedDatabases();
+  if (!stagingWorker) await pluginManager.prepareSourceBackedDatabases();
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
   const scopeSettings = new PluginUnitSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
@@ -222,7 +231,7 @@ async function main(): Promise<void> {
   const queue = createJobQueue(config);
   // 12-09: a deferred plugin action replays only while no later action changed the same thing (actionIntents.ts).
   const actionIntents = createRedisActionIntents(config.REDIS_URL);
-  await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
+  if (!stagingWorker) await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const assistantContinuationQueue = createAssistantContinuationQueue(config);
   const outboxQueue = createOutboxDeliveryQueue(config);
   await launchDurableJobs({
@@ -568,6 +577,7 @@ async function main(): Promise<void> {
     );
   }
   verifiedBotIdentityId = accountMatch.identityId;
+  if (stagingWorker) await pluginManager.prepareSourceBackedDatabases();
   const ownedDataReconciliation = await reconcilePluginOwnedDataAtRuntimeStartup({
     db: prisma,
     transport,
@@ -577,18 +587,23 @@ async function main(): Promise<void> {
   });
   logger.info(ownedDataReconciliation, 'Plugin-owned data startup reconciliation completed');
   await pluginEvents.initialize();
-  const recoveredInteractiveBurst = await outbox.recoverDeliveryFairness();
-  const startupRecovery = await recoverStartupJobs(
-    queue,
-    outboxQueue,
-    outbox,
-    prisma,
-    config.RUNTIME_BINDING_ID,
-    assistantContinuationQueue
-  );
-  logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
-  logger.info(startupRecovery, 'Startup job recovery completed');
-  await handleTransportReady(accountMatch.accountWid);
+  if (!stagingWorker) {
+    const recoveredInteractiveBurst = await outbox.recoverDeliveryFairness();
+    const startupRecovery = await recoverStartupJobs(
+      queue,
+      outboxQueue,
+      outbox,
+      prisma,
+      config.RUNTIME_BINDING_ID,
+      assistantContinuationQueue
+    );
+    logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
+    logger.info(startupRecovery, 'Startup job recovery completed');
+  }
+  if (stagingWorker) {
+    flowEngine.markTransportReady();
+    await pluginManager.syncDefinitions();
+  } else await handleTransportReady(accountMatch.accountWid);
 
   const outboxWorker = await createOutboxDeliveryWorker(config, {
     transport,
@@ -690,5 +705,6 @@ void main().catch(async (error) => {
     });
   }
   logger.error({ error }, 'Worker failed');
+  if (workerChannel) process.exit(1);
   process.exitCode = 1;
 });

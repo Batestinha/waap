@@ -154,6 +154,7 @@ import {
   TransportProviderUnavailableError,
   TransportRateLimitError,
   TransportIngressClosedError,
+  PluginHandlerInterrupted,
   TransportSendConstraintExpiredError
 } from './transportErrors';
 import type { ResolveSendQuote } from './sendQuote';
@@ -2857,6 +2858,11 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
       }
     } catch (error) {
       if (error instanceof TransportIngressClosedError) return;
+      if (error instanceof PluginHandlerInterrupted) {
+        logger.error({ error }, 'Worker interrupted during volatile delivery');
+        await this.recordWatchdogIncident('handler_failed', 'worker_interrupted');
+        return;
+      }
       this.streamHalted = true;
       await this.requestRuntimeRestart('handler_failed');
     } finally {
@@ -2916,11 +2922,13 @@ export class WhatsmeowRpcAdapter implements TransportAdapter {
         return false;
       }
       if (!started) throw error;
-      this.streamHalted = true;
+      const interrupted = error instanceof PluginHandlerInterrupted;
+      if (!interrupted) this.streamHalted = true;
       await this.request('POST', '/v1/messages/review', {
         deliveryId,
         reason: error instanceof Error ? error.message : String(error)
       }, 10_000).catch((reviewError) => logger.error({ reviewError, deliveryId }, 'Unable to flag uncertain message for review'));
+      if (interrupted) return true; // leave ambiguous sends for review, the supervisor recovers the worker
       await this.requestRuntimeRestart('handler_failed');
       return false;
     } finally {

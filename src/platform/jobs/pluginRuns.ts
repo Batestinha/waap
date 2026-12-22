@@ -1,3 +1,5 @@
+import { workerChannel } from '../pluginRuntime/worker/channel';
+import { runFunction } from '../pluginRuntime/worker/durable';
 import { AsyncResource } from 'node:async_hooks';
 import { DBOS, type WorkflowStatus } from '@dbos-inc/dbos-sdk';
 import type {
@@ -56,6 +58,33 @@ export function registerPluginDurableFunctions(pluginId: string, declared: Plugi
 
 export function clearPluginDurableFunctions(pluginId?: string): void {
   for (const key of [...functions.keys()]) if (!pluginId || key.startsWith(`${pluginId}\u0000`)) functions.delete(key);
+}
+
+export function registeredFunctions() {
+  return [...functions.keys()].map(key => key.split('\u0000') as [string, string]);
+}
+
+/** Never strand an in-flight workflow when a handler disappears from the next generation. */
+export async function assertOpenFunctionsRetained(next: Array<[string, string]>): Promise<void> {
+  const retained = new Set(next.map(([pluginId, name]) => functionKey(pluginId, name)));
+  for (const [pluginId, name] of registeredFunctions()) {
+    if (retained.has(functionKey(pluginId, name))) continue;
+    const client = await durableClient();
+    const [open] = await client.listWorkflows({
+      workflow_id_prefix: `p:${pluginId}:${name}:`, status: OPEN_STATUSES as never,
+      limit: 1, loadInput: false, loadOutput: false
+    });
+    if (open) throw new Error(`Waiting for open runs of ${pluginId} / ${name} to finish`);
+  }
+}
+
+if (workerChannel) {
+  const channel = workerChannel;
+  channel.handle('function', (pluginId: string, name: string, info, input, history) => {
+    const fn = functions.get(functionKey(pluginId, name));
+    if (!fn) throw new Error('Durable function unavailable in this worker');
+    return runFunction(channel, fn as DurableFunction, info, input, history);
+  });
 }
 
 async function functionFor(pluginId: string, name: string): Promise<DurableFunction<never>> {
@@ -134,6 +163,7 @@ const detached = new AsyncResource('wabp.plugin.call');
 let listeningQueue: string | undefined;
 /** Starts running plugin runs of this runtime's queue (after launchDurableJobs listed it). */
 export async function startPluginRuns(bindingId: string): Promise<void> {
+  if (workerChannel) return;
   const queueName = pluginRunQueueName(bindingId);
   await DBOS.registerQueue(queueName, { workerConcurrency: RUN_SLOTS, minPollingIntervalMs: 2_000, onConflict: 'always_update' });
   listeningQueue = queueName;
@@ -207,6 +237,7 @@ export function pluginDurable(pluginId: string, bindingId: string): PluginDurabl
     async call<Result extends DurableJson = DurableJson>(name: string, key: string, input: DurableJson,
       options: { timeoutMs?: number | undefined; executionClass?: 'interactive' | 'maintenance' | undefined } = {}): Promise<DurableCallOutcome<Result>> {
       checkKey(name, key);
+      if (workerChannel) return workerChannel.call<DurableCallOutcome<Result>>('call', pluginId, name, key, input, options);
       if (await openRun(pluginId, name, key)) return { status: 'running' };
       const workflowID = `${runPrefix(pluginId, name, key)}${Date.now().toString(36)}c`;
       const stored: StoredRun = { pluginId, name, key, input, executionClass: options.executionClass ?? 'interactive' };
@@ -247,7 +278,7 @@ export function pluginDurable(pluginId: string, bindingId: string): PluginDurabl
     },
     async runOpen(runId: string) {
       if (typeof runId !== 'string' || !runId || runId.length > 600) return false;
-      const status = await DBOS.getWorkflowStatus(runId);
+      const status = await (await durableClient()).getWorkflow(runId);
       return Boolean(status && (OPEN_STATUSES as readonly string[]).includes(status.status));
     },
     async list(filter = {}) {

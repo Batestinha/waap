@@ -892,10 +892,11 @@ export function isReachoutTimelockError(error: unknown): boolean {
   return false;
 }
 
-let activePrivateMessageSafety: PrivateMessageSafety | undefined;
+type SafetyMarkers = Pick<PrivateMessageSafety, 'markRequester' | 'markNewcomer'>;
+let activePrivateMessageSafety: SafetyMarkers | undefined;
 
 /** The account runtime's guard, for host code that marks requesters (commands, the assistant). */
-export function setActivePrivateMessageSafety(safety: PrivateMessageSafety | undefined): void {
+export function setActivePrivateMessageSafety(safety: SafetyMarkers | undefined): void {
   activePrivateMessageSafety = safety;
 }
 

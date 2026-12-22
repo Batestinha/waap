@@ -1,3 +1,5 @@
+import { assertLiveUpdateSafe } from './liveUpdate';
+import { workerChannel } from '../worker/channel';
 import { assertPackageBuild } from './pluginSdkFloor';
 import type { CrewDataHome } from '../../governance/crews/crewPluginData';
 import { compactConfiguredMessages, seedConfiguredPackMessages } from '../../i18n/messageCatalogs';
@@ -451,6 +453,17 @@ export class PluginManager {
     return [...this.manifests];
   }
 
+  // Revocation and removal must take effect even if a replacement fails validation.
+  private async eligibleForDispatch(ids: string[]): Promise<string[]> {
+    if (!workerChannel || !ids.length) return ids;
+    const installed = await this.db.pluginInstallation.findMany({
+      where: { pluginId: { in: ids }, status: PluginInstallationStatus.INSTALLED },
+      select: { pluginId: true, trustLevel: true }
+    });
+    const allowed = new Set(installed.filter(row => isTrustLevelLoadable(row.trustLevel, this.policy)).map(row => row.pluginId));
+    return ids.filter(id => allowed.has(id));
+  }
+
   async isEnabled(pluginId: string, profileId: string): Promise<boolean> {
     if (!(await this.scopeBelongsToInstance(profileId))) {
       return false;
@@ -463,7 +476,7 @@ export class PluginManager {
         enabled: true
       }
     });
-    return instances.length > 0;
+    return instances.length > 0 && (await this.eligibleForDispatch([pluginId])).length > 0;
   }
 
   async listEnabledPluginIds(profileId: string): Promise<string[]> {
@@ -475,7 +488,7 @@ export class PluginManager {
       where: { botProfileId: { in: profileIds }, enabled: true },
       orderBy: { pluginId: 'asc' }
     });
-    return unique(instances.map((instance) => instance.pluginId));
+    return this.eligibleForDispatch(unique(instances.map((instance) => instance.pluginId)));
   }
 
   async resolveDispatchConfigs(input: {
@@ -483,7 +496,7 @@ export class PluginManager {
     pluginIds: string[];
     profileIds: string[];
   }): Promise<Map<string, Map<string, PluginDispatchConfigResolution>>> {
-    const pluginIds = unique(input.pluginIds);
+    const pluginIds = await this.eligibleForDispatch(unique(input.pluginIds));
     const profileIds = unique(input.profileIds);
     const result = new Map<string, Map<string, PluginDispatchConfigResolution>>();
     if (pluginIds.length === 0 || profileIds.length === 0) {
@@ -1516,6 +1529,9 @@ export class PluginManager {
     const runtimePlugin = await this.loadPreparedRuntimePlugin(prepared);
     if (runtimePlugin) {
       await this.runLifecycleHooks(runtimePlugin, prepared, previous);
+    } else if (previous) {
+      await this.withPluginDataMigrationLock(previous.pluginId, ledger =>
+        assertLiveUpdateSafe(ledger, previous, prepared.packageManifest, prepared.packageDir, false));
     }
     const installation = await this.withPluginDataMigrationLock(
       prepared.packageManifest.pluginId,
@@ -1614,6 +1630,8 @@ export class PluginManager {
   ): Promise<void> {
     const pluginId = prepared.packageManifest.pluginId;
     const outcome = await this.withPluginDataMigrationLock(pluginId, async (ledger) => {
+      if (previous) await assertLiveUpdateSafe(ledger, previous, prepared.packageManifest, prepared.packageDir,
+        Boolean(plugin.lifecycle?.onUpdate));
       const fromDataVersion = await this.latestAppliedDataVersion(pluginId, ledger);
       await this.migrateDeclaredDatabases(plugin, prepared);
       const context = this.lifecycleContext(

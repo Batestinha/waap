@@ -1,3 +1,6 @@
+import { workerChannel } from '../worker/channel';
+import { registeredQueues } from '../../jobs/durableQueue';
+import { registeredFunctions } from '../../jobs/pluginRuns';
 import { randomUUID } from 'node:crypto';
 import {
   PluginInstallationStatus,
@@ -94,20 +97,17 @@ export function createPluginRuntimeActivationRequester(input: {
   };
 }
 
-/**
- * Tracks one immutable plugin graph from process startup until shutdown.
- *
- * A structural change never mutates the graph in place. The monitor observes a
- * newer desired revision and asks the process owner to shut down gracefully;
- * Docker's restart policy then starts a fresh process that constructs the full
- * graph from the new inventory.
- */
+/** One immutable graph per plugin worker. Its process instance id is the generation id,
+ * independent of the persistent account supervisor. Staged workers do not take ownership. */
 export class PluginRuntimeActivationSession {
   private timer: ReturnType<typeof setInterval> | undefined;
   private pollInFlight = false;
   private recycleRequested = false;
   private recycleWaitReason: string | undefined;
   private lastHeartbeatAt = 0;
+  private retryAfter = 0;
+  private failedRevision = 0;
+  private failures = 0;
   private snapshotValue: PluginRuntimeActivationSnapshot;
 
   private constructor(
@@ -135,7 +135,8 @@ export class PluginRuntimeActivationSession {
   static async begin(input: BeginPluginRuntimeActivationInput): Promise<PluginRuntimeActivationSession> {
     const service = input.service ?? new PluginRuntimeRevisionService(input.db);
     const desiredFingerprint = await loadInstalledPluginRuntimeFingerprint(input.db);
-    const change = await service.ensure({
+    const staged = workerChannel && process.env.WAAP_PLUGIN_STAGE;
+    const change = staged ? { desired: await service.current() } : await service.ensure({
       desiredFingerprint,
       reason: `${consumerKindLabel(input.consumerKind)} startup inventory reconciliation`,
       changeMetadata: {
@@ -144,12 +145,15 @@ export class PluginRuntimeActivationSession {
       },
       requestedBy: input.consumerKey
     });
+    if (!change.desired || (staged && change.desired.desiredFingerprint !== desiredFingerprint) ||
+      (staged && change.desired.revision !== Number(staged))) throw new Error('Stale plugin inventory at startup');
     const target = {
       revision: change.desired.revision,
       desiredFingerprint: change.desired.desiredFingerprint
     };
-    const processInstanceId = input.processInstanceId ?? randomUUID();
-    await service.markLoading({
+    const processInstanceId = input.processInstanceId ?? (workerChannel ? 'worker-' + randomUUID() : randomUUID());
+    if (workerChannel) await workerChannel.call('register', input.consumerKey, processInstanceId);
+    if (!staged) await service.markLoading({
       consumerKey: input.consumerKey,
       consumerKind: input.consumerKind,
       processInstanceId,
@@ -179,13 +183,21 @@ export class PluginRuntimeActivationSession {
     skippedPlugins: ReadonlyArray<{ pluginId: string; reason: string }> = []
   ): Promise<void> {
     const effectiveFingerprint = fingerprintEffectivePluginRuntime(manifests);
-    await this.service.markActive({
+    const activation = {
       consumerKey: this.consumerKey,
       processInstanceId: this.processInstanceId,
       loadedRevision: this.target.revision,
       loadedFingerprint: this.target.desiredFingerprint,
       effectiveFingerprint
-    });
+    };
+    if (workerChannel) {
+      await workerChannel.call('ready', {
+        ...activation, versions: Object.fromEntries(manifests.map(m => [m.pluginId, m.version]))
+      }, {
+        queues: registeredQueues(), functions: registeredFunctions(),
+        priority: manifests.filter(m => m.queuePriority).map(m => m.pluginId)
+      });
+    } else await this.service.markActive(activation);
     this.snapshotValue = {
       ...this.snapshotValue,
       state: PluginRuntimeActivationState.ACTIVE,
@@ -203,6 +215,10 @@ export class PluginRuntimeActivationSession {
   async markFailed(error: unknown): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     this.stopMonitor();
+    if (workerChannel && process.env.WAAP_PLUGIN_STAGE) {
+      await workerChannel.call('stageFailed', message.slice(0, 500));
+      return;
+    }
     await this.service.markFailed({
       consumerKey: this.consumerKey,
       processInstanceId: this.processInstanceId,
@@ -240,7 +256,7 @@ export class PluginRuntimeActivationSession {
 
   async markStopped(): Promise<void> {
     this.stopMonitor();
-    await this.service.markStopped(this.consumerKey, this.processInstanceId);
+    if (!workerChannel) await this.service.markStopped(this.consumerKey, this.processInstanceId);
     this.snapshotValue = {
       ...this.snapshotValue,
       state: PluginRuntimeActivationState.STOPPED
@@ -331,6 +347,12 @@ export class PluginRuntimeActivationSession {
         activateAfter: desired.activateAfter.toISOString(),
         reason: desired.reason
       };
+      if (workerChannel && Date.now() - this.lastHeartbeatAt >= heartbeatIntervalMs) {
+        await this.service.heartbeat(this.consumerKey, this.processInstanceId);
+        this.lastHeartbeatAt = Date.now();
+      }
+      if (workerChannel && (this.snapshotValue.state !== PluginRuntimeActivationState.ACTIVE ||
+        (desired.revision === this.failedRevision && Date.now() < this.retryAfter))) return;
       if (activationPending && desired.activateAfter.getTime() <= Date.now() && await this.mayRecycleNow(desired, mayRecycle)) {
         this.recycleRequested = true;
         this.logger.info({
@@ -341,12 +363,25 @@ export class PluginRuntimeActivationSession {
           loadedRevision: this.target.revision,
           desiredRevision: desired.revision,
           reason: desired.reason
-        }, 'Plugin runtime revision changed; requesting graceful process recycle');
-        await this.announceRecycle(desired);
+        }, workerChannel ? 'Preparing replacement plugin worker' : 'Plugin runtime revision changed; requesting graceful process recycle');
+        if (!workerChannel) await this.announceRecycle(desired);
         try {
-          await onActivationRequired(desired);
+          if (workerChannel) {
+            // The candidate can spend longer than a heartbeat verifying immutable archives.
+            const heartbeat = setInterval(() => { void this.service.heartbeat(this.consumerKey, this.processInstanceId)
+              .catch(() => undefined); }, heartbeatIntervalMs);
+            try { await workerChannel.call('replace', desired); } finally { clearInterval(heartbeat); }
+          } else await onActivationRequired(desired);
         } catch (error) {
           this.recycleRequested = false;
+          if (workerChannel) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.failures = this.failedRevision === desired.revision ? this.failures + 1 : 1;
+            this.failedRevision = desired.revision;
+            this.retryAfter = Date.now() + Math.min(300_000, 10_000 * 2 ** (this.failures - 1));
+            this.snapshotValue.lastError = message;
+            await this.service.workerFailure(this.consumerKey, this.processInstanceId, message);
+          }
           throw error;
         }
         return;

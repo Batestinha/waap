@@ -26,6 +26,8 @@ import { isTrustLevelLoadable, type PluginLoadPolicy } from './pluginTrust';
 import { retiredCommunityAdminPluginMessage, isRetiredCommunityAdminPlugin } from './retiredCommunityAdminPlugins';
 
 export interface PluginRuntimeLoaderOptions {
+  /** A corrupt package must not replace a known working set with a partial one. */
+  failOnLoadError?: boolean;
   db?: PrismaClient | undefined;
   bundledPlugins?: PluginRuntimeSource[] | undefined;
   policy: PluginLoadPolicy;
@@ -114,6 +116,7 @@ export class PluginRuntimeLoader {
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         logger.warn({ error, reason, pluginId: installation.pluginId }, 'Plugin runtime load failed');
+        if (this.options.failOnLoadError) throw new Error('Failed to validate plugin ' + installation.pluginId, { cause: error });
         skipped.push({ pluginId: installation.pluginId, reason });
       }
     }

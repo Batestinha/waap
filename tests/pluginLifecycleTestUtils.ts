@@ -261,6 +261,9 @@ export function createPluginDb(): TestPluginDb {
       )
     },
     pluginRuntimeDrainAck: {
+      findFirst: vi.fn(async ({ where }: { where: Record<string, any> }) =>
+        state.pluginRuntimeDrainAcks.find(row => matchesWhere(row, where)) ?? null
+      ),
       findMany: vi.fn(async ({ where }: { where?: Record<string, any> } = {}) =>
         state.pluginRuntimeDrainAcks.filter((row) => matchesWhere(row, where ?? {}))
       )
@@ -562,6 +565,10 @@ function deleteById(rows: Array<Record<string, any>>, id: string, label: string)
 function matchesWhere(row: Record<string, any>, where: Record<string, any>): boolean {
   for (const [key, expected] of Object.entries(where)) {
     if (expected && typeof expected === 'object' && !Array.isArray(expected)) {
+      if ('startsWith' in expected) {
+        if (!row[key]?.startsWith(expected.startsWith)) return false;
+        continue;
+      }
       if ('in' in expected) {
         if (!expected.in.includes(row[key])) {
           return false;

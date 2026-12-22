@@ -1,3 +1,7 @@
+import { workerChannel, stagingWorker } from '../../platform/pluginRuntime/worker/channel';
+import { supervise } from '../../platform/pluginRuntime/worker/supervisor';
+import { workerTransport } from '../../platform/transport/pluginWorkerTransport';
+import type { TransportMessageObservation } from '../../platform/transport/transportTypes';
 import { summarizeChatArchiveReplay } from '../../platform/chatArchive/replaySummary';
 import { scheduleRead, drainRead, cancelPendingRead } from './crewReads';
 import { archiveAvatarHintId } from '../../platform/chatEvents/chatEventContract';
@@ -280,7 +284,7 @@ import {
 import { IdentityAddressService } from '../../platform/identity/identityAddressService';
 import { MessageLedger } from '../../platform/transport/messageLedger';
 import { WhatsAppAccountRoutingService } from '../../platform/whatsapp/accountRouting';
-import { LiveInputWindow, liveInput, withdrawProposal } from '../../platform/whatsapp/editedInput';
+import { LiveInputWindow, liveInput, withdrawProposal, type LiveInput } from '../../platform/whatsapp/editedInput';
 import { admitInboundMessage } from './inboundMessageAdmission';
 import {
   AccountReadReceiptService,
@@ -393,7 +397,7 @@ async function main(): Promise<void> {
   const avatarChanged = () => chatEvents.publish(archiveAvatarHintId, 'state');
   const chatState = new ChatStateStore(prisma, config.RUNTIME_BINDING_ID, chatEvents);
   const groupSnapshots = createRedisGroupSnapshotCache(config.REDIS_URL);
-  const runtimeTransport = createRuntimeTransport(config, {
+  const runtimeTransport = workerChannel ? workerTransport(workerChannel) : createRuntimeTransport(config, {
     restrictionDb: prisma,
     groupSnapshots,
     chatStateObserver: chatState,
@@ -438,6 +442,113 @@ async function main(): Promise<void> {
     lineage: () => archiveView(prisma, config.RUNTIME_BINDING_ID)
   });
   readArchivedGroupHistory = archivedGroupHistoryReader(chatArchive);
+  const queue = createJobQueue(config);
+  const readReceipts = new AccountReadReceiptService({ transport: runtimeTransport, logger });
+  const messageLedger = new MessageLedger(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
+  const inputs = new LiveInputWindow();
+  const accountRouting = new WhatsAppAccountRoutingService(
+    prisma,
+    config.WHATSAPP_ACCOUNT_ID,
+    config.RUNTIME_BINDING_ID,
+    config.WHATSAPP_SESSION_ID,
+    identityAddresses
+  );
+  let currentBotWid: string | undefined;
+  const archiveIncomingMessage = async (
+    message: NormalizedMessage,
+    receivedAt?: Date
+  ): Promise<ChatArchiveEligibleWriteResult | undefined> => {
+    try {
+      return await archiveLiveMessage(chatArchive, message, {
+        ...(receivedAt ? { receivedAt } : {}),
+        downloadMedia: (messageId) => runtimeTransport.downloadMedia(messageId),
+        ...(runtimeTransport.downloadProfilePicture
+          ? { downloadProfilePicture: (wid) => runtimeTransport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
+          : {})
+      }, chatEvents);
+    } catch (error) {
+      logger.warn({
+        error,
+        messageId: message.id,
+        chatId: message.chatId
+      }, 'Chat archive write failed');
+      if (!message.privacy?.viewOnce && !message.privacy?.disappearing) {
+        await scheduleRecovery(queue, { kind: 'repair', session: config.WHATSAPP_SESSION_ID,
+          chatId: message.chatId, missingId: message.id, from: message.timestamp.getTime(),
+          until: Math.max(Date.now(), message.timestamp.getTime()) + 15_000 })
+          .catch(cause => logger.warn({ cause }, 'Archive recovery scheduling failed'));
+      }
+      return undefined;
+    }
+  };
+
+  type OperateResult = { receipt: ReadReceiptCandidate | undefined; tracked: LiveInput | undefined };
+  type Operate = (message: NormalizedMessage, receivedAt: Date, tracked?: LiveInput) => Promise<OperateResult>;
+  const admitMessage = async (observation: TransportMessageObservation, operate: Operate) => {
+    const message = observation.message;
+    // Provider history and alternate event sources must be filtered before
+    // admission, assistant memory, or any message ledger can persist bytes.
+    if (!await sensitiveMessages.sanitize(message)) return;
+    if (observation.kind === 'content' && message.fromMe && message.fromPrimaryPhone) {
+      const addresses = await privateChatAliases(message.chatId);
+      const chatId = addresses.find(address => address.endsWith('@c.us')) ?? message.chatId;
+      await chatState.primaryPhoneMessage({ ...message, chatId: chatId.replace(/@s\.whatsapp\.net$/u, '@c.us') })
+        .catch(error => logger.warn({ error }, 'Could not record the primary phone read marker'));
+    }
+    const receivedAt = new Date();
+    let readReceiptCandidate: ReadReceiptCandidate | undefined;
+    const admission = await admitInboundMessage({
+      inputs,
+      observation,
+      receivedAt,
+      classify: (candidate) => accountRouting.classifyMessage(candidate),
+      archive: (candidate) => archiveIncomingMessage(candidate, receivedAt),
+      remember: (candidate) => messageLedger.remember(candidate),
+      claim: (candidate, accountId) => accountRouting.claimMessageProcessing(candidate, accountId),
+      release: (candidate, accountId) => accountRouting.releaseMessageProcessing(candidate, accountId),
+      operate: async message => {
+        const tracked = liveInput.getStore();
+        const result = await operate(message, receivedAt, tracked);
+        readReceiptCandidate = result.receipt;
+        if (tracked && result.tracked) Object.assign(tracked, result.tracked);
+      }
+    });
+    observation.archived = admission.archived ?? false;
+    observation.processingReceiptStatus = admission.outcome === 'processed' ? 'completed' : 'suppressed';
+    observation.processingReceiptReason = admission.reason;
+    if (admission.outcome !== 'processed') {
+      logger.debug({
+        sourceEventId: observation.sourceEventId,
+        observationKind: observation.kind,
+        messageId: message.id,
+        chatId: message.chatId,
+        accountId: admission.accountId,
+        reason: admission.reason,
+        archived: admission.archived
+      }, 'Skipped operational handling for account WhatsApp message observation');
+    }
+    if (admission.outcome === 'processed' && message.context==='group' && !message.fromMe && observation.kind!=='update') {
+      void runtimeConfig.cachedGroupControlGovernorPolicy().then(policy=>
+        scheduleRead(prisma,message.chatId,config.RUNTIME_BINDING_ID,policy,false)
+      ).catch(error=>logger.warn({error},'Could not schedule group receipt'));
+    }
+    await markReadAfterAdmission({
+      admission,
+      candidate: readReceiptCandidate,
+      marker: readReceipts
+    });
+  };
+  if (!workerChannel && process.env.WAAP_PLUGIN_WORKERS === '1') {
+    return supervise({
+      entry: __filename, config, db: prisma, transport: runtimeTransport,
+      activate: priority => {
+        declaresQueuePriority = id => priority.has(id);
+        inboundIngress.open();
+      },
+      message: (observation, call) => admitMessage(observation, (message, receivedAt, tracked) =>
+        call<OperateResult>(message, receivedAt, tracked))
+    });
+  }
   // A deployment's own integrations (deploymentIntegrations.ts) set up what must exist before any transport
   // wrapper, e.g. the Topomare login-code sender's sealed copy of the transport.
   const deploymentPreparation = await prepareDeploymentIntegrations({ config, prisma, identityAddresses, runtimeTransport, logger,
@@ -469,7 +580,6 @@ async function main(): Promise<void> {
   const pluginGroupParticipants = participantsWithSyncedFallback({
     db: prisma, runtimeBindingId: config.RUNTIME_BINDING_ID, live: (groupWid) => transport.getGroupParticipants(groupWid), logger
   });
-  const queue = createJobQueue(config);
   const checkArchiveAfterReady = async (since: number) => {
     await scheduleRecovery(queue, { kind: 'discover', session: config.WHATSAPP_SESSION_ID, from: since });
   };
@@ -488,13 +598,13 @@ async function main(): Promise<void> {
     queues: [...queue.queueNames, assistantContinuationQueue.name, outboxQueue.name, pluginRunQueueName(config.RUNTIME_BINDING_ID)]
   });
   await startPluginRuns(config.RUNTIME_BINDING_ID);
-  await drainBullQueues(config.REDIS_URL, [queue, assistantContinuationQueue, outboxQueue])
+  if (!stagingWorker) await drainBullQueues(config.REDIS_URL, [queue, assistantContinuationQueue, outboxQueue])
     .catch((error: unknown) => logger.warn({ error }, 'Moving BullMQ jobs to the durable queues failed; retried at the next start'));
-  const durablePruneTimer = setInterval(() => {
+  const durablePruneTimer = workerChannel ? undefined : setInterval(() => {
     void pruneDurableJobs().catch((error: unknown) => logger.warn({ error }, 'Pruning finished jobs failed'));
     void prunePluginRuns().catch((error: unknown) => logger.warn({ error }, 'Pruning finished plugin runs failed'));
   }, 6 * 3600_000);
-  durablePruneTimer.unref();
+  durablePruneTimer?.unref();
   // Worker bots: background private texts may be sent by a crew worker whose limits allow it now.
   const crewWorkerQueues = new Map<string, OutboxDeliveryQueue>();
   // One handle on the private-message limits' shared state, for the crew's routing and plugins' delivery estimates.
@@ -592,11 +702,11 @@ async function main(): Promise<void> {
       scopePluginId: () => archiveOwnerId, browserLinksEnabled: async (unitId, feature) => (await archiveAccess(unitId, feature)).allowed,
       allowHttp: chatArchiveWebConfig.mode === 'native' }) : undefined;
   const chatArchiveExporter = new ChatArchiveExportService(chatArchive, chatArchiveAccess, undefined, archiveGroupUrl);
-  await migrateOfficialPluginIds(prisma, {
+  if (!stagingWorker) await migrateOfficialPluginIds(prisma, {
     pluginDatabaseDir: config.PLUGIN_DATABASE_DIR,
     whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID
   });
-  await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
+  if (!stagingWorker) await i18n.refreshSourceBackedLanguagePacks({ allAccounts: true });
   await i18n.loadInstalledLanguagePacks();
   const activePluginRuntime = await PluginRuntimeActivationSession.begin({
     db: prisma,
@@ -609,10 +719,12 @@ async function main(): Promise<void> {
   startupPluginRuntimeActivation = activePluginRuntime;
 
   const pluginRuntime = await new PluginRuntimeLoader({
+    failOnLoadError: stagingWorker,
     db: prisma,
     bundledPlugins: BUNDLED_PLUGIN_SOURCES,
     policy: pluginLoadPolicyFromConfig(config)
   }).loadPlugins();
+
   const loadedPlugins = pluginRuntime.plugins;
   const conversation = bindConversationProvider(pluginRuntime, prisma, config);
   const directAssistant = conversation?.personalAssistant();
@@ -635,7 +747,7 @@ async function main(): Promise<void> {
     }
   );
   declaresQueuePriority = (pluginId) => Boolean(pluginManager.getManifest(pluginId)?.queuePriority);
-  await pluginManager.prepareSourceBackedDatabases();
+  if (!stagingWorker) await pluginManager.prepareSourceBackedDatabases();
   // Plugins name a unit (community or group); settings belong to the Bot Profile this bot uses there.
   const scopeSettings = new PluginUnitSettings(new UnitResolver(prisma, config.RUNTIME_BINDING_ID), pluginManager);
   const pluginPolicy = new PolicyEngine(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, {
@@ -995,7 +1107,6 @@ async function main(): Promise<void> {
     }).catch(error=>logger.warn({error},'Group read failed')).finally(()=>{reading=false;});
   },500);
   readTimer.unref();
-  const readReceipts = new AccountReadReceiptService({ transport, logger });
   const servingProfiles = new UnitResolver(prisma, config.RUNTIME_BINDING_ID);
   const servingProfile = async (message: NormalizedMessage, identityId: string) => {
     if (message.context === 'group') return servingProfiles.profileForChat(message.chatId);
@@ -1644,11 +1755,12 @@ async function main(): Promise<void> {
     getCurrentBotWid: () => transport.getCurrentBotWid(),
     getGroupParticipants: pluginGroupParticipants
   });
-  const stopCrewContactDelivery = startCrewContactDelivery(prisma, config.RUNTIME_BINDING_ID, {
+  const beginCrewContactDelivery = () => startCrewContactDelivery(prisma, config.RUNTIME_BINDING_ID, {
     accountId: config.WHATSAPP_ACCOUNT_ID, transport, actions: pluginActionExecutor, sourceEnabled: sourceContactSyncEnabled,
     resolve: wid => identityAddresses.resolveStableIdentity(wid), contactLookupAddresses: identity => identityAddresses.contactLookupAddresses(identity)
   }, id => pluginManager.getManifest(id), error => logger.warn({ error: describeRuntimeError(error) }, 'Crew contact delivery deferred'));
 
+  let stopCrewContactDelivery = stagingWorker ? undefined : beginCrewContactDelivery();
   pluginEventDispatcher = new PluginEventDispatcher({
     conversationPlugin: conversation?.plugin,
     scopeSettings,
@@ -1848,16 +1960,6 @@ async function main(): Promise<void> {
     dismantleManagedGroup: pluginCommunityOperations.dismantleManagedGroup,
     explainPermission: explainPluginPermission
   });
-  const messageLedger = new MessageLedger(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID);
-  const inputs = new LiveInputWindow();
-  const accountRouting = new WhatsAppAccountRoutingService(
-    prisma,
-    config.WHATSAPP_ACCOUNT_ID,
-    config.RUNTIME_BINDING_ID,
-    config.WHATSAPP_SESSION_ID,
-    identityAddresses
-  );
-  let currentBotWid: string | undefined;
   let currentBotIdentityId: string | undefined;
   const messageMentionsCurrentBot = (message: NormalizedMessage): Promise<boolean> => messageMentionsIdentity({
     message,
@@ -2130,6 +2232,7 @@ async function main(): Promise<void> {
       await verifiedReadyInFlight;
       return;
     }
+    const replacing = stagingWorker && !pluginRuntimeMarkedActive;
     const ready = (async () => {
       const normalizedBotWid = await runPluginRuntimeStartupAfterIdentityVerification({
         verifyIdentity: async () => {
@@ -2150,25 +2253,29 @@ async function main(): Promise<void> {
       currentBotIdentityId = (await identityAddresses.resolveStableIdentity(normalizedBotWid)).identityId;
       runtimeStatus.whatsappReady = true;
       runtimeStatus.state = 'ready';
-      chatOrganizationSeed.ready(normalizedBotWid);
+      if (!replacing) chatOrganizationSeed.ready(normalizedBotWid);
       runtimeStatus.botWid = normalizedBotWid;
       runtimeStatus.lastReadyAt = new Date().toISOString();
       delete runtimeStatus.pairingCode;
       delete runtimeStatus.qrCode;
       delete runtimeStatus.lastError;
       flowEngine.markTransportReady();
-      void syncPresentation(true)?.then(() => chatArchive.queueAccountAvatar(normalizedBotWid))
+      if (!replacing) void syncPresentation(true)?.then(() => chatArchive.queueAccountAvatar(normalizedBotWid))
         .catch(error => logger.debug({ error: describeRuntimeError(error) }, 'Account profile picture refresh unavailable'));
       presentationTimer ??= setInterval(() => { void syncPresentation(); }, 30_000).unref();
-      const runReadyHooks = await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
-      if (runReadyHooks || source === 'ready-event') {
+      if (replacing) {
+        await pluginManager.syncDefinitions();
+        readyHandledForIdentityId = currentBotIdentityId;
+      }
+      const runReadyHooks = !replacing && await runTransportReadyHooksOnce(normalizedBotWid, currentBotIdentityId);
+      if (!replacing && (runReadyHooks || source === 'ready-event')) {
         void checkArchiveAfterReady(runtimeStatus.lastDisconnectedAt ? Date.parse(runtimeStatus.lastDisconnectedAt) : interruptedAt)
           .catch(error => logger.warn({ error }, 'Archive recovery scheduling failed'));
       }
       if (runtimeDraining) {
         return;
       }
-      const recoveredHelpPrompts = await helpNavigationPrompt.recoverPending().catch((error) => {
+      const recoveredHelpPrompts = replacing ? 0 : await helpNavigationPrompt.recoverPending().catch((error) => {
         logger.warn({ error: describeRuntimeError(error) }, 'Unable to recover pending help navigation prompts');
         return 0;
       });
@@ -2181,9 +2288,12 @@ async function main(): Promise<void> {
       }
       await startEmbeddedWorker();
       if (!pluginRuntimeMarkedActive) {
+        // Only the supervisor can release queued events after activation commits.
+        if (stagingWorker) inboundIngress.open();
         await activePluginRuntime.markActive(loadedPluginManifests, pluginRuntime.skipped);
         pluginRuntimeMarkedActive = true;
-        inboundIngress.open();
+        stopCrewContactDelivery ??= beginCrewContactDelivery();
+        if (!stagingWorker) inboundIngress.open();
       }
       await enqueueOutboxWakeIfNeeded(outboxQueue, outbox, {
         reason: `transport-ready:${source}`,
@@ -2234,6 +2344,10 @@ async function main(): Promise<void> {
     }
     const match = await identityAddresses.matchConfiguredAccount(account, observedBotWid);
     const providerId = WHATSAPP_CONNECTION_PROVIDER_ID;
+    if (stagingWorker && !pluginRuntimeMarkedActive) {
+      if (!match.ok) throw new Error('Refusing to activate plugins for a mismatched account');
+      return match.accountWid;
+    }
     if (!match.ok) {
       const message = `Runtime linked as ${match.actual}, but account ${account.displayName ?? formattedPhoneNumber(account.phoneNumber) ?? account.id} expects ${match.expected}. Clearing local auth and refusing to start.`;
       runtimeStatus.whatsappReady = false;
@@ -2648,34 +2762,6 @@ async function main(): Promise<void> {
       await transport.acknowledgeObjectStateUpdates([normalizedSourceWaMsgId]);
     } catch (error) {
       logger.warn({ error, sourceWaMsgId: normalizedSourceWaMsgId, kind }, 'Unable to acknowledge archived WhatsApp object state update');
-    }
-  };
-
-  const archiveIncomingMessage = async (
-    message: NormalizedMessage,
-    receivedAt?: Date
-  ): Promise<ChatArchiveEligibleWriteResult | undefined> => {
-    try {
-      return await archiveLiveMessage(chatArchive, message, {
-        ...(receivedAt ? { receivedAt } : {}),
-        downloadMedia: (messageId) => transport.downloadMedia(messageId),
-        ...(transport.downloadProfilePicture
-          ? { downloadProfilePicture: (wid) => transport.downloadProfilePicture?.(wid) ?? Promise.resolve(null) }
-          : {})
-      }, chatEvents);
-    } catch (error) {
-      logger.warn({
-        error,
-        messageId: message.id,
-        chatId: message.chatId
-      }, 'Chat archive write failed');
-      if (!message.privacy?.viewOnce && !message.privacy?.disappearing) {
-        await scheduleRecovery(queue, { kind: 'repair', session: config.WHATSAPP_SESSION_ID,
-          chatId: message.chatId, missingId: message.id, from: message.timestamp.getTime(),
-          until: Math.max(Date.now(), message.timestamp.getTime()) + 15_000 })
-          .catch(cause => logger.warn({ cause }, 'Archive recovery scheduling failed'));
-      }
-      return undefined;
     }
   };
 
@@ -3646,6 +3732,7 @@ async function main(): Promise<void> {
       return pluginRuntimeInitializationInFlight;
     }
     const initialization = (async () => {
+      if (stagingWorker) await pluginManager.prepareSourceBackedDatabases();
       const ownedDataReconciliation = await reconcilePluginOwnedDataAtRuntimeStartup({
         db: prisma,
         transport,
@@ -3655,18 +3742,20 @@ async function main(): Promise<void> {
       });
       logger.info(ownedDataReconciliation, 'Plugin-owned data startup reconciliation completed');
       await pluginEventDispatcher.initialize();
-      const recoveredInteractiveBurst = await outbox.recoverDeliveryFairness();
-      const startupRecovery = await recoverStartupJobs(
-        queue,
-        outboxQueue,
-        outbox,
-        prisma,
-        config.RUNTIME_BINDING_ID,
-        assistantContinuationQueue
-      );
-      logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
-      logger.info(startupRecovery, 'Startup job recovery completed');
-      await recoverPendingObjectStateArchiveUpdates('post-start');
+      if (!stagingWorker) {
+        const recoveredInteractiveBurst = await outbox.recoverDeliveryFairness();
+        const startupRecovery = await recoverStartupJobs(
+          queue,
+          outboxQueue,
+          outbox,
+          prisma,
+          config.RUNTIME_BINDING_ID,
+          assistantContinuationQueue
+        );
+        logger.info({ recoveredInteractiveBurst }, 'Outbox delivery fairness state recovered');
+        logger.info(startupRecovery, 'Startup job recovery completed');
+      }
+      if (!stagingWorker) await recoverPendingObjectStateArchiveUpdates('post-start');
       startObjectStateArchiveRecoveryTimer();
       if (conversation) assistantArchiveLearner.start();
       pluginRuntimeInitialized = true;
@@ -3680,105 +3769,9 @@ async function main(): Promise<void> {
       }
     }
   };
-  try {
-    await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
-    logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
-    await transport.start(inboundIngress.wrap({
-      onQrCode: async (qr) => {
-        runtimeStatus.whatsappReady = false;
-        runtimeStatus.state = 'starting';
-        runtimeStatus.qrCode = qr;
-        delete runtimeStatus.lastError;
-        await updateRuntimeWhatsAppSession(qrSessionUpdate(qr));
-      },
-      onPairingCode: async (code, providerId) => {
-        const receivedAt = new Date();
-        const expiresAt = new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS);
-        runtimeStatus.whatsappReady = false;
-        runtimeStatus.state = 'starting';
-        runtimeStatus.pairingCode = {
-          code,
-          ...(providerId ? { providerId } : {}),
-          receivedAt: receivedAt.toISOString(),
-          expiresAt: expiresAt.toISOString()
-        };
-        delete runtimeStatus.lastError;
-        const pairingCodeJson = {
-          code,
-          ...(providerId ? { providerId } : {}),
-          receivedAt: receivedAt.toISOString(),
-          expiresAt: expiresAt.toISOString()
-        };
-        await updateRuntimeWhatsAppSession({
-          state: WhatsAppSessionState.PAIRING_CODE_WAITING,
-          pairingCodeJson,
-          lastError: null
-        });
-      },
-      onPairingCodeError: async (message) => {
-        runtimeStatus.whatsappReady = false;
-        runtimeStatus.state = 'starting';
-        runtimeStatus.lastError = `Pairing code request failed: ${message}`;
-        delete runtimeStatus.pairingCode;
-        await updateRuntimeWhatsAppSession({ lastError: message });
-      },
-      onReady: async (botWid, info) => {
-        await handleTransportReady(botWid, "ready-event", info);
-      },
-      onDisconnected: async (reason) => {
-        chatOrganizationSeed.cancel();
-        currentBotWid = undefined;
-        currentBotIdentityId = undefined;
-        runtimeStatus.whatsappReady = false;
-        runtimeStatus.state = 'disconnected';
-        runtimeStatus.lastDisconnectedAt = new Date().toISOString();
-        runtimeStatus.lastError = reason;
-        delete runtimeStatus.botWid;
-        // Preserve the first provider reason even if a reconnect, QR event or
-        // container replacement overwrites the mutable session status.
-        await prisma.auditLog.create({
-          data: {
-            action: 'whatsapp.transport.disconnected',
-            targetJson: {
-              whatsAppSessionId: config.WHATSAPP_SESSION_ID,
-              runtimeBindingId: config.RUNTIME_BINDING_ID,
-              providerId: WHATSAPP_CONNECTION_PROVIDER_ID
-            },
-            metadataJson: { reason: String(reason).slice(0, 1024) }
-          }
-        }).catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Failed to audit WhatsApp disconnection'));
-        await updateRuntimeWhatsAppSession({
-          state: WhatsAppSessionState.DISCONNECTED,
-          disconnectedAt: new Date(),
-          lastError: reason,
-          qrCodeJson: Prisma.JsonNull,
-          pairingCodeJson: Prisma.JsonNull
-        });
-        stopGroupStateRefreshTimer();
-      },
-      onMessage: async (observation) => {
-        const message = observation.message;
-        // Provider history and alternate event sources must be filtered before
-        // admission, assistant memory, or any message ledger can persist bytes.
-        if (!await sensitiveMessages.sanitize(message)) return;
-        if (observation.kind === 'content' && message.fromMe && message.fromPrimaryPhone) {
-          const addresses = await privateChatAliases(message.chatId);
-          const chatId = addresses.find(address => address.endsWith('@c.us')) ?? message.chatId;
-          await chatState.primaryPhoneMessage({ ...message, chatId: chatId.replace(/@s\.whatsapp\.net$/u, '@c.us') })
-            .catch(error => logger.warn({ error }, 'Could not record the primary phone read marker'));
-        }
-        const receivedAt = new Date();
-        let readReceiptCandidate: ReadReceiptCandidate | undefined;
-        const admission = await admitInboundMessage({
-          inputs,
-          observation,
-          receivedAt,
-          classify: (candidate) => accountRouting.classifyMessage(candidate),
-          archive: (candidate) => archiveIncomingMessage(candidate, receivedAt),
-          remember: (candidate) => messageLedger.remember(candidate),
-          claim: (candidate, accountId) => accountRouting.claimMessageProcessing(candidate, accountId),
-          release: (candidate, accountId) => accountRouting.releaseMessageProcessing(candidate, accountId),
-          operate: async (message) => statisticsContext.run(await statisticsTrafficFor(config.RUNTIME_BINDING_ID,
+  const operateMessage: Operate = async (message, receivedAt, trackedInput) => {
+    let readReceiptCandidate: ReadReceiptCandidate | undefined;
+    const run = async () => statisticsContext.run(await statisticsTrafficFor(config.RUNTIME_BINDING_ID,
             message.chatId, message.authorWid ?? message.senderWid, message.timestamp), async () => {
             // Receipt and archive admission stay live. Restricted senders must not start plugin work.
             if (await automationHold(prisma, config.WHATSAPP_ACCOUNT_ID)) return;
@@ -3977,33 +3970,94 @@ async function main(): Promise<void> {
             } finally {
               interactiveMessageOperations -= 1;
             }
-          })
-        });
-        observation.archived = admission.archived ?? false;
-        observation.processingReceiptStatus = admission.outcome === 'processed' ? 'completed' : 'suppressed';
-        observation.processingReceiptReason = admission.reason;
-        if (admission.outcome !== 'processed') {
-          logger.debug({
-            sourceEventId: observation.sourceEventId,
-            observationKind: observation.kind,
-            messageId: message.id,
-            chatId: message.chatId,
-            accountId: admission.accountId,
-            reason: admission.reason,
-            archived: admission.archived
-          }, 'Skipped operational handling for account WhatsApp message observation');
-        }
-        if (admission.outcome === 'processed' && message.context==='group' && !message.fromMe && observation.kind!=='update') {
-          void runtimeConfig.cachedGroupControlGovernorPolicy().then(policy=>
-            scheduleRead(prisma,message.chatId,config.RUNTIME_BINDING_ID,policy,false)
-          ).catch(error=>logger.warn({error},'Could not schedule group receipt'));
-        }
-        await markReadAfterAdmission({
-          admission,
-          candidate: readReceiptCandidate,
-          marker: readReceipts
+          });
+    if (trackedInput) await liveInput.run(trackedInput, run);
+    else await run();
+    return { receipt: readReceiptCandidate, tracked: trackedInput };
+  };
+  workerChannel?.handle('operate', operateMessage);
+  try {
+    if (workerChannel) {
+      await server.listen({ host: '127.0.0.1', port: 0 });
+      const address = server.server.address();
+      if (!address || typeof address === 'string') throw new Error('Missing worker listener');
+      await workerChannel.call('listen', address.port);
+    } else await server.listen({ host: config.APP_HOST, port: config.APP_PORT });
+    logger.info({ url: `${config.APP_BASE_URL}/health` }, 'HTTP server started');
+    await transport.start(inboundIngress.wrap({
+      onQrCode: async (qr) => {
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
+        runtimeStatus.qrCode = qr;
+        delete runtimeStatus.lastError;
+        await updateRuntimeWhatsAppSession(qrSessionUpdate(qr));
+      },
+      onPairingCode: async (code, providerId) => {
+        const receivedAt = new Date();
+        const expiresAt = new Date(receivedAt.getTime() + config.WA_PAIRING_CODE_INTERVAL_MS);
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
+        runtimeStatus.pairingCode = {
+          code,
+          ...(providerId ? { providerId } : {}),
+          receivedAt: receivedAt.toISOString(),
+          expiresAt: expiresAt.toISOString()
+        };
+        delete runtimeStatus.lastError;
+        const pairingCodeJson = {
+          code,
+          ...(providerId ? { providerId } : {}),
+          receivedAt: receivedAt.toISOString(),
+          expiresAt: expiresAt.toISOString()
+        };
+        await updateRuntimeWhatsAppSession({
+          state: WhatsAppSessionState.PAIRING_CODE_WAITING,
+          pairingCodeJson,
+          lastError: null
         });
       },
+      onPairingCodeError: async (message) => {
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'starting';
+        runtimeStatus.lastError = `Pairing code request failed: ${message}`;
+        delete runtimeStatus.pairingCode;
+        await updateRuntimeWhatsAppSession({ lastError: message });
+      },
+      onReady: async (botWid, info) => {
+        await handleTransportReady(botWid, "ready-event", info);
+      },
+      onDisconnected: async (reason) => {
+        chatOrganizationSeed.cancel();
+        currentBotWid = undefined;
+        currentBotIdentityId = undefined;
+        runtimeStatus.whatsappReady = false;
+        runtimeStatus.state = 'disconnected';
+        runtimeStatus.lastDisconnectedAt = new Date().toISOString();
+        runtimeStatus.lastError = reason;
+        delete runtimeStatus.botWid;
+        // Preserve the first provider reason even if a reconnect, QR event or
+        // container replacement overwrites the mutable session status.
+        await prisma.auditLog.create({
+          data: {
+            action: 'whatsapp.transport.disconnected',
+            targetJson: {
+              whatsAppSessionId: config.WHATSAPP_SESSION_ID,
+              runtimeBindingId: config.RUNTIME_BINDING_ID,
+              providerId: WHATSAPP_CONNECTION_PROVIDER_ID
+            },
+            metadataJson: { reason: String(reason).slice(0, 1024) }
+          }
+        }).catch((error) => logger.warn({ error: describeRuntimeError(error) }, 'Failed to audit WhatsApp disconnection'));
+        await updateRuntimeWhatsAppSession({
+          state: WhatsAppSessionState.DISCONNECTED,
+          disconnectedAt: new Date(),
+          lastError: reason,
+          qrCodeJson: Prisma.JsonNull,
+          pairingCodeJson: Prisma.JsonNull
+        });
+        stopGroupStateRefreshTimer();
+      },
+      onMessage: observation => admitMessage(observation, operateMessage),
       onPollVote: async (vote) => {
         const receivedAt = new Date();
         const routeDecision = await accountRouting.routePollVote(vote);
@@ -4185,7 +4239,7 @@ async function main(): Promise<void> {
         chatOrganizationSeed.cancel();
         await transport.stop();
         await chatOrganizationSeed.settled();
-        await stopCrewContactDelivery();
+        await stopCrewContactDelivery?.();
         await pluginEventDispatcher?.shutdown();
         await queue.close();
         await assistantContinuationQueue.close();

@@ -69,13 +69,23 @@ export interface MarkPluginRuntimeLoadingInput {
   target?: PluginRuntimeTargetRevision | undefined;
 }
 
+export const workerInventoryKey = (consumerKey: string) => 'plugin.worker.inventory.' + consumerKey;
+
 export interface MarkPluginRuntimeActiveInput {
+  versions?: Record<string, string>;
   consumerKey: string;
   processInstanceId: string;
   loadedRevision: number;
   loadedFingerprint: string;
   /** Fingerprint of the policy-filtered plugins actually active in this process. */
   effectiveFingerprint?: string | undefined;
+}
+
+async function saveWorkerInventory(tx: Prisma.TransactionClient, input: MarkPluginRuntimeActiveInput) {
+  if (!input.versions) return;
+  const key = workerInventoryKey(input.consumerKey);
+  const valueJson = { generation: input.processInstanceId, versions: input.versions };
+  await tx.botSetting.upsert({ where: { key }, create: { key, valueJson }, update: { valueJson } });
 }
 
 export interface MarkPluginRuntimeFailedInput {
@@ -326,6 +336,51 @@ export class PluginRuntimeRevisionService {
     });
   }
 
+  /** Include a staged reader in concurrent removal snapshots before it opens any plugin files. */
+  async registerCandidate(consumerKey: string, previous: string, processInstanceId: string): Promise<void> {
+    const owner = await this.db.pluginRuntimeActivation.findUniqueOrThrow({ where: { consumerKey } });
+    if (owner.processInstanceId !== previous || owner.state !== PluginRuntimeActivationState.ACTIVE)
+      throw new PluginRuntimeActivationOwnershipError(consumerKey, previous);
+    const now = this.now();
+    await this.db.pluginRuntimeDrainAck.create({ data: {
+      consumerKey, consumerKind: owner.consumerKind, processInstanceId,
+      runtimeBindingId: owner.runtimeBindingId, whatsAppAccountId: owner.whatsAppAccountId, startedAt: now, heartbeatAt: now
+    } });
+  }
+
+  /** Publish the new owner and its effective inventory atomically. */
+  async promoteWorker(previous: string, input: MarkPluginRuntimeActiveInput, budgetMs: number): Promise<void> {
+    await this.withRevisionLock(async tx => {
+      const current = await tx.pluginRuntimeRevision.findUniqueOrThrow({ where: { id: GLOBAL_PLUGIN_RUNTIME_REVISION_ID } });
+      if (current.revision !== input.loadedRevision || current.desiredFingerprint !== input.loadedFingerprint ||
+        current.activateAfter > this.now()) throw new Error('Plugin activation was superseded');
+      const inventory = await tx.pluginInstallation.findMany({
+        where: { status: PluginInstallationStatus.INSTALLED },
+        select: { id: true, pluginId: true, version: true, checksumSha256: true, sourceKind: true, trustLevel: true, status: true }
+      });
+      if (fingerprintInstalledPluginRuntimeInventory(inventory) !== input.loadedFingerprint)
+        throw new Error('Plugin inventory changed during activation');
+      const now = this.now();
+      const worker = await this.updateOwnedActivation(input.consumerKey, previous, { state: PluginRuntimeActivationState.ACTIVE }, {
+        processInstanceId: input.processInstanceId, targetRevision: input.loadedRevision,
+        targetFingerprint: input.loadedFingerprint, loadedRevision: input.loadedRevision,
+        loadedFingerprint: input.loadedFingerprint, effectiveFingerprint: input.effectiveFingerprint ?? null,
+        state: PluginRuntimeActivationState.ACTIVE, startedAt: now, heartbeatAt: now,
+        activatedAt: now, failedAt: null, stoppedAt: null, lastError: null
+      }, tx);
+      await saveWorkerInventory(tx, input);
+      await tx.pluginRuntimeDrainAck.update({
+        where: { consumerKey_processInstanceId: { consumerKey: worker.consumerKey, processInstanceId: worker.processInstanceId } },
+        data: { heartbeatAt: now }
+      });
+    }, { maxWait: Math.floor(budgetMs / 4), timeout: Math.floor(budgetMs * 0.7) });
+  }
+
+  async workerFailure(consumerKey: string, processInstanceId: string, error: string): Promise<void> {
+    await this.db.pluginRuntimeActivation.updateMany({ where: { consumerKey, processInstanceId },
+      data: { lastError: error.slice(0, 500), failedAt: this.now() } });
+  }
+
   async markActive(input: MarkPluginRuntimeActiveInput): Promise<PluginRuntimeActivation> {
     assertRevision(input.loadedRevision);
     const loadedFingerprint = requiredText(input.loadedFingerprint, 'loadedFingerprint');
@@ -351,6 +406,7 @@ export class PluginRuntimeRevisionService {
         },
         tx
       );
+      await saveWorkerInventory(tx, input);
       await tx.pluginRuntimeDrainAck.update({
         where: {
           consumerKey_processInstanceId: {
@@ -521,19 +577,20 @@ export class PluginRuntimeRevisionService {
       throw new PluginRuntimeActivationOwnershipError(consumerKey, processInstanceId);
     }
     const activation = await client.pluginRuntimeActivation.findUnique({ where: { consumerKey } });
-    if (!activation || activation.processInstanceId !== processInstanceId) {
+    if (!activation || activation.processInstanceId !== (typeof data.processInstanceId === 'string' ? data.processInstanceId : processInstanceId)) {
       throw new PluginRuntimeActivationOwnershipError(consumerKey, processInstanceId);
     }
     return activation;
   }
 
-  private async withRevisionLock<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  private async withRevisionLock<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>,
+    limits = { maxWait: 10_000, timeout: 30_000 }): Promise<T> {
     return this.db.$transaction(async (tx) => {
       await tx.$executeRaw(
         Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${GLOBAL_PLUGIN_RUNTIME_REVISION_ID}, ${PLUGIN_RUNTIME_REVISION_LOCK_NAMESPACE}::bigint))`
       );
       return operation(tx);
-    }, { maxWait: 10_000, timeout: 30_000 });
+    }, limits);
   }
 }
 

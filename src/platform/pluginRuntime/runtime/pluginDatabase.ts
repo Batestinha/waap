@@ -224,11 +224,7 @@ async function migrateDatabase(
       appliedAt TEXT NOT NULL
     );
   `);
-  const migrationDir = safePackagePath(packageDir, declaration.migrations);
-  const entries = (await readdir(migrationDir, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.sql'))
-    .map((entry) => entry.name)
-    .sort();
+  const { migrationDir, entries } = await migrationDirectory(packageDir, declaration);
   const operatorMigrations = new Set(declaration.operatorMigrations ?? []);
   for (const filename of operatorMigrations) {
     if (!entries.includes(filename)) {
@@ -272,6 +268,20 @@ function ensureDatabaseFilePath(
   const databaseDir = pluginDatabaseDirectory(rootDir, whatsAppAccountId, pluginId);
   mkdirSync(databaseDir, { recursive: true });
   return pluginDatabaseFilePath(rootDir, whatsAppAccountId, pluginId, declaration);
+}
+
+async function migrationDirectory(packageDir: string, declaration: PluginDatabaseManifest) {
+  const migrationDir = safePackagePath(packageDir, declaration.migrations);
+  const entries = (await readdir(migrationDir, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.sql'))
+    .map((entry) => entry.name)
+    .sort();
+  return { migrationDir, entries };
+}
+
+export async function migrationFiles(packageDir: string, declaration: PluginDatabaseManifest) {
+  const { migrationDir, entries } = await migrationDirectory(packageDir, declaration);
+  return Promise.all(entries.map(async name => ({ name, sql: await readFile(path.join(migrationDir, name), 'utf8') })));
 }
 
 function safePackagePath(packageDir: string, relativePath: string): string {

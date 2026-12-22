@@ -252,6 +252,7 @@ export function resolvePaceRule(method: RoutedTransportMethodName | ControlName,
 // A membership mutation needs fresh participant evidence before and after the write.
 // This only changes cache selection. The same governor and account budgets apply.
 const freshEvidence = new AsyncLocalStorage<boolean>();
+export const requiresFreshGroupEvidence = () => freshEvidence.getStore() === true;
 export function withFreshGroupEvidence<T>(read: () => T): T {
   return freshEvidence.run(true, read);
 }
