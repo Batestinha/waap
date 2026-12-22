@@ -4,7 +4,7 @@ diff --git a/node_modules/@topomare/archive-ui/dist/ChatList.js b/node_modules/@
 @@ -256,5 +256,5 @@
      {
          for (const block of active) {
--            const title = block.type === "community" ? text.communities : block.type === "fold" ? ""
-+            const title = props.listClassName === "conversation-list" ? "" : block.type === "community" ? text.communities : block.type === "fold" ? ""
+-            const title = props.directory ? "" : block.type === "community" ? text.communities : block.type === "fold" ? ""
++            const title = props.directory || props.listClassName === "conversation-list" ? "" : block.type === "community" ? text.communities : block.type === "fold" ? ""
                  : block.chat.kind === "person" ? text.people : text.groups;
              const rows = sections.get(title) ?? [];
