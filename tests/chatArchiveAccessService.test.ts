@@ -22,6 +22,25 @@ function fixture(groups: ReturnType<typeof group>[], manifests = [provider], ena
 }
 
 describe('archive membership', () => {
+  it('sends dated evidence without identifiers and rejects stale membership in dismantled groups', async () => {
+    const dated = { ...provider, hostContracts: [...provider.hostContracts, { contract: 'host.archive-membership.v2', serviceId: 'archive' }] };
+    const own = group('own', true);
+    Object.assign(own.accessRecords[0]!, { identityId: 'private' });
+    const h = fixture([own, group('removed', true, true)], [dated]);
+    Object.assign(h.db, {
+      dismantledChat: { findMany: async () => [{ chatId: 'removed', dismantledAt: new Date(123) }] },
+      communityMembershipInterval: { findMany: async () => [
+        { chatId: 'own', identityId: 'private', startedAt: new Date(55), endedAt: null },
+        { chatId: 'own', identityId: 'other', startedAt: new Date(1), endedAt: null }
+      ] }
+    });
+    expect(await h.read(['private', 'other'], 'unit')).toEqual(new Set(['own']));
+    expect(h.query).toHaveBeenCalledWith(provider.pluginId, 'archive', 'unit', [
+      { chatId: 'own', member: true, hidden: false, former: false, dismantledAt: null, intervals: [{ subject: 0, start: 55, end: null }] },
+      { chatId: 'removed', member: false, hidden: true, former: true, dismantledAt: 123 }
+    ]);
+  });
+
   it('bounds a provider answer to the authorized unit, active profile and visibility evidence', async () => {
     const disabled = group('disabled', false);
     disabled.chatProfiles[0]!.botProfileId = 'other';

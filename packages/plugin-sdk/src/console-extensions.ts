@@ -160,3 +160,13 @@ export const chatPanelSchema = z.object({
   messageOperation: readOperation.optional()
 }).strict().refine(compatibleTask, 'Incompatible chat task and targets.').refine(singleExtensionReference, 'Declare one console extension reference.');
 export type ChatPanel = z.output<typeof chatPanelSchema>;
+
+/** Directory providers classify the supplied current children. Membership and navigation stay with the host. */
+export const communityDirectorySchema = z.object({ stateOperation: readOperation }).strict();
+export const communityDirectoryResultSchema = z.object({
+  sections: z.array(z.object({
+    id: z.string().regex(/^[a-zA-Z0-9._:-]{1,200}$/), label, labelPt: label.optional(), order: z.number().int().nonnegative().optional(),
+    chatIds: z.array(z.string().min(1).max(200)).max(1000)
+  }).strict()).max(64)
+}).strict().refine(value => unique(value.sections.map(section => section.id)));
+export type CommunityDirectoryResult = z.infer<typeof communityDirectoryResultSchema>;

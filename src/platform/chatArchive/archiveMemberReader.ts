@@ -3,7 +3,9 @@ import { KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { HOST_CONTRACTS, hostContractProvider, type HostContractManifest } from '../pluginRuntime/hostContracts';
 
 export type MemberReader = (identityIds: string[], unitId?: string) => Promise<Set<string>>;
-type Evidence = { chatId: string; member: boolean; hidden: boolean | null };
+type Evidence = { chatId: string; member: boolean; hidden: boolean | null;
+  former?: boolean; dismantledAt?: number | null;
+  intervals?: Array<{ subject: number; start: number; end: number | null }> };
 
 function isRecent(timestamp: Date | null | undefined, now: number): boolean {
   if (!timestamp) return false;
@@ -17,6 +19,7 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
   query: (pluginId: string, serviceId: string, unitId: string, groups: Evidence[]) => Promise<{chatIds: string[]}>
 ): MemberReader {
   const provider = hostContractProvider(manifests, HOST_CONTRACTS.chatArchiveAccess);
+  const dated = hostContractProvider(manifests, HOST_CONTRACTS.archiveMembership);
   return async (identityIds, unitId) => {
     const readable = new Set<string>();
     if (!provider?.serviceId || !identityIds.length) return readable;
@@ -35,14 +38,14 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
           where: { runtimeBindingId, chatId: { in: unit.chats.map(link => link.chatId) }, standsAside: false, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } },
           select: { chatId: true, enrollmentStatus: true, participantSyncStatus: true, participantsSyncedAt: true,
             communityMetadata: { select: { isHidden: true, visibilityObservedAt: true } },
-            accessRecords: { where: membership, select: { id: true }, take: 1 },
+            accessRecords: { where: membership, select: { id: true, identityId: true } },
             chatProfiles: { select: { botProfileId: true, directlyAttached: true } } }
         });
         const instances = await db.pluginInstance.findMany({ where: { pluginId: provider.pluginId, enabled: true,
           botProfileId: { in: groups.flatMap(group => group.chatProfiles.map(link => link.botProfileId)) } }, select: { botProfileId: true } });
         const profiles = new Set(instances.map(instance => instance.botProfileId));
         const now = Date.now();
-        const evidence = groups.flatMap(group => {
+        const evidence: Evidence[] = groups.flatMap(group => {
           const direct = group.chatProfiles.filter(link => link.directlyAttached);
           const links = direct.length ? direct : group.chatProfiles;
           if (links.length !== 1 || !profiles.has(links[0]!.botProfileId)) return [];
@@ -68,6 +71,32 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
         for (const link of history) if (!former.has(link.chatId)) former.set(link.chatId, link.isHidden === true);
         for (const [chatId, hidden] of former) evidence.push({ chatId, member: false, hidden });
         if (!evidence.some(group => group.member)) continue;
+        if (dated && dated.pluginId === provider.pluginId && dated.serviceId === provider.serviceId) {
+          const [removed, periods] = await Promise.all([
+            db.dismantledChat.findMany({ where: { chatId: { in: evidence.map(g => g.chatId) } },
+              select: { chatId: true, dismantledAt: true } }),
+            db.communityMembershipInterval.findMany({
+              where: { runtimeBindingId, unitId: unit.id, identityId: { in: identityIds } },
+              select: { chatId: true, identityId: true, startedAt: true, endedAt: true }
+            })
+          ]);
+          const dates = new Map(removed.map(row => [row.chatId, row.dismantledAt.getTime()]));
+          const byId = new Map(evidence.map(row => [row.chatId, row]));
+          const roster = new Map(groups.map(g => [g.chatId, new Set(g.accessRecords.map(a => a.identityId))]));
+          const left = new Set(groups.filter(g => g.enrollmentStatus === 'LEFT').map(g => g.chatId));
+          for (const group of evidence) {
+            group.dismantledAt = dates.get(group.chatId) ?? null;
+            group.former = dates.has(group.chatId) || left.has(group.chatId) || former.has(group.chatId);
+            if (group.former) group.member = false;
+          }
+          if (!evidence.some(group => group.member)) continue;
+          for (const period of periods) {
+            const group = byId.get(period.chatId);
+            if (!group || (!period.endedAt && (!group.member || !roster.get(period.chatId)?.has(period.identityId)))) continue;
+            const subject = identityIds.indexOf(period.identityId);
+            if (subject >= 0) (group.intervals ??= []).push({ subject, start: period.startedAt.getTime(), end: period.endedAt?.getTime() ?? null });
+          }
+        }
         const answer = await query(provider.pluginId, provider.serviceId, unit.id, evidence);
         if (!Array.isArray(answer?.chatIds)) continue;
         const approved = new Set(answer.chatIds);

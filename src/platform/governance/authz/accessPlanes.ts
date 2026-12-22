@@ -1,3 +1,4 @@
+import { reconcileCommunityRoster } from './communityMembership';
 import type { AccessPlane, CurrentManagedGroupMembershipMode } from '../../../../packages/plugin-sdk/src/access-types';
 export type { AccessPlane, CurrentManagedGroupMembershipMode } from '../../../../packages/plugin-sdk/src/access-types';
 import {
@@ -428,14 +429,18 @@ export class IdentityAccessService {
       data: { active: false, lastSeenAt: now }
     });
 
-    await this.db.groupRegistry.update({
-      where: { id: group.id },
-      data: {
-        participantsSyncedAt: now,
-        participantSyncStatus: 'success',
-        participantSyncError: null
-      }
-    });
+    const update = { where: { id: group.id }, data: {
+      participantsSyncedAt: now, participantSyncStatus: 'success', participantSyncError: null
+    } };
+    if (unitIds[0] && this.db.communityMembershipInterval) {
+      const unit = await this.db.unit.findUnique({ where: { id: unitIds[0] }, select: { kind: true } });
+      await this.db.$transaction(async tx => {
+        await tx.groupRegistry.update(update);
+        await reconcileCommunityRoster(tx, { runtimeBindingId: this.runtimeBindingId, chatId,
+          unitId: unit?.kind === 'COMMUNITY' ? unitIds[0] : undefined, identityIds: currentIdentityIds,
+          previous: group.participantsSyncedAt, now });
+      });
+    } else await this.db.groupRegistry.update(update);
 
     return participants.length;
   }

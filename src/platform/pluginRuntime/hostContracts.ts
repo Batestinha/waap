@@ -4,6 +4,8 @@
  * wins; a tie at the top is ambiguous and nobody provides it (fail closed).
  */
 export const HOST_CONTRACTS = {
+  communityDirectory: 'host.community-directory.v1',
+  archiveMembership: 'host.archive-membership.v2',
   /** Owns workspace registration (scope policies, connector installation). */
   workspaceRegistration: 'host.workspace-registration.v1',
   /** Decides archive-website access per scope and feature (service method `resolve`). */

@@ -1,3 +1,4 @@
+import { directoryAssignments, type DirectorySection } from '../pluginRuntime/communityDirectory';
 import { readTranscriptMessageMarks, readTranscriptPollVotes, starredPageSize, type StarCursor } from '../chatState/messageMarkerReads';
 import { readRuntimeAccountIdentityMatcher } from '../identity/identityAddressService';
 import { pollStateAt } from '../chatArchive/chatArchiveObjectState';
@@ -1991,10 +1992,36 @@ export class OperatorConsoleOperationsService {
     return this.templateMentionDirectory.search(context, query);
   }
 
+  /** Read the enabled community contribution in the exact profile that serves the root. */
+  private async communitySections(runtimeBindingId: string, root: string, ids: string[], unitId?: string) {
+    if (!ids.length) return new Map<string, DirectorySection>();
+    try {
+      const runtime = await this.resolveRuntimeContext({ runtimeBindingId });
+      const { plugins } = await discoverChatSurfaces(this.db, runtime, root);
+      const providers = plugins.flatMap(({ manifest, contexts }) => {
+        const slot = manifest.operatorConsole.communityDirectory;
+        const context = contexts.find(ctx => ctx.target === 'community' && (!unitId || ctx.domainId === unitId));
+        return slot && context ? [{ pluginId: manifest.pluginId, slot, context }] : [];
+      });
+      if (providers.length === 1) {
+        const { pluginId, slot, context } = providers[0]!;
+        return directoryAssignments((_, rootId, chatIds) => this.readChatContribution(
+          pluginId, slot.stateOperation, runtime, context, { rootId, chatIds }, true), context.domainId, root, ids);
+      }
+    } catch { /* The ungrouped directory remains available if discovery fails. */ }
+    return new Map<string, DirectorySection>();
+  }
+
   async groupLiveDetail(input: unknown = {}) {
     const parsed = actionSchemas.groupChat.merge(groupRuntimeInputSchema).parse(input ?? {});
     try {
-      return await this.executeRuntimeBridgeActionForBinding('group.liveDetail', { chatId: parsed.chatId, includeDirectory: true }, parsed.runtimeBindingId);
+      const detail = await this.executeRuntimeBridgeActionForBinding('group.liveDetail', { chatId: parsed.chatId, includeDirectory: true }, parsed.runtimeBindingId);
+      const links = z.object({ linkedGroups: z.array(z.object({ chatId: z.string() }).passthrough()) }).passthrough().safeParse(detail);
+      if (!links.success || !links.data.linkedGroups.length) return detail;
+      const groups = links.data.linkedGroups;
+      const sections = await this.communitySections(parsed.runtimeBindingId, parsed.chatId, groups.map(group => group.chatId));
+      if (!sections.size) return detail;
+      return { ...links.data, linkedGroups: groups.map(group => ({ ...group, section: sections.get(group.chatId) })) };
     } catch (error) {
       let status = null;
       let fallbackError: unknown;
@@ -4065,11 +4092,27 @@ export class OperatorConsoleOperationsService {
     const page = await crewInbox(this.db, input, { archive, organization: (ids, listKey) => readInboxOrganization(this.db, this.inboxContactBlocks, ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
         { runtimeBindingId: employer }, 'operator', 'read')) });
+    const visible = page.items.flatMap(item => item.type === 'community' ? [item.community] : []);
+    const focusCommunity = page.focus?.chat.kind === 'community' ? page.focus.community : undefined;
+    if (focusCommunity) visible.push(focusCommunity);
+    // Children in the page and the unfiltered focused block share their row objects.
+    const directories = new Map(visible.map(block => [block.unitId, block]));
+    for (const [unitId, block] of directories) {
+      if (!unitId || !block.children.length) continue;
+      const rootId = block.root.id.replace(/^heading:/, '');
+      const runtimeBindingId = block.root.defaultSender ?? employer;
+      const assignments = await this.communitySections(runtimeBindingId, rootId, block.children.map(chat => chat.id), unitId);
+      for (const chat of block.children) {
+        const section = assignments.get(chat.id);
+        if (section) chat.section = section;
+      }
+    }
     if (!operatorId) return page;
     const chats = page.items.flatMap(item => item.type === 'chat' ? [item.chat] :
       [item.community.root, ...item.community.children, ...item.community.former.flatMap(group => group.chats)])
       .filter(chat => chat.openable !== false);
     if (page.focus?.chat) chats.push(page.focus.chat);
+    if (focusCommunity) chats.push(...focusCommunity.children, ...focusCommunity.former.flatMap(group => group.chats));
     const ids = [...new Set(chats.flatMap(chat => [chat.id, ...(chat.aliases ?? [])]))];
     const marks = await readComposerDraftMarks(this.db, operatorId, page.bots.map(bot => bot.bindingId), ids);
     const byChat = new Map<string, NonNullable<(typeof chats)[number]['drafts']>>();

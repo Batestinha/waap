@@ -1,5 +1,5 @@
 import { IdentityLabel } from '../../components/AccountAvatar';
-import { rowId } from '../../../../crewInboxContract';
+import { rowId, sortChats } from '../../../../crewInboxContract';
 import { useRef, type ReactNode } from 'react';
 import { assignedBusinessLabels, BusinessLabelChips } from './BusinessChatLabels';
 import { Ellipsis, Star } from '../../components/ActionSymbols';
@@ -44,7 +44,7 @@ export function chatListEntry(chat: InboxChat, typing?: string): ChatListEntry {
   })).sort((a, b) => b.updatedAt - a.updatedAt).find(entry => entry.text)?.text;
   const markedUnread = chat.unreadCount == null && chat.markedUnread !== true ? undefined : chat.markedUnread;
   return {
-    id: rowId(chat), kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',
+    id: rowId(chat), section: chat.section, kind: chat.kind === 'personal' ? 'person' : chat.kind === 'community' ? 'community' : 'group',
     title: readableChatTitle(chat.title, chat.id), avatarDataUrl: chat.avatarDataUrl, lastMessage: chat.lastMessage, lastMessageAt: chat.lastMessageAt,
     unreadCount: chat.former ? 0 : chat.unreadCount ?? undefined,
     markedUnread: chat.former ? false : markedUnread, mentioned: chat.former ? false : chat.mentioned,
@@ -54,10 +54,17 @@ export function chatListEntry(chat: InboxChat, typing?: string): ChatListEntry {
   };
 }
 
+function botPresence(chat: InboxChat | undefined, bots: CrewInbox['bots']) {
+  if (!chat || bots.length < 2) return null;
+  const names = bots.filter(bot => chat.bots.some(row => row.bindingId === bot.bindingId && row.present))
+    .map(bot => bot.name).join(', ');
+  return names ? <span className="chat-row-members" title={names}>{names}</span> : null;
+}
+
 function block(community: InboxCommunity, entry: (chat: InboxChat) => ChatListEntry): ChatListBlock {
   return {
     type: 'community', root: entry(community.root), children: community.children.map(entry),
-    folds: community.former.map(group => ({ key: `${group.pluginId ?? ''}:${group.label}`, label: group.label, badge: group.pluginId,
+    folds: community.former.map(group => ({ key: `${group.pluginId ?? ''}:${group.label}`, label: group.label === 'Former groups' && navigator.language.startsWith('pt') ? 'Grupos anteriores' : group.label, badge: group.pluginId,
       plugin: Boolean(group.pluginId), chats: group.chats.map(entry) }))
   };
 }
@@ -119,18 +126,6 @@ export function ChatList(props: {
     return { blocks: list, chats: byId, focused: outsideList };
   }, [props.inbox, props.focusedChat, props.typing, draftRevision]);
 
-  const presence = (shown: ChatListEntry) => {
-    const chat = chats.get(shown.id);
-    if (!chat || bots.length < 2) return null;
-    const here = bots.filter(bot => chat.bots.some(row => row.bindingId === bot.bindingId && row.present));
-    if (!here.length) return null;
-    const names = here.map(bot => {
-
-      return bot.name;
-    }).join(', ');
-    return <span className="chat-row-members" title={names}>{names}</span>;
-  };
-
   const organization = props.inbox?.organization;
   const lists = organization?.lists ?? [];
   const listOptions = lists.map(list => ({
@@ -191,7 +186,7 @@ export function ChatList(props: {
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}
       onChange={value => props.onFilters({ filter: value })} />}
     <div ref={scrollport} className="conversation-list-scroll">
-    <SharedChatList scrollContainerRef={scrollport} colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId}
+    <SharedChatList language={pt ? 'pt' : 'en'} scrollContainerRef={scrollport} colorMode={resolvedTheme} blocks={blocks} selectedId={props.selectedId} storageKey="wabp-chat-list-collapsed" readScope={props.crewId}
       forceOpen={Boolean(props.query.trim() || filters.listKey || ['unread', 'favourites'].includes(filters.filter))}
       onSelect={shown => { const chat = chats.get(shown.id); if (chat) props.onSelect(chat); }}
       header={false}
@@ -205,7 +200,7 @@ export function ChatList(props: {
 
       rowAside={shown => {
         const chat = chats.get(shown.id);
-        return <>{presence(shown)}{chat && <BusinessLabelChips labels={assignedBusinessLabels(chat, chat.actionBindingId ?? '', organization)} />}</>;
+        return <>{botPresence(chat, bots)}{chat && <BusinessLabelChips labels={assignedBusinessLabels(chat, chat.actionBindingId ?? '', organization)} />}</>;
       }}
       rowActions={shown => { const chat = chats.get(shown.id); return chat ? props.rowActions(chat) : []; }}
       empty={favouritesUnavailable ?? (props.query.trim() ? <BodyText type="secondary" role="status" className="chat-search-none">{pt ? 'Nenhuma conversa com este nome' : 'No chats with this name'}</BodyText> : undefined)}
@@ -220,4 +215,55 @@ export function ChatList(props: {
     {phone && <DrawerPanel title="Filters" side="bottom" height="auto" open={props.filtersOpen} onDismiss={() => props.onFiltersOpen(false)}
       headerActions={<Button variant="primary" onClick={() => props.onFiltersOpen(false)}>Done</Button>}>{filterPanel}</DrawerPanel>}
   </aside>;
+}
+
+type Linked = { section?: InboxChat['section']; chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean };
+
+/** Include live-only links without fabricating a reader, preview, or membership. */
+export function directoryRows(community: InboxCommunity, linked: readonly Linked[], sort: InboxSort, search: string) {
+  const term = search.trim().toLocaleLowerCase();
+  const matches = (chat: InboxChat) => !term || [chat.title, chat.id, chat.role, chat.section?.label, chat.section?.labelPt,
+    chat.role === 'announcement' ? 'Announcements' : ''].some(value => value?.toLocaleLowerCase().includes(term));
+  const current = new Map(community.children.map(chat => [chat.id, chat]));
+  const former = new Set(community.former.flatMap(fold => fold.chats.map(chat => chat.id)));
+  for (const group of linked) {
+    if (former.has(group.chatId) || group.chatId === community.root.id) continue;
+    const chat = current.get(group.chatId);
+    current.set(group.chatId, {
+      ...(chat ?? { kind: 'group', id: group.chatId, messageCount: 0, lastMessageAt: null, bots: [], fixture: false,
+        former: false, ignored: false, dismantled: false, openable: false }),
+      section: chat?.section ?? group.section,
+      title: group.displayName || chat?.title || group.chatId,
+      role: group.isCommunityAnnounce ? 'announcement' : group.isGeneralSubgroup ? 'general' : chat?.role
+    });
+  }
+  return { ...community, children: sortChats([...current.values()].filter(matches), sort),
+    former: community.former.map(group => ({ ...group, chats: sortChats(group.chats.filter(matches), sort) }))
+      .filter(group => group.chats.length) };
+}
+
+export function CommunityDirectory(props: {
+  community: InboxCommunity; linked: readonly Linked[]; sort: InboxSort; search: string; crewId: string;
+  bots: CrewInbox['bots']; loading: boolean; join: (id: string) => ReactNode;
+  typing: (chat: InboxChat) => string | undefined; onSelect: (chat: InboxChat) => void;
+  rowActions: (chat: InboxChat) => readonly ChatListRowAction[];
+}) {
+  const { resolvedTheme } = useAppearance();
+  useSyncExternalStore(sessionDrafts.subscribe, sessionDrafts.revision, sessionDrafts.revision);
+  const community = directoryRows(props.community, props.linked, props.sort, props.search);
+  const chats = new Map<string, InboxChat>();
+  const entries = block(community, chat => {
+    chats.set(rowId(chat), chat);
+    return chatListEntry(chat, props.typing(chat));
+  });
+  const pt = navigator.language.startsWith('pt');
+  const storageKey = 'community-directory:' + props.crewId + ':' + community.root.id;
+  return <SharedChatList key={storageKey} storageKey={storageKey} readScope={props.crewId} directory
+    colorMode={resolvedTheme} language={pt ? 'pt' : 'en'} forceOpen={!!props.search.trim()} loading={props.loading}
+    aria-label={pt ? 'Grupos da comunidade' : 'Community groups'}
+    blocks={community.children.length || community.former.length ? [entries] : []}
+    empty={<BodyText>{props.search.trim() ? pt ? 'Nenhum grupo encontrado' : 'No matching groups' : pt ? 'Sem grupos' : 'No groups'}</BodyText>}
+    rowAside={entry => botPresence(chats.get(entry.id), props.bots)} rowEnd={entry => props.join(entry.id)}
+    rowActions={entry => props.rowActions(chats.get(entry.id)!)}
+    onSelect={entry => props.onSelect(chats.get(entry.id)!)} />;
 }

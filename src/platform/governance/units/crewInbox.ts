@@ -300,7 +300,9 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     reads.set(focusChat, read);
     Object.assign(focusChat, organization?.match(read));
   }
-  const enrich = [...new Set([...shownChats, ...(focusChat ? [focusChat] : [])])].filter(chat => chat.openable !== false);
+  const directory = focusChat?.kind === 'community' && focusCommunity
+    ? [...focusCommunity.children, ...focusCommunity.former.flatMap(group => group.chats)] : [];
+  const enrich = [...new Set([...shownChats, ...directory, ...(focusChat ? [focusChat] : [])])].filter(chat => chat.openable !== false);
   for (const chat of enrich) {
     const labels = organization?.labels?.(chat.id, chat.aliases ?? []);
     if (labels && Object.keys(labels).length) chat.businessLabelIds = labels;

@@ -1,7 +1,7 @@
 import { archiveChannel, type ArchiveHistoryControls } from '../../../../../integrations/archiveClient';
 import { IdentityLabel, identityRenderers } from '../../components/AccountAvatar';
 import { useOperatorChoices } from '../../app/AccountContext';
-import { rowId } from '../../../../crewInboxContract';
+import { filterInbox, rowId } from '../../../../crewInboxContract';
 import { assignedBusinessLabels, BusinessLabelChips, BusinessLabelPicker } from './BusinessChatLabels';
 import { CrewMessageResults, SearchThisChat, type MessageSearchHit } from './ChatMessageSearch';
 import { conversationCapabilities, type ConversationCapabilities } from './conversationCapabilities';
@@ -55,7 +55,7 @@ import {
   ConversationAvatar, ConversationSplitPane, groupDeparture, readableChatTitle, useChatAvatarRefresh,
   useConversationSplit, type ChatAvatarUpdate, type ChatListRowAction, type ConversationEntry
 } from './conversationDirectory';
-import { ChatList, type ChatListFilters } from './ChatList';
+import { ChatList, CommunityDirectory, type ChatListFilters } from './ChatList';
 import { pluginSettingsPages, wabpSettingsPages, type ServingPaths } from './ChatServing';
 import type { ChatSurfaces } from '../../../../chatSurfacesContract';
 import { pagePath, useCrew } from '../crew/crewModel';
@@ -231,7 +231,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const thread=params.get('as');
   const inList = loaded.find(row => (!thread || !row.chat.threadBindingId || thread===row.chat.threadBindingId) && (row.chat.id===chatId || row.chat.aliases?.includes(chatId)));
   // A chat or community named in the URL but not on the loaded pages (or filtered out) is read on its own.
-  const focus = useDirectoryRead<CrewInbox>('crew.inbox', crewId && ((chatId && !inList && page.data) || unitId)
+  const focus = useDirectoryRead<CrewInbox>('crew.inbox', crewId && ((chatId && (!inList || inList.chat.kind === 'community') && page.data) || unitId)
     ? { crewId, pageSize: 1, ...(unitId ? { unitId } : { chatId,...(thread?{focusBindingId:thread}:{}) }) } : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
     const root = focus.data?.focus?.chat.id;
@@ -394,7 +394,7 @@ export function ConversationsPage(props: RoutedPageProps) {
     reader && community ? withQueryParams(`/api/v1/groups/${encodeURIComponent(chatId)}/live`, { runtimeBindingId: reader }) : null,
     0, props.onAuthLost);
   const contact = contacts.data?.rows.find(row => row.wid === chatId || row.chatId === chatId || asArray(row.aliases).includes(chatId));
-  const reload = () => { page.reload(); groups.reload(); communityDirectory.reload(); serving.reload(); };
+  const reload = () => { page.reload(); focus.reload(); groups.reload(); communityDirectory.reload(); serving.reload(); };
 
   const entries = useMemo(() => loaded.map(row => entryOf(row.chat)), [loaded]);
   const select = (id: string, binding='') => {
@@ -571,10 +571,26 @@ export function ConversationsPage(props: RoutedPageProps) {
   const registeredChildren = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
   const liveChildren = communityDirectory.data?.linkedGroups;
   const children = liveChildren ?? registeredChildren.filter(group => !groupDeparture(group));
-  const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }, linked = false) => {
+  const fullCommunity = focus.data?.crewId === crewId && focus.data.focus?.community?.root.id === chatId
+    ? focus.data.focus.community : found?.community;
+  // The chosen bot still scopes the directory. Sidebar search, filters and page do not.
+  const scoped = fullCommunity && exclusive ? filterInbox([{ type: 'community', community: fullCommunity }],
+    { crewId, exclusiveBindingId: exclusive })[0] : undefined;
+  const source = exclusive ? scoped?.type === 'community' ? scoped.community : undefined : fullCommunity;
+  const directoryCommunity: InboxCommunity = source ? { ...source, children: source.children.map(clearBadge) }
+    : { root: selected!, children: [], former: [] };
+  const formerIds = new Set(fullCommunity?.former.flatMap(fold => fold.chats.map(chat => chat.id)));
+  const currentIds = new Set(directoryCommunity.children.map(chat => chat.id));
+  const registeredIds = new Set(fullCommunity?.children.map(chat => chat.id));
+  const directoryLinks = children.filter(group => !formerIds.has(group.chatId) && (!exclusive ||
+    currentIds.has(group.chatId) || (reader === exclusive && !registeredIds.has(group.chatId))));
+  const joinButton = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean }, linked: boolean) => {
     const registered = registeredChildren.find(child => child.chatId === group.chatId);
-    const showJoin = linked && !group.isCommunityAnnounce && (!registered || groupDeparture(registered) || registered.latestCapability?.botIsMember === false);
-    return <ListRow actions={showJoin ? [
+    const present = fullCommunity?.children.find(chat => chat.id === group.chatId)?.bots
+      .some(bot => bot.bindingId === reader && bot.present && !bot.departure);
+    const showJoin = linked && !!reader && !group.isCommunityAnnounce && (registered
+      ? groupDeparture(registered) || registered.latestCapability?.botIsMember === false : !present);
+    return showJoin ? (
       <Button key="join" size="small" onClick={() => dialogs.confirm({
         title: `Join ${group.displayName} as ${senderName}?`,
         confirm: { onPress: async () => {
@@ -584,7 +600,11 @@ export function ConversationsPage(props: RoutedPageProps) {
           reload();
         } }
       })}>Join</Button>
-    ] : []}>
+    ) : null;
+  };
+  const renderChild = (group: { chatId: string; displayName: string; isCommunityAnnounce?: boolean; isGeneralSubgroup?: boolean }, linked = false) => {
+    const join = joinButton(group, linked);
+    return <ListRow actions={join ? [join] : []}>
       <Button variant="text" fullWidth className="community-chat-link" onClick={() => select(group.chatId)}>
         <Users size={18}/>{group.displayName}{group.isCommunityAnnounce ? ' · Announcements' : group.isGeneralSubgroup ? ' · General' : ''}<ChevronRight size={16}/></Button>
     </ListRow>;
@@ -645,7 +665,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       ? <Button className="conversation-parent" title={communityName} variant="link" size="small" onClick={() => select(communityParent)}>
         {parentIsTitle ? t('Announcements', 'Anúncios') : communityName} <ChevronRight size={12} /></Button>
       : !presence.subtitle && !memberNames && (selected.kind !== 'group' || selected.members == null) && <BodyText type="secondary">{selected.kind === 'personal' ? `Person${selected.phone ? ` · ${selected.phone}` : ''}` : community
-        ? [children.length + t(' groups', ' grupos'), selected.members != null && selected.members + t(' members', ' membros')].filter(Boolean).join(' · ')
+        ? [new Set([...currentIds, ...directoryLinks.map(chat => chat.chatId)]).size + t(' groups', ' grupos'), selected.members != null && selected.members + t(' members', ' membros')].filter(Boolean).join(' · ')
         : 'Group'}</BodyText>}
   </Space>;
   const settingsTab = tabs.find(item => item.id === 'settings');
@@ -677,7 +697,7 @@ export function ConversationsPage(props: RoutedPageProps) {
         ...(canManage('community.childGroups.create') ? [{ key: 'create', label: t('Create group', 'Criar grupo'),
           onClick: () => setDialog({ kind: 'child', bindingId: reader }) }] : []),
         ...(reader ? [{ key: 'refresh-groups', label: t('Refresh groups', 'Atualizar grupos'),
-          disabled: communityDirectory.loading, onClick: communityDirectory.reload }] : [])
+          disabled: communityDirectory.loading, onClick: reload }] : [])
       ] : []),
       ...(acting ? [
         ...(chatVisible && !messageActions.bar && opening ? [{
@@ -762,14 +782,20 @@ export function ConversationsPage(props: RoutedPageProps) {
           <section id="panel-chat"
             aria-label={community ? 'Community conversations' : 'Messages'}
             className="conversation-chat" hidden={!chatVisible}>
-            {community ? <div className="conversation-settings">
+            {community ? <div className="conversation-settings community-directory">
               {searchOpen ? <div className="chat-search-controls">
                 <Input autoFocus prefix={<Search size={16} />} aria-label={searchLabel} placeholder={searchLabel}
                   value={groupQuery} onChange={event => setGroupQuery(event.target.value)} />
                 <Button variant="text" aria-label={t('Close search', 'Fechar pesquisa')} icon={<X size={17} />} onClick={dismissPanel} />
               </div> : <Heading level={4}>{t('Community conversations', 'Conversas da comunidade')}</Heading>}
               {!liveChildren && !communityDirectory.loading ? <BodyText type="secondary">Showing groups from the last sync</BodyText> : null}
-              {renderGroupDirectory(liveChildren, searchOpen ? groupQuery : '')}
+              <CommunityDirectory community={directoryCommunity} linked={directoryLinks} crewId={crewId} bots={bots}
+                sort={filters.sort} search={searchOpen ? groupQuery : ''} loading={communityDirectory.loading || focus.loading}
+                typing={presence.typing} rowActions={rowActions} onSelect={chat => select(chat.id, chat.threadBindingId)}
+                join={id => {
+                  const link = liveChildren?.find(row => row.chatId === id);
+                  return link && !formerIds.has(id) ? joinButton(link, true) : null;
+                }} />
             </div> : <>
               {acting && isGroup && <PinnedMessageBanner key={conversationKey} chatId={shownChatId} binding={acting} archiveBinding={historyReader}
                 revision={messageActions.pinsRevision} jump={messageActions.jump}

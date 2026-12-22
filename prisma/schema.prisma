@@ -445,6 +445,7 @@ model WhatsAppProviderLink {
 }
 
 model RuntimeBinding {
+  communityIntervals CommunityMembershipInterval[]
   assignedBot Bot?
   id                         String                             @id
   whatsAppAccountId          String                             @unique
@@ -616,6 +617,7 @@ model AssistantModelUsage {
 }
 
 model WaIdentity {
+  communityIntervals CommunityMembershipInterval[]
   personalUnits Unit[]
   unitGrants UnitGrant[]
   voiceAssignments AssistantVoiceAssignment[]
@@ -1008,6 +1010,7 @@ model ChatProfile {
 /// level (the former Global profile's roles and overrides). Units made from a Bot Profile of release A keep its id,
 /// so every stored scope_id, archive link and workspace=scope: link stays valid.
 model Unit {
+  communityIntervals CommunityMembershipInterval[]
   ownerIdentityId String?
   @@index([ownerIdentityId])
   ownerIdentity WaIdentity? @relation(fields: [ownerIdentityId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -2867,4 +2870,21 @@ model CrewAccessAttempt {
   requestId String
   operation String
   createdAt DateTime @default(now())
+}
+
+/// Overlapping verified group intervals establish continuity within one community.
+model CommunityMembershipInterval {
+  binding RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  identity WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  id               String @id @default(cuid())
+  runtimeBindingId String
+  unitId           String
+  chatId           String
+  identityId       String
+  startedAt        DateTime
+  endedAt          DateTime?
+
+  @@index([runtimeBindingId, unitId, identityId, startedAt], map: "community_membership_read")
+  @@index([runtimeBindingId, chatId, endedAt], map: "community_membership_sync")
 }
