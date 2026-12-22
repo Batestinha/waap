@@ -54,6 +54,12 @@ export const PASSING_PACKAGES: ReadonlySet<string> = new Set([
   'com.google.android.documentsui'
 ]);
 
+export function isPinnedDocumentPicker(front: Foreground | null, user: number, task: number): front is Foreground {
+  return front !== null && front.user === user && front.task === task &&
+    (front.lock === 'pinned' || front.lock === 'locked') &&
+    (front.pkg === 'com.android.documentsui' || front.pkg === 'com.google.android.documentsui');
+}
+
 /** Never force-stopped: Android itself and its system interface. */
 const PROTECTED_PACKAGES: ReadonlySet<string> = new Set(['android', 'com.android.systemui', 'com.android.phone']);
 

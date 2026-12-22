@@ -1,6 +1,6 @@
 --- a/kiosk-shell/kiosk-shell.h
 +++ b/kiosk-shell/kiosk-shell.h
-@@ -72,6 +72,13 @@
+@@ -72,6 +72,14 @@
  	int focus_count;
  
  	int32_t last_width, last_height;
@@ -8,6 +8,7 @@
 +	struct weston_geometry last_geometry;
 +	/* wabp: resized with its output, until its geometry fits the output */
 +	bool output_resizing;
++	bool fills_output;	/* kiosk placement, independent of xdg state */
 +	bool resizing_state;	/* the xdg resizing state last asked for */
 +	int resize_nudges;
 +	struct wl_event_source *resize_nudge;
@@ -16,7 +17,41 @@
  	struct {
 --- a/kiosk-shell/kiosk-shell.c
 +++ b/kiosk-shell/kiosk-shell.c
-@@ -432,6 +432,128 @@
+@@ -309,7 +309,16 @@
+ 
+ 	kiosk_shell_surface_set_output(shsurf, output);
+ 
+-	weston_desktop_surface_set_fullscreen(shsurf->desktop_surface, true);
++	/* wabp: this dedicated output is occupied by Waydroid. Its composer
++	 * can commit the new window geometry before acknowledging the
++	 * corresponding xdg_surface.configure. Advertising fullscreen here
++	 * makes the previous size a hard upper bound until that ack: Weston
++	 * disconnects the client on growth and Android loses SurfaceFlinger.
++	 * Keep the kiosk placement, but negotiate an ordinary toplevel size.
++	 * No change to Weston protocol validation or Android task pinning. */
++	shsurf->fills_output = true;
++	weston_desktop_surface_set_fullscreen(shsurf->desktop_surface, false);
++	weston_desktop_surface_set_maximized(shsurf->desktop_surface, false);
+ 	if (shsurf->output)
+ 		weston_desktop_surface_set_size(shsurf->desktop_surface,
+ 						shsurf->output->width,
+@@ -324,6 +333,7 @@
+ 
+ 	kiosk_shell_surface_set_output(shsurf, output);
+ 
++	shsurf->fills_output = false;
+ 	weston_desktop_surface_set_maximized(shsurf->desktop_surface, true);
+ 	if (shsurf->output)
+ 		weston_desktop_surface_set_size(shsurf->desktop_surface,
+@@ -338,6 +348,7 @@
+ 		kiosk_shell_surface_set_output(shsurf,
+ 			kiosk_shell_surface_find_best_output(shsurf));
+ 
++	shsurf->fills_output = false;
+ 	weston_desktop_surface_set_fullscreen(shsurf->desktop_surface, false);
+ 	weston_desktop_surface_set_maximized(shsurf->desktop_surface, false);
+ 	weston_desktop_surface_set_size(shsurf->desktop_surface, 0, 0);
+@@ -432,6 +443,128 @@
  	}
  }
  
@@ -145,9 +180,13 @@
  static void
  kiosk_shell_surface_reconfigure_for_output(struct kiosk_shell_surface *shsurf)
  {
-@@ -444,12 +566,11 @@
+@@ -442,14 +575,14 @@
  
- 	if (weston_desktop_surface_get_maximized(desktop_surface) ||
+ 	desktop_surface = shsurf->desktop_surface;
+ 
+-	if (weston_desktop_surface_get_maximized(desktop_surface) ||
++	if (shsurf->fills_output ||
++	    weston_desktop_surface_get_maximized(desktop_surface) ||
  	    weston_desktop_surface_get_fullscreen(desktop_surface)) {
 -		weston_desktop_surface_set_size(desktop_surface,
 -						shsurf->output->width,
@@ -162,7 +201,7 @@
  	weston_view_update_transform(shsurf->view);
  }
  
-@@ -459,6 +580,9 @@
+@@ -459,6 +592,9 @@
  	wl_signal_emit(&shsurf->destroy_signal, shsurf);
  	wl_list_remove(&shsurf->surface_tree_link);
  
@@ -172,8 +211,13 @@
  	weston_desktop_surface_set_user_data(shsurf->desktop_surface, NULL);
  	shsurf->desktop_surface = NULL;
  
-@@ -1018,8 +1142,14 @@
- 	is_fullscreen = weston_desktop_surface_get_maximized(desktop_surface) ||
+@@ -1015,11 +1151,18 @@
+ 
+ 	is_resized = surface->width != shsurf->last_width ||
+ 		     surface->height != shsurf->last_height;
+-	is_fullscreen = weston_desktop_surface_get_maximized(desktop_surface) ||
++	is_fullscreen = shsurf->fills_output ||
++			weston_desktop_surface_get_maximized(desktop_surface) ||
  			weston_desktop_surface_get_fullscreen(desktop_surface);
  
 -	if (!weston_surface_is_mapped(surface) || (is_resized && is_fullscreen)) {
@@ -189,7 +233,7 @@
  			weston_shell_utils_center_on_output(shsurf->view,
  							    shsurf->output);
  		} else {
-@@ -1037,6 +1167,9 @@
+@@ -1037,6 +1180,9 @@
  		weston_view_update_transform(shsurf->view);
  	}
  

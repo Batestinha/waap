@@ -160,6 +160,8 @@ hand works as before.
    `wabp-primary-graphics-watch.service` and `.timer` to `/etc/systemd/system/`; then
    `systemctl enable --now wabp-primary-graphics-watch.timer`. Every two minutes it reads the sidecar's
    `GET /graphics` and restarts Android when its graphics buffers keep failing (see Pitfalls, 12-08).
+   Two consecutive Primary opens that fail to create an Android SurfaceControl also trigger recovery.
+   A successful open or a new Android boot clears that sequence.
    When the graphics check cannot read Android, `GET /hello` confirms whether ADB is offline. The watchdog also
    restarts Android after at least four minutes of consecutive offline observations in the same Waydroid session.
    Recovery restarts the sidecar around Android. WhatsApp apps can take up to ten minutes to start after Android boots.
@@ -251,7 +253,7 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     at boot with `GRID_UNIT_PX=12`. The module calls
     `weston_output_mode_set_native`, kiosk-shell reconfigures Waydroid's window, and Waydroid's
     composer hotplugs Android to the new size. A density change followed at once by a size change
-    crashed SystemUI and system_server live (12-06; see the pitfalls); size changes alone held.
+    crashed SystemUI and system_server live (12-06, see the pitfalls).
   - The device's own steps read and tap the display as Weston starts it (720x1600, Android's own
     density). Before every step but a person's control, the sidecar puts that back inside the
     device lock, and proves the account at it. The viewer's size returns once the account is shown
@@ -273,6 +275,13 @@ Waydroid ── Weston (headless) ── wabp-viewport.so ── input socket �
     places the window by its geometry, which Waydroid sets to the new size at once, and sends the
     size again with the xdg `resizing` state until the geometry fits. `waydroid-mimic.c` holds a
     window the way Waydroid does, to check that without Android.
+  - The dedicated shell keeps Waydroid at the output size and position while negotiating a
+    regular xdg toplevel. On a growing window, Android can commit the next geometry before
+    acknowledging its configure. In xdg fullscreen this exceeds the old size and Weston
+    disconnects the composer, taking SurfaceFlinger down with it. To test that ordering,
+    run the mimic with `WABP_MIMIC_EARLY_FRAME=1` and grow 840×862 to 1316×1268.
+    Verify both corner markers, all four edges and that the client stays connected. A
+    successful bridge resize alone does not confirm the Android client survived.
 - **Console** (`src/platform/operatorConsole/primaryDeviceViewportEngine.ts`) implements the
   viewer's engine interface. Mouse buttons become touches, a right click or a long touch becomes a
   long press, and the toolbar has Android's Back. WhatsApp Web's tools (files, the semantic tree,
@@ -431,9 +440,20 @@ links without a verified caller. Keep the existing browser role when testing fil
 Enable `PRIMARY_DEVICE_REMOTE_FILES=1` after testing the helper in the Android profile. While
 in control, upload or drop files from the local browser, then choose **WhatsApp Remote** in the
 Android document picker. To export a file or image, use the Android WhatsApp share menu and
-choose **WhatsApp Remote**. **Copy image from WhatsApp** in the viewer tools copies the latest
-shared image. The download menu can copy any shared image. Transfers live in the helper's private
-profile storage and expire when control ends. No upload sends a WhatsApp message.
+choose **WhatsApp Remote** on the same profile tab as WhatsApp. Open **WhatsApp downloads**
+in the viewer toolbar. Allow up to eight seconds for the list to refresh. Choose the filename to
+download the original or **Copy** beside an image to put its pixels on the clipboard.
+**Copy image from WhatsApp** in the viewer tools copies the latest shared image. Transfers
+live in the helper's private profile storage and expire when control ends. No upload sends
+a WhatsApp message.
+
+Keep `android:documentLaunchMode="never"` on both helper activities. Android's share sheet
+can request a new document when delivering `ACTION_SEND`. Screen pinning rejects a separate
+task before the file receiver can run. Test with `python3 -B test/test_remote_manifest.py`
+from this directory and check the compiled APK before installation. With a test account,
+verify that the chooser, `SaveToViewer` and WhatsApp use the same task ID, the display stays
+pinned, and a fresh control session starts with an empty list. A share cancelled with Android
+Back should leave the existing list unchanged.
 
 Enable `PRIMARY_DEVICE_REMOTE_NAVIGATION=1` after verifying shortcuts on the target WhatsApp
 builds under task pinning. Phone shortcuts open the phone number via Android. Group and LID

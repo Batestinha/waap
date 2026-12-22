@@ -22,7 +22,9 @@
                 <data android:scheme="https" />
             </intent-filter>
         </activity>
-        <activity android:name=".SaveToViewer" android:exported="true">
+        <!-- The Sharesheet adds document flags. Export inside the pinned caller task. -->
+        <activity android:name=".SaveToViewer" android:exported="true"
+            android:documentLaunchMode="never" android:excludeFromRecents="true">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
