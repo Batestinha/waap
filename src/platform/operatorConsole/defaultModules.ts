@@ -257,18 +257,6 @@ function platformSettingsModule(): OperatorConsoleModule {
       navSection: NAV_SECTIONS.accountBot, runtimeContext: 'single-required' as const
     },
     {
-      id: 'platform-language',
-      title: 'Language',
-      description: 'Platform language pack installation, generation, and default locale.',
-      path: '/runtime/language',
-      order: 45,
-      renderer: 'language' as const,
-      navGroup: NAV_GROUPS.platform,
-      navParentId: WHATSAPP_ACCOUNTS_PROVIDERS_PAGE_ID,
-      navSection: NAV_SECTIONS.accountBot,
-      runtimeContext: 'single-required' as const
-    },
-    {
       id: 'chat-archive',
       title: 'Chat Archive',
       description: 'Browse archived chats, export transcripts, and configure archive capture and access policy.',

@@ -28,6 +28,8 @@ export interface ChatListFilters {
 export function chatListEntry(chat: InboxChat, typing?: string): ChatListEntry {
   const state = chat.ignored ? 'Ignored' : chat.dismantled ? 'Dismantled' : chat.departure ? STATE_LABEL[chat.departure] : undefined;
   const tags: ChatListTag[] = [
+    ...(chat.shared ? [{ label: 'Shared', tone: 'plugin' as const, title: 'This conversation appears in more than one unit' }] : []),
+    ...(chat.historyOnly ? [{ label: 'History', tone: 'former' as const, title: 'This bot no longer serves the unit' }] : []),
     ...(chat.fixture ? [{ label: 'Test', tone: 'test' as const }] : []),
     ...(state ? [{ label: state, tone: 'former' as const }] : []),
     ...(chat.annotations ?? []).map(note => ({ label: note.label, tone: 'plugin' as const, title: `From ${note.pluginId}` }))
@@ -180,7 +182,7 @@ export function ChatList(props: {
     {focused ? favouritesUnavailable : null}
     {bots.length>1 && props.onExclusive && <Segmented<string> className="pref-toggle chat-type-filter chat-inbox-filter" aria-label="Inbox"
       value={props.exclusive || 'all'} onChange={value=>props.onExclusive?.(value==='all'?'':value)}
-      options={[{value:'all',title:pt?'Toda a equipa':'All crew',label:<IdentityLabel members={faces} label={pt?'Toda a equipa':'All crew'} />},
+      options={[{value:'all',title:pt?'Todos os bots':'All bots',label:<IdentityLabel members={faces} label={pt?'Todos os bots':'All bots'} />},
         ...bots.map((b,i)=>({value:b.bindingId,title:b.name,label:<IdentityLabel members={[faces[i]!]} label={b.name} />}))]} />}
     {props.filterChips.length > 1 && <Segmented<string> className="pref-toggle chat-type-filter" aria-label={pt ? 'Tipo de conversa' : 'Chat Type'} value={filters.filter}
       options={props.filterChips.map(chip => ({ value: chip.id, label: (pt ? CHAT_TYPE_PT[chip.id] : undefined) ?? chip.label }))}

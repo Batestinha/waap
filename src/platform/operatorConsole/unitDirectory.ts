@@ -10,6 +10,12 @@ import { copyProfileIn } from '../bots/botService';
 const id = z.string().min(1).max(256);
 const name = z.string().trim().min(1).max(100);
 const party = z.union([z.object({ crewId: id }).strict(), z.object({ soloBotId: id }).strict()]);
+const avatarPrefix = 'operatorConsole.unitAvatar.';
+const avatar = z.string().max(60023).regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/);
+export async function unitAvatars(db: Prisma.TransactionClient) {
+  const values = await db.botSetting.findMany({ where: { key: { startsWith: avatarPrefix } }, select: { key: true, valueJson: true } });
+  return new Map(values.flatMap(row => typeof row.valueJson === 'string' ? [[row.key.slice(avatarPrefix.length), row.valueJson] as const] : []));
+}
 const base = { unitId: id, revision: z.number().int().positive() };
 export const unitChange = z.discriminatedUnion('action', [
   z.object({ action: z.literal('assistancePolicy'), ...base, policy: z.enum(['APPROVAL','MEMBERSHIP','ADMIN']), confirm: z.literal(true) }).strict(),
@@ -32,11 +38,13 @@ export const unitChange = z.discriminatedUnion('action', [
   z.object({ action: z.literal('renameProfile'), ...base, name, profileId: id }).strict(),
   z.object({ action: z.literal('defaultProfile'), ...base, profileId: id }).strict(),
   z.object({ action: z.literal('retireProfile'), ...base, profileId: id }).strict(),
+  z.object({ action: z.literal('appearance'), ...base, name, avatar: avatar.nullable().optional() }).strict(),
   z.object({ action: z.literal('settings'), ...base, name, publicName: name.nullable(), acceptStrangers: z.boolean(), groupReadReceipts: z.boolean().optional(), privateReadReceipts: z.boolean().optional() }).strict()
 ]);
 
 export async function unitDirectory(db: Prisma.TransactionClient) {
-  const [document, bots, units, groups, retired, requests, history] = await Promise.all([
+  const [avatars, document, bots, units, groups, retired, requests, history] = await Promise.all([
+    unitAvatars(db),
     readCrews(db),
     db.bot.findMany({ select: { id: true, name: true, memberships: true, account: { select: {
       retiredAt: true, restrictions: true, runtimeBinding: { select: { id: true, desiredRunning: true, whatsAppSession: { select: { state: true } } } }
@@ -91,7 +99,7 @@ export async function unitDirectory(db: Prisma.TransactionClient) {
         profileId: specialist?.profileId ?? owner.defaultProfileId, coverage,
         gaps: 0 };
     });
-    return [{ id: u.id, name: u.name, kind: u.kind, ownerIdentityId: u.ownerIdentityId, rootChatId: u.rootChatId, chats, owner: { ...owner, acceptStrangers: owner.admission === 'OPEN' }, members,
+    return [{ id: u.id, name: u.name, ...(avatars.has(u.id) && { avatar: avatars.get(u.id) }), kind: u.kind, ownerIdentityId: u.ownerIdentityId, rootChatId: u.rootChatId, chats, owner: { ...owner, acceptStrangers: owner.admission === 'OPEN' }, members,
       responsible: crews.find(c => c.id === owner.crewId)?.name ?? members[0]?.name ?? 'Review responsibility',
       gaps, duties, profiles: u.profiles.map(p => ({ id: p.profileId, name: p.profile.name,
         importedFrom: p.importedFrom, retired: p.retired })) }];
@@ -111,7 +119,7 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
     const audit = async (unitId: string) => {
-      await tx.auditLog.create({ data: { action: 'unit.' + input.action, targetJson: { unitId }, metadataJson: { actor, ...input } } });
+      await tx.auditLog.create({ data: { action: 'unit.' + input.action, targetJson: { unitId }, metadataJson: input.action === 'appearance' ? { actor, name: input.name, pictureChanged: input.avatar !== undefined } : { actor, ...input } } });
       return { unitId };
     };
     if ('party' in input) {
@@ -268,6 +276,19 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         if (input.profileId === owner.defaultProfileId || members.some(m => m.profileId === input.profileId)) throw new Error('Reassign this profile before retiring it.');
         await tx.unitProfile.update({ where: { profileId: input.profileId }, data: { retired: true } });
         break;
+      case 'appearance': {
+        if (unit.name !== input.name) {
+          if (unit.ownerIdentityId && await tx.unit.count({ where: { id: { not: unitId }, ownerIdentityId: unit.ownerIdentityId,
+            name: { equals: input.name, mode: 'insensitive' } } })) throw new Error('Choose a distinct name for this person’s unit.');
+          await tx.unit.update({ where: { id: unitId }, data: { name: input.name } });
+        }
+        const key = avatarPrefix + unitId;
+        if (input.avatar === null) await tx.botSetting.deleteMany({ where: { key } });
+        else if (input.avatar) await tx.botSetting.upsert({ where: { key }, create: { key, valueJson: input.avatar,
+          description: 'Console management unit picture' }, update: { valueJson: input.avatar } });
+        else if (unit.name === input.name) return { unitId };
+        break;
+      }
       case 'settings':
         if (independent && (input.publicName !== owner.publicName || input.acceptStrangers !== (owner.admission === 'OPEN')))
           throw new Error('Change contact settings in Access.');

@@ -476,7 +476,7 @@ describe('operator console', () => {
     const pages = manifest.modules.flatMap((module) => module.pages);
     expect(pages.find((page) => page.id === 'plugin-sideload')).toBeUndefined();
     expect(pages.find((page) => page.id === 'installed-plugins')).toMatchObject({
-      routeAliases: [{ path: '/plugins/sideload', search: '?sideload=1' }],
+      routeAliases: [{ path: '/plugins/sideload', search: '?sideload=1' }, { path: '/platform/plugins' }],
       rendererOptions: { sideload: { apiPath: '/api/v1/plugins/sideload', label: 'Sideload', queryKey: 'sideload' } }
     });
     expect(manifest.modules.find((module) => module.id === 'whatsapp-accounts-providers')?.actions).not.toEqual(expect.arrayContaining([
@@ -3604,7 +3604,7 @@ describe('operator console', () => {
     expect(app).toContain('SchemaValueInput');
     expect(app).not.toContain('JSON body');
     expect(modules).not.toContain('operator-console-settings');
-    expect(modules).toContain('platform-language');
+    expect(modules).not.toContain('platform-language');
     expect(modules).not.toContain('platform-remote-access');
     expect(modules).not.toContain('secret-resolution');
     expect(modules).not.toContain("id: 'overview'");

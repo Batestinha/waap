@@ -310,6 +310,12 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
   });
   server.post('/api/v1/whatsapp/group-join',request => deps.operations.operatorJoinGroup(request.body,requireAuthenticatedPrincipal(authenticatedPrincipals,request).operatorId));
   server.get('/api/v1/whatsapp/capabilities', request => deps.operations.operatorCapabilities(request.query));
+  server.get('/api/v1/operator-console/units', (request, reply) => {
+    const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+    if (!principal.permissions.full) return reply.code(403).send();
+    reply.header('cache-control', 'no-store');
+    return deps.operations.unitMenu(request.query, principal.operatorId);
+  });
   server.get('/api/v1/whatsapp/message-search', (request, reply) => {
     const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
     if (!principal.permissions.full) return reply.code(403).send({ error: 'Operator access is required.' });
@@ -506,7 +512,7 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     return mutation.control;
   });
 
-  server.post('/api/v1/operator-console/actions/:actionId', async (request) => {
+  server.post('/api/v1/operator-console/actions/:actionId', async (request, reply) => {
     const { actionId } = operatorConsoleActionParamsSchema.parse(request.params);
     const action = catalog.getActionDescriptor(actionId);
     if (actionId === TRAFFIC_PRESET_ACTION) {
@@ -532,6 +538,8 @@ export function createOperatorConsoleServer(deps: OperatorConsoleServerDeps): Fa
     }
     if (actionId === 'crew.inbox') {
       const principal = requireAuthenticatedPrincipal(authenticatedPrincipals, request);
+      if (!principal.permissions.full && (request.body as { managementUnit?: unknown })?.managementUnit !== undefined)
+        return reply.code(403).send();
       return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {}, principal.permissions.full ? principal.operatorId : undefined);
     }
     return deps.operations.executeOperatorConsoleAction(actionId, request.body ?? {});

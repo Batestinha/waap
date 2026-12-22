@@ -4,6 +4,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import type { OperatorConsoleActionDescriptor, OperatorConsoleManifest, OperatorConsolePageDescriptor, RuntimeContextSelection } from '../types';
 import { pageIdForPath } from './paths';
 import { renderOperatorConsolePage } from './pageRenderers';
+import { UnitMatches, useSelectedUnit } from '../layout/UnitPicker';
 import { useAccountContext } from './AccountContext';
 
 export interface RoutedPageProps {
@@ -28,6 +29,7 @@ export function PageRouter(props: {
 }): ReactElement {
   const location = useLocation();
   const accounts = useAccountContext();
+  const menu = useSelectedUnit();
   const requested = new URLSearchParams(location.search);
   const requestedPage = props.pages.find(page => page.id === pageIdForPath(location.pathname, props.pages));
   const needsAccount = requested.has('account') || requested.has('session') || requested.has('runtimeBindingId') ||
@@ -48,7 +50,7 @@ export function PageRouter(props: {
   }
   const requestedRuntime=new URLSearchParams(location.search).get('runtimeBindingId');
   if(requestedRuntime && props.runtimeContext.state && !props.runtimeContext.state.bots.some(bot => bot.runtimeBindingId === requestedRuntime))return <Result status="404" title="WhatsApp account unavailable" subTitle="Choose an account from Accounts in the sidebar." />;
-  if(requestedRuntime && props.runtimeContext.selectedRuntimeBindingId !== requestedRuntime)return <Result status="info" title="Selecting WhatsApp account" />;
+  if(requestedRuntime && requestedPage?.contextPicker !== 'unit' && props.runtimeContext.selectedRuntimeBindingId !== requestedRuntime)return <Result status="info" title="Selecting WhatsApp account" />;
   const pageId = pageIdForPath(location.pathname, props.pages);
   const page = props.pages.find((candidate) => candidate.id === pageId)
     ?? props.pages[0];
@@ -70,6 +72,12 @@ export function PageRouter(props: {
     next.set('filter', 'people');
     return <Navigate replace to={'/units?' + next} />;
   }
+  if (page.id === 'chat-archive' && menu) {
+    if (menu.error) return <Result status="error" title="Unable to load management units" subTitle={menu.error} extra={<Button onClick={menu.reload}>Retry</Button>} />;
+    if (menu.ambiguous) return <UnitMatches menu={menu} />;
+    if (!menu.active) return <Result status="info" title="Loading management units" />;
+    if (!menu.active.bindings.length) return <Result status="info" title="No serving bots" subTitle="Choose Manage to assign responsibility." />;
+  }
   const accountSetting = page.rendererOptions?.accountSetting === true;
   const named = requested.has('account') || requested.has('runtimeBindingId');
   if ((accountSetting || page.rendererOptions?.personAccess === true) && !named && accounts.settingsPage) return <Result title="Choose the account to configure"
@@ -89,7 +97,7 @@ export function PageRouter(props: {
   // A new account must not inherit local dialogs, recipients, or reply drafts.
   // Shared operations keep their state because their scope spans all accounts.
   const accountKey = page.runtimeContext === 'single-required' ? props.runtimeContext.selectedRuntimeBindingId : '';
-  return <Fragment key={`${page.id}:${accountKey}`}>
+  return <Fragment key={`${page.id}:${page.id === 'chat-archive' ? menu?.active?.id + '/' + menu?.active?.crewId : accountKey}`}>
     {accountSetting && accounts.settingsPage && accounts.selectedAccount && <Link className="account-settings-back"
       to={accounts.settingsPage.path + '?' + new URLSearchParams({ account: accounts.selectedAccount.id })}>
       ‹ {accounts.selectedAccount.displayLabel} · Account overview

@@ -87,6 +87,15 @@ const start = async () => {
               readiness:{groups:{gaps:[]}}}]}],
           available:[{id:'fixture-solo',displayName:'Cedar',linked:true,desiredRunning:false}]
         }};
+        if(path === '/api/v1/bots') return { bots: [], accounts: [], profiles: [], units: { managed: [], unassigned: [], crews: [] } };
+        if(path === '/api/v1/operator-console/units') {
+          const selected = new URL(request.url()).searchParams.get('selected') || 'hiking';
+          const units = ['hiking', 'library', 'unassigned'].map((id, i) => ({
+            id, name: ['Hiking Club', 'Library', 'Unassigned'][i], kind: i === 2 ? 'UNASSIGNED' : 'GROUP',
+            bindings: [bot.runtimeBindingId], crewId: bot.runtimeBindingId, owner: 'West', unread: i === 1 ? 2 : 0
+          }));
+          return { selected, units, matches: ['hiking'], elsewhere: selected === 'library' ? 0 : 2 };
+        }
         if(path === '/api/v1/operator-console/actions/crew.inbox') return { result: {
           crewId: bot.runtimeBindingId, bots: [{ bindingId: bot.runtimeBindingId, name: bot.label, standing: 'solo' }],
           items: [{ type: 'chat', chat }, { type: 'chat', chat: groupChat }], total: 2, nextCursor: null,
@@ -157,6 +166,31 @@ const start = async () => {
       const back = width < 992 ? '.operator-phone-app-bar [data-keyboard-back]' : '.m-detail-back';
       const accountOverview = () => page.click(back);
       try {
+        if (process.env.UNIT_NAVIGATION) {
+          await go('/chats');
+          await wait('.operator-context-switcher', 'Hiking Club');
+          await wait('body', 'Rita Fixture');
+          assert.equal(new URL(page.url()).pathname, '/units');
+          assert.equal(new URL(page.url()).searchParams.get('unitId'), 'hiking');
+          await page.click('.operator-context-switcher');
+          await wait('.context-choice', 'Library');
+          await page.type('[aria-label="Find a management unit"]', 'Lib');
+          assert.equal(await page.$$eval('.context-choice', rows => rows.length), 1);
+          await page.keyboard.press('ArrowDown');
+          await page.keyboard.press('Enter');
+          await wait('.operator-context-switcher', 'Library');
+          await wait('body', 'Rita Fixture');
+          const inbox = requests.filter(r => r.path.endsWith('/crew.inbox')).map(r => JSON.parse(r.body));
+          assert(inbox.every(r => r.managementUnit));
+          assert.equal(inbox.at(-1).managementUnit, 'library');
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+          await click('a[href^="/units/manage"]', 'Manage');
+          await page.waitForFunction(() => location.pathname === '/units/manage');
+          assert.equal(new URL(page.url()).searchParams.get('unitId'), 'library');
+          console.log('Unit navigation passed at', width);
+          await page.close();
+          continue;
+        }
         await go(accountPath);
         await wait(directoryLink, 'Bot · Online');
         assert.equal(await page.$eval('[data-workspace-shell]', el => el.dataset.workspaceShell), 'adwaita');

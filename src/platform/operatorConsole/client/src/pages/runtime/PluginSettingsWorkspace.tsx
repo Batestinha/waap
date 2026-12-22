@@ -74,27 +74,12 @@ function EditablePluginSettings(props: RoutedPageProps) {
   const returnTo = params.get('returnTo');
   const choose = (values: Record<string, string>, options?: { replace: boolean }) =>
     setParams({ ...values, ...(tab === 'settings' ? {} : { tab }), ...(returnTo ? { returnTo } : {}) }, options);
-  const runtimeBindingId = requestedRuntime || props.runtimeContext.selectedRuntimeBindingId;
-  const lastUrlRuntime = useRef<string | undefined>(undefined);
-  const previousSelection = useRef(props.runtimeContext.selectedRuntimeBindingId);
-  useEffect(() => {
-    if (!props.runtimeContext.state) return;
-    if (requestedRuntime && requestedRuntime !== lastUrlRuntime.current && props.runtimeContext.state.bots.some(bot => bot.runtimeBindingId === requestedRuntime)) {
-      lastUrlRuntime.current = requestedRuntime;
-      previousSelection.current = requestedRuntime;
-      props.runtimeContext.setSelectedRuntimeBindingId(requestedRuntime);
-      return;
-    }
-    const selected = props.runtimeContext.selectedRuntimeBindingId;
-    if (selected && selected !== previousSelection.current) {
-      previousSelection.current = selected;
-      lastUrlRuntime.current = selected;
-      choose({ runtimeBindingId: selected });
-    }
-  }, [requestedRuntime, props.runtimeContext, setParams]);
   const profileId = params.get('profileId') ?? '';
   const library=useBotLibrary(props.refreshKey);
   const unit=library.data?.units.managed.find(u=>u.profiles.some(pr=>pr.id===profileId));
+  const assigned = unit?.members.find(m => m.profileId === profileId && m.ready) ?? unit?.members.find(m => m.profileId === profileId);
+  const runtimeBindingId = unit?.members.find(m => m.bindingId === requestedRuntime && m.profileId === profileId)?.bindingId
+    || assigned?.bindingId || unit?.members[0]?.bindingId || requestedRuntime || props.runtimeContext.selectedRuntimeBindingId;
   const affected=unit?.members.filter(m=>m.profileId===profileId).map(m=>m.name);
   const options = asRecord(props.page.rendererOptions);
   const allowAccountDefault = options.allowAccountDefault === true;

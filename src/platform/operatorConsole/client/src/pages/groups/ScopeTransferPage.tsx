@@ -50,12 +50,12 @@ async function run<T>(id: string, body: Record<string, unknown>): Promise<T> {
   return response.result;
 }
 
-export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
+export function ScopeTransferPage(props: RoutedPageProps & { fixedUnit?: { id: string; name: string } }): ReactElement {
   const { dialogs, toast } = useFeedback();
   const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId || undefined;
   const scopes = useOptionalPageData<Array<{ id: string; name: string }>>(
-    runtimeBindingId ? withQueryParams('/api/v1/operator-console/transfer-units', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const [unitId, setUnitId] = useState<string | undefined>(() => (new URLSearchParams(window.location.search).get('unitId') || new URLSearchParams(window.location.search).get('unitId')) ?? undefined);
+    !props.fixedUnit && runtimeBindingId ? withQueryParams('/api/v1/operator-console/transfer-units', { runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
+  const [unitId, setUnitId] = useState<string | undefined>(() => props.fixedUnit?.id ?? new URLSearchParams(window.location.search).get('unitId') ?? undefined);
   // Bot crews → Take over links here with the community and the worker already chosen.
   const [toBindingId, setToBindingId] = useState<string | undefined>(() => new URLSearchParams(window.location.search).get('toBindingId') ?? undefined);
   const { data: overview, error, reload: load } = useDirectoryRead<Overview>('scope.transfer.overview',
@@ -89,8 +89,8 @@ export function ScopeTransferPage(props: RoutedPageProps): ReactElement {
             Choose the account that will serve these chats. Review group assignments and any queued jobs before applying.
           </BodyParagraph>
           <Space wrap>
-            <ComboBox style={{ width: '100%', maxWidth: 340 }} aria-label="Community or group" placeholder="Community or group" options={scopeOptions} {...(unitId ? { value: unitId } : {})}
-              onChange={value => { setUnitId(value); setToBindingId(undefined); }} searchable searchField="label" />
+            {props.fixedUnit ? <strong>{props.fixedUnit.name}</strong> : <ComboBox style={{ width: '100%', maxWidth: 340 }} aria-label="Community or group" placeholder="Community or group" options={scopeOptions} {...(unitId ? { value: unitId } : {})}
+              onChange={value => { setUnitId(value); setToBindingId(undefined); }} searchable searchField="label" />}
             <label className="field-with-label">Destination bot
             <ComboBox searchable searchField="label" aria-label="Destination bot" style={{ width: '100%', maxWidth: 340 }} placeholder="Move to bot" {...(toBindingId ? { value: toBindingId } : {})} disabled={!overview}
               options={(overview?.candidates ?? []).map(binding => ({ value: binding.id, label: label(binding) }))} onChange={setToBindingId} /></label>

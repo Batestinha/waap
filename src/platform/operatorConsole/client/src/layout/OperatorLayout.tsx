@@ -20,7 +20,7 @@ import { useAccountContext } from '../app/AccountContext';
 import { TopContextBar } from './TopContextBar';
 import { NotificationBell } from './NotificationBell';
 import { CrewBar } from './CrewBar';
-import { crewAnchor } from '../app/accountSelection';
+import { UnitContext, UnitPicker, useUnitMenu } from './UnitPicker';
 
 import { rootViewSlot } from './navigationPolicy';
 import { MobileSections } from './MobileSections';
@@ -116,6 +116,7 @@ export function OperatorLayout(props: {
     setOrigin(trail.current.at(-2)?.url ?? '');
   }, [location.key, navigationType, url]);
   const params = new URLSearchParams(location.search);
+  const menu = useUnitMenu(!machineRead ? activePageId : '', props.refresh);
   const target = params.get('returnTo') ?? '';
   const fallback = new URLSearchParams();
   for (const key of ['account','runtimeBindingId','owners']) if (params.get(key)) fallback.set(key, params.get(key)!);
@@ -150,6 +151,7 @@ export function OperatorLayout(props: {
   else if (activePage?.renderer === 'crews' && ['botId', 'crewId', 'runtimeBindingId'].some(key => params.has(key))) {
     parent = activePage.path;
   }
+  else if (activePage?.id === 'chat-archive') parent = '';
   else if (activePage && ['unitId','profileId','chatId','person','operationId','crewId'].some(key => params.has(key))) parent = activePage.path + '?' + fallback;
   const accountDetailHasBack = activePage?.renderer === 'whatsAppAccountsProviders' && selected &&
     ['account', 'session', 'runtimeBindingId', 'tab'].some(key => params.has(key));
@@ -236,14 +238,15 @@ export function OperatorLayout(props: {
     }
     const saved = page.workspace && (page.workspace.id === workspaceId ? url : visited.current.get(page.workspace.id));
     const query = new URLSearchParams();
-    const members = props.runtimeContext.state?.bots ?? [];
-    const current = members.find(b => b.runtimeBindingId === accounts.choices.crew)
-      ?? members.find(b => b.runtimeBindingId === props.runtimeContext.selectedRuntimeBindingId);
-    if (current && page.contextPicker) {
-      const anchor = current.crew?.employerBindingId ?? current.runtimeBindingId;
-      const preferred = accounts.choices['bot/' + (current.crew?.crewId ?? anchor)];
-      const member = members.find(b => b.runtimeBindingId === preferred && crewAnchor(members, b.runtimeBindingId) === anchor);
-      query.set('runtimeBindingId', page.contextPicker === 'account' && member ? member.runtimeBindingId : anchor);
+    if (page.contextPicker === 'unit') {
+      if (reopen && saved && page.workspace?.id === 'whatsapp' && !saved.includes('runtimeBindingId=')) return saved;
+      if (workspaceId === 'whatsapp' && menu.active) {
+        if (page.id === 'scopes' && menu.active.id === 'unassigned') query.set('view','unassigned');
+        else query.set('unitId',menu.active.id);
+      }
+    } else if (page.contextPicker === 'account' && accounts.choices['bot/selected']) {
+      const id = accounts.choices['bot/selected'];
+      if (props.runtimeContext.state?.bots.some(bot => bot.runtimeBindingId === id)) query.set('runtimeBindingId',id);
     }
     if(reopen && saved && !page.contextPicker && !saved.includes('runtimeBindingId=') && !saved.includes('account=')) return saved;
     return routeForPage(page) + (query.size ? '?' + query : '');
@@ -306,44 +309,12 @@ export function OperatorLayout(props: {
           id: page.id, label: headerLabel(page.navLabel), href: hrefFor(page),
           active: page.id === (workspaceId ?? activePageId), onClick: followPage(page),
         }))} />;
-  const fixedDetail = Boolean(params.has('unitId') || (params.has('profileId') && activePage?.id !== 'work-queues' && activePage?.id !== 'chat-archive'));
-  const context = activePage?.pageContext
-    ?? (activePage?.contextPicker === 'account' ? 'bot' : activePage?.contextPicker ?? 'general');
-  const crewPicker = context === 'crew' && !fixedDetail;
   const bots = props.runtimeContext.state?.bots ?? [];
-  const selectedBindingId = props.runtimeContext.selectedRuntimeBindingId;
-  // USER 12-11: a crew page works as the crew's employer. A worker named in the URL (an old "open as" link) becomes the
-  // page's sender instead, so going back to a one-bot page lands on the employer.
-  const anchor = crewPicker && selectedBindingId ? crewAnchor(bots, selectedBindingId) : selectedBindingId;
-  useEffect(() => {
-    if (!crewPicker || !anchor || anchor === selectedBindingId) return;
-    const employer = accounts.accounts.find(account => account.runtimes.some(runtime => runtime.runtimeBindingId === anchor));
-    if (!employer) return;
-    const next = new URLSearchParams(location.search);
-    if (next.has('chatId') && !next.has('as')) next.set('as', selectedBindingId);
-    next.set('runtimeBindingId', anchor);
-    if (employer.whatsAppAccountId) { next.delete('session'); next.set('account', employer.id); }
-    navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
-  }, [crewPicker, anchor, selectedBindingId, accounts.accounts, location.pathname, location.search, navigate]);
-  const management = activePage?.id === 'scopes';
-  const allOwners = management && params.get('owners') === 'all';
-  const selectCrew = (id: string) => {
-    const next = new URLSearchParams();
-    if (management && params.get('view') === 'unassigned') next.set('view', 'unassigned');
-    if (!id) next.set('owners', 'all');
-    else {
-      accounts.remember('crew', id);
-      next.set('runtimeBindingId', id);
-    }
-    navigate({ pathname: location.pathname, search: next.toString() });
-  };
   const otherDestinations = !machineRead && groups.length ? visiblePages.filter(page => !page.workspace) : [];
-  const pagePicker = !machineRead && !fixedDetail && (crewPicker || context === 'bot') ?
-    <CrewBar mode={crewPicker ? 'crew' : 'account'} accounts={accounts.accounts}
-      bots={bots} selectedBindingId={allOwners ? '' : selectedBindingId} allowAll={management}
-      onSelectCrew={crew => selectCrew(crew.employerBindingId)}
-      onAll={() => selectCrew('')}
-      onSelectMember={member => accounts.selectAccount(member.account)}
+  const pagePicker = machineRead ? null : activePageId === 'scopes' || activePageId === 'chat-archive'
+    ? <UnitPicker menu={menu} /> : activePage?.contextPicker === 'account' && !params.has('profileId') ?
+    <CrewBar mode="account" accounts={accounts.accounts} bots={bots} selectedBindingId={props.runtimeContext.selectedRuntimeBindingId}
+      onSelectCrew={() => undefined} onSelectMember={member => accounts.selectAccount(member.account)}
       onSelectAccount={account => accounts.selectAccount(account)} /> : null;
   const drawer = isMobile && <Sheet open={mobileNav} onOpenChange={setMobileNav}>
     <SheetContent data-ui="drawer" finalFocus={workspaceTrigger} className="operator-mobile-nav">
@@ -462,7 +433,7 @@ export function OperatorLayout(props: {
           event.preventDefault(); navigate(link.pathname + link.search + link.hash);
         }
       }}>
-        {props.children}
+        <UnitContext.Provider value={machineRead ? null : menu}>{props.children}</UnitContext.Provider>
       </Content>
       <div className="pref-selection-slot" ref={setSelectionSlot} />
       {rootSlot === 'bottom' && <div className="pref-switcher pref-bottom" ref={setSwitcher} />}

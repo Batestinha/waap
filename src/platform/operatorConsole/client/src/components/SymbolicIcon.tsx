@@ -72,7 +72,7 @@ const ADWAITA_ICONS = {
   "language-packs": "language",
   "crews": "system-users",
   "primary-device": "device-pool",
-  "scopes": "unit-layers",
+  "scopes": "preferences-system",
   "operator-history": "history",
   "operator-notifications": "dialog-warning",
   "platform-messages": "mail-message-new",
@@ -80,7 +80,7 @@ const ADWAITA_ICONS = {
   "dovecote": "phone-numbers",
   "whatsapp-accounts-providers": "avatar-default",
   "chat-archive": "conversation",
-  "installed-plugins": "application-x-addon",
+  "installed-plugins": "package-check",
   "plugin-catalog": "storefront",
   "whatsapp-web": "remote-display"
 } as const;

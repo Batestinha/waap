@@ -27,7 +27,7 @@ import { AsyncBoundary } from '../../components/AsyncState';
 import { PageActions } from '../../components/PageActions';
 import { PageSearch } from '../../components/PageSearch';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
-import { ResourceList } from '../../components/ResourceList';
+import { Input } from '#ui';
 import { withQueryParams } from '../../api/client';
 import { asArray, asRecord, displayNameForRecord, numberValue, rowKey, stringValue, titleCase, type JsonRecord } from '../../components/value';
 import type { OperatorConsoleActionDescriptor } from '../../types';
@@ -101,7 +101,7 @@ export function ScopeDetail(props: {
       { key:'plugins', label:'Plugins', children:<AsyncBoundary state={pluginStore}>{data => <ScopePluginPanel settingsPaths={props.settingsPaths} runAction={lifecycle.runAction} scope={props.scope} pluginStore={asRecord(data)} runtimeBindingId={props.runtimeBindingId} />}</AsyncBoundary> },
       ...(!isGlobal ? [{ key:'replies', label:'Replies', children:<ProfileRepliesPanel key={profileId} profileId={profileId} runtimeBindingId={props.runtimeBindingId}
         actions={props.actions} refreshKey={props.refreshKey} onAuthLost={props.onAuthLost} /> }] : []),
-      { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} runAction={props.runAction} />}</AsyncBoundary> },
+      { key:'language', label:'Language', children:<AsyncBoundary state={language}>{data => <ScopeLanguagePanel scope={props.scope} languageData={asRecord(data)} reload={language.reload} runAction={props.runAction} />}</AsyncBoundary> },
       ...(isGlobal ? [] : [{ key:'usage', label:'Used by', children:<ProfileUsagePanel key={profileId} botProfileId={profileId} /> }]),
   ];
 
@@ -127,14 +127,12 @@ function ScopeSummaryPanel(props: { scope: JsonRecord }): ReactElement {
       <p className="profile-summary">{(() => {
         const on = instances.filter(instance => instance.enabled === true).length;
         const groups = asArray(props.scope.groups).length;
-        const packs = asArray(props.scope.languagePacks).length;
-        return `${groups ? `Shapes the bot in ${countLabel(groups, 'group')}` : 'Not used in any group yet'}, with ${on ? countLabel(on, 'plugin') + ' turned on' : 'no plugins turned on'}${packs ? ` and ${countLabel(packs, 'language pack')}` : ''}.`;
+        return `${groups ? `Shapes the bot in ${countLabel(groups, 'group')}` : 'Not used in any group yet'}, with ${on ? countLabel(on, 'plugin') + ' turned on' : 'no plugins turned on'}.`;
       })()}</p>
       <FactList facts={[
         { label: 'Changes apply to', value: 'Every chat using this profile', technical: true },
         { label: 'Groups', value: String(asArray(props.scope.groups).length), technical: true },
         { label: 'Plugins on', value: `${instances.filter(instance => instance.enabled === true).length} of ${instances.length}`, technical: true },
-        { label: 'Language packs', value: String(asArray(props.scope.languagePacks).length), technical: true },
         { label: 'Bot Profile ID', value: null, copy: stringValue(props.scope.id), technical: true }
       ]} />
     </div>
@@ -286,45 +284,54 @@ function UnitTimezoneSetting(props: { scope: JsonRecord; runAction: ReturnType<t
 }
 
 
-function ScopeLanguagePanel(props: { scope: JsonRecord; languageData: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
+function ScopeLanguagePanel(props: { reload: () => void; scope: JsonRecord; languageData: JsonRecord; runAction: ReturnType<typeof useOperatorActionRunner>['runAction'] }): ReactElement {
   const profileId = stringValue(props.scope.id);
-  const choices = languageChoices(props.languageData);
+  const choices = languageChoices(props.languageData, profileId);
   const currentLocale = scopeCurrentLocale(props.scope, props.languageData);
-  const sourcePacks = asArray(props.languageData.sourcePacks).map(asRecord);
-  return (
-    <Space direction="vertical" size="middle" className="full-width">
-      <ComboBox
-        disabled={!profileId || !choices.length}
-        value={currentLocale || undefined}
-        style={{ minWidth: 280 }}
-        options={choices.map((choice) => ({ value: choice.locale, label: choice.label }))}
-        onChange={(locale) => void props.runAction({ actionId: 'language.set', body: { subjectKind: 'PROFILE', subjectId: profileId, locale }, confirm: true, successMessage: 'Language saved.' })}
-      />
-      <UnitTimezoneSetting key={profileId} scope={props.scope} runAction={props.runAction} />
-      <ResourceList
-        rows={sourcePacks}
-        preferredColumns={['displayName', 'locale', 'packId', 'version', 'valid', 'relativePath']}
-        actions={(row) => {
-          const pack = asRecord(row);
-          return (
-            <Button
-              size="small"
-              disabled={!profileId || pack.valid === false}
-              onClick={() => void props.runAction({
-                actionId: 'language.install',
-                body: { sourcePath: stringValue(pack.sourcePath), scope: { kind: 'PROFILE', subjectId: profileId } },
-                confirm: true,
-                successMessage: 'Language pack installed for this Bot Profile.'
-              })}
-            >
-              Install
-            </Button>
-          );
-        }}
-      />
-      <ResourceList rows={[...asArray(props.scope.languagePacks), ...asArray(props.scope.localePreferences)]} />
-    </Space>
-  );
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  let custom = '';
+  try {
+    const tag = new Intl.Locale(draft.trim().replaceAll('_', '-'));
+    if (tag.baseName === tag.toString()) custom = tag.baseName;
+  } catch { /* Wait for a complete language tag. */ }
+  const enabled = asArray(props.languageData.installedPacks).map(asRecord).filter(p =>
+    p.enabled && (p.scopeKind === 'GLOBAL' || p.scopeKind === 'PROFILE' && p.subjectId === profileId));
+  const change = async (locale: string, generate = false) => {
+    setBusy(true);
+    try {
+      await props.runAction({ actionId: 'language.set', body: { subjectKind: 'PROFILE', subjectId: profileId, locale, generate },
+        confirm: true, confirmTitle: generate ? 'Translate replies into ' + locale + '?' : 'Change reply language?',
+        confirmContent: 'This changes replies in every chat using this profile. Missing translations may use AI and incur charges.',
+        successMessage: 'Reply language saved.', onSuccess: () => { setDraft(''); props.reload(); } });
+    } finally { setBusy(false); }
+  };
+  return <Space direction="vertical" size="middle" className="full-width">
+    <Section title="Reply Language" description="Used in every chat with this profile.">
+      <SettingRow label="Language">
+        <ComboBox aria-label="Reply language" disabled={busy || !profileId} value={currentLocale || undefined}
+          options={choices.map(choice => ({ value: choice.locale, label: choice.label }))}
+          onChange={locale => void change(locale)} />
+      </SettingRow>
+      <SettingRow label="Add a language" help="Enter a language code, such as fr or es-MX.">
+        <Input aria-label="Language code" maxLength={35} value={draft} onChange={e => setDraft(e.target.value)} />
+        <Button disabled={busy || !profileId || !custom || choices.some(c => c.locale === custom)}
+          onClick={() => void change(custom, true)}>Translate with AI…</Button>
+      </SettingRow>
+    </Section>
+    {enabled.map(pack => {
+      const latest = asRecord(asArray(pack.revisions)[0]);
+      const failed = latest.state === 'failed';
+      if (!failed && !numberValue(pack.refreshConflictCount)) return null;
+      return <SettingRow key={stringValue(pack.id)} label={stringValue(pack.locale)}
+        help={failed ? 'Some translations could not be updated.' : 'Saved translations differ from the latest defaults. Review them under Replies.'}>
+        {failed && <Button onClick={() => void props.runAction({ actionId: 'language.revision.retry',
+          body: { revisionId: latest.id }, confirm: true, confirmTitle: 'Retry translation?',
+          confirmContent: 'This may use AI and incur charges.', onSuccess: props.reload })}>Retry…</Button>}
+      </SettingRow>;
+    })}
+    <UnitTimezoneSetting key={profileId} scope={props.scope} runAction={props.runAction} />
+  </Space>;
 }
 
 function countLabel(count: number, singular: string, plural?: string): string {
@@ -409,16 +416,19 @@ function formatRequestCount(count: number): string {
   return `${count.toLocaleString()} request${count === 1 ? '' : 's'}`;
 }
 
-function languageChoices(data: JsonRecord): Array<{ locale: string; label: string }> {
-  const installed = asArray(data.installedPacks).map(asRecord).map((pack) => ({ locale: stringValue(pack.locale), label: stringValue(pack.displayName ?? pack.locale) })).filter((choice) => choice.locale);
-  const sources = asArray(data.sourcePacks).map(asRecord).map((pack) => ({ locale: stringValue(pack.locale), label: `${stringValue(pack.displayName ?? pack.locale)} (source)` })).filter((choice) => choice.locale);
-  return uniqueByLocale([...installed, ...sources]);
+function languageChoices(data: JsonRecord, profile: string): Array<{ locale: string; label: string }> {
+  const available = [
+    ...asArray(data.installedPacks).map(asRecord).filter(p => p.enabled &&
+      (p.scopeKind === 'GLOBAL' || p.scopeKind === 'PROFILE' && p.subjectId === profile)),
+    ...asArray(data.sourcePacks).map(asRecord).filter(p => p.valid)
+  ].map(p => ({ locale: stringValue(p.locale), label: stringValue(p.displayName || p.locale) }));
+  return uniqueByLocale([{ locale: 'en', label: 'English' }, ...available]);
 }
 
 function scopeCurrentLocale(scope: JsonRecord, languageData: JsonRecord): string {
   const profileId = stringValue(scope.id);
-  const preference = asArray(scope.localePreferences).map(asRecord).find((row) => stringValue(row.subjectId) === profileId || stringValue(row.profileId) === profileId)
-    ?? asArray(languageData.preferences).map(asRecord).find((row) => stringValue(row.subjectKind) === 'PROFILE' && stringValue(row.subjectId) === profileId);
+  const preference = asArray(languageData.preferences).map(asRecord).find(row => row.subjectKind === 'PROFILE' && row.subjectId === profileId)
+    ?? asArray(scope.localePreferences).map(asRecord).find(row => row.subjectId === profileId || row.profileId === profileId);
   return stringValue(preference?.locale ?? languageData.defaultLocale);
 }
 

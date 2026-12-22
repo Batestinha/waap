@@ -1,4 +1,4 @@
-import { PluginExtensionPage, WorkQueuesPage } from '../pages/plugins/ConsoleExtensions';
+import { PluginExtensionPage } from '../pages/plugins/ConsoleExtensions';
 import { ConversationsPage } from '../pages/whatsapp/ConversationsPage';
 import { HistoryPage } from '../pages/operations/HistoryPage';
 import { PluginSettingsWorkspace } from '../pages/runtime/PluginSettingsWorkspace';
@@ -13,7 +13,6 @@ import { PluginsPage } from '../pages/plugins/PluginsPage';
 import { ContainerRuntimePage } from '../pages/runtime/ContainerRuntimePage';
 import { ControlsPage } from '../pages/runtime/ControlsPage';
 import { AiRoutingPage } from '../pages/runtime/AiRoutingPage';
-import { LanguagePage } from '../pages/runtime/LanguagePage';
 import { ResourcePage } from '../pages/runtime/ResourcePage';
 import { WorkbenchPage } from '../pages/runtime/WorkbenchPage';
 import { WhatsAppAccountsProvidersPage } from '../pages/sessions/WhatsAppAccountsPage';
@@ -52,7 +51,6 @@ const PAGE_RENDERERS = {
   resource: (props) => <ResourcePage {...props} />,
   pluginTool: props => <PluginExtensionPage {...props} />,
   pluginExtension: props => <PluginExtensionPage {...props} />,
-  workQueues: props => <WorkQueuesPage {...props} />,
   pluginSettings: (props) => <PluginSettingsWorkspace {...props} />,
   workbench: (props) => <WorkbenchPage {...props} />,
   whatsAppAccountsProviders: (props) => <WhatsAppAccountsProvidersPage {...props} />,
@@ -66,7 +64,6 @@ const PAGE_RENDERERS = {
   pluginCatalog: (props) => <PluginsPage {...props} mode={props.page.rendererOptions?.installed ? 'installed' : 'catalog'} />,
   permissions: props => props.page.rendererOptions?.machineRead === true
     ? <MachineAccessPage {...props} /> : <Navigate to="/chats" replace />,
-  language: (props) => <LanguagePage {...props} />,
   chatArchive: (props) => <ArchivePage {...props} />,
   whatsAppWeb: (props) => <WhatsAppWebPage {...props} />,
   // History: the statistics page with the activity list beside it.

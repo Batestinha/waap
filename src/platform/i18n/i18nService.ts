@@ -1,3 +1,4 @@
+import { profileLanguageAccount } from './profileLanguage';
 import type { PluginI18n } from '../../../packages/plugin-sdk/src/durable-plugin';
 import { currentInvocationUnitId } from '../governance/scopes/unitClockContext';
 import type { PluginTextTranslationInput, PluginTextTranslationResult } from '../../../packages/plugin-sdk/src/i18n';
@@ -180,8 +181,7 @@ export class I18nService {
     if (!this.options.db?.botProfile?.findUnique) return this.whatsAppAccountId;
     const cached = this.profileOwners.get(profileId);
     if (cached && Date.now() - cached.at < 60_000) return cached.account;
-    const row = await this.options.db.botProfile.findUnique({ where: { id: profileId }, select: { whatsAppAccountId: true } });
-    const account = row?.whatsAppAccountId ?? this.whatsAppAccountId;
+    const account = await profileLanguageAccount(this.options.db, profileId, this.whatsAppAccountId);
     this.profileOwners.set(profileId, { account, at: Date.now() });
     return account;
   }
@@ -364,11 +364,14 @@ export class I18nService {
     sourcePath: string,
     scope: LanguagePackSubject = GLOBAL_LANGUAGE_PACK_SCOPE
   ): Promise<LanguagePackManifest> {
+    return this.installDefinition(await readLanguagePackDirectory(sourcePath), scope);
+  }
+
+  async installDefinition(definition: LanguagePackDefinition, scope: LanguagePackSubject): Promise<LanguagePackManifest> {
     const db = this.requireDb();
     await ensureWhatsAppAccount(db, this.whatsAppAccountId);
     const normalizedScope = normalizeLanguagePackSubject(scope);
     await this.assertIdentitySubject(normalizedScope.kind, normalizedScope.subjectId);
-    const definition = await readLanguagePackDirectory(sourcePath);
     const installed = await db.languagePackInstallation.upsert({
       where: {
         whatsAppAccountId_scopeKind_subjectId_packId_version_locale: {
@@ -654,7 +657,7 @@ export class I18nService {
     const translated: Array<{ id: string; updatedAt: Date; configJson: Prisma.InputJsonObject }> = [];
     if (subjectKind === 'PROFILE' && db.pluginInstance?.findMany) {
       const rows = await db.pluginInstance.findMany({
-        where: { botProfile: { whatsAppAccountId: ownerAccount }, ...(subjectKind === 'PROFILE' ? { botProfileId: subjectId } : {}) }
+        where: { botProfileId: subjectId }
       });
       for (const row of rows) {
         const candidate = row.configJson as Record<string, unknown>;

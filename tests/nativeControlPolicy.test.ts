@@ -42,7 +42,7 @@ describe('per-account native control setting', () => {
     }
     const layout = workspacePresentation({ pages: [{ id: 'group-control-traffic' }] } as never);
     expect(layout.pages.find(page => page.id === 'message-formats')).toMatchObject({
-      path: '/platform/message-formats', controlFilter: { ids: NATIVE_CONTROL_IDS }
+      path: '/accounts/message-formats', routeAliases: [{ path: '/platform/message-formats' }], controlFilter: { ids: NATIVE_CONTROL_IDS }
     });
   });
 });

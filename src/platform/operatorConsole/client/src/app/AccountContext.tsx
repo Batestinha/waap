@@ -71,13 +71,8 @@ export function AccountContextProvider(props: {
   if (local.current.path !== location.pathname || explicit) {
     local.current = { path: location.pathname, binding: params.get('runtimeBindingId') ?? '' };
   }
-  if (!explicit && !local.current.binding && page?.contextPicker && accounts.length) {
-    const bots = props.runtimeContext.state?.bots ?? [];
-    const anchor = bots.find(b => b.runtimeBindingId === choices.crew);
-    const key = anchor?.crew?.crewId ?? anchor?.runtimeBindingId;
-    const last = bots.find(b => b.runtimeBindingId === choices['bot/' + key] && (b.crew?.crewId ?? b.runtimeBindingId) === key);
-    local.current.binding = (page.contextPicker === 'account' ? last?.runtimeBindingId : '') ||
-      anchor?.runtimeBindingId || props.runtimeContext.selectedRuntimeBindingId;
+  if (!explicit && !local.current.binding && page?.contextPicker === 'account' && accounts.length) {
+    local.current.binding = choices['bot/selected'] ?? props.runtimeContext.selectedRuntimeBindingId;
   }
   const preferred = accounts.find(a => a.runtimes.some(r => r.runtimeBindingId === local.current.binding));
   const selectedAccount = resolveAccountSelection(accounts, params, preferred?.id ?? rememberedId, props.runtimeContext.selectedRuntimeBindingId);
@@ -86,7 +81,7 @@ export function AccountContextProvider(props: {
     : props.runtimeContext.selectedRuntimeBindingId;
 
   useEffect(() => {
-    if (!state.data) return;
+    if (!state.data || page?.contextPicker === 'unit') return;
     if (selectedAccount) {
       setRememberedId(selectedAccount.id);
       try { localStorage.setItem(STORAGE_KEY, selectedAccount.id); } catch { /* Private browsing may disable storage. */ }
@@ -113,8 +108,7 @@ export function AccountContextProvider(props: {
     const binding=selectAccountRuntime(account.runtimes)?.runtimeBindingId;
     const member=props.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===binding);
     if(binding && member && location.pathname !== settingsPage?.path) {
-      remember('crew',member.crew?.employerBindingId ?? binding);
-      if(extra?.crewOnly!=='yes') remember('bot/'+(member.crew?.crewId ?? binding),binding);
+      remember('bot/selected', binding);
     }
     const next = accountNavigationParams(params, account, selectedAccount?.id !== account.id);
     if (page?.id === 'whatsapp-web' && remotePlace.current) next.set('place', remotePlace.current);

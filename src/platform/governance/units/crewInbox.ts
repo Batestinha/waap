@@ -73,8 +73,10 @@ function inboxPageRevision(items: InboxItem[]): string {
  * `crew.inbox` (USER 12-11): the Chats composer's list for one crew. Communities with their groups nested under the
  * root, standalone groups and every person the crew knows, with or without messages; filtered, sorted and paged here.
  */
-export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: InboxArchive; relations?: InboxRelations | undefined; organization?: (bindingIds: string[], listKey?: string) => Promise<{ summary: InboxOrganization; match: (read: InboxAccountRead) => Pick<InboxChat, 'favourite' | 'listKeys' | 'blocked'>; labels?: (chatId: string, aliases: string[]) => Record<string, string[]> }> }): Promise<CrewInbox> {
-  const base = await crewChats(db, { crewId: input.crewId, directory: true, peopleLimit: 20000, savedBy: input.savedBy, inboundTo: input.inboundTo,
+export async function crewInbox(db: Db, input: CrewInboxQuery, deps: {
+  scope?: { bindings: string[]; active: string[]; includes: (chat: InboxChat) => boolean } | undefined;
+  archive: InboxArchive; relations?: InboxRelations | undefined; organization?: (bindingIds: string[], listKey?: string) => Promise<{ summary: InboxOrganization; match: (read: InboxAccountRead) => Pick<InboxChat, 'favourite' | 'listKeys' | 'blocked'>; labels?: (chatId: string, aliases: string[]) => Record<string, string[]> }> }): Promise<CrewInbox> {
+  const base = await crewChats(db, { pool: deps.scope?.bindings, crewId: input.crewId, directory: true, peopleLimit: 20000, savedBy: input.savedBy, inboundTo: input.inboundTo,
     profileId: input.profileId, profileSource: input.profileSource });
   const ids = base.bots.map(bot => bot.bindingId);
   const crewOrder = (bindingId: string) => ids.indexOf(bindingId);
@@ -222,7 +224,7 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
     list.push(row);
     threads.set(row.chatId,list);
   }
-  const expanded=people.flatMap(person=>{
+  const expanded: InboxChat[]=people.flatMap(person=>{
     const heads=[person.id,...(person.aliases??[])].flatMap(id=>threads.get(id)??[])
       .sort((a,b)=>(b.lastMessageAt??'').localeCompare(a.lastMessageAt??''));
     if(!heads.length) return [person];
@@ -233,6 +235,30 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
       bots:person.bots.map(b=>({...b,present:b.bindingId===h.threadBindingId}))
     }));
   });
+  const scope = deps.scope;
+  if (scope) {
+    // Limit both the page and its out-of-window focus before sorting, pagination or enrichment.
+    const retain = <T>(list: T[], include: (item: T) => boolean) => {
+      let write = 0;
+      for (const item of list) if (include(item)) list[write++] = item;
+      list.length = write;
+    };
+    retain(communities, block => scope.includes(block.root));
+    for (const block of communities) {
+      retain(block.children, scope.includes);
+      for (const section of block.former) retain(section.chats, scope.includes);
+      retain(block.former, section => section.chats.length > 0);
+    }
+    retain(groups, scope.includes);
+    retain(expanded, scope.includes);
+    for (const chat of expanded) {
+      if (chat.threadBindingId && !scope.active.includes(chat.threadBindingId)) chat.historyOnly = true;
+    }
+    for (const chat of [...groups, ...communities.flatMap(c => [c.root, ...c.children])]) {
+      chat.bots = chat.bots.filter(bot => scope.active.includes(bot.bindingId));
+      if (chat.defaultSender && !scope.active.includes(chat.defaultSender)) delete chat.defaultSender;
+    }
+  }
   const items: InboxItem[] = [
     ...communities.map(community => ({ type: 'community' as const, community })),
     ...groups.map(chat => ({ type: 'chat' as const, chat })),
@@ -349,7 +375,7 @@ export async function crewInbox(db: Db, input: CrewInboxQuery, deps: { archive: 
   return {
     ...(organization ? { organization: organization.summary } : {}),
     crewId: input.crewId,
-    bots: base.bots.map(bot => ({ bindingId: bot.bindingId, name: bot.name, standing: bot.standing })),
+    bots: base.bots.filter(bot => !scope || scope.active.includes(bot.bindingId)).map(bot => ({ bindingId: bot.bindingId, name: bot.name, standing: bot.standing })),
     items: page.items,
     total: filtered.length,
     nextCursor: page.nextCursor,

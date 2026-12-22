@@ -9,7 +9,7 @@ describe('Console navigation', () => {
     vi.stubGlobal('React', React);
     try {
       const workspaces = (['activity','units','bot','whatsapp','plugins','devices','ai-routing'] as const).map(navIcon);
-      const pages = (['operator-notifications','chat-archive','operator-history','crews','primary-device',
+      const pages = (['operator-notifications','chat-archive','scopes','installed-plugins','operator-history','crews','primary-device',
         'whatsapp-accounts-providers','dovecote','plugin-catalog','group-control-traffic',
         'message-formats','language-packs','platform-language','platform-messages'] as const)
         .map(name => <SymbolicIcon key={name} name={name} />);

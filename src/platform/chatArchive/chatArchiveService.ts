@@ -2639,6 +2639,7 @@ export class ChatArchiveService {
   }
 
   async operatorMessageSearch(input: {
+    unitFilter?: import('./operatorMessageSearch').UnitSearchFilter | undefined;
     query: string; bindings: string[]; chatId?: string | undefined; viewer?: string | undefined; cursor?: MessageSearchCursor | undefined;
   }) {
     const query = normalizeBodyText(input.query);
@@ -2663,7 +2664,7 @@ export class ChatArchiveService {
     const now = new Date();
     const snapshot = input.cursor?.snapshot ?? now;
     const rows = await this.db.$queryRaw<MessageSearchRow[]>(operatorMessageSearchQuery({
-      query, bindings, addresses, viewer: input.viewer, snapshot, cursor: input.cursor,
+      query, bindings, addresses, viewer: input.viewer, snapshot, cursor: input.cursor, unitFilter: input.unitFilter,
       owner: archiveOwnerSql(owner), visible: this.visibleOperatorMessageSql(now),
       excludedChats: uniqueStrings([...roots, ...ignored.map(row => row.chatId)])
     }));

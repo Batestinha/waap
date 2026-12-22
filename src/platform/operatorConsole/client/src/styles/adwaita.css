@@ -574,3 +574,14 @@
   gap: 12px;
 }
 [data-theme] [data-workspace-section] > [role="combobox"] { justify-self: start; max-width: 100%; }
+
+.unit-count {
+  min-inline-size: 1.5rem;
+  padding-inline: .4rem;
+  border-radius: 999px;
+  background: var(--adw-accent-fill);
+  color: var(--adw-on-accent, white);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}

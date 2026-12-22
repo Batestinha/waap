@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { Button, ComboBox, ConfirmAction, Input, Space } from '#ui';
 import { Section, EntryRow, ComboRow, SettingRow } from '../../components/modern';
@@ -93,6 +94,7 @@ export function UnitAccessPanel({ unit, data, change, busy }: Props) {
           options={channels.filter(c => !owner.channels.some(a => a.chatId === c.value))} onChange={setChannel} /></ComboRow>
         {link('channel', channel, true)}
         {owner.channels.map(c => <SettingRow key={c.chatId} label={channels.find(s => s.value === c.chatId)?.label ?? c.chatId}>
+          <Link to={'/units?' + new URLSearchParams({ unitId: units.find(u => u.chats.some(chat => chat.chatId === c.chatId))?.id ?? '', chatId: c.chatId })}>Open owning unit</Link>
           {link('channel', c.chatId, false)}</SettingRow>)}
       </Section>
     </>}

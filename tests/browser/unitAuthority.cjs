@@ -44,9 +44,10 @@ const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccoun
       if (url.pathname === '/test.js') return req.respond({ contentType: 'text/javascript', body: code });
       if (url.pathname === '/api/v1/bots' && req.method() === 'POST') {
         const input = JSON.parse(req.postData());
-        if (input.action !== 'settings' || input.unitId !== unit.id || input.revision !== unit.owner.revision)
+        if (input.action !== 'appearance' || input.unitId !== unit.id || input.revision !== unit.owner.revision)
           return req.respond({ status: 409, body: 'Review the unit' });
         unit.name = input.name;
+        if (input.avatar !== undefined) unit.avatar = input.avatar;
         unit.owner.revision++;
       }
       const payload = url.pathname === '/api/v1/bots' ? data : url.pathname.includes('crew.overview') ?
@@ -87,7 +88,31 @@ const data = { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccoun
     await page.waitForFunction(() => document.querySelector('h2')?.textContent === 'New name');
     await open('/units','New name');
     assert.equal(unit.owner.revision, 2);
+    await open('/units?unitId=u', 'Unit picture');
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 120; canvas.height = 80;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#3579ab'; ctx.fillRect(0, 0, 120, 80);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve));
+      const files = new DataTransfer();
+      files.items.add(new File([blob], 'unit.png', { type: 'image/png' }));
+      const input = document.querySelector('input[aria-label="Picture"]');
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.waitForSelector('canvas[aria-label="Picture preview"]');
+    const press = label => page.evaluate(t => [...document.querySelectorAll('button')].find(el => el.innerText === t).click(), label);
+    await press('Fill circle');
+    await press('Apply');
+    await page.waitForFunction(() => document.body.innerText.includes('Remove picture'));
+    assert.match(unit.avatar, /^data:image\/jpeg;base64,\/9j\//);
+    await open('/units?unitId=u', 'Remove picture');
+    await press('Remove picture');
+    await page.waitForFunction(() => !document.body.innerText.includes('Remove picture'));
+    assert.equal(unit.avatar, null);
+    assert.equal(unit.owner.revision, 4);
     assert.deepEqual(errors, []);
-    console.log('Passed both themes and widths, keyboard focus, crew views, profile links, chat autosave and contributor counts.');
+    console.log('Passed both themes and widths, keyboard focus, crew views, profile links, name and picture changes and contributor counts.');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

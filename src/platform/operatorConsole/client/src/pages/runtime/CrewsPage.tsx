@@ -15,7 +15,7 @@ import { PageSearch } from '../../components/PageSearch';
 import { departureImpact, rosterIds } from '../../components/reviewState';
 import { useRef, useState } from 'react';
 
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { Users } from "../../components/ActionSymbols";
 import { Pencil, Plus } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
@@ -39,6 +39,11 @@ const needsAttention = (binding: Binding) => !binding.desiredRunning ? 'Stopped'
 
 export function CrewsPage(props: RoutedPageProps) {
   const [params] = useSearchParams();
+  if (params.get('tab') === 'move' && params.has('unitId')) {
+    const next = new URLSearchParams(params);
+    next.set('tab', 'transfer');
+    return <Navigate replace to={'/units/manage?' + next} />;
+  }
   if (params.get('tab') === 'move') return <ScopeTransferPage key={props.runtimeContext.selectedRuntimeBindingId} {...props}/>;
   return <CrewRoster {...props}/>;
 }

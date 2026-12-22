@@ -25,7 +25,6 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'installed-plugins': { workspace: 'plugins', label: 'Installed', order: 30 },
   'group-control-traffic': { workspace: 'accounts', label: 'Pacing', order: 43 },
   'ai-routing': { workspace: 'ai', label: 'AI', order: 31.5 },
-  'platform-language': { workspace: 'accounts', label: 'Language', order: 31 },
   'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
   scopes: { workspace: 'whatsapp', label: 'Manage', order: 24 },
   crews: { workspace: 'bots', label: 'Roster', order: 1 },
@@ -102,11 +101,10 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
     ai.title = 'AI';
     ai.routeAliases = [...(ai.routeAliases ?? []), { path: '/installation/general' }, { path: '/settings/ai-routing' }];
   }
-  const language = presented.find(page => page.id === 'platform-language');
-  if (language && archive) archive.routeAliases = [...(archive.routeAliases ?? []),
-    ...[language.path, '/operations/language-packs', '/accounts/language-packs', '/installation/language-packs']
+  if (archive) archive.routeAliases = [...(archive.routeAliases ?? []),
+    ...['/runtime/language', '/operations/language-packs', '/accounts/language-packs', '/installation/language-packs']
       .map(path => ({ path, search: '?scopeTab=language' }))];
-  return { ...module, pages: presented.filter(page => !['platform-language', 'platform-messages'].includes(page.id)).map(page => ({
+  return { ...module, pages: presented.filter(page => page.id !== 'platform-messages').map(page => ({
     ...page, pageContext: page.contextPicker === 'account' ? 'bot' as const : page.contextPicker ?? 'general' as const
   })) };
 }

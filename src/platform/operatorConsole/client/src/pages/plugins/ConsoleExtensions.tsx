@@ -1,15 +1,13 @@
 import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { taskDestination } from '../../../../chatSurfacesContract';
-import { PageChrome } from '../../components/PageSearch';
 import { PluginAttribution } from '../../components/PluginContribution';
 import { pluginPageOwner } from '../../app/pluginPageOwner';
-import { ProfilePicker } from '../../components/ProfilePicker';
 import { useEffect, useState, type ReactElement } from 'react';
 import { Alert, Button, Empty, DialogPanel, ComboBox, Space, BodyText, Heading } from '#ui';
 import { Navigate, Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
-import { withQueryParams } from '../../api/client';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 import { OperatorControlBuilderHost } from '../../builders/OperatorControlBuilderHost';
 import { EntityRow, Section } from '../../components/modern';
 import { AsyncBoundary } from '../../components/AsyncState';
@@ -220,70 +218,63 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
   </Space>;
 }
 
-export function WorkQueuesPage(props: RoutedPageProps): ReactElement {
-  const [params, setParams] = useSearchParams();
-  const [profilePickerOpen, setProfilePickerOpen] = useState(false);
-  const runtimeBindingId = props.runtimeContext.selectedRuntimeBindingId;
-  const scopes = useOptionalPageData<unknown[]>(runtimeBindingId ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId }) : null,
-    props.refreshKey, props.onAuthLost);
-  const choices = asArray(scopes.data).map(asRecord).filter(row => row.kind !== 'GLOBAL');
-  const requestedScope = params.get('profileId');
-  const profileId = requestedScope && choices.some(row => row.id === requestedScope) ? requestedScope : stringValue(choices[0]?.id);
-  const profile = useOptionalPageData<ExtensionProfile>(
-    profileId && runtimeBindingId ? withQueryParams('/api/v1/scopes/detail', { profileId, runtimeBindingId }) : null, props.refreshKey, props.onAuthLost);
-  const queues = contextualExtensionPages(props).filter(page => enabledExtension(profile.data, stringValue(page.rendererOptions?.pluginId)))
-    .flatMap(page => asArray(page.rendererOptions?.queues).map(asRecord).map(queue => ({ page, queue })));
-  if (!runtimeBindingId) return <Empty description="Choose an account with a linked runtime to view its queues." />;
-  if (scopes.error) return <Alert tone="error" withIcon title="Unable to load Bot Profiles" detail={scopes.error} />;
-  if (scopes.data && !choices.length) return <Empty description="This account has no Bot Profiles." />;
-  return <div className="m-page m-page-narrow work-queues">
-    {requestedScope && profileId && requestedScope !== profileId && <Alert withIcon tone="warning"
-      title={`Requested profile unavailable. Showing ${stringValue(choices[0]?.name, 'the first available profile')}.`} />}
-    <PageChrome actions={<Button variant="text" onClick={() => setProfilePickerOpen(true)} aria-label="Choose a Bot Profile">
-      <span className="queue-profile-name">{stringValue(choices.find(row => row.id === profileId)?.name, 'Bot Profile')}</span></Button>} />
-    {profilePickerOpen && <DialogPanel title="Choose a Bot Profile" open onDismiss={() => setProfilePickerOpen(false)}>
-      <ProfilePicker aria-label="Bot Profile" loading={scopes.loading} {...(profileId ? { value: profileId } : {})} placeholder="Choose a Bot Profile"
-        options={choices.map(row => ({ value: stringValue(row.id), label: stringValue(row.name) }))}
-        onChange={(id: string) => {
-          const next = new URLSearchParams(params);
-          next.set('profileId', id);
-          setParams(next);
-          setProfilePickerOpen(false);
-        }} />
-    </DialogPanel>}
+type WorkUnit = import('../runtime/CrewRuleEditor').Directory['units']['managed'][number];
+type WorkItem = { key: string; label: string; source: string; href: string };
 
-    {profile.error ? <Alert tone="error" withIcon title="Unable to load this profile’s queues" detail={profile.error} /> : null}
-    {queues.map(({page, queue}) => <WorkQueue key={page.id + stringValue(queue.id)} {...props} extension={page}
-      profileId={profileId} runtimeBindingId={runtimeBindingId} label={stringValue(queue.label)} operation={stringValue(queue.stateOperation)} />)}
-    {profile.data && !queues.length ? <Empty description="No enabled plugin declares a work queue in this profile." /> : null}
-  </div>;
-}
-
-function WorkQueue(props: RoutedPageProps & { extension: OperatorConsolePageDescriptor; profileId: string; runtimeBindingId: string; label: string; operation: string }) {
+export function UnitWork(props: RoutedPageProps & { unit: WorkUnit }) {
+  const { unit, manifest, refreshKey } = props;
+  const [revision, retry] = useState(0);
+  const [result, setResult] = useState<{ items: WorkItem[]; errors: string[] }>();
   const location = useLocation();
-  const pluginId = stringValue(props.extension.rendererOptions?.pluginId);
-  const state = useOptionalPageData<{ items: Array<{ id: string; label: string; target: string; targetId: string }> }>(
-    withQueryParams(`/api/v1/plugins/${encodeURIComponent(pluginId)}/${encodeURIComponent(props.profileId)}/operations/${encodeURIComponent(props.operation)}`, { runtimeBindingId: props.runtimeBindingId }),
-    props.refreshKey, props.onAuthLost);
-  const owner = pluginPageOwner(props.manifest, props.extension);
-  return <AsyncBoundary state={state}>{data => {
-    const items = asArray(data.items).map(asRecord).filter(item => typeof item.id === 'string' && typeof item.label === 'string' && typeof item.targetId === 'string'
-      && asArray(props.extension.rendererOptions?.targets).includes(item.target));
-    if (!items.length) return <details className="work-queue-quiet">
-      <summary><>{props.label}</> · No pending work</summary>
-      {owner ? <BodyText type="secondary">From {owner}</BodyText> : null}
-    </details>;
-    const itemRow = (item: ReturnType<typeof asRecord>) => <EntityRow key={stringValue(item.id)} title={stringValue(item.label)}
-      to={withQueryParams(props.extension.path, {
-        profileId: props.profileId, runtimeBindingId: props.runtimeBindingId, target: stringValue(item.target), targetId: stringValue(item.targetId),
-        returnTo: location.pathname + location.search
-      })} />;
-    return <Section title={props.label} description={`${items.length} waiting${owner ? ` · From ${owner}` : ''}`} flush>
-      <div className="m-list work-queue-items">{itemRow(items[0]!)}</div>
-      {items.length > 1 ? <details>
-        <summary><>More pending work</> ({items.length - 1})</summary>
-        <div className="m-list work-queue-items">{items.slice(1).map(itemRow)}</div>
-      </details> : null}
-    </Section>;
-  }}</AsyncBoundary>;
+  const returnTo = location.pathname + location.search;
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setResult(undefined);
+    async function read() {
+      const items = new Map<string, WorkItem>();
+      const errors: string[] = [];
+      const extensions = contextualExtensionPages({ manifest }).filter(page => asArray(page.rendererOptions?.queues).length);
+      // A shared profile is evaluated once, even when several bots use it.
+      for (const profile of unit.profiles.filter(p => !p.retired)) {
+        if (!extensions.length || signal.aborted) break;
+        const members = unit.members.filter(m => m.profileId === profile.id);
+        const runtimeBindingId = members.find(m => m.ready)?.bindingId ?? members[0]?.bindingId ?? unit.members[0]?.bindingId;
+        if (!runtimeBindingId) { errors.push(profile.name + ' has no serving bot.'); continue; }
+        const scope = { runtimeBindingId, profileId: profile.id };
+        let detail: ExtensionProfile;
+        try { detail = await api<ExtensionProfile>(withQueryParams('/api/v1/scopes/detail', scope), { signal }); }
+        catch (error) { errors.push(profile.name + ' · ' + errorMessage(error)); continue; }
+        for (const page of extensions) {
+          const pluginId = stringValue(page.rendererOptions?.pluginId);
+          if (!enabledExtension(detail, pluginId)) continue;
+          for (const queue of asArray(page.rendererOptions?.queues).map(asRecord)) {
+            if (signal.aborted) return;
+            const source = [pluginPageOwner(manifest, page), queue.label, profile.name].filter(Boolean).join(' · ');
+            const path = '/api/v1/plugins/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(profile.id)
+              + '/operations/' + encodeURIComponent(stringValue(queue.stateOperation));
+            try {
+              const data = await api<{ items: unknown[] }>(withQueryParams(path, { runtimeBindingId }), { signal });
+              for (const item of asArray(data.items).map(asRecord)) {
+                if (!item.id || !item.label || !item.targetId || !asArray(page.rendererOptions?.targets).includes(item.target)) continue;
+                const key = JSON.stringify([pluginId, queue.id, item.id, item.target, item.targetId]);
+                if (!items.has(key)) items.set(key, { key, source, label: stringValue(item.label), href: withQueryParams(page.path,
+                  { ...scope, target: stringValue(item.target), targetId: stringValue(item.targetId), returnTo }) });
+              }
+            } catch (error) { errors.push(source + ' · ' + errorMessage(error)); }
+          }
+        }
+      }
+      if (!signal.aborted) setResult({ items: [...items.values()], errors });
+    }
+    void read();
+    return () => controller.abort();
+  }, [unit, manifest, returnTo, refreshKey, revision]);
+  if (!result) return <p role="status">Loading work…</p>;
+  return <Section title="Work" flush>
+    {result.errors.length > 0 && <Alert tone="warning" title="Some queues are unavailable" detail={result.errors.join(' · ')}
+      action={<Button onClick={() => retry(v => v + 1)}>Retry</Button>} />}
+    {!result.items.length && !result.errors.length && <Empty description="No pending work" />}
+    <div className="m-list">{result.items.map(item => <EntityRow key={item.key} title={item.label} subtitle={item.source} to={item.href} />)}</div>
+  </Section>;
 }

@@ -82,13 +82,17 @@ export interface CrewChats {
   people: { total: number; rows: ConsolePerson[] };
 }
 
-async function crewMembers(db: Pick<Db, 'crewRoster' | 'botSetting' | 'runtimeBinding'>, crewId: string) {
+async function crewMembers(db: Pick<Db, 'crewRoster' | 'botSetting' | 'runtimeBinding'>, crewId: string, pool?: string[]) {
   const document = await readCrews(db);
   const crew = document.crews.find((candidate) => candidate.id === crewId);
   // A bot outside every crew is a crew of one, addressed by its binding id.
   const members: Array<Omit<ConsoleCrewBot, 'name'>> = crew
     ? [{ bindingId: crew.employerBindingId, standing: 'employer' }, ...crew.workers.map((worker) => ({ bindingId: worker.bindingId, standing: 'worker' as const }))]
     : [{ bindingId: crewId, standing: 'solo' }];
+  if (pool) {
+    for (const id of pool) if (!members.some(m => m.bindingId === id)) members.push({ bindingId: id, standing: 'solo' });
+    for (let i = members.length - 1; i >= 0; i--) if (!pool.includes(members[i]!.bindingId)) members.splice(i, 1);
+  }
   const bindings = await db.runtimeBinding.findMany({ where: { id: { in: members.map((member) => member.bindingId) } },
     select: { id: true, displayName: true, whatsAppAccountId: true, account: { select: { displayName: true, bot: { select: { name: true } } } } } });
   if (!crew && !bindings.length) throw new Error('Unknown crew.');
@@ -212,9 +216,9 @@ export function maskedWid(wid: string): string {
  * Bot Profiles console, the crew's Chats page: its communities with their chats, its standalone groups and its people,
  * with what every crew bot uses in each.
  */
-export async function crewChats(db: Db, input: { crewId: string; query?: string | undefined; peopleLimit?: number | undefined;
+export async function crewChats(db: Db, input: { pool?: string[] | undefined; crewId: string; query?: string | undefined; peopleLimit?: number | undefined;
   directory?: boolean | undefined; savedBy?: string | undefined; inboundTo?: string | undefined; profileId?: string | undefined; profileSource?: 'direct' | 'inherited' | undefined }): Promise<CrewChats> {
-  const { crew, bots, bindings } = await crewMembers(db, input.crewId);
+  const { crew, bots, bindings } = await crewMembers(db, input.crewId, input.pool);
   const ids = bots.map((bot) => bot.bindingId);
 
   // 12-10: the chats a crew bot is in, and those it was in and left (or dismantled first).

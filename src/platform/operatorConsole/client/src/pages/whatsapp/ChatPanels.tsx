@@ -55,7 +55,7 @@ function ResolvedPanel({ host, slot, selected, member, focusRow }: InlineProps &
       {slot.controlIds.length ? <>
         <BodyParagraph type="secondary">
           Bot profile · <strong>{owner.name}</strong>. Changes apply to the whole management unit.{' '}
-          <Link to={withQueryParams('/bots/units', { profileId })}>Manage unit</Link>
+          <Link to={withQueryParams('/units/manage', { profileId })}>Manage unit</Link>
         </BodyParagraph>
         <Accordion flat sections={[{ key: 'usage', label: 'See affected chats', children: <ProfileUsagePanel botProfileId={profileId} /> }]} />
         <PluginConfigEditor {...common} pluginName={pluginName} inlineIds={slot.controlIds} visibleWhen={slot.visibleWhen} memberIdentity={member?.identityId}

@@ -36,10 +36,11 @@ export interface OperatorNotificationSnapshot {
 
 /** The collector consumes full source data, independently of dashboard display limits. */
 export async function operatorNotificationSnapshot(deps: OperatorConsoleOverviewDeps): Promise<OperatorNotificationSnapshot> {
-  const [launcher, database, store, assistant, webCompatibility] = await Promise.allSettled([
+  const [launcher, database, store, assistant, webCompatibility, configuration] = await Promise.allSettled([
     deps.accountRuntimes.launcherState(), deps.operations.databaseStatus(), deps.operations.pluginStoreOverview(),
     deps.operations.assistantWorkflowHealth?.() ?? Promise.resolve({ stalled: 0 }),
-    deps.operations.webCompatibilityIncidents?.() ?? Promise.resolve([])
+    deps.operations.webCompatibilityIncidents?.() ?? Promise.resolve([]),
+    deps.operations.configurationIncidents?.() ?? Promise.resolve([])
   ]);
   const result: OperatorNotificationSnapshot = { incidents: [], completeDomains: [], stoppedByOperator: [], startedByOperator: [] };
   const skippedPlugins = new Map<string, string>();
@@ -52,7 +53,11 @@ export async function operatorNotificationSnapshot(deps: OperatorConsoleOverview
     result.incidents.push(assistantWorkflowIncident(assistant.value.stalled));
   }
   if (launcher.status === 'fulfilled') {
-    result.completeDomains.push('runtime', 'whatsapp');
+    if (configuration.status === 'fulfilled') {
+      result.incidents.push(...configuration.value);
+      result.completeDomains.push('runtime');
+    }
+    result.completeDomains.push('whatsapp');
     result.incidents.push(...recoveryIncidents(launcher.value));
     const states = await Promise.all(launcher.value.runtimes.map(async (runtime) => {
       const connection = await deps.accountRuntimes.whatsappConnectionStatus(runtime.envFile)

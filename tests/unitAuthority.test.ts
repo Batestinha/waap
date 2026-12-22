@@ -97,6 +97,13 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect(await resolver.profileForChat('sub-one@g.us')).toBe(one.owner.defaultProfileId);
       expect(await resolver.profileForChat('two@g.us')).toBeNull();
       const edit = (body: Parameters<typeof changeUnit>[1]) => changeUnit(db, body, 'test');
+      const picture = 'data:image/jpeg;base64,/9j/2Q==';
+      await edit({ action: 'appearance', unitId: reviewed.id, revision: reviewed.owner.revision, name: 'New name', avatar: picture });
+      const renamed = (await unitDirectory(db)).managed.find(u => u.id === reviewed.id)!;
+      expect(renamed).toMatchObject({ name: 'New name', avatar: picture });
+      expect(JSON.stringify(await db.auditLog.findMany({ where: { action: 'unit.appearance' } }))).not.toContain(picture);
+      await edit({ action: 'appearance', unitId: reviewed.id, revision: renamed.owner.revision, name: renamed.name, avatar: null });
+      expect((await unitDirectory(db)).managed.find(u => u.id === reviewed.id)?.avatar).toBeUndefined();
       const self = directory.managed.find(u => u.kind === 'BOT' && u.owner.soloBotId === 'a')!;
       expect(await db.botRoute.count({ where: { surface: 'self' } })).toBe(0);
       await edit({ action: 'selfChat', unitId: self.id, revision: 1, enabled: true });

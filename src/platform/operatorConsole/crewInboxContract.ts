@@ -50,6 +50,8 @@ export function rowId(chat:InboxChat) {
   return chat.threadBindingId ? chat.threadBindingId+'|'+chat.id : chat.id;
 }
 export interface InboxChat {
+  shared?: boolean;
+  historyOnly?: boolean;
   section?: import('../pluginRuntime/communityDirectory').DirectorySection | undefined;
   threadBindingId?: string | undefined;
   id: string;

@@ -1,3 +1,4 @@
+import { profileLanguageAccount } from '../../i18n/profileLanguage';
 import { chatPool } from './authority';
 import { EnrollmentStatus, UnitKind, type PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
@@ -20,7 +21,7 @@ async function storedLanguage(db: Db, input: { bindingId: string; group: boolean
   const binding = await db.runtimeBinding.findUnique({ where: { id: input.bindingId }, select: { whatsAppAccountId: true } });
   if (!binding) return undefined;
   const profileAccount = input.profileId
-    ? (await db.botProfile.findUnique({ where: { id: input.profileId }, select: { whatsAppAccountId: true } }))?.whatsAppAccountId ?? binding.whatsAppAccountId
+    ? await profileLanguageAccount(db, input.profileId, binding.whatsAppAccountId)
     : null;
   const candidates: Array<{ account: string; kind: keyof typeof LANGUAGE_SOURCE; subjectId: string }> = [
     ...(input.group ? [{ account: binding.whatsAppAccountId, kind: 'GROUP' as const, subjectId: input.chatId }]

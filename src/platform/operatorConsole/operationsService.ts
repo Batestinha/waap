@@ -169,6 +169,9 @@ import {
 import { PrismaAuditLogger } from '../audit/auditLog';
 import { AssistantPersonalityService } from './assistantPersonalityService';
 import { aiRoutingPreview } from './aiRoutingPreview';
+import { profileLanguageAccount } from '../i18n/profileLanguage';
+import { usageTotals } from '../nlAssistant/aiBudget';
+import { monthlyLimitReached } from '../nlAssistant/aiRouting';
 import { AssistantAccountsService } from './assistantAccountsService';
 import { logger } from '../logging/logger';
 import { requireReviewedUpdates } from './pluginUpdates';
@@ -181,6 +184,7 @@ import { changePersonProfiles, crewPersonOverview } from '../governance/units/cr
 import { profileUsage } from '../governance/units/profileUsage';
 import { crewUnits } from '../governance/units/crewUnits';
 import { crewChats, unitDetail } from '../governance/units/crewConsole';
+import { unitIndex, unitMenu } from './unitInbox';
 import { INBOX_MAX_PAGE_SIZE } from './crewInboxContract';
 import { crewInbox, type InboxArchive } from '../governance/units/crewInbox';
 import { chatServing } from '../governance/units/chatServing';
@@ -472,7 +476,7 @@ const actionSchemas = {
   unitDetail: z.object({ crewId: z.string().trim().min(1), unitId: z.string().trim().min(1) }),
   crewInboxAvatars: z.object({ crewId: z.string().trim().min(1).max(200),
     chatIds: z.array(z.string().trim().min(1).max(200)).min(1).max(80) }).strict(),
-  crewInbox: z.object({ crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(),
+  crewInbox: z.object({ managementUnit: z.string().min(1).max(256).optional(), crewId: z.string().trim().min(1), query: z.string().trim().max(120).optional(),
     filter: z.enum(['all', 'people', 'community', 'standalone', 'unread', 'favourites']).optional(), listKey: z.string().max(512).optional(), sort: z.enum(['recent', 'az', 'za', 'messages', 'size', 'oldest']).optional(),
     fixtures: z.enum(['production', 'fixture', 'both']).optional(), when: z.enum(['current', 'former', 'both']).optional(),
     state: z.enum(['left', 'removed', 'dismantled', 'unknown', 'ignored']).optional(),
@@ -534,6 +538,8 @@ const actionSchemas = {
     scope: languageScopeSchema.optional()
   }),
   languageSet: z.object({
+    confirm: z.boolean().optional(),
+    generate: z.boolean().optional(),
     subjectKind: z.enum(['GLOBAL', 'PROFILE', 'GROUP', 'IDENTITY']),
     subjectId: z.string().trim().min(1),
     locale: z.string().trim().min(1)
@@ -893,6 +899,37 @@ export class OperatorConsoleOperationsService {
   async webCompatibilityProbeReport(sessionId: string): Promise<unknown> {
     const binding = await this.db.runtimeBinding.findFirstOrThrow({ where: { whatsAppSessionId: sessionId }, select: { id: true } });
     return this.executeRuntimeBridgeActionForBinding('transport.privateProbes.status', { startIfIdle: true }, binding.id);
+  }
+
+  async configurationIncidents(): Promise<import('./types').OperatorConsoleOverviewIncident[]> {
+    const [ai, packs] = await Promise.all([
+      this.assistantAccounts.list(),
+      this.db.languagePackInstallation.findMany({ where: { enabled: true }, select: {
+        id: true, locale: true, scopeKind: true, subjectId: true, refreshConflictsJson: true,
+        revisions: { orderBy: { createdAt: 'desc' }, take: 1, select: { state: true } }
+      } })
+    ]);
+    const result: import('./types').OperatorConsoleOverviewIncident[] = [];
+    for (const account of [{ ...ai.budget.installation, id: 'installation', label: 'All AI accounts' },
+      ...ai.accounts.filter(a => a.enabled)]) {
+      if (monthlyLimitReached(account, usageTotals(account.usage))) result.push({
+        id: 'ai-limit-' + account.id + '-' + ai.budget.periodKey, domain: 'runtime', severity: 'warning',
+        primaryLabel: account.label, referenceId: account.id, title: 'Monthly AI limit reached',
+        detail: account.label + ' reached the monthly call or token limit.',
+        actions: [{ kind: 'navigate', label: 'Review usage', path: '/ai?tab=usage', icon: 'eye' }]
+      });
+    }
+    for (const pack of packs) {
+      const failed = pack.revisions[0]?.state === 'failed';
+      if (!failed && !(Array.isArray(pack.refreshConflictsJson) && pack.refreshConflictsJson.length)) continue;
+      const path = pack.scopeKind === 'PROFILE'
+        ? '/units/manage?scopeTab=language&profileId=' + encodeURIComponent(pack.subjectId) : '/units/manage';
+      result.push({ id: 'translation-' + pack.id, domain: 'runtime', severity: 'warning',
+        primaryLabel: pack.locale, referenceId: pack.id, title: failed ? 'Translation failed' : 'Review conflicting translations',
+        detail: 'Some replies in ' + pack.locale + ' could not be updated.',
+        actions: [{ kind: 'navigate', label: 'Review language', path, icon: 'eye' }] });
+    }
+    return result;
   }
 
   async assistantWorkflowHealth(): Promise<{ stalled: number; preparing: number; undeliveredProposals: number }> {
@@ -1824,7 +1861,7 @@ export class OperatorConsoleOperationsService {
 
   async operatorChoices(operatorId:string, input?:unknown) {
     if(input!==undefined){
-      const {key,value}=z.object({key:z.string().regex(/^(crew$|bot\/|inbox\/|sender\/)/).max(512),value:z.string().max(200)}).strict().parse(input);
+      const {key,value}=z.object({key:z.string().regex(/^(unit$|crew$|bot\/|inbox\/|sender\/)/).max(512),value:z.string().max(200)}).strict().parse(input);
       await this.db.operatorChoice.upsert({where:{operatorId_key:{operatorId,key}},create:{operatorId,key,value},update:{value}});
       return {saved:true};
     }
@@ -3157,9 +3194,36 @@ export class OperatorConsoleOperationsService {
       case 'language.set': {
         const context = await this.runtimeContextFromBody(body);
         const input = actionSchemas.languageSet.parse(body);
-        const i18n = new I18nService({ db: this.db, whatsAppAccountId: context.whatsAppAccountId });
+        const locale = normalizeLocale(input.locale);
+        const profile = input.subjectKind === 'PROFILE' ? await this.db.botProfile.findUniqueOrThrow({
+          where: { id: input.subjectId }, select: { whatsAppAccountId: true }
+        }) : undefined;
+        const account = profile ? await profileLanguageAccount(this.db, input.subjectId, context.whatsAppAccountId) : context.whatsAppAccountId;
+        const i18n = new I18nService({ db: this.db, whatsAppAccountId: account });
         await i18n.loadInstalledLanguagePacks();
-        await i18n.setLocalePreference(input.subjectKind, input.subjectId, input.locale);
+        if (profile && locale !== i18n.getDefaultLocale() && !input.confirm)
+          throw httpError(400, 'Confirm potential translation costs before changing the reply language.');
+        if (profile && locale !== i18n.getDefaultLocale() && !await this.db.languagePackInstallation.findFirst({
+          where: { scopeKind: 'PROFILE', subjectId: input.subjectId, locale, enabled: true }, select: { id: true }
+        })) {
+          const scope = { kind: 'PROFILE' as const, subjectId: input.subjectId };
+          const source = (await this.languagePackSources(context)).find(s => s.valid && 'locale' in s && s.locale === locale);
+          if (source) {
+            await i18n.installFromDirectory(source.sourcePath, scope);
+          } else if (input.generate && input.confirm && !i18n.hasLocaleForSubject('PROFILE', input.subjectId, locale)) {
+            // Generated translations belong to this profile. Production application files are immutable.
+            const generated = await generateLanguagePack({
+              locale, outDir: this.resolveLanguagePackOutputPath(locale, undefined), write: false,
+              sourceCatalogs: await collectInstalledLanguageCatalogs(this.db),
+              translation: this.languagePackTranslationOptions({ locale, runtimeBindingId: context.runtimeBindingId,
+                scope, translate: true, translateStale: true }, context)
+            });
+            if (countLanguageKeys(generated.summary.translationFailedKeys) || countLanguageKeys(generated.summary.missingTranslationKeys))
+              throw httpError(409, 'Translation was incomplete. Check AI routing and usage. The reply language has not changed.');
+            await i18n.installDefinition(generated, scope);
+          }
+        }
+        await i18n.setLocalePreference(input.subjectKind, input.subjectId, locale);
         return { subjectKind: input.subjectKind, subjectId: input.subjectId, locale: input.locale };
       }
       case 'language.reload': {
@@ -3377,11 +3441,17 @@ export class OperatorConsoleOperationsService {
     return new RuntimeConfigService(this.db, context.whatsAppAccountId, context.runtimeBindingId);
   }
 
-  private chatArchiveForRuntime(context: SelectedRuntimeContext, perspective?: 'account'): ChatArchiveService {
+  private chatArchiveForRuntime(context: SelectedRuntimeContext, perspective?: 'account', pool?: string[]): ChatArchiveService {
     return new ChatArchiveService(this.db, context.whatsAppAccountId, {
       mediaStore: new LocalChatArchiveMediaStore(this.config.MEDIA_STORAGE_DIR),
       runtimeBindingId: context.runtimeBindingId,
-      lineage: () => archiveView(this.db, context.runtimeBindingId, perspective)
+      lineage: async () => {
+        const view = await archiveView(this.db, context.runtimeBindingId, perspective);
+        if (!pool) return view;
+        const primary = new Set(view.segments.map(s => s.runtimeBindingId));
+        const extraBindings = pool.filter(b => !primary.has(b));
+        return { ...view, extraBindings };
+      }
     });
   }
 
@@ -3760,7 +3830,7 @@ export class OperatorConsoleOperationsService {
       return [];
     }
     const packs = await this.db.languagePackInstallation.findMany({
-      where: { whatsAppAccountId: context.whatsAppAccountId },
+      where: { OR: [{ whatsAppAccountId: context.whatsAppAccountId }, { scopeKind: 'PROFILE' }] },
       orderBy: [{ scopeKind: 'asc' }, { subjectId: 'asc' }, { locale: 'asc' }, { packId: 'asc' }],
       include: { revisions: { orderBy: { createdAt: 'desc' }, take: 8,
         select: { id: true, previousId: true, state: true, changedKeysJson: true, errorCode: true, createdAt: true } } }
@@ -3780,14 +3850,14 @@ export class OperatorConsoleOperationsService {
     const database = await this.databaseStatus();
     const preferences = database.ok
       ? await this.db.localePreference.findMany({
-          where: { whatsAppAccountId: context.whatsAppAccountId },
-          orderBy: [{ subjectKind: 'asc' }, { subjectId: 'asc' }]
+          where: { OR: [{ whatsAppAccountId: context.whatsAppAccountId }, { subjectKind: 'PROFILE' }] },
+          orderBy: [{ subjectKind: 'asc' }, { subjectId: 'asc' }, { updatedAt: 'desc' }, { id: 'asc' }]
         })
       : [];
     const i18n = new I18nService();
     const installedLocales = uniqueStrings([
       i18n.getDefaultLocale(),
-      ...installedPacks.filter((pack) => pack.enabled).map((pack) => pack.locale)
+      ...installedPacks.filter((pack) => pack.enabled && pack.scopeKind === 'GLOBAL').map((pack) => pack.locale)
     ]);
     return {
       defaultLocale: i18n.getDefaultLocale(),
@@ -4017,7 +4087,7 @@ export class OperatorConsoleOperationsService {
     return { crew, employer, context, archiveCrew: crewRoleOf(directory, employer)?.crew };
   }
 
-  private async crewArchiveReader(context: SelectedRuntimeContext, crew?: Crew) {
+  private async crewArchiveReader(context: SelectedRuntimeContext, crew?: Crew, pool?: string[]) {
     // Applied transfers and the actual archive roster together determine the scope.
     // Read them before sharing either archive ownership resolution or message counts.
     const transfers = await this.db.unitAccountTransfer.findMany({
@@ -4026,8 +4096,8 @@ export class OperatorConsoleOperationsService {
       orderBy: { id: 'asc' }
     });
     const key = JSON.stringify([context.runtimeBindingId, context.whatsAppAccountId, context.whatsAppSessionId,
-      crew?.id, crew?.employerBindingId, crew?.workers.map(worker => worker.bindingId), transfers]);
-    const service = await this.crewArchiveReaders.get(key, async () => this.chatArchiveForRuntime(context));
+      crew?.id, crew?.employerBindingId, crew?.workers.map(worker => worker.bindingId), transfers, pool]);
+    const service = await this.crewArchiveReaders.get(key, async () => this.chatArchiveForRuntime(context, undefined, pool));
     return { key, service };
   }
 
@@ -4043,22 +4113,44 @@ export class OperatorConsoleOperationsService {
     return [context.runtimeBindingId, ...(crew?.workers.map(worker => worker.bindingId) ?? [])];
   }
 
+  async unitMenu(input: unknown, operatorId: string) {
+    const query = z.object({ selected: z.string().max(256).optional(), chatId: z.string().max(256).optional(),
+      binding: z.string().max(256).optional() }).strict().parse(input);
+    const selected = query.selected || (query.chatId ? undefined : (await this.operatorChoices(operatorId) as Record<string,string>).unit);
+    return unitMenu(this.db, { ...query, selected });
+  }
+
+  private async inboxScope(id: string | undefined, crewId: string) {
+    if (!id) return;
+    const { units, threads, all } = await unitIndex(this.db);
+    const unit = units.get(id);
+    if (!unit || unit.crewId !== crewId) throw httpError(409, 'Unit responsibility changed. Refresh the unit list.');
+    const active = unit.bindings;
+    const history = [...(threads.linkedHistory.get(id) ?? [])].filter(b => all.includes(b) && !active.includes(b));
+    const bindings = [...active, ...history];
+    return { bindings, active, includes: (chat: import('./crewInboxContract').InboxChat) => threads.contains(unit, chat),
+      search: threads.searchKeys(unit, bindings) };
+  }
+
   async operatorMessageSearch(input: unknown) {
     const query = z.object({
       crewId: z.string().trim().min(1).max(200),
       query: z.string().trim().min(2).max(200),
+      managementUnit: z.string().min(1).max(256).optional(),
       chatId: operatorChatIdSchema.optional(),
       viewerBindingId: z.string().trim().min(1).max(200).optional(),
       cursor: z.string().regex(/^[A-Za-z0-9_-]+$/u).max(512).optional()
     }).strict().refine(value => !value.viewerBindingId || value.chatId).parse(input);
     const { crew, context, archiveCrew } = await this.resolveCrewInbox(query.crewId);
-    const bindings = [context.runtimeBindingId, ...(crew?.workers.map(worker => worker.bindingId) ?? [])];
+    const scope = await this.inboxScope(query.managementUnit, query.crewId);
+    const bindings = scope?.bindings ?? [context.runtimeBindingId, ...(crew?.workers.map(worker => worker.bindingId) ?? [])];
     if (query.viewerBindingId && !bindings.includes(query.viewerBindingId)) {
       throw httpError(403, 'The sender is outside this crew.');
     }
     const cursor = decodeMessageSearchCursor(query.cursor);
-    const { service } = await this.crewArchiveReader(context, archiveCrew);
+    const { service } = await this.crewArchiveReader(context, archiveCrew, scope?.bindings);
     return service.operatorMessageSearch({
+      unitFilter: scope?.search,
       query: query.query, bindings, chatId: query.chatId, viewer: query.viewerBindingId, cursor
     });
   }
@@ -4066,12 +4158,14 @@ export class OperatorConsoleOperationsService {
   /** `crew.inbox`: the crew's list, its archive read from the employer's crew perspective (gaps filled from members). */
   private async crewInbox(input: z.infer<typeof actionSchemas.crewInbox>, operatorId?: string) {
     const { crew, employer, context, archiveCrew } = await this.resolveCrewInbox(input.crewId);
-    if(input.exclusiveBindingId && ![employer,...(crew?.workers.map(w=>w.bindingId)??[])].includes(input.exclusiveBindingId))
+    const scope = await this.inboxScope(input.managementUnit, input.crewId);
+    const allowed = scope?.bindings ?? [employer,...(crew?.workers.map(w=>w.bindingId)??[])];
+    if(input.exclusiveBindingId && !(scope?.active ?? allowed).includes(input.exclusiveBindingId))
       throw httpError(403,'Choose a bot in this crew.');
-    if (input.focusBindingId && (!input.chatId || ![employer, ...(crew?.workers.map(worker => worker.bindingId) ?? [])].includes(input.focusBindingId))) {
+    if (input.focusBindingId && (!input.chatId || !allowed.includes(input.focusBindingId))) {
       throw httpError(403, 'Choose a sender from the chat’s crew.');
     }
-    const { key, service } = await this.crewArchiveReader(context, archiveCrew);
+    const { key, service } = await this.crewArchiveReader(context, archiveCrew, scope?.bindings);
     const counts = this.crewInboxCounts.get(key, () => service.inboxMessageCounts());
     let headIds = new Map<string, string>();
     const archive: InboxArchive = {
@@ -4092,7 +4186,7 @@ export class OperatorConsoleOperationsService {
       listState: (chats, includeUnread) => readInboxListState(this.db, chats, includeUnread),
       accountFacts: (chats, includeUnread) => readInboxAccountFacts(this.db, chats, includeUnread)
     };
-    const page = await crewInbox(this.db, input, { archive, organization: (ids, listKey) => readInboxOrganization(this.db, this.inboxContactBlocks, ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
+    const page = await crewInbox(this.db, input, { scope, archive, organization: (ids, listKey) => readInboxOrganization(this.db, this.inboxContactBlocks, ids, listKey), relations: (facts, groups) => pluginHistoricalRelationships(this.db, facts, groups,
       (pluginId, operation, payload) => this.invokePluginConsoleOperation(pluginId, operation, { ...payload, runtimeBindingId: employer },
         { runtimeBindingId: employer }, 'operator', 'read')) });
     const visible = page.items.flatMap(item => item.type === 'community' ? [item.community] : []);

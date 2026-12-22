@@ -22,15 +22,16 @@ interface SearchPage {
 }
 
 interface SearchScope {
+  managementUnit?: string | undefined;
   crewId: string;
   chatId?: string | undefined;
   viewerBindingId?: string | undefined;
   onAuthLost: () => void;
 }
 
-function useMessageSearch({ crewId, chatId, viewerBindingId, onAuthLost }: SearchScope, rawQuery: string) {
+function useMessageSearch({ managementUnit, crewId, chatId, viewerBindingId, onAuthLost }: SearchScope, rawQuery: string) {
   const query = rawQuery.trim();
-  const key = JSON.stringify([crewId, chatId, viewerBindingId, query]);
+  const key = JSON.stringify([managementUnit, crewId, chatId, viewerBindingId, query]);
   const enabled = Boolean(crewId && Array.from(query).length >= 2 && query.length <= 200);
   const [result, setResult] = useState<{ key: string; page: SearchPage }>();
   const [failure, setFailure] = useState<{ key: string; message: string }>();
@@ -43,7 +44,7 @@ function useMessageSearch({ crewId, chatId, viewerBindingId, onAuthLost }: Searc
   async function read(signal: AbortSignal, cursor?: string) {
     try {
       const next = await api<SearchPage>(withQueryParams('/api/v1/whatsapp/message-search',
-        { crewId, chatId, viewerBindingId, query, cursor }), { signal });
+        { managementUnit, crewId, chatId, viewerBindingId, query, cursor }), { signal });
       if (signal.aborted) return;
       setFailure(undefined);
       setResult(current => ({ key, page: cursor && current?.key === key

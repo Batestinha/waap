@@ -83,6 +83,7 @@ export function ChatNotifications({ path, runtimeContext }: { path: string; runt
     }
     const inFlight = new Map<string, { trailing: boolean }>();
     const stop = connectChatEvents(undefined, hint => {
+      if (hint.kind !== 'presence') window.dispatchEvent(new Event('waap:chat-activity'));
       if (hint.kind !== 'message') return;
       const bot = bots.current.find(candidate => candidate.runtimeBindingId === hint.bindingId);
       if (!bot) return;

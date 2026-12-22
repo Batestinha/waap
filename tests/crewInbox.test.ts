@@ -73,6 +73,18 @@ function db() { return dbFixtures() as never; }
 describe('crew.inbox', () => {
   beforeEach(() => { crewChatsMock.mockReset(); crewChatsMock.mockResolvedValue(base()); });
 
+  it('restricts focus, counts and previews to the unit before paging', async () => {
+    const dependencies = deps();
+    const inbox = await crewInbox(db(), { crewId: 'crew-1', chatId: 'root@g.us', pageSize: 1 }, {
+      ...dependencies, scope: { bindings: ['mag', 'giz'], active: ['giz'], includes: row => row.id === 'book@g.us' }
+    });
+    expect(inbox.focus).toBeFalsy();
+    expect(inbox.total).toBe(1);
+    expect(inbox.items).toMatchObject([{ type: 'chat', chat: { id: 'book@g.us', bots: [{ bindingId: 'giz' }] } }]);
+    expect(inbox.bots.map(bot => bot.bindingId)).toEqual(['giz']);
+    expect(dependencies.archive.previews.mock.calls.flat(2)).not.toContain('sat@g.us');
+  });
+
   it('includes the full focused directory and previews even when filtered off the sidebar', async () => {
     const inbox = await crewInbox(db(), { crewId: 'crew-1', chatId: 'root@g.us', filter: 'people', pageSize: 1 }, deps(vi.fn(async () => [])));
     expect(inbox.items.every(row => row.type === 'chat')).toBe(true);
@@ -393,5 +405,24 @@ describe('live list state before paging', () => {
     expect(database.$queryRaw).toHaveBeenCalledTimes(5);
     expect(bridge).not.toHaveBeenCalled();
     expect(provider).not.toHaveBeenCalled();
+  });
+});
+
+describe('Unit configuration attention', () => {
+  it('links failed translations and exhausted AI limits, ignoring disabled accounts', async () => {
+    const service = Object.assign(Object.create(OperatorConsoleOperationsService.prototype), {
+      db: { languagePackInstallation: { findMany: async () => [
+        { id: 'fr', locale: 'fr', scopeKind: 'PROFILE', subjectId: 'p/2', revisions: [{ state: 'failed' }] },
+        { id: 'pt', locale: 'pt-PT', revisions: [], refreshConflictsJson: [] }
+      ] } },
+      assistantAccounts: { list: async () => ({
+        budget: { periodKey: '2026-12', installation: { monthlyTokenLimit: 10, usage: { inputTokens: 7, outputTokens: 3 } } },
+        accounts: [{ id: 'disabled', enabled: false, monthlyCallLimit: 0 }]
+      }) }
+    });
+    expect(await service.configurationIncidents()).toMatchObject([
+      { title: 'Monthly AI limit reached', actions: [{ path: '/ai?tab=usage' }] },
+      { title: 'Translation failed', actions: [{ path: '/units/manage?scopeTab=language&profileId=p%2F2' }] }
+    ]);
   });
 });

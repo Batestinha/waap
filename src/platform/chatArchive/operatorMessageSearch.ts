@@ -42,7 +42,10 @@ export interface MessageSearchRow {
   total: number | null;
 }
 
+export type UnitSearchFilter = { threads: string[]; groups: string[]; unassigned: boolean };
+
 export function operatorMessageSearchQuery(input: {
+  unitFilter?: UnitSearchFilter | undefined;
   query: string;
   bindings: string[];
   addresses?: string[] | undefined;
@@ -57,6 +60,11 @@ export function operatorMessageSearchQuery(input: {
   const recent = usesRecentMessageWindow(query);
   const scope = addresses ? Prisma.sql`AND d."chatId" = ANY(${addresses}::text[])` : Prisma.empty;
   const chat = Prisma.sql`regexp_replace(d."chatId", '@c[.]us$', '@s.whatsapp.net')`;
+  const unit = input.unitFilter;
+  const membership = unit ? Prisma.sql`CASE WHEN d."chatId" LIKE '%@g.us'
+    THEN d."chatId" = ANY(${unit.groups}::text[])
+    ELSE (d."runtimeBindingId" || '|' || regexp_replace(regexp_replace(d."chatId", ':[0-9]+@', '@'), '@s[.]whatsapp[.]net$', '@c.us')) = ANY(${unit.threads}::text[]) END` : Prisma.empty;
+  const unitClause = unit ? Prisma.sql`AND (${membership}) <> ${unit.unassigned}` : Prisma.empty;
   const sameChat = Prisma.sql`COALESCE(alias."identityId", legacy."identityId", person.id, hit."chatKey")`;
   const stanza = messageStanzaSql(Prisma.sql`m."waMsgId"`);
   // The short-term window uses a backward index scan per binding (or per alias in a single chat).
@@ -83,7 +91,7 @@ export function operatorMessageSearchQuery(input: {
       LEFT JOIN "WaMessageReply" reply ON reply."waMessageId" = m.id
       WHERE d."searchText" ILIKE ${messageSearchPattern(query)}
         AND d."firstArchivedAt" <= ${snapshot}
-        AND d."runtimeBindingId" = ANY(${bindings}::text[]) ${scope}
+        AND d."runtimeBindingId" = ANY(${bindings}::text[]) ${scope} ${unitClause}
         AND d."chatId" <> ALL(${excludedChats}::text[])
         AND ${owner} AND ${visible}
         AND m."archiveDisposition" = 'user_content'

@@ -1,3 +1,7 @@
+import { ScopeTransferPage } from './ScopeTransferPage';
+import { UnitWork } from '../plugins/ConsoleExtensions';
+import { PicturePicker } from '../../components/PicturePicker';
+import { Avatar } from '#ui';
 import { UnitAccessPanel } from './UnitAccessPanel';
 import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { identityRenderers } from '../../components/AccountAvatar';
@@ -75,11 +79,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
-  const binding=page.runtimeContext.selectedRuntimeBindingId;
-  const activeCrew=page.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===binding)?.crew?.crewId;
-  const solo=data?.accounts.find(a=>a.bindingId===binding)?.id;
-  const botId=data?.bots.find(b=>b.whatsAppAccountId===solo)?.id;
-  const owner=params.get('owners') === 'all' ? '' : (activeCrew?'crew:'+activeCrew:botId?'solo:'+botId:'');
+  const [owner, setOwner] = useState('');
   const [bot, setBot] = useState('');
   const [botQuery, setBotQuery] = useState('');
   const [gap, setGap] = useState(false);
@@ -99,13 +99,18 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
     choose([]); setSelecting(false); setDialog(null); setBot('');
     select(partyHint ?? owner);
   }, [partyHint, owner]);
+  useEffect(() => {
+    if (!params.has('create')) return;
+    setDialog('personal');
+    setParams(prev => { const next = new URLSearchParams(prev); next.delete('create'); return next; }, { replace: true });
+  }, [params, setParams]);
   if (!data) return error ? <Alert tone="error" title={error} /> : <LoadingIndicator />;
   const { managed, unassigned } = data.units;
   const legacy = params.get('profileId');
   const exact = managed.find(u => u.profiles.some(p => p.id === legacy));
   const matches = exact ? [exact] : legacy ? managed.filter(u => u.profiles.some(p => p.importedFrom === legacy)) : [];
   const relevant = managed.filter(u => u.chats.some(c => c.chatId === chatId) || identityId && u.ownerIdentityId === identityId);
-  const selected = chatId ? relevant.find(u => u.id === params.get('unitId')) ?? (relevant.length === 1 ? relevant[0] : undefined)
+  const selected = chatId ? managed.find(u => u.id === params.get('unitId')) ?? (relevant.length === 1 ? relevant[0] : undefined)
     : managed.find(u => u.id === params.get('unitId')) ?? (matches.length === 1 ? matches[0] : undefined);
   const directoryParams = () => Object.fromEntries([...params].filter(([key]) => ['owners', 'runtimeBindingId', 'account'].includes(key)));
   const open = (unitId: string) => setParams({ ...directoryParams(), unitId, ...(legacy && { profileId: legacy }) });
@@ -159,9 +164,11 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   }
   const candidateLabel = (candidate: Candidate) => duplicates.has(name(candidate)) || name(candidate) !== candidate.name
     ? name(candidate) + ' · ' + candidate.chatId : name(candidate);
-  const filtered = Boolean(kind || bot || gap);
+  const filtered = Boolean(owner || kind || bot || gap);
   const filterLabel = filtered ? 'Filters Active' : 'Filters';
   const filters = <Popover trigger="click" title="Filter Management Units" content={<Space direction="vertical">
+        <ComboBox aria-label="Responsible party filter" value={owner} onChange={setOwner} searchable searchField="label"
+          options={[{ label: 'All owners', value: '' }, ...parties(data)]} />
         <ComboBox aria-label="Unit type" value={kind} onChange={setKind} options={[{ label: 'All types', value: '' }, ...Object.entries(types).map(([value,label]) => ({ value,label }))]} />
         {/* Only typed input is a search. ComboBox also emits the selected label after closing,
             which would hide the avatar and prefill the next search. */}
@@ -246,7 +253,7 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
           fields.delete(u.name);
           const unnamed = !u.name || /^[\d-]+@/.test(u.name);
           if (unnamed) fields.add(u.name || u.id);
-          return <EntityRow key={u.id} title={unnamed ? 'Unnamed ' + types[u.kind] : u.name} onClick={() => open(u.id)}
+          return <EntityRow key={u.id} leading={<UnitAvatar unit={u} />} title={unnamed ? 'Unnamed ' + types[u.kind] : u.name} onClick={() => open(u.id)}
             subtitle={<>{[...fields].filter(Boolean).join(' · ')} · {count} {count === 1 ? 'profile' : 'profiles'} · <span className={u.gaps ? 'pref-warning' : 'pref-success'}>{coverageSummary([u])}</span></>} />;
         })}
       </Section>
@@ -255,12 +262,18 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   </div>;
 }
 
+function UnitAvatar({ unit, size = 36 }: { unit: Unit; size?: number }) {
+  return <Avatar size={size} src={unit.avatar} alt={unit.name + ' unit picture'}>
+    {unit.name.trim().slice(0, 1).toLocaleUpperCase()}
+  </Avatar>;
+}
+
 function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded }: Editor & {
   unit: Unit; initial: string | undefined; requested: string | null; embedded: boolean
 }) {
   const { toast } = useFeedback();
   const [params, setParams] = useSearchParams();
-  const [tab, go] = useState(initial === 'language' ? 'profiles' : initial ?? (requested ? 'profiles' : params.get('tab') || 'overview'));
+  const [tab, go] = useState(initial === 'language' ? 'profiles' : initial ?? (params.get('tab') || (requested ? 'profiles' : 'overview')));
   const [language, showLanguage] = useState(initial === 'language' || params.get('scopeTab') === 'language');
   const [selected, pick] = useState(u.profiles.find(p => p.id === requested)?.id ?? u.profiles.find(p => p.importedFrom === requested)?.id ?? u.owner.defaultProfileId);
   const [name, rename] = useState('');
@@ -295,13 +308,29 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     go(next);
     if (!embedded) setParams({ ...Object.fromEntries([...params].filter(([key]) => ['owners', 'runtimeBindingId', 'account'].includes(key))), unitId: u.id, tab: next, ...(editLanguage && { scopeTab: 'language' }), ...(next === 'profiles' && { profileId: id ?? selected }) }, { preventScrollReset: true });
   };
+  if (!embedded && tab === 'transfer' && (u.kind === 'COMMUNITY' || u.kind === 'GROUP')) return <>
+    <Button onClick={() => navigate('overview')}>Back to {u.name}</Button>
+    <ScopeTransferPage {...page} fixedUnit={u} runtimeContext={{ ...page.runtimeContext, selectedRuntimeBindingId: bindingId ?? '' }} />
+  </>;
   const overview = <>
-    <Section title={u.name} description={u.responsible + ' · ' + u.members.map(m=>m.name).join(', ')} />
+    <Section title="Appearance" description="Shown in WAAP. WhatsApp names and pictures stay unchanged.">
+      <EntryRow label="Unit name"><Input key={u.name} defaultValue={u.name} aria-label="Unit name" maxLength={100}
+        disabled={busy || owner.state === 'ARCHIVED'} onBlur={e => {
+          const value = e.target.value.trim();
+          if (!value) e.target.value = u.name;
+          else if (value !== u.name) void change('appearance', { name: value });
+        }} /></EntryRow>
+      <SettingRow label="Unit picture" help="Choose a JPEG, PNG or WebP image.">
+        <UnitAvatar unit={u} size={48} />
+        <PicturePicker disabled={busy || owner.state === 'ARCHIVED'} onApply={({ url }) => void change('appearance', { name: u.name, avatar: url })} />
+        {u.avatar && <Button disabled={busy || owner.state === 'ARCHIVED'} onClick={() => change('appearance', { name: u.name, avatar: null })}>Remove picture</Button>}
+      </SettingRow>
+    </Section>
     <Section title="Automatic read receipts">
       {(['groupReadReceipts', 'privateReadReceipts'] as const).map(field => {
         const group = field === "groupReadReceipts";
         const label = group ? "Groups" : "Private chats";
-        return <SettingRow key={field} label={label} help={group ? "Each participating bot reads at a different time. Adjust timing in Platform → Pacing." : "Only the receiving account marks messages read."}>
+        return <SettingRow key={field} label={label} help={group ? "Each participating bot reads at a different time. Adjust timing in Accounts & Devices → Pacing." : "Only the receiving account marks messages read."}>
           <Switch aria-label={label} checked={owner[field]} disabled={busy} onChange={value => settings({ [field]: value })} />
         </SettingRow>;
       })}
@@ -316,6 +345,9 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
         </ConfirmAction>
       </Space>}
     </Section>
+    {!embedded && (u.kind === 'COMMUNITY' || u.kind === 'GROUP') && <ButtonRow>
+      <Link to={withQueryParams('/units/manage', { unitId: u.id, tab: 'transfer' })}>Transfer responsibility and queued work…</Link>
+    </ButtonRow>}
     <Section title="Serving bots" description={'Default profile · ' + active.find(p => p.id === owner.defaultProfileId)?.name}>
       {u.members.map(m => <SettingRow key={m.botId} label={m.name} help={u.responsible + ' · ' + readiness(m)}>
         <ComboBox aria-label={'Role for ' + m.name} value={m.profileId} disabled={busy} options={active.map(p => ({
@@ -412,8 +444,6 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
           confirm={{ onPress: () => change('assistancePolicy', { policy, confirm: true }) }}><Button disabled={busy}>Apply policy</Button></ConfirmAction>}
       </Space>
     </SettingRow>}
-    <SettingRow label="Unit name"><Input defaultValue={u.name} aria-label="Unit name" maxLength={100}
-      onBlur={e => { if (e.target.value.trim() !== u.name) void settings({ name: e.target.value }); }} /></SettingRow>
     {u.kind === 'BOT' && <SettingRow label="Self-chat commands" help="Only selected plugins can read ordinary notes.">
       <Switch aria-label="Enable self-chat commands" checked={!!data.bots.find(b => b.id === owner.soloBotId)?.routes.some(r => r.surface === 'self')}
         disabled={busy} onChange={enabled => change('selfChat', { enabled })} />
@@ -435,6 +465,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     {error && <Alert tone="error" title={error} action={<Button icon={<RefreshCw size={15} />} onClick={reload}>Refresh</Button>} />}
     <WorkspaceTabs label="Management Unit" value={tab} onValueChange={next => navigate(next)} views={[
       { key: 'overview', label: 'Overview', children: overview }, { key: 'profiles', label: 'Profiles', children: profiles },
+      { key: 'work', label: 'Work', children: <UnitWork {...page} unit={u} /> },
       ...(u.kind === 'BOT' ? [] : [{ key: 'access', label: 'Access', children: <UnitAccessPanel unit={u} data={data} busy={busy} change={change} /> }]),
       { key: 'coverage', label: 'Coverage', children: coverage }, { key: 'settings', label: 'Settings', children: policies }
     ]} />

@@ -63,7 +63,7 @@ export function ProfileUsagePanel(props: { botProfileId: string }): ReactElement
           </Space>
           <CollectionPreview key={needle} rows={chats} label={`chats for ${bot.name}`} previewSize={4}>
             {rows => <RecordList size="small" records={rows} getRowKey="chatId" renderRow={chat => <ListRow>
-              <Space wrap><Link to={'/chats?' + new URLSearchParams({ runtimeBindingId: bot.bindingId, as: bot.bindingId, chatId: chat.chatId, panel: 'settings', info: 'bots' })}>{chat.displayName}</Link>
+              <Space wrap><Link to={'/units?' + new URLSearchParams({ runtimeBindingId: bot.bindingId, as: bot.bindingId, chatId: chat.chatId, panel: 'settings', info: 'bots' })}>{chat.displayName}</Link>
                 {chat.derived && !chat.direct ? <Tag color="purple">Follows the community</Tag> : null}
                 {!chat.acts ? <Tag>Not acting</Tag> : null}
               </Space>

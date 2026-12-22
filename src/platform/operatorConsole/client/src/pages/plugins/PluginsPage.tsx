@@ -157,7 +157,7 @@ export function PluginsPage(props: RoutedPageProps & { mode: 'catalog' | 'instal
         policyPath={stringValue(updates.policyPath)} updateAllPath={stringValue(updates.updateAllPath)} refreshKey={props.refreshKey}
         onAuthLost={props.onAuthLost} onUpdated={packagesChanged} /> : null}
       {view === 'sources' ? <RegistriesPanel data={data} onChanged={store.reload} /> : <>
-        {management && data.runtimeActivation?.pending && <PluginRuntimeActivationPanel summary={data.runtimeActivation} />}
+        {management && (data.runtimeActivation?.pending || data.runtimeActivation?.failed) && <PluginRuntimeActivationPanel summary={data.runtimeActivation} />}
         {management && data.runtimeActivation?.failed && !machineRead && <Button onClick={() => dialogs.confirm({
           title: 'Retry plugin activation across all accounts?',
           content: data.runtimeActivation?.consumers.some(row => row.liveReload)

@@ -44,6 +44,7 @@ import { ArchivePage, ArchiveExportDialog } from '../archive/ArchivePage';
 import { createArrivalSignal } from './arrivalSignal';
 import { chatEventMatches, throttleInboxRefresh, useChatEvents } from './useChatEvents';
 import { useChatRowActions } from './useChatRowActions';
+import { useSelectedUnit } from '../../layout/UnitPicker';
 import { useCrewInbox } from './useCrewInbox';
 import { CreateCommunityChildGroupDrawer, CreateCommunityDrawer, CreateGroupDrawer, GroupDetailWorkspace, groupSelectionForChatId, type GroupTreeState } from '../groups/GroupsPage';
 import { ContactSettingsPanel } from './ContactsPage';
@@ -89,7 +90,7 @@ function entryOf(chat: InboxChat): ConversationEntry {
 }
 
 /**
- * Chats (USER 12-11): one crew-wide composer. The list is the crew's inbox and contact list at once; an open chat is
+ * Chats (USER 12-11): one unit inbox and composer. The list is the crew's inbox and contact list at once; an open chat is
  * read and answered as one crew bot ("Send as"), and its Settings show WhatsApp's own settings, then waap's (who serves
  * the chat, read only) and the plugins'.
  */
@@ -98,20 +99,18 @@ export function ConversationsPage(props: RoutedPageProps) {
   const split = useConversationSplit();
   const wideReader = useMediaQuery('(min-width: 1340px)');
   const location = useLocation();
-  const crew = useCrew(props);
+  const current = useSelectedUnit()?.active;
+  const legacy = useCrew(props);
+  const managementUnit = current?.id;
+  const crew = current ? { crewId: current.crewId, bindingId: current.bindings[0] ?? '', name: current.name } : legacy;
   const crewId = crew?.crewId ?? '';
   const employer = crew?.bindingId ?? '';
   const [params, setParams] = useSearchParams();
   const prefs=useOperatorChoices();
-  const used = (id: string) => {
-    if (!id || !employer) return;
-    prefs?.remember('crew', employer);
-    prefs?.remember('bot/' + crewId, id);
-  };
-  const inboxKey='inbox/'+crewId;
-  const preferredInbox=prefs?.choices[inboxKey];
-  const exclusive=params.get('exclusive') ?? (params.has('chatId') ? '' : props.runtimeContext.state?.bots.some(b=>b.runtimeBindingId===preferredInbox && b.crew?.crewId===crewId) ? preferredInbox ?? '' : '');
-  const lastChatKey = 'inbox/' + crewId+'/'+exclusive;
+  const inboxKey='inbox/'+(managementUnit ?? crewId);
+  const preferredInbox = params.get('exclusive') ?? (params.has('chatId') ? '' : prefs?.choices[inboxKey]) ?? '';
+  const exclusive = current && !current.bindings.includes(preferredInbox) ? '' : preferredInbox;
+  const lastChatKey = inboxKey+'/'+exclusive;
   const explicitChat = params.get('chatId');
   const unitId = params.get('unit') ?? '';
   const chatId = explicitChat ?? (params.get('inbox') === 'list' || unitId ? '' : sessionDrafts.get(lastChatKey));
@@ -184,8 +183,8 @@ export function ConversationsPage(props: RoutedPageProps) {
     update(Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, key === 'filter' && value === 'all' ? '' : String(value)])), true);
   };
 
-  // The list: the crew's inbox, filtered, sorted and paged by the server; "Show more" appends the next page.
-  const listInput = crewId ? { crewId, ...(exclusive?{exclusiveBindingId:exclusive}:{}), ...(search ? { query: search.slice(0, 120) } : {}), filter: filters.filter, sort: filters.sort, fixtures: filters.fixtures,
+  // The list: the unit's inbox, filtered, sorted and paged by the server; "Show more" appends the next page.
+  const listInput = crewId ? { crewId, managementUnit, ...(exclusive?{exclusiveBindingId:exclusive}:{}), ...(search ? { query: search.slice(0, 120) } : {}), filter: filters.filter, sort: filters.sort, fixtures: filters.fixtures,
     when: filters.when, ...Object.fromEntries((['state', 'listKey', 'savedBy', 'inboundTo', 'profileSource', 'profileId'] as const)
       .filter(key => filters[key]).map(key => [key, filters[key]])) } : null;
   const listKey = JSON.stringify(listInput);
@@ -232,10 +231,10 @@ export function ConversationsPage(props: RoutedPageProps) {
   const inList = loaded.find(row => (!thread || !row.chat.threadBindingId || thread===row.chat.threadBindingId) && (row.chat.id===chatId || row.chat.aliases?.includes(chatId)));
   // A chat or community named in the URL but not on the loaded pages (or filtered out) is read on its own.
   const focus = useDirectoryRead<CrewInbox>('crew.inbox', crewId && ((chatId && (!inList || inList.chat.kind === 'community') && page.data) || unitId)
-    ? { crewId, pageSize: 1, ...(unitId ? { unitId } : { chatId,...(thread?{focusBindingId:thread}:{}) }) } : null, props.refreshKey, props.onAuthLost);
+    ? { crewId, managementUnit, pageSize: 1, ...(unitId ? { unitId } : { chatId,...(thread?{focusBindingId:thread}:{}) }) } : null, props.refreshKey, props.onAuthLost);
   useEffect(() => {
     const root = focus.data?.focus?.chat.id;
-    if (unitId && root) update({ chatId: root, unit: '' }, true);
+    if (unitId && root) update({ chatId: root, unit: '', unitId }, true);
   }, [unitId, focus.data?.focus?.chat.id]);
   useEffect(() => {
     // The reader, the drafts and the live updates all use the list's id. A link can carry the person's other WhatsApp id.
@@ -259,27 +258,30 @@ export function ConversationsPage(props: RoutedPageProps) {
     fixture: false, former: false, dismantled: false, ignored: false } : null);
 
   // Send as: the bot that reads and answers this chat. A group needs a bot in it; any crew bot can write to a person.
-  const senderMemoryKey = `sender/${crewId}/${chatId}`;
+  const senderMemoryKey = `sender/${managementUnit ?? crewId}/${chatId}`;
   const preferredSender=thread || prefs?.choices[senderMemoryKey] || '';
   const candidates=bots.filter(bot=>{
     const runtime=props.runtimeContext.state?.bots.find(b=>b.runtimeBindingId===bot.bindingId);
     return runtime?.running!==false && (!runtime?.whatsAppSessionState || runtime.whatsAppSessionState==='READY');
   });
-  const { senders, sendAs, reader, reason } = resolveChatSender(bots, selected, employer,
+  const { senders, sendAs, reader, reason } = resolveChatSender(bots, !found && current ? null : selected, employer,
     preferredSender, selected?.kind==='personal' ? exclusive : '');
   const unavailable=!!found && !!sendAs && (!candidates.some(b=>b.bindingId===sendAs) ||
     (selected?.kind==='group' && (!!preferredSender && preferredSender!==sendAs || selected.bots.some(b=>b.bindingId===sendAs && b.canSend===false))));
-  const setSendAs = (bindingId: string) => { used(bindingId); prefs?.remember(senderMemoryKey,bindingId); update({ as: bindingId }, true); };
+  const setSendAs = (bindingId: string) => { prefs?.remember(senderMemoryKey,bindingId); update({ as: bindingId }, true); };
   const setTarget=prefs?.setChatSender;
   useEffect(()=>{setTarget?.(sendAs);return ()=>setTarget?.('');},[sendAs,setTarget]);
-  const historyReader = chatId.endsWith('@g.us') ? employer : reader;
+  const historyReader = !found && current ? '' : selected?.historyOnly ? selected.threadBindingId ?? '' :
+    chatId.endsWith('@g.us') && managementUnit !== 'unassigned' ? employer : reader;
   const viewerBindingId = chatId.endsWith('@g.us') ? sendAs || historyReader : historyReader;
   const needsActionFocus = Boolean(found && sendAs && sendAs !== found.chat.actionBindingId);
   const actionFocus = useDirectoryRead<CrewInbox>('crew.inbox', crewId && needsActionFocus
-    ? { crewId, chatId, pageSize: 1, focusBindingId: sendAs } : null, props.refreshKey, props.onAuthLost);
+    ? { crewId, managementUnit, chatId, pageSize: 1, focusBindingId: sendAs } : null, props.refreshKey, props.onAuthLost);
   const actionChat = needsActionFocus ? actionFocus.data?.focus?.chat : found?.chat;
 
-  const opening = useChatOpening(crewId, found?.chat.id ?? chatId, found ? viewerBindingId : '');
+  // Unassigned conversations may belong to any account. A former bot can only read its own history.
+  const viewerCrew = (managementUnit === 'unassigned' || selected?.historyOnly) && viewerBindingId ? viewerBindingId : crewId;
+  const opening = useChatOpening(viewerCrew, found?.chat.id ?? chatId, found ? viewerBindingId : '');
   const readKey=useRef('');
   useEffect(()=>{
     if(!found || !opening || !selected || selected.former || selected.kind==='community' || !sendAs || !props.canAggregate || panel!=='chat' || document.hidden) return;
@@ -308,7 +310,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const chatVisible = sideOpen ? alongside : panel === 'chat';
   useEffect(() => { setExpandedGallery(false); }, [mediaOpen, chatId]);
   useEffect(() => { setGroupQuery(''); }, [searchOpen, chatId]);
-  const presence = useChatPresence(crewId, found?.chat ?? null, viewerBindingId, chatVisible);
+  const presence = useChatPresence(viewerCrew, found?.chat ?? null, viewerBindingId, chatVisible && !selected?.historyOnly);
   const sender = bots.find(bot => bot.bindingId === sendAs);
   const senderName = sender?.name ?? '';
 
@@ -340,7 +342,12 @@ export function ConversationsPage(props: RoutedPageProps) {
   useEffect(() => eventRefresh.cancel, [eventRefresh]);
   const rowActions = useChatRowActions({ canChangeChats: props.canAggregate === true, runtimes: props.runtimeContext.state?.bots ?? [],
     onSnapshotChanged: eventRefresh.request });
-  useChatEvents(crewId, hint => {
+  useEffect(() => {
+    if (managementUnit !== 'unassigned') return;
+    window.addEventListener('waap:chat-activity', eventRefresh.request);
+    return () => window.removeEventListener('waap:chat-activity', eventRefresh.request);
+  }, [managementUnit, eventRefresh]);
+  useChatEvents(viewerCrew, hint => {
     if (hint.kind === 'presence') {
       void presence.handle(hint, loaded.map(row => row.chat)).catch(() => undefined);
       return;
@@ -382,7 +389,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const groups = useOptionalPageData<GroupTreeState>(reader && (isGroup || dialog) ? withQueryParams('/api/v1/groups/tree', { runtimeBindingId: reader, includeInactive: true }) : null, props.refreshKey, props.onAuthLost);
   const contacts = useOptionalPageData<{ rows: JsonRecord[] }>(reader && settingsOpen && selected?.kind === 'personal' ? withQueryParams('/api/v1/whatsapp/contacts', { runtimeBindingId: reader }) : null, props.refreshKey, props.onAuthLost);
   const nativeCatalog = useOptionalPageData<{ controls: Parameters<typeof GroupDetailWorkspace>[0]['nativeCatalogControls'] }>(reader && settingsOpen && isGroup ? withQueryParams('/api/v1/whatsapp/native-controls', { runtimeBindingId: reader }) : null, props.refreshKey, props.onAuthLost);
-  const serving = useDirectoryRead<ChatServing>('chat.serving', crewId && chatId && settingsOpen ? { crewId, chatId } : null, props.refreshKey, props.onAuthLost);
+  const serving = useDirectoryRead<ChatServing>('chat.serving', crewId && chatId && settingsOpen ? { crewId: viewerCrew, chatId } : null, props.refreshKey, props.onAuthLost);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const profileList = useOptionalPageData<JsonRecord[]>(employer && (filtersOpen || dialog || filters.profileId || params.get('filters')) ? withQueryParams('/api/v1/scopes/list', { runtimeBindingId: employer }) : null, props.refreshKey, props.onAuthLost);
   const profileOptions = namedProfiles(profileList.data);
@@ -432,7 +439,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   const [recipientQuery, setRecipientQuery] = useState('');
   // Search across the crew independently of the current list's filters and pagination.
   const recipients = useDirectoryRead<CrewInbox>('crew.inbox', creatingConversation && crewId
-    ? { crewId, ...(recipientQuery ? { query: recipientQuery } : {}), when: 'current', pageSize: 30 }
+    ? { crewId, managementUnit, ...(recipientQuery ? { query: recipientQuery } : {}), when: 'current', pageSize: 30 }
     : null, props.refreshKey, props.onAuthLost);
   const recipientChoices = creatingConversation
     ? [...new Map([...inboxChats(recipients.data?.items ?? []), ...loaded]
@@ -475,10 +482,10 @@ export function ConversationsPage(props: RoutedPageProps) {
   const acting = found && hasCompactComposer ? sendAs : '';
   const shownChatId = selected?.id ?? chatId;
   const messageActions = useChatMessageActions({
-    target: { crewId, chatId: shownChatId, binding: acting, archiveBinding: historyReader },
+    target: { crewId: viewerCrew, chatId: shownChatId, binding: acting, archiveBinding: historyReader },
     host: archiveHost, arrivals, archiveChannel, onAuthLost: props.onAuthLost, activity: eventRefresh.request
   });
-  const loadMessageMenu = useMessageMenu({ panelHost, crewId, runtimeBindingId: acting, conversationId: shownChatId, entries,
+  const loadMessageMenu = useMessageMenu({ panelHost, crewId: viewerCrew, runtimeBindingId: acting, conversationId: shownChatId, entries,
     open: id => select(id), reply: setReply, react: messageActions.fromMenu, forward: messageActions.forward,
     deleteMessages: messageActions.deleteMessages,
     edit: hasCompactComposer ? selection => {
@@ -494,7 +501,7 @@ export function ConversationsPage(props: RoutedPageProps) {
       // A stored message can carry the person's other WhatsApp id. Page cursors belong to the list's id.
       const named = (chat: InboxChat) => chat.id === item.chatId || chat.aliases?.includes(item.chatId);
       targetChatId = loaded.find(row => named(row.chat))?.chat.id ?? (await api<{ result: CrewInbox }>(
-        '/api/v1/operator-console/actions/crew.inbox', { method: 'POST', bodyJson: { crewId, chatId: item.chatId, pageSize: 1 } }
+        '/api/v1/operator-console/actions/crew.inbox', { method: 'POST', bodyJson: { crewId, managementUnit, chatId: item.chatId, pageSize: 1 } }
       )).result.focus?.chat.id ?? item.chatId;
     }
     const located = await api<{ messageId: string; cursor: string | null; page: number; snapshot: string }>(
@@ -565,7 +572,7 @@ export function ConversationsPage(props: RoutedPageProps) {
   useEffect(() => {
     if (knownTitle && chatId) previousTitle.current = { crew: crewId, id: chatId, label: knownTitle };
   }, [knownTitle, crewId, chatId]);
-  if (!crew) return <Alert tone="info" title="Choose a crew to open its chats." />;
+  if (!crew) return <Alert tone="info" title="Choose a management unit to open its chats." />;
 
   const communityChildren = groups.data?.communities.find(node => node.community.chatId === chatId);
   const registeredChildren = communityChildren ? [...communityChildren.announcementGroups, ...communityChildren.childGroups] : [];
@@ -762,13 +769,13 @@ export function ConversationsPage(props: RoutedPageProps) {
     <ConversationSplitPane className={`conversation-workspace${selected ? ' has-conversation' : ''}`}
       initialWidth={380} storageKey="wabp-conversation-list-width">
     <ChatList crewId={crewId} inbox={inbox} loading={page.loading} error={page.error} selectedId={selected ? rowId(selected) : ''} exclusive={exclusive} onExclusive={id=>{
-        prefs?.remember(inboxKey,id); used(id);
+        prefs?.remember(inboxKey,id);
         update({exclusive:id,inbox:'list'},false,['chatId','as','panel','unit','focusMessage','messageSnapshot','messageId','cursor']);
       }} focusedChat={!exclusive && !inList ? found?.chat : undefined}
       query={query} onQuery={setQuery} filters={filters} filterChips={filterChips} profiles={profileOptions}
       filtersOpen={filtersOpen} onFiltersOpen={setFiltersOpen} profileState={profileList}
       typing={presence.typing} rowActions={rowActions} onFilters={setFilters} onSelect={chat => select(chat.id,chat.threadBindingId)}
-      messageResults={<CrewMessageResults crewId={crewId} query={query} onAuthLost={props.onAuthLost}
+      messageResults={<CrewMessageResults managementUnit={managementUnit} crewId={crewId} query={query} onAuthLost={props.onAuthLost}
         open={hit => { void openLocatedMessage(hit, hit.runtimeBindingId).catch(error => toast.error(errorMessage(error))); }} />}
       onMore={page.more} moreBusy={page.moreBusy} onStarred={bots.length ? () => showStars(false) : undefined}
       />
@@ -835,7 +842,7 @@ export function ConversationsPage(props: RoutedPageProps) {
               {!found && (page.loading || focus.loading) ? <span role="status">Checking membership…</span>
                 : !found && (page.error || focus.error) ? <Alert tone="error" title="Cannot verify the sender" action={<Button onClick={() => { page.reload(); focus.reload(); }}>Retry</Button>} />
                 : !sendAs || selected.former
-                ? <BodyText type="secondary">{reader ? 'No bot of this crew is in this chat any more: its retained history is read only.' : 'No bot of this crew can read this chat.'}</BodyText>
+                ? <BodyText type="secondary">{reader ? 'Retained history is read only.' : 'This conversation is unavailable in this unit.'}</BodyText>
                 : unavailable ? <Space wrap><BodyText>Sender unavailable. Your draft is saved.</BodyText>
                   {candidates.filter(b=>senders.includes(b) && !selected.bots.some(x=>x.bindingId===b.bindingId && x.canSend===false)).map(b=>
                     <Button key={b.bindingId} onClick={()=>setSendAs(b.bindingId)}>Use {b.name}</Button>)}</Space>
@@ -850,7 +857,6 @@ export function ConversationsPage(props: RoutedPageProps) {
                       return pending.track(id, content, retry, quote ?? reply ?? undefined, consumeDraft);
                     }}
                     onQueued={() => {
-                      used(sendAs);
                       if (selectedChat.current.chatId !== chatId || selectedChat.current.sendAs !== sendAs) return;
                       page.reload();
                       arrivals.notify();
@@ -860,7 +866,7 @@ export function ConversationsPage(props: RoutedPageProps) {
           {searchOpen && !community && <section className="conversation-settings-panel" aria-label={searchLabel}>
             <AdwaitaHeaderBar title={<Heading level={4}>{searchLabel}</Heading>}
               end={<Button variant="text" aria-label={t('Close search', 'Fechar pesquisa')} icon={<X size={17} />} onClick={dismissPanel} />} />
-            <SearchThisChat key={conversationKey} crewId={crewId} chatId={shownChatId} viewerBindingId={viewerBindingId}
+            <SearchThisChat managementUnit={managementUnit} key={conversationKey} crewId={crewId} chatId={shownChatId} viewerBindingId={viewerBindingId}
               onAuthLost={props.onAuthLost} preview={alongside} close={dismissPanel} jump={hit => showMessage(hit.id)} />
           </section>}
           {mediaOpen && <section className="conversation-settings-panel" aria-label={mediaLabel}>

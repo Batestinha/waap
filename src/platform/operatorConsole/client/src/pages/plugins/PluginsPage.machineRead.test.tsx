@@ -63,7 +63,7 @@ describe('machine reader plugin catalog', () => {
   ])('orders plugins by display name for %s', (query, expected) => {
     const plugins = catalog.map(plugin => ({ ...plugin, updateAvailable: plugin.installed }));
     usePageData.mockReturnValue({ data: { plugins }, loading: false, error: '', reload: vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`${query === 'view=store' ? '/plugins/waaps' : '/platform/plugins'}?${query}`]}>
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[`${query === 'view=store' ? '/plugins/waaps' : '/plugins/installed'}?${query}`]}>
       <PluginsPage {...props} mode={query === 'view=store' ? 'catalog' : 'installed'} page={{ ...props.page, rendererOptions: {} }} />
     </MemoryRouter>);
     const names = query === 'view=store'
@@ -83,14 +83,14 @@ describe('machine reader plugin catalog', () => {
         catalog[2]
       ],
       skippedRuntimePlugins:[{pluginId:'example.manager', reason:'Disabled by trust policy.'}],
-      runtimeActivation:{failed:true}
+      runtimeActivation:{failed:true,pending:false,desiredRevision:3,consumers:[]}
     }, loading:false, error:'', reload:vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?sort=desc']}>
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/installed?sort=desc']}>
       <PluginsPage {...props} mode="installed" page={{...props.page, rendererOptions:{}}} />
     </MemoryRouter>);
     for (const text of ['Archive','Verified','1 profile','Ready','Update to 2.0.0','Unsafe','0 profiles','Blocked',
-      'Disabled by trust policy.', 'A plugin could not activate','Manage Photos',
-      '/platform/plugins?sort=desc&amp;plugin=example.photos&amp;tab=health']) expect(html).toContain(text);
+      'Disabled by trust policy.', 'A plugin runtime failed to activate this revision.','Manage Photos',
+      '/plugins/installed?sort=desc&amp;plugin=example.photos&amp;tab=health']) expect(html).toContain(text);
     for (const text of ['plugin-store-card','Browse albums','Calendar','Requires']) expect(html).not.toContain(text);
     expect(html).toMatch(/<a [^>]*aria-label="Manage Photos"[^>]*><h4>Photos<\/h4><\/a>/);
     expect(html).not.toContain('>Manage</span>');
@@ -101,7 +101,7 @@ describe('machine reader plugin catalog', () => {
     usePageData.mockReturnValue({ data:{plugins:[
       {...catalog[0], removalPending:true}, {...catalog[1], compatible:false}, {...catalog[2], installed:true, compatible:true}
     ]}, loading:false, error:'', reload:vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins']}>
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/installed']}>
       <PluginsPage {...props} mode="installed" page={{...props.page, rendererOptions:{}}} />
     </MemoryRouter>);
     for (const text of ['Removing','Incompatible','Unknown']) expect(html).toContain('>' + text + '<');
@@ -139,7 +139,7 @@ describe('machine reader plugin catalog', () => {
     ],integrationStatus:[{...catalog[0]!.integrations![0],installed:false}],
       updateDependencyStatus:[{pluginId:'example.absent',versionRange:'^2.0.0',installed:false}]},
     loading:false,error:'',reload:vi.fn()});
-    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos&profileId=scope-a']}>
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/installed?plugin=example.photos&profileId=scope-a']}>
       <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{}}} /></MemoryRouter>);
     for (const label of ['Works With','Requires','Supports','Integration Manager','Installed 0.9.0','outside supported range',
       'Publishes album dates to the calendar.','Not installed','Update to','2.0.0','example.absent','Missing','plugin=example.manager&amp;profileId=scope-a']) expect(html).toContain(label);
@@ -149,7 +149,7 @@ describe('machine reader plugin catalog', () => {
     usePageData.mockImplementation((path: string) => ({ data: path.endsWith('/update-policy')
       ? { enabled: true, exemptPluginIds: ['official.community-admin'], lastRun: null } : store,
       loading: false, error: '', reload: vi.fn() }));
-    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?view=updates']}>
+    const html=renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/installed?view=updates']}>
       <PluginsPage {...props} mode="installed" page={{...props.page,rendererOptions:{updates:{policyPath:'/api/v1/plugins/update-policy',updateAllPath:'/api/v1/plugins/update-all'}}}} /></MemoryRouter>);
     for (const text of ['Automatic Updates','Exclude from automatic updates','Review updates','Group Administration Assistant']) expect(html).toContain(text);
   });
@@ -185,7 +185,7 @@ describe('machine reader plugin catalog', () => {
     useOptionalPageData.mockReturnValue({ data: {plugin:catalog[0], enabledProfiles:[
       {id:'profile-b', name:'Bookings', botName:'Second bot', runtimeBindingId:'runtime-2'}
     ]}, loading:false, error:'', reload:vi.fn() });
-    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/platform/plugins?plugin=example.photos']}>
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/plugins/installed?plugin=example.photos']}>
       <PluginsPage {...props} mode="installed" manifest={{...props.manifest, modules:[{
         id:'plugin:example.photos', title:'Photos', description:'', navOrder:100, permissions:[],
         pages:[{...props.page, renderer:'pluginSettings', path:'/bot/plugins/example.photos/settings'}]
