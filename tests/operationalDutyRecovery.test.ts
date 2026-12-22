@@ -151,7 +151,7 @@ function setup() {
   const db = {
     $transaction: vi.fn(async (fn: (tx: PrismaClient) => unknown) => fn(db as unknown as PrismaClient)),
     $executeRaw: vi.fn(), $queryRaw: vi.fn(async () => [assignment]),
-    botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => ({
+    crewRoster: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => ({
       valueJson: where.key === 'platform.profiles.v2' ? { enabled: mode }
         : { crews: [{ id: 'crew', employerBindingId: observedBinding,
           ...(delegate ? { sharedData: { since: now.toISOString(), by: 'operator', admissionReceipt: 'cutover', admissions: { unit: [servingBinding] } } } : {}), workers: [{ bindingId: servingBinding, duties: [] }] }] }

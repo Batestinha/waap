@@ -40,7 +40,7 @@ import { pluginManagerOptionsFromConfig } from '../../pluginRuntime/manager/plug
 import { pluginPackageManifestSchema } from '../../pluginRuntime/manager/pluginPackageManifest';
 import { loadConsolePluginSource } from '../consolePluginSource';
 import { PluginScopeResolver } from '../../pluginRuntime/runtime/pluginScopeResolver';
-import { defaultCommunityAnnouncementGroupWidForUnit } from '../../governance/groups/communityAnnouncementDefaults';
+import { defaultCommunityAnnouncementGroupWidForProfile } from '../../governance/groups/communityAnnouncementDefaults';
 import { OperatorConsoleOperationsService } from '../operationsService';
 import { builtinActions } from './builtinActions';
 import { builtinControls, TRAFFIC_LIMITED_SETTING_KEYS } from './builtinControls';
@@ -70,8 +70,15 @@ const controlPatchSchema = z.object({
   clear: z.boolean().optional(),
   confirm: z.boolean().optional(),
   runtimeBindingId: z.string().min(1).optional(),
+  profileId: z.string().min(1).optional(),
   unitId: z.string().min(1).optional()
-});
+}).transform(profileContext);
+
+// Older control clients sent the profile key as unitId. Only the controls
+// API accepts that spelling. Resolve actual ownership through UnitProfile.
+function profileContext<T extends ControlReadContext>(context: T) {
+  return { ...context, profileId: context.profileId ?? context.unitId };
+}
 
 
 interface RuntimeControlContext {
@@ -193,21 +200,22 @@ export class ControlCatalogService {
     return manifests;
   }
 
-  private async enabledPluginIds(context: ControlReadContext & { unitId: string }): Promise<Set<string>> {
+  private async enabledPluginIds(context: ControlReadContext & { profileId: string }): Promise<Set<string>> {
     const runtime = await this.runtimeControlContext(context);
     const manager = new PluginManager(this.db, [], undefined, {
       ...pluginManagerOptionsFromConfig(this.appConfigForRuntime(runtime)),
       runtimeBindingId: runtime.runtimeBindingId, whatsAppAccountId: runtime.whatsAppAccountId
     });
-    return new Set(await manager.listEnabledPluginIds(context.unitId));
+    return new Set(await manager.listEnabledPluginIds(context.profileId));
   }
 
   async integrationSections(pluginId: string, context: ControlReadContext, controls: ControlDescriptor[]) {
-    if (!context.unitId || !this.hasInstallationModel()) return [];
+    context = profileContext(context);
+    if (!context.profileId || !this.hasInstallationModel()) return [];
     const manifests = await this.integrationManifests();
     const sections = pluginIntegrationSections({ pluginId, manifests, controls });
     if (!sections.length) return [];
-    const enabled = await this.enabledPluginIds({ ...context, unitId: context.unitId });
+    const enabled = await this.enabledPluginIds({ ...context, profileId: context.profileId });
     return sections.map(section => ({ ...section, features: section.features.map(feature => ({
       ...feature, status: feature.status === 'compatible' && !enabled.has(section.peer)
         ? 'disabled' as const : feature.status
@@ -219,9 +227,10 @@ export class ControlCatalogService {
    * for the console's "Needs …" marks (plugin-requires.ts).
    */
   async pluginRequirementStates(context: ControlReadContext): Promise<{ plugins: PluginRequirementState[] }> {
-    if (!context.unitId || !this.hasInstallationModel()) return { plugins: [] };
+    context = profileContext(context);
+    if (!context.profileId || !this.hasInstallationModel()) return { plugins: [] };
     const manifests = await this.integrationManifests();
-    const enabled = await this.enabledPluginIds({ ...context, unitId: context.unitId });
+    const enabled = await this.enabledPluginIds({ ...context, profileId: context.profileId });
     return { plugins: [...manifests.entries()].map(([pluginId, manifest]) => ({
       pluginId, name: manifest.name || pluginId, installed: true, enabled: enabled.has(pluginId)
     })).sort((a, b) => a.pluginId.localeCompare(b.pluginId)) };
@@ -229,12 +238,13 @@ export class ControlCatalogService {
 
   /** Core API 0.3.73: the peers' text variable sets the plugin's texts may offer, and whether each peer is enabled here. */
   async textVariableSets(pluginId: string, context: ControlReadContext): Promise<PluginTextVariableSetOffer[]> {
-    if (!context.unitId || !this.hasInstallationModel()) return [];
+    context = profileContext(context);
+    if (!context.profileId || !this.hasInstallationModel()) return [];
     const manifests = await this.integrationManifests();
     const consumer = manifests.get(pluginId);
     const peers = [...(consumer?.dependencies ?? []), ...(consumer?.integrations ?? [])].map(row => manifests.get(row.pluginId));
     if (!peers.some(peer => peer?.services?.some(service => service.textVariableSets?.length))) return [];
-    const enabledPluginIds = await this.enabledPluginIds({ ...context, unitId: context.unitId });
+    const enabledPluginIds = await this.enabledPluginIds({ ...context, profileId: context.profileId });
     return pluginTextVariableSets({ pluginId, manifests, enabledPluginIds });
   }
 
@@ -265,11 +275,12 @@ export class ControlCatalogService {
   }
 
   async scopeLocale(context: ControlReadContext): Promise<string> {
+    context = profileContext(context);
     const runtime = await this.runtimeControlContext(context);
-    if (context.unitId) await this.assertUsableProfile(context.unitId, runtime.whatsAppAccountId);
+    if (context.profileId) await this.assertUsableProfile(context.profileId, runtime.whatsAppAccountId);
     const i18n = new I18nService({ db: this.db, whatsAppAccountId: runtime.whatsAppAccountId });
     await i18n.loadInstalledLanguagePacks();
-    return (context.unitId ? await i18n.resolveUnitLocale(context.unitId) : await i18n.resolveGlobalLocale()).locale;
+    return (context.profileId ? await i18n.resolveUnitLocale(context.profileId) : await i18n.resolveGlobalLocale()).locale;
   }
 
   /** Resume saved-text translations a previous console process left waiting. */
@@ -378,7 +389,7 @@ export class ControlCatalogService {
         throw httpError(400, `Control ${id} is read-only or not directly patchable.`);
     }
     const [control, after] = await Promise.all([
-      this.readDescriptor(descriptor, { runtimeBindingId: patch.runtimeBindingId, unitId: patch.unitId }),
+      this.readDescriptor(descriptor, { runtimeBindingId: patch.runtimeBindingId, profileId: patch.profileId }),
       this.controlMutationState(descriptor, patch)
     ]);
     return {
@@ -439,16 +450,16 @@ export class ControlCatalogService {
       }
       case 'plugin-profile-config': {
         const runtime = await this.runtimeControlContext(context);
-        const unitId = context.unitId;
-        if (!unitId) {
-          throw httpError(400, `Control ${descriptor.id} requires unitId.`);
+        const profileId = context.profileId;
+        if (!profileId) {
+          throw httpError(400, `Control ${descriptor.id} requires a Bot Profile.`);
         }
-        await this.assertUsableProfile(unitId, runtime.whatsAppAccountId);
+        await this.assertUsableProfile(profileId, runtime.whatsAppAccountId);
         const row = await this.db.pluginInstance.findUnique({
           where: {
             pluginId_botProfileId: {
               pluginId: descriptor.storage.pluginId,
-              botProfileId: unitId
+              botProfileId: profileId
             }
           },
           select: { configJson: true, enabled: true }
@@ -498,6 +509,7 @@ export class ControlCatalogService {
   }
 
   private async readDescriptor(descriptor: ControlDescriptor, context: ControlReadContext = {}, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
+    context = profileContext(context);
     switch (descriptor.storage.kind) {
       case 'message-catalog':
         return this.readMessageCatalog(descriptor, context, session);
@@ -593,10 +605,11 @@ export class ControlCatalogService {
   }
 
   private async messageCatalogInput(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession) {
+    context = profileContext(context);
     if (descriptor.storage.kind !== 'message-catalog') throw httpError(400, 'Not a message catalog.');
     const runtime = await this.runtimeControlContext(context);
-    const accountId = await this.catalogAccount(runtime.whatsAppAccountId, context.unitId);
-    if (context.unitId) await this.assertUsableProfile(context.unitId, accountId);
+    const accountId = await this.catalogAccount(runtime.whatsAppAccountId, context.profileId);
+    if (context.profileId) await this.assertUsableProfile(context.profileId, accountId);
     const { namespace, pluginId } = descriptor.storage;
     const manifest = pluginId ? await this.pluginManifest(pluginId, session) : undefined;
     if (pluginId && (!manifest || manifest.messageNamespace !== namespace)) throw httpError(503, 'The installed plugin message catalog is unavailable.');
@@ -606,7 +619,7 @@ export class ControlCatalogService {
     if (!pluginId) seeds['pt-PT'] = namespacedCatalog(namespace, CORE_PT_PT_SECURITY_MESSAGES);
     const packs = await this.db.languagePackInstallation.findMany({ where: {
       whatsAppAccountId: accountId, enabled: true,
-      OR: [{ scopeKind: 'GLOBAL', subjectId: 'global' }, ...(context.unitId ? [{ scopeKind: 'PROFILE' as const, subjectId: context.unitId }] : [])]
+      OR: [{ scopeKind: 'GLOBAL', subjectId: 'global' }, ...(context.profileId ? [{ scopeKind: 'PROFILE' as const, subjectId: context.profileId }] : [])]
     }, orderBy: [{ scopeKind: 'asc' }, { installedAt: 'asc' }] });
     for (const pack of packs) {
       const catalog = isRecord(pack.catalogsJson) ? pack.catalogsJson[namespace] : undefined;
@@ -622,15 +635,15 @@ export class ControlCatalogService {
    * Whose stored texts and packs a Bot Profile's messages are (Bot Profiles v2: any bot may edit a profile of the
    * shared library, and every bot reads its texts under the account that owns the profile). Until then, the bot's own.
    */
-  private async catalogAccount(runtimeAccountId: string, unitId: string | undefined): Promise<string> {
-    if (!unitId) return runtimeAccountId;
-    const profile = await this.db.botProfile.findUnique({ where: { id: unitId }, select: { whatsAppAccountId: true } });
+  private async catalogAccount(runtimeAccountId: string, profileId: string | undefined): Promise<string> {
+    if (!profileId) return runtimeAccountId;
+    const profile = await this.db.botProfile.findUnique({ where: { id: profileId }, select: { whatsAppAccountId: true } });
     return profile?.whatsAppAccountId ?? runtimeAccountId;
   }
 
   private async readMessageCatalog(descriptor: ControlDescriptor, context: ControlReadContext, session?: PluginManifestReadSession): Promise<ControlValueResponse> {
     const { accountId, namespace, seeds, scopeSeeds, defaults } = await this.messageCatalogInput(descriptor, context, session);
-    const { row, messages } = await new MessageCatalogService(this.db, accountId).read(namespace, seeds, context.unitId, scopeSeeds);
+    const { row, messages } = await new MessageCatalogService(this.db, accountId).read(namespace, seeds, context.profileId, scopeSeeds);
     return this.valueResponse({ ...descriptor, ui: { ...descriptor.ui, textDefinitions: messageTextDefinitions(namespace, defaults) } },
       messages, row ? 'db' : 'default', { defaultValue: messages, dbOverride: row?.valueJson,
         lastChanged: row ? { updatedAt: row.updatedAt.toISOString() } : undefined });
@@ -641,9 +654,9 @@ export class ControlCatalogService {
     const { runtime, accountId, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, patch);
     const scopeLocale = await this.scopeLocale(patch);
     const target: TextTranslationTarget = { kind: 'message-catalog', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
-      namespace, ...(patch.unitId ? { unitId: patch.unitId } : {}) };
+      namespace, ...(patch.profileId ? { profileId: patch.profileId } : {}) };
     await this.textTranslations.withLock(target, async () => {
-      const { pending } = await new MessageCatalogService(this.db, accountId).save({ namespace, seeds, scopeSeeds, unitId: patch.unitId,
+      const { pending } = await new MessageCatalogService(this.db, accountId).save({ namespace, seeds, scopeSeeds, profileId: patch.profileId,
         fieldPath: patch.fieldPath!, expectedValue: patch.expectedValue, value: patch.value, scopeLocale });
       await this.textTranslations.schedule(target, pending);
     });
@@ -655,16 +668,16 @@ export class ControlCatalogService {
    */
   private async translateSavedText(target: TextTranslationTarget, fieldIds: string[], commit: (done: string[]) => Promise<void>): Promise<void> {
     const runtime = await this.runtimeControlContext({ runtimeBindingId: target.runtimeBindingId });
-    const scopeLocale = await this.scopeLocale({ runtimeBindingId: target.runtimeBindingId, ...(target.unitId ? { unitId: target.unitId } : {}) });
+    const scopeLocale = await this.scopeLocale({ runtimeBindingId: target.runtimeBindingId, ...(target.profileId ? { profileId: target.profileId } : {}) });
     if (target.kind === 'message-catalog') {
       const descriptor = await this.getControlDescriptor(target.controlId);
-      const { accountId, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, { runtimeBindingId: target.runtimeBindingId, unitId: target.unitId });
+      const { accountId, namespace, seeds, scopeSeeds } = await this.messageCatalogInput(descriptor, { runtimeBindingId: target.runtimeBindingId, profileId: target.profileId });
       const catalogs = new MessageCatalogService(this.db, accountId);
-      const copy = { messages: (await catalogs.read(namespace, seeds, target.unitId, scopeSeeds)).messages } as Record<string, unknown>;
+      const copy = { messages: (await catalogs.read(namespace, seeds, target.profileId, scopeSeeds)).messages } as Record<string, unknown>;
       await translatePendingConfiguredText({ config: copy, namespace, scopeLocale, fieldIds,
-        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: namespace, unitId: target.unitId, accountId: runtime.whatsAppAccountId }) });
+        provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: namespace, profileId: target.profileId, accountId: runtime.whatsAppAccountId }) });
       await this.textTranslations.withLock(target, async () => {
-        await commit(await catalogs.applyTranslations({ namespace, seeds, scopeSeeds, unitId: target.unitId,
+        await commit(await catalogs.applyTranslations({ namespace, seeds, scopeSeeds, profileId: target.profileId,
           translated: copy.messages as Parameters<MessageCatalogService['applyTranslations']>[0]['translated'], fieldIds }));
       });
       for (const listener of this.backgroundChangeListeners) listener();
@@ -672,12 +685,12 @@ export class ControlCatalogService {
     }
     const manifest = await this.pluginManifest(target.pluginId);
     if (!manifest) throw httpError(503, `Plugin ${target.pluginId} is not installed.`);
-    const read = () => this.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId: target.pluginId, botProfileId: target.unitId } },
+    const read = () => this.db.pluginInstance.findUnique({ where: { pluginId_botProfileId: { pluginId: target.pluginId, botProfileId: target.profileId } },
       select: { id: true, configJson: true, enabled: true, updatedAt: true } });
     const snapshot = await read();
     const copy = cloneJsonRecord(snapshot?.configJson);
     await translatePendingConfiguredText({ config: copy, namespace: manifest.pluginId, scopeLocale, fieldIds,
-      provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: manifest.pluginId, unitId: target.unitId, accountId: runtime.whatsAppAccountId }) });
+      provider: async () => this.translationProvider ?? configuredTextTranslationProvider(this.db, this.appConfigForRuntime(runtime), { feature: manifest.pluginId, profileId: target.profileId, accountId: runtime.whatsAppAccountId }) });
     const stored = await this.textTranslations.withLock(target, async () => {
       const latest = await read();
       if (!latest) { await commit(fieldIds); return undefined; }
@@ -685,7 +698,7 @@ export class ControlCatalogService {
       const done = applyTranslatedConfiguredText({ config: candidate, translated: copy, namespace: manifest.pluginId, fieldIds });
       if (!isDeepStrictEqual(candidate, cloneJsonRecord(latest.configJson))) {
         // The plugin's own checks (lengths, template syntax, allowed variables) apply to translations too.
-        manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, target.unitId, manifest, cloneJsonRecord(candidate)));
+        manifest.configSchema.parse(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, target.profileId, manifest, cloneJsonRecord(candidate)));
         const result = await this.db.pluginInstance.updateMany({ where: { id: latest.id, updatedAt: latest.updatedAt }, data: { configJson: candidate as Prisma.InputJsonObject } });
         if (result.count !== 1) throw httpError(409, 'Configuration changed while translating.');
       }
@@ -696,21 +709,22 @@ export class ControlCatalogService {
     for (const listener of this.backgroundChangeListeners) listener();
     // Plugins that apply wording to WhatsApp (such as group descriptions in the community's language) need the new text.
     const manager = await this.scopeConfigurationManager(runtime, manifest);
-    await manager.scopeConfigurationChanged(manifest, target.unitId, stored.enabled === true);
+    await manager.scopeConfigurationChanged(manifest, target.profileId, stored.enabled === true);
     if (manifest.configuration?.changedActionId) this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
   }
 
   private async textTranslationTarget(descriptor: ControlDescriptor, context: ControlReadContext): Promise<TextTranslationTarget> {
+    context = profileContext(context);
     const runtime = await this.runtimeControlContext(context);
-    if (context.unitId) await this.assertUsableProfile(context.unitId, runtime.whatsAppAccountId);
+    if (context.profileId) await this.assertUsableProfile(context.profileId, runtime.whatsAppAccountId);
     if (descriptor.storage.kind === 'plugin-profile-config') {
-      if (!context.unitId) throw httpError(400, `Control ${descriptor.id} requires unitId.`);
+      if (!context.profileId) throw httpError(400, `Control ${descriptor.id} requires a Bot Profile.`);
       return { kind: 'plugin-profile-config', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
-        pluginId: descriptor.storage.pluginId, unitId: context.unitId };
+        pluginId: descriptor.storage.pluginId, profileId: context.profileId };
     }
     if (descriptor.storage.kind === 'message-catalog') {
       return { kind: 'message-catalog', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
-        namespace: descriptor.storage.namespace, ...(context.unitId ? { unitId: context.unitId } : {}) };
+        namespace: descriptor.storage.namespace, ...(context.profileId ? { profileId: context.profileId } : {}) };
     }
     throw httpError(400, `Control ${descriptor.id} has no translated text.`);
   }
@@ -720,27 +734,27 @@ export class ControlCatalogService {
       return this.valueResponse(descriptor, descriptor.defaultValue, 'internal', {});
     }
     const runtime = await this.runtimeControlContext(context);
-    const unitId = context.unitId;
+    const profileId = context.profileId;
     const topLevelEnablement = isTopLevelPluginEnablementControl(descriptor);
-    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId, session, runtime.whatsAppAccountId, unitId);
+    const defaultConfig = await this.pluginDefaultConfig(descriptor.storage.pluginId, session, runtime.whatsAppAccountId, profileId);
     const staticDefaultValue = topLevelEnablement ? false : getPath(defaultConfig, descriptor.storage.path) ?? descriptor.defaultValue;
-    if (!unitId) {
+    if (!profileId) {
       return this.valueResponse(descriptor, staticDefaultValue, 'default', {
         defaultValue: staticDefaultValue,
         validationWarnings: ['Choose a Bot Profile to view or change plugin configuration.']
       });
     }
-    await this.assertUsableProfile(unitId, runtime.whatsAppAccountId);
+    await this.assertUsableProfile(profileId, runtime.whatsAppAccountId);
     const [contextualDefault, dynamicOptions] = await Promise.all([
-      this.contextualPluginDefaultValue(descriptor, runtime, unitId, staticDefaultValue),
-      this.dynamicOptionsForPluginControl(descriptor, runtime, unitId)
+      this.contextualPluginDefaultValue(descriptor, runtime, profileId, staticDefaultValue),
+      this.dynamicOptionsForPluginControl(descriptor, runtime, profileId)
     ]);
-    const defaultValue = await this.seededDefaultInScopeLocale(descriptor.storage.pluginId, unitId, contextualDefault, context, session);
+    const defaultValue = await this.seededDefaultInScopeLocale(descriptor.storage.pluginId, profileId, contextualDefault, context, session);
     const row = await this.db.pluginInstance.findUnique({
       where: {
         pluginId_botProfileId: {
           pluginId: descriptor.storage.pluginId,
-          botProfileId: unitId
+          botProfileId: profileId
         }
       },
       select: { configJson: true, enabled: true, updatedAt: true }
@@ -750,7 +764,7 @@ export class ControlCatalogService {
       : isRecord(row?.configJson) ? getPath(row.configJson, descriptor.storage.path) : undefined;
     const manifest = descriptor.storage.path === 'messages' && configured ? await this.pluginManifest(descriptor.storage.pluginId, session) : undefined;
     const effective = manifest?.configuration?.configuredMessages
-      ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, unitId, manifest, { messages: configured })).messages
+      ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, profileId, manifest, { messages: configured })).messages
       : configured ?? defaultValue;
     const capabilityWarnings: string[] = [];
     if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities') {
@@ -775,14 +789,14 @@ export class ControlCatalogService {
   private async contextualPluginDefaultValue(
     descriptor: ControlDescriptor,
     runtime: RuntimeControlContext,
-    unitId: string,
+    profileId: string,
     staticDefaultValue: unknown
   ): Promise<unknown> {
     if (descriptor.ui.defaultSource === 'community-announcement-group') {
-      const defaultGroupWid = await defaultCommunityAnnouncementGroupWidForUnit({
+      const defaultGroupWid = await defaultCommunityAnnouncementGroupWidForProfile({
         db: this.db,
         runtimeBindingId: runtime.runtimeBindingId,
-        unitId
+        profileId
       }).catch(() => undefined);
       return defaultGroupWid ?? staticDefaultValue;
     }
@@ -792,7 +806,7 @@ export class ControlCatalogService {
   private async dynamicOptionsForPluginControl(
     descriptor: ControlDescriptor,
     runtime: RuntimeControlContext,
-    unitId: string
+    profileId: string
   ): Promise<ControlValueOption[] | undefined> {
     if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities') {
       if (descriptor.storage.kind !== 'plugin-profile-config') return [];
@@ -821,11 +835,12 @@ export class ControlCatalogService {
     if (descriptor.ui.widget !== 'entity-picker' || descriptor.ui.label !== 'Group') {
       return undefined;
     }
+    const owner = await this.db.unitProfile.findUnique({ where: { profileId }, select: { unitId: true } });
     const groups = await new PluginScopeResolver(
       this.db,
       runtime.whatsAppAccountId,
       runtime.runtimeBindingId
-    ).resolveGroupsForEffectiveScope(unitId).catch(() => []);
+    ).resolveGroupsForEffectiveScope(owner?.unitId ?? profileId).catch(() => []);
     return groups.map((group) => {
       const label = group.groupDisplayName?.trim() || group.groupWid;
       return {
@@ -1061,11 +1076,11 @@ export class ControlCatalogService {
   private async patchPluginScopeConfig(descriptor: ControlDescriptor, context: PatchControlInput, value: unknown): Promise<void> {
     if (descriptor.storage.kind !== 'plugin-profile-config') return;
     const runtime = await this.runtimeControlContext(context);
-    const unitId = context.unitId;
-    if (!unitId) {
-      throw httpError(400, `Control ${descriptor.id} requires unitId.`);
+    const profileId = context.profileId;
+    if (!profileId) {
+      throw httpError(400, `Control ${descriptor.id} requires a Bot Profile.`);
     }
-    await this.assertUsableProfile(unitId, runtime.whatsAppAccountId);
+    await this.assertUsableProfile(profileId, runtime.whatsAppAccountId);
     const manifest = await this.pluginManifest(descriptor.storage.pluginId);
     if (!manifest) {
       throw httpError(400, `Unknown plugin: ${descriptor.storage.pluginId}`);
@@ -1073,7 +1088,7 @@ export class ControlCatalogService {
     if (isTopLevelPluginEnablementControl(descriptor)) {
       const enabled = value === undefined ? false : z.boolean().parse(value);
       const manager = await this.scopeConfigurationManager(runtime, manifest);
-      await manager.setEnabled(descriptor.storage.pluginId, unitId, enabled);
+      await manager.setEnabled(descriptor.storage.pluginId, profileId, enabled);
       if (enabled && manifest.configuration?.changedActionId) {
         this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
       }
@@ -1081,31 +1096,31 @@ export class ControlCatalogService {
     }
     const storage = descriptor.storage;
     const target: TextTranslationTarget = { kind: 'plugin-profile-config', controlId: descriptor.id, runtimeBindingId: runtime.runtimeBindingId,
-      pluginId: storage.pluginId, unitId };
+      pluginId: storage.pluginId, profileId };
     // Saves and background translations of this plugin's settings take turns, so neither overwrites the other.
     const saved = await this.textTranslations.withLock(target, async () => {
       const existing = await this.db.pluginInstance.findUnique({
         where: {
           pluginId_botProfileId: {
             pluginId: storage.pluginId,
-            botProfileId: unitId
+            botProfileId: profileId
           }
         },
         select: { id: true, configJson: true, enabled: true, updatedAt: true }
       });
       const stored = cloneJsonRecord(existing?.configJson);
       const next = storage.path === 'messages'
-        ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, unitId, manifest, stored) : stored;
+        ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, profileId, manifest, stored) : stored;
       // Compare against the same effective default the editor was shown, including
       // first-time setup where no stored control value exists yet.
       if (getPath(next, storage.path) === undefined && Object.hasOwn(context, 'expectedValue')) {
-        const defaults = await this.pluginDefaultConfig(storage.pluginId, undefined, runtime.whatsAppAccountId, unitId);
-        const fallback = await this.seededDefaultInScopeLocale(storage.pluginId, unitId,
-          await this.contextualPluginDefaultValue(descriptor, runtime, unitId, getPath(defaults, storage.path) ?? descriptor.defaultValue), context);
+        const defaults = await this.pluginDefaultConfig(storage.pluginId, undefined, runtime.whatsAppAccountId, profileId);
+        const fallback = await this.seededDefaultInScopeLocale(storage.pluginId, profileId,
+          await this.contextualPluginDefaultValue(descriptor, runtime, profileId, getPath(defaults, storage.path) ?? descriptor.defaultValue), context);
         setPath(next, storage.path, structuredClone(fallback));
       }
       if (descriptor.ui.dynamicOptions?.source === 'workspace-capabilities' && value !== undefined) {
-        const options = await this.dynamicOptionsForPluginControl(descriptor, runtime, unitId) ?? [];
+        const options = await this.dynamicOptionsForPluginControl(descriptor, runtime, profileId) ?? [];
         const previous = getPath(next, storage.path);
         const retained = Array.isArray(previous) ? previous : [];
         if (!Array.isArray(value) || value.some(item => !retained.includes(item) && !options.some(option => option.value === item))) {
@@ -1137,17 +1152,17 @@ export class ControlCatalogService {
         setPath(next, storage.path, value);
       }
       const validatedInput = manifest.unitClock?.timezoneConfigPaths.length
-        ? bindUnitClockDefaults(next, manifest.unitClock, (await new UnitClockService(this.db, runtime.whatsAppAccountId).clockFor(unitId)).timezone)
+        ? bindUnitClockDefaults(next, manifest.unitClock, (await new UnitClockService(this.db, runtime.whatsAppAccountId).clockFor(profileId)).timezone)
         : next;
       // 12-09: an old translation never blocks a save whose source wording is valid (sourceWordingFallback.ts).
       const translatable = Boolean(manifest.configuration?.configuredMessages || manifest.configuration?.localizedText);
       const previousSeeded = translatable
-        ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, unitId, manifest, cloneJsonRecord(existing?.configJson)) : undefined;
+        ? await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, profileId, manifest, cloneJsonRecord(existing?.configJson)) : undefined;
       const parseSettings = (config: Record<string, unknown>) => translatable
         ? parseKeepingSourceWording({ parse: (candidate) => manifest.configSchema.parse(candidate), config, namespace: manifest.pluginId,
           previous: previousSeeded })
         : manifest.configSchema.parse(config);
-      let parsed = preserveStoredUnitClockDefaults(parseSettings(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, unitId, manifest, validatedInput)), manifest.unitClock, cloneJsonRecord(existing?.configJson));
+      let parsed = preserveStoredUnitClockDefaults(parseSettings(await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, profileId, manifest, validatedInput)), manifest.unitClock, cloneJsonRecord(existing?.configJson));
       if (!isRecord(parsed)) {
         throw httpError(400, `Plugin ${storage.pluginId} config schema must resolve to an object.`);
       }
@@ -1168,7 +1183,7 @@ export class ControlCatalogService {
         throw httpError(400, 'This plugin does not support localized settings.');
       }
       const publicMessages = manifest.configuration?.configuredMessages
-        ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, unitId, manifest, {})).messages : undefined;
+        ? (await seedConfiguredPackMessages(this.db, runtime.whatsAppAccountId, profileId, manifest, {})).messages : undefined;
       const forStorage = compactConfiguredMessages(parsed, publicMessages, cloneJsonRecord(existing?.configJson).messages);
       if (existing) {
         const result = await this.db.pluginInstance.updateMany({
@@ -1179,7 +1194,7 @@ export class ControlCatalogService {
       } else await this.db.pluginInstance.create({
         data: {
           pluginId: storage.pluginId,
-          botProfileId: unitId,
+          botProfileId: profileId,
           enabled: false,
           configJson: forStorage as Prisma.InputJsonObject
         }
@@ -1194,7 +1209,7 @@ export class ControlCatalogService {
     // administration assistant apply that config from profile.configuration.changed,
     // which PluginManager.configure queues and this path otherwise skipped.
     const manager = await this.scopeConfigurationManager(runtime, manifest);
-    await manager.scopeConfigurationChanged(manifest, unitId, saved.enabled);
+    await manager.scopeConfigurationChanged(manifest, profileId, saved.enabled);
     if (manifest.configuration?.changedActionId) {
       this.schedulePluginConfigurationAction(runtime, manifest.pluginId);
     }
@@ -1266,30 +1281,30 @@ export class ControlCatalogService {
     void recover();
   }
 
-  private async assertUsableProfile(unitId: string, whatsAppAccountId: string): Promise<void> {
+  private async assertUsableProfile(profileId: string, whatsAppAccountId: string): Promise<void> {
     const scope = await this.db.botProfile.findFirst({
-      where: { id: unitId, ...usableProfileWhere(whatsAppAccountId) },
+      where: { id: profileId, ...usableProfileWhere(whatsAppAccountId) },
       select: { id: true }
     });
-    if (!scope) throw httpError(404, `Bot Profile not found: ${unitId}`);
+    if (!scope) throw httpError(404, `Bot Profile not found: ${profileId}`);
   }
 
   /** A default shown or stored for a scope starts in the scope's language when the plugin ships it. */
-  private async seededDefaultInScopeLocale(pluginId: string, unitId: string, value: unknown, context: ControlReadContext, session?: PluginManifestReadSession): Promise<unknown> {
+  private async seededDefaultInScopeLocale(pluginId: string, profileId: string, value: unknown, context: ControlReadContext, session?: PluginManifestReadSession): Promise<unknown> {
     if (value === undefined || value === null || typeof value !== 'object') return value;
     const manifest = await this.pluginManifest(pluginId, session);
     if (!manifest?.configuration?.localizedText) return value;
     const seeded = structuredClone(value);
-    sourceSeededTextInLocale(seeded, undefined, await this.scopeLocale({ ...context, unitId }));
+    sourceSeededTextInLocale(seeded, undefined, await this.scopeLocale({ ...context, profileId }));
     return seeded;
   }
 
-  private async pluginDefaultConfig(pluginId: string, session?: PluginManifestReadSession, accountId?: string, unitId?: string): Promise<Record<string, unknown>> {
+  private async pluginDefaultConfig(pluginId: string, session?: PluginManifestReadSession, accountId?: string, profileId?: string): Promise<Record<string, unknown>> {
     const manifest = await this.pluginManifest(pluginId, session);
     if (!manifest) {
       return {};
     }
-    const defaults = accountId && unitId ? await seedConfiguredPackMessages(this.db, accountId, unitId, manifest, {}) : {};
+    const defaults = accountId && profileId ? await seedConfiguredPackMessages(this.db, accountId, profileId, manifest, {}) : {};
     const parsed = manifest.configSchema.safeParse(defaults);
     return parsed.success && isRecord(parsed.data) ? parsed.data : {};
   }
@@ -1623,7 +1638,7 @@ function controlAuditContext(
   return {
     clear: patch.clear === true,
     ...(runtimeScoped && patch.runtimeBindingId ? { runtimeBindingId: patch.runtimeBindingId } : {}),
-    ...(scopeScoped && patch.unitId ? { unitId: patch.unitId } : {})
+    ...(scopeScoped && patch.profileId ? { profileId: patch.profileId } : {})
   };
 }
 

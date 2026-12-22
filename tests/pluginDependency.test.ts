@@ -217,6 +217,7 @@ function registryPlugin(pluginId: string, sourceDir: string, dependencies: any[]
     trust: 'local-dev',
     versions: [{
       version,
+      sdkVersion: '0.4.0',
       coreApiRange: '>=0.1.0',
       source: { kind: 'directory', uri: sourceDir },
       cancellation: { workflows: [] },

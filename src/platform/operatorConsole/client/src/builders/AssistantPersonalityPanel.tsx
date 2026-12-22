@@ -15,10 +15,12 @@ import { PersonalitySemanticHumour } from './PersonalitySemanticHumour';
 export function AssistantPersonalityPanel({ control, context, config }: OperatorControlBuilderProps) {
   const template = control.descriptor.ui.builderEndpoints?.state;
   if (!template || !context.profileId || !context.runtimeBindingId) return null;
-  const profile = template.replace(':unitId', encodeURIComponent(String(context.profileId)));
+  // 1.1.4 shipped only the state template.
+  const units = control.descriptor.ui.builderEndpoints?.units ?? template.replace(':unitId', ':profileId') + '/units';
+  const profile = units.replace(':profileId', encodeURIComponent(String(context.profileId)));
   const binding = String(context.runtimeBindingId);
-  return <UnitPicker key={profile + binding} list={withQueryParams(profile + '/units', { runtimeBindingId: binding })}
-    render={unit => <ScopePersonality key={unit} endpoint={withQueryParams(template.replace(':unitId', encodeURIComponent(unit)),
+  return <UnitPicker key={profile + binding} list={withQueryParams(profile, { runtimeBindingId: binding })}
+    render={unit => <UnitPersonality key={unit} endpoint={withQueryParams(template.replace(':unitId', encodeURIComponent(unit)),
       { runtimeBindingId: binding })} replyStyle={config.replyStyle} title={control.descriptor.label} modes={control.descriptor.schema.enum ?? []} />} />;
 }
 
@@ -41,7 +43,7 @@ function UnitPicker({ list, render }: { list: string; render: (unit: string) => 
     {render(selected)}</>;
 }
 
-function ScopePersonality({ endpoint, title, modes, replyStyle }: {
+function UnitPersonality({ endpoint, title, modes, replyStyle }: {
   endpoint: string; title: string; modes: { value: string; label: string }[]; replyStyle: unknown;
 }) {
   const id = useId();

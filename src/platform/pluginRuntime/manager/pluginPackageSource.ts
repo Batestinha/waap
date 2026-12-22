@@ -113,6 +113,10 @@ export class PluginPackageSourceService {
     }
   }
 
+  protected readArchiveManifest(packageRoot: string): Promise<PluginPackageManifest> {
+    return readPluginPackageManifest(packageRoot);
+  }
+
   async prepare(input: {
     source: PluginInstallSource;
     trustLevel?: PluginTrustLevel | undefined;
@@ -212,7 +216,7 @@ export class PluginPackageSourceService {
     await mkdir(extractionDir);
     await extractSafeTarGz(archivePath, extractionDir, this.maxExpandedBytes);
     const packageRoot = await findExtractedPackageRoot(extractionDir);
-    const packageManifest = await readPluginPackageManifest(packageRoot);
+    const packageManifest = await this.readArchiveManifest(packageRoot);
     const installedPackageDir = await this.installExtractedPackage(packageRoot, packageManifest, checksumSha256);
     return {
       packageDir: installedPackageDir,

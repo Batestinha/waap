@@ -13,6 +13,7 @@ function fakeDb(input: { crews?: unknown; v2?: boolean }) {
       { botProfileId: 'quiet', directlyAttached: true, inheritedFromCommunityGroupId: null, botProfile: { name: 'Quiet' } }] }
   ];
   return {
+    crewRoster: { findUnique: async () => ({ valueJson: input.crews }) },
     botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
       where.key === 'runtime.crews.v1' ? (input.crews ? { valueJson: input.crews } : null)
         : { valueJson: { enabled: input.v2 ?? true } }) },

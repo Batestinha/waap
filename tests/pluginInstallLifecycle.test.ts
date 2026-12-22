@@ -648,6 +648,7 @@ describe('plugin install lifecycle', () => {
           trust: 'official',
           versions: [{
             version: '1.0.0',
+            sdkVersion: '0.4.0',
             coreApiRange: '>=0.1.0',
             source: { kind: 'directory', uri: pathToFileURL(sourceDir).href },
             commands: ['/catalog-test run'],
@@ -876,6 +877,7 @@ function registryArchiveManager(input: {
         trust: 'verified',
         versions: [{
           version: '1.0.0',
+          sdkVersion: '0.4.0',
           coreApiRange: '>=0.1.0',
           source: { kind: 'archive', uri: input.uri },
           checksumSha256: input.checksumSha256,

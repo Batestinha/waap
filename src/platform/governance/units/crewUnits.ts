@@ -1,7 +1,7 @@
 import { EnrollmentStatus, KnownAccessSourceKind, type PrismaClient } from '@prisma/client';
 import { readCrews } from '../crews/crewRegistry';
 
-type Db = Pick<PrismaClient, 'botSetting' | 'groupRegistry' | 'unitChat' | 'identityAccessRecord'>;
+type Db = Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'groupRegistry' | 'unitChat' | 'identityAccessRecord'>;
 
 export interface CrewUnitChat {
   chatId: string;

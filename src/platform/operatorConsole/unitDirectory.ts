@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { CREWS_SETTING_KEY, readCrews } from '../governance/crews/crewRegistry';
 import { blockingRestriction } from '../transport/accountRestrictions';
-import { projectUnit, serving, syncMemberships } from '../governance/units/authority';
+import { projectUnit, serving } from '../governance/units/authority';
 import { activate } from '../governance/units/migration';
 import { copyProfileIn } from '../bots/botService';
 
@@ -85,7 +85,6 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
     };
     if ('party' in input) {
       const doc = await readCrews(tx);
-      await syncMemberships(tx, doc);
       const party = input.party;
       if ('soloBotId' in party) await tx.bot.findFirstOrThrow({ where: { id: party.soloBotId, account: { retiredAt: null } } });
       else if (!doc.crews.some(c => c.id === party.crewId)) throw new Error('Review the selected crew.');
@@ -97,7 +96,7 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         unitId = 'direct:person:' + person.id;
         if (await tx.privateChatProfile.count({ where: { identityId: person.id, botProfileId: { not: null } } }))
           throw new Error('Review the existing private assignment first.');
-        await tx.unit.upsert({ where: { id: unitId }, create: { id: unitId, kind: 'PERSONAL', name: person.displayName || 'Personal' }, update: {} });
+        await tx.unit.upsert({ where: { id: unitId }, create: { id: unitId, ownerIdentityId: person.id, kind: 'PERSONAL', name: person.displayName || 'Personal' }, update: {} });
       } else {
         const chatId = input.chatId;
         const group = await tx.groupRegistry.findFirstOrThrow({ where: { chatId, enrollmentStatus: { in: ['ENROLLED','DISCOVERED'] },

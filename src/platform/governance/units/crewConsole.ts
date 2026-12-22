@@ -4,7 +4,7 @@ import { dismantledChats, type ChatDismantle } from './chatDepartures';
 import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks, type ChatFixtureStatus } from './chatFixtures';
 import type { PrivateContextSource } from './privateContextResolver';
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'unit' | 'identityAccessRecord'
+type Db = Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'unit' | 'identityAccessRecord'
   | 'privateChatProfile' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance'
   | 'auditLog' | 'dismantledChat' | 'groupCommunityMetadata' | 'whatsAppAccountContact' | '$queryRaw'>;
 
@@ -81,7 +81,7 @@ export interface CrewChats {
   people: { total: number; rows: ConsolePerson[] };
 }
 
-async function crewMembers(db: Pick<Db, 'botSetting' | 'runtimeBinding'>, crewId: string) {
+async function crewMembers(db: Pick<Db, 'crewRoster' | 'botSetting' | 'runtimeBinding'>, crewId: string) {
   const document = await readCrews(db);
   const crew = document.crews.find((candidate) => candidate.id === crewId);
   // A bot outside every crew is a crew of one, addressed by its binding id.

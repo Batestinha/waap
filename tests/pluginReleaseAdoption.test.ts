@@ -1,12 +1,16 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Prisma, type PluginInstallation, type PrismaClient } from '@prisma/client';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanupDir, makeTempDir, prepareAdoptionArchive } from './pluginLifecycleTestUtils';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { adoptPluginRelease, adoptionDigest, capturePluginAdoptionSnapshot, preparePluginAdoption, rollbackPluginRelease } from '../src/platform/pluginRuntime/manager/pluginReleaseAdoption';
 import type { PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 
 const packages = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/installed-packages.json'), 'utf8')) as PreparedPluginPackage[];
-const archivedPlugin = packages.find(prepared => prepared.packageManifest.pluginId === 'official.address-book-sync')!;
+let archivedPlugin: PreparedPluginPackage;
+const root = makeTempDir();
+beforeAll(async () => { archivedPlugin = await prepareAdoptionArchive(root, 'official.address-book-sync'); });
+afterAll(() => cleanupDir(root));
 const policy = { allowLocalDev: false, allowUnverifiedLoad: false };
 const verifyArtifacts = vi.fn(async () => undefined);
 
@@ -76,6 +80,12 @@ async function fixture() {
 }
 
 describe('in-place plugin package adoption', () => {
+  it('rejects a checksum-verified predecessor built for the previous core', async () => {
+    const { input } = await fixture();
+    const previous = packages.find(candidate => candidate.packageManifest.pluginId === archivedPlugin.packageManifest.pluginId)!;
+    await expect(preparePluginAdoption({ ...input, packages: [previous] })).rejects.toThrow('compatible archive');
+  });
+
   it('verifies the actual archive package and changes only installation references', async () => {
     const { db, tables, snapshot, plan } = await fixture();
     const originalInstalledAt = tables.pluginInstallation![0]!.installedAt;

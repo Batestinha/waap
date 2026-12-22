@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
+import { cleanupDir, makeTempDir, prepareAdoptionArchive } from './pluginLifecycleTestUtils';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { adoptPluginRelease, adoptionDigest, capturePluginAdoptionSnapshot, preparePluginAdoption, rollbackPluginRelease } from '../src/platform/pluginRuntime/manager/pluginReleaseAdoption';
@@ -19,6 +18,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
   let admin: PrismaClient;
   let db: PrismaClient;
   let scopedUrl: string;
+  let root: string;
   let adopted: PreparedPluginPackage;
 
   beforeAll(async () => {
@@ -27,8 +27,11 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
         !/^\/wabp_plugin_adoption_test(?:_[a-z0-9]+)?$/.test(url.pathname)) {
       throw new Error('Plugin adoption integration requires a loopback, dedicated wabp_plugin_adoption_test database');
     }
+    const socket = url.searchParams.get('host');
+    if (socket && (!socket.startsWith('/') || socket.includes(','))) throw new Error('Expected local socket');
     admin = new PrismaClient({ datasourceUrl: databaseUrl! });
     await admin.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+    await admin.$executeRawUnsafe(`CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA "${schema}"`);
     url.searchParams.set('schema', schema);
     scopedUrl = url.toString();
     const ddl = execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'diff',
@@ -36,18 +39,18 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
       { encoding: 'utf8', maxBuffer: 16*1024*1024, timeout: 60_000, env: { ...process.env, DATABASE_URL: scopedUrl } });
     if (/"public"\s*\./.test(ddl)) throw new Error('Fixture DDL must not modify another schema');
     execFileSync('psql', ['--no-psqlrc', '--set=ON_ERROR_STOP=1', '--quiet'], { input: ddl, stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000,
-      env: { ...process.env, PGHOST: url.hostname, PGPORT: url.port || '5432', PGDATABASE: url.pathname.slice(1),
+      env: { ...process.env, PGHOST: socket || url.hostname, PGPORT: url.port || '5432', PGDATABASE: url.pathname.slice(1),
         PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password), PGCONNECT_TIMEOUT: '5',
-        PGOPTIONS: `-c search_path=${schema}` } });
+        PGOPTIONS: `-c search_path=${schema},public` } });
     db = new PrismaClient({ datasourceUrl: scopedUrl });
-    const prepared = JSON.parse(readFileSync(path.resolve('.cache/official-plugin-tests/installed-packages.json'), 'utf8')) as PreparedPluginPackage[];
-    // Any locked plugin with no dependencies will do: the test is about adoption, not the plugin. (The locked Poll
-    // Assistant needs Do As, which was retired on 11-22 and can no longer be installed.)
-    adopted = prepared.find(item => item.packageManifest.pluginId === 'official.geocoder')!;
-    if (!adopted) throw new Error('Prepare the locked signed plugin test artifacts first');
+    root = makeTempDir();
+    adopted = await prepareAdoptionArchive(root, 'official.geocoder');
+    // Prisma diff omits migration triggers, including namespace registration.
+    await db.pluginNamespace.create({ data: { id: adopted.packageManifest.pluginId } });
   }, 120_000);
 
   afterAll(async () => {
+    if (root) cleanupDir(root);
     await db?.$disconnect();
     if (admin) {
       if (!/^plugin_adoption_[a-f0-9]{32}$/.test(schema)) throw new Error('Unexpected fixture schema');
@@ -59,6 +62,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
   beforeEach(async () => {
     await db.$executeRawUnsafe('TRUNCATE "WhatsAppAccount", "WaIdentity", "PluginInstallation", "PluginDataMigration", "PluginDataRecord", "BotSetting", "RuntimeSetting" CASCADE');
     await db.whatsAppAccount.create({ data: { id: 'fixture-account', displayName: 'Adoption fixture' } });
+    await db.unit.create({ data: { id: 'fixture-unit', kind: 'GROUP', name: 'Preserved unit' } });
     await db.waIdentity.create({ data: { id: 'fixture-identity', wid: 'fixture-identity@lid' } });
     await db.botProfile.create({ data: { id: 'fixture-scope', whatsAppAccountId: 'fixture-account', kind: 'GROUP_BUNDLE', memberCollection: true, name: 'Preserved fixture', timezone: 'Europe/Lisbon' } });
     await db.pluginInstance.create({ data: { id: 'preserved-instance', pluginId: adopted.packageManifest.pluginId, botProfileId: 'fixture-scope', enabled: true,
@@ -110,7 +114,7 @@ integration('plugin adoption PostgreSQL atomicity and accepted-state preservatio
     const plan = await prepare();
     await adoptPluginRelease(db, plan, admittedFixture);
     await db.pluginInstance.update({ where: { id: 'preserved-instance' }, data: { configJson: { newlyAccepted: ['keep', 0] } } });
-    await db.pluginDataRecord.create({ data: { id: 'accepted-receipt', pluginId: adopted.packageManifest.pluginId, unitId: 'fixture-scope', key: 'delivery-receipt', valueJson: { sent: true } } });
+    await db.pluginDataRecord.create({ data: { id: 'accepted-receipt', pluginId: adopted.packageManifest.pluginId, unitId: 'fixture-unit', key: 'delivery-receipt', valueJson: { sent: true } } });
     await db.pluginDataMigration.create({ data: { whatsAppAccountId: 'fixture-account', pluginId: adopted.packageManifest.pluginId, toDataVersion: '6', status: 'APPLIED' } });
     await db.pluginInstallation.update({ where: { id: 'preserved-installation' }, data: { dataVersion: '6' } });
     const accepted = (await capturePluginAdoptionSnapshot(db)).protectedStateSha256;

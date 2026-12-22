@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { FailoverAssistantModel, type AssistantAccountRecord } from '../src/platform/nlAssistant/accounts';
-import { assertAssistantScopeUsable, type AssistantTaskLocality } from '../src/platform/nlAssistant/aiRouting';
+import { assertAssistantProfileUsable, assertAssistantScopeUsable, type AssistantTaskLocality } from '../src/platform/nlAssistant/aiRouting';
 import { protectTemplateSyntax } from '../src/platform/i18n/protectedTranslationText';
 import { buildTranslationEntry, validateTranslatedValue } from '../src/platform/i18n/languagePackTranslation';
 import { qualificationEvidence, translationCorpus } from '../src/platform/i18n/translationQualification';
@@ -16,7 +16,7 @@ const cloud: AssistantAccountRecord = { ...local, id: 'cloud', provider: 'openai
 const request = { system: 'translate', data: '[]', schema: { type: 'object' }, inputBytes: 1024, outputTokens: 64 };
 function router(assertUnit: () => Promise<void>, reservations: string[], locality: AssistantTaskLocality = 'local-first') {
   return new FailoverAssistantModel({ store: { listActive: async () => [cloud, local], recordFailure: vi.fn(async () => {}), recordSuccess: vi.fn(async () => {}) },
-    task: { pluginId: 'official.example', locality }, assertUnit, attemptTimeoutMs: 2000,
+    task: { pluginId: 'official.example', locality }, assertScope: assertUnit, attemptTimeoutMs: 2000,
     createModel: account => ({ decide: async () => { throw new Error('conversation'); },
       classify: async () => { reservations.push(account.id); return { text: account.id === 'local' ? 'bad' : '{"value":1}', inputTokens: 3 }; } }) });
 }
@@ -39,9 +39,9 @@ describe('routed translation', () => {
   it('refuses a scope across account boundaries', async () => {
     const findFirst = vi.fn().mockResolvedValueOnce({ id: 'own' }).mockResolvedValue(null);
     const db = { botProfile: { findFirst }, unitChat: { findMany: async () => [] } } as unknown as PrismaClient;
-    await expect(assertAssistantScopeUsable(db, 'own', 'account')).resolves.toBeUndefined();
-    await expect(assertAssistantScopeUsable(db, 'foreign', 'account')).rejects.toThrow('unavailable');
-    await expect(assertAssistantScopeUsable(db, 'missing')).rejects.toThrow('unavailable');
+    await expect(assertAssistantProfileUsable(db, 'own', 'account')).resolves.toBeUndefined();
+    await expect(assertAssistantProfileUsable(db, 'foreign', 'account')).rejects.toThrow('unavailable');
+    await expect(assertAssistantScopeUsable(db, 'missing')).rejects.toThrow('account is required');
     await expect(assertAssistantScopeUsable(db, undefined, 'account')).resolves.toBeUndefined();
   });
   it('requires complete reviewed evidence, and restricts candidate traffic to the fixed public corpus', async () => {

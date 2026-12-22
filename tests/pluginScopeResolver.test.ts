@@ -11,6 +11,24 @@ describe('PluginScopeResolver', () => {
     await expect(resolver.resolveEffectiveUnitIds('community-A')).resolves.toEqual(['community-A']);
   });
 
+  it('uses the responsible party and specialist even with a stale chat profile', async () => {
+    const group = { id: 'group', chatId: 'a@g.us', enrollmentStatus: 'ENROLLED', managementMode: 'OBSERVE',
+      whatsAppDeparture: false, chatProfiles: [{ botProfileId: 'stale', directlyAttached: true }] };
+    const db = {
+      groupRegistry: { findUnique: async () => group },
+      unitChat: { findUnique: async () => ({ unitId: 'community' }) },
+      unitAuthority: { findUnique: async () => ({ crewId: 'crew', defaultProfileId: 'default',
+        specialists: [{ botId: 'b', profileId: 'special' }] }) },
+      bot: { findMany: async () => [{ id: 'b', account: { runtimeBinding: { id: 'binding' } } }] }
+    };
+    const resolver = new PluginScopeResolver(db as never, 'sender', 'binding');
+    await expect(resolver.resolveGroupScopes(group.chatId)).resolves.toMatchObject([{ botProfileId: 'special' }]);
+    const outsider = new PluginScopeResolver(db as never, 'other', 'other');
+    await expect(outsider.resolveGroupScopes(group.chatId)).resolves.toEqual([]);
+    group.whatsAppDeparture = true;
+    await expect(resolver.resolveGroupScopes(group.chatId)).resolves.toEqual([]);
+  });
+
   it('lists only chats served by this account in the requested unit', async () => {
     const groupRegistry = { findUnique: vi.fn(async ({ where }: { where: { runtimeBindingId_chatId: { chatId: string } } }) => {
       const chatId = where.runtimeBindingId_chatId.chatId;

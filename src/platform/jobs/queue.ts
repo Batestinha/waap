@@ -1,6 +1,5 @@
 import { statisticsOrigin } from '../statistics/context';
 import { DurableJobQueue, type JobAddOptions } from './durableQueue';
-import { queuedJobPluginId } from '../pluginRuntime/manager/retiredPluginAliases';
 import type { AppConfig } from '../config/runtimeConfig';
 import type { BotJob, JobType } from './jobTypes';
 import { commandConversationExecution } from '../../adminBot/router/commandConversation';
@@ -87,8 +86,7 @@ export async function enqueuePluginJob(
   await enqueueJob(queue, 'plugin.job', {
     // A job a classified command enqueues keeps its conversation through delays and child jobs.
     ...(commandConversationExecution.getStore() ? { commandConversation: commandConversationExecution.getStore() } : {}),
-    // Keep queued work readable by the pre-cutover worker throughout the rollback window.
-    pluginId: queuedJobPluginId(input.pluginId, input.jobName),
+    pluginId: input.pluginId,
     jobName: input.jobName,
     ...(input.unitId ? { unitId: input.unitId } : {}),
     ...(input.groupId ? { groupId: input.groupId } : {}),

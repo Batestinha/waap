@@ -7,7 +7,7 @@ import { CREWS_SETTING_KEY, crewRolesOf, crewRoleOf, readCrews, type CrewDocumen
 import { crewMembers, rankCrewBots, CREW_CLAIM_STEP_MS } from './crewWork';
 import { operationalRecoverySchema, type OperationalRecovery } from './operationalWorkRecovery';
 
-type Db = AuthorityReader & Pick<PrismaClient, '$transaction' | 'botSetting' | 'groupRegistry' | 'unitChat' | 'dismantledChat' | 'operationalAssignment' | 'operationalWork' | 'pluginInstance'>;
+type Db = AuthorityReader & Pick<PrismaClient, '$transaction' | 'crewRoster' | 'botSetting' | 'groupRegistry' | 'unitChat' | 'dismantledChat' | 'operationalAssignment' | 'operationalWork' | 'pluginInstance'>;
 type Source = { bindingId: string; profileId: string; directlyAttached: boolean };
 const LEASE_MS = 30_000;
 const RECOVERY_MS = 30 * 60_000;

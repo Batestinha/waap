@@ -144,7 +144,7 @@ export function hiddenPrivateChats(ranked: readonly string[], identities: Readon
   });
 }
 
-export async function archiveView(db: Db & Pick<PrismaClient, 'botSetting' | 'waChat'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string, perspective: 'crew' | 'account' = 'crew'): Promise<ArchiveView> {
+export async function archiveView(db: Db & Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'waChat'> & Partial<Pick<PrismaClient, '$queryRaw'>>, runtimeBindingId: string, perspective: 'crew' | 'account' = 'crew'): Promise<ArchiveView> {
   if (perspective === 'account') return { segments: [{ runtimeBindingId }], extraBindings: [], primaryGroupChatIds: [] };
   const membership = crewRoleOf(await readCrews(db), runtimeBindingId);
   const anchor = membership ? membership.crew.employerBindingId : runtimeBindingId;

@@ -133,7 +133,7 @@ export interface CrewRecycleDecision {
   reason: string;
 }
 
-type TurnDb = Pick<PrismaClient, 'botSetting' | 'pluginRuntimeActivation'>;
+type TurnDb = Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'pluginRuntimeActivation'>;
 
 /** 0: the employer, 1: a standby worker, null: serves no crew role (crewRolePreference). */
 export function crewRolePreferenceIn(crew: Crew, bindingId: string): number | null {

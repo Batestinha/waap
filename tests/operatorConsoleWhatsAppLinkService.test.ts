@@ -1639,6 +1639,18 @@ describe('OperatorConsoleWhatsAppLinkService', () => {
     }
   });
 
+  it('refuses protected sessions before stopping or unlinking a sender', async () => {
+    const db = linkDbFixture();
+    db.whatsAppAccount.findFirst.mockResolvedValueOnce(accountRow({ id: 'assigned' }));
+    const runtimes = { stopBot: vi.fn(), runningRuntimesForSession: vi.fn(), deleteSessionBindings: vi.fn() };
+    const service = new OperatorConsoleWhatsAppLinkService({ repoRoot: process.cwd() } as never, runtimes as never, db as never);
+    await expect(service.forgetSession('session-a', { confirm: true, stopRunningRuntime: true }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(runtimes.runningRuntimesForSession).not.toHaveBeenCalled();
+    expect(runtimes.deleteSessionBindings).not.toHaveBeenCalled();
+    expect(db.whatsAppSession.update).not.toHaveBeenCalled();
+  });
+
   it('requires explicit runtime stop confirmation before forgetting a running session', async () => {
     const db = linkDbFixture();
     const profiles = {

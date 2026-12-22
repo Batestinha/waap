@@ -25,7 +25,7 @@ export const CREW_RELAY_HEADER = 'wabp-crew-relay';
 export const CREW_RETRY_HEADER = 'wabp-crew-retry';
 export const CREW_RETRY_UNCLAIMED = 'unclaimed';
 
-type CrewDb = Pick<PrismaClient, 'botSetting'>;
+type CrewDb = Pick<PrismaClient, 'crewRoster' | 'botSetting'>;
 
 export async function crewStanding(db: CrewDb, bindingId: string, crewId?: string): Promise<CrewStanding> {
   const roles = crewRolesOf(await readCrews(db), bindingId);
@@ -83,7 +83,7 @@ export function cachedCrewRoleDrain(db: CrewDb, bindingId: string, ttlMs = 5_000
  * for crew roles such as sign-in codes and registration; plugin background work stays with each account).
  */
 export async function crewServedAccounts(
-  db: Pick<PrismaClient, 'botSetting' | 'runtimeBinding'>,
+  db: Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding'>,
   standing: CrewStanding
 ): Promise<Array<{ bindingId: string; whatsAppAccountId: string }>> {
   if (standing.kind !== 'standby') return [];
@@ -140,7 +140,7 @@ export class CrewRoleServingRecorder {
   private readonly lastWrite = new Map<string, number>();
 
   constructor(
-    private readonly db: Pick<PrismaClient, 'botSetting'>,
+    private readonly db: Pick<PrismaClient, 'crewRoster' | 'botSetting'>,
     private readonly audit: { record(input: { action: string; targetJson?: unknown; metadataJson?: unknown }): Promise<unknown> },
     private readonly bindingId: string,
     private readonly now: () => Date = () => new Date()

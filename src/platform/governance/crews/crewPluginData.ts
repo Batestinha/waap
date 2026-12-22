@@ -17,7 +17,7 @@ export type CrewDataHome = SharedHome & {
 
 /** A reviewed SQLite home belongs to a crew. Resolve the unit each time a plugin uses a handle. */
 export async function crewPluginDataHome(
-  db: Pick<PrismaClient, 'botSetting' | 'unitAuthority'>,
+  db: Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'unitAuthority'>,
   input: { runtimeBindingId: string; pluginDatabaseDir: string }
 ): Promise<CrewDataHome | undefined> {
   const roles = crewRolesOf(await readCrews(db), input.runtimeBindingId);

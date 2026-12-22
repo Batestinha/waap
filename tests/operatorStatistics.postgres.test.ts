@@ -1,3 +1,5 @@
+import { saveRoster } from '../src/platform/governance/crews/crewStore';
+import { parseCrewDocument } from '../src/platform/governance/crews/crewRegistry';
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { StatisticsService } from '../src/platform/statistics/service';
@@ -7,16 +9,15 @@ if (url && new URL(url).pathname !== '/wabp_statistics_test') throw Error('Use a
 const db=new PrismaClient({datasourceUrl:url ?? 'postgresql://unused@127.0.0.1:1/wabp_statistics_test'});
 const service=new StatisticsService(db);
 const targetKey='whatsappWeb.compatibility.targets.v1';
-const crewKey='runtime.crews.v1';
 const room='stats-live@g.us', fixtureRoom='stats-check@g.us';
 const crew='statistics-test-crew';
 const accounts=['employer','worker','test'];
 const binding=(name:string)=>'statistics-'+name;
 const session=(name:string)=>'session-'+binding(name);
 const group=(b:string,id:string,name:string)=>db.groupRegistry.create({data:{runtimeBindingId:binding(b),chatId:id,displayName:name}});
-const saveCrews=(workers:string[])=>db.botSetting.upsert({where:{key:crewKey},
-  create:{key:crewKey,valueJson:{crews:[{id:crew,employerBindingId:binding('employer'),workers:workers.map(w=>({bindingId:binding(w)}))}]}},
-  update:{valueJson:{crews:[{id:crew,employerBindingId:binding('employer'),workers:workers.map(w=>({bindingId:binding(w)}))}]}}});
+const saveCrews=(workers:string[])=>db.$transaction(tx=>saveRoster(tx,parseCrewDocument({
+  crews:[{id:crew,employerBindingId:binding('employer'),workers:workers.map(w=>({bindingId:binding(w)}))}]
+})));
 const report=(view:string,traffic='production')=>service.report({view,traffic,...(view==='account'?{runtimeBindingId:binding('employer')}:view==='crew'?{crewId:crew}:{})},true);
 async function drain() {
   while ((await db.$queryRaw<{n:number}[]>`SELECT wabp_stats_rollup(2) n`)[0]!.n) { /* exercise committed page boundaries */ }
@@ -32,13 +33,18 @@ async function outgoing(bot:string,key:string,traffic?:string) {
 describe.skipIf(!url)('statistics on a migrated PostgreSQL instance',()=>{
   beforeAll(async()=>{
     await db.$executeRawUnsafe('TRUNCATE "StatisticHour","StatisticSeen","StatisticInput","StatisticImport"');
-    for (const k of [targetKey,crewKey]) await db.botSetting.deleteMany({where:{key:k}});
+    await db.botSetting.deleteMany({where:{key:targetKey}});
+    await db.$transaction(tx=>saveRoster(tx,{version:1,crews:[]}));
+    await db.bot.deleteMany({where:{whatsAppAccountId:{in:accounts.map(binding)}}});
+    await db.waMessage.deleteMany({where:{runtimeBindingId:{in:accounts.map(binding)}}});
+    await db.runtimeBinding.deleteMany({where:{id:{in:accounts.map(binding)}}});
     await db.outboxMessage.deleteMany({where:{runtimeBindingId:{in:accounts.map(binding)}}});
     await db.whatsAppAccount.deleteMany({where:{id:{in:accounts.map(binding)}}});
     for (const a of accounts) {
       await db.whatsAppAccount.create({data:{id:binding(a),displayName:a,wid:a+'@s.whatsapp.net'}});
       await db.whatsAppSession.create({data:{id:session(a),whatsAppAccountId:binding(a),localAuthPath:'unused'}});
       await db.runtimeBinding.create({data:{id:binding(a),whatsAppAccountId:binding(a),whatsAppSessionId:session(a)}});
+      await db.bot.create({data:{name:a,whatsAppAccountId:binding(a)}});
     }
     await group('employer',room,'Live room'); await group('test',fixtureRoom,'QA room');
     await saveCrews(['worker','test']);
@@ -151,7 +157,7 @@ describe.skipIf(!url)('statistics on a migrated PostgreSQL instance',()=>{
     await drain();
     expect((await report('crew')).totals.messages).toBe(before);
     expect((await report('all')).totals.messages).toBe((before??0)+1);
-    await db.botSetting.delete({ where: { key: crewKey } });
+    await db.$transaction(tx=>saveRoster(tx,{version:1,crews:[]}));
     const former = await report('crew');
     expect(former.totals.messages).toBe(before);
     expect(former.crews.find(c => c.id === crew)?.label).toContain('(former)');

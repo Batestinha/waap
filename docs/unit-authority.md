@@ -38,6 +38,39 @@ unresolved active assignments require reconciliation. A community without
 a root requires review even if no bot serves it. A reviewed source must
 remain present. Review any change in the inventory before proceeding.
 
+## Domain integrity upgrade
+
+The migration `20261222021000_domain_integrity` requires a coordinated
+writer cutover. Older binaries that write `runtime.crews.v1` cannot run
+against the upgraded database. Review these checks on a restored copy.
+
+- Compare the legacy roster and sender bindings with `CrewMembership`.
+  Resolve missing senders and disagreements before applying the migration.
+  Afterwards `CrewIdentity` and `CrewMembership` store the roster by bot.
+  `CrewRoster` derives the binding IDs for transport and historical statistics.
+- Check every personal unit against its `WaIdentity` and every plugin data
+  record against its unit, bot where applicable, and plugin namespace.
+  Preserve namespaces when uninstalling a version with retained data.
+- Inspect active assignments missing a profile, chat, crew or binding.
+  The migration deactivates these routes and retains their work history.
+  Unfinished work on any such route aborts the upgrade. Reconcile it and
+  review whether the chat needs a new assignment.
+- Check each specialist against the responsible party and active profiles.
+  For assigned units PostgreSQL refreshes compatibility links at commit.
+  A transaction needing those links earlier can call `waap_project_unit`.
+  Legacy readers remain necessary for deferred units. Keep the existing
+  chat and work identifiers for voice evidence and delivery history.
+- Verify both bot and message retention before allowing session cleanup.
+  A binding with a bot or stored messages blocks deletion. The final
+  validation of the message foreign key runs after the main commit.
+  If interrupted there, inspect the installed schema and validate that
+  constraint before reconciling migration status.
+
+Exercise the backfill with `psql -X -f tests/fixtures/domainIntegrity.sql`
+on a disposable `waap_unit_fixture_*` database at the preceding migration.
+The fixture applies the upgrade itself. Use a separate database for the
+current-schema tests below.
+
 ## Activation and verification
 
 1. Rehearse on a restored database with the matching plugin stores and
@@ -46,8 +79,8 @@ remain present. Review any change in the inventory before proceeding.
 2. Take and verify the coordinated backup of configuration, PostgreSQL and
    the affected stores. Record its durable receipt. Use the signed core
    release procedure for the schema, runtime, jobs, SDK and console together.
-   Apply migrations `20261217133000_unit_authority` and
-   `20261217135013_crew_identity`. Do not run activation from each replica.
+   Apply the schema through `20261222021000_domain_integrity` once.
+   Do not run activation from each replica.
 3. Rerun preview. With the verified receipt reference in
    `WAAP_VERIFIED_BACKUP_RECEIPT`, run
    `node_modules/.bin/tsx scripts/unit-authority.ts --apply` with the reviewed

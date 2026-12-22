@@ -44,6 +44,7 @@ const members = [
 
 function fakeDb() {
   return {
+    crewRoster: { findUnique: async () => ({ valueJson: crews }) },
     botSetting: {
       findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === 'runtime.crews.v1' ? { valueJson: crews }
         : where.key === 'whatsappWeb.compatibility.targets.v1' ? { valueJson: [{ sessionId: 's', groupChatId: 'canary@g.us' }, { sessionId: 's', designated: true }] }

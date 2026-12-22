@@ -48,7 +48,7 @@ function checkTarget(state: ConsolePersonalityState, change: z.infer<typeof targ
 
 /** A shared profile supplies the settings and the selected bot supplies the sender. */
 export async function availableUnits(db: Prisma.TransactionClient, runtimeBindingId: string, profileId?: string) {
-  const links = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false,
+  const links = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
     chatProfiles: { some: profileId ? { botProfileId: profileId } : {} } }, select: { chatId: true } });
   const bot = await db.bot.findFirst({ where: { account: { runtimeBinding: { id: runtimeBindingId } } },
     include: { routes: true } });
@@ -59,7 +59,7 @@ export async function availableUnits(db: Prisma.TransactionClient, runtimeBindin
   const units = await db.unit.findMany({ where: { OR: [
     { chats: { some: { chatId: { in: links.map(g => g.chatId) } } } },
     ...(serves('self') ? [{ ownerBotId: bot.id, kind: 'ACCOUNT' as const }] : []),
-    { kind: 'PERSONAL', id: { in: assigned.map(row => 'direct:person:' + row.identityId) } },
+    { kind: 'PERSONAL', ownerIdentityId: { in: assigned.map(row => row.identityId) } },
     ...(serves('public_pm') ? [{ kind: 'PERSONAL' as const, voices: { some: { ownerBotId: bot.id } } }] : [])
   ] }, orderBy: [{ name: 'asc' }, { id: 'asc' }], select: { id: true, name: true } });
   return units;

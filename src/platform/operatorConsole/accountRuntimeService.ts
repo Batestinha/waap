@@ -1,3 +1,4 @@
+import { assertDisposable } from './deletionGuard';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -341,6 +342,7 @@ export class OperatorConsoleAccountRuntimeService {
     db: PrismaClient | Prisma.TransactionClient,
     whatsAppAccountId: string
   ): Promise<void> {
+    await assertDisposable(db, { accountId: whatsAppAccountId });
     const [profile, unit] = await Promise.all([
       db.botProfile.findFirst({ where: { whatsAppAccountId, kind: { not: 'GLOBAL' } }, select: { name: true }, orderBy: { id: 'asc' } }),
       db.unit.findFirst({ where: { whatsAppAccountId, kind: { not: 'ACCOUNT' } }, select: { name: true }, orderBy: { id: 'asc' } })
@@ -1416,6 +1418,7 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   async deleteSessionBindings(whatsAppSessionId: string): Promise<{ whatsAppSessionId: string; deletedBindings: number; deletedEnvFiles: string[] }> {
+    await assertDisposable(this.db, { sessionId: whatsAppSessionId });
     const envFiles = this.envFilesForWhatsAppSession(whatsAppSessionId);
     const states = await Promise.all(envFiles.map((envFile) => this.runtimeState(envFile)));
     const running = states.find((state) => state.bot.running || this.managed.get(state.envFile)?.process);
@@ -1440,6 +1443,7 @@ export class OperatorConsoleAccountRuntimeService {
   }
 
   private async detachDefaultRuntimeFromSession(state: AccountRuntimeState): Promise<void> {
+    await assertDisposable(this.db, { bindingId: state.runtimeBindingId, accountId: state.whatsAppAccountId });
     const settings = {
       enableWhatsappRuntime: true,
       startOnOperatorConsoleBoot: false,
@@ -1473,6 +1477,7 @@ export class OperatorConsoleAccountRuntimeService {
       throw new Error('The default .env account cannot be deleted. Delete a named account instead.');
     }
     const state = await this.runtimeState(envFile);
+    await assertDisposable(this.db, { bindingId: state.runtimeBindingId, accountId: state.whatsAppAccountId });
     const runtime = this.ensureRuntime(envFile);
     if (state.bot.running || runtime.process) {
       const input = isRecord(rawInput) ? rawInput : {};

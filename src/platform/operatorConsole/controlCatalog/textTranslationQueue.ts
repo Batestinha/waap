@@ -18,8 +18,8 @@ export const TEXT_TRANSLATION_JOB_TYPE = 'configured-text-translation';
 export const TEXT_TRANSLATION_RETRY_MS = [60_000, 120_000, 300_000, 600_000, 1_800_000, 3_600_000] as const;
 
 export type TextTranslationTarget =
-  | { kind: 'plugin-profile-config'; controlId: string; runtimeBindingId: string; pluginId: string; unitId: string }
-  | { kind: 'message-catalog'; controlId: string; runtimeBindingId: string; namespace: string; unitId?: string | undefined };
+  | { kind: 'plugin-profile-config'; controlId: string; runtimeBindingId: string; pluginId: string; profileId: string }
+  | { kind: 'message-catalog'; controlId: string; runtimeBindingId: string; namespace: string; profileId?: string | undefined };
 
 export interface TextTranslationJob {
   target: TextTranslationTarget;
@@ -55,8 +55,8 @@ export type TextTranslationRunner = (target: TextTranslationTarget, fieldIds: st
 
 export function textTranslationKey(target: TextTranslationTarget): string {
   return target.kind === 'plugin-profile-config'
-    ? `plugin:${target.pluginId}:${target.unitId}`
-    : `catalog:${target.runtimeBindingId}:${target.namespace}:${target.unitId ?? ''}`;
+    ? `plugin:${target.pluginId}:${target.profileId}`
+    : `catalog:${target.runtimeBindingId}:${target.namespace}:${target.profileId ?? ''}`;
 }
 
 export class TextTranslationQueue {
@@ -223,12 +223,21 @@ function translationFailure(error: unknown): string {
   return status === 409 ? 'The text changed while it was being translated.' : 'The translation could not be stored.';
 }
 
+function storedJob(payload: Prisma.JsonValue): TextTranslationJob {
+  const job = payload as unknown as TextTranslationJob;
+  const target = job.target as TextTranslationTarget & { unitId?: string; scopeId?: string };
+  const { unitId, scopeId, ...current } = target;
+  const profileId = current.profileId ?? unitId ?? scopeId;
+  if (current.kind === 'plugin-profile-config' && !profileId) throw new Error('Missing translation profile.');
+  return { ...job, target: { ...current, ...(profileId ? { profileId } : {}) } };
+}
+
 export class PrismaTextTranslationJobStore implements TextTranslationJobStore {
   constructor(private readonly db: PrismaClient) {}
 
   async load(id: string): Promise<TextTranslationJob | undefined> {
     const row = await this.db.jobRecord.findUnique({ where: { id } });
-    return row && row.type === TEXT_TRANSLATION_JOB_TYPE ? row.payloadJson as unknown as TextTranslationJob : undefined;
+    return row && row.type === TEXT_TRANSLATION_JOB_TYPE ? storedJob(row.payloadJson) : undefined;
   }
 
   async save(id: string, job: TextTranslationJob): Promise<void> {
@@ -240,7 +249,7 @@ export class PrismaTextTranslationJobStore implements TextTranslationJobStore {
 
   async pending(): Promise<Array<{ id: string; job: TextTranslationJob }>> {
     const rows = await this.db.jobRecord.findMany({ where: { type: TEXT_TRANSLATION_JOB_TYPE, status: JobRecordStatus.PENDING }, orderBy: { createdAt: 'asc' } });
-    return rows.map(row => ({ id: row.id, job: row.payloadJson as unknown as TextTranslationJob }));
+    return rows.map(row => ({ id: row.id, job: storedJob(row.payloadJson) }));
   }
 }
 

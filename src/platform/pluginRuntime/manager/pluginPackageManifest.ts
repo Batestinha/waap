@@ -628,6 +628,13 @@ export async function readPluginPackageManifest(
   packageDir: string,
   options: { maxBytes?: number | undefined } = {}
 ): Promise<PluginPackageManifest> {
+  return pluginPackageManifestSchema.parse(await readManifestDocument(packageDir, options));
+}
+
+export async function readManifestDocument(
+  packageDir: string,
+  options: { maxBytes?: number | undefined } = {}
+): Promise<unknown> {
   const manifestPath = path.join(packageDir, PLUGIN_PACKAGE_MANIFEST_FILE);
   const stat = await lstat(manifestPath);
   if (!stat.isFile()) {
@@ -637,7 +644,7 @@ export async function readPluginPackageManifest(
   if (stat.size > maxBytes) {
     throw new Error(`${PLUGIN_PACKAGE_MANIFEST_FILE} exceeds ${maxBytes} bytes.`);
   }
-  return pluginPackageManifestSchema.parse(JSON.parse(await readFile(manifestPath, 'utf8')));
+  return JSON.parse(await readFile(manifestPath, 'utf8'));
 }
 
 export async function resolvePluginEntrypoint(packageDir: string, entrypoint: string): Promise<string> {

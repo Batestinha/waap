@@ -68,7 +68,7 @@ function world(options: { inGroup?: Bot[]; online?: Partial<Record<Bot, boolean>
     $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(db)),
     $executeRaw: vi.fn(async () => 0),
     $queryRaw: vi.fn(async () => [assignment]),
-    botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === CREWS_SETTING_KEY ? { valueJson: crews } : null) },
+    crewRoster: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === CREWS_SETTING_KEY ? { valueJson: crews } : null) },
     groupRegistry: {
       findMany: vi.fn(async ({ where }: { where: { chatId: string; runtimeBindingId?: { in: string[] } } }) => inGroup
         .filter((bot) => where.chatId === chatId && (!where.runtimeBindingId || where.runtimeBindingId.in.includes(bot))).map(groupRow)),
@@ -164,7 +164,7 @@ function runtime(w: World, bot: Bot, options: { startAt?: number | 'never'; allo
   const manager = {
     isEnabled: vi.fn(async () => enabled),
     resolveConfig: vi.fn(async () => ({ config, sources: [] })),
-    resolveDispatchConfigs: vi.fn(async ({ pluginIds, unitIds }: { pluginIds: string[]; unitIds: string[] }) => new Map(unitIds.map((unitId) =>
+    resolveDispatchConfigs: vi.fn(async ({ pluginIds, profileIds }: { pluginIds: string[]; profileIds: string[] }) => new Map(profileIds.map((unitId) =>
       [unitId, new Map(enabled ? pluginIds.map((id) => [id, { kind: 'enabled', pluginId: id, unitId, config, sources: [] }]) : [])])))
   };
   const dispatcher = new PluginEventDispatcher({

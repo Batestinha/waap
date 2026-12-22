@@ -1,3 +1,4 @@
+import { historicalListing } from './historicalListing';
 import { executionSchema, validateExecution } from '../../../../packages/plugin-sdk/src/execution';
 import { workspaceCapabilitySchema } from '../../../../packages/plugin-sdk/src/workspace-capabilities';
 import { PLUGIN_HOST_CONTRACT_PATTERN } from '../manifest';
@@ -45,7 +46,7 @@ export const registrySourceSchema = z.object({
   ref: z.string().min(1).optional()
 });
 
-export const registryPluginVersionSchema = z.object({
+const listingSchema = z.object({
   version: semverSchema,
   sdkVersion: semverSchema.optional(),
   coreApiRange: semverRangeSchema,
@@ -128,6 +129,8 @@ export const registryPluginVersionSchema = z.object({
   ...version, dependencies: version.dependencies ?? [],
   roles: humanOnlyRoles?.length ? version.roles.map(role => humanOnlyRoles.includes(role.key) ? { ...role, humanOnly: true } : role) : version.roles
 }));
+
+export const registryPluginVersionSchema = z.preprocess(historicalListing, listingSchema);
 
 export const registryPluginSchema = z.object({
   pluginId: pluginIdSchema,

@@ -2,7 +2,7 @@ import { chatPool, type AuthorityReader } from './authority';
 import { EnrollmentStatus, type PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
 
-type Db = AuthorityReader & Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'pluginInstance' | 'botProfile' | 'auditLog' | 'operationalAssignment'>;
+type Db = AuthorityReader & Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'pluginInstance' | 'botProfile' | 'auditLog' | 'operationalAssignment'>;
 
 export interface CrewChatBot {
   bindingId: string;

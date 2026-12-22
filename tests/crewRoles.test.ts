@@ -28,6 +28,7 @@ function db(workers: Array<{ bindingId: string; duties: string[] }> = [{ binding
   }]]);
   return {
     settings,
+    crewRoster: { findUnique: vi.fn(async () => ({ valueJson: settings.get(CREWS_SETTING_KEY) })) },
     botSetting: {
       findUnique: vi.fn(async ({ where }: { where: { key: string } }) => (settings.has(where.key) ? { key: where.key, valueJson: settings.get(where.key) } : null)),
       findMany: vi.fn(async ({ where }: { where: { key: { in: string[] } } }) =>
@@ -65,10 +66,10 @@ describe('crew standing for crew roles', () => {
     const standing = cachedCrewStanding(crews as never, STANDBY, 5_000, () => now);
     await standing();
     await standing();
-    expect(crews.botSetting.findUnique).toHaveBeenCalledTimes(1);
+    expect(crews.crewRoster.findUnique).toHaveBeenCalledTimes(1);
     now = 5_000;
     await standing();
-    expect(crews.botSetting.findUnique).toHaveBeenCalledTimes(2);
+    expect(crews.crewRoster.findUnique).toHaveBeenCalledTimes(2);
   });
 
   it('reports a worker without the standby duty as never ready, without asking the role', async () => {

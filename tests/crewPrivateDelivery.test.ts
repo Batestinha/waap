@@ -28,7 +28,7 @@ function setup(input: { duties?: string[]; workerState?: string; contactsOf?: Re
     workers: [{ bindingId: TB1.bindingId, duties: input.duties ?? ['standby', 'privateMessages'], addedAt: '', addedBy: '' }] }] };
   const upserts: unknown[] = [];
   const db = {
-    botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === CREWS_SETTING_KEY ? { valueJson: crews } : null) },
+    crewRoster: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === CREWS_SETTING_KEY ? { valueJson: crews } : null) },
     runtimeBinding: { findMany: vi.fn(async () => [{ id: TB1.bindingId, whatsAppAccountId: TB1.accountId, whatsAppSession: { state: input.workerState ?? 'READY' } }]) },
     runtimeSetting: { findUnique: vi.fn(async ({ where }: { where: { whatsAppAccountId_key: { key: string } } }) =>
       where.whatsAppAccountId_key.key === 'transport.privateMessageSafety' ? { valueJson: policy } : null),

@@ -1,4 +1,5 @@
-import { projectUnit, syncMemberships } from '../units/authority';
+import { saveRoster } from './crewStore';
+import { projectUnit } from '../units/authority';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { reconcileDepartures, reconcileJoins } from './profileRules';
@@ -13,8 +14,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
  * Phase 1 is the crew record and the standby duty: a standby worker sends nothing, and the host shows how
  * ready it is to take the employer's place (running, member and admin of the employer's managed groups,
  * no config drift). Promotion reuses the scope account transfer (#186, "Move a community"); spreading
- * private messages across the crew is phase 2. One crew document lives in BotSetting until crews earn
- * their own tables.
+ * private messages across the crew is phase 2. CrewRoster resolves the current sender of each bot.
  */
 export const CREWS_SETTING_KEY = 'runtime.crews.v1';
 
@@ -49,7 +49,7 @@ export interface CrewDocument {
   crews: Crew[];
 }
 
-type Db = Pick<PrismaClient, 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'botProfile' | 'outboxMessage' | 'auditLog'
+type Db = Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'botProfile' | 'outboxMessage' | 'auditLog'
   | 'pluginRuntimeActivation' | 'unit' | 'chatProfile' | 'privateChatProfile' | '$transaction'>;
 
 /** A crew role name as the deployment and the crew relay know it (login-codes). */
@@ -125,8 +125,8 @@ export class CrewError extends Error {
   readonly statusCode = 409;
 }
 
-export async function readCrews(db: Pick<PrismaClient, 'botSetting'>): Promise<CrewDocument> {
-  const row = await db.botSetting.findUnique({ where: { key: CREWS_SETTING_KEY } });
+export async function readCrews(db: Pick<PrismaClient, 'crewRoster'>): Promise<CrewDocument> {
+  const row = await db.crewRoster.findUnique({ where: { key: CREWS_SETTING_KEY } });
   return parseCrewDocument(row?.valueJson);
 }
 
@@ -189,7 +189,7 @@ export interface CrewWorkerView {
  * The workers of the crew whose employer is `employerBindingId`, in crew order; [] when it employs no crew.
  * Workers without a known WhatsApp identity yet (never linked) are left out: a plugin can't add them anywhere.
  */
-export async function crewWorkersOf(db: Pick<PrismaClient, 'botSetting' | 'runtimeBinding'>, employerBindingId: string): Promise<CrewWorkerView[]> {
+export async function crewWorkersOf(db: Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding'>, employerBindingId: string): Promise<CrewWorkerView[]> {
   const membership = crewRoleOf(await readCrews(db), employerBindingId);
   if (membership?.role !== 'employer' || !membership.crew.workers.length) return [];
   const ids = membership.crew.workers.map((worker) => worker.bindingId);
@@ -467,20 +467,15 @@ export class CrewRegistry {
 
   private async change<T>(action: string, actor: string, mutate: (document: CrewDocument) => T, expected?: string, join?: { crewId: string; workerBindingId: string; specialties?: Record<string, string> | undefined }): Promise<T> {
     const result = await this.db.$transaction(async (tx) => {
-      // Serialises crew changes: the setting row is locked for the transaction.
+      // Serialize roster edits and sender replacement.
       await tx.$executeRaw`select pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
       const document = await readCrews(tx);
       const before = structuredClone(document);
       const outcome = mutate(document);
       // Remove inherited records while the previous operational route is still authoritative.
       if (tx.crewProfileRule) await reconcileDepartures(tx, before, document, actor);
-      const valueJson = document as unknown as Prisma.InputJsonValue;
-      await tx.botSetting.upsert({ where: { key: CREWS_SETTING_KEY },
-        create: { key: CREWS_SETTING_KEY, valueJson, description: 'Worker bot crews (employer + workers).' },
-        update: { valueJson } });
-      // A new member can be the first eligible bot in a chat. Its first route must belong to this crew.
-      if (tx.crewProfileRule) await reconcileJoins(tx, before, document, actor, expected);
-      if (tx.crewMembership) await syncMemberships(tx, document);
+      // Join rules see the new roster and the previously reviewed unit revisions.
+      await saveRoster(tx, document, () => reconcileJoins(tx, before, document, actor, expected));
       if (join?.specialties && Object.keys(join.specialties).length) {
         const bot = await tx.bot.findFirstOrThrow({ where: { account: { runtimeBinding: { id: join.workerBindingId } } } });
         for (const [unitId, profileId] of Object.entries(join.specialties)) {

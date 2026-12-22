@@ -1,3 +1,4 @@
+import { UnitResolver } from '../governance/units/unitResolver';
 import { consoleExtensionId } from '../../../packages/plugin-sdk/src/console-extensions';
 import { consoleExtensions } from '../pluginRuntime/manager/pluginOperatorConsoleMetadata';
 import type { PrismaClient } from '@prisma/client';
@@ -27,7 +28,7 @@ async function declaredExtension(db: Db, pluginId: string, toolId: string, targe
 export async function profileExtensionChats(db: Pick<Db, 'groupRegistry' | 'unitChat'>, runtimeBindingId: string, profileId: string,
   filter: { chatId?: string; query?: string } = {}) {
   const match = { contains: filter.query ?? '', mode: 'insensitive' as const };
-  const rows = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false,
+  const rows = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
     ...(filter.chatId ? { chatId: filter.chatId } : filter.query ? { OR: [{ chatId: match }, { displayName: match }] } : {}),
     chatProfiles: { some: { botProfileId: profileId } } }, select: { chatId: true, displayName: true,
     communityMetadata: { select: { isCommunity: true } }, chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }],
@@ -122,4 +123,15 @@ export async function resolvePluginExtensionInvocation(db: PrismaClient, runtime
   // The target may be a profile or an installation without any data unit.
   const { unitId: _path, profileId: _profile, ...operationFields } = payload;
   return { payload: { ...operationFields, ...(unitId ? { unitId } : {}) }, toolContext };
+}
+
+/** A settings panel has a profile selector but no extension target. Resolve
+ * the owning unit on the server and keep the selector out of strict plugin payloads. */
+export async function resolveSettingsPanel(db: PrismaClient, runtimeBindingId: string, fields: Record<string, unknown>) {
+  const { profileId, ...payload } = fields;
+  if (typeof profileId !== 'string' || !profileId) deny('Select a Bot Profile.');
+  const owner = await db.unitProfile.findUnique({ where: { profileId }, select: { unitId: true, retired: true } });
+  if (!owner || owner.retired || await new UnitResolver(db, runtimeBindingId).profileForUnit(owner.unitId) !== profileId)
+    deny('This bot does not serve the selected profile.');
+  return { unitId: owner.unitId, profileId, payload: { ...payload, unitId: owner.unitId } };
 }

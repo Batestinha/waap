@@ -1,5 +1,9 @@
 # Domain migration register
 
+For the current roster, deletion safeguards and database-enforced ownership,
+follow the [domain integrity upgrade](unit-authority.md#domain-integrity-upgrade).
+The register below describes the earlier migration stages.
+
 Baseline WAAP 66f8155a and WAAPS 9f2093e. This is a staged migration. Each
 owner must verify its exit condition before retiring the previous path.
 

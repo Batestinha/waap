@@ -17,6 +17,17 @@ describe('plugin registry index', () => {
     }
   });
 
+  it('reads historical WAAPS metadata without enabling those builds or accepting aliases on new builds', async () => {
+    const old = versionEntry({ sdkVersion: '0.3.117', eventSubscriptions: ['group.scope.covered'], externalActions: [
+      { actionId: 'vendor.plugin.run', scope: 'scope', access: 'mutation' }
+    ] });
+    const index = await loadPluginRegistryIndex(registryFile(registryIndex({ versions: [
+      old, { ...old, version: '2.0.0', sdkVersion: '0.4.0' }
+    ] })));
+    expect(index.plugins[0]?.versions).toMatchObject([{ eventSubscriptions: ['group.unit.covered'], externalActions: [{ binding: 'unit' }] }]);
+    expect(registryVersions([index], 'vendor.plugin')[0]?.compatible).toBe(false);
+  });
+
   it('loads a local registry index and selects the newest compatible version', async () => {
     const file = registryFile(registryIndex({
       versions: [versionEntry({ version: '2.0.0' }), versionEntry({ sdkVersion: '0.4.0' })]

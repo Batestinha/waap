@@ -133,11 +133,6 @@ export async function copyProfileIn(tx: Prisma.TransactionClient, id: string, la
     return copy;
 }
 
-// Preserve older and newer crew metadata byte-for-byte at the JSON value level.
-const crewDocument = z.object({ version: z.literal(1), crews: z.array(z.object({
-  employerBindingId: z.string(), workers: z.array(z.object({ bindingId: z.string() }).passthrough())
-}).passthrough()) }).passthrough();
-
 async function requireIdle(tx: Prisma.TransactionClient, ids: string[], accounts: string[]) {
   const runtimeBindingId = { in: ids };
   const now = new Date();
@@ -200,19 +195,8 @@ export async function changeAccount(db: PrismaClient, input: {
         throw new Error('Complete the checked community and plugin data transfers first.');
       if (await tx.privateChatProfile.count({ where: { runtimeBindingId: next.id } }))
         throw new Error('Reconcile existing private assignments on the replacement first.');
-      const settings = await tx.botSetting.findUnique({ where: { key: CREWS_SETTING_KEY } });
-      const crews = settings ? crewDocument.parse(settings.valueJson) : { version: 1, crews: [] };
-      const original = JSON.stringify(crews);
-      for (const crew of crews.crews) {
-        if (crew.employerBindingId === next.id || crew.workers.some(w => w.bindingId === next.id)) throw new Error('Replacement is already in a crew.');
-        if (crew.employerBindingId === source.id) crew.employerBindingId = next.id;
-        for (const worker of crew.workers) if (worker.bindingId === source.id) worker.bindingId = next.id;
-      }
-      inCrew = JSON.stringify(crews) !== original;
-      if (inCrew) {
-        await reconcileSenderChats(tx, source.id, input.actor, true);
-        await tx.botSetting.update({ where: { key: CREWS_SETTING_KEY }, data: { valueJson: JSON.parse(JSON.stringify(crews)) } });
-      }
+      inCrew = !!await tx.crewMembership.count({ where: { botId: bot.id } });
+      if (inCrew) await reconcileSenderChats(tx, source.id, input.actor, true);
       await tx.privateContextChoice.deleteMany({ where: { runtimeBindingId: { in: ids } } });
       await tx.privateChatProfile.updateMany({ where: { runtimeBindingId: source.id }, data: { runtimeBindingId: next.id } });
       await tx.operationalAssignment.updateMany({ where: { routeKind: 'solo', routeId: source.id, active: true },

@@ -1,3 +1,7 @@
+import { GroupManager } from '../src/platform/governance/groups/groupManager';
+import type { TopologyCoverageProvider } from '../src/platform/governance/groups/topologyCoverage';
+import { resolveSettingsPanel } from '../src/platform/operatorConsole/pluginExtensionContext';
+import { saveRoster } from '../src/platform/governance/crews/crewStore';
 import { scopedRegistry, crewPluginDataHome } from '../src/platform/governance/crews/crewPluginData';
 import { withUnitClockContext } from '../src/platform/governance/scopes/unitClockContext';
 import type { PluginDatabaseRegistry } from '../src/platform/pluginRuntime/runtime/pluginDatabase';
@@ -10,7 +14,7 @@ import { publicContacts } from '../src/platform/governance/units/publicContacts'
 import { changeUnit, unitDirectory, repairCoverage } from '../src/platform/operatorConsole/unitDirectory';
 import { CrewWorkArbiter } from '../src/platform/governance/crews/crewWork';
 import { UnitResolver } from '../src/platform/governance/units/unitResolver';
-import { CREWS_SETTING_KEY, CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
+import { parseCrewDocument, readCrews, CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
 import { joinPreview } from '../src/platform/governance/crews/profileRules';
 
 const link = { botId: 'a', profileId: 'main', root: true };
@@ -38,7 +42,8 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       const sharedData = { since: '2026-01-01', by: 'fixture' };
       const crews = [{ id: 'first', sharedData, employerBindingId: 'a', workers: [{ bindingId: 'b', duties: ['standby'] }] },
         { id: 'second', sharedData, employerBindingId: 'c', workers: [] }];
-      await db.botSetting.create({ data: { key: CREWS_SETTING_KEY, valueJson: { version: 1, crews } } });
+      await db.$transaction(tx => saveRoster(tx, parseCrewDocument({ version: 1, crews })));
+      expect((await readCrews(db)).crews).toMatchObject(crews);
       for (const id of ['main','old']) await db.botProfile.create({ data: { id, name: id, kind: 'GROUP_BUNDLE',
         pluginInstances: { create: { pluginId: 'schedule', enabled: true, configJson: { title: id } } } } });
       for (const id of ['one','two']) {
@@ -121,6 +126,10 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       await edit({ ...role, revision: 2, profileId: specialist.id });
       await expect(edit({ action: 'retireProfile', unitId: 'one', revision: 3, profileId: specialist.id })).rejects.toThrow(/Reassign/);
       expect(await resolver.profileForChat('sub-one@g.us')).toBe(specialist.id);
+      const fields = { unitId: '_target', profileId: specialist.id, runtimeBindingId: 'b' };
+      expect(await resolveSettingsPanel(db, 'b', fields)).toEqual({ profileId: specialist.id, unitId: 'one',
+        payload: { runtimeBindingId: 'b', unitId: 'one' } });
+      await expect(resolveSettingsPanel(db, 'a', fields)).rejects.toMatchObject({ statusCode: 403 });
       const claim = (binding: string, workKey: string) => new CrewWorkArbiter(db, binding, { stepMs: 100 })
         .decide({ chatId: 'one@g.us', pluginId: 'schedule', workKey });
       expect(await Promise.all([claim('a','1'), claim('b','1')])).toEqual(['theirs','mine']);
@@ -165,6 +174,63 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       expect(await new UnitResolver(db,'d').profileForChat('two@g.us')).toBeNull();
       expect(await new UnitResolver(db,'c').profileForUnit('two')).toBeNull();
       expect((await collection('d').get('two','same'))?.value).toBe('second');
+
+      // No profile ID is the community's data key. A coverage grant can move
+      // an automatic child, preserving the specialist on the second sender.
+      const root = await db.groupRegistry.update({ where: { runtimeBindingId_chatId: { runtimeBindingId: 'a', chatId: 'one@g.us' } },
+        data: { managementMode: 'MANAGE' } });
+      const grant = await db.topologyCoverageGrant.create({ data: { rootGroupId: root.id, runtimeBindingId: 'a',
+        pluginId: 'schedule', source: 'fixture' } });
+      const childId = 'new-child@g.us';
+      for (const runtimeBindingId of ['a','b']) await db.groupRegistry.create({ data: { runtimeBindingId,
+        chatId: childId, displayName: 'Child', enrollmentStatus: 'ENROLLED', communityMetadata: { create: {
+          linkedParentChatId: root.chatId, metadataSource: 'fixture', metadataKeysJson: [] } } } });
+      let withdrawn = false;
+      const provider: TopologyCoverageProvider = {
+        readPolicy: async () => { throw Error('unused'); }, changePolicy: async () => { throw Error('unused'); },
+        decide: async input => {
+          expect(input.root.attachedUnits).toMatchObject([{ id: 'one', memberCollection: true }]);
+          return withdrawn ? { kind: 'withdrawn', pluginId: 'schedule' } :
+            { kind: 'decided', pluginId: 'schedule', decision: { unitIds: ['one'], enroll: true, managementMode: 'inherit-root' } };
+        }
+      };
+      const manager = new GroupManager(db, { record: async () => undefined }, 'a', 'a', { topologyCoverage: provider });
+      expect(await manager.reconcileTopologyCoverageRoot(root.chatId)).toBe(1);
+      expect(await resolver.profileForChat(childId)).toBe(specialist.id);
+      await db.topologyCoverageGrant.update({ where: { id: grant.id }, data: { enabled: false } });
+      withdrawn = true;
+      await manager.reconcileTopologyCoverageRoot(root.chatId);
+      expect(await resolver.profileForChat(childId)).toBeNull();
+
+      // Exercise the database directly, bypassing the console and projectUnit.
+      await expect(db.unitSpecialist.create({ data: { unitId: 'one', botId: 'c', profileId: specialist.id } }))
+        .rejects.toMatchObject({ code: 'P2003' });
+      await expect(db.unitAuthority.update({ where: { unitId: 'one' }, data: { crewId: 'second' } }))
+        .rejects.toMatchObject({ code: 'P2003' });
+      await expect(db.crewMembership.delete({ where: { crewId_botId: { crewId: 'first', botId: 'b' } } }))
+        .rejects.toMatchObject({ code: 'P2003' });
+      await db.unitSpecialist.delete({ where: { unitId_botId: { unitId: 'one', botId: 'b' } } });
+      const attached = () => db.chatProfile.findFirstOrThrow({ where: { group: { runtimeBindingId: 'b', chatId: 'one@g.us' } } });
+      const link = await attached();
+      expect(link.botProfileId).toBe(one.owner.defaultProfileId);
+      await db.chatProfile.update({ where: { id: link.id }, data: { botProfileId: specialist.id } });
+      expect((await attached()).botProfileId).toBe(one.owner.defaultProfileId);
+      await expect(db.whatsAppSession.delete({ where: { id: 'a' } })).rejects.toMatchObject({ code: 'P2003' });
+      await expect(db.runtimeBinding.delete({ where: { id: 'a' } })).rejects.toMatchObject({ code: 'P2003' });
+      await db.waMessage.create({ data: { runtimeBindingId: 'c', waMsgId: 'saved', chatId: 'archive',
+        timestamp: new Date(), messageType: 'chat' } });
+      await expect(db.runtimeBinding.delete({ where: { id: 'c' } })).rejects.toMatchObject({ code: 'P2003' });
+      expect(await db.waMessage.count({ where: { runtimeBindingId: 'c' } })).toBe(1);
+      const person = await db.waIdentity.create({ data: { wid: 'person@c.us' } });
+      await edit({ action: 'personal', identityId: person.id, party: { soloBotId: 'a' } });
+      expect(await db.unit.findUnique({ where: { ownerIdentityId: person.id } })).toMatchObject({ kind: 'PERSONAL' });
+      await expect(db.waIdentity.delete({ where: { id: person.id } })).rejects.toMatchObject({ code: 'P2003' });
+      await expect(db.botPluginRecord.create({ data: { botId: 'missing', unitId: 'one', pluginId: 'schedule',
+        key: 'one', value: {} } })).rejects.toMatchObject({ code: 'P2003' });
+      for (const [unitId, pluginId] of [['one','missing'], ['missing','schedule']] as const)
+        await expect(db.pluginDataRecord.create({ data: { unitId, pluginId, key: 'one', valueJson: {} } }))
+          .rejects.toMatchObject({ code: 'P2003' });
+      expect(await db.botSetting.count({ where: { key: 'runtime.crews.v1' } })).toBe(0);
     } finally { await db.$disconnect(); }
   }, 25000);
 });

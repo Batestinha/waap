@@ -121,7 +121,7 @@ describe('plugin scope settings', () => {
     resolveConfig: vi.fn(async (_pluginId: string, profile: string) => ({ config: { profile } })),
     configure: vi.fn(async () => {}),
     clockFor: vi.fn(async () => ({}) as never),
-    listEnabledUnits: vi.fn(async () => [
+    listEnabledProfiles: vi.fn(async () => [
       { profileId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
       { profileId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
     ])
@@ -196,7 +196,7 @@ describe('PluginUnitSettings keeps the event context for the profile', () => {
       resolveConfig: vi.fn(async () => ({ config: {} })),
       configure: vi.fn(async () => undefined),
       clockFor: vi.fn(async () => ({ timezone: 'UTC' }) as never),
-      listEnabledUnits: vi.fn(async () => [])
+      listEnabledProfiles: vi.fn(async () => [])
     };
     const units = { profileForUnit: vi.fn(async () => 'profile-1'), profileInContext: vi.fn(async () => 'profile-1') } as unknown as UnitResolver;
     const scoped = new PluginUnitSettings(units, settings);

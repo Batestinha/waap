@@ -1,3 +1,4 @@
+import { assertDisposable } from './deletionGuard';
 import { adoptCompanion } from '../whatsapp/companion';
 import { randomBytes } from 'node:crypto';
 import { whatsAppSessionLoggedOutReason } from './whatsappLoggedOut';
@@ -357,6 +358,7 @@ export class OperatorConsoleWhatsAppLinkService {
     if (!session) {
       throw Object.assign(new Error(`Unknown WhatsApp session ${sessionId}.`), { statusCode: 404 });
     }
+    await assertDisposable(this.db, { sessionId });
     const stoppedRuntimes = await this.stopSessionRuntimes(sessionId, input, 'forgetting');
     await this.stopManagedLinkerBeforeForget(sessionId);
     if (!session.wid) {

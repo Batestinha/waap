@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PluginPackageSourceService, type PreparedPluginPackage } from '../src/platform/pluginRuntime/manager/pluginPackageSource';
 import { pluginRegistryIndexSchema } from '../src/platform/pluginRuntime/manager/pluginRegistryIndex';
+import { historicalListing } from '../src/platform/pluginRuntime/manager/historicalListing';
+import { pluginPackageManifestSchema, readManifestDocument } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
+
+// These pinned archives exercise migrations from older SDKs. Validate their
+// metadata after decoding old names, retaining the original SDK, bytes and hash.
+class FixtureSource extends PluginPackageSourceService {
+  protected override async readArchiveManifest(packageRoot: string) {
+    return pluginPackageManifestSchema.parse(historicalListing(await readManifestDocument(packageRoot)));
+  }
+}
 
 async function main() {
   const root = path.resolve('.cache/official-plugin-tests');
@@ -37,7 +47,7 @@ async function main() {
     }
     assert.equal(createHash('sha256').update(bytes).digest('hex'), version.checksumSha256);
     const verifiedBytes = bytes;
-    const source = new PluginPackageSourceService({ installDir: path.join(root, 'packages'), requireChecksum: true,
+    const source = new FixtureSource({ installDir: path.join(root, 'packages'), requireChecksum: true,
       policy: { allowLocalDev: false, allowUnverifiedLoad: false },
       fetchImpl: async () => new Response(verifiedBytes) });
     const prepared = await source.prepare({ source: { kind: 'archive', uri: version.source.uri,
@@ -48,6 +58,14 @@ async function main() {
     packages.push(prepared);
     console.log(`Verified test archive ${item.pluginId} ${item.version}`);
   }
-  await writeFile(path.join(root, 'installed-packages.json'), JSON.stringify(packages, null, 2)+'\n');
+  // Some worktrees share read-only fixture inputs through symlinks. Publish
+  // this checkout's decoded index without writing through an existing link.
+  const staging = path.join(root, 'installed-packages-' + randomUUID() + '.json');
+  try {
+    await writeFile(staging, JSON.stringify(packages, null, 2)+'\n', { flag: 'wx' });
+    await rename(staging, path.join(root, 'installed-packages.json'));
+  } finally {
+    await rm(staging, { force: true });
+  }
 }
 main().catch(error => { console.error(error instanceof Error ? error.message : 'Fixture archive preparation failed'); process.exitCode = 1; });
