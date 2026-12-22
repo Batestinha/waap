@@ -11,6 +11,14 @@ import * as errors from './transportErrors';
 const methods = new Set<string>([...TRANSPORT_METHOD_NAMES, 'getTransportStatus']);
 for (const name of ['start', 'stop', ...UNSERVED_TRANSPORT_METHOD_NAMES]) methods.delete(name);
 
+// A replacement may verify the binding and reconcile provider-owned receipts at the
+// drain barrier. Do not let readiness hooks send messages or mutate WhatsApp before commit.
+const preparationMethods = new Set<string>([
+  'getTransportStatus', 'getAppStateStatus', 'getCurrentBotWid', 'getContactAliases',
+  'getKnownContacts', 'isKnownContact', 'getPollSendReceipt', 'getPollVotes',
+  'releasePollSendReceiptsByOwner', 'reactivatePollSendHistoryOwner'
+]);
+
 function context(args: any[]) {
   return {
     tier: currentPaceTier(), origin: currentBotSendOrigin(), fresh: requiresFreshGroupEvidence(),
@@ -20,10 +28,13 @@ function context(args: any[]) {
   };
 }
 
-export function serveTransport(channel: Channel, transport: TransportAdapter, allowed: () => boolean) {
+export function serveTransport(channel: Channel, transport: TransportAdapter,
+  allowed: () => boolean, preparing: () => boolean) {
   const running = new Set<Promise<unknown>>();
   channel.handle('transport', async (name: keyof TransportAdapter, args: any[], ctx: ReturnType<typeof context>, abort?: string) => {
-    if (!allowed() || !methods.has(name)) throw new Error('Inactive worker or unavailable transport operation');
+    if (!methods.has(name) || (!allowed() && !(preparing() && preparationMethods.has(name)))) {
+      throw new Error('Inactive worker or unavailable transport operation');
+    }
     const fn = transport[name];
     if (typeof fn !== 'function') throw new Error('Unsupported transport operation ' + name);
     if (ctx.auth >= 0) args[ctx.auth][HOST_AUTHENTICATION_CODE_SEND] = true;

@@ -1,4 +1,3 @@
-import { workerInventoryKey } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
 import { storeName } from './brand';
 import { crewPluginDataHome } from '../governance/crews/crewPluginData';
 import type { PluginUpdateResult, ReviewedPluginUpdate } from './types';
@@ -55,7 +54,7 @@ import {
 import { isTrustLevelLoadable } from '../pluginRuntime/manager/pluginTrust';
 import { migrateOfficialPluginIds } from '../pluginRuntime/manager/officialPluginIdMigration';
 import { createPluginRuntimeActivationRequester } from '../pluginRuntime/runtime/pluginRuntimeActivationSession';
-import { PluginRuntimeRevisionService } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
+import { PluginRuntimeRevisionService, workerInventoryKey } from '../pluginRuntime/runtime/pluginRuntimeRevisionService';
 
 type RegistrySourceType = 'official' | 'bootstrap' | 'custom';
 type SourceSummary = 'bundled' | 'registry' | 'installed-only' | 'mixed';

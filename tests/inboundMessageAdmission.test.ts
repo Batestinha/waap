@@ -1,3 +1,4 @@
+import { PluginHandlerInterrupted } from '../src/platform/transport/transportErrors';
 import { describe, expect, it, vi } from 'vitest';
 import { admitInboundMessage } from '../src/runtime/accountRuntime/inboundMessageAdmission';
 import type { NormalizedMessage, TransportMessageObservation } from '../src/platform/transport/transportTypes';
@@ -79,6 +80,13 @@ describe('admitInboundMessage', () => {
 
     await expect(admitInboundMessage(callbacks)).resolves.toMatchObject({ outcome: 'processed' });
     expect(calls).toEqual(['archive', 'remember', 'claim', 'operate']);
+    expect(callbacks.release).not.toHaveBeenCalled();
+  });
+
+  it('keeps the processing claim if a worker disconnects after the handler starts', async () => {
+    const callbacks = fixture([]);
+    callbacks.operate.mockRejectedValue(new PluginHandlerInterrupted(new Error('IPC closed')));
+    await expect(admitInboundMessage(callbacks)).rejects.toBeInstanceOf(PluginHandlerInterrupted);
     expect(callbacks.release).not.toHaveBeenCalled();
   });
 

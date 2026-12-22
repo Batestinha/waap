@@ -1,3 +1,4 @@
+import { PluginHandlerInterrupted, TransportIngressClosedError } from '../../platform/transport/transportErrors';
 import type { LiveInputWindow } from '../../platform/whatsapp/editedInput';
 import type { NormalizedMessage, TransportMessageObservation } from '../../platform/transport/transportTypes';
 import type {
@@ -53,9 +54,14 @@ export async function admitInboundMessage(
       const accountId = classification.accountId;
       const handled = await callbacks.inputs.edit(message, callbacks.receivedAt, async edited => {
         // Keep the actual message id for replies. Each edit has its own durable account receipt.
-        const claim = await callbacks.claim({ ...edited, id: 'edit:' + message.archive!.sourceEventId }, accountId);
+        const receipt = { ...edited, id: 'edit:' + message.archive!.sourceEventId };
+        const claim = await callbacks.claim(receipt, accountId);
         if (!claim.claimed) return false;
-        await callbacks.operate(edited);
+        try { await callbacks.operate(edited); }
+        catch (error) {
+          if (error instanceof TransportIngressClosedError) await callbacks.release(receipt, accountId);
+          throw error;
+        }
         return true;
       });
       if (handled) return { outcome: 'processed', accountId, archived };
@@ -101,6 +107,8 @@ export async function admitInboundMessage(
     if (callbacks.inputs) await callbacks.inputs.original(message, () => callbacks.operate(message));
     else await callbacks.operate(message);
   } catch (operationError) {
+    // A disconnected worker may already have sent its reply. Keep the claim for review.
+    if (operationError instanceof PluginHandlerInterrupted) throw operationError;
     try {
       await callbacks.release(message, claim.accountId);
     } catch (releaseError) {

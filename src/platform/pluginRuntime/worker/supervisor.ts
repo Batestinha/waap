@@ -11,7 +11,7 @@ import { takeOverStopSignals } from '../../../runtime/accountRuntime/stopSignals
 import { PluginRuntimeRevisionService, type MarkPluginRuntimeActiveInput } from '../runtime/pluginRuntimeRevisionService';
 import { loadInstalledPluginRuntimeFingerprint } from '../runtime/pluginRuntimeActivationSession';
 import { bounded, Channel, deferred } from './channel';
-import { Dispatch } from './dispatch';
+import { Dispatch, DispatchUnavailable } from './dispatch';
 import { listenForWorkers } from './http';
 import { launchHostQueues, type Registrations } from './queues';
 
@@ -69,6 +69,10 @@ export async function supervise(options: Options) {
         if (error instanceof TransportIngressClosedError) throw error;
         throw new PluginHandlerInterrupted(error);
       } finally { interactive--; }
+    }, 10_000).catch(error => {
+      // No handler ever entered. Release the claim so the provider can safely requeue.
+      if (error instanceof DispatchUnavailable) throw new TransportIngressClosedError();
+      throw error;
     }));
   };
 
@@ -107,11 +111,13 @@ export async function supervise(options: Options) {
       serialization: 'advanced', env: { ...process.env, WAAP_PLUGIN_WORKER: '1', WAAP_PLUGIN_STAGE: target ? String(target.revision) : '' }
     });
     const channel = new Channel(child);
+    let preparing = false;
     const worker: Worker = { child, channel, done: exit.promise, admitted: !target, registered: false, retired: false,
-      events: new Set(), settled: serveTransport(channel, transport, () => worker.admitted && !worker.retired) };
+      events: new Set(), settled: serveTransport(channel, transport, () => worker.admitted && !worker.retired,
+        () => preparing && !worker.retired) };
     live.add(worker);
     candidate = worker;
-    queues.connect(channel);
+    queues.connect(channel, () => worker.admitted && !worker.retired);
     let expired = false;
     let committing = false;
     const committed = deferred();
@@ -160,7 +166,7 @@ export async function supervise(options: Options) {
         old.admitted = false;
         await old.settled();
         if (expired) throw new Error('Worker handover expired');
-        worker.admitted = true;
+        preparing = true;
       } else if (!connected) {
         dispatch.open(worker);
         for (const name of events as (keyof TransportEventHandlers)[]) {
@@ -191,7 +197,8 @@ export async function supervise(options: Options) {
           if (remaining < 200) throw new Error('Insufficient time to commit plugin handover');
           await revisions.promoteWorker(old.generation, input, remaining);
         } else await revisions.markActive(input);
-        worker.registered = true;
+        preparing = false;
+        worker.admitted = true;
         queues.commit(registrations);
         options.activate(new Set(registrations.priority));
         clearTimeout(deadline);
@@ -235,7 +242,10 @@ export async function supervise(options: Options) {
       logger.warn({ error }, 'Plugin worker error');
       abort(error);
     });
-    child.once('disconnect', () => retire(worker));
+    child.once('disconnect', () => {
+      if (dispatch.current === worker) dispatch.pause();
+      retire(worker);
+    });
     child.once('close', () => { void exited(); });
     if (!old) void ready.promise.catch(error => logger.warn({ error }, 'Plugin worker unavailable'));
     return ready.promise;
@@ -247,11 +257,12 @@ export async function supervise(options: Options) {
     clearInterval(prune);
     server?.close();
     void (async () => {
-      await dispatch.drain(20_000).catch(() => undefined);
+      // Leave room inside the container's 30-second stop window for child exit and transport shutdown.
+      await dispatch.drain(8_000).catch(() => undefined);
       dispatch.stop();
       const workers = [...live];
       for (const worker of workers) retire(worker);
-      await bounded(Promise.all(workers.map(worker => worker.done)), 20_000, 'Worker shutdown').catch(() => undefined);
+      await bounded(Promise.all(workers.map(worker => worker.done)), 16_000, 'Worker shutdown').catch(() => undefined);
       await transport.stop();
       await shutdownDurableJobs();
     })().catch(error => logger.warn({ error }, 'Bot shutdown failed')).finally(() => process.exit(0));

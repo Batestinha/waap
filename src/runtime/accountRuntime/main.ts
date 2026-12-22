@@ -402,7 +402,8 @@ async function main(): Promise<void> {
     groupSnapshots,
     chatStateObserver: chatState,
     onPictureChanged: async (wid, removedAt) => {
-      if (await chatArchive.requestChangedAvatar(wid, currentBotWid, removedAt)) avatarChanged();
+      const accountWid = currentBotWid ?? await runtimeTransport.getCurrentBotWid().catch(() => undefined);
+      if (await chatArchive.requestChangedAvatar(wid, accountWid, removedAt)) avatarChanged();
     },
     companion: await reserveCompanion(prisma, config.WHATSAPP_ACCOUNT_ID, config.WHATSAPP_SESSION_ID),
     expectedAccountPhoneNumber: transportAccount.phoneNumber ?? undefined,
@@ -685,7 +686,9 @@ async function main(): Promise<void> {
     }
     await enqueueOutboxWake(queue, { reason: 'reply-received', idempotencyKey });
   };
+  let pluginRuntimeMarkedActive = false;
   const crewReclaimTimer = setInterval(() => {
+    if (stagingWorker && !pluginRuntimeMarkedActive) return;
     void crewPrivateDelivery.reclaimStale()
       .then((ids) => Promise.all(ids.map((outboxId) => crewReclaimWake({ outboxId, reason: 'crew-reclaimed' }))))
       .catch((error) => logger.warn({ error }, 'Crew hand-off reclaim failed'));
@@ -775,7 +778,7 @@ async function main(): Promise<void> {
   }
   await i18n.reloadInstalledLanguagePacks();
   await i18n.initializeMessageCatalogs(loadedPluginManifests);
-  await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
+  if (!stagingWorker) await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
   const router = new CommandRouter(
     new CommandGuard(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, identityAddresses, scopeSettings, privateCommandReach, privateContexts, pluginPolicy),
     new PrismaAuditLogger(),
@@ -1099,7 +1102,7 @@ async function main(): Promise<void> {
   const identityAccess = new IdentityAccessService(prisma, config.WHATSAPP_ACCOUNT_ID, config.RUNTIME_BINDING_ID, config.WHATSAPP_SESSION_ID);
   let reading=false;
   const readTimer=setInterval(()=>{
-    if(reading) return;
+    if (reading || (stagingWorker && !pluginRuntimeMarkedActive)) return;
     reading=true;
     void drainRead(prisma,config.RUNTIME_BINDING_ID,()=>runtimeConfig.cachedGroupControlGovernorPolicy(),async chatId=>{
       const result=await operateOperatorChat(transport,chatId,{kind:'read'});
@@ -1405,6 +1408,7 @@ async function main(): Promise<void> {
     crewRoleChecks[CHAT_ARCHIVE_CREW_ROLE] = async () => Boolean(await crewArchiveService());
   }
   const crewRoleReadiness = new CrewRoleReadinessPublisher({
+    ...(workerChannel ? { consumerKey: activePluginRuntime.snapshot().consumerKey } : {}),
     db: prisma, bindingId: config.RUNTIME_BINDING_ID, processInstanceId: activePluginRuntime.snapshot().processInstanceId,
     roles: crewRoleChecks, standing: crewStanding, drained: crewRoleDrain
   });
@@ -2062,7 +2066,6 @@ async function main(): Promise<void> {
   };
   let verifiedReadyInFlight: Promise<void> | undefined;
   let initializeVerifiedPluginRuntime: (() => Promise<void>) | undefined;
-  let pluginRuntimeMarkedActive = false;
   let readyHandledForIdentityId: string | undefined;
   let readyHooksInFlight: Promise<void> | undefined;
   let groupStateRefreshTimer: ReturnType<typeof setInterval> | undefined;
@@ -2292,6 +2295,8 @@ async function main(): Promise<void> {
         if (stagingWorker) inboundIngress.open();
         await activePluginRuntime.markActive(loadedPluginManifests, pluginRuntime.skipped);
         pluginRuntimeMarkedActive = true;
+        if (stagingWorker) void scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue)
+          .catch(error => logger.warn({ error }, 'Unable to schedule plugin language revisions'));
         stopCrewContactDelivery ??= beginCrewContactDelivery();
         if (!stagingWorker) inboundIngress.open();
       }
@@ -4201,6 +4206,7 @@ async function main(): Promise<void> {
   let shuttingDown = false;
   const shutdown = () => {
     clearInterval(readTimer);
+    clearInterval(crewReclaimTimer);
     if (shuttingDown) {
       return;
     }

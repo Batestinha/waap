@@ -20,8 +20,11 @@ export async function launchHostQueues<T extends { channel: Channel }>(config: A
   await startPluginRuns(id);
   const started = new Set<string>();
   return {
-    connect(channel: Channel) {
-      channel.handle('call', (pluginId, name, key, input, options) => pluginDurable(pluginId, id).call(name, key, input, options));
+    connect(channel: Channel, allowed: () => boolean) {
+      channel.handle('call', (pluginId, name, key, input, options) => {
+        if (!allowed()) throw new Error('Cannot start a durable call from an inactive plugin worker');
+        return pluginDurable(pluginId, id).call(name, key, input, options);
+      });
     },
     async prepare(registrations: Registrations) {
       await assertOpenFunctionsRetained(registrations.functions);

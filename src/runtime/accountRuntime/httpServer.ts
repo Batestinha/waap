@@ -1,3 +1,5 @@
+import { workerChannel } from '../../platform/pluginRuntime/worker/channel';
+import { WORKER_PEER_HEADER } from '../../platform/pluginRuntime/worker/http';
 import type { DeploymentIntegration } from '../../platform/integrations/deploymentIntegration';
 import { CHAT_ARCHIVE_CREW_ROLE, CHAT_ARCHIVE_WEB_PATH, registerChatArchiveWebRoute } from '../../platform/chatArchive/chatArchiveWebHttp';
 import cors from '@fastify/cors';
@@ -284,7 +286,8 @@ function assertInternalAdminRequest(request: FastifyRequest, config: AppConfig):
     return;
   }
 
-  if (!isLoopbackAddress(request.ip)) {
+  const peer = workerChannel ? request.headers[WORKER_PEER_HEADER] : request.ip;
+  if (typeof peer !== 'string' || !isLoopbackAddress(peer)) {
     throw Object.assign(new Error('Runtime admin actions require BOT_INTERNAL_ADMIN_TOKEN for non-loopback callers.'), {
       statusCode: 403
     });

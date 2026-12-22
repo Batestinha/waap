@@ -2,6 +2,8 @@ import { createServer, request } from 'node:http';
 import type { AppConfig } from '../../config/runtimeConfig';
 import type { Dispatch } from './dispatch';
 
+export const WORKER_PEER_HEADER = 'x-waap-worker-peer';
+
 /** Keep the public socket across generations. Authorisation still runs in Fastify. Never
  * replay an admin mutation on another worker after an ambiguous response. */
 export async function listenForWorkers<T extends { port?: number }>(config: AppConfig, dispatch: Dispatch<T>) {
@@ -14,7 +16,9 @@ export async function listenForWorkers<T extends { port?: number }>(config: AppC
     void dispatch.run(worker => new Promise<void>((resolve, reject) => {
       if (!worker.port) return reject(new Error('Worker HTTP is unavailable'));
       const call = request({ host: '127.0.0.1', port: worker.port, method: incoming.method, path: incoming.url,
-        headers: incoming.headers, agent: false }, upstream => {
+        // The worker sees a loopback connection even for remote callers. Never trust a caller-supplied peer.
+        headers: { ...incoming.headers, [WORKER_PEER_HEADER]: incoming.socket.remoteAddress ?? '' },
+        agent: false }, upstream => {
         response.writeHead(upstream.statusCode ?? 502, upstream.headers);
         upstream.on('error', () => response.destroy());
         upstream.pipe(response);
@@ -23,7 +27,7 @@ export async function listenForWorkers<T extends { port?: number }>(config: AppC
       call.once('error', reject);
       if (response.destroyed) { call.destroy(); resolve(); return; }
       incoming.pipe(call);
-    })).catch(() => {
+    }), 6_000).catch(() => {
       if (!response.headersSent) response.writeHead(503);
       response.end();
     });

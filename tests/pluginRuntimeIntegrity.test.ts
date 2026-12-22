@@ -44,6 +44,16 @@ describe('installed package verification before runtime import', () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it('rejects a partial graph when a staged worker cannot verify an installed package', async () => {
+    const { installation, policy } = await fixture();
+    writeFileSync(path.join(installation.installedPath, 'extra.txt'), 'changed bytes');
+    const db = { pluginInstallation: { findMany: async () => [installation] } } as never;
+    const candidate = new PluginRuntimeLoader({ db, policy, failOnLoadError: true });
+    await expect(candidate.loadPlugins()).rejects.toThrow('Failed to validate plugin vendor.integrity');
+    const original = await new PluginRuntimeLoader({ db, policy }).loadPlugins();
+    expect(original.skipped[0]?.pluginId).toBe('vendor.integrity');
+  });
+
   it('rejects altered package metadata and installation identities', async () => {
     const { installation, loader } = await fixture();
     await expect(loader.loadInstallation({ ...installation, packageManifestJson: { ...installation.packageManifestJson, name: 'Changed controls owner' } }))

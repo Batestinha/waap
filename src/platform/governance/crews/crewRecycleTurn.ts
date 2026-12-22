@@ -36,7 +36,8 @@ export class CrewRoleReadinessPublisher {
   private inFlight: Promise<void> | undefined;
 
   constructor(private readonly input: {
-    db: ReadinessDb;
+    db: ReadinessDb & Pick<PrismaClient, '$transaction'>;
+    consumerKey?: string;
     bindingId: string;
     processInstanceId: string;
     roles: Readonly<Record<string, () => Promise<boolean>>>;
@@ -123,7 +124,20 @@ export class CrewRoleReadinessPublisher {
       ...(relayedAt !== undefined ? { relayedAt: new Date(relayedAt).toISOString() } : {})
     };
     const key = crewRoleReadinessKey(this.input.bindingId);
-    await this.input.db.botSetting.upsert({ where: { key }, create: { key, valueJson: value as object }, update: { valueJson: value as object } });
+    const write = (db: ReadinessDb) => db.botSetting.upsert({
+      where: { key }, create: { key, valueJson: value as object }, update: { valueJson: value as object }
+    });
+    const { consumerKey, processInstanceId } = this.input;
+    if (consumerKey) {
+      // A late heartbeat or stop from the previous generation must never clear its successor's readiness.
+      await this.input.db.$transaction(async tx => {
+        const owners = await tx.$queryRaw<unknown[]>`
+          SELECT 1 FROM "PluginRuntimeActivation"
+          WHERE "consumerKey" = ${consumerKey} AND "processInstanceId" = ${processInstanceId} FOR SHARE
+        `;
+        if (owners.length) await write(tx);
+      });
+    } else await write(this.input.db);
     this.written = { signature, since, relayCheckedAt, relayedAt };
   }
 }

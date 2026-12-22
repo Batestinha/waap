@@ -89,6 +89,22 @@ function turn(db: Db, bindingId: string, now = () => NOW, roles: string[] = [ROL
 }
 
 describe('crew role readiness record', () => {
+  it('does not let a retiring worker overwrite the new generation readiness', async () => {
+    const db = crewDb();
+    let owner = true;
+    const client = { ...db, $transaction: (fn: (tx: unknown) => Promise<void>) =>
+      fn({ ...db, $queryRaw: async () => owner ? [{}] : [] }) };
+    const publisher = new CrewRoleReadinessPublisher({
+      db: client as never, bindingId: EMPLOYER, processInstanceId: 'worker-old', consumerKey: 'account-runtime:employer',
+      roles: { [ROLE]: async () => true }, standing: async () => ({ kind: 'employer', crewId: 'crew-1' })
+    });
+    await publisher.check();
+    expect(db.botSetting.upsert).toHaveBeenCalledTimes(1);
+    owner = false;
+    await publisher.stop();
+    expect(db.botSetting.upsert).toHaveBeenCalledTimes(1);
+  });
+
   it('writes only when its roles or their readiness change, and nothing for a bot in no crew', async () => {
     const db = crewDb();
     let ready = false;

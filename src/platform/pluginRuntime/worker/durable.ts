@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { DurableFunction, DurableJson, DurableRun, DurableStepRetry } from '../../../../packages/plugin-sdk/src/durable';
-import { Channel, deferred } from './channel';
+import { Channel, deferred, failure, restore } from './channel';
 import type { Dispatch } from './dispatch';
 
 type Operation = { kind: 'step'; name: string; retry?: DurableStepRetry | undefined } |
   { kind: 'sleep'; ms: number } | { kind: 'wait'; topic: string; ms: number } | { kind: 'now' };
-type RecordEntry = { key: string; value: unknown };
+type RecordEntry = { key: string; value?: unknown; error?: ReturnType<typeof failure> };
 type Yield = { kind: 'done'; result: DurableJson | void } | { kind: 'park'; result: Promise<unknown> };
 
 /**
@@ -45,10 +45,17 @@ export async function runInWorker<T extends { channel: Channel }>(
               }) });
               return wake.promise;
             }
-            const value = op.kind === 'now' ? await run.now() :
-              await run.step(op.name, () => channel.call<DurableJson>(body), op.retry);
-            history.push({ key, value });
-            return value;
+            const entry: RecordEntry = { key };
+            history.push(entry);
+            try {
+              entry.value = op.kind === 'now' ? await run.now() :
+                await run.step(op.name, () => channel.call<DurableJson>(body), op.retry);
+              return entry.value;
+            } catch (error) {
+              // Functions can catch a failed step, then wait. Replay that same branch after a swap.
+              entry.error = failure(error);
+              throw error;
+            }
           });
           const info = { id: run.id, key: run.key, recovery: run.recovery };
           void channel.call<DurableJson>('function', pluginId, name, info, input, history)
@@ -71,19 +78,17 @@ export async function runFunction(channel: Channel, fn: DurableFunction, info: P
   input: DurableJson, history: RecordEntry[]) {
   let index = 0;
   async function invoke<T>(op: Operation, body?: () => Promise<T>): Promise<T> {
-    const current = index;
+    const current = index++;
     const saved = history[current];
     if (saved) {
       if (saved.key !== operationKey(op)) throw new Error('Durable function changed its open step sequence');
-      index++;
+      if (saved.error) throw restore(saved.error);
       return saved.value as T;
     }
     const token = randomUUID();
     const remove = body && channel.handle(token, body);
     try {
-      const value = await channel.call<T>('run:' + info.id, op, current, token);
-      index++;
-      return value;
+      return await channel.call<T>('run:' + info.id, op, current, token);
     } finally { remove?.(); }
   }
   const run: DurableRun = {

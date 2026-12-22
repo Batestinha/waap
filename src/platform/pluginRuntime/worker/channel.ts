@@ -7,7 +7,7 @@ type Packet = { id: number; method: string; args: unknown[] } | { id: number; re
 type Handler = (...args: any[]) => unknown;
 export class WorkerDisconnected extends Error {}
 
-function failure(error: unknown, depth = 0): Failure {
+export function failure(error: unknown, depth = 0): Failure {
   // Native IPC serializes Error without delivery certainty, retryAt or SDK identity markers.
   if (!(error instanceof Error)) return { message: String(error), name: 'Error', fields: {} };
   const fields = Object.fromEntries(Object.entries(error));
@@ -21,7 +21,7 @@ function failure(error: unknown, depth = 0): Failure {
   return result;
 }
 
-function restore(f: Failure): Error {
+export function restore(f: Failure): Error {
   const error = Object.assign(new Error(f.message), f.fields, { name: f.name });
   if (f.cause) error.cause = restore(f.cause);
   for (const kind of f.kinds ?? []) markPortableError(error, kind);

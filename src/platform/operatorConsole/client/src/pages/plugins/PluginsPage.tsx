@@ -343,7 +343,7 @@ export function PluginRuntimeActivationPanel(props: {
                       {consumer.consumerKey}
                     </BodyText>
                     <BodyText type="secondary">
-                      Loaded revision {consumer.loadedRevision ?? 'none'} · target revision {consumer.targetRevision}
+                      Loaded revision {consumer.loadedRevision ?? 'none'} · target revision {consumer.pending ? summary.desiredRevision : consumer.targetRevision}
                       {consumer.pending ? ` · waiting for revision ${summary.desiredRevision}` : ''}
                     </BodyText>
                     {consumer.running ? null : (
@@ -642,7 +642,7 @@ function PluginPackagePanel(props: { activation?: PluginStoreRuntimeActivationSu
         </div>
       </section>
       {props.activation?.consumers.filter(row => row.running && row.versions).map(row =>
-        <BodyText key={row.consumerKey} type="secondary">{row.label} · Active {row.versions?.[pluginId] ?? 'inactive'} · Requested {props.plugin.removalPending ? 'removal' : stringValue(props.plugin.installedVersion, 'inactive')}</BodyText>)}
+        <BodyText key={row.consumerKey} type="secondary">{row.label} · Loaded {row.versions?.[pluginId] ?? 'none'} · Requested {props.plugin.removalPending ? 'removal' : stringValue(props.plugin.installedVersion, 'none')}</BodyText>)}
       {commands.length ? <Section boxed title="What It Adds">
         <p className="plugin-about-text">{commands.length === 1 ? 'One command: ' : `${commands.length} commands: `}{commands.map((command, index) =>
           <span key={command}>{index ? ', ' : ''}<code>{command}</code></span>)}.</p>
