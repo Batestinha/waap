@@ -9,6 +9,7 @@ import { AssistantAccountsExhaustedError } from '../nlAssistant/accounts';
 import { NoQualifiedTranslationRoute, PACK_TRANSLATION_TASK, RoutedTranslationProvider } from './routedTranslation';
 import { languagePackCatalogsSchema, languagePackManifestSchema } from './schemas';
 import { readLanguagePackDirectory } from './languagePackLoader';
+import { installedPluginLanguageCatalogs } from './pluginLanguageCatalogs';
 
 type Catalogs = z.infer<typeof languagePackCatalogsSchema>;
 const changesSchema = z.array(z.object({ namespace: z.string(), key: z.string() }));
@@ -65,8 +66,31 @@ async function findOrCreateRevision(db: PrismaClient, data: Prisma.LanguagePackR
 }
 
 export async function scheduleLanguageRevisions(db: PrismaClient, accountId: string, queue: BotJobQueue) {
+  for (const revisionId of await pendingLanguageRevisions(db, accountId)) {
+    await enqueueJob(queue, 'languagePack.prepare', { revisionId }, {
+      jobId: `language-pack-${revisionId}`, priority: JOB_PRIORITIES.maintenance, removeOnComplete: true, removeOnFail: true
+    });
+  }
+}
+
+/**
+ * Activates the text that updated plugins ship in a pack's language, before a replacement worker serves with them.
+ * Otherwise a live update answers in English until its translation job has run. A pack that still needs machine
+ * translation, or fails here, is left unchanged for that job.
+ */
+export async function activateShippedTranslations(db: PrismaClient, config: AppConfig, onError: (error: unknown) => void) {
+  try {
+    for (const id of await pendingLanguageRevisions(db, config.WHATSAPP_ACCOUNT_ID)) {
+      try { await prepareLanguageRevision(db, config, id, undefined, { shippedOnly: true }); }
+      catch (error) { onError(error); }
+    }
+  } catch (error) { onError(error); }
+}
+
+async function pendingLanguageRevisions(db: PrismaClient, accountId: string): Promise<string[]> {
+  const pending: string[] = [];
   const packs = await db.languagePackInstallation.findMany({ where: { whatsAppAccountId: accountId, enabled: true } });
-  if (!packs.length) return;
+  if (!packs.length) return pending;
   const installedSources = await collectInstalledLanguageCatalogs(db);
   const hashes = sourceHashes(installedSources);
   const digest = languageCatalogsSha256(hashes);
@@ -91,12 +115,9 @@ export async function scheduleLanguageRevisions(db: PrismaClient, accountId: str
     const changes = changedLanguageKeys(languagePackCatalogsSchema.parse(active.sourceHashesJson), hashes);
     const revision = await findOrCreateRevision(db, { installationId: pack.id, previousId, sourceDigest: digest, state: 'pending',
       sourceHashesJson: hashes, changedKeysJson: changes, generatedJson: active.generatedJson as Prisma.InputJsonObject });
-    if (revision.state === 'pending') {
-      await enqueueJob(queue, 'languagePack.prepare', { revisionId: revision.id }, {
-        jobId: `language-pack-${revision.id}`, priority: JOB_PRIORITIES.maintenance, removeOnComplete: true, removeOnFail: true
-      });
-    }
+    if (revision.state === 'pending') pending.push(revision.id);
   }
+  return pending;
 }
 
 async function publicDirectory(pack: LanguagePackInstallation): Promise<Catalogs> {
@@ -108,7 +129,15 @@ async function publicDirectory(pack: LanguagePackInstallation): Promise<Catalogs
   return definition.catalogs;
 }
 
-export async function prepareLanguageRevision(db: PrismaClient, config: AppConfig, id: string, provider?: TranslationProvider) {
+/** Text the installed plugins ship in the pack's language, for namespaces the pack itself does not own (as at startup). */
+async function shippedCatalogs(db: PrismaClient, pack: LanguagePackInstallation, directory: Catalogs): Promise<Catalogs> {
+  if (!pack.source) return {};
+  const contributions = await installedPluginLanguageCatalogs(db)(pack.whatsAppAccountId, pack.locale, new Set(Object.keys(directory)));
+  return Object.fromEntries(contributions.map(item => [item.namespace, item.catalog]));
+}
+
+export async function prepareLanguageRevision(db: PrismaClient, config: AppConfig, id: string, provider?: TranslationProvider,
+  options: { shippedOnly?: boolean } = {}) {
   const revision = await db.languagePackRevision.findFirst({ where: { id, installation: { whatsAppAccountId: config.WHATSAPP_ACCOUNT_ID, enabled: true } }, include: { installation: true } });
   if (!revision || !['pending', 'failed'].includes(revision.state)) return;
   const pack = revision.installation;
@@ -121,24 +150,30 @@ export async function prepareLanguageRevision(db: PrismaClient, config: AppConfi
       return 'superseded' as const;
     }
     const generated = generatedSchema.parse(revision.generatedJson);
-    const directory = await publicDirectory(pack);
+    const owned = await publicDirectory(pack);
+    const shipped = await shippedCatalogs(db, pack, owned);
+    const directory: Catalogs = { ...owned, ...shipped };
     const distributed = await collectDistributableCatalogs();
     const changes = changesSchema.parse(revision.changedKeysJson);
-    for (const namespace of new Set(changes.map(item => item.namespace))) {
-      const translator = provider ?? new RoutedTranslationProvider(db, config, {
-        feature: namespace === 'core' ? PACK_TRANSLATION_TASK : namespace, accountId: pack.whatsAppAccountId,
-        profileId: pack.scopeKind === 'PROFILE' ? pack.subjectId : undefined, localOnly: pack.scopeKind === 'IDENTITY' || pack.scopeKind === 'GROUP'
-      });
-      const entries = changes.filter(item => item.namespace === namespace).flatMap(({ key }) => {
+    const untranslated = [...new Set(changes.map(item => item.namespace))].map(namespace => ({ namespace,
+      entries: changes.filter(item => item.namespace === namespace).flatMap(({ key }) => {
         const source = sources[namespace]?.[key];
         if (source === undefined || generated[namespace]?.[key]?.sourceHash === sourceTextHash(source)) return [];
         const reviewed = directory[namespace]?.[key];
-        if (source === '' || pack.locale === 'en' || (reviewed !== undefined && distributed[namespace]?.[key] === source)) {
+        // A plugin's own translation comes in the same package as its source text.
+        const current = shipped[namespace] !== undefined || distributed[namespace]?.[key] === source;
+        if (source === '' || pack.locale === 'en' || (reviewed !== undefined && current)) {
           (generated[namespace] ??= {})[key] = { text: source === '' || pack.locale === 'en' ? source : reviewed!, sourceHash: sourceTextHash(source),
             directoryHash: directoryHash(directory, namespace, key), provider: 'catalog' };
           return [];
         }
         return [buildTranslationEntry({ namespace, key, source })];
+      }) })).filter(({ entries }) => entries.length);
+    if (options.shippedOnly && untranslated.length) return;
+    for (const { namespace, entries } of untranslated) {
+      const translator = provider ?? new RoutedTranslationProvider(db, config, {
+        feature: namespace === 'core' ? PACK_TRANSLATION_TASK : namespace, accountId: pack.whatsAppAccountId,
+        profileId: pack.scopeKind === 'PROFILE' ? pack.subjectId : undefined, localOnly: pack.scopeKind === 'IDENTITY' || pack.scopeKind === 'GROUP'
       });
       for (let offset = 0; offset < entries.length; offset += 8) {
         const batch = entries.slice(offset, offset + 8);
@@ -171,7 +206,8 @@ export async function prepareLanguageRevision(db: PrismaClient, config: AppConfi
       return 'active' as const;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (error) {
-    await db.languagePackRevision.updateMany({ where: { id, updatedAt: fence, state: { in: ['pending','failed'] } },
+    // The queued job still has to try: it only takes up pending revisions.
+    if (!options.shippedOnly) await db.languagePackRevision.updateMany({ where: { id, updatedAt: fence, state: { in: ['pending','failed'] } },
       data: { state: 'failed', errorCode: revisionFailureCode(error) } });
     throw error;
   }
