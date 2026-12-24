@@ -30,16 +30,16 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 # snapshot date and the chromium version together.
 RUN set -eux; \
   printf '%s\n' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261217T000000Z bookworm main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261217T000000Z bookworm-updates main' \
-    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261217T000000Z bookworm-security main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261223T000000Z bookworm main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261223T000000Z bookworm-updates main' \
+    'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261223T000000Z bookworm-security main' \
     > /etc/apt/sources.list; \
   rm -f /etc/apt/sources.list.d/*; \
   apt-get update; \
   apt-get -y --no-install-recommends --with-new-pkgs --no-remove upgrade; \
   apt-get install -y --no-install-recommends \
     ca-certificates=20250419~deb12u2 \
-    chromium=156.0.8078.149-1~deb12u1 \
+    chromium=156.0.8078.159-1~deb12u1 \
     dumb-init=1.2.5-2 \
     gir1.2-gst-plugins-bad-1.0=1.22.0-4+deb12u8 \
     gir1.2-gst-plugins-base-1.0=1.22.0-3+deb12u7 \
