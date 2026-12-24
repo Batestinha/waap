@@ -29,7 +29,7 @@ import { crewPluginDataHome, scopedRegistry } from '../../platform/governance/cr
 import { PluginUnitSettings } from '../../platform/governance/units/pluginUnitSettings';
 import { UnitResolver, runtimeProfileForUnit } from '../../platform/governance/units/unitResolver';
 import { createRedisActionIntents } from '../../platform/pluginRuntime/runtime/actionIntents';
-import { prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
+import { activateShippedTranslations, prepareLanguageRevision, scheduleLanguageRevisions } from '../../platform/i18n/languagePackRevisions';
 import { AssistantCommandDiscovery } from '../../platform/nlAssistant/discoveryCache';
 import { knownGroupSettingsStore } from '../../platform/pluginRuntime/runtime/groupSettingsInEffect';
 import { exitAfterDisconnect } from '../../platform/db/exitAfterDisconnect';
@@ -777,6 +777,8 @@ async function main(): Promise<void> {
   for (const manifest of loadedPluginManifests) {
     i18n.registerDefaultCatalog(i18n.getDefaultLocale(), manifest.messageNamespace, manifest.defaultMessages);
   }
+  if (stagingWorker) await activateShippedTranslations(prisma, config,
+    error => logger.warn({ error }, 'Unable to activate shipped plugin translations'));
   await i18n.reloadInstalledLanguagePacks();
   await i18n.initializeMessageCatalogs(loadedPluginManifests);
   if (!stagingWorker) await scheduleLanguageRevisions(prisma, config.WHATSAPP_ACCOUNT_ID, queue);
