@@ -2422,11 +2422,6 @@ export class OperatorConsoleOperationsService {
     }
   }
 
-  async transferableUnits(input: unknown) {
-    const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
-    return this.crews.ownedUnits(context.runtimeBindingId);
-  }
-
   async scopesList(input: unknown = {}) {
     const context = await this.resolveRuntimeContext(selectedRuntimeSchema.parse(input ?? {}));
     const database = await this.databaseStatus();

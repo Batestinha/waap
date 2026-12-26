@@ -59,7 +59,6 @@ Object.assign(fixtures,{
   'chat.crew.overview':{result:{crewId:'demo',assignments:[],routeOptions:[],sharedPluginIds:[],
     bots:fixtures['crew.inbox'].result.bots.map(bot=>({...bot,enrollmentStatus:'ACTIVE',profile:{id:'club',name:'Club profile',direct:true},acts:true,enabledPluginIds:[]}))}},
   'crew.chats':{result:{bots:fixtures['crew.inbox'].result.bots,communities:[],groups:[],people:{rows:[],total:0}}},
-  'transfer-units':fixtures.list,'scope.transfer.overview':{result:{scope:fixtures.detail,ownerBindings:[employer],candidates:[member],plan:null,queuedJobs:null,transfers:[]}},
   onboarding:{available:true,onboarding:null},controls:{controls:[]},targets:[{id:'club@g.us',label:'Riverside club'}],
   'control-panel':{installed:[],available:[],packs:[],languages:[]},'audit.recent':{result:[]},
   overview:{overallStatus:'ok',generatedAt:now,summary:{totalAccounts:2,totalRuntimes:2,whatsappReadyRuntimes:2,runningRuntimes:2,installedPlugins:3,actionRequired:1,pluginUpdates:1},

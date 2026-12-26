@@ -681,7 +681,7 @@ describe('archive web service authorization', () => {
       issuer: actor.issuer, subject: actor.subject,
       OR: [{ accountId: actor.topomareUserId }, { topomareUserId: actor.topomareUserId }],
       revokedAt: null, verifiedAt: expect.any(Object) }) }));
-    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'BOT' } } }));
+    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['scope'] }, kind: { not: 'BOT' } } }));
     expect(db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ runtimeBindingId: 'runtime', standsAside: false, enrollmentStatus: 'ENROLLED' }) }));
   });
   it('rejects stale persisted membership when the current participant snapshot removes the actor', async () => {

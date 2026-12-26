@@ -851,8 +851,7 @@ function scopesModule(): OperatorConsoleModule {
         navLabel: 'Bot crews',
         description: 'Manage independent bots, crew assignments, coverage and handovers.',
         path: '/bot/crews',
-        // Move a community is a tab of Bot crews: moving communities is the first half of a takeover.
-        routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }, { path: '/bots/settings' }],
+        routeAliases: [{ path: '/bots/settings' }],
         apiPath: '/api/v1/bots',
         permission: 'bot.runtime.manage',
         renderer: 'crews',
@@ -865,7 +864,6 @@ function scopesModule(): OperatorConsoleModule {
       }]
     },
     registerRoutes(server, deps) {
-      server.get('/api/v1/operator-console/transfer-units', async (request) => deps.operations.transferableUnits(request.query ?? {}));
       server.get('/api/v1/scopes/list', async (request) => deps.operations.scopesList(request.query ?? {}));
       server.get('/api/v1/scopes/detail', async (request) => deps.operations.scopeConsoleDetail(request.query ?? {}));
       server.get('/api/v1/scopes', async (request) => deps.operations.scopesDump(request.query ?? {}));

@@ -6,7 +6,7 @@ const GIZ = 'bot-wa-giz';
 const TB1 = 'bot-wa-tb1';
 
 function fakeDb(input: {
-  scopesByAccount?: Record<string, Array<{ id: string; name: string; kind?: string }>>;
+  unitsByCrew?: Record<string, Array<{ id: string; name: string; kind?: string }>>;
   groups?: Array<{ runtimeBindingId: string; chatId: string; displayName: string; enrollmentStatus?: string; managementMode?: string;
     participantsSyncedAt?: Date | null; snapshot?: { botIsMember: boolean; botIsAdmin: boolean; botIsSuperAdmin?: boolean; checkedAt: Date } }>;
   roster?: Array<{ groupId: string; sourceKind: string }>;
@@ -33,7 +33,7 @@ function fakeDb(input: {
       findMany: vi.fn(async () => bindings),
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => bindings.find((binding) => binding.id === where.id) ?? null)
     },
-    unit: { findMany: vi.fn(async ({ where }: { where: { whatsAppAccountId: string } }) => input.scopesByAccount?.[where.whatsAppAccountId] ?? []) },
+    unit: { findMany: vi.fn(async ({ where }: { where: { authority: { crewId: string } } }) => input.unitsByCrew?.[where.authority.crewId] ?? []) },
     groupRegistry: {
       findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; enrollmentStatus?: string } }) =>
         (input.groups ?? []).filter((group) => group.runtimeBindingId === where.runtimeBindingId
@@ -114,15 +114,13 @@ describe('CrewRegistry', () => {
     await expect(crews.remove({ crewId, reason: 'x', actor })).rejects.toThrow('Remove the crew\'s workers first');
   });
 
-  it('makes a worker the employer only after the communities moved to it', async () => {
-    const scopesByAccount: Record<string, Array<{ id: string; name: string }>> = { [`acct-${GIZ}`]: [{ id: 's1', name: 'Topo & Maré' }] };
-    const { db, settings } = fakeDb({ scopesByAccount });
+  it('changes the employer without transferring unit ownership', async () => {
+    const { db, settings } = fakeDb();
     const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) });
     const { crewId } = await crews.create({ employerBindingId: GIZ, actor });
     await crews.addWorker({ crewId, workerBindingId: MAG, actor });
 
-    await expect(crews.swapEmployer({ crewId, workerBindingId: MAG, reason: 'MAG is back', actor })).rejects.toThrow('Topo & Maré');
-    scopesByAccount[`acct-${GIZ}`] = [];
+    await expect(crews.swapEmployer({ crewId, workerBindingId: 'outsider', reason: 'invalid', actor })).rejects.toThrow();
     await crews.swapEmployer({ crewId, workerBindingId: MAG, reason: 'MAG is back', actor });
     const crew = parseCrewDocument(settings.get(CREWS_SETTING_KEY)).crews[0]!;
     expect(crew.employerBindingId).toBe(MAG);
@@ -178,9 +176,10 @@ describe('CrewRegistry', () => {
     expect(await crewWorkersOf(db as never, 'bot-none')).toEqual([]);
   });
 
-  it('shows the employer\'s communities, the login-code sender and what each worker sent in the last 24 h', async () => {
+  it('shows the crew\'s communities, the login-code sender and what each worker sent in the last 24 h', async () => {
+    const unitsByCrew: Record<string, Array<{ id: string; name: string; kind: string }>> = {};
     const { db } = fakeDb({
-      scopesByAccount: { [`acct-${GIZ}`]: [{ id: 's1', name: 'Topo & Maré', kind: 'GROUP_BUNDLE' }] },
+      unitsByCrew,
       crewOutbox: [
         { runtimeBindingId: TB1, status: 'SENT', _count: { _all: 3 } },
         { runtimeBindingId: TB1, status: 'PENDING', _count: { _all: 1 } },
@@ -190,6 +189,7 @@ describe('CrewRegistry', () => {
     });
     const crews = new CrewRegistry(db as never, { record: vi.fn(async (_input: { action: string }) => undefined) });
     const { crewId } = await crews.create({ employerBindingId: GIZ, actor });
+    unitsByCrew[crewId] = [{ id: 's1', name: 'Topo & Maré', kind: 'COMMUNITY' }];
     await crews.addWorker({ crewId, workerBindingId: TB1, actor });
     db.runtimeBinding.findMany.mockImplementation((async () => [MAG, GIZ, TB1].map((id) => ({ id, whatsAppAccountId: `acct-${id}`, displayName: id,
       desiredRunning: id !== TB1, lastReadyAt: null, account: { displayName: id.toUpperCase(), phoneNumber: null },
@@ -197,10 +197,10 @@ describe('CrewRegistry', () => {
     }))) as never);
     const overview = await crews.overview();
     const crew = overview.crews[0]!;
-    expect(crew.communities).toEqual([{ id: 's1', name: 'Topo & Maré', kind: 'GROUP_BUNDLE' }]);
+    expect(crew.communities).toEqual([{ id: 's1', name: 'Topo & Maré', kind: 'COMMUNITY' }]);
     expect(crew.employer).toMatchObject({ id: GIZ, linked: true });
     expect(crew.activity).toMatchObject({ expiredToGroup: 4, workers: [{ bindingId: TB1, sent: 3, waiting: 1, backWithEmployer: 2 }] });
-    expect(crew.workers[0]).toMatchObject({ bindingId: TB1, ownsCommunities: 0, binding: { linked: true } });
+    expect(crew.workers[0]).toMatchObject({ bindingId: TB1, binding: { linked: true } });
     expect(overview.available.map((binding) => [binding.id, binding.linked])).toEqual([[MAG, false]]);
   });
 

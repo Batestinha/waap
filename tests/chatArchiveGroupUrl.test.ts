@@ -16,7 +16,7 @@ describe('group archive links', () => {
     expect(db.waChat.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { runtimeBindingId: 'runtime', chatId: 'source@g.us', context: 'GROUP' }
     }));
-    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['workspace'] }, whatsAppAccountId: 'account', kind: { not: 'BOT' } } }));
+    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['workspace'] }, kind: { not: 'BOT' } } }));
   });
   it('does not invent a link for missing chats, unlinked groups or unavailable workspaces', async () => {
     expect(await harness(null).resolve('missing@g.us')).toBeUndefined();

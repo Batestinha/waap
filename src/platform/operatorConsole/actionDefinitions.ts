@@ -330,7 +330,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'crew.employer.swap',
     title: 'Make a worker the employer',
-    description: "After a worker took over the employer's communities (Move a community), make it the employer; the old employer becomes a standby worker.",
+    description: "Make the worker the employer and put the former employer on standby. The crew keeps its units.",
     domain: 'accounts',
     commands: [],
     mutation: 'durable',

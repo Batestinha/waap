@@ -168,8 +168,8 @@ An employer bot account can have worker accounts (Settings → **Bot crews**;
 
 - **Standby** sends nothing. The console shows how ready the worker is to take
   the employer's place: running, a member and admin of the employer's managed
-  groups, and no configuration drift. A takeover is a "Move a community" to
-  the worker. `crew.employer.swap` then makes the worker the employer and
+  groups, and no configuration drift. The crew retains its units.
+  `crew.employer.swap` makes the worker the employer and
   turns the old employer into a standby worker.
 - **Private messages** sends a share of the employer's background private
   messages. The employer picks a sender for each recipient at send time:

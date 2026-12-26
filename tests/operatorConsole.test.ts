@@ -436,7 +436,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crews')).toMatchObject({
       title: 'Bots', navLabel: 'Roster', workspace: { id: 'bots' }, path: '/bot/crews',
       apiPath: '/api/v1/bots', permission: 'bot.runtime.manage', runtimeContext: 'hidden',
-      routeAliases: [{ path: '/bot/scopes/transfer', search: '?tab=move' }, { path: '/bots/settings' }]
+      routeAliases: [{ path: '/bots/settings' }]
     });
     // Bot Profiles console (user 12-10): the crew's Chats overview is the landing page; communities have their own.
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crew-chats')).toMatchObject({
@@ -3138,7 +3138,7 @@ describe('operator console', () => {
     expect(app).toContain('memberOptionPathsForNativeControl(control)');
     expect(app).toContain('optionsByPath[path] = options');
     expect(app).toContain('searchField="label"');
-    expect(app).toContain('Bot Profile (optional)');
+    expect(app).not.toContain('Bot Profile (optional)');
     expect(modules).toContain('Groups & Communities');
     expect(modules).toContain('/api/v1/groups/:chatId/enrollment');
     expect(modules).not.toContain('/api/v1/groups/:chatId/scopes/:profileId');
@@ -4919,10 +4919,12 @@ describe('operator console', () => {
     });
 
     await expect(operations.createWhatsappGroup({
+      title: 'Forbidden assignment', profileId: 'scope-1', runtimeBindingId: 'docker-local'
+    })).rejects.toThrow();
+    await expect(operations.createWhatsappGroup({
       runtimeBindingId: 'binding-a',
       title: 'Ordinary group',
       participantWids: ['member@c.us', 'member@c.us'],
-      profileId: 'scope-1',
       autoSendInviteV4: true
     })).resolves.toBeDefined();
     await expect(operations.createWhatsappGroup({
@@ -4938,7 +4940,6 @@ describe('operator console', () => {
         title: 'Authoritative child',
         creatorParticipantIdentityId: 'identity:creator',
         participantWids: ['attendee@c.us', 'attendee@c.us'],
-        profileId: 'scope-1'
       }
     })).resolves.toBeDefined();
     await expect(operations.createWhatsappCommunityChildGroup({
@@ -4955,7 +4956,6 @@ describe('operator console', () => {
     expect(JSON.parse(String((actionCalls[0]?.[1] as RequestInit | undefined)?.body))).toEqual({
       title: 'Ordinary group',
       participantWids: ['member@c.us'],
-      profileId: 'scope-1',
       autoSendInviteV4: true
     });
     expect(String(actionCalls[1]?.[0])).toContain('/internal/admin/actions/community.child.create');
@@ -4964,7 +4964,6 @@ describe('operator console', () => {
       creatorParticipantIdentityId: 'identity:creator',
       participantWids: ['attendee@c.us'],
       parentCommunityChatId: 'community@g.us',
-      profileId: 'scope-1'
     });
   });
 

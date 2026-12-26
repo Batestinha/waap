@@ -11,9 +11,7 @@ configured. This boundary is independent of the Piwigo Gallery plugin and is
 never exposed through `/internal/admin/actions`.
 
 Sending login codes is a role of one account (the sender, on host port `3220`).
-**Move a community** refuses to move a registration scope away from the sender
-account, so move the sender role first (see
-[Moving a community](account-runtime-isolation.md#moving-a-community-to-another-account)).
+Verify the sender role and registration unit independently after a handover.
 
 With crew failover, the sender is a crew role (`login-codes`, see
 [Crew roles](account-runtime-isolation.md#crew-roles-failing-over-a-service)):
