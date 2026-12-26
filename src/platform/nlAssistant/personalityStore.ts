@@ -78,9 +78,9 @@ export class AssistantPersonalityStore {
     const enrolled = { runtimeBindingId: this.binding, enrollmentStatus: 'ENROLLED' as const, standsAside: false };
     const chats = await this.db.unitChat.findMany({ where: { unitId: unitId }, select: { chatId: true } });
     if (chats.length === 0) return undefined;
-    const link = await this.db.chatProfile.findFirst({
+    const link = await this.db.unitCoverage.findFirst({
       where: { botProfile: usable, group: { AND: [group, { ...enrolled, chatId: { in: chats.map((chat) => chat.chatId) } }] } },
-      orderBy: [{ directlyAttached: 'desc' }, { botProfileId: 'asc' }], select: { botProfileId: true } });
+      select: { botProfileId: true } });
     return link?.botProfileId;
   }
   /** The profiles a personality is kept for: until Bot Profiles v2 this bot's own; with v2 any of the shared library. */
@@ -135,7 +135,7 @@ export class AssistantPersonalityStore {
     try {
       return await this.db.$transaction(async tx => {
         if (!await tx.unitChat.findFirst({ where: { unitId: a.unitId, chatId: a.groupWid } }) ||
-          !await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return false;
+          !await tx.unitCoverage.findFirst({ where: await this.link(a), select: { id: true } })) return false;
         await setPersonalityMode(tx, a, mode);
         return true;
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -198,7 +198,7 @@ export class AssistantPersonalityStore {
     await this.db.$transaction(async tx => {
       const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantUnitPersonality"
         WHERE id = ${room.id} AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
-      if (!locked || !await voiceIsCurrent(tx, a, room.id) || a.botIdentityId !== this.ownIdentity() || !await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
+      if (!locked || !await voiceIsCurrent(tx, a, room.id) || a.botIdentityId !== this.ownIdentity() || !await tx.unitCoverage.findFirst({ where: await this.link(a), select: { id: true } })) return;
       const vote = await tx.assistantUnitEvidence.findFirst({ where: sourceWhere });
       if (!vote?.seededAt || !vote.practice || !newerFeedback(change, vote)) return;
       await tx.assistantUnitEvidence.update({ where, data: { weight: removed ? 0 : emoji === '👎' ? -1 : 1, seedBatchId: null, occurredAt: at,
@@ -225,7 +225,7 @@ export class AssistantPersonalityStore {
         const [locked] = await tx.$queryRaw<{summary: Prisma.JsonValue}[]>`SELECT summary FROM "AssistantUnitPersonality" WHERE id = ${room.id}
           AND generation = ${room.generation} AND mode <> 'PAUSED' FOR UPDATE`;
         if (!locked || !await voiceIsCurrent(tx, a, room.id) || a.botIdentityId !== this.ownIdentity()) return;
-        if (!await tx.chatProfile.findFirst({ where: await this.link(a), select: { id: true } })) return;
+        if (!await tx.unitCoverage.findFirst({ where: await this.link(a), select: { id: true } })) return;
         const previous = await tx.assistantUnitEvidence.findUnique({ where });
         if (previous && (previous.sourceBotIdentityId !== a.botIdentityId || previous.sourceUnitId !== a.unitId)) return;
         if (!newerFeedback(feedback, previous)) return;

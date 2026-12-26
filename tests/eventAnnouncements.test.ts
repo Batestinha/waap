@@ -66,9 +66,14 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
     await db.whatsAppSession.create({ data: { id: binding, whatsAppAccountId: binding, localAuthPath: binding } });
     await db.runtimeBinding.create({ data: { id: binding, whatsAppAccountId: binding, whatsAppSessionId: binding } });
     await db.botProfile.create({ data: { id: unitId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: unitId } });
+    await db.bot.create({ data: { id: binding, name: binding, whatsAppAccountId: binding } });
+    await db.unit.create({ data: { id: unitId, kind: 'COMMUNITY', name: unitId, rootChatId: chat,
+      chats: { create: [{ chatId: chat, origin: 'ROOT' }, { chatId: other, origin: 'GOVERNOR_DERIVED' }] } } });
+    await db.unitProfile.create({ data: { unitId, profileId: unitId } });
+    await db.unitAuthority.create({ data: { unitId, soloBotId: binding, defaultProfileId: unitId } });
     for (const [id, address] of [[binding, chat], [binding + '-other', other]] as const)
       await db.groupRegistry.create({ data: { id, runtimeBindingId: binding, chatId: address, displayName: id,
-        enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: unitId } } } });
+        enrollmentStatus: 'ENROLLED' } });
   });
   beforeEach(() => {
     controls = DEFAULT_NATIVE_CONTROL_POLICY;
@@ -80,6 +85,8 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)('declared event anno
   afterAll(async () => {
     await db.flowNativeEvent.deleteMany({ where: { binding } });
     await db.jobRecord.deleteMany({ where: { type: 'whatsapp.native.intent.v1', payloadJson: { path: ['binding'], equals: binding } } });
+    await db.unitAuthority.delete({ where: { unitId } });
+    await db.bot.delete({ where: { id: binding } });
     await db.whatsAppAccount.delete({ where: { id: binding } });
     await db.$disconnect();
   });

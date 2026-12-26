@@ -1,6 +1,6 @@
 import { WorkspaceTabs } from '../../components/WorkspaceTabs';
 import { UnitWorkspace } from './UnitWorkspace';
-import { postBot, useBotLibrary, option } from '../runtime/CrewRuleEditor';
+import { postBot, useBotLibrary, option } from '../runtime/botLibrary';
 import { Section, SettingRow } from '../../components/modern';
 import { ActionIcon } from '../../components/ActionIcon';
 import { ProfilePluginToggle } from '../plugins/ProfilePluginToggle';

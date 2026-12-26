@@ -16,7 +16,7 @@ it('counts what a native history share could carry only for a group the scope co
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; topologyCoverageGrants?: unknown } }) =>
       where.runtimeBindingId !== 'runtime-fixture' || where.topologyCoverageGrants ? [] : [{ id: 'group-fixture',
         chatId: 'owned@g.us', displayName: 'Fixture group', communityMetadata: null,
-        chatProfiles: [{ botProfileId: 'scope-root', botProfile: { id: 'scope-root', name: 'Fixture', kind: 'GROUP_BUNDLE' } }] }]) }
+        coverage: [{ botProfileId: 'scope-root', botProfile: { id: 'scope-root', name: 'Fixture', kind: 'GROUP_BUNDLE' } }] }]) }
   };
   const groupHistoryShareCandidates = vi.fn(async () => [{ message: { messageType: 'chat', hasMedia: false, bodyText: 'hello' }, viewOnce: null }]);
   const capabilities = createPluginConsoleArchive({

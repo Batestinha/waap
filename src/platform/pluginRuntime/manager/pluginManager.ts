@@ -2673,35 +2673,6 @@ export class PluginManager {
     return lineage;
   }
 
-  private async resolveCommunityInheritanceScopes(profileId: string): Promise<string[]> {
-    const scopeGroups = this.db.chatProfile as PrismaClient['chatProfile'] | undefined;
-    if (!scopeGroups) {
-      return [];
-    }
-
-    const links = await scopeGroups.findMany({
-      where: { botProfileId: profileId, botProfile: { whatsAppAccountId: this.whatsAppAccountId }, group: { runtimeBindingId: this.runtimeBindingId } },
-      take: 2,
-      orderBy: { id: 'asc' },
-      select: { groupId: true }
-    });
-    if (links.length !== 1) {
-      return [];
-    }
-    const inheritedLinks = await scopeGroups.findMany({
-      where: {
-        groupId: links[0]!.groupId,
-        inheritedFromCommunityGroupId: { not: null },
-        botProfile: {
-          whatsAppAccountId: this.whatsAppAccountId
-        }
-      },
-      select: { botProfileId: true },
-      orderBy: { id: 'asc' }
-    });
-    return unique(inheritedLinks.map((link) => link.botProfileId));
-  }
-
   private async validateEffectiveConfig(
     manifest: PluginManifest,
     pluginId: string,

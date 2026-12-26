@@ -35,10 +35,10 @@ async function communityGroupWidForProfile(input: {
     where: {
       runtimeBindingId: input.runtimeBindingId, standsAside: false, whatsAppDeparture: null,
       topologyCoverageGrants: { some: { enabled: true } },
-      chatProfiles: {
+      coverage: {
         some: {
           botProfileId: input.profileId,
-          directlyAttached: true
+          origin: 'ROOT'
         }
       }
     },
@@ -51,7 +51,7 @@ async function communityGroupWidForProfile(input: {
   const scopedCommunityGroup = await input.db.groupRegistry.findFirst({
     where: {
       runtimeBindingId: input.runtimeBindingId, standsAside: false, whatsAppDeparture: null,
-      chatProfiles: {
+      coverage: {
         some: { botProfileId: input.profileId }
       },
       communityMetadata: {

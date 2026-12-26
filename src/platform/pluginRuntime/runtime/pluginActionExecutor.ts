@@ -78,7 +78,7 @@ export interface PluginActionExecutorDeps {
   /** Core API 0.3.36: records access restrictions requested by `access.*` actions. */
   accessRestrictions?: Pick<import('../../governance/access/accessRestrictionService').AccessRestrictionService, 'restrict' | 'release'> | undefined;
   outbox?: OutboxService | undefined;
-  groups: Pick<GroupManager, 'attach' | 'registerLinkedCommunityChild' | 'setGroupSubject'>;
+  groups: Pick<GroupManager, 'registerCandidate' | 'registerLinkedCommunityChild' | 'setGroupSubject'>;
   identityAddresses: Pick<
     IdentityAddressService,
     | 'resolveStableIdentity'
@@ -1071,7 +1071,7 @@ export class PluginActionExecutor {
           );
         } catch (error) {
           if (isTransportCommunitySubgroupCandidateCreationError(error)) {
-            await this.deps.groups.attach(
+            await this.deps.groups.registerCandidate(
               input.unitId,
               error.created.chatId,
               error.created.title
@@ -1079,14 +1079,14 @@ export class PluginActionExecutor {
           }
           throw error;
         }
-        await this.deps.groups.attach(input.unitId, candidate.chatId, candidate.title);
+        await this.deps.groups.registerCandidate(input.unitId, candidate.chatId, candidate.title);
         const linked = await reconcileAndLinkRequiredCommunitySubgroupCreator({
           transport: this.deps.transport,
           identityAddresses: this.deps.identityAddresses,
           created: candidate,
           parentCommunityWid: action.parentCommunityWid,
           checkpoint: async (created) => {
-            await this.deps.groups.attach(input.unitId, created.chatId, created.title);
+            await this.deps.groups.registerCandidate(input.unitId, created.chatId, created.title);
           }
         });
         candidate = { ...candidate, ...linked.created };

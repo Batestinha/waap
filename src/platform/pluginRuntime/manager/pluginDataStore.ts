@@ -59,12 +59,8 @@ export class PrismaPluginDataStore implements PluginDataStore {
     if (!this.accountBinding) {
       return undefined;
     }
-    const links = await this.db.chatProfile.findMany({
-      where: { botProfile: { whatsAppAccountId: this.accountBinding.whatsAppAccountId } },
-      select: { group: { select: { chatId: true } } }
-    });
-    const memberships = await this.db.unitChat.findMany({
-      where: { chatId: { in: links.map(link => link.group.chatId) } },
+    const memberships = await this.db.unitCoverage.findMany({
+      where: { group: { binding: { whatsAppAccountId: this.accountBinding.whatsAppAccountId } } },
       select: { unitId: true }, distinct: ['unitId'], orderBy: { unitId: 'asc' }
     });
     return memberships.map(row => row.unitId);

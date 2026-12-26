@@ -19,8 +19,8 @@ export async function serving(tx: Pick<Tx, 'bot' | 'unitAuthority'>, unitId: str
   }) };
 }
 
-// Flush inside the transaction for readers that need the compatibility rows
-// immediately. Deferred DB triggers also cover writers outside this service.
+// Validate the unit and update its work ledger before reading within the transaction.
+// Deferred triggers also cover writers outside this service.
 export async function projectUnit(tx: Tx, unitId: string, invalidate = true) {
   await tx.$executeRaw`SELECT waap_project_unit(${unitId})`;
   if (invalidate) {
@@ -35,7 +35,7 @@ export async function chatPool(db: AuthorityReader, chatId: string) {
   if (!db.unitAuthority || !db.bot || !db.unitChat) return null;
   const chat = await db.unitChat.findUnique({ where: { chatId }, select: { unitId: true } });
   const pool = chat ? await serving({ bot: db.bot, unitAuthority: db.unitAuthority }, chat.unitId) : null;
-  // A paused owner still owns the chat. Never fall through to legacy profiles.
+  // A paused owner still owns the chat.
   return pool && !activeUnit(pool.owner) ? { ...pool, members: [] } : pool;
 }
 

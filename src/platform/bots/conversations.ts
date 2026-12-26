@@ -68,14 +68,14 @@ export async function dispatchConversation(input: {
       return { unitId: row.unitId, profileId: input.groupProfile, ordinary: [] as string[],
         environment: row.unit.kind === 'COMMUNITY' ? 'community' as const : 'group' as const };
     }
-    const route = self ? await db.botRoute.findUnique({ where: { botId_surface: { botId, surface: 'self' } } }) : null;
+    const route = self ? await db.botUnitSurface.findUnique({ where: { botId_surface: { botId, surface: 'self' } } }) : null;
     if (self) {
       if (!route) return;
       const units = await db.unit.findMany({ where: { ownerBotId: botId, kind: 'BOT' }, take: 2 });
       return units.length === 1 ? { profileId: route.profileId, unitId: units[0]!.id,
         ordinary: route.ordinarySelfPlugins, environment: 'self' as const } : undefined;
     }
-    const explicit = await db.privateChatProfile.findMany({ where: { runtimeBindingId: input.bindingId, identityId: actorId } });
+    const explicit = await db.personalAccess.findMany({ where: { runtimeBindingId: input.bindingId, identityId: actorId } });
     if (explicit.some(item => !item.botProfileId)) return;
     input.contexts.invalidate(actorId);
     const contexts = await input.contexts.contextsFor(actorId);

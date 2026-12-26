@@ -5,7 +5,7 @@ import { archiveMemberReader } from '../src/platform/chatArchive/archiveMemberRe
 const provider = { pluginId: 'vendor.archive', hostContracts: [{ contract: 'host.chat-archive.access.v1', serviceId: 'archive' }] };
 const group = (chatId: string, member: boolean, hidden: boolean | null = false) => ({
   chatId, participantSyncStatus: 'success', participantsSyncedAt: new Date(), communityMetadata: { isHidden: hidden, visibilityObservedAt: new Date() as Date | null },
-  chatProfiles: [{ botProfileId: 'profile', directlyAttached: true }], accessRecords: member ? [{ id: 'm' }] : []
+  coverage: [{ botProfileId: 'profile', directlyAttached: true }], accessRecords: member ? [{ id: 'm' }] : []
 });
 
 function fixture(groups: ReturnType<typeof group>[], manifests = [provider], enabled = true,
@@ -43,9 +43,9 @@ describe('archive membership', () => {
 
   it('bounds a provider answer to the authorized unit, active profile and visibility evidence', async () => {
     const disabled = group('disabled', false);
-    disabled.chatProfiles[0]!.botProfileId = 'other';
+    disabled.coverage[0]!.botProfileId = 'other';
     const ambiguous = group('ambiguous', false);
-    ambiguous.chatProfiles.push({ botProfileId: 'duplicate', directlyAttached: true });
+    ambiguous.coverage.push({ botProfileId: 'duplicate', directlyAttached: true });
     const h = fixture([group('own', true), group('shared', false), group('hidden', false, true),
       group('private', true, true), group('unknown', false, null), ambiguous, disabled]);
     expect(await h.read(['member'], 'unit')).toEqual(new Set(['own', 'shared', 'private']));

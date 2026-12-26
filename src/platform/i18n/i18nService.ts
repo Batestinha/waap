@@ -161,10 +161,10 @@ export class I18nService {
 
   private readonly profileOwners = new Map<string, { account: string; at: number }>();
 
-  /** Bot Profiles v2: the profile behind a unit a caller named; until then a scope is its own profile. */
+  /** Missing unit responsibility falls back to the installation language. */
   private async profileScope(unitId: string | undefined, chatId?: string | undefined): Promise<string | undefined> {
     if (!unitId || !this.options.profileForUnit) return unitId;
-    return (await this.options.profileForUnit(unitId, chatId)) ?? unitId;
+    return (await this.options.profileForUnit(unitId, chatId)) ?? undefined;
   }
 
   private async withProfileScope(input: LocaleResolutionContext): Promise<LocaleResolutionContext> {

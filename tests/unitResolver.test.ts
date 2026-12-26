@@ -6,7 +6,7 @@ import { PluginScopeResolver } from '../src/platform/pluginRuntime/runtime/plugi
 import { withUnitClockContext } from '../src/platform/governance/scopes/unitClockContext';
 
 interface Group { runtimeBindingId: string; chatId: string; enrollmentStatus: EnrollmentStatus; standsAside?: boolean; managementMode?: 'MANAGE' | 'OBSERVE';
-  chatProfiles: Array<{ id: string; botProfileId: string; directlyAttached: boolean }> }
+  coverage: Array<{ id: string; botProfileId: string; directlyAttached: boolean }> }
 
 function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: string; rootChatId: string | null; chats: string[] }> }) {
   const unitChats = (input.units ?? []).flatMap((unit) => unit.chats.map((chatId, index) => ({ unitId: unit.id, chatId, createdAt: new Date(index * 1000) })));
@@ -21,12 +21,12 @@ function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: stri
         const group = input.groups.find((candidate) => candidate.runtimeBindingId === key.runtimeBindingId && candidate.chatId === key.chatId);
         return group ? { id: `${group.runtimeBindingId}:${group.chatId}`, chatId: group.chatId, displayName: `Group ${group.chatId}`,
           enrollmentStatus: group.enrollmentStatus, managementMode: group.managementMode ?? 'OBSERVE', standsAside: group.standsAside ?? false,
-          chatProfiles: [...group.chatProfiles].sort((a, b) => a.id.localeCompare(b.id)) } : null;
+          coverage: [...group.coverage].sort((a, b) => a.id.localeCompare(b.id)) } : null;
       }),
       findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) => input.groups
         .filter((group) => group.runtimeBindingId === where.runtimeBindingId && group.enrollmentStatus === EnrollmentStatus.ENROLLED && !group.standsAside)
         .sort((a, b) => a.chatId.localeCompare(b.chatId))
-        .map((group) => ({ chatId: group.chatId, chatProfiles: [...group.chatProfiles].sort((a, b) => a.id.localeCompare(b.id)) }))),
+        .map((group) => ({ chatId: group.chatId, coverage: [...group.coverage].sort((a, b) => a.id.localeCompare(b.id)) }))),
       findFirst: vi.fn(async ({ where }: { where: { id: string; runtimeBindingId: string } }) => {
         const group = input.groups.find((candidate) => `${candidate.runtimeBindingId}:${candidate.chatId}` === where.id && candidate.runtimeBindingId === where.runtimeBindingId);
         return group ? { chatId: group.chatId } : null;
@@ -44,10 +44,22 @@ function fakeDb(input: { v2?: boolean; groups: Group[]; units?: Array<{ id: stri
         return unit ? { id: unit.id, name: `Unit ${unit.id}`, rootChatId: unit.rootChatId, chats: unitChats.filter((row) => row.unitId === unit.id) } : null;
       })
     },
-    chatProfile: {
-      findMany: vi.fn(async ({ where }: { where: { botProfileId: string; group: { runtimeBindingId: string } } }) => input.groups
-        .filter((group) => group.runtimeBindingId === where.group.runtimeBindingId && group.enrollmentStatus === EnrollmentStatus.ENROLLED && !group.standsAside)
-        .flatMap((group) => group.chatProfiles.filter((link) => link.botProfileId === where.botProfileId).map(() => ({ group: { chatId: group.chatId } }))))
+    unitAuthority: { findUnique: async ({ where }: { where: { unitId: string } }) => {
+      const chats = unitChats.filter(c => c.unitId === where.unitId);
+      const members = input.groups.filter(g => chats.some(c => c.chatId === g.chatId) && !g.standsAside && g.enrollmentStatus === 'ENROLLED');
+      if (!members.length) return null;
+      return { crewId: 'crew', defaultProfileId: members[0]!.coverage[0]!.botProfileId,
+        specialists: members.map(g => ({ botId: g.runtimeBindingId, profileId: g.coverage[0]!.botProfileId })) };
+    } },
+    bot: { findMany: async () => [...new Set(input.groups.map(g => g.runtimeBindingId))].map(id => ({ id, account: { runtimeBinding: { id } } })) },
+    unitCoverage: {
+      findFirst: async ({ where }: { where: { group: { runtimeBindingId: string; chatId: string } } }) =>
+        unitChats.some(c => c.chatId === where.group.chatId) ? input.groups.find(g => g.runtimeBindingId === where.group.runtimeBindingId &&
+          g.chatId === where.group.chatId && !g.standsAside && g.enrollmentStatus === 'ENROLLED')?.coverage[0] : null,
+      findMany: async ({ where }: { where: { group: { runtimeBindingId: string } } }) => input.groups
+        .filter(g => g.runtimeBindingId === where.group.runtimeBindingId && !g.standsAside && g.enrollmentStatus === 'ENROLLED')
+        .flatMap(g => (input.units ?? []).filter(u => u.chats.includes(g.chatId)).map(u => ({
+          unitId: u.id, unit: { name: 'Unit ' + u.id }, rootChatId: u.rootChatId, group: g, botProfileId: g.coverage[0]!.botProfileId })))
     }
   };
 }
@@ -58,7 +70,7 @@ const link = (id: string, botProfileId: string, directlyAttached = true) => ({ i
 describe('unit resolver', () => {
   it.each([undefined, false, true])('uses unit membership regardless of the previous switch (%s)', async mode => {
     const db = fakeDb({ ...(mode === undefined ? {} : { v2: mode }),
-      groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a','settings')] }],
+      groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled, coverage: [link('a','settings')] }],
       units: [{ id: 'community', rootChatId: 'g1@g.us', chats: ['g1@g.us'] }] });
     const resolver = new UnitResolver(db as never, 'mag');
     expect(await resolver.unitForChat('g1@g.us')).toBe('community');
@@ -70,10 +82,10 @@ describe('unit resolver', () => {
     const db = fakeDb({
       v2: true,
       groups: [
-        { runtimeBindingId: 'mag', chatId: 'root@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a', 'walking')] },
-        { runtimeBindingId: 'mag', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('b', 'group5')] },
-        { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('c', 'giz-profile')] },
-        { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, standsAside: true, chatProfiles: [link('d', 'walking')] }
+        { runtimeBindingId: 'mag', chatId: 'root@g.us', enrollmentStatus: enrolled, coverage: [link('a', 'walking')] },
+        { runtimeBindingId: 'mag', chatId: 'g5@g.us', enrollmentStatus: enrolled, coverage: [link('b', 'walking')] },
+        { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, coverage: [link('c', 'giz-profile')] },
+        { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, standsAside: true, coverage: [link('d', 'walking')] }
       ],
       units: [{ id: 'unit-walking', rootChatId: 'root@g.us', chats: ['root@g.us', 'g5@g.us'] }]
     });
@@ -81,7 +93,7 @@ describe('unit resolver', () => {
     const giz = new UnitResolver(db as never, 'giz');
     expect(await mag.unitForChat('g5@g.us')).toBe('unit-walking');
     expect(await giz.unitForChat('g5@g.us')).toBe('unit-walking');
-    expect(await mag.profileForUnit('unit-walking', 'g5@g.us')).toBe('group5');
+    expect(await mag.profileForUnit('unit-walking', 'g5@g.us')).toBe('walking');
     expect(await mag.profileForUnit('unit-walking')).toBe('walking');
     // GIZ stands aside in the root, so the unit's profile for it is the one it uses in group 5.
     expect(await giz.profileForUnit('unit-walking')).toBe('giz-profile');
@@ -90,22 +102,15 @@ describe('unit resolver', () => {
     expect(await mag.profileForUnit('unknown-unit')).toBeNull();
   });
 
-  it('prefers a direct choice over a profile Community Governor derived for the chat', async () => {
-    const db = fakeDb({ groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled,
-      chatProfiles: [link('a', 'derived', false), link('b', 'chosen', true)] }] });
-    expect(await new UnitResolver(db as never, 'mag').profileForChat('g1@g.us')).toBe('chosen');
-  });
-
-  it.each([true, false])('fails closed on conflicting profile links (direct %s)', async directlyAttached => {
-    const db = fakeDb({ groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled,
-      chatProfiles: [link('a', 'one', directlyAttached), link('b', 'two', directlyAttached)] }] });
+  it('never routes an enrolled but unassigned group', async () => {
+    const db = fakeDb({ groups: [{ runtimeBindingId: 'mag', chatId: 'g1@g.us', enrollmentStatus: enrolled, coverage: [] }] });
     expect(await new UnitResolver(db as never, 'mag').profileForChat('g1@g.us')).toBeNull();
   });
 
   it('gives no profile in a group the bot left or stands aside in', async () => {
     const db = fakeDb({ groups: [
-      { runtimeBindingId: 'mag', chatId: 'left@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED, chatProfiles: [link('a', 'p')] },
-      { runtimeBindingId: 'mag', chatId: 'aside@g.us', enrollmentStatus: enrolled, standsAside: true, chatProfiles: [link('b', 'p')] }
+      { runtimeBindingId: 'mag', chatId: 'left@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED, coverage: [link('a', 'p')] },
+      { runtimeBindingId: 'mag', chatId: 'aside@g.us', enrollmentStatus: enrolled, standsAside: true, coverage: [link('b', 'p')] }
     ] });
     const resolver = new UnitResolver(db as never, 'mag');
     expect(await resolver.profileForChat('left@g.us')).toBeNull();
@@ -123,7 +128,7 @@ describe('plugin scope settings', () => {
     clockFor: vi.fn(async () => ({}) as never),
     listEnabledProfiles: vi.fn(async () => [
       { profileId: 'walking', kind: 'GROUP_BUNDLE' as never, name: 'Walking club' },
-      { profileId: 'group5', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
+      { profileId: 'walking', kind: 'SINGLE_GROUP' as never, name: 'Group 5' }
     ])
   });
 
@@ -131,10 +136,10 @@ describe('plugin scope settings', () => {
     const db = fakeDb({
       v2: true,
       groups: [
-        { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a', 'walking')] },
-        { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('b', 'group5')] },
-        { runtimeBindingId: 'giz', chatId: 'solo@g.us', enrollmentStatus: enrolled, chatProfiles: [link('c', 'walking')] },
-        { runtimeBindingId: 'giz', chatId: 'off@g.us', enrollmentStatus: enrolled, chatProfiles: [link('d', 'other')] }
+        { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, coverage: [link('a', 'walking')] },
+        { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, coverage: [link('b', 'walking')] },
+        { runtimeBindingId: 'giz', chatId: 'solo@g.us', enrollmentStatus: enrolled, coverage: [link('c', 'walking')] },
+        { runtimeBindingId: 'giz', chatId: 'off@g.us', enrollmentStatus: enrolled, coverage: [link('d', 'other')] }
       ],
       units: [
         { id: 'unit-walking', rootChatId: 'root@g.us', chats: ['root@g.us', 'g5@g.us'] },
@@ -144,8 +149,8 @@ describe('plugin scope settings', () => {
     });
     const scoped = new PluginUnitSettings(new UnitResolver(db as never, 'giz'), settings());
     expect(await scoped.listEnabledUnits('p')).toEqual([
-      { unitId: 'unit-walking', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-walking' },
-      { unitId: 'unit-solo', profileId: 'walking', kind: 'GROUP_BUNDLE', name: 'Unit unit-solo' }
+      { unitId: 'unit-walking', profileId: 'walking', kind: 'SINGLE_GROUP', name: 'Unit unit-walking' },
+      { unitId: 'unit-solo', profileId: 'walking', kind: 'SINGLE_GROUP', name: 'Unit unit-solo' }
     ]);
   });
 
@@ -153,8 +158,8 @@ describe('plugin scope settings', () => {
     const db = fakeDb({
       v2: true,
       groups: [
-        { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a', 'walking')] },
-        { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('b', 'group5')] }
+        { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, coverage: [link('a', 'walking')] },
+        { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, coverage: [link('b', 'walking')] }
       ],
       units: [{ id: 'unit-walking', rootChatId: 'root@g.us', chats: ['root@g.us', 'g5@g.us'] }]
     });
@@ -162,9 +167,9 @@ describe('plugin scope settings', () => {
     const scoped = new PluginUnitSettings(new UnitResolver(db as never, 'giz'), profiles);
     expect(await scoped.resolveConfig('p', 'unit-walking')).toEqual({ config: { profile: 'walking' } });
     expect(await withUnitClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.resolveConfig('p', 'unit-walking')))
-      .toEqual({ config: { profile: 'group5' } });
+      .toEqual({ config: { profile: 'walking' } });
     await withUnitClockContext({ unitId: 'unit-walking', groupWid: 'g5@g.us' }, () => scoped.setConfig('p', 'unit-walking', { b: 2 }));
-    expect(profiles.configure).toHaveBeenCalledWith('p', 'group5', { profile: 'group5', b: 2 });
+    expect(profiles.configure).toHaveBeenCalledWith('p', 'walking', { profile: 'walking', b: 2 });
   });
 
   it('treats a unit the bot does not act in as plugin off and unconfigured', async () => {
@@ -212,11 +217,11 @@ describe('plugin scope resolver with Bot Profiles v2', () => {
   const walking = () => fakeDb({
     v2: true,
     groups: [
-      { runtimeBindingId: 'mag', chatId: 'root@g.us', enrollmentStatus: enrolled, chatProfiles: [link('a', 'walking')] },
-      { runtimeBindingId: 'mag', chatId: 'g5@g.us', enrollmentStatus: enrolled, managementMode: 'MANAGE', chatProfiles: [link('b', 'group5')] },
-      { runtimeBindingId: 'mag', chatId: 'old@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED, chatProfiles: [link('e', 'walking')] },
-      { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, chatProfiles: [link('c', 'giz-profile')] },
-      { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, standsAside: true, chatProfiles: [link('d', 'walking')] }
+      { runtimeBindingId: 'mag', chatId: 'root@g.us', enrollmentStatus: enrolled, coverage: [link('a', 'walking')] },
+      { runtimeBindingId: 'mag', chatId: 'g5@g.us', enrollmentStatus: enrolled, managementMode: 'MANAGE', coverage: [link('b', 'walking')] },
+      { runtimeBindingId: 'mag', chatId: 'old@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED, coverage: [link('e', 'walking')] },
+      { runtimeBindingId: 'giz', chatId: 'g5@g.us', enrollmentStatus: enrolled, coverage: [link('c', 'giz-profile')] },
+      { runtimeBindingId: 'giz', chatId: 'root@g.us', enrollmentStatus: enrolled, standsAside: true, coverage: [link('d', 'walking')] }
     ],
     units: [{ id: 'unit-walking', rootChatId: 'root@g.us', chats: ['root@g.us', 'g5@g.us', 'old@g.us'] }]
   });
@@ -225,7 +230,7 @@ describe('plugin scope resolver with Bot Profiles v2', () => {
     const db = walking();
     const mag = new PluginScopeResolver(db as never, 'acct-mag', 'mag');
     const giz = new PluginScopeResolver(db as never, 'acct-giz', 'giz');
-    expect(await mag.resolveGroupScopes('g5@g.us')).toEqual([expect.objectContaining({ unitId: 'unit-walking', botProfileId: 'group5', groupWid: 'g5@g.us', managementMode: 'MANAGE' })]);
+    expect(await mag.resolveGroupScopes('g5@g.us')).toEqual([expect.objectContaining({ unitId: 'unit-walking', botProfileId: 'walking', groupWid: 'g5@g.us', managementMode: 'MANAGE' })]);
     expect(await giz.resolveGroupScopes('g5@g.us')).toEqual([expect.objectContaining({ unitId: 'unit-walking', botProfileId: 'giz-profile' })]);
     expect(await giz.resolveGroupScopes('root@g.us')).toEqual([]);
     expect(await mag.resolveGroupScopes('old@g.us')).toEqual([]);
@@ -235,7 +240,6 @@ describe('plugin scope resolver with Bot Profiles v2', () => {
   it('layers no inherited scopes and treats the unit as its own member collection', async () => {
     const mag = new PluginScopeResolver(walking() as never, 'acct-mag', 'mag');
     expect(await mag.resolveEffectiveUnitIds('unit-walking')).toEqual(['unit-walking']);
-    expect(await mag.resolveCommunityInheritanceScopesForUnit('unit-walking')).toEqual([]);
     expect(await mag.memberUnitFor('unit-walking', async () => true)).toEqual({ id: 'unit-walking', name: 'Unit unit-walking' });
   });
 
@@ -249,6 +253,6 @@ describe('plugin scope resolver with Bot Profiles v2', () => {
     expect(await mag.coversGroup('unit-walking', undefined, 'g5@g.us')).toBe(true);
     expect(await mag.coversGroup('unit-walking', 'mag:g5@g.us')).toBe(true);
     expect(await giz.coversGroup('unit-walking', undefined, 'root@g.us')).toBe(false);
-    expect(await mag.coversGroup('group5', undefined, 'g5@g.us')).toBe(false);
+    expect(await mag.coversGroup('unrelated', undefined, 'g5@g.us')).toBe(false);
   });
 });

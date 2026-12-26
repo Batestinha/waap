@@ -539,7 +539,7 @@ export class HelpCommand {
           chatId: context.message.chatId
         }
       },
-      include: { chatProfiles: { take: 2, orderBy: { id: 'asc' } } }
+      include: { coverage: { take: 2, orderBy: { id: 'asc' } } }
     });
 
     if (!group || group.enrollmentStatus !== EnrollmentStatus.ENROLLED) {
@@ -560,7 +560,7 @@ export class HelpCommand {
     await this.rememberGroupCaller(context);
 
     const unitId = context.unitId
-      ?? (group.chatProfiles.length === 1 ? group.chatProfiles[0]?.botProfileId : undefined);
+      ?? (group.coverage.length === 1 ? group.coverage[0]?.unitId : undefined);
     const groupId = context.groupId ?? group.id;
     const groupWid = context.groupWid ?? group.chatId;
     const classification = await this.classifyActor(context, actor, {

@@ -706,18 +706,6 @@ function groupsModule(): OperatorConsoleModule {
           ...(request.body as Record<string, unknown> | undefined)
         })
       );
-      server.post('/api/v1/groups/:chatId/scopes/:profileId', async (request) =>
-        deps.operations.attachGroupScope({
-          ...(request.params as { chatId: string; profileId: string }),
-          ...(request.body as Record<string, unknown> | undefined)
-        })
-      );
-      server.delete('/api/v1/groups/:chatId/scopes/:profileId', async (request) =>
-        deps.operations.detachGroupScope({
-          ...(request.params as { chatId: string; profileId: string }),
-          ...(request.query as { runtimeBindingId?: string | undefined })
-        })
-      );
       server.patch('/api/v1/groups/:chatId/settings', async (request) =>
         deps.operations.updateWhatsappGroupSettings({
           ...(request.params as { chatId: string }),

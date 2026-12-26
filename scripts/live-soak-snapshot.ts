@@ -22,7 +22,7 @@ async function main(): Promise<void> {
       waMessagesFromMe: await db.waMessage.count({ where: { fromMe: true } }),
       waMessagesFromOthers: await db.waMessage.count({ where: { fromMe: false } }),
       groupRegistry: await db.groupRegistry.count(),
-      scopeGroups: await db.chatProfile.count(),
+      coveredGroups: await db.unitCoverage.count(),
       flowPrompts: await db.flowPrompt.count(),
       jobRecords: await db.jobRecord.count()
     };

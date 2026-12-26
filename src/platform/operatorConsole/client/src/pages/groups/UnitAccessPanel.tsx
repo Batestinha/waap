@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { Button, ComboBox, ConfirmAction, Input, Space } from '#ui';
 import { Section, EntryRow, ComboRow, SettingRow } from '../../components/modern';
-import type { Directory } from '../runtime/CrewRuleEditor';
+import type { Directory } from '../runtime/botLibrary';
 
 type Unit = Directory['units']['managed'][number];
 type Props = {

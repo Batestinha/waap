@@ -173,7 +173,7 @@ export class PluginConsoleGroupDirectory {
       where: { runtimeBindingId: context.runtimeBindingId, enrollmentStatus: EnrollmentStatus.ENROLLED, standsAside: false, chatId: { in: chatIds } },
       include: {
         communityMetadata: true,
-        chatProfiles: {
+        coverage: {
           orderBy: { id: 'asc' },
           include: {
             botProfile: {

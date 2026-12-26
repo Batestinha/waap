@@ -167,8 +167,8 @@ export interface ScopeGroupSummary {
   displayName: string;
   enrollmentStatus: EnrollmentStatus;
   managementMode: ManagementMode;
-  directlyAttached: boolean;
-  inheritedFromCommunityGroupId?: string | null | undefined;
+  origin: string;
+  rootChatId?: string | null | undefined;
 }
 
 export interface ScopeChildSummary {
@@ -478,8 +478,8 @@ export class ScopeManager {
           displayName: link.group.displayName,
           enrollmentStatus: link.group.enrollmentStatus,
           managementMode: link.group.enrollmentStatus === 'ENROLLED' ? ('MANAGE' as const) : ('OBSERVE' as const),
-          directlyAttached: link.directlyAttached,
-          inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId
+          origin: link.origin,
+          rootChatId: link.rootChatId
         }))
         .sort(compareGroups)
     };
@@ -688,7 +688,6 @@ export class ScopeManager {
     }
 
     await this.db.$transaction(async (tx) => {
-      await tx.chatProfile.deleteMany({ where: { botProfileId: { in: profileIds } } });
       await tx.pluginInstance.deleteMany({ where: { botProfileId: { in: profileIds } } });
       await tx.pluginIdentityConfig.deleteMany({ where: { botProfileId: { in: profileIds } } });
       await tx.languagePackInstallation.deleteMany({
@@ -759,7 +758,7 @@ export class ScopeManager {
       localePreferences,
     ] = await Promise.all([
       this.db.botProfile.count({ where: { parentProfileId: { in: profileIds } } }),
-      this.db.chatProfile.count({ where: { botProfileId: { in: profileIds } } }),
+      this.db.unitCoverage.count({ where: { botProfileId: { in: profileIds } } }),
       this.db.pluginInstance.count({ where: { botProfileId: { in: profileIds } } }),
       this.db.pluginIdentityConfig.count({ where: { botProfileId: { in: profileIds } } }),
       this.db.languagePackInstallation.count({
@@ -812,7 +811,7 @@ export class ScopeManager {
 
   private async unitIdsForProfile(profileId: string): Promise<string[]> {
     const groups = await this.db.groupRegistry.findMany({
-      where: { binding: { whatsAppAccountId: this.whatsAppAccountId }, chatProfiles: { some: { botProfileId: profileId } } },
+      where: { binding: { whatsAppAccountId: this.whatsAppAccountId }, coverage: { some: { botProfileId: profileId } } },
       select: { chatId: true }
     });
     const units = await this.db.unitChat.findMany({
@@ -979,8 +978,8 @@ function toDumpGroup(link: ScopeDumpRecord['chats'][number]): ScopeDumpGroupSumm
     displayName: group.displayName,
     enrollmentStatus: group.enrollmentStatus,
     managementMode: group.enrollmentStatus === 'ENROLLED' ? 'MANAGE' : 'OBSERVE',
-    directlyAttached: link.directlyAttached,
-    inheritedFromCommunityGroupId: link.inheritedFromCommunityGroupId,
+    origin: link.origin,
+    rootChatId: link.rootChatId,
     createdAt: group.createdAt,
     updatedAt: group.updatedAt,
     communityMetadata: group.communityMetadata ? {

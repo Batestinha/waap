@@ -1,11 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
 import { readCrews } from '../crews/crewRegistry';
 
-type Db = Pick<PrismaClient, 'chatProfile' | 'privateChatProfile' | 'runtimeBinding'> & Partial<Pick<PrismaClient, 'crewRoster' | 'botRoute' | 'crewProfileRule'>>;
+type Db = Pick<PrismaClient, 'unitCoverage' | 'personalAccess' | 'runtimeBinding'> & Partial<Pick<PrismaClient, 'crewRoster' | 'botUnitSurface'>>;
 
 export interface ProfileUsage {
   botProfileId: string;
-  crewRules?: number;
 
   /** Every bot that uses the profile, with the groups it uses it in and how many people have it privately. */
   bots: Array<{
@@ -22,17 +21,16 @@ export interface ProfileUsage {
 
 /** Bot Profiles v2: where a profile of the shared library is used, by any bot (the Bot Profiles page's "Used in"). */
 export async function profileUsage(db: Db, botProfileId: string): Promise<ProfileUsage> {
-  const [links, privateRows, routes, ruleCount] = await Promise.all([
-    db.chatProfile.findMany({
+  const [links, privateRows, routes] = await Promise.all([
+    db.unitCoverage.findMany({
       where: { botProfileId },
-      select: { directlyAttached: true, inheritedFromCommunityGroupId: true,
+      select: { origin: true,
         group: { select: { runtimeBindingId: true, chatId: true, displayName: true, enrollmentStatus: true, standsAside: true } } },
       orderBy: { id: 'asc' }
     }),
-    db.privateChatProfile.groupBy({ by: ['runtimeBindingId'], where: { botProfileId }, _count: { _all: true } }),
-    db.botRoute?.findMany({ where: { profileId: botProfileId }, select: { surface: true, inheritedCrewId: true,
+    db.personalAccess.groupBy({ by: ['runtimeBindingId'], where: { botProfileId }, _count: { _all: true } }),
+    db.botUnitSurface?.findMany({ where: { profileId: botProfileId }, select: { surface: true,
       bot: { select: { account: { select: { runtimeBinding: { select: { id: true } } } } } } } }) ?? [],
-    db.crewProfileRule?.count({ where: { profileId: botProfileId } }) ?? 0
   ]);
   const bindingIds = [...new Set([...links.map((link) => link.group.runtimeBindingId), ...privateRows.map((row) => row.runtimeBindingId),
     ...routes.flatMap(r => r.bot.account.runtimeBinding?.id ? [r.bot.account.runtimeBinding.id] : [])])];
@@ -47,7 +45,7 @@ export async function profileUsage(db: Db, botProfileId: string): Promise<Profil
     return crew ? { crewId: crew.id, standing: crew.employerBindingId === bindingId ? 'employer' : 'worker' } : { crewId: bindingId, standing: 'solo' };
   };
   return {
-    botProfileId, ...(ruleCount ? { crewRules: ruleCount } : {}),
+    botProfileId,
 
     bots: bindingIds.map((bindingId) => ({
       bindingId,
@@ -56,12 +54,12 @@ export async function profileUsage(db: Db, botProfileId: string): Promise<Profil
       chats: links.filter((link) => link.group.runtimeBindingId === bindingId).map((link) => ({
         chatId: link.group.chatId,
         displayName: link.group.displayName ?? link.group.chatId,
-        direct: link.directlyAttached,
-        derived: link.inheritedFromCommunityGroupId !== null,
+        direct: link.origin === 'DIRECT' || link.origin === 'ROOT',
+        derived: link.origin.startsWith('GOVERNOR_'),
         acts: String(link.group.enrollmentStatus) === 'ENROLLED' && !link.group.standsAside
       })).sort((left, right) => left.displayName.localeCompare(right.displayName)),
       ...(routes.length ? { routes: routes.filter(r => r.bot.account.runtimeBinding?.id === bindingId)
-        .map(r => ({ surface: r.surface, inherited: !!r.inheritedCrewId })) } : {}),
+        .map(r => ({ surface: r.surface, inherited: false })) } : {}),
       privatePeople: peopleOf.get(bindingId) ?? 0
     })).sort((left, right) => left.name.localeCompare(right.name))
   };

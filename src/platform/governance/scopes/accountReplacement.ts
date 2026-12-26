@@ -262,13 +262,11 @@ export async function removeScopeCopy(db: PrismaClient, input: { copyUnitId: str
     db.botProfile.findUniqueOrThrow({ where: { id: input.intoUnitId }, select: { id: true, whatsAppAccountId: true } })
   ]);
   if (copy.whatsAppAccountId !== into.whatsAppAccountId) throw new Error('Move the original Bot Profile to the copy\'s account first.');
-  const copyGroups = await db.chatProfile.findMany({ where: { botProfileId: copy.id }, select: { groupId: true } });
-  const covered = await db.chatProfile.count({ where: { botProfileId: into.id, groupId: { in: copyGroups.map((row) => row.groupId) } } });
-  if (covered < copyGroups.length) throw new Error(`${copyGroups.length - covered} groups in the copy are missing from the original Bot Profile; attach them first.`);
+  if (await db.unitProfile.count({ where: { profileId: copy.id } }))
+    throw new Error('Retire a unit-owned profile through its unit.');
   await db.$transaction(async (tx) => {
     await tx.localePreference.deleteMany({ where: { subjectKind: 'PROFILE', subjectId: copy.id } });
     await tx.languagePackInstallation.deleteMany({ where: { scopeKind: 'PROFILE', subjectId: copy.id } });
-    await tx.chatProfile.deleteMany({ where: { botProfileId: copy.id } });
     await tx.botProfile.delete({ where: { id: copy.id } });
     await tx.auditLog.create({ data: { action: 'scope.copy_removed', targetJson: { copyUnitId: copy.id, intoUnitId: into.id } as Prisma.InputJsonValue,
       metadataJson: { actor: input.actor, reason: input.reason } } });

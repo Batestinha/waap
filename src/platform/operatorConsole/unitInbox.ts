@@ -97,8 +97,7 @@ export async function unitIndex(db: PrismaClient) {
           JOIN "GroupRegistry" g ON g.id=m."groupId" AND g."enrollmentStatus"='ENROLLED'
           JOIN "UnitChat" uc ON uc."chatId"=g."chatId" AND uc."unitId"=unit
           WHERE m.active AND m."sourceKind" IN ('MANAGED_GROUP_MEMBER','MANAGED_GROUP_ADMIN')
-        UNION SELECT p."unitId",c."runtimeBindingId",c."identityId",true
-          FROM "PrivateChatProfile" c JOIN "UnitProfile" p ON p."profileId"=c."botProfileId" WHERE c.origin='DIRECT'
+        UNION SELECT "unitId","runtimeBindingId","identityId",true FROM "PersonalAccess" WHERE "unitId" IS NOT NULL
         UNION SELECT "unitId","runtimeBindingId","identityId",true FROM "FlowSession"
           WHERE "unitId" IS NOT NULL AND ("conversationContext"='PRIVATE' OR "chatId" NOT LIKE '%@g.us')
         UNION SELECT "unitId","runtimeBindingId","identityId",true FROM "PrivateContextChoice" WHERE "unitId" IS NOT NULL

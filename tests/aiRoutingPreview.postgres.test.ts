@@ -20,6 +20,8 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
   let ownsBudget = false;
   afterAll(async () => {
     await db.assistantUnitPersonality.deleteMany({ where: { ownerBotId: owner } });
+    await db.unitAuthority.deleteMany({ where: { unitId: unit } });
+    await db.unitProfile.deleteMany({ where: { unitId: unit } });
     await db.unit.deleteMany({ where: { id: unit } });
     await db.bot.deleteMany({ where: { id: owner } });
     await db.botProfile.deleteMany({ where: { id: { in: [scope, parent] } } });
@@ -44,7 +46,9 @@ describe.skipIf(!url)('AI route preview in PostgreSQL', () => {
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: parent, enabled: true,
       configJson: { enabled: true, model: { provider: 'openai' } } } });
     await db.bot.create({ data: { id: owner, name: 'Test', whatsAppAccountId: account,
-      units: { create: { id: unit, kind: 'BOT', name: 'Self' } }, routes: { create: { surface: 'self', profileId: scope } } } });
+      units: { create: { id: unit, kind: 'BOT', name: 'Self' } } } });
+    await db.unitProfile.create({ data: { unitId: unit, profileId: scope } });
+    await db.unitAuthority.create({ data: { unitId: unit, soloBotId: owner, defaultProfileId: scope, selfChatEnabled: true } });
     const scoped = (direction = {}) => aiRoutingPreview(db, { runtimeBindingId: binding, profileId: scope, ...direction }, now);
     await expect(aiRoutingPreview(db, { runtimeBindingId: 'another-bot', profileId: scope })).rejects.toMatchObject({ statusCode: 404 });
     await expect(aiRoutingPreview(db, { profileId: scope })).rejects.toThrow('Choose a bot and a Bot Profile');

@@ -498,7 +498,7 @@ describe('operator console', () => {
         status: 'implemented'
       }),
       ...[
-        'group.list', 'group.discover', 'group.newScope', 'group.attach', 'group.detach',
+        'group.list', 'group.discover',
         'group.coveragePolicy', 'group.communityInherit'
       ].map((id) => expect.objectContaining({ id, commands: [], status: 'implemented' }))
     ]));
@@ -3141,7 +3141,7 @@ describe('operator console', () => {
     expect(app).toContain('Bot Profile (optional)');
     expect(modules).toContain('Groups & Communities');
     expect(modules).toContain('/api/v1/groups/:chatId/enrollment');
-    expect(modules).toContain('/api/v1/groups/:chatId/scopes/:profileId');
+    expect(modules).not.toContain('/api/v1/groups/:chatId/scopes/:profileId');
     expect(app).toContain("/api/v1/scopes");
     expect(app).toContain("/api/v1/scopes/detail");
     expect(app).toContain('WorkbenchLayout');
@@ -3969,17 +3969,17 @@ describe('operator console', () => {
       headers,
       payload: { mode: 'MANAGE', runtimeBindingId: 'binding-1' }
     })).statusCode).toBe(404);
-    await server.inject({
+    expect((await server.inject({
       method: 'POST',
       url: '/api/v1/groups/123%40g.us/scopes/scope-1',
       headers,
       payload: { runtimeBindingId: 'binding-1' }
-    });
-    await server.inject({
+    })).statusCode).toBe(404);
+    expect((await server.inject({
       method: 'DELETE',
       url: '/api/v1/groups/123%40g.us/scopes/scope-1?runtimeBindingId=binding-1',
       headers
-    });
+    })).statusCode).toBe(404);
     await server.close();
 
     expect(operations.updateGroupEnrollment).toHaveBeenCalledWith({
@@ -3988,16 +3988,8 @@ describe('operator console', () => {
       runtimeBindingId: 'binding-1'
     });
     expect(operations.updateGroupManagementMode).not.toHaveBeenCalled();
-    expect(operations.attachGroupScope).toHaveBeenCalledWith({
-      chatId: '123@g.us',
-      profileId: 'scope-1',
-      runtimeBindingId: 'binding-1'
-    });
-    expect(operations.detachGroupScope).toHaveBeenCalledWith({
-      chatId: '123@g.us',
-      profileId: 'scope-1',
-      runtimeBindingId: 'binding-1'
-    });
+    expect(operations.attachGroupScope).not.toHaveBeenCalled();
+    expect(operations.detachGroupScope).not.toHaveBeenCalled();
   });
 
   it('routes ordinary and community-child group creation through separate API endpoints', async () => {
@@ -4379,19 +4371,13 @@ describe('operator console', () => {
     const operations = new OperatorConsoleOperationsService({} as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'docker-local' }));
 
     await expect(operations.executeOperatorConsoleAction('group.newScope', { kind: 'TEAM', name: 'Ops' })).rejects.toMatchObject({
-      statusCode: 409
+      statusCode: 404
     });
 
     const fetchMock = vi.fn(async (url: URL) => {
       const urlText = String(url);
       const payload = urlText.includes('/internal/runtime/status')
         ? runtimeBridgeStatusFixture('docker-local', 'docker-local', 'docker-local')
-        : urlText.includes('/internal/admin/actions/group.attach')
-          ? {
-              ok: true,
-              actionId: 'group.attach',
-              result: { unitId: 'scope-1', chatId: '120363427548927966@g.us', attached: true, participantCount: 2 }
-            }
           : urlText.includes('/internal/admin/actions/chatArchive.replayNow')
             ? {
                 ok: true,
@@ -4471,10 +4457,7 @@ describe('operator console', () => {
       chatId: '120363427548927966@g.us',
       runtimeBindingId: 'docker-local',
       confirm: true
-    })).resolves.toMatchObject({
-      ok: true,
-      result: { attached: true, participantCount: 2 }
-    });
+    })).rejects.toMatchObject({ statusCode: 404 });
     await expect(runtimeOperations.executeOperatorConsoleAction('official.address-book-sync.backfill', {
       unitId: 'scope-1',
       runtimeBindingId: 'docker-local',
@@ -4516,19 +4499,7 @@ describe('operator console', () => {
         'x-wa-bot-admin-token': 'bridge-token'
       })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(4, new URL('http://localhost:3000/internal/admin/actions/group.attach'), expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({
-        unitId: 'scope-1',
-        chatId: '120363427548927966@g.us',
-        runtimeBindingId: 'docker-local',
-        confirm: true
-      }),
-      headers: expect.objectContaining({
-        'x-wa-bot-admin-token': 'bridge-token'
-      })
-    }));
-    expect(fetchMock).toHaveBeenNthCalledWith(6, new URL('http://localhost:3000/internal/admin/actions/official.address-book-sync.backfill'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(4, new URL('http://localhost:3000/internal/admin/actions/official.address-book-sync.backfill'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         mode: 'unknown-members',
@@ -4539,7 +4510,7 @@ describe('operator console', () => {
         'x-wa-bot-admin-token': 'bridge-token'
       })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/whatsapp.account.displayName.set'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(6, new URL('http://localhost:3000/internal/admin/actions/whatsapp.account.displayName.set'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         displayName: 'Bot Platform'
@@ -4548,7 +4519,7 @@ describe('operator console', () => {
         'x-wa-bot-admin-token': 'bridge-token'
       })
     }));
-    expect(fetchMock).toHaveBeenNthCalledWith(10, new URL('http://localhost:3000/internal/admin/actions/chatArchive.delete'), expect.objectContaining({
+    expect(fetchMock).toHaveBeenNthCalledWith(8, new URL('http://localhost:3000/internal/admin/actions/chatArchive.delete'), expect.objectContaining({
       method: 'POST',
       body: JSON.stringify({
         chatId: '120363427548927966@g.us'
@@ -4793,7 +4764,7 @@ describe('operator console', () => {
             enrollmentStatus: 'ENROLLED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            chatProfiles: [{ botProfile: { id: 'scope-1', name: 'Scope One', kind: 'TEAM' } }]
+            coverage: [{ botProfile: { id: 'scope-1', name: 'Scope One', kind: 'TEAM' } }]
           },
           {
             id: 'group-unscoped',
@@ -4802,7 +4773,7 @@ describe('operator console', () => {
             enrollmentStatus: 'ENROLLED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            chatProfiles: []
+            coverage: []
           },
           {
             id: 'group-discovered',
@@ -4811,7 +4782,7 @@ describe('operator console', () => {
             enrollmentStatus: 'DISCOVERED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            chatProfiles: []
+            coverage: []
           },
           {
             id: 'invalid-private-group',
@@ -4820,7 +4791,7 @@ describe('operator console', () => {
             enrollmentStatus: 'DISCOVERED',
             managementMode: 'OBSERVE',
             communityMetadata: null,
-            chatProfiles: []
+            coverage: []
           }
         ])
       },
@@ -5627,8 +5598,8 @@ function historyConsoleHarness(groups: Array<{ chatId: string; displayName: stri
         where.parentProfileId.in.includes('scope-1') ? [{ id: 'scope-child' }] : [])
     },
     unitChat: { findMany: vi.fn(async () => groups.map(group => ({ chatId: group.chatId, unitId: 'history-unit' }))) },
-    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { chatProfiles?: unknown; chatId?: { in: string[] } } }) =>
-      where.chatProfiles ? groups.map(group => ({ ...group, chatProfiles: [{ botProfileId: 'scope-1' }] })) :
+    groupRegistry: { findMany: vi.fn(async ({ where }: { where: { coverage?: unknown; chatId?: { in: string[] } } }) =>
+      where.coverage ? groups.map(group => ({ ...group, coverage: [{ botProfileId: 'scope-1' }] })) :
         groups.filter(group => where.chatId?.in.includes(group.chatId))) }
   } as never, appConfig({ WHATSAPP_ACCOUNT_ID: 'account-1', PLUGIN_DATABASE_DIR: makeTempDir() }));
   vi.spyOn(operations, 'databaseStatus').mockResolvedValue({ ok: true, connected: true, migrated: true });

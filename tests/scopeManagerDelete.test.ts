@@ -7,7 +7,7 @@ describe('ScopeManager.deleteScope', () => {
   it('cleans dependent scope data by default when deletion is confirmed', async () => {
     const unitIds = ['scope-root', 'scope-child'];
     const tx = {
-      chatProfile: { deleteMany: vi.fn(async () => ({ count: 1 })) },
+      unitCoverage: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       pluginInstance: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       pluginIdentityConfig: { deleteMany: vi.fn(async () => ({ count: 1 })) },
       pluginDataRecord: { deleteMany: vi.fn(async () => ({ count: 1 })) },
@@ -44,7 +44,7 @@ describe('ScopeManager.deleteScope', () => {
         ]),
         count: vi.fn(async () => 1)
       },
-      chatProfile: { count: vi.fn(async () => 1) },
+      unitCoverage: { count: vi.fn(async () => 1) },
       pluginInstance: { count: vi.fn(async () => 1) },
       pluginIdentityConfig: { count: vi.fn(async () => 1) },
       pluginDataRecord: { count: vi.fn(async () => 1) },
@@ -76,7 +76,7 @@ describe('ScopeManager.deleteScope', () => {
       profileId: 'scope-root',
       deletedProfileIds: unitIds
     });
-    expect(tx.chatProfile.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });
+    expect(tx.unitCoverage.deleteMany).not.toHaveBeenCalled();
     expect(tx.pluginInstance.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });
     expect(tx.pluginIdentityConfig.deleteMany).toHaveBeenCalledWith({ where: { botProfileId: { in: unitIds } } });
     expect(tx.pluginDataRecord.deleteMany).not.toHaveBeenCalled();

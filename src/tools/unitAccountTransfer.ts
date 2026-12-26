@@ -1,21 +1,4 @@
-/**
- * Operator CLI: move a scope to another bot account, keeping its ID.
- *
- *   node dist/src/tools/unitAccountTransfer.js plan     --scope <id> --to-binding <runtimeBindingId>
- *   node dist/src/tools/unitAccountTransfer.js apply    --scope <id> --to-binding <id> --fingerprint <plan fingerprint> --actor <who> --reason <why>
- *   node dist/src/tools/unitAccountTransfer.js rollback --transfer <id> --actor <who> --reason <why>
- *
- * Account replacement (the source bot is retired as a whole), after apply:
- *   … data-plan  --from-account <id> --to-account <id> [--watch <unitId,…>]   plugin databases of both accounts
- *   … data-adopt --from-account <id> --to-account <id> --label <name>        target adopts the source's plugin data (backup kept)
- *   … jobs-plan  --from-binding <id> --scope <id>
- *   … jobs-move  --transfer <id> [--drop <pluginId:jobName,…>]              the scope's queued plugin jobs to the target queue
- *   … copy-activity --scope <copy id> --since <ISO>
- *   … copy-remove   --copy <copy id> --into <scope id> --actor <who> --reason <why>
- *
- * `plan` only reads. `apply` refuses unless the scope still matches the reviewed plan fingerprint and
- * the plan has no blockers. Plugin jobs and plugin databases move in their own steps.
- */
+/** Checked maintenance of plugin stores and queues after unit handover. */
 import { parseArgs } from 'node:util';
 import { PrismaClient } from '@prisma/client';
 import { botJobQueueFor } from '../platform/jobs/queue';
@@ -27,12 +10,6 @@ import {
   removeScopeCopy,
   scopeCopyActivity
 } from '../platform/governance/scopes/accountReplacement';
-import {
-  applyUnitAccountTransfer,
-  planUnitAccountTransfer,
-  rollbackUnitAccountTransfer
-} from '../platform/governance/scopes/unitAccountTransfer';
-
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
@@ -63,16 +40,7 @@ async function main(): Promise<void> {
   const db = new PrismaClient();
   try {
     let result: unknown;
-    if (command === 'plan') {
-      result = await planUnitAccountTransfer(db, { unitId: required('scope'), toBindingId: required('to-binding') });
-    } else if (command === 'apply') {
-      result = await applyUnitAccountTransfer(db, {
-        unitId: required('scope'), toBindingId: required('to-binding'), fingerprint: required('fingerprint'),
-        actor: required('actor'), reason: required('reason')
-      });
-    } else if (command === 'rollback') {
-      result = await rollbackUnitAccountTransfer(db, { transferId: required('transfer'), actor: required('actor'), reason: required('reason') });
-    } else if (command === 'data-plan' || command === 'data-adopt') {
+    if (command === 'data-plan' || command === 'data-adopt') {
       const rootDir = process.env.PLUGIN_DATABASE_DIR || '/app/data/plugin-databases';
       result = command === 'data-plan'
         ? await planPluginDataAdoption(db, { rootDir, fromAccountId: required('from-account'), toAccountId: required('to-account'),
@@ -99,7 +67,7 @@ async function main(): Promise<void> {
       await removeScopeCopy(db, { copyUnitId: required('copy'), intoUnitId: required('into'), actor: required('actor'), reason: required('reason') });
       result = { removed: values.copy };
     } else {
-      throw new Error('Usage: unitAccountTransfer <plan|apply|rollback|data-plan|data-adopt|jobs-plan|jobs-move|copy-activity|copy-remove> …');
+      throw new Error('Usage: unitAccountTransfer <data-plan|data-adopt|jobs-plan|jobs-move|copy-activity|copy-remove> …');
     }
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } finally {

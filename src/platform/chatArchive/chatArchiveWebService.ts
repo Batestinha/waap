@@ -451,7 +451,7 @@ export class ChatArchiveWebService {
       where: {
         identityId: { in: [...grants.privateAddresses.keys()] }, runtimeBindingId: { not: ownBinding }, active: true,
         sourceKind: { in: ['MANAGED_GROUP_ADMIN', 'MANAGED_GROUP_MEMBER'] },
-        group: { is: { chatId: { in: chatIds }, enrollmentStatus: 'ENROLLED', standsAside: false, chatProfiles: { some: {} } } }
+        group: { is: { chatId: { in: chatIds }, enrollmentStatus: 'ENROLLED', standsAside: false, coverage: { some: {} } } }
       },
       select: { identityId: true, runtimeBindingId: true, group: { select: { runtimeBindingId: true } } },
       distinct: ['identityId', 'runtimeBindingId', 'groupId']

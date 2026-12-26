@@ -32,7 +32,7 @@ export async function crewUnits(db: Db, input: { crewId: string }): Promise<{ cr
   const groups = await db.groupRegistry.findMany({
     where: { runtimeBindingId: { in: members }, enrollmentStatus: EnrollmentStatus.ENROLLED },
     select: { runtimeBindingId: true, chatId: true, displayName: true, standsAside: true,
-      chatProfiles: { select: { botProfileId: true, directlyAttached: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' } } }
+      coverage: { select: { botProfileId: true, origin: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' } } }
   });
   const chatIds = [...new Set(groups.map((group) => group.chatId))];
   const unitChats = chatIds.length ? await db.unitChat.findMany({
@@ -60,8 +60,8 @@ export async function crewUnits(db: Db, input: { crewId: string }): Promise<{ cr
       origin: row ? String(row.origin) : null,
       bots: members.map((bindingId) => {
         const group = copies.find((copy) => copy.runtimeBindingId === bindingId);
-        const link = group ? [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0] : undefined;
-        return { bindingId, profile: link ? { id: link.botProfileId, name: link.botProfile.name, follows: !link.directlyAttached } : null,
+        const link = group ? group.coverage[0] : undefined;
+        return { bindingId, profile: link ? { id: link.botProfileId, name: link.botProfile.name, follows: link.origin.startsWith('GOVERNOR_') } : null,
           acts: Boolean(group && !group.standsAside && link) };
       })
     });

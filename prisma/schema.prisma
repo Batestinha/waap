@@ -273,35 +273,13 @@ model Bot {
   avatar            String?
   whatsAppAccountId String @unique
   account           WhatsAppAccount @relation(fields: [whatsAppAccountId], references: [id], onDelete: Restrict)
-  assignmentOverrides BotAssignmentOverride[]
   revision          Int @default(1)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
   units             Unit[]
-  routes            BotRoute[]
+  routes            BotUnitSurface[]
   changes           BotAccountChange[]
   voices            AssistantUnitPersonality[]
-}
-
-/// Explicit choices (including Off) survive leaving a crew and replacing a sender.
-model BotAssignmentOverride {
-  botId String
-  bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
-  surface String
-  targetId String
-  @@id([botId, surface, targetId])
-}
-
-/// Materialised into the existing chat, private and route stores for every eligible member.
-model CrewProfileRule {
-  crewId String
-  surface String
-  targetId String
-  profileId String
-  profile BotProfile @relation(fields: [profileId], references: [id], onDelete: Restrict)
-  ordinarySelfPlugins String[] @default([])
-  @@id([crewId, surface, targetId, profileId])
-  @@index([profileId])
 }
 
 model AccountRestriction {
@@ -327,17 +305,16 @@ model BotAccountChange {
   @@index([botId, changedAt])
 }
 
-/// The sole bot-wide, public PM or self-chat profile. Per-person choices take precedence.
-model BotRoute {
-  inheritedCrewId String?
+/// Directory of the bot unit's enabled surfaces. No independent route assignments.
+view BotUnitSurface {
   botId String
+  unitId String
   surface String
   profileId String
-  ordinarySelfPlugins String[] @default([])
-  bot Bot @relation(fields: [botId], references: [id], onDelete: Cascade)
-  profile BotProfile @relation(fields: [profileId], references: [id], onDelete: Restrict)
-  @@id([botId, surface])
-  @@index([profileId])
+  ordinarySelfPlugins String[]
+  bot Bot @relation(fields: [botId], references: [id])
+  profile BotProfile @relation(fields: [profileId], references: [id])
+  @@unique([botId, surface])
 }
 
 model BotPluginRecord {
@@ -466,7 +443,8 @@ model RuntimeBinding {
   whatsAppSession            WhatsAppSession                    @relation(fields: [whatsAppSessionId], references: [id], onDelete: Restrict)
   config                     RuntimeBindingConfig?
   groups                     GroupRegistry[]
-  privateChatProfiles        PrivateChatProfile[]
+  personalAccess PersonalAccess[]
+  privateExclusions PrivateExclusion[]
   privateContextChoices      PrivateContextChoice[]
   crewWorkClaims             CrewWorkClaim[]
   accessRecords              IdentityAccessRecord[]
@@ -636,7 +614,8 @@ model WaIdentity {
   auditLogs                   AuditLog[]                  @relation("AuditActor")
   accessRecords               IdentityAccessRecord[]
   accessRestrictions          AccessRestriction[]
-  privateChatProfiles         PrivateChatProfile[]
+  personalAccess PersonalAccess[]
+  privateExclusions PrivateExclusion[]
   privateContextChoices       PrivateContextChoice[]
   actionRateLimits            ActionRateLimit[]
   flowPromptsLocked           FlowPrompt[]                @relation("FlowPromptLockedBy")
@@ -830,8 +809,7 @@ model WhatsAppAccountContact {
 /// Stored in the "BotProfile" table; units (communities/groups) still share these ids until release B splits them.
 model BotProfile {
   ownership UnitProfile?
-  crewRules CrewProfileRule[]
-  routes BotRoute[]
+  routes BotUnitSurface[]
   groupReadReceipts       Boolean @default(false) @ignore
   privateReadReceipts     Boolean @default(false) @ignore
   settingsReview          String[] @default([])
@@ -851,10 +829,10 @@ model BotProfile {
   parent                  BotProfile?                 @relation("ProfileTree", fields: [parentProfileId], references: [id], onDelete: SetNull)
   children                BotProfile[]                @relation("ProfileTree")
   createdBy               WaIdentity?                 @relation("ProfileCreatedBy", fields: [createdByIdentityId], references: [id], onDelete: SetNull)
-  chats                   ChatProfile[]
+  chats                   UnitCoverage[]
   pluginInstances         PluginInstance[]
   pluginIdentityConfigs   PluginIdentityConfig[]
-  privateChats            PrivateChatProfile[]
+  privateChats            PersonalAccess[]
   privateContextChoices   PrivateContextChoice[]
 
   @@index([whatsAppAccountId])
@@ -879,8 +857,6 @@ model DismantledChat {
 }
 
 model GroupRegistry {
-  inheritedCrewId String?
-  enabledByCrew Boolean @default(false)
   id                     String                      @id @default(cuid())
   runtimeBindingId       String
   chatId                 String
@@ -898,8 +874,7 @@ model GroupRegistry {
   createdAt              DateTime                    @default(now())
   updatedAt              DateTime                    @updatedAt
   binding                RuntimeBinding              @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  chatProfiles           ChatProfile[]               @relation("ChatProfileTarget")
-  inheritedChatProfiles  ChatProfile[]               @relation("ChatProfileInheritanceSource")
+  coverage           UnitCoverage[]
   topologyCoverageGrants TopologyCoverageGrant[]
   communityMetadata      GroupCommunityMetadata?
   capabilitySnapshots    GroupCapabilitySnapshot[]
@@ -980,28 +955,18 @@ model IdentityAccessRecord {
   @@index([sourceKind, active])
 }
 
-/// The Bot Profile one bot uses in one chat (formerly a scope link, table "ChatProfile").
-model ChatProfile {
-  assistantPersonalityRooms     AssistantPersonalityRoom[]
-  id                            String                     @id @default(cuid())
-  botProfileId                  String
-  groupId                       String
-  directlyAttached              Boolean                    @default(true)
-  /// The observed WhatsApp parent the link was derived from. Kept under its
-  /// historical name; it is set for every derived link, legacy or plugin.
-  inheritedFromCommunityGroupId String?
-  /// The plugin that requested this derived link. Null for explicit links and
-  /// for links written by the legacy host inheritance writer.
-  derivedByPluginId             String?
-  derivedAt                     DateTime?
-  botProfile                    BotProfile                 @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-  group                         GroupRegistry              @relation("ChatProfileTarget", fields: [groupId], references: [id], onDelete: Cascade)
-  inheritedFromCommunityGroup   GroupRegistry?             @relation("ChatProfileInheritanceSource", fields: [inheritedFromCommunityGroupId], references: [id], onDelete: Cascade)
-
-  @@unique([botProfileId, groupId])
-  @@index([groupId])
-  @@index([inheritedFromCommunityGroupId])
-  @@index([derivedByPluginId])
+/// Active coverage is computed from unit membership and the current serving party.
+view UnitCoverage {
+  id String @unique
+  groupId String
+  unitId String
+  botProfileId String
+  origin UnitChatOrigin
+  derivedByPluginId String?
+  rootChatId String?
+  unit Unit @relation(fields: [unitId], references: [id])
+  botProfile BotProfile @relation(fields: [botProfileId], references: [id])
+  group GroupRegistry @relation(fields: [groupId], references: [id])
 }
 
 /// What a community or group owns, independent of which bot acts in it: plugin data (plugins see the unit id as
@@ -1010,6 +975,7 @@ model ChatProfile {
 /// level (the former Global profile's roles and overrides). Units made from a Bot Profile of release A keep its id,
 /// so every stored scope_id, archive link and workspace=scope: link stays valid.
 model Unit {
+  coverage UnitCoverage[]
   communityIntervals CommunityMembershipInterval[]
   ownerIdentityId String?
   @@index([ownerIdentityId])
@@ -1064,24 +1030,29 @@ model UnitChat {
   @@index([unitId])
 }
 
-/// A Bot Profile a bot uses in its private chat with one person, besides the ones the person gets from their groups
-/// and communities. A row with no profile means the bot does not act in that private chat at all.
-model PrivateChatProfile {
-  id                  String          @id @default(cuid())
-  runtimeBindingId    String
-  identityId          String
-  botProfileId        String?
-  /// DIRECT (set by an operator) or CREW_DEFAULT (copied from the crew's starting default).
-  origin              String          @default("DIRECT")
+/// Explicit opt-out applies to every private context on this binding.
+model PrivateExclusion {
+  runtimeBindingId String
+  identityId String
   createdByIdentityId String?
-  createdAt           DateTime        @default(now())
-  binding             RuntimeBinding  @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
-  identity            WaIdentity      @relation(fields: [identityId], references: [id], onDelete: Cascade)
-  botProfile          BotProfile?     @relation(fields: [botProfileId], references: [id], onDelete: Cascade)
-
-  @@unique([runtimeBindingId, identityId, botProfileId])
-  @@index([botProfileId])
+  createdAt DateTime @default(now())
+  binding RuntimeBinding @relation(fields: [runtimeBindingId], references: [id], onDelete: Cascade)
+  identity WaIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  @@id([runtimeBindingId, identityId])
   @@index([identityId])
+}
+
+/// A personal unit served by this binding, or a binding-wide exclusion (null unit).
+view PersonalAccess {
+  runtimeBindingId String
+  identityId String
+  unitId String?
+  botProfileId String?
+  createdAt DateTime
+  binding RuntimeBinding @relation(fields: [runtimeBindingId], references: [id])
+  identity WaIdentity @relation(fields: [identityId], references: [id])
+  botProfile BotProfile? @relation(fields: [botProfileId], references: [id])
+  @@unique([runtimeBindingId, identityId, unitId])
 }
 
 /// The context a person picked when several of their profiles could handle a private message for one plugin; the
@@ -1531,18 +1502,15 @@ model AssistantPersonalityRoom {
   botIdentityId String
   unitId       String
   groupWid      String
-  chatProfileId  String
   mode          AssistantLearningMode
   generation    Int                         @default(1)
   summary       Json                        @default("[]")
   portableMoves String[]                    @default([])
   bot           WaIdentity                  @relation(fields: [botIdentityId], references: [id], onDelete: Cascade)
-  link          ChatProfile                 @relation(fields: [chatProfileId], references: [id], onDelete: Cascade)
   evidence      AssistantPracticeEvidence[]
 
   @@unique([botIdentityId, unitId, groupWid])
   @@index([botIdentityId, mode])
-  @@index([chatProfileId])
 }
 
 // Source and member keys are salted per room. Chat text and provider IDs expire in Redis.
@@ -2668,7 +2636,6 @@ model CrewIdentity {
   createdAt String
   createdBy String
   sharedData Json?
-  startingDefault Json?
   id String @id
   members CrewMembership[]
   responsibilities UnitAuthority[]
@@ -2690,6 +2657,8 @@ model CrewMembership {
 
 /// A row activates unit routing. Units awaiting review have no authority row.
 model UnitAuthority {
+  selfChatEnabled Boolean @default(false)
+  ordinarySelfPlugins String[] @default([])
   assistancePolicy String @default("APPROVAL")
   groupReadReceipts Boolean @default(false)
   privateReadReceipts Boolean @default(false)

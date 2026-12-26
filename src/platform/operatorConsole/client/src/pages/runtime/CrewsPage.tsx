@@ -9,7 +9,7 @@ import {
 import { HeaderSlot } from '../../layout/HeaderSlots';
 import { coverageSummary, UnitLinks } from '../groups/UnitWorkspace';
 import { BotDetails, availability } from './BotDirectoryPage';
-import { option, postBot, surfaceNames, useBotLibrary, type JoinPreview } from './CrewRuleEditor';
+import { option, postBot, useBotLibrary, type JoinPreview } from './botLibrary';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { PageSearch } from '../../components/PageSearch';
 import { departureImpact, rosterIds } from '../../components/reviewState';
@@ -23,7 +23,6 @@ import { useDirectoryRead } from '../../app/hooks';
 import { ApiError, errorMessage, withQueryParams } from '../../api/client';
 import { AccountAvatar, identityRenderers } from '../../components/AccountAvatar';
 import { EntityRow, RowIcon, Section, EntryRow, ComboRow, ButtonRow } from '../../components/modern';
-import { ScopeTransferPage } from '../groups/ScopeTransferPage';
 import { CrewChatsPage } from '../crew/CrewChatsPage';
 import { pagePath, runAction } from '../crew/crewModel';
 
@@ -41,10 +40,9 @@ export function CrewsPage(props: RoutedPageProps) {
   const [params] = useSearchParams();
   if (params.get('tab') === 'move' && params.has('unitId')) {
     const next = new URLSearchParams(params);
-    next.set('tab', 'transfer');
+    next.set('tab', 'overview');
     return <Navigate replace to={'/units/manage?' + next} />;
   }
-  if (params.get('tab') === 'move') return <ScopeTransferPage key={props.runtimeContext.selectedRuntimeBindingId} {...props}/>;
   return <CrewRoster {...props}/>;
 }
 
@@ -156,9 +154,6 @@ function CrewRoster(props: RoutedPageProps) {
                   options={u.unit.profiles.map(p => ({ label: (p.profileId === u.defaultProfileId ? 'Generalist · ' : 'Specialist · ') + p.profile.name, value: p.profileId }))}
                   onChange={id => { const next = { ...specialties }; if (id === u.defaultProfileId) delete next[u.unitId]; else next[u.unitId] = id; setSpecialties(next); }} />
               </div>)}
-              {join.impact.map((row, i) => <div key={i}>
-                {row.label || row.targetId || surfaceNames[row.surface as keyof typeof surfaceNames]} · {row.status} · {join.rules[i]?.profileIds.map(id => data.profiles.find(p => p.id === id)?.name).join(', ')}
-              </div>)}
               <Button busy={busy} onClick={() => void change('crew.worker.add', { crewId, workerBindingId: adding, expected: join.revision, specialties })}>Add member</Button>
             </Section>}
             {crew && crew.workers.map(w => w.binding && <div key={'duties-' + w.bindingId}>
@@ -196,7 +191,7 @@ function CrewRoster(props: RoutedPageProps) {
         <Input aria-label="Crew name" maxLength={100} value={crewName} onChange={event => setCrewName(event.target.value)} />
       </ConfirmationDialog>}
       {removal && removal.crew.id === crewId && <RemoveMember {...removal}
-        hasRules={data.rules.some(r => r.crewId === crewId)}
+        hasUnits={data.units.managed.some(u => u.owner.crewId === crewId)}
         onCancel={() => setRemoval(null)}
         onRemoved={() => { setRemoval(null); reload(); }} />}
       {active && <PageViewSelector label="Crew view" value={active.value}
@@ -302,7 +297,7 @@ function VoiceReview(props: Pick<RoutedPageProps, 'refreshKey' | 'onAuthLost'>) 
   </>}</AsyncBoundary>;
 }
 
-function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
+function RemoveMember(props: { hasUnits: boolean; crew: Crew; binding: Binding; onCancel: () => void; onRemoved: () => void }) {
   const [crew, setCrew] = useState(props.crew);
   const form = useFormController<{ reason: string }>();
   const input = useRef<React.ComponentRef<typeof TextArea>>(null);
@@ -336,7 +331,7 @@ function RemoveMember(props: { hasRules: boolean; crew: Crew; binding: Binding; 
     } finally { setBusy(false); }
   }
   return <ConfirmationDialog confirm={{ label: impact?.action ?? 'Remove', onPress: form.submit, busy: busy, destructive: true, disabled: !impact }} open title={`Remove ${nameOf(props.binding)} from this crew?`} onDismiss={() => { if (!busy) props.onCancel(); }}>
-    {props.hasRules && <p>This bot will lose any assignments it inherits from this crew. Individual choices and exclusions stay in place.</p>}
+    {props.hasUnits && <p>This bot will stop serving the units assigned to this crew.</p>}
     <p>{impact?.detail ?? 'This bot has already left the crew.'}</p>
     {error && <Alert tone="warning" title={error} withIcon />}
     <Form controller={form} layout="vertical" disabled={busy} onValidSubmit={submit} onInvalidSubmit={() => input.current?.focus()}>

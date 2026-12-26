@@ -23,10 +23,23 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
   const created: { account: string; identity: string; binding: string }[] = [];
   const model = new DeterministicAssistantModel();
   const config = parseAssistantConfig({ enabled: true });
+  const crews: string[] = [];
+  async function share(unitId: string, ...bots: string[]) {
+    crews.push(unitId);
+    await db.crewIdentity.create({ data: { id: unitId, createdBy: 'test', createdAt: '', position: crews.length,
+      members: { create: bots.map((botId, position) => ({ botId, position, addedAt: '', addedBy: 'test' })) } } });
+    await db.unitAuthority.update({ where: { unitId }, data: { soloBotId: null, crewId: unitId } });
+  }
   afterAll(async () => {
+    await db.unitAuthority.deleteMany({ where: { crewId: { in: crews } } });
+    await db.$transaction([
+      db.crewMembership.deleteMany({ where: { crewId: { in: crews } } }),
+      db.crewIdentity.deleteMany({ where: { id: { in: crews } } }),
+    ]);
     for (const row of created) {
       await db.waMessage.deleteMany({ where: { runtimeBindingId: row.binding } });
       await db.assistantUnitPersonality.deleteMany({ where: { ownerBot: { whatsAppAccountId: row.account } } });
+      await db.unitAuthority.deleteMany({ where: { solo: { whatsAppAccountId: row.account } } });
       await db.bot.deleteMany({ where: { whatsAppAccountId: row.account } });
       await db.runtimeBinding.deleteMany({ where: { whatsAppAccountId: row.account } });
       await db.whatsAppAccount.deleteMany({ where: { id: row.account } });
@@ -53,8 +66,11 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
       const groupWid = chat + '@g.us';
       await db.unitChat.upsert({ where: { chatId: groupWid }, create: { unitId: scope, chatId: groupWid, origin: 'ROOT' }, update: { unitId: scope } });
       const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: groupWid, displayName: chat, enrollmentStatus: 'ENROLLED' } });
-      const link = await db.chatProfile.create({ data: { botProfileId: scope, groupId: group.id } });
-      return { a: { botIdentityId: bot.id, unitId: scope, groupWid }, group: group.id, linkId: link.id };
+      if (!unitId) {
+        await db.unitProfile.create({ data: { unitId: scope, profileId: scope } });
+        await db.unitAuthority.create({ data: { unitId: scope, soloBotId: persistent.id, defaultProfileId: scope } });
+      }
+      return { a: { botIdentityId: bot.id, unitId: scope, groupWid }, group: group.id };
     }
     async function member(groupId: string, unitId: string) {
       const person = await db.waIdentity.create({ data: { wid: randomUUID() + '@c.us' } });
@@ -152,7 +168,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     await expect(service.state({ ...ctx, runtimeBindingId: second.runtimeBindingId })).rejects.toMatchObject({ statusCode: 404 });
     await expect(service.update(ctx, { ...target, mode: 'ACTIVE', botIdentityId: second.bot }, actor)).rejects.toMatchObject({ statusCode: 409 });
     await expect(service.update({ ...ctx, unitId: elsewhere.a.unitId }, { ...target, mode: 'ACTIVE' }, actor)).rejects.toMatchObject({ statusCode: 409 });
-    await expect(service.update(ctx, { ...target, mode: 'ACTIVE', linkId: origin.linkId }, actor)).rejects.toThrow();
+    await expect(service.update(ctx, { ...target, mode: 'ACTIVE', linkId: randomUUID() }, actor)).rejects.toThrow();
     const review = await service.update(ctx, { ...target, mode: 'REVIEW' }, actor);
     expect((await first.store.groupProfile(neighbor.a))?.mode).toBe('REVIEW');
     const renamed = await db.bot.update({ where: { id: first.persistent.id }, data: { name: 'Renamed test bot' } });
@@ -165,7 +181,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     expect(active.practices).toEqual([expect.objectContaining({ key: 'worked_example', kind: 'reply', established: true, people: 2, days: 2 })]);
     const paused = await service.update(ctx, { ...target, expected: active.expected, mode: 'PAUSED' }, actor);
     expect(paused.practices).toEqual(active.practices);
-    const legacy = await db.assistantPersonalityRoom.create({ data: { ...a, chatProfileId: origin.linkId, mode: 'LOCAL' } });
+    const legacy = await db.assistantPersonalityRoom.create({ data: { ...a, mode: 'LOCAL' } });
     await db.assistantPracticeEvidence.create({ data: { roomId: legacy.id, sourceKey: 'old', memberKey: 'one', practice: 'next_step', weight: 1, occurredAt: new Date() } });
     const forget = { ...target, expected: paused.expected, mode: 'FORGET' };
     await expect(service.update(ctx, forget, actor)).rejects.toThrow();
@@ -219,6 +235,9 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const unit = await db.unit.create({ data: { kind: 'GROUP', name: 'Unit room', whatsAppAccountId: first.accountId } });
     await db.unitChat.upsert({ where: { chatId: a.groupWid }, update: { unitId: unit.id },
       create: { unitId: unit.id, chatId: a.groupWid, origin: 'ROOT' } });
+    await db.unitAuthority.delete({ where: { unitId: a.unitId } });
+    await db.unitProfile.updateMany({ where: { profileId: a.unitId }, data: { unitId: unit.id } });
+    await db.unitAuthority.create({ data: { unitId: unit.id, soloBotId: first.persistent.id, defaultProfileId: a.unitId } });
     const elsewhere = await first.group('unit-elsewhere');
     const member = await first.member(group, unit.id);
     await db.pluginInstance.create({ data: { pluginId: 'official.nl-assistant', botProfileId: a.unitId, enabled: true,
@@ -272,6 +291,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const chat = 'shared-voice-' + randomUUID();
     const { a } = await first.group(chat);
     const { a: b } = await second.group(chat, a.unitId);
+    await share(a.unitId, first.persistent.id, second.persistent.id);
     const ca = { runtimeBindingId: first.runtimeBindingId, unitId: a.unitId };
     const cb = { runtimeBindingId: second.runtimeBindingId, unitId: b.unitId };
     const service = new AssistantPersonalityService(db);
@@ -335,6 +355,7 @@ describe.skipIf(!url)('scoped personality in PostgreSQL', () => {
     const first = await identity(), second = await identity();
     const origin = await first.group('walk'), sibling = await first.group('workshop', origin.a.unitId);
     const elsewhere = await first.group('other-scope'), otherBot = await second.group('walk', origin.a.unitId);
+    await share(origin.a.unitId, first.persistent.id, second.persistent.id);
     const membership = await first.member(sibling.group, sibling.a.unitId);
     await first.store.configure(origin.a, 'REVIEW');
     await first.store.configure(elsewhere.a, 'ACTIVE');

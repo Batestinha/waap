@@ -89,7 +89,7 @@ export async function capturePluginAdoptionSnapshot(
     db.pluginInstance.findMany({ orderBy: { id: 'asc' } }),
     db.pluginIdentityConfig.findMany({ orderBy: { id: 'asc' } }),
     db.botProfile.findMany({ orderBy: { id: 'asc' } }),
-    db.chatProfile.findMany({ orderBy: { id: 'asc' } }),
+    db.unitCoverage.findMany({ orderBy: { id: 'asc' } }),
     db.pluginDataRecord.findMany({ orderBy: { id: 'asc' } }),
     db.pluginDataMigration.findMany({ orderBy: { id: 'asc' } }),
     db.languagePackInstallation.findMany({ orderBy: { id: 'asc' } }),
@@ -259,7 +259,7 @@ async function lockAdoptionState(tx: Prisma.TransactionClient, targeted: boolean
     return;
   }
   // Static table names; serializes metadata and every protected state writer.
-  await tx.$executeRaw(Prisma.sql`LOCK TABLE "PluginInstallation", "PluginInstance", "PluginIdentityConfig", "BotProfile", "ChatProfile",
+  await tx.$executeRaw(Prisma.sql`LOCK TABLE "PluginInstallation", "PluginInstance", "PluginIdentityConfig", "BotProfile", "UnitChat", "UnitAuthority", "UnitSpecialist", "CrewMembership", "GroupRegistry",
     "PluginDataRecord", "PluginDataMigration", "LanguagePackInstallation", "LocalePreference", "BotSetting", "RuntimeSetting" IN SHARE ROW EXCLUSIVE MODE`);
 }
 

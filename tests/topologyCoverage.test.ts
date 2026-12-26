@@ -42,6 +42,8 @@ describe('topology coverage decisions', () => {
   });
 });
 
+const community = (id: string) => ({ id, kind: 'COMMUNITY', name: 'Community', rootChatId: ROOT_CHAT, authority: { revision: 1 } });
+
 function childDb(input: {
   rootGranted?: boolean;
   existingDerived?: Array<Record<string, unknown>>;
@@ -52,6 +54,7 @@ function childDb(input: {
   const writes: Array<{ op: string; args: unknown }> = [];
   const db = {
     groupRegistry: {
+      findFirst: async () => ({ enrollmentStatus: input.childStatus ?? EnrollmentStatus.DISCOVERED }),
       upsert: vi.fn(async () => ({ id: 'child-group' })),
       findUnique: vi.fn(async ({ where }: { where: { id?: string; runtimeBindingId_chatId?: { chatId: string } } }) => {
         if (where.id === 'child-group') {
@@ -71,7 +74,7 @@ function childDb(input: {
             enrollmentStatus: EnrollmentStatus.ENROLLED,
             managementMode: input.rootMode ?? ManagementMode.MANAGE,
             topologyCoverageGrants: input.rootGranted === false ? [] : [{ id: 'grant-1' }],
-            chatProfiles: input.rootProfiles === false ? [] : root.attachedUnits.map((scope) => ({ botProfile: scope }))
+            coverage: input.rootProfiles === false ? [] : root.attachedUnits.map((scope) => ({ botProfile: scope }))
           };
         }
         return null;
@@ -81,7 +84,21 @@ function childDb(input: {
         return {};
       })
     },
-    unitChat: { findUnique: vi.fn(async () => null) },
+    unitChat: {
+      findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => where.chatId === ROOT_CHAT
+        ? { unitId: 'scope-community', unit: community('scope-community') } : null),
+      upsert: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.upsert', args }); })
+    },
+    unit: { findUnique: async () => community('scope-community') },
+    $transaction: async (run: (tx: unknown) => unknown): Promise<unknown> => run(db),
+    $executeRaw: async () => 0,
+    unitAuthority: {
+      findUnique: async () => ({ revision: 1, soloBotId: 'b', specialists: [] }), updateMany: vi.fn()
+    },
+    bot: { findMany: async () => input.rootProfiles === false ? [] : [{ id: 'b', account: { runtimeBinding: { id: 'test-bot' } } }], updateMany: vi.fn() },
+    dismantledChat: { findUnique: async () => null, findFirst: async () => null },
+    topologyCoverageGrant: { findUnique: async () => ({ runtimeBindingId: 'test-bot', enabled: true,
+      rootGroup: { managementMode: 'MANAGE', enrollmentStatus: 'ENROLLED' } }) },
     groupCommunityMetadata: {
       upsert: vi.fn(async () => ({
         linkedParentChatId: ROOT_CHAT,
@@ -98,21 +115,6 @@ function childDb(input: {
     },
     runtimeBinding: { upsert: vi.fn(async () => ({})), findUnique: vi.fn(async () => ({ id: 'test-bot' })) },
     whatsAppAccount: { upsert: vi.fn(async () => ({})), findUnique: vi.fn(async () => ({ id: 'test-bot' })) },
-    chatProfile: {
-      findMany: vi.fn(async () => input.existingDerived ?? []),
-      upsert: vi.fn(async (args: unknown) => {
-        writes.push({ op: 'scopeGroup.upsert', args });
-        return {};
-      }),
-      update: vi.fn(async (args: unknown) => {
-        writes.push({ op: 'scopeGroup.update', args });
-        return {};
-      }),
-      delete: vi.fn(async (args: unknown) => {
-        writes.push({ op: 'scopeGroup.delete', args });
-        return {};
-      })
-    },
     topologyCoverageRequest: {
       create: vi.fn(async (args: unknown) => {
         writes.push({ op: 'request.create', args });
@@ -165,9 +167,8 @@ describe('GroupManager coverage writer', () => {
       op: 'groupRegistry.update',
       args: { where: { id: 'child-group' }, data: { enrollmentStatus: EnrollmentStatus.ENROLLED } }
     });
-    expect(db.chatProfile.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      create: expect.objectContaining({ botProfileId: 'scope-community', derivedByPluginId: PLUGIN, inheritedFromCommunityGroupId: 'root-group' }),
-      update: { inheritedFromCommunityGroupId: 'root-group', derivedByPluginId: PLUGIN }
+    expect(db.unitChat.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ unitId: 'scope-community', derivedByPluginId: PLUGIN, chatId: CHILD_CHAT })
     }));
     expect(onGroupUnitCovered).toHaveBeenCalledWith(expect.objectContaining({
       unitId: 'scope-community', derivedByPluginId: PLUGIN, managementMode: ManagementMode.MANAGE
@@ -244,15 +245,13 @@ function withCommunityUnit(db: Record<string, unknown>, writes: Array<{ op: stri
       update: vi.fn(async (args: unknown) => { writes.push({ op: 'unit.update', args }); return {}; })
     },
     unitChat: {
-      findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => chats[where.chatId] ?? null),
+      findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => chats[where.chatId] ? { ...chats[where.chatId], unit: community('unit-community') } : null),
       delete: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.delete', args }); return {}; }),
       create: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.create', args }); return {}; }),
       update: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.update', args }); return {}; }),
       upsert: vi.fn(async (args: unknown) => { writes.push({ op: 'unitChat.upsert', args }); return {}; })
     }
   });
-  const chatProfile = db.chatProfile as Record<string, unknown>;
-  chatProfile.findFirst = vi.fn(async () => ({ id: 'acted' }));
   const groupRegistry = db.groupRegistry as Record<string, unknown>;
   groupRegistry.findFirst = vi.fn(async () => ({ displayName: 'Child', binding: { whatsAppAccountId: 'acc' } }));
   return db;

@@ -284,7 +284,7 @@ function helpFixture(
           chatId: candidate.chatId,
           displayName: candidate.displayName,
           enrollmentStatus: 'ENROLLED',
-          chatProfiles: [{ botProfileId: candidate.unitId }],
+          coverage: [{ botProfileId: candidate.unitId }],
           communityMetadata: candidate.linkedParentChatId
             ? { linkedParentChatId: candidate.linkedParentChatId }
             : null

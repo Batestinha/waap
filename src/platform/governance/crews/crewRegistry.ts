@@ -2,8 +2,7 @@ import { saveRoster } from './crewStore';
 import { projectUnit } from '../units/authority';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { reconcileDepartures, reconcileJoins } from './profileRules';
-import { parseStartingDefault, type CrewStartingDefault } from './crewStartingDefault';
+import { reconcileJoins } from './unitJoin';
 import { readCrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -38,8 +37,6 @@ export interface Crew {
   workers: CrewWorker[];
   createdAt: string;
   createdBy: string;
-  /** Legacy snapshot retained for migration review. New joins use CrewProfileRule. */
-  startingDefault?: CrewStartingDefault | undefined;
   /** Bot Profiles v2: when the crew's plugin data moved to its shared folder (crewPluginData.ts). */
   sharedData?: { since: string; by: string; admissionReceipt?: string; admissions?: Record<string, string[]> } | undefined;
 }
@@ -50,7 +47,7 @@ export interface CrewDocument {
 }
 
 type Db = Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'botProfile' | 'outboxMessage' | 'auditLog'
-  | 'pluginRuntimeActivation' | 'unit' | 'chatProfile' | 'privateChatProfile' | '$transaction'>;
+  | 'pluginRuntimeActivation' | 'unit' | 'unitCoverage' | 'personalAccess' | '$transaction'>;
 
 /** A crew role name as the deployment and the crew relay know it (login-codes). */
 const CREW_ROLE_NAME = /^[a-z][a-z0-9-]{0,40}$/;
@@ -147,7 +144,6 @@ export function parseCrewDocument(value: unknown): CrewDocument {
         employerBindingId: c.employerBindingId,
         createdAt: String(c.createdAt ?? ''),
         createdBy: String(c.createdBy ?? ''),
-        ...(parseStartingDefault(c.startingDefault) ? { startingDefault: parseStartingDefault(c.startingDefault)! } : {}),
         ...(c.sharedData && typeof c.sharedData.since === 'string'
           ? { sharedData: { since: c.sharedData.since, by: String(c.sharedData.by ?? ''),
             ...(typeof c.sharedData.admissionReceipt === 'string' ? { admissionReceipt: c.sharedData.admissionReceipt } : {}),
@@ -415,7 +411,7 @@ export class CrewRegistry {
       this.db.runtimeBinding.findUnique({ where: { id: workerBindingId },
         select: { desiredRunning: true, lastReadyAt: true, account: { select: { identityId: true } } } }),
       this.db.groupRegistry.findMany({
-        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', chatProfiles: { some: {} } },
+        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', coverage: { some: {} } },
         select: { id: true, chatId: true, displayName: true, participantsSyncedAt: true }
       }),
       this.db.groupRegistry.findMany({
@@ -473,7 +469,6 @@ export class CrewRegistry {
       const before = structuredClone(document);
       const outcome = mutate(document);
       // Remove inherited records while the previous operational route is still authoritative.
-      if (tx.crewProfileRule) await reconcileDepartures(tx, before, document, actor);
       // Join rules see the new roster and the previously reviewed unit revisions.
       await saveRoster(tx, document, () => reconcileJoins(tx, before, document, actor, expected));
       if (join?.specialties && Object.keys(join.specialties).length) {

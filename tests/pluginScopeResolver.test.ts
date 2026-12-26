@@ -13,7 +13,7 @@ describe('PluginScopeResolver', () => {
 
   it('uses the responsible party and specialist even with a stale chat profile', async () => {
     const group = { id: 'group', chatId: 'a@g.us', enrollmentStatus: 'ENROLLED', managementMode: 'OBSERVE',
-      whatsAppDeparture: false, chatProfiles: [{ botProfileId: 'stale', directlyAttached: true }] };
+      whatsAppDeparture: false, coverage: [{ botProfileId: 'stale', directlyAttached: true }] };
     const db = {
       groupRegistry: { findUnique: async () => group },
       unitChat: { findUnique: async () => ({ unitId: 'community' }) },
@@ -33,11 +33,13 @@ describe('PluginScopeResolver', () => {
     const groupRegistry = { findUnique: vi.fn(async ({ where }: { where: { runtimeBindingId_chatId: { chatId: string } } }) => {
       const chatId = where.runtimeBindingId_chatId.chatId;
       return { id: 'group', chatId, displayName: 'Group', enrollmentStatus: 'ENROLLED', managementMode: 'OBSERVE', standsAside: false,
-        chatProfiles: [{ botProfileId: 'shared-profile', directlyAttached: true }] };
+        coverage: [{ botProfileId: 'shared-profile', directlyAttached: true }] };
     }) };
     const units = { chatsBotActsIn: vi.fn(async () => ['a@g.us', 'b@g.us']),
       unitForChat: vi.fn(async (wid: string) => wid === 'a@g.us' ? 'community-A' : 'community-B') };
-    const resolver = new PluginScopeResolver({ groupRegistry } as never, 'sender', 'binding', units as never);
+    const resolver = new PluginScopeResolver({ groupRegistry,
+      unitAuthority: { findUnique: async () => ({ soloBotId: 'b', specialists: [], defaultProfileId: 'shared-profile' }) },
+      bot: { findMany: async () => [{ id: 'b', account: { runtimeBinding: { id: 'binding' } } }] } } as never, 'sender', 'binding', units as never);
     await expect(resolver.resolveGroupsForEffectiveScope('community-A')).resolves.toEqual([
       { unitId: 'community-A', botProfileId: 'shared-profile', groupId: 'group', groupWid: 'a@g.us', groupDisplayName: 'Group', managementMode: 'OBSERVE' }
     ]);

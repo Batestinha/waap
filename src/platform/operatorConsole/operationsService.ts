@@ -26,7 +26,6 @@ import { pluginExtensionPath } from './pluginPackagePages';
 import { pluginSettingsPath } from './pluginSettingsLayout';
 import type { ChatSurfaces, ChatSurfaceSettingsSection } from './chatSurfacesContract';
 import type { ChatComposerOptions, ConsoleToolContext } from '../../../packages/plugin-sdk/src/operator-console-tools';
-import { assignChatProfile, moveOperationalRoute } from '../governance/crews/chatAssignments';
 import { pluginHistoricalRelationships } from './pluginHistoricalRelationships';
 import { chatComposerDraftResultSchema, chatComposerOptionsSchema, chatSettingsSummarySchema, consoleExtensionTargetSchema } from '../../../packages/plugin-sdk/src/console-extensions';
 import { missingExtensionUnit, settingsUnit, resolveSettingsPanel, pluginExtensionTargets, resolvePluginExtensionInvocation } from './pluginExtensionContext';
@@ -177,10 +176,9 @@ import { logger } from '../logging/logger';
 import { requireReviewedUpdates } from './pluginUpdates';
 import { PluginStoreService } from './pluginStoreService';
 import { OPERATOR_CONSOLE_ACTIONS, operatorConsoleActionsByCommand } from './actionDefinitions';
-import { ScopeTransferConsole } from './scopeTransferConsole';
 import { crewNameSchema, CrewRegistry, CREW_DUTIES, readCrews, crewRoleOf, type Crew, type CrewDuty } from '../governance/crews/crewRegistry';
-import { crewChatOverview, setChatStandsAside } from '../governance/units/crewChatProfiles';
-import { changePersonProfiles, crewPersonOverview } from '../governance/units/crewPersonProfiles';
+import { crewChatOverview, setChatStandsAside } from '../governance/units/crewCoverage';
+import { changePrivateAccess, crewPersonOverview } from '../governance/units/privateAccess';
 import { profileUsage } from '../governance/units/profileUsage';
 import { crewUnits } from '../governance/units/crewUnits';
 import { crewChats, unitDetail } from '../governance/units/crewConsole';
@@ -450,8 +448,6 @@ type ChatArchiveMediaParams = z.infer<typeof chatArchiveMediaParamsSchema>;
 
 const actionSchemas = {
   groupStatus: z.object({ chatId: groupChatIdSchema }),
-  groupNewScope: z.object({ kind: z.nativeEnum(BotProfileKind), name: z.string().trim().min(1), memberCollection: z.boolean().optional() }),
-  groupScopeLink: z.object({ profileId: z.string().min(1), chatId: groupChatIdSchema }),
   groupChat: z.object({ chatId: groupChatIdSchema }),
   crewCreate: z.object({ employerBindingId: z.string().trim().min(1), name: crewNameSchema.optional() }),
   crewRename: z.object({ crewId: z.string().trim().min(1), name: crewNameSchema }),
@@ -464,10 +460,6 @@ const actionSchemas = {
   crewRoleDrain: z.object({ bindingId: z.string().trim().min(1), role: z.string().trim().regex(/^[a-z][a-z0-9-]{0,40}$/),
     drained: z.boolean(), reason: z.string().trim().min(1) }),
   crewChat: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema }),
-  chatProfile: z.object({ bindingId: z.string().min(1), chatId: groupChatIdSchema, expectedProfileId: z.string().min(1).nullable(),
-    profileId: z.string().min(1).nullable(), copyName: z.string().trim().min(1).max(120).optional() }),
-  operationalRoute: z.object({ assignmentId: z.string().min(1), revision: z.number().int().positive(),
-    routeKind: z.enum(['crew', 'solo']), routeId: z.string().min(1) }),
   crewChatStandAside: z.object({ bindingId: z.string().trim().min(1), chatId: groupChatIdSchema, standsAside: z.boolean() }),
   profileUsage: z.object({ botProfileId: z.string().trim().min(1) }),
   crewUnits: z.object({ crewId: z.string().trim().min(1) }),
@@ -490,16 +482,10 @@ const actionSchemas = {
   crewPerson: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200) }),
   crewPersonChange: z.object({ bindingId: z.string().trim().min(1), chatId: z.string().trim().min(3).max(200),
     change: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('add'), botProfileId: z.string().trim().min(1) }),
-      z.object({ kind: z.literal('remove'), botProfileId: z.string().trim().min(1) }),
       z.object({ kind: z.literal('forget-choices') }),
       z.object({ kind: z.literal('stand-aside') }),
       z.object({ kind: z.literal('resume') })
     ]) }),
-  scopeTransferOverview: z.object({ unitId: z.string().trim().min(1), toBindingId: z.string().trim().min(1).optional() }),
-  scopeTransferApply: z.object({ unitId: z.string().trim().min(1), toBindingId: z.string().trim().min(1), fingerprint: z.string().trim().min(1), reason: z.string().trim().min(1) }),
-  scopeTransferJobs: z.object({ transferId: z.string().trim().min(1), drop: z.array(z.string().trim().min(1)).max(50).default([]) }),
-  scopeTransferRollback: z.object({ transferId: z.string().trim().min(1), reason: z.string().trim().min(1) }),
   accountTarget: z.object({
     wid: z.string().trim().min(1),
     unitId: z.string().trim().min(1).optional(),
@@ -660,7 +646,6 @@ const groupScopeMutationSchema = groupManagementTargetSchema.extend({
 const groupCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
-  profileId: z.string().trim().min(1).optional(),
   autoSendInviteV4: z.boolean().optional(),
   /** 12-10, the waap fixture flag: the new group is a test group. */
   fixture: z.boolean().optional()
@@ -689,7 +674,6 @@ const communityChildCreateInputSchema = groupRuntimeInputSchema.extend({
   title: z.string().trim().min(1),
   creatorParticipantIdentityId: z.string().trim().min(1),
   participantWids: z.array(z.string().trim().min(1)).default([]),
-  profileId: z.string().trim().min(1).optional()
 }).strict();
 
 const communityDismantleInputSchema = groupRuntimeInputSchema.strict();
@@ -2091,7 +2075,6 @@ export class OperatorConsoleOperationsService {
     const result = await this.executeRuntimeBridgeActionForBinding('group.create', {
       title: parsed.title,
       participantWids: uniqueStrings(parsed.participantWids),
-      ...(parsed.profileId ? { profileId: parsed.profileId } : {}),
       ...(parsed.autoSendInviteV4 !== undefined ? { autoSendInviteV4: parsed.autoSendInviteV4 } : {})
     }, parsed.runtimeBindingId);
     return this.markCreatedFixture(result, parsed.fixture);
@@ -2187,7 +2170,6 @@ export class OperatorConsoleOperationsService {
       participantWids: uniqueStrings(parsed.body.participantWids),
       parentCommunityChatId: parsed.chatId,
       visibility: parsed.body.visibility,
-      ...(parsed.body.profileId ? { profileId: parsed.body.profileId } : {})
     }, parsed.body.runtimeBindingId);
   }
 
@@ -2438,29 +2420,6 @@ export class OperatorConsoleOperationsService {
         await groups.markLeft(parsed.chatId);
         return groups.getGroupStatus(parsed.chatId);
     }
-  }
-
-  async attachGroupScope(input: unknown = {}) {
-    const parsed = groupScopeMutationSchema.parse(input ?? {});
-    if (await this.db.unitProfile.count({ where: { profileId: parsed.profileId } }) ||
-        await this.db.unitAuthority.count({ where: { unit: { chats: { some: { chatId: parsed.chatId } } } } }))
-      throw new Error('Configure profiles in the management unit.');
-    const groups = await this.groupManagerForManagementTarget(parsed);
-    await groups.attach(parsed.profileId, parsed.chatId, parsed.displayName);
-    return groups.getGroupStatus(parsed.chatId);
-  }
-
-  async detachGroupScope(input: unknown = {}) {
-    const parsed = groupScopeMutationSchema.parse(input ?? {});
-    if (await this.db.unitProfile.count({ where: { profileId: parsed.profileId } }) ||
-        await this.db.unitAuthority.count({ where: { unit: { chats: { some: { chatId: parsed.chatId } } } } }))
-      throw new Error('Configure profiles in the management unit.');
-    const groups = await this.groupManagerForManagementTarget(parsed);
-    const count = await groups.detach(parsed.profileId, parsed.chatId);
-    return {
-      count,
-      group: await groups.getGroupStatus(parsed.chatId)
-    };
   }
 
   async transferableUnits(input: unknown) {
@@ -2827,7 +2786,6 @@ export class OperatorConsoleOperationsService {
     };
   }
 
-  private scopeTransferConsoleInstance: ScopeTransferConsole | undefined;
   private crewRegistryInstance: CrewRegistry | undefined;
 
   /** Worker crews (employer bot + workers); phase 1 is the record and the standby duty. */
@@ -2838,34 +2796,6 @@ export class OperatorConsoleOperationsService {
 
   private get crewActor(): string {
     return `operator-console:${this.operatorConsoleActorWid}`;
-  }
-
-  /** The "Move community to another bot" steps (#186); the console has the database, Redis and plugin-data volume. */
-  private get scopeTransfer(): ScopeTransferConsole {
-    this.scopeTransferConsoleInstance ??= new ScopeTransferConsole(this.db, {
-      redisUrl: this.config.REDIS_URL,
-      actor: () => `operator-console:${this.operatorConsoleActorWid}`,
-      hostRoles: (bindingId) => this.bindingHostRoles(bindingId)
-    });
-    return this.scopeTransferConsoleInstance;
-  }
-
-  /** A binding's host roles from its env file with its RuntimeBindingConfig row on top (the row wins at startup). */
-  private async bindingHostRoles(bindingId: string): Promise<{ chatArchiveUnitIds: string[]; registrationSender: boolean } | undefined> {
-    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { envFile: true } });
-    if (!binding?.envFile) return undefined;
-    const root = path.resolve(process.env.WABP_RUNTIME_CONFIG_ROOT || this.repoRoot);
-    const envPath = path.resolve(root, binding.envFile);
-    // A missing file must read as unknown (a note), never as "no roles" through the example env fallback.
-    if (!existsSync(envPath)) return undefined;
-    const env = readEnvMap(envPath, path.join(this.repoRoot, '.env.docker.example'));
-    const row = await this.db.runtimeBindingConfig.findUnique({ where: { runtimeBindingId: bindingId }, select: { configJson: true } });
-    const merged: Record<string, string> = { ...env };
-    for (const [key, value] of Object.entries((row?.configJson ?? {}) as Record<string, unknown>)) {
-      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') merged[key] = String(value);
-    }
-    const { chatArchiveUnitIds, registrationSender } = deploymentBindingRoles(merged);
-    return { chatArchiveUnitIds, registrationSender };
   }
 
   private async executeImplementedOperatorConsoleAction(actionId: string, body: unknown, operatorId?: string): Promise<unknown> {
@@ -2895,18 +2825,6 @@ export class OperatorConsoleOperationsService {
         return this.crews.setRoleDrain({ ...actionSchemas.crewRoleDrain.parse(body), actor: this.crewActor });
       case 'chat.crew.overview':
         return crewChatOverview(this.db, actionSchemas.crewChat.parse(body));
-      case 'operational.route.move':
-        return moveOperationalRoute(this.db, actionSchemas.operationalRoute.parse(body), this.crewActor);
-      case 'chat.profile.select': {
-        const { profileId, copyName, ...target } = actionSchemas.chatProfile.parse(body);
-        if (!copyName) return this.db.$transaction(tx => assignChatProfile(tx, target, profileId, this.crewActor));
-        if (!profileId) throw httpError(400, 'Choose a source profile.');
-        const context = await this.runtimeContextFromBody({ runtimeBindingId: target.bindingId });
-        return new ScopeDuplicationService(this.db, context.whatsAppAccountId, target.bindingId).duplicate({
-          sourceProfileId: profileId, name: copyName, assignTo: target, copyPlugins: true, copyLanguage: true,
-          copyGroups: false, copyAccess: false, copyIdentityPluginConfig: false
-        }, { actorIdentityId: await this.ensureOperatorConsoleActorIdentityId(), actorWid: this.operatorConsoleActorWid });
-      }
       case 'chat.crew.stand-aside':
         return this.db.$transaction(async tx => {
           const input = actionSchemas.crewChatStandAside.parse(body);
@@ -2939,15 +2857,7 @@ export class OperatorConsoleOperationsService {
       case 'person.crew.overview':
         return crewPersonOverview(this.db, actionSchemas.crewPerson.parse(body));
       case 'person.crew.profiles':
-        return changePersonProfiles(this.db, { ...actionSchemas.crewPersonChange.parse(body), actor: this.crewActor });
-      case 'scope.transfer.overview':
-        return this.scopeTransfer.overview(actionSchemas.scopeTransferOverview.parse(body));
-      case 'scope.transfer.apply':
-        return this.scopeTransfer.apply(actionSchemas.scopeTransferApply.parse(body));
-      case 'scope.transfer.jobs.move':
-        return this.scopeTransfer.moveJobs(actionSchemas.scopeTransferJobs.parse(body));
-      case 'scope.transfer.rollback':
-        return this.scopeTransfer.rollback(actionSchemas.scopeTransferRollback.parse(body));
+        return changePrivateAccess(this.db, { ...actionSchemas.crewPersonChange.parse(body), actor: this.crewActor });
       case 'group.list': {
         return this.groupsList(body);
       }
@@ -2959,25 +2869,6 @@ export class OperatorConsoleOperationsService {
       case 'group.ignored': {
         const context = await this.runtimeContextFromBody(body);
         return this.groupManagerForRuntime(context).listIgnoredGroups();
-      }
-      case 'group.newScope': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.groupNewScope.parse(body);
-        const profileId = await this.groupManagerForRuntime(context).newScope(this.operatorConsoleActorWid, input.kind, input.name,
-          { memberCollection: input.memberCollection });
-        return { profileId };
-      }
-      case 'group.attach': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.groupScopeLink.parse(body);
-        await this.groupManagerForRuntime(context).attach(input.profileId, input.chatId);
-        return { profileId: input.profileId, chatId: input.chatId, attached: true };
-      }
-      case 'group.detach': {
-        const context = await this.runtimeContextFromBody(body);
-        const input = actionSchemas.groupScopeLink.parse(body);
-        const count = await this.groupManagerForRuntime(context).detach(input.profileId, input.chatId);
-        return { profileId: input.profileId, chatId: input.chatId, count };
       }
       case 'group.leave': {
         const context = await this.runtimeContextFromBody(body);
@@ -5257,7 +5148,7 @@ export class OperatorConsoleOperationsService {
       },
       include: {
         communityMetadata: true,
-        chatProfiles: {
+        coverage: {
           orderBy: { id: 'asc' },
           include: {
             botProfile: {
@@ -5338,7 +5229,7 @@ export class OperatorConsoleOperationsService {
         if (contextKind === 'private' && !knownType) {
           return [];
         }
-        const scopes = group?.chatProfiles.map((row) => ({
+        const scopes = group?.coverage.map((row) => ({
           id: row.botProfile.id,
           name: row.botProfile.name,
           kind: row.botProfile.kind

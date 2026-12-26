@@ -54,7 +54,7 @@ export class NativeWorkflowActions {
         id: groupId,
         runtimeBindingId: p.runtimeBindingId,
         enrollmentStatus: 'ENROLLED',
-        chatProfiles: { some: { botProfileId: p.unitId } }
+        coverage: { some: { unitId: p.unitId } }
       },
       select: { id: true, chatId: true, displayName: true }
     });
@@ -309,7 +309,7 @@ export class NativeWorkflowActions {
       where: {
         runtimeBindingId: p.runtimeBindingId,
         chatId: event.chatId,
-        chatProfiles: { some: { botProfileId: p.unitId } }
+        coverage: { some: { unitId: p.unitId } }
       }
     });
     const actor = { ...p, groupWid: group.chatId, groupId: group.id };

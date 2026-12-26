@@ -1,5 +1,4 @@
 import { usableProfileWhere } from '../units/sharedProfiles';
-import { assignChatProfile, type ChatSelection } from '../crews/chatAssignments';
 import {
   LocalePreferenceSubjectKind,
   Prisma,
@@ -20,7 +19,6 @@ export interface ScopeDuplicationOptions {
 export interface ScopeDuplicationInput extends ScopeDuplicationOptions {
   sourceProfileId: string;
   name: string;
-  assignTo?: ChatSelection;
 }
 
 export interface ScopeDuplicationCounts {
@@ -290,9 +288,7 @@ export class ScopeDuplicationService {
         }
       }
 
-      if (input.assignTo) {
-        await assignChatProfile(tx, input.assignTo, destination.id, context.actorWid);
-      }
+
       const options = duplicationOptions(input);
       await tx.auditLog.create({
         data: {

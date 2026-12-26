@@ -47,7 +47,7 @@ function harness() {
     transport,
     queue: { add: vi.fn() } as never,
     audit,
-    groups: { attach: vi.fn(), setGroupSubject: vi.fn(), registerLinkedCommunityChild: vi.fn() } as never,
+    groups: { registerCandidate: vi.fn(), setGroupSubject: vi.fn(), registerLinkedCommunityChild: vi.fn() } as never,
     identityAddresses: new IdentityAddressTestDouble([]) as never
   });
   return { executor, audit, transport };

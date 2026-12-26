@@ -42,7 +42,7 @@ export function renameText(text: string, map: RenameMap): string {
 /** Columns that hold exactly one plugin ID. */
 const idColumns: ReadonlyArray<readonly [table: string, column: string]> = [
   ['PluginInstance', 'pluginId'], ['PluginIdentityConfig', 'pluginId'], ['PluginDataRecord', 'pluginId'],
-  ['PluginDataMigration', 'pluginId'], ['PluginQuotaUsage', 'pluginId'], ['ChatProfile', 'derivedByPluginId'],
+  ['PluginDataMigration', 'pluginId'], ['PluginQuotaUsage', 'pluginId'],
   ['TopologyCoverageGrant', 'pluginId'], ['TopologyCoverageOwnership', 'pluginId'], ['HostDecisionOwnership', 'pluginId'],
   ['AccessRestriction', 'pluginId'], ['TopologyCoverageShadowDecision', 'pluginId']
 ];

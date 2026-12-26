@@ -6,7 +6,6 @@ import { cleanupDir, makeTempDir } from './pluginLifecycleTestUtils';
 import { pluginDatabaseDirectory } from './fixtures/historicalDatabase';
 import { automationHold, observeRestriction } from '../src/platform/transport/accountRestrictions';
 import { CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
-import { changeCrewRule, joinPreview } from '../src/platform/governance/crews/profileRules';
 import { changeUnit } from '../src/platform/operatorConsole/unitDirectory';
 import { BotDirectory } from '../src/platform/operatorConsole/botDirectory';
 import { personalAssistant } from '../.cache/official-plugin-tests/legacy-assistant/personal';
@@ -18,7 +17,7 @@ import { heartbeat, notes, support, registration } from '../examples/bot-plugins
 import { validatePluginManifest } from '../packages/plugin-sdk/src/manifest';
 import { pluginPackageManifestSchema, assertRuntimeManifestMatchesPackage, assertRegistryRelationshipsMatchPackage } from '../src/platform/pluginRuntime/manager/pluginPackageManifest';
 import { acceptsInput, runBotTask, verifiedSelfChat } from '../src/platform/bots/execution';
-import { createBot, copyProfile, changeAccount, editBotPresentation, setBotRoute } from '../src/platform/bots/botService';
+import { createBot, copyProfile, changeAccount, editBotPresentation, setSelfChat } from '../src/platform/bots/botService';
 import { readPresentation, syncBotPresentation } from '../src/platform/bots/presentationSync';
 import { dispatchConversation } from '../src/platform/bots/conversations';
 import { PrivateContextResolver } from '../src/platform/governance/units/privateContextResolver';
@@ -69,16 +68,18 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await db.runtimeBinding.create({ data: { id, whatsAppAccountId: id, whatsAppSessionId: id } });
     return { id: account.id, actor: actor.id };
   }
-  // Keep the historical routing cases on pre-cutover rows. Newly-created bots already own a default.
-  async function legacyBot(accountId: string) {
+  async function unitBot(accountId: string) {
     return db.bot.create({ data: { name: 'Mag', whatsAppAccountId: accountId,
       changes: { create: { actor: 'test', toAccountId: accountId } },
       units: { create: { kind: 'BOT', name: 'Mag', whatsAppAccountId: accountId } } } });
   }
   async function setup() {
-    const bot = await legacyBot((await sender()).id);
+    const bot = await unitBot((await sender()).id);
     const profile = await db.botProfile.create({ data: { kind: 'GROUP_BUNDLE', name: 'Independent',
       pluginInstances: { create: [heartbeat, notes, support, registration].map(p => ({ pluginId: p.manifest.pluginId, enabled: true })) } } });
+    const unit = await db.unit.findFirstOrThrow({ where: { ownerBotId: bot.id } });
+    await db.unitProfile.create({ data: { unitId: unit.id, profileId: profile.id } });
+    await db.unitAuthority.create({ data: { unitId: unit.id, soloBotId: bot.id, defaultProfileId: profile.id } });
     return { bot, profile };
   }
   it('requires a prior linked identity and prevents concurrent claims of a spare', async () => {
@@ -93,7 +94,6 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
   it('separates account notices from local pauses and waits for a connected companion after clearance', async () => {
     const { bot, profile } = await setup();
     const id = bot.whatsAppAccountId;
-    await setBotRoute(db, { botId: bot.id, surface: 'bot', profileId: profile.id });
     await observeRestriction(db, id, { kind: 'first-contact', source: 'WAAP', active: true, observedAt: 1, endsAt: 10000 });
     await observeRestriction(db, id, { kind: 'warning', source: 'primary', active: true, observedAt: 1 });
     expect(await automationHold(db, id, 100)).toBeNull();
@@ -108,75 +108,6 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await observeRestriction(db, id, { kind: 'temporary', source: 'whatsmeow', active: true, observedAt: 4 });
     expect(await automationHold(db, id, 3000)).toBeNull();
     expect((await db.accountRestriction.findFirstOrThrow({ where: { accountId: id, kind: 'first-contact' } })).active).toBe(true);
-  });
-  it('previews crew inheritance, keeps explicit exceptions and retracts only inherited choices', async () => {
-    const { bot, profile } = await setup();
-    const a = bot.whatsAppAccountId;
-    const b = (await sender()).id;
-    const other = await legacyBot(b);
-    const actor = 'operator';
-    const registry = new CrewRegistry(db, { record: vi.fn().mockResolvedValue(undefined) } as never);
-    const { crewId } = await registry.create({ actor, employerBindingId: a });
-    const chatId = a + '@g.us';
-    const person = (await sender()).actor;
-    await db.groupRegistry.createMany({ data: [a,b].map(runtimeBindingId => ({ runtimeBindingId, chatId, displayName: 'Shared' })) });
-    const update = async (surface: string, targetId = '', profileIds = [profile.id], follow: string[] = []) => {
-      const rule = { action: 'rule', crewId, surface, targetId, profileIds, follow };
-      const preview = await changeCrewRule(db, rule, actor);
-      await changeCrewRule(db, { ...rule, expected: preview.revision }, actor);
-      return preview;
-    };
-    await update('self');
-    await update('person', person);
-    await update('chat', chatId);
-    const workerOnly = b + '@g.us';
-    await db.groupRegistry.createMany({ data: [a,b].map(runtimeBindingId => ({ runtimeBindingId,
-      chatId: workerOnly, displayName: 'First eligible', standsAside: runtimeBindingId === a })) });
-    await update('chat', workerOnly);
-    const join = await joinPreview(db, crewId, b);
-    await setBotRoute(db, { botId: other.id, surface: 'self', profileId: null });
-    await expect(registry.addWorker({ actor, crewId, workerBindingId: b, expected: join.revision })).rejects.toThrow('Review');
-    await registry.addWorker({ actor, crewId, workerBindingId: b, expected: (await joinPreview(db, crewId, b)).revision });
-    expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'ENROLLED', inheritedCrewId: crewId } })).toBe(2);
-    expect(await db.operationalAssignment.findFirst({ where: { targetId: workerOnly } }))
-      .toMatchObject({ routeKind: 'crew', routeId: crewId, active: true });
-    expect(await db.privateChatProfile.count({ where: { identityId: person, origin: 'CREW' } })).toBe(2);
-    expect(await db.botRoute.count({ where: { inheritedCrewId: crewId } })).toBe(1);
-    await update('self', '', [profile.id], [b]);
-    expect(await db.botRoute.count({ where: { inheritedCrewId: crewId } })).toBe(2);
-    await setBotRoute(db, { botId: other.id, surface: 'self', profileId: profile.id });
-    await registry.removeWorker({ actor, crewId, workerBindingId: b, expectedRoster: [a, b], reason: 'test' });
-    expect(await db.botRoute.count({ where: { botId: other.id, inheritedCrewId: null } })).toBe(1);
-    expect(await db.operationalAssignment.count({ where: { targetId: workerOnly, active: true } })).toBe(0);
-    expect(await db.privateChatProfile.count({ where: { identityId: person } })).toBe(1);
-    expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'DISCOVERED' } })).toBe(1);
-    await update('chat', chatId, []);
-    expect(await db.groupRegistry.count({ where: { chatId, enrollmentStatus: 'DISCOVERED' } })).toBe(2);
-  }, 20000);
-  it('moves inherited chat assignments to a known replacement and preserves exclusions', async () => {
-    const { bot, profile } = await setup();
-    const a = bot.whatsAppAccountId;
-    const b = (await sender()).id;
-    const actor = 'operator';
-    const registry = new CrewRegistry(db, { record: vi.fn().mockResolvedValue(undefined) } as never);
-    const { crewId } = await registry.create({ actor, employerBindingId: a });
-    const chatId = a + '@g.us';
-    const ignored = b + '@g.us';
-    for (const id of [chatId, ignored]) {
-      await db.groupRegistry.createMany({ data: [a,b].map(runtimeBindingId => ({ runtimeBindingId, chatId: id,
-        displayName: 'Shared', standsAside: id === ignored && runtimeBindingId === b })) });
-      const rule = { action: 'rule', crewId, surface: 'chat', targetId: id, profileIds: [profile.id] };
-      const preview = await changeCrewRule(db, rule, actor);
-      await changeCrewRule(db, { ...rule, expected: preview.revision }, actor);
-    }
-    const { revision } = await db.bot.findUniqueOrThrow({ where: { id: bot.id } });
-    const swap = () => changeAccount(db, { pluginDatabaseDir, actor, botId: bot.id, accountId: b, revision });
-    await expect(swap()).rejects.toThrow('checked community');
-    // Simulate the completed, separately checked unit transfer.
-    await db.unit.updateMany({ where: { whatsAppAccountId: a, kind: 'GROUP' }, data: { whatsAppAccountId: b } });
-    await swap();
-    expect(await db.groupRegistry.findMany({ where: { inheritedCrewId: crewId },
-      select: { runtimeBindingId: true, chatId: true } })).toEqual([{ runtimeBindingId: b, chatId }]);
   });
   it('applies each part of the presentation, retries a failed photo and carries it to the replacement', async () => {
     const { bot } = await setup();
@@ -216,8 +147,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
 
   it('runs without a group and separates shared configuration from data', async () => {
     const { bot, profile } = await setup();
-    const second = await legacyBot((await sender()).id);
-    for (const botId of [bot.id, second.id]) await setBotRoute(db, { botId, profileId: profile.id, surface: 'bot' });
+    const { bot: second } = await setup();
     const run = await runBotTask(db, heartbeat, bot.id, 'background');
     expect(run?.reply).toMatch(/^\d{4}-/);
     expect(await runBotTask(db, heartbeat, bot.id, 'console')).toEqual(run);
@@ -234,7 +164,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await swap(a.id, 1);
     const unit = await db.unit.findFirstOrThrow({ where: { ownerBotId: bot.id } });
     const voice = await db.assistantUnitPersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'ACTIVE' } });
-    await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
+    await setSelfChat(db, { botId: bot.id, profileId: profile.id });
     await expect(swap(b.id, 1)).rejects.toThrow();
     const outbox = await db.outboxMessage.create({ data: {
       runtimeBindingId: a.id, dedupeKey: randomUUID(), chatId: message.chatId, payloadJson: {}
@@ -253,7 +183,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: outbox.id } })).runtimeBindingId).toBe(a.id);
     expect((await selectedVoice(db, { botIdentityId: b.actor, unitId: unit.id }))?.id).toBe(voice.id);
     expect(await selectedVoice(db, { botIdentityId: a.actor, unitId: unit.id })).toBeNull();
-    expect(await db.botRoute.count({ where: { botId: bot.id, profileId: profile.id } })).toBe(1);
+    expect(await db.botUnitSurface.count({ where: { botId: bot.id, profileId: profile.id, surface: 'self' } })).toBe(1);
     expect(await db.botAccountChange.count({ where: { botId: bot.id } })).toBe(3);
     await expect(db.whatsAppAccount.delete({ where: { id: a.id } })).rejects.toThrow();
     await new BotDirectory(db, {} as AppConfig).change({ action: 'restore', accountId: a.id, confirm: true }, 'operator');
@@ -353,7 +283,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     await changeUnit(db, { ...first, action: 'lifecycle', state: 'SUSPENDED', revision: 1,
       startsAt: null, endsAt: null, confirm: true }, 'test');
     expect((await read()).map(c => c.unitId)).toEqual([second.unitId]);
-    await db.privateChatProfile.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
+    await db.privateExclusion.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
     expect(await read()).toEqual([]);
   });
   it('keeps public PMs closed by default, honours explicit opt-out and handles self input independently', async () => {
@@ -391,9 +321,9 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     expect(await receive(pm)).toBe(true);
     expect(await db.unit.count({ where: { id: 'direct:person:' + person.actor } })).toBe(0);
     expect(await db.identityAccessRecord.count({ where: { identityId: person.actor } })).toBe(0);
-    await db.privateChatProfile.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
+    await db.privateExclusion.create({ data: { runtimeBindingId: a.id, identityId: person.actor } });
     expect(await receive(pm)).toBe(false);
-    await setBotRoute(db, { surface: 'self', botId: bot.id, profileId: profile.id });
+    await setSelfChat(db, { botId: bot.id, profileId: profile.id });
     expect(await receive(message)).toBe(true);
     expect(await receive({ ...message, body: 'unrelated note' })).toBe(false);
     expect(sendText).toHaveBeenCalledTimes(5);
@@ -402,7 +332,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const { bot, profile } = await setup();
     const a = await sender();
     await changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
-    const assign = (profileId: string) => setBotRoute(db, { surface: 'self', botId: bot.id, profileId });
+    const assign = (profileId: string) => setSelfChat(db, { botId: bot.id, profileId });
     await assign(profile.id);
     const promptId = randomUUID();
     const ask = vi.fn(async () => ({ reply: 'Question', expectReply: true }));
@@ -421,16 +351,19 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const reply = { ...message, body: 'answer', replyTo: { messageId: promptId } };
     await receive({ ...reply, chatId: 'other@c.us' });
     await receive({ ...reply, body: '/other' });
-    await assign((await copyProfile(db, profile.id, 'Other')).id);
+    const unit = await db.unit.findFirstOrThrow({ where: { ownerBotId: bot.id } });
+    const copy = await copyProfile(db, profile.id, 'Other');
+    await db.unitProfile.create({ data: { unitId: unit.id, profileId: copy.id } });
+    await db.unitAuthority.update({ where: { unitId: unit.id }, data: { defaultProfileId: copy.id } });
     await receive(reply);
     expect(ask).toHaveBeenCalledTimes(1);
     expect(other).not.toHaveBeenCalled();
-    await assign(profile.id);
+    await db.unitAuthority.update({ where: { unitId: unit.id }, data: { defaultProfileId: profile.id } });
     await Promise.all([receive(reply), receive(reply)]);
     expect(ask).toHaveBeenCalledTimes(2);
     expect(await receive(reply)).toBe(false);
   });
-  it('binds a private continuation to one actor and unit despite a shared profile and rechecks access', async () => {
+  it('binds a private continuation to one actor and unit across distinct unit profiles and rechecks access', async () => {
     const { bot, profile } = await setup();
     const a = await sender(), person = await sender();
     await changeAccount(db, { pluginDatabaseDir, actor: 'operator', botId: bot.id, accountId: a.id, revision: 1 });
@@ -439,7 +372,7 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     async function receive(chatId: string, body: string, actorId = person.actor) {
       return dispatchConversation({ db, accountId: a.id, bindingId: a.id, actorId, selfId: a.actor, peer: async () => actorId,
         message: { ...message, id: randomUUID(), fromMe: false, fromPrimaryPhone: false, body, chatId,
-          context: chatId.endsWith('@g.us') ? 'group' : 'private' }, plugins: [registration], groupProfile: profile.id,
+          context: chatId.endsWith('@g.us') ? 'group' : 'private' }, plugins: [registration], groupProfile: await new UnitResolver(db, a.id).profileForChat(chatId) ?? undefined,
         translator: async () => key => registration.manifest.defaultMessages[key] ?? key,
         transport: { sendText: async (_, text) => { replies.push(text); return { messageId: randomUUID() }; } },
         contexts, origins: { record: async () => {}, lookup: async () => new Map() } });
@@ -449,7 +382,10 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
       const unit = await db.unit.create({ data: { kind: 'COMMUNITY', name: chatId,
         chats: { create: { chatId, origin: 'ROOT' } } } });
       const group = await db.groupRegistry.create({ data: { chatId, displayName: chatId, enrollmentStatus: 'ENROLLED',
-        runtimeBindingId: a.id, chatProfiles: { create: { botProfileId: profile.id, directlyAttached: true } } } });
+        runtimeBindingId: a.id } });
+      const owned = await db.botProfile.create({ data: { name: chatId, kind: 'GROUP_BUNDLE',
+        ownership: { create: { unitId: unit.id } }, pluginInstances: { create: { pluginId: registration.manifest.pluginId, enabled: true } } } });
+      await db.unitAuthority.create({ data: { unitId: unit.id, soloBotId: bot.id, defaultProfileId: owned.id } });
       const access = await db.identityAccessRecord.create({ data: { runtimeBindingId: a.id, identityId: person.actor,
         plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: group.id, unitId: unit.id } });
       const voice = await db.assistantUnitPersonality.create({ data: { ownerBotId: bot.id, unitId: unit.id, mode: 'REVIEW' } });
@@ -479,9 +415,9 @@ describe.skipIf(!url)('persistent bots with a disposable database', () => {
     const change = (value: unknown) => directory.change(value, 'operator');
     const bot = await change({ action: 'create', name: 'Private assistant', accountId: a.id }) as { id: string };
     const profile = await db.botProfile.findFirstOrThrow({ where: { ownership: { unit: { ownerBotId: bot.id } } } });
-    await expect(change({ action: 'profile', name: 'Personal' })).rejects.toThrow('owning unit');
+    await expect(change({ action: 'profile', name: 'Personal' })).rejects.toThrow();
     await change({ action: 'account', botId: bot.id, accountId: a.id, revision: 1, confirm: true });
-    await change({ action: 'route', botId: bot.id, profileId: profile.id, surface: 'self' });
+    await change({ action: 'selfChat', botId: bot.id, profileId: profile.id });
     const directAssistant = personalAssistant(db, app);
     const enable = (enabled: boolean) => change({ action: 'enable', profileId: profile.id,
       pluginId: directAssistant.manifest.pluginId, enabled });

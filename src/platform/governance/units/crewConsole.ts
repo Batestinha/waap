@@ -6,7 +6,7 @@ import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks, type ChatF
 import type { PrivateContextSource } from './privateContextResolver';
 
 type Db = Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'unitChat' | 'unit' | 'identityAccessRecord'
-  | 'privateChatProfile' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance'
+  | 'personalAccess' | 'privateContextChoice' | 'botProfile' | 'waIdentity' | 'pluginInstance'
   | 'auditLog' | 'dismantledChat' | 'groupCommunityMetadata' | 'whatsAppAccountContact' | '$queryRaw'>;
 
 const MEMBER_SOURCES = [KnownAccessSourceKind.MANAGED_GROUP_MEMBER, KnownAccessSourceKind.MANAGED_GROUP_ADMIN];
@@ -107,20 +107,20 @@ async function crewMembers(db: Pick<Db, 'crewRoster' | 'botSetting' | 'runtimeBi
 type GroupRow = { runtimeBindingId: string; chatId: string; displayName: string | null; enrollmentStatus: EnrollmentStatus; standsAside: boolean;
   whatsAppDeparture: WhatsAppGroupDeparture | null;
   capabilitySnapshots: Array<{ canSend: boolean }>;
-  chatProfiles: Array<{ botProfileId: string; directlyAttached: boolean; botProfile: { name: string } }> };
+  coverage: Array<{ botProfileId: string; origin: string; botProfile: { name: string } }> };
 
 const GROUP_ROW_SELECT = { runtimeBindingId: true, chatId: true, displayName: true, enrollmentStatus: true, standsAside: true, whatsAppDeparture: true,
   capabilitySnapshots: { orderBy: { checkedAt: 'desc' as const }, take: 1, select: { canSend: true } },
-  chatProfiles: { select: { botProfileId: true, directlyAttached: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' as const } } };
+  coverage: { select: { botProfileId: true, origin: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' as const } } };
 
 function cellFor(group: GroupRow | undefined, dismantle?: ChatDismantle | undefined): ConsoleChatCell {
   if (!group) return { present: false, standsAside: false, profile: null, acts: false, departure: null };
-  const link = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0];
+  const link = group.coverage[0];
   const present = !dismantle && !departureReason(group) && group.enrollmentStatus === EnrollmentStatus.ENROLLED;
   return {
     present, canSend: group.capabilitySnapshots?.[0]?.canSend,
     standsAside: group.standsAside,
-    profile: link ? { id: link.botProfileId, name: link.botProfile.name, follows: !link.directlyAttached } : null,
+    profile: link ? { id: link.botProfileId, name: link.botProfile.name, follows: link.origin.startsWith('GOVERNOR_') } : null,
     acts: present && !group.standsAside && Boolean(link),
     departure: dismantle?.bindingId === group.runtimeBindingId ? 'dismantled' : departureReason(group) ?? null
   };
@@ -196,9 +196,9 @@ export function contextsFromRows(input: {
     }
   }
   for (const row of input.privateRows) {
-    if (!row.botProfileId) continue;
+    if (!row.botProfileId || !row.botProfile?.ownership) continue;
     const key = `PRIVATE:${row.botProfileId}`;
-    if (!found.has(key)) found.set(key, { order: 2, source: 'PRIVATE', unitId: row.botProfile?.ownership?.unitId ?? `direct:person:${input.identityId}`, botProfileId: row.botProfileId,
+    if (!found.has(key)) found.set(key, { order: 2, source: 'PRIVATE', unitId: row.botProfile.ownership.unitId, botProfileId: row.botProfileId,
       label: row.botProfile?.ownership?.unit.name ?? input.profileNames.get(row.botProfileId) ?? row.botProfileId });
   }
   return [...found.values()].sort((left, right) => left.order - right.order || left.label.localeCompare(right.label))
@@ -236,7 +236,7 @@ export async function crewChats(db: Db, input: { pool?: string[] | undefined; cr
         group: { is: { chatId: { in: chatIds }, runtimeBindingId: { in: ids }, enrollmentStatus: EnrollmentStatus.ENROLLED } } },
       select: { identityId: true, runtimeBindingId: true, group: { select: { chatId: true, displayName: true, runtimeBindingId: true } } }
     }) : [],
-    db.privateChatProfile.findMany({ where: { runtimeBindingId: { in: ids } },
+    db.personalAccess.findMany({ where: { runtimeBindingId: { in: ids } },
       select: { runtimeBindingId: true, identityId: true, botProfileId: true, botProfile: { select: { ownership: { select: { unitId: true, unit: { select: { name: true } } } } } } }, orderBy: { createdAt: 'asc' } }),
     db.privateContextChoice.findMany({ where: { runtimeBindingId: { in: ids }, expiresAt: { gt: new Date() } }, select: { identityId: true } })
   ]);
@@ -321,11 +321,11 @@ export async function crewChats(db: Db, input: { pool?: string[] | undefined; cr
   const limit = Math.max(1, Math.min(input.peopleLimit ?? 200, 20000));
   const acting = new Map(ids.map((bindingId) => [bindingId, enrolled.filter((group) => group.runtimeBindingId === bindingId && !group.standsAside)
     .flatMap((group) => {
-      const link = [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0];
+      const link = group.coverage[0];
       return link ? [{ chatId: group.chatId, botProfileId: link.botProfileId, unitId: unitOf.get(group.chatId)?.unit.id ?? null }] : [];
     })]));
   const units = new Map(unitChats.map((row) => [row.unit.id, { kind: row.unit.kind, name: row.unit.name }]));
-  const profileIds = [...new Set([...groups.flatMap((group) => group.chatProfiles.map((link) => link.botProfileId)),
+  const profileIds = [...new Set([...groups.flatMap((group) => group.coverage.map((link) => link.botProfileId)),
     ...privateRows.flatMap((row) => row.botProfileId ? [row.botProfileId] : [])])];
   const profileNames = new Map((profileIds.length ? await db.botProfile.findMany({ where: { id: { in: profileIds } }, select: { id: true, name: true } }) : [])
     .map((profile) => [profile.id, profile.name]));

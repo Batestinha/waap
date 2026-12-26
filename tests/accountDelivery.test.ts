@@ -28,7 +28,7 @@ describe('account services', () => {
     const db = {
       bot:{findUnique:async()=>({id:'bot',units:[{id:'unit'}]})},
       botPluginRecord:{findUnique:vi.fn(async()=>({value:{mode:'enabled',grants:['person']}}))},
-      privateChatProfile:{findFirst:vi.fn().mockResolvedValue(null)},
+      personalAccess:{findFirst:vi.fn().mockResolvedValue(null)},
       pluginInstallation:{findFirst:vi.fn().mockResolvedValue({id:'installed'})}
     };
     const plan = {db,owner,pin,accountId:'account',bindingId:'binding',installationId:'workspace',
@@ -38,7 +38,7 @@ describe('account services', () => {
     expect(decideAccountOperation).toHaveBeenCalledWith({purpose:'link',locale:'en',unitEnabled:false,
       eligibleMember:false, independentEnabled:true, explicitGrant:true,denied:false,separate:false,reference:expect.any(String)});
     expect(await check('link','other')).toBeUndefined();
-    db.privateChatProfile.findFirst.mockResolvedValueOnce({identityId:'person'});
+    db.personalAccess.findFirst.mockResolvedValueOnce({identityId:'person'});
     expect(await check('link','person')).toBeUndefined();
     db.pluginInstallation.findFirst.mockResolvedValueOnce(null);
     expect(await check('link','person')).toBeUndefined();

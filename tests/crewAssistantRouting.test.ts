@@ -59,9 +59,9 @@ function world(options: { inGroup?: Bot[]; online?: Partial<Record<Bot, boolean>
     id: `group-${bot}`, runtimeBindingId: bot, chatId, enrollmentStatus: 'ENROLLED', whatsAppDeparture: null, standsAside: false,
     managementMode: 'ASSIST', communityMetadata: null,
     binding: { whatsAppAccountId: BOTS[bot].account, desiredRunning: online[bot], whatsAppSession: { state: online[bot] ? 'READY' : 'DISCONNECTED' },
-      account: { identityId: BOTS[bot].identityId, wid: BOTS[bot].wid } },
+      account: { restrictions: [], identityId: BOTS[bot].identityId, wid: BOTS[bot].wid } },
     capabilitySnapshots: [{ botIsMember: true, botIsAdmin: false, canSend: canSend[bot], canApproveMembers: false }],
-    chatProfiles: [{ botProfileId: 'profile-walk', directlyAttached: true }]
+    coverage: [{ botProfileId: 'profile-walk', directlyAttached: true }]
   });
   const matchesClaim = (row: WorkRow, at: Date) => row.state === 'WAITING' || (row.state === 'LEASED' && Boolean(row.leaseUntil && row.leaseUntil < at));
   const db = {
@@ -78,6 +78,8 @@ function world(options: { inGroup?: Bot[]; online?: Partial<Record<Bot, boolean>
         return groupRow(bot);
       })
     },
+    unitAuthority: { findUnique: async () => ({ unitId: 'unit-walk', crewId: 'crew-1', defaultProfileId: 'profile-walk', specialists: [] }) },
+    bot: { findMany: async () => ['mag', 'giz'].map(id => ({ id, account: { runtimeBinding: { id } } })) },
     unitChat: { findUnique: vi.fn(async () => ({ unitId: 'unit-walk' })) },
     dismantledChat: { findUnique: vi.fn(async () => null) },
     operationalAssignment: { findMany: vi.fn(async () => [assignment]) },
@@ -417,12 +419,12 @@ describe('crew addressing resolver', () => {
       mentionsBot: true, mentionsCrew: true, crewMentionIdentityIds: ['id-mag'], mentionedBindingIds: ['mag'] }));
   });
 
-  it('treats a bot outside any crew as its own crew', async () => {
+  it('excludes a bot outside the serving unit', async () => {
     const w = world({ inGroup: ['other', 'mag'] });
     const resolver = new CrewAddressingResolver(w.db as never, 'other', { selfIdentityId: () => 'id-other',
       resolveIdentityId: async (wid) => identityOfWid(wid), quotedSender: async () => undefined });
     expect(await resolver.resolveMessage(groupMessage({ mentions: [BOTS.mag.wid] }))).toEqual(expect.objectContaining({ mentionsCrew: false }));
-    expect(await resolver.resolveMessage(groupMessage({ mentions: [BOTS.other.wid] }))).toEqual(expect.objectContaining({ mentionsBot: true, mentionsCrew: true }));
+    expect(await resolver.resolveMessage(groupMessage({ mentions: [BOTS.other.wid] }))).toEqual(expect.objectContaining({ mentionsBot: false, mentionsCrew: false }));
   });
 
   it('does not query anything for a message without mentions or quotes', async () => {

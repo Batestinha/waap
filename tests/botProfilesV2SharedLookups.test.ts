@@ -28,7 +28,12 @@ function matches(row: Row, where: Row | undefined): boolean {
     if (condition === undefined) return true;
     if (key === 'OR') return (condition as Row[]).some((part) => matches(row, part));
     if (key === 'AND') return (condition as Row[]).every((part) => matches(row, part));
-    if ((key === 'authority' || key === 'ownership') && row[key] === undefined) return condition === null;
+    if (key === 'authority' || key === 'ownership') {
+      if (!condition) return false;
+      const allowed = row.kind === 'BOT' || row.kind === 'GLOBAL' ? [row.whatsAppAccountId] :
+        row.id === 'unit-elsewhere' ? ['acct-a'] : ['acct-a','acct-b'];
+      return allowed.some(account => JSON.stringify(condition).includes(String(account)));
+    }
     const value = row[key];
     if (condition !== null && typeof condition === 'object' && !(condition instanceof Date)) {
       const filter = condition as Row;
@@ -63,7 +68,7 @@ const unitChats = (): Row[] => [
 ];
 const group = (runtimeBindingId: string, chatId: string, botProfileId: string | null, enrollmentStatus: EnrollmentStatus = enrolled): Row => ({
   id: `${runtimeBindingId}:${chatId}`, runtimeBindingId, chatId, displayName: chatId, enrollmentStatus, standsAside: false,
-  chatProfiles: botProfileId ? [{ id: `link-${runtimeBindingId}-${chatId}`, botProfileId, directlyAttached: true }] : []
+  coverage: botProfileId ? [{ id: `link-${runtimeBindingId}-${chatId}`, botProfileId, directlyAttached: true }] : []
 });
 const groups = (): Row[] => [
   group('bind-a', 'root@g.us', 'walking'),
@@ -88,6 +93,16 @@ function fakeDb(input: { v2: boolean; withoutProfiles?: string[] }) {
   });
   const db = {
     world,
+    unitAuthority: { findUnique: async ({ where }: { where: { unitId: string } }) =>
+      !['walking','unit-0123abcd'].includes(where.unitId) ? null : { unitId: where.unitId, defaultProfileId: 'walking', specialists: [], crewId: 'crew' } },
+    bot: { findMany: async () => ['bind-a','bind-b'].map(id => ({ id, account: { runtimeBinding: { id } } })) },
+    unitCoverage: {
+      findFirst: async ({ where }: { where: { group: Row } }) => (world.groups.find(g => matches(g, where.group))?.coverage as Row[])?.[0],
+      findMany: async ({ where }: { where: { group: Row } }) => world.groups.filter(g => matches(g, where.group) && g.enrollmentStatus === enrolled).map(g => {
+        const unitId = world.unitChats.find(c => c.chatId === g.chatId)?.unitId;
+        return { unitId, group: g, botProfileId: 'walking', unit: world.units.find(u => u.id === unitId) };
+      })
+    },
     runtimeBinding: { findUniqueOrThrow: async () => ({ id: 'bind-b' }) },
     botSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
       where.key === 'platform.profiles.v2' ? { valueJson: { enabled: input.v2 } } : null) },
@@ -127,7 +142,7 @@ function communityOperations(db: ReturnType<typeof fakeDb>, whatsAppAccountId: s
   // The community is the registered chat the query names: the unit's root chat in v2, the directly attached one in v1.
   const registry = {
     findMany: vi.fn(async ({ where }: { where: Row }) => where.communityMetadata ? [{ chatId: 'sub@g.us' }]
-      : where.chatId === 'root@g.us' || where.chatProfiles ? [{ chatId: 'root@g.us' }] : []),
+      : where.chatId === 'root@g.us' || where.coverage ? [{ chatId: 'root@g.us' }] : []),
     findFirst: vi.fn(async () => null)
   };
   const operations = createPluginCommunityOperations({ db: { ...db, groupRegistry: registry } as never, whatsAppAccountId,

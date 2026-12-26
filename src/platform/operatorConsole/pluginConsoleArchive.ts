@@ -38,7 +38,7 @@ export function createPluginConsoleArchive(input: PluginConsoleArchiveDependenci
           ? await input.archive.summarizeMessageTypes({ chatId: group.chatId, ...(since ? { since } : {}), includeExpired: false })
           : { messageCount: 0, messageTypeCounts: {}, placeholderMessageTypeCounts: {} };
         result.push({ chatId: group.chatId, displayName: group.displayName, groupId: group.id,
-          profiles: group.chatProfiles.map(link => ({ id: link.botProfile.id, name: link.botProfile.name, kind: link.botProfile.kind })),
+          profiles: group.coverage.map(link => ({ id: link.botProfile.id, name: link.botProfile.name, kind: link.botProfile.kind })),
           inheritedFromCommunity: Boolean(group.communityMetadata?.linkedParentChatId && group.communityMetadata.linkedParentChatId !== group.chatId),
           archivedMessageCount, firstMessageAt: summary?.firstMessageAt ?? null, lastMessageAt: summary?.lastMessageAt ?? null, deliverySummary });
       }

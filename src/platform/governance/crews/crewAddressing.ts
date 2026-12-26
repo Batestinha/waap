@@ -1,8 +1,6 @@
 import { chatPool, type AuthorityReader } from '../units/authority';
 import type { PrismaClient } from '@prisma/client';
 import { mentionWids, type NormalizedMessage } from '../../transport/transportTypes';
-import { crewRoleOf, readCrews, type CrewDocument } from './crewRegistry';
-import { crewMembers } from './crewWork';
 
 /**
  * Crew assistant routing (USER 12-14): a mention of any bot of the crew serving a group is a request to the whole
@@ -37,11 +35,8 @@ export interface CrewBotIdentity {
 }
 
 type Db = AuthorityReader & Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'groupRegistry'>;
-const CACHE_MS = 30_000;
 
 export class CrewAddressingResolver {
-  private crews: { at: number; document: CrewDocument } | undefined;
-  private readonly bots = new Map<string, { at: number; bots: Promise<CrewBotIdentity[]> }>();
 
   constructor(
     private readonly db: Db,
@@ -58,34 +53,13 @@ export class CrewAddressingResolver {
   ) {
   }
 
-  private now(): number {
-    return this.deps.now?.() ?? Date.now();
-  }
-
-  private async crewDocument(): Promise<CrewDocument> {
-    if (this.crews && this.now() - this.crews.at < CACHE_MS) return this.crews.document;
-    const document = await readCrews(this.db);
-    this.crews = { at: this.now(), document };
-    return document;
-  }
-
-  /** The crew bots in the group (this bot always), running or not, with their stable identities. */
+  /** Recheck the serving unit for each addressed message, including offline members. */
   async crewBots(chatId: string): Promise<CrewBotIdentity[]> {
-    const cached = this.bots.get(chatId);
-    if (cached && this.now() - cached.at < CACHE_MS) return cached.bots;
-    const bots = this.loadCrewBots(chatId);
-    this.bots.set(chatId, { at: this.now(), bots });
-    if (this.bots.size > 500) this.bots.delete(this.bots.keys().next().value!);
-    bots.catch(() => this.bots.delete(chatId));
-    return bots;
-  }
-
-  private async loadCrewBots(chatId: string): Promise<CrewBotIdentity[]> {
-    const crew = crewRoleOf(await this.crewDocument(), this.runtimeBindingId)?.crew;
     const pool = await chatPool(this.db, chatId);
-    const members = pool ? pool.members.flatMap(m => m.bindingId ?? []) : crew ? crewMembers(crew) : [this.runtimeBindingId];
+    const members = pool?.members.flatMap(m => m.bindingId ?? []) ?? [];
+    if (!members.includes(this.runtimeBindingId)) return [];
     const rows = await this.db.groupRegistry.findMany({
-      where: { chatId, runtimeBindingId: { in: members }, enrollmentStatus: 'ENROLLED', whatsAppDeparture: null },
+      where: { chatId, runtimeBindingId: { in: members }, coverage: { some: { unitId: pool!.owner.unitId } } },
       select: { runtimeBindingId: true, binding: { select: { account: { select: { identityId: true, wid: true } } } } }
     });
     const bots = await Promise.all(rows.map(async (row): Promise<CrewBotIdentity> => {
@@ -96,7 +70,7 @@ export class CrewAddressingResolver {
     const self = this.deps.selfIdentityId();
     const own = bots.find((bot) => bot.bindingId === this.runtimeBindingId);
     if (own && self) own.identityIds = unique([self, ...own.identityIds]);
-    else if (!own) bots.push({ bindingId: this.runtimeBindingId, identityIds: unique([self]) });
+    if (!own) return [];
     return bots.sort((left, right) => members.indexOf(left.bindingId) - members.indexOf(right.bindingId));
   }
 

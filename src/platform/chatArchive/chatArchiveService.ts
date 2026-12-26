@@ -605,11 +605,11 @@ export class ChatArchiveService {
     if (!await this.sensitiveMessages.sanitize(message)) return skipped(message, 'redacted-message');
     const group = message.context === 'group' ? await this.db.groupRegistry.findUnique({
       where: this.groupChatWhere(message.chatId),
-      select: { id: true, chatId: true, displayName: true, chatProfiles: { select: { botProfileId: true } } }
+      select: { id: true, chatId: true, displayName: true, coverage: { select: { unitId: true } } }
     }) : null;
     const groupContext = group ? {
       groupId: group.id, displayName: archiveChatDisplayName(group.displayName, group.chatId),
-      unitIds: uniqueStrings(group.chatProfiles.map(link => link.botProfileId))
+      unitIds: uniqueStrings(group.coverage.map(link => link.unitId))
     } : undefined;
     const result = await this.archiveMessage(message, {
       ...options,
@@ -2882,9 +2882,9 @@ export class ChatArchiveService {
             isCommunity: true
           }
         },
-        chatProfiles: {
+        coverage: {
           select: {
-            botProfileId: true
+            unitId: true
           }
         }
       },
@@ -2920,9 +2920,9 @@ export class ChatArchiveService {
             isCommunity: true
           }
         },
-        chatProfiles: {
+        coverage: {
           select: {
-            botProfileId: true
+            unitId: true
           }
         }
       }
@@ -4300,7 +4300,7 @@ export class ChatArchiveService {
   }
 
   private async groupContextFromRecord(group: GroupContextRecord): Promise<ChatArchiveGroupContext> {
-    const groupUnitIds = uniqueStrings(group.chatProfiles.map((link) => link.botProfileId));
+    const groupUnitIds = uniqueStrings(group.coverage.map((link) => link.unitId));
     const unitIds = groupUnitIds.length > 0 ? await this.resolveEffectiveUnitIds(groupUnitIds) : [];
     const displayName = archiveChatDisplayName(group.displayName, group.chatId);
     return {
@@ -4322,7 +4322,7 @@ interface GroupContextRecord {
     linkedParentChatId: string | null;
     isCommunity?: boolean | null | undefined;
   } | null | undefined;
-  chatProfiles: Array<{ botProfileId: string }>;
+  coverage: Array<{ unitId: string }>;
 }
 
 interface GroupCommunityMetadataShape {

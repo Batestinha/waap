@@ -836,11 +836,12 @@ export class ControlCatalogService {
       return undefined;
     }
     const owner = await this.db.unitProfile.findUnique({ where: { profileId }, select: { unitId: true } });
+    if (!owner) return [];
     const groups = await new PluginScopeResolver(
       this.db,
       runtime.whatsAppAccountId,
       runtime.runtimeBindingId
-    ).resolveGroupsForEffectiveScope(owner?.unitId ?? profileId).catch(() => []);
+    ).resolveGroupsForEffectiveScope(owner.unitId).catch(() => []);
     return groups.map((group) => {
       const label = group.groupDisplayName?.trim() || group.groupWid;
       return {

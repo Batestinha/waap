@@ -152,7 +152,7 @@ export class CrewAssistanceService {
     const ids = pool.members.flatMap(m => m.bindingId ?? []);
     const [groups, dismantled, bindings, plugins] = await Promise.all([
       this.db.groupRegistry.findMany({ where: { chatId: row.chatId, runtimeBindingId: { in: ids } },
-        include: { capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1 }, chatProfiles: true } }),
+        include: { capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1 }, coverage: true } }),
       this.db.dismantledChat.count({ where: { chatId: row.chatId } }),
       this.db.runtimeBinding.findMany({ where: { id: { in: ids }, desiredRunning: true, whatsAppSession: { state: 'READY' } },
         select: { id: true, whatsAppAccountId: true, account: { select: { retiredAt: true, restrictions: true, identityId: true, wid: true } } } }),
@@ -185,7 +185,7 @@ export class CrewAssistanceService {
         this.ctx.outlook(id, task.admission ? 'groupChange' : 'groupMessage', task.calls, Math.max(now, task.at)),
         this.ctx.outlook(id, 'groupChange', 1, now), this.ctx.outlook(id, 'lookup', 2, now)
       ]).catch(() => [undefined, undefined, undefined] as const);
-      const canAct = !!(enrolled && group.chatProfiles.some(p => p.botProfileId === m.profileId) && cap?.botIsMember && cap.canSend &&
+      const canAct = !!(enrolled && group.coverage.some(p => p.botProfileId === m.profileId) && cap?.botIsMember && cap.canSend &&
         (!needsAdmin || cap.botIsAdmin) && (!task.admission || cap.canApproveMembers));
       members.push({ botId: m.botId, binding: binding.id, enabled: enabled && (canAct || !!(account.identityId && account.wid)),
         enrollmentStatus: group?.enrollmentStatus ?? 'ABSENT', whatsAppDeparture: group?.whatsAppDeparture ?? null,

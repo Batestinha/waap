@@ -1,8 +1,8 @@
 import { EnrollmentStatus, type ManagementMode, type PrismaClient } from '@prisma/client';
 import { prisma } from '../../db/prisma';
 import { resolveRuntimeBindingId, resolveWhatsAppAccountId } from '../../tenancy/accountTenant';
-import { serving } from '../../governance/units/authority';
-import { selectedChatProfile, UnitResolver } from '../../governance/units/unitResolver';
+import { activeUnit, serving } from '../../governance/units/authority';
+import { UnitResolver } from '../../governance/units/unitResolver';
 
 export interface ResolvedPluginScope {
   /** The unit (community or group) plugins see as unitId. */
@@ -40,16 +40,15 @@ export class PluginScopeResolver {
     const group = await this.db.groupRegistry.findUnique({
       where: { runtimeBindingId_chatId: { runtimeBindingId: this.runtimeBindingId, chatId: groupWid } },
       select: { id: true, chatId: true, displayName: true, enrollmentStatus: true, whatsAppDeparture: true, managementMode: true, standsAside: true,
-        chatProfiles: { where: { botProfile: { ownership: null } }, select: { botProfileId: true, directlyAttached: true }, orderBy: { id: 'asc' } } }
+      }
     });
     const enrolled = group?.enrollmentStatus === EnrollmentStatus.ENROLLED;
     if (!group || group.standsAside || (!lifecycle && (!enrolled || group.whatsAppDeparture))) return [];
     const unitId = await this.units.unitForChat(groupWid);
     if (!unitId) return [];
     const pool = this.db.unitAuthority && await serving(this.db, unitId);
-    const profile = pool
-      ? pool.members.find(member => member.bindingId === this.runtimeBindingId)?.profileId
-      : selectedChatProfile(group.chatProfiles);
+    if (!pool || !activeUnit(pool.owner)) return [];
+    const profile = pool.members.find(member => member.bindingId === this.runtimeBindingId)?.profileId;
     if (!profile) return [];
     return [{
       unitId,
@@ -102,11 +101,6 @@ export class PluginScopeResolver {
 
   async resolveGroupsForEffectiveScope(unitId: string): Promise<ResolvedPluginScope[]> {
     return this.servingUnitChats(unitId);
-  }
-
-  async resolveCommunityInheritanceScopesForUnit(unitId: string): Promise<string[]> {
-    // Bot Profiles v2: Community Governor writes each chat's profile; the host layers none.
-    return [];
   }
 
   async resolveScope(unitId: string): Promise<ResolvedPluginScope | undefined> {

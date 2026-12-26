@@ -115,7 +115,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn(async () => capabilities());
     const ops = createPluginCommunityOperations({
       db: {
-        unit: { findFirst: vi.fn(async () => undefined) },
+        unit: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
@@ -138,7 +138,7 @@ describe('PluginCommunityOperations', () => {
         runtimeBindingId: 'runtime-1',
         enrollmentStatus: 'ENROLLED',
         topologyCoverageGrants: { some: { enabled: true } },
-        chatProfiles: { some: { botProfileId: 'scope-1', directlyAttached: true } }
+        coverage: { some: { unitId: 'scope-1', origin: 'ROOT' } }
       },
       orderBy: { chatId: 'asc' },
       select: { chatId: true }
@@ -164,7 +164,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn();
     const ops = createPluginCommunityOperations({
       db: {
-        unit: { findFirst: vi.fn(async () => undefined) },
+        unit: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: {
           findMany: vi.fn(async () => [
@@ -194,7 +194,7 @@ describe('PluginCommunityOperations', () => {
     const findMany = vi.fn(async () => [{ chatId: 'community@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
-        unit: { findFirst: vi.fn(async () => undefined) },
+        unit: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
@@ -228,7 +228,7 @@ describe('PluginCommunityOperations', () => {
     const findMany = vi.fn(async () => [{ chatId: 'joined-child@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
-        unit: { findFirst: vi.fn(async () => undefined) },
+        unit: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findFirst, findMany }
       } as never,
@@ -280,7 +280,7 @@ describe('PluginCommunityOperations', () => {
     const getGroupCapabilities = vi.fn();
     const ops = createPluginCommunityOperations({
       db: {
-        unit: { findFirst: vi.fn(async () => undefined) },
+        unit: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findFirst: vi.fn(async () => null) }
       } as never,
@@ -309,7 +309,7 @@ describe('PluginCommunityOperations', () => {
       .mockResolvedValueOnce([{ chatId: 'stale-child@g.us' }]);
     const ops = createPluginCommunityOperations({
       db: {
-        unit: { findFirst: vi.fn(async () => undefined) },
+        unit: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         botProfile: { findFirst: vi.fn(async () => ({ id: 'scope-1' })) },
         groupRegistry: { findMany }
       } as never,
@@ -390,7 +390,7 @@ describe('PluginCommunityOperations', () => {
       syncGroupCommunityMetadata: vi.fn(async () => {
         calls.push('metadata');
       }),
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       syncCurrentGroupMembers: vi.fn(async () => {
@@ -444,7 +444,7 @@ describe('PluginCommunityOperations', () => {
       transport
     });
     expect(groups.syncGroupCommunityMetadata).not.toHaveBeenCalled();
-    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(groups.registerCandidate).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(transport.reconcileGroupSettings).toHaveBeenCalledWith('child@g.us', {
       description: 'Coordination',
       disappearingMessagesSeconds: 0,
@@ -516,7 +516,7 @@ describe('PluginCommunityOperations', () => {
           calls.push('register');
         }),
         syncGroupCommunityMetadata: vi.fn(async () => undefined),
-        attach: vi.fn(async () => undefined),
+        registerCandidate: vi.fn(async () => undefined),
         syncCurrentGroupMembers: vi.fn(async () => undefined)
       } as never,
       transport: transport as never,
@@ -600,7 +600,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn(async () => undefined)
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(async () => {
@@ -713,7 +713,7 @@ describe('PluginCommunityOperations', () => {
       createCommunitySubgroupCandidate: vi.fn(async () => invalidCreated)
     };
     const groups = {
-      attach: vi.fn(),
+      registerCandidate: vi.fn(),
       registerLinkedCommunityChild: vi.fn()
     };
     const ops = createPluginCommunityOperations({
@@ -756,7 +756,7 @@ describe('PluginCommunityOperations', () => {
       }
     });
     expect((failure as ManagedCommunitySubgroupProvisioningError).created).toEqual(invalidCreated);
-    expect(groups.attach).not.toHaveBeenCalled();
+    expect(groups.registerCandidate).not.toHaveBeenCalled();
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
@@ -879,7 +879,7 @@ describe('PluginCommunityOperations', () => {
     };
     const groups = {
       getGroupStatus: vi.fn(async () => ({ latestCapability: { botIsAdmin: true } })),
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(async () => {
@@ -975,7 +975,7 @@ describe('PluginCommunityOperations', () => {
       })
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(async () => {
@@ -1067,7 +1067,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn(async () => undefined)
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(async () => undefined),
@@ -1162,7 +1162,7 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        attach: vi.fn(async () => undefined),
+        registerCandidate: vi.fn(async () => undefined),
         registerLinkedCommunityChild: vi.fn(async () => undefined),
         syncCurrentGroupMembers: vi.fn(async () => undefined)
       } as never,
@@ -1244,7 +1244,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn(async () => undefined)
     };
     const groups = {
-      attach: vi.fn(async () => undefined),
+      registerCandidate: vi.fn(async () => undefined),
       registerLinkedCommunityChild: vi.fn(async () => undefined),
       syncCurrentGroupMembers: vi.fn(async () => 2)
     };
@@ -1884,7 +1884,7 @@ describe('PluginCommunityOperations', () => {
       })
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(async () => {
@@ -1982,7 +1982,7 @@ describe('PluginCommunityOperations', () => {
       })
     };
     const groups = {
-      attach: vi.fn(),
+      registerCandidate: vi.fn(),
       registerLinkedCommunityChild: vi.fn()
     };
     const ops = createPluginCommunityOperations({
@@ -2022,14 +2022,14 @@ describe('PluginCommunityOperations', () => {
     });
     expect((failure as ManagedCommunitySubgroupPreCreateError).retryableWithoutCheckpoint).toBe(true);
     expect((failure as Error).cause).toBe(transportError);
-    expect(groups.attach).not.toHaveBeenCalled();
+    expect(groups.registerCandidate).not.toHaveBeenCalled();
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
   });
 
   it('classifies authoritative creator evidence lookup failure as safely not created', async () => {
     const createCommunitySubgroupCandidate = vi.fn();
     const groups = {
-      attach: vi.fn(),
+      registerCandidate: vi.fn(),
       registerLinkedCommunityChild: vi.fn()
     };
     const ops = createPluginCommunityOperations({
@@ -2072,7 +2072,7 @@ describe('PluginCommunityOperations', () => {
       }
     });
     expect(createCommunitySubgroupCandidate).not.toHaveBeenCalled();
-    expect(groups.attach).not.toHaveBeenCalled();
+    expect(groups.registerCandidate).not.toHaveBeenCalled();
   });
 
   it('keeps an exact existing child retryable when authoritative creator evidence hydration is unavailable', async () => {
@@ -2183,7 +2183,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn()
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(),
@@ -2236,7 +2236,7 @@ describe('PluginCommunityOperations', () => {
       'Managed community subgroup failed while creating the atomically linked subgroup candidate'
     );
     expect((failure as Error).message).toContain('provider link timed out');
-    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(groups.registerCandidate).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
     expect(transport.createCommunitySubgroupCandidate).toHaveBeenCalledTimes(1);
     expect(transport.linkCommunityGroup).not.toHaveBeenCalled();
@@ -2297,7 +2297,7 @@ describe('PluginCommunityOperations', () => {
       })
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(async () => {
@@ -2398,7 +2398,7 @@ describe('PluginCommunityOperations', () => {
       [],
       { mutationPolicy: 'verify_only' }
     );
-    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(groups.registerCandidate).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(groups.registerLinkedCommunityChild).toHaveBeenCalledWith(expect.objectContaining({
       childChatId: 'child@g.us',
       parentCommunityChatId: 'community@g.us',
@@ -2458,7 +2458,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn(async () => undefined)
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(async () => {
@@ -2552,7 +2552,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn()
     };
     const groups = {
-      attach: vi.fn(async () => {
+      registerCandidate: vi.fn(async () => {
         calls.push('attach');
       }),
       registerLinkedCommunityChild: vi.fn(),
@@ -2628,7 +2628,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn()
     };
     const groups = {
-      attach: vi.fn(),
+      registerCandidate: vi.fn(),
       registerLinkedCommunityChild: vi.fn(),
       syncCurrentGroupMembers: vi.fn().mockResolvedValue(1)
     };
@@ -2693,7 +2693,7 @@ describe('PluginCommunityOperations', () => {
       setGroupMembershipApprovalMode: vi.fn()
     };
     const groups = {
-      attach: vi.fn(async () => undefined),
+      registerCandidate: vi.fn(async () => undefined),
       registerLinkedCommunityChild: vi.fn(),
       syncCurrentGroupMembers: vi.fn()
     };
@@ -2742,7 +2742,7 @@ describe('PluginCommunityOperations', () => {
     expect((failure as Error).message).toContain(
       'already linked to parent community other-community@g.us; expected community@g.us'
     );
-    expect(groups.attach).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
+    expect(groups.registerCandidate).toHaveBeenCalledWith('scope-1', 'child@g.us', 'Launch Crew');
     expect(transport.createCommunitySubgroupCandidate).not.toHaveBeenCalled();
     expect(transport.getCommunityLinkedGroups).not.toHaveBeenCalled();
     expect(transport.linkCommunityGroup).toHaveBeenCalledWith(
@@ -2826,7 +2826,7 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        attach: vi.fn(async () => undefined),
+        registerCandidate: vi.fn(async () => undefined),
         registerLinkedCommunityChild,
         syncCurrentGroupMembers: vi.fn(async () => 0)
       } as never,
@@ -2885,7 +2885,7 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        attach: vi.fn(async () => undefined),
+        registerCandidate: vi.fn(async () => undefined),
         registerLinkedCommunityChild,
         syncCurrentGroupMembers: vi.fn(async () => 0)
       } as never,
@@ -2948,7 +2948,7 @@ describe('PluginCommunityOperations', () => {
         setChatArchivePolicy: vi.fn()
       } as never,
       groups: {
-        attach: vi.fn(async () => undefined),
+        registerCandidate: vi.fn(async () => undefined),
         registerLinkedCommunityChild: vi.fn(async () => {
           calls.push('register');
         }),
@@ -3583,7 +3583,7 @@ function managedSubgroupPolicyHarness(
     setGroupMembershipApprovalMode: vi.fn(async () => undefined)
   };
   const groups = {
-    attach: vi.fn(async () => undefined),
+    registerCandidate: vi.fn(async () => undefined),
     registerLinkedCommunityChild: vi.fn(async () => undefined),
     syncCurrentGroupMembers: vi.fn(async () => undefined)
   };
@@ -3626,7 +3626,7 @@ function creatorReconciliationOperations(
       setChatArchivePolicy: vi.fn()
     } as never,
     groups: {
-      attach: vi.fn(async () => undefined),
+      registerCandidate: vi.fn(async () => undefined),
       registerLinkedCommunityChild: vi.fn(async () => undefined),
       syncCurrentGroupMembers: vi.fn(async () => 1)
     } as never,

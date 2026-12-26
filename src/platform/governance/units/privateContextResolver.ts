@@ -1,7 +1,7 @@
 import { EnrollmentStatus, KnownAccessSourceKind, UnitKind, type PrismaClient } from '@prisma/client';
 import type { UnitResolver } from './unitResolver';
 
-type ContextDb = Pick<PrismaClient, 'identityAccessRecord' | 'unitChat' | 'unit' | 'botProfile' | 'privateChatProfile' | 'privateContextChoice' | 'groupRegistry'> & Partial<Pick<PrismaClient, 'bot'>>;
+type ContextDb = Pick<PrismaClient, 'identityAccessRecord' | 'unitChat' | 'unit' | 'botProfile' | 'personalAccess' | 'privateContextChoice' | 'groupRegistry'> & Partial<Pick<PrismaClient, 'bot'>>;
 
 /** Where a private context comes from: a group the person is in, a community they belong to, or the person alone. */
 export type PrivateContextSource = 'GROUP' | 'COMMUNITY' | 'PRIVATE';
@@ -14,7 +14,7 @@ export interface PrivateContext {
   /** Stable while the context exists: what a remembered choice refers to. */
   key: string;
   source: PrivateContextSource;
-  /** The unit whose data the context uses; `direct:person:<identityId>` for a private-only profile. */
+  /** The unit whose data the context uses. */
   unitId: string;
   botProfileId: string;
   /** Readable: the group, "community · profile", or the profile's name. */
@@ -31,11 +31,6 @@ export interface PrivateContextChoiceInput {
 /** How long a person's answer to "which one?" is remembered after their last use of it. */
 export const PRIVATE_CONTEXT_CHOICE_TTL_MS = 30 * 60_000;
 const CONTEXT_CACHE_MS = 60_000;
-
-/** The data unit of a person's private-only contexts; `direct:person:` keeps it apart from plugins' own `direct:` ids. */
-export function directUnitId(identityId: string): string {
-  return `direct:person:${identityId}`;
-}
 
 /** Resolve the selected bot’s private contexts from memberships and profile choices. */
 export class PrivateContextResolver {
@@ -83,11 +78,11 @@ export class PrivateContextResolver {
 
   /** One bot's contexts with the person; null when that bot doesn't act in their private chat. */
   private async computeFor(runtimeBindingId: string, identityId: string): Promise<PrivateContext[] | null> {
-    const privateRows = await this.db.privateChatProfile.findMany({
+    const privateRows = await this.db.personalAccess.findMany({
       where: { runtimeBindingId, identityId },
-      select: { botProfileId: true, botProfile: { select: { ownership: { select: { unit: {
-        select: { id: true, name: true, ownerIdentityId: true, authority: { select: { state: true } } }
-      } } } } } },
+      select: { botProfileId: true, unitId: true, botProfile: { select: { ownership: { select: {
+        unit: { select: { name: true } }
+      } } } } },
       orderBy: { createdAt: 'asc' }
     });
     // A "doesn't act" row excludes everything else: this bot stays out of the person's private chat.
@@ -126,11 +121,9 @@ export class PrivateContextResolver {
       }
     }
     for (const row of privateRows) {
-      if (!row.botProfileId) continue;
-      const owned = row.botProfile?.ownership?.unit;
-      if (owned && (owned.ownerIdentityId !== identityId || owned.authority?.state !== 'ACTIVE')) continue;
-      found.push({ key: `PRIVATE:${row.botProfileId}`, source: 'PRIVATE', unitId: owned?.id ?? directUnitId(identityId),
-        ...(owned && { unitName: owned.name }), botProfileId: row.botProfileId });
+      if (!row.botProfileId || !row.unitId) continue;
+      found.push({ key: `PRIVATE:${row.botProfileId}`, source: 'PRIVATE', unitId: row.unitId,
+        unitName: row.botProfile?.ownership?.unit.name, botProfileId: row.botProfileId });
     }
 
     const unique = [...new Map(found.map((context) => [context.key, context])).values()];
@@ -173,7 +166,7 @@ export class PrivateContextResolver {
 
   /** Remember the person's answer to "which one?". Only a person's own answer is stored. */
   async remember(input: PrivateContextChoiceInput): Promise<void> {
-    const unitId = input.context.source === 'PRIVATE' && input.context.unitId === directUnitId(input.identityId) ? null : input.context.unitId;
+    const unitId = input.context.unitId;
     const data = { unitId, botProfileId: input.context.botProfileId, chosenAt: new Date(this.now()),
       expiresAt: new Date(this.now() + PRIVATE_CONTEXT_CHOICE_TTL_MS) };
     await this.db.privateContextChoice.upsert({

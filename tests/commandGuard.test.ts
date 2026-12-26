@@ -234,9 +234,11 @@ describe('CommandGuard community scope authorization', () => {
     });
   });
 
-  it('resolves a directly attached profile within the one unit for the chat', async () => {
+  it('resolves the serving unit for the chat', async () => {
     const db = {
       unitChat: { findUnique: async () => ({ unitId: 'community-unit' }) },
+      unitAuthority: { findUnique: async () => ({ soloBotId: 'b', defaultProfileId: 'child-scope', specialists: [] }) },
+      bot: { findMany: async () => [{ id: 'b', account: { runtimeBinding: { id: 'test-bot' } } }] },
       groupRegistry: {
         findUnique: vi.fn(async ({ where }: {
           where: { runtimeBindingId_chatId: { chatId: string } };
@@ -251,16 +253,6 @@ describe('CommandGuard community scope authorization', () => {
               communityMetadata: {
                 linkedParentChatId: 'community@g.us'
               },
-              chatProfiles: [
-                {
-                  botProfileId: 'community-scope',
-                  inheritedFromCommunityGroupId: 'community-group'
-                },
-                {
-                  botProfileId: 'child-scope', directlyAttached: true,
-                  inheritedFromCommunityGroupId: null
-                }
-              ]
             };
           }
           return null;
@@ -968,7 +960,7 @@ interface PrivateManagedGroup {
   enrollmentStatus: EnrollmentStatus;
   managementMode: ManagementMode;
   communityMetadata: { linkedParentChatId: string | null } | null;
-  chatProfiles: Array<{ botProfileId: string }>;
+  coverage: Array<{ botProfileId: string }>;
 }
 
 function privateManagedDb(input: {
@@ -982,18 +974,25 @@ function privateManagedDb(input: {
   const scopes = new Map<string, { id: string; parentProfileId: string | null; whatsAppAccountId: string }>();
   scopes.set('scope-global', { id: 'scope-global', parentProfileId: null, whatsAppAccountId: 'test-bot' });
   for (const group of input.groups) {
-    for (const scope of group.chatProfiles) {
+    for (const scope of group.coverage) {
       scopes.set(scope.botProfileId, { id: scope.botProfileId, parentProfileId: null, whatsAppAccountId: 'test-bot' });
     }
   }
 
-  const links = input.groups.flatMap(group => group.chatProfiles.map(profile => ({
+  const links = input.groups.flatMap(group => group.coverage.map(profile => ({
     chatId: group.chatId, unitId: profile.botProfileId
   })));
   const unitRows = (id: string) => links.filter(link => link.unitId === id);
   const unit = ({ where }: { where: { id: string } }) => scopes.has(where.id)
     ? { id: where.id, name: where.id, rootChatId: null, chats: unitRows(where.id) } : null;
   return {
+    unitAuthority: { findUnique: async ({ where }: { where: { unitId: string } }) =>
+      unitRows(where.unitId).length ? { soloBotId: 'b', defaultProfileId: where.unitId, specialists: [] } : null },
+    bot: { findMany: async () => [{ id: 'b', account: { runtimeBinding: { id: 'test-bot' } } }] },
+    unitCoverage: {
+      findFirst: async ({ where }: { where: { group: { chatId: string } } }) => groupsByChatId.get(where.group.chatId)?.coverage[0],
+      findMany: async () => links.map(({ unitId, chatId }) => ({ unitId, botProfileId: unitId, unit: { name: unitId }, group: { chatId } }))
+    },
     unit: { findFirst: vi.fn(unit), findUnique: vi.fn(unit) },
     unitChat: {
       findUnique: vi.fn(async ({ where }: { where: { chatId: string } }) => links.find(link => link.chatId === where.chatId) ?? null),
@@ -1081,9 +1080,6 @@ function privateManagedDb(input: {
           .filter((group) => !where.enrollmentStatus || group.enrollmentStatus === where.enrollmentStatus)
           .sort((a, b) => orderBy?.id === 'asc' ? a.id.localeCompare(b.id) : 0)
       )
-    },
-    chatProfile: {
-      findMany: vi.fn(async () => [])
     },
     pluginInstance: {
       findFirst: vi.fn(async ({ where }: { where: { botProfileId?: string | { in?: string[] } } }) => {
@@ -1181,7 +1177,7 @@ function managedGroup(input: {
     communityMetadata: input.linkedParentChatId
       ? { linkedParentChatId: input.linkedParentChatId }
       : null,
-    chatProfiles: [{ botProfileId: input.unitId }]
+    coverage: [{ botProfileId: input.unitId }]
   };
 }
 

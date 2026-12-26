@@ -15,9 +15,9 @@ export async function saveRoster(tx: Prisma.TransactionClient, document: CrewDoc
   for (const [index, crew] of document.crews.entries()) {
     const { id, createdAt, createdBy } = crew;
     const metadata = { id, createdAt, createdBy, position: index + 1, name: crew.name ?? null,
-      sharedData: crew.sharedData ?? null, startingDefault: crew.startingDefault ?? null };
+      sharedData: crew.sharedData ?? null };
     if (!isDeepStrictEqual(identities.find(c => c.id === id), metadata)) {
-      const data = { ...metadata, sharedData: json(crew.sharedData), startingDefault: json(crew.startingDefault) };
+      const data = { ...metadata, sharedData: json(crew.sharedData) };
       await tx.crewIdentity.upsert({ where: { id }, create: data, update: data });
     }
     const employer = { bindingId: crew.employerBindingId, addedAt: createdAt, addedBy: createdBy, duties: [] };

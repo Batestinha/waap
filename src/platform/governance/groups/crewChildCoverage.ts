@@ -32,7 +32,7 @@ export async function crewChildCandidate(db: Prisma.TransactionClient, request: 
     where: { chatId: request.rootChatId, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
       managementMode: 'MANAGE', topologyCoverageGrants: { some: { enabled: true } },
       OR: pool.members.flatMap(m => m.bindingId ? [{ runtimeBindingId: m.bindingId,
-        chatProfiles: { some: { botProfileId: m.profileId, directlyAttached: true } } }] : []) },
+        coverage: { some: { botProfileId: m.profileId } } }] : []) },
     select: { id: true, runtimeBindingId: true, chatId: true, displayName: true, managementMode: true }
   });
   const manager = managers[0];

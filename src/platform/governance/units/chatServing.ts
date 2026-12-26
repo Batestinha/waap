@@ -3,8 +3,8 @@ import { chatPool } from './authority';
 import { EnrollmentStatus, UnitKind, type PrismaClient } from '@prisma/client';
 import { crewRoleOf, readCrews } from '../crews/crewRegistry';
 import { IdentityAddressService } from '../../identity/identityAddressService';
-import { crewChatOverview } from './crewChatProfiles';
-import { crewPersonOverview } from './crewPersonProfiles';
+import { crewChatOverview } from './crewCoverage';
+import { crewPersonOverview } from './privateAccess';
 import { departureReason, dismantledChats } from './chatDepartures';
 import { canaryFixtureChats, chatFixtureStatus, readChatFixtureMarks } from './chatFixtures';
 import type { ChatServing, ServingCrew, ServingMember, ServingProfile } from '../../operatorConsole/chatServingContract';
@@ -111,7 +111,7 @@ export async function chatServing(db: Db, input: { chatId: string; bindingId?: s
   const addresses = identity ? await directory.privateArchiveChatIds(identity.id) : [input.chatId];
   const [chats, privateRows] = await Promise.all([
     db.waChat.findMany({ where: { chatId: { in: addresses }, context: 'PRIVATE' }, select: { runtimeBindingId: true } }),
-    identity ? db.privateChatProfile.findMany({ where: { identityId: identity.id }, select: { runtimeBindingId: true } }) : []
+    identity ? db.personalAccess.findMany({ where: { identityId: identity.id }, select: { runtimeBindingId: true } }) : []
   ]);
   const withChat = new Set(chats.map((row) => row.runtimeBindingId));
   const involved = [...new Set([...(input.bindingId ? [input.bindingId] : []), ...withChat, ...privateRows.map((row) => row.runtimeBindingId)])];

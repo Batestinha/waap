@@ -1,6 +1,6 @@
 import { repairCoverage } from './unitDirectory';
 import { unitDirectory, unitChange, changeUnit } from './unitDirectory';
-import { ruleInput, crewRules, changeCrewRule, joinPreview } from '../governance/crews/profileRules';
+import { joinPreview } from '../governance/crews/unitJoin';
 import { conversationContract } from '../../../packages/plugin-sdk/src/conversation';
 import { z } from 'zod';
 import { botPresentationKey, presentationState } from '../bots/presentationSync';
@@ -8,22 +8,19 @@ import { AccountProfilePictureService } from './accountProfilePicture';
 import { LocalChatArchiveMediaStore } from '../chatArchive/chatArchiveMediaStore';
 import type { PrismaClient } from '@prisma/client';
 import type { AppConfig } from '../config/runtimeConfig';
-import { changeAccount, copyProfile, createBot, creation, editBotPresentation, linkedSender, restoreAccount, presentation, routeInput, setBotRoute } from '../bots/botService';
+import { changeAccount, createBot, creation, editBotPresentation, linkedSender, restoreAccount, presentation, selfChatInput, setSelfChat } from '../bots/botService';
 import { runBotTask } from '../bots/execution';
 import { loadConsolePluginSource } from './consolePluginSource';
 import { pluginPackageManifestSchema } from '../pluginRuntime/manager/pluginPackageManifest';
 
 const id = z.string().min(1);
 const revision = z.number().int().positive();
-const label = z.string().trim().min(1).max(100);
 const mutation = z.discriminatedUnion('action', [
-  ruleInput,
   z.object({ action: z.literal('joinPreview'), crewId: id, bindingId: id }).strict(),
   creation.extend({ action: z.literal('create') }),
   z.object({ action: z.literal('restore'), accountId: id, confirm: z.literal(true) }).strict(),
   presentation.extend({ action: z.literal('edit'), botId: id, revision }),
-  routeInput.extend({ action: z.literal('route') }),
-  z.object({ action: z.literal('profile'), name: label, copyFrom: id.optional() }).strict(),
+  selfChatInput.extend({ action: z.literal('selfChat') }),
   z.object({ action: z.literal('account'), botId: id, revision, accountId: id, confirm: z.literal(true) }).strict(),
   z.object({ action: z.literal('enable'), profileId: id, pluginId: id, enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('run'), botId: id, pluginId: id, unitId: id.optional() }).strict()
@@ -45,13 +42,13 @@ export class BotDirectory {
 
   async read() {
     const [bots, accounts, profiles, installed, pendingVoices] = await Promise.all([
-      this.db.bot.findMany({ orderBy: { name: 'asc' }, include: { routes: true, assignmentOverrides: { where: { targetId: '' }, select: { surface: true } } } }),
+      this.db.bot.findMany({ orderBy: { name: 'asc' }, include: { routes: true } }),
       this.db.whatsAppAccount.findMany({ where: { runtimeBinding: { whatsAppSession: { role: 'ACTIVE_ROUTED' } } },
         select: { id: true, retiredAt: true, lastReadyAt: true, restrictions: true, displayName: true, phoneNumber: true, identityId: true, bot: { select: { id: true } }, runtimeBinding: { select: {
           id: true, displayName: true, desiredRunning: true, envFile: true,
           _count: { select: {
-            groups: { where: { enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null, chatProfiles: { some: {} } } },
-            privateChatProfiles: { where: { botProfileId: { not: null } } },
+            groups: { where: { enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null, coverage: { some: {} } } },
+            personalAccess: { where: { botProfileId: { not: null } } },
             runtimeLeases: { where: { expiresAt: { gt: new Date() } } }
           } },
           whatsAppSession: { select: { role: true, readyAt: true, state: true, whatsAppAccountId: true } }
@@ -88,9 +85,9 @@ export class BotDirectory {
       const syncStatus = state?.botId !== bot.id ? 'pending' : state.failed ? 'failed' :
         state.namePending || state.picturePending ? 'pending' : 'applied';
       return { ...bot, syncStatus };
-    }), rules: await crewRules(this.db), accounts: accounts.map(a => ({ id: a.id, name:
+    }), accounts: accounts.map(a => ({ id: a.id, name:
       [...new Set([a.displayName || a.runtimeBinding?.displayName, a.phoneNumber].filter(Boolean))].join(' · ') || a.id,
-      chats: a.runtimeBinding?._count.groups ?? 0, privateAssignments: a.runtimeBinding?._count.privateChatProfiles ?? 0,
+      chats: a.runtimeBinding?._count.groups ?? 0, privateAssignments: a.runtimeBinding?._count.personalAccess ?? 0,
       bindingId: a.runtimeBinding?.id, running: a.runtimeBinding?.desiredRunning, state: a.runtimeBinding?.whatsAppSession.state,
       envFile: a.runtimeBinding?.envFile, retiredAt: a.retiredAt, restrictions: a.restrictions,
       ready: !a.retiredAt && !a.bot && linkedSender(a) && !a.runtimeBinding?._count.runtimeLeases && !a.runtimeBinding?.desiredRunning })), profiles: visible, plugins, pendingVoices };
@@ -122,10 +119,9 @@ export class BotDirectory {
       return result;
     }
     const input = mutation.parse(raw);
-    if (input.action === 'rule' || input.action === 'profile') throw new Error('Configure profiles in the owning unit.');
-    if (input.action === 'route' && (input.surface !== 'self' || !input.profileId || !await this.db.unitProfile.count({
+    if (input.action === 'selfChat' && input.profileId && !await this.db.unitProfile.count({
       where: { profileId: input.profileId, retired: false, unit: { ownerBotId: input.botId, kind: 'BOT', authority: { defaultProfileId: input.profileId } } }
-    }))) throw new Error('Configure the bot unit first.');
+    })) throw new Error('Configure the bot unit first.');
     switch (input.action) {
 
       case 'joinPreview': return this.db.$transaction(tx => joinPreview(tx, input.crewId, input.bindingId));
@@ -139,7 +135,7 @@ export class BotDirectory {
       }
       case 'restore': return restoreAccount(this.db, input.accountId, actor);
       case 'edit': return editBotPresentation(this.db, input);
-      case 'route': return setBotRoute(this.db, { botId: input.botId, surface: input.surface, profileId: input.profileId,
+      case 'selfChat': return setSelfChat(this.db, { botId: input.botId, profileId: input.profileId,
         ordinarySelfPlugins: input.ordinarySelfPlugins });
       case 'account': return changeAccount(this.db, { ...input, actor, pluginDatabaseDir: this.config.PLUGIN_DATABASE_DIR });
       case 'enable':

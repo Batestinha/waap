@@ -49,7 +49,7 @@ export interface GroupSummary {
     name: string;
     kind: string;
     memberCollection?: boolean | undefined;
-    directlyAttached: boolean;
+    origin: string;
     inheritedFromCommunityChatId?: string | undefined;
     inheritedFromCommunityName?: string | undefined;
   }> | undefined;
@@ -834,7 +834,6 @@ function DangerTab(props: {
 
 export function CreateGroupDrawer(props: {
   open: boolean;
-  scopes: Array<{ value: string; label: string }>;
   runtimeBindingId?: string | undefined;
   onClose: () => void;
   onCreated: () => void;
@@ -867,7 +866,6 @@ export function CreateGroupDrawer(props: {
       >
         <Field name="title" label="Group name" rules={[{ required: true, message: 'Group name is required.' }]}><Input /></Field>
         <Field name="participantWids" label="Initial members"><StringListInput separators={[',', ' ']} placeholder="Known contact, number, or WID" /></Field>
-        <Field name="profileId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
         <Field name="autoSendInviteV4" label="Send private invite when direct add is blocked" bindChecked initialValue><Switch /></Field>
         <Field name="fixture" label="Test group (fixture)" bindChecked initialValue={false}
           description="Marks it as a test group for every bot: the crew's Chats page lists it under Fixtures."><Switch /></Field>
@@ -880,7 +878,6 @@ export function CreateGroupDrawer(props: {
 export function CreateCommunityChildGroupDrawer(props: {
   open: boolean;
   parentCommunity?: GroupSummary | undefined;
-  scopes: Array<{ value: string; label: string }>;
   runtimeBindingId?: string | undefined;
   onClose: () => void;
   onCreated: () => void;
@@ -975,7 +972,6 @@ export function CreateCommunityChildGroupDrawer(props: {
             loading={loadingMembers}
           />
         </Field>
-        <Field name="profileId" label="Bot Profile (optional)"><ComboBox clearable searchable searchField="label" options={props.scopes} /></Field>
         <Button variant="primary" type="submit" busy={saving} disabled={!creatorOptions.length || Boolean(memberLoadError)}>Create child group</Button>
       </Form>
     </DrawerPanel>

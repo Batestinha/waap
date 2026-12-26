@@ -75,7 +75,7 @@ describe('ScopeDuplicationService', () => {
     });
     expect(harness.committedScopes).toHaveLength(1);
     expect(harness.tx.pluginIdentityConfig.findMany).not.toHaveBeenCalled();
-    expect(harness.tx.chatProfile.findMany).not.toHaveBeenCalled();
+    expect(harness.tx.unitCoverage.findMany).not.toHaveBeenCalled();
     expect(harness.forbiddenCalls()).toEqual([]);
 
     expect(harness.tx.languagePackInstallation.createMany.mock.calls[0]?.[0].data).toMatchObject([{
@@ -101,8 +101,8 @@ describe('ScopeDuplicationService', () => {
 
     expect(result.options.copyGroups).toBe(false);
     expect(result.counts.scopeGroups).toBe(0);
-    expect(harness.tx.chatProfile.findMany).not.toHaveBeenCalled();
-    expect(harness.tx.chatProfile.createMany).not.toHaveBeenCalled();
+    expect(harness.tx.unitCoverage.findMany).not.toHaveBeenCalled();
+    expect(harness.tx.unitCoverage.createMany).not.toHaveBeenCalled();
   });
 
   it('duplicates shared profiles from another account and rejects missing profiles and sender defaults', async () => {
@@ -297,7 +297,7 @@ function createHarness(options: HarnessOptions = {}) {
     pluginIdentityConfig: createMany(options.pluginIdentityConfigs),
     languagePackInstallation: createMany(options.languagePackInstallations),
     localePreference: createMany(options.localePreferences),
-    chatProfile: createMany(options.scopeGroups),
+    unitCoverage: createMany(options.scopeGroups),
     $executeRaw: vi.fn(async () => 1),
     $queryRaw: vi.fn(async () => []),
     runtimeSetting: {

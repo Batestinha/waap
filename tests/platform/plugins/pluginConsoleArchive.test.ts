@@ -13,7 +13,7 @@ function fixture() {
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string; topologyCoverageGrants?: unknown } }) =>
       where.runtimeBindingId !== 'runtime-fixture' || where.topologyCoverageGrants ? [] : [{ id: 'group-fixture',
         chatId: 'owned@g.us', displayName: 'Fixture group', communityMetadata: { linkedParentChatId: 'community@g.us' },
-        chatProfiles: [{ botProfile: { id: 'scope-child', name: 'Fixture child', kind: 'GROUP_BUNDLE' } }] }]) }
+        coverage: [{ botProfile: { id: 'scope-child', name: 'Fixture child', kind: 'GROUP_BUNDLE' } }] }]) }
   };
   const scopes = new PluginConsoleScopeDirectory(db as never, 'account-fixture', 'scope-root');
   const groups = new PluginConsoleGroupDirectory(db as never, { runtimeBindingId: 'runtime-fixture', whatsAppAccountId: 'account-fixture' },

@@ -20,7 +20,7 @@ afterEach(() => vi.useRealTimers());
 describe('crew private flow continuation', () => {
   it.each(['wrong-profile', 'no-membership', 'no-private-history', 'source-hold'] as const)('leaves the source in place with %s', async restriction => {
     const fixture = setup();
-    if (restriction === 'wrong-profile') fixture.groups[1]!.chatProfiles[0]!.botProfileId = 'other-profile';
+    if (restriction === 'wrong-profile') fixture.groups[1]!.coverage[0]!.botProfileId = 'other-profile';
     if (restriction === 'no-membership') fixture.groups[1]!.accessRecords = [];
     if (restriction === 'no-private-history') fixture.targetHistory = false;
     if (restriction === 'source-hold') fixture.sourceHold = true;
@@ -129,7 +129,7 @@ function setup() {
     externalIdempotencyKey: null, commandConversationId: 'source-only', stateJson
   };
   const groups = [source, peer].map(runtimeBindingId => ({ runtimeBindingId, chatId: origin, managementMode: 'MANAGE',
-    communityMetadata: null, accessRecords: [{ runtimeBindingId }], chatProfiles: [{ botProfileId: 'profile' }],
+    communityMetadata: null, accessRecords: [{ runtimeBindingId }], coverage: [{ botProfileId: 'profile' }],
     capabilitySnapshots: [{ botIsMember: true, botIsAdmin: true, canSend: true }] }));
   let offer: FlowContinuation | undefined;
   let resumed: FlowSession | undefined;
@@ -145,7 +145,8 @@ function setup() {
       valueJson: where.key === 'platform.profiles.v2' ? { enabled: true }
         : { crews: [{ id: 'crew', employerBindingId: source, workers: [{ bindingId: peer, duties: [] }] }] }
     })) },
-    unitChat: { findMany: vi.fn(async () => []) },
+    unitAuthority: { findUnique: async () => ({ crewId: 'crew', defaultProfileId: 'profile' }) },
+    unitChat: { findMany: vi.fn(async () => [{ chatId: origin }]) },
     groupRegistry: { findMany: vi.fn(async () => groups) },
     operationalAssignment: { findMany: vi.fn(async () => [{ targetId: origin, targetKind: 'group', profileId: 'profile' }]) },
     dismantledChat: { findMany: vi.fn(async () => []) },

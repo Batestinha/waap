@@ -10,7 +10,7 @@ import { CollectionPreview } from '../../components/CollectionPreview';
  */
 type Bot = { bindingId: string; name: string; crewId: string; standing: 'employer' | 'worker' | 'solo'; privatePeople: number; routes?: Array<{ surface: string; inherited: boolean }>;
   chats: Array<{ chatId: string; displayName: string; direct: boolean; derived: boolean; acts: boolean }> };
-export type ProfileUsage = { crewRules?: number; botProfileId: string; bots: Bot[] };
+export type ProfileUsage = { botProfileId: string; bots: Bot[] };
 
 export function useProfileUsage(botProfileId: string): { usage: ProfileUsage | null; error: string | null } {
   const [usage, setUsage] = useState<ProfileUsage | null>(null);
@@ -31,7 +31,7 @@ export function ProfileUsagePanel(props: { botProfileId: string }): ReactElement
   const [query, setQuery] = useState('');
   if (error) return <Alert tone="error" withIcon title={error} />;
   if (!usage) return <LoadingIndicator />;
-  if (!usage.bots.length && !usage.crewRules) return <Empty compact description="No bot uses this profile yet." />;
+  if (!usage.bots.length) return <Empty compact description="No bot uses this profile yet." />;
   const needle = query.trim().toLocaleLowerCase();
   const crews = [...new Set(usage.bots.map(bot => bot.crewId))].map(crewId => {
     const members = usage.bots.filter(bot => bot.crewId === crewId);
@@ -45,7 +45,6 @@ export function ProfileUsagePanel(props: { botProfileId: string }): ReactElement
     return { crewId, title, bots };
   }).filter(crew => crew.bots.length > 0);
   return <Space direction="vertical" size="middle" className="full-width">
-    {!!usage.crewRules && <Alert tone="info" title={`Used in ${usage.crewRules} crew assignments, including future eligible members.`} />}
     {usage.bots.reduce((total, bot) => total + bot.chats.length, 0) > 8 || query ? <SearchField allowClear
       aria-label="Search chats using this profile" placeholder="Search chats by name or ID"
       value={query} onChange={event => setQuery(event.target.value)} /> : null}

@@ -1335,7 +1335,7 @@ function createDb(input: {
       findFirst: vi.fn(async () => null),
       upsert: vi.fn(async () => ({}))
     },
-    chatProfile: {
+    unitCoverage: {
       findMany: vi.fn(async ({ where }: { where: { botProfileId?: string; groupId?: string } }) => {
         if (where.botProfileId) {
           return groups

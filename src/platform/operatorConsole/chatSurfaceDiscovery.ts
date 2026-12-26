@@ -37,14 +37,14 @@ export async function chatToolContexts(db: PrismaClient, runtime: Runtime, chatI
     const [group, row, retired] = await Promise.all([
       db.groupRegistry.findUnique({ where: { runtimeBindingId_chatId: { runtimeBindingId, chatId } },
         select: { enrollmentStatus: true, standsAside: true, displayName: true, whatsAppDeparture: true,
-          chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } },
+          coverage: { take: 1, select: { botProfileId: true } },
           capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true } } } }),
       db.unitChat.findUnique({ where: { chatId }, select: { unitId: true, unit: { select: { rootChatId: true, name: true, kind: true } } } }),
       db.dismantledChat.findUnique({ where: { chatId }, select: { chatId: true } })
     ]);
     if (!group || group.enrollmentStatus !== 'ENROLLED' || group.standsAside || group.whatsAppDeparture ||
       group.capabilitySnapshots[0]?.botIsMember === false || !row || retired || row.unit.kind === 'BOT') return [];
-    const profileId = group.chatProfiles[0]?.botProfileId;
+    const profileId = group.coverage[0]?.botProfileId;
     if (!profileId) return [];
     return [{ key: profileId, profileId, target: row.unit.rootChatId === chatId && row.unit.kind === 'COMMUNITY' ? 'community' : 'group',
       ...(row.unit.kind === 'COMMUNITY' && row.unit.rootChatId && row.unit.rootChatId !== chatId ? { parentChatId: row.unit.rootChatId } : {}),

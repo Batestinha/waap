@@ -12,7 +12,6 @@ export interface CrewChatBot {
   enrollmentStatus: EnrollmentStatus | null;
   standsAside: boolean;
   /** The profile this bot uses here; `derived` when Community Governor gave it (no direct choice). */
-  inheritedCrewId?: string | null | undefined;
   profile: { id: string; name: string; direct: boolean; derived: boolean } | null;
   /** Whether this bot acts in the chat now (enrolled, not standing aside, with a profile). */
   acts: boolean;
@@ -48,8 +47,8 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
     db.runtimeBinding.findMany({ where: { account: { retiredAt: null, bot: { isNot: null } } }, select: { id: true, displayName: true, account: { select: { displayName: true, bot: { select: { name: true } } } } } }),
     db.groupRegistry.findMany({
       where: { runtimeBindingId: { in: ids }, chatId: input.chatId },
-      select: { inheritedCrewId: true, runtimeBindingId: true, enrollmentStatus: true, standsAside: true,
-        chatProfiles: { select: { botProfileId: true, directlyAttached: true, inheritedFromCommunityGroupId: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' } } }
+      select: { runtimeBindingId: true, enrollmentStatus: true, standsAside: true,
+        coverage: { select: { botProfileId: true, origin: true, botProfile: { select: { name: true } } }, orderBy: { id: 'asc' } } }
     }),
     db.unitChat.findUnique({ where: { chatId: input.chatId }, select: { origin: true, unit: { select: { id: true, kind: true, name: true } } } }),
     db.operationalAssignment.findMany({ where: { targetId: input.chatId, targetKind: { in: ['group', 'community'] }, active: true }, orderBy: { profileId: 'asc' } })
@@ -61,7 +60,7 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
   const assignedProfiles = assignments.length ? await db.botProfile.findMany({ where: { id: { in: assignments.map(assignment => assignment.profileId) } },
     select: { id: true, name: true } }) : [];
   const groupOf = new Map(groups.map((group) => [group.runtimeBindingId, group]));
-  const profileIds = [...new Set(groups.flatMap((group) => group.chatProfiles.map((link) => link.botProfileId)))];
+  const profileIds = [...new Set(groups.flatMap((group) => group.coverage.map((link) => link.botProfileId)))];
   const instances = profileIds.length
     ? await db.pluginInstance.findMany({ where: { botProfileId: { in: profileIds }, enabled: true }, select: { pluginId: true, botProfileId: true } })
     : [];
@@ -69,12 +68,12 @@ export async function crewChatOverview(db: Db, input: { bindingId: string; chatI
 
   const bots = members.map((member): CrewChatBot => {
     const group = groupOf.get(member.bindingId);
-    const link = group ? [...group.chatProfiles].sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached))[0] : undefined;
-    const profile = link ? { id: link.botProfileId, name: link.botProfile.name, direct: link.directlyAttached, derived: link.inheritedFromCommunityGroupId !== null } : null;
+    const link = group ? group.coverage[0] : undefined;
+    const profile = link ? { id: link.botProfileId, name: link.botProfile.name, direct: link.origin === 'DIRECT' || link.origin === 'ROOT', derived: link.origin.startsWith('GOVERNOR_') } : null;
     const acts = Boolean(group && group.enrollmentStatus === EnrollmentStatus.ENROLLED && !group.standsAside && profile);
     return {
       bindingId: member.bindingId, name: bindingName.get(member.bindingId) ?? member.bindingId, standing: member.standing,
-      inheritedCrewId: group?.inheritedCrewId, enrollmentStatus: group?.enrollmentStatus ?? null, standsAside: group?.standsAside ?? false, profile, acts,
+      enrollmentStatus: group?.enrollmentStatus ?? null, standsAside: group?.standsAside ?? false, profile, acts,
       enabledPluginIds: acts && profile ? pluginsOf(profile.id) : []
     };
   });
@@ -107,7 +106,7 @@ export async function setChatStandsAside(db: Pick<PrismaClient, 'groupRegistry' 
   if (group.standsAside !== input.standsAside) {
     await db.groupRegistry.update({ where: { id: group.id }, data: { standsAside: input.standsAside } });
     await db.auditLog.create({ data: {
-      action: input.standsAside ? 'chat.profile.stood_aside' : 'chat.profile.resumed',
+      action: input.standsAside ? 'unit.coverage.stood_aside' : 'unit.coverage.resumed',
       groupId: group.id,
       targetJson: { chatId: input.chatId, bindingId: input.bindingId },
       metadataJson: { actor: input.actor }

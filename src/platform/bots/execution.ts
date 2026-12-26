@@ -85,10 +85,10 @@ export async function runBotTask(db: PrismaClient, plugin: BotPlugin, botId: str
     return executePlugin(db, plugin, { botId, profileId, unitId, environment, ...(actorId && { actorId }) },
       async () => !(await automationHold(db, bot.whatsAppAccountId)) && await resolve() === profileId);
   }
-  const route = await db.botRoute.findUnique({ where });
+  const route = await db.botUnitSurface.findUnique({ where });
   const units = await db.unit.findMany({ where: { ownerBotId: botId, kind: 'BOT' }, take: 2 });
   if (!route || units.length !== 1) throw new Error('Assign one bot-wide unit and profile.');
   return executePlugin(db, plugin, { botId, profileId: route.profileId, unitId: units[0]!.id,
     environment, ...(actorId && { actorId }) }, async () => !(await automationHold(db, bot.whatsAppAccountId)) &&
-      (await db.botRoute.findUnique({ where }))?.profileId === route.profileId);
+      (await db.botUnitSurface.findUnique({ where }))?.profileId === route.profileId);
 }

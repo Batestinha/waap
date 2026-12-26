@@ -4,7 +4,7 @@ import { CREWS_SETTING_KEY, readCrews } from '../governance/crews/crewRegistry';
 import { blockingRestriction } from '../transport/accountRestrictions';
 import { chatLifecycle, departureReason } from '../governance/units/chatDepartures';
 import { activeUnit, projectUnit, serving } from '../governance/units/authority';
-import { activate } from '../governance/units/migration';
+import { activate } from '../governance/units/activation';
 import { copyProfileIn } from '../bots/botService';
 
 const id = z.string().min(1).max(256);
@@ -144,7 +144,7 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
           whatsAppDeparture: null, standsAside: false }, include: { communityMetadata: true } });
         const link = await tx.unitChat.findUnique({ where: { chatId }, include: { unit: true } });
         if (await tx.dismantledChat.findUnique({ where: { chatId } }) || (link?.unit.kind === 'COMMUNITY' && link.unit.rootChatId !== chatId)
-          || await tx.chatProfile.count({ where: { group: { chatId: link ? { in: (await tx.unitChat.findMany({ where: { unitId: link.unitId } })).map(c => c.chatId) } : chatId } } }))
+          || (link && await tx.unitAuthority.findUnique({ where: { unitId: link.unitId } })))
           throw new Error('Review existing ownership and profiles before activation.');
         unitId = link?.unitId ?? (await tx.unit.create({ data: { kind: group.communityMetadata?.isCommunity ? 'COMMUNITY' : 'GROUP',
           rootChatId: chatId, name: group.displayName, chats: { create: { chatId, origin: 'ROOT' } } } })).id;
@@ -238,11 +238,8 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
       case 'selfChat': {
         if (unit.kind !== 'BOT' || !unit.ownerBotId || unit.ownerBotId !== owner.soloBotId)
           throw new Error('Choose a bot unit for self-chat.');
-        const key = { botId: unit.ownerBotId, surface: 'self' };
-        if (input.enabled) await tx.botRoute.upsert({ where: { botId_surface: key },
-          create: { ...key, profileId: owner.defaultProfileId }, update: { profileId: owner.defaultProfileId } });
-        else await tx.botRoute.deleteMany({ where: key });
-        await tx.bot.update({ where: { id: unit.ownerBotId }, data: { revision: { increment: 1 } } });
+        patch.selfChatEnabled = input.enabled;
+        if (!input.enabled) patch.ordinarySelfPlugins = [];
         break;
       }
       case 'handover':
@@ -269,6 +266,7 @@ export async function changeUnit(db: PrismaClient, input: z.infer<typeof unitCha
         await tx.botProfile.update({ where: { id: input.profileId }, data: { name: input.name } });
         break;
       case 'defaultProfile':
+        if (input.profileId !== owner.defaultProfileId) patch.ordinarySelfPlugins = [];
         patch.defaultProfileId = input.profileId;
         await tx.unitSpecialist.deleteMany({ where: { unitId, profileId: input.profileId } });
         break;

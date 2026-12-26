@@ -24,7 +24,7 @@ function fakeDb(input: { units: UnitRow[]; chats: UnitChatRow[]; actedIn?: strin
       delete: async ({ where }: { where: { chatId: string } }) => { chats.splice(chats.findIndex((chat) => chat.chatId === where.chatId), 1); },
       create: async ({ data }: { data: UnitChatRow }) => { chats.push({ ...data, derivedByPluginId: data.derivedByPluginId ?? null }); return data; }
     },
-    chatProfile: { findFirst: async ({ where }: { where: { group: { chatId: string } } }) => (input.actedIn ?? []).includes(where.group.chatId) ? { id: 'link' } : null },
+    unitCoverage: { findFirst: async ({ where }: { where: { group: { chatId: string } } }) => (input.actedIn ?? []).includes(where.group.chatId) ? { id: 'link' } : null },
     groupRegistry: { findFirst: async () => ({ displayName: 'Group 2', binding: { whatsAppAccountId: 'acc' } }) }
   };
 }

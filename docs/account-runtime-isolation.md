@@ -154,34 +154,12 @@ These rows remain global in shared-DB mode and are not a hard isolation boundary
 
 Hard isolation means running a separate platform deployment with its own operator console, Postgres, Redis, logs, whatsmeow SQL state, and WhatsApp Web feature-provider auth storage.
 
-## Moving a community to another account
+## Reassigning a community
 
-A scope can move to another bot account and keep its ID, settings and links:
-Settings → Bot crews → **Move a community** in the console (`scope.transfer.*` actions), or the CLI
-`node dist/src/tools/unitAccountTransfer.js`.
-
-1. **Plan** only reads. It returns a fingerprint and any blockers.
-2. **Apply** refuses unless the scope still matches the reviewed fingerprint
-   and the plan has no blockers. The receiving account's plugins hear about the
-   move through the `onScopeTransfer` hook.
-3. **Plugin jobs** (`jobs-move`) and **plugin databases** move in their own
-   steps. Moving databases (`data-plan`, `data-adopt`) is for replacing the
-   source bot as a whole; adopting keeps a backup of the target's files.
-4. **Rollback** undoes an applied transfer.
-
-The plan blocks a move while:
-
-- the source runtime is still set to run;
-- the target account has no linked bot identity;
-- some of the scope's group links aren't on the source binding, or the target
-  already has links for the scope;
-- links were derived by the host rather than by a plugin;
-- outgoing messages to the scope's chats are still pending on the source.
-
-It also blocks while the source bot holds a platform role for the scope. That
-covers serving the scope on the members' archive website, and sending login
-codes and registrations for it. Move those roles to the target first, or the
-source bot cannot start after the move.
+Open **Management Units** and select the community. Review membership,
+sender readiness and plugin stores before changing responsibility. The
+unit keeps its settings, data, history and identity. Changing a bot's
+linked WhatsApp account is a separate operation.
 
 ## Crews: employer and worker bots
 

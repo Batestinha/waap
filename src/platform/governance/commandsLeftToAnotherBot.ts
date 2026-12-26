@@ -12,15 +12,15 @@ export async function commandsLeftToAnotherBot(
 ): Promise<boolean> {
   const own = await db.groupRegistry.findUnique({
     where: { runtimeBindingId_chatId: { runtimeBindingId: input.runtimeBindingId, chatId: input.chatId } },
-    select: { chatProfiles: { select: { id: true }, take: 1 } }
+    select: { coverage: { select: { id: true }, take: 1 } }
   });
-  if (own?.chatProfiles.length) return false;
+  if (own?.coverage.length) return false;
   const other = await db.groupRegistry.findFirst({
     where: {
       chatId: input.chatId,
       runtimeBindingId: { not: input.runtimeBindingId },
       enrollmentStatus: 'ENROLLED',
-      chatProfiles: { some: {} },
+      coverage: { some: {} },
       binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } }
     },
     select: { id: true }

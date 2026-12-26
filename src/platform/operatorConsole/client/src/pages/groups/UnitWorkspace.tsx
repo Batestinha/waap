@@ -1,4 +1,3 @@
-import { ScopeTransferPage } from './ScopeTransferPage';
 import { UnitWork } from '../plugins/ConsoleExtensions';
 import { PicturePicker } from '../../components/PicturePicker';
 import { Avatar } from '#ui';
@@ -17,7 +16,7 @@ import { errorMessage, withQueryParams } from '../../api/client';
 import { Section, EntityRow, SettingRow, ComboRow, EntryRow, ButtonRow } from '../../components/modern';
 import { PageSearch } from '../../components/PageSearch';
 import { PageViewSelector } from '../../components/PageViewSelector';
-import { option, postBot, useBotLibrary, type Directory } from '../runtime/CrewRuleEditor';
+import { option, postBot, useBotLibrary, type Directory } from '../runtime/botLibrary';
 import { ProfileEditor } from './ScopesPage';
 
 type Unit = Directory['units']['managed'][number];
@@ -117,21 +116,21 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
   }, [params, setParams]);
   if (!data) return error ? <Alert tone="error" title={error} /> : <LoadingIndicator />;
   const { managed, unassigned } = data.units;
-  const legacy = params.get('profileId');
-  const exact = managed.find(u => u.profiles.some(p => p.id === legacy));
-  const matches = exact ? [exact] : legacy ? managed.filter(u => u.profiles.some(p => p.importedFrom === legacy)) : [];
+  const profileId = params.get('profileId');
+  const exact = managed.find(u => u.profiles.some(p => p.id === profileId));
+  const matches = exact ? [exact] : [];
   const relevant = managed.filter(u => u.chats.some(c => c.chatId === chatId) || identityId && u.ownerIdentityId === identityId);
   const selected = chatId ? managed.find(u => u.id === params.get('unitId')) ?? (relevant.length === 1 ? relevant[0] : undefined)
     : managed.find(u => u.id === params.get('unitId')) ?? (matches.length === 1 ? matches[0] : undefined);
   const directoryParams = () => Object.fromEntries([...params].filter(([key]) => ['owners', 'runtimeBindingId', 'account'].includes(key)));
-  const open = (unitId: string) => setParams({ ...directoryParams(), unitId, ...(legacy && { profileId: legacy }) });
+  const open = (unitId: string) => setParams({ ...directoryParams(), unitId, ...(profileId && { profileId: profileId }) });
   if (chatId && relevant.length > 1 && !selected) return <Section title="Personal units">
     {relevant.map(unit => <EntityRow key={unit.id} title={unit.name} subtitle={unit.responsible} onClick={() => open(unit.id)} />)}
   </Section>;
   if (selected) return <Space direction="vertical" className="full-width">
     {!chatId && (!tools || params.has('returnTo')) && <Button onClick={() => setParams(directoryParams())}>All Management Units</Button>}
-    <UnitEditor key={[selected.id, params.get('tab'), legacy, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
-      requested={legacy} embedded={!!chatId} />
+    <UnitEditor key={[selected.id, params.get('tab'), profileId, initial].join('/')} unit={selected} page={page} data={data} reload={reload} initial={initial}
+      requested={profileId} embedded={!!chatId} />
   </Space>;
   const create = async (target?: string) => {
     setWorking(true);
@@ -256,7 +255,6 @@ export function UnitWorkspace({ page, chatId, initial, identityId }: {
         </Section>)}
       {selectionSlot ? <HeaderSlot name="selection">{actionBar}</HeaderSlot> : actionBar}
     </> : <>
-      {matches.length > 1 && <Alert tone="info" title="This legacy profile has independent copies. Choose the owning unit." />}
       <Section boxed title="Management Units">
         {rows.map(u => {
           const count = u.profiles.filter(p => !p.retired).length;
@@ -286,7 +284,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
   const [params, setParams] = useSearchParams();
   const [tab, go] = useState(initial === 'language' ? 'profiles' : initial ?? (params.get('tab') || (requested ? 'profiles' : 'overview')));
   const [language, showLanguage] = useState(initial === 'language' || params.get('scopeTab') === 'language');
-  const [selected, pick] = useState(u.profiles.find(p => p.id === requested)?.id ?? u.profiles.find(p => p.importedFrom === requested)?.id ?? u.owner.defaultProfileId);
+  const [selected, pick] = useState(u.profiles.find(p => p.id === requested)?.id ?? u.owner.defaultProfileId);
   const [name, rename] = useState('');
   const [source, copy] = useState('');
   const [target, handover] = useState('');
@@ -319,10 +317,6 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     go(next);
     if (!embedded) setParams({ ...Object.fromEntries([...params].filter(([key]) => ['owners', 'runtimeBindingId', 'account'].includes(key))), unitId: u.id, tab: next, ...(editLanguage && { scopeTab: 'language' }), ...(next === 'profiles' && { profileId: id ?? selected }) }, { preventScrollReset: true });
   };
-  if (!embedded && tab === 'transfer' && (u.kind === 'COMMUNITY' || u.kind === 'GROUP')) return <>
-    <Button onClick={() => navigate('overview')}>Back to {u.name}</Button>
-    <ScopeTransferPage {...page} fixedUnit={u} runtimeContext={{ ...page.runtimeContext, selectedRuntimeBindingId: bindingId ?? '' }} />
-  </>;
   const overview = <>
     <Section title="Appearance" description="Shown in WAAP. WhatsApp names and pictures stay unchanged.">
       <EntryRow label="Unit name"><Input key={u.name} defaultValue={u.name} aria-label="Unit name" maxLength={100}
@@ -356,9 +350,6 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
         </ConfirmAction>
       </Space>}
     </Section>
-    {!embedded && (u.kind === 'COMMUNITY' || u.kind === 'GROUP') && <ButtonRow>
-      <Link to={withQueryParams('/units/manage', { unitId: u.id, tab: 'transfer' })}>Transfer responsibility and queued work…</Link>
-    </ButtonRow>}
     <Section title="Serving bots" description={'Default profile · ' + active.find(p => p.id === owner.defaultProfileId)?.name}>
       {u.members.map(m => <SettingRow key={m.botId} label={m.name} help={u.responsible + ' · ' + readiness(m)}>
         <ComboBox aria-label={'Role for ' + m.name} value={m.profileId} disabled={busy} options={active.map(p => ({

@@ -39,20 +39,19 @@ export function archiveMemberReader(db: PrismaClient, runtimeBindingId: string, 
           select: { chatId: true, enrollmentStatus: true, participantSyncStatus: true, participantsSyncedAt: true,
             communityMetadata: { select: { isHidden: true, visibilityObservedAt: true } },
             accessRecords: { where: membership, select: { id: true, identityId: true } },
-            chatProfiles: { select: { botProfileId: true, directlyAttached: true } } }
+            coverage: { select: { botProfileId: true } } }
         });
         const instances = await db.pluginInstance.findMany({ where: { pluginId: provider.pluginId, enabled: true,
-          botProfileId: { in: groups.flatMap(group => group.chatProfiles.map(link => link.botProfileId)) } }, select: { botProfileId: true } });
+          botProfileId: { in: groups.flatMap(group => group.coverage.map(link => link.botProfileId)) } }, select: { botProfileId: true } });
         const profiles = new Set(instances.map(instance => instance.botProfileId));
         const now = Date.now();
         const evidence: Evidence[] = groups.flatMap(group => {
-          const direct = group.chatProfiles.filter(link => link.directlyAttached);
-          const links = direct.length ? direct : group.chatProfiles;
-          if (links.length !== 1 || !profiles.has(links[0]!.botProfileId)) return [];
+          const links = group.coverage;
           const visibility = group.communityMetadata;
           // A retired subgroup can't be observed any more: unless it was last seen hidden, it counts as visible (USER 12-14,
           // as before 12-13), and nobody is a verified member of it.
           if (group.enrollmentStatus === 'LEFT') return [{ chatId: group.chatId, member: false, hidden: visibility?.isHidden === true }];
+          if (links.length !== 1 || !profiles.has(links[0]!.botProfileId)) return [];
           const hidden = visibility?.isHidden === true
             ? true
             : visibility?.isHidden === false && visibility.visibilityObservedAt ? false : null;

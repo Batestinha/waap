@@ -16,12 +16,7 @@ export interface ProfileKeyedPluginSettings {
   listEnabledProfiles(pluginId: string): Promise<EnabledPluginProfile[]>;
 }
 
-/**
- * Plugin settings as plugins ask for them: by the `unitId` they were given, which is a unit (a community or a group).
- * The unit is mapped to the Bot Profile this bot uses there (in the chat the current event or command is about, else
- * in the unit's root chat), and the PluginManager answers for that profile. Where this bot uses no profile in the unit, the plugin is off and its config is empty.
- */
-/** Plugin settings by the unit a plugin names: PluginUnitSettings, or the PluginManager itself where units are profiles. */
+// Each bot resolves settings through its role in the named unit.
 export type EnabledPluginUnit = EnabledPluginProfile & { unitId: string };
 export interface UnitKeyedPluginSettings {
   isEnabled(pluginId: string, unitId: string): Promise<boolean>;

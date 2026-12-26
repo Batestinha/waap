@@ -65,25 +65,17 @@ describe('PluginDataStore list', () => {
   });
 
   it('enumerates account-bound unit records and global records', async () => {
-    const findLinks = vi.fn(async () => [
-      { group: { chatId: 'group-a@g.us' } }, { group: { chatId: 'group-b@g.us' } }
-    ]);
     const findMemberships = vi.fn(async () => [{ unitId: 'unit-a' }, { unitId: 'unit-b' }]);
     const findMany = vi.fn(async () => []);
     const store = new PrismaPluginDataStore('official.example-a', {
-      chatProfile: { findMany: findLinks },
-      unitChat: { findMany: findMemberships },
+      unitCoverage: { findMany: findMemberships },
       pluginDataRecord: { findMany }
     } as never, { whatsAppAccountId: 'account-a' });
 
     await expect(store.list()).resolves.toEqual([]);
 
-    expect(findLinks).toHaveBeenCalledWith({
-      where: { botProfile: { whatsAppAccountId: 'account-a' } },
-      select: { group: { select: { chatId: true } } }
-    });
     expect(findMemberships).toHaveBeenCalledWith({
-      where: { chatId: { in: ['group-a@g.us', 'group-b@g.us'] } },
+      where: { group: { binding: { whatsAppAccountId: 'account-a' } } },
       select: { unitId: true },
       distinct: ['unitId'],
       orderBy: { unitId: 'asc' }

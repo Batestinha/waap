@@ -28,6 +28,7 @@ function setup(input: { duties?: string[]; workerState?: string; contactsOf?: Re
     workers: [{ bindingId: TB1.bindingId, duties: input.duties ?? ['standby', 'privateMessages'], addedAt: '', addedBy: '' }] }] };
   const upserts: unknown[] = [];
   const db = {
+    unitAuthority: { findUnique: async () => ({ crewId: 'c1' }) },
     crewRoster: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === CREWS_SETTING_KEY ? { valueJson: crews } : null) },
     runtimeBinding: { findMany: vi.fn(async () => [{ id: TB1.bindingId, whatsAppAccountId: TB1.accountId, whatsAppSession: { state: input.workerState ?? 'READY' } }]) },
     runtimeSetting: { findUnique: vi.fn(async ({ where }: { where: { whatsAppAccountId_key: { key: string } } }) =>
@@ -69,7 +70,7 @@ describe('private message reservations', () => {
 describe('CrewPrivateDelivery', () => {
   it('leaves people who talk to the employer with it', async () => {
     const { crew, upserts } = setup({ contactsOf: { [GIZ.bindingId]: ['p@lid'] } });
-    await expect(crew.route(row('p@lid'), { kind: 'text', text: 'Olá' })).resolves.toBeUndefined();
+    await expect(crew.route(row('p@lid'), { unitId: 's', kind: 'text', text: 'Olá' })).resolves.toBeUndefined();
     expect(upserts).toEqual([]);
   });
 
@@ -77,7 +78,8 @@ describe('CrewPrivateDelivery', () => {
     const { crew, store, upserts, wakeWorker } = setup();
     // The employer's one new person is taken; the next comes 90 minutes after it.
     await reservePrivateSend({ store, accountId: GIZ.accountId, chatId: 'earlier@lid', isContact: false, now: EARLIER, policy });
-    const route = await crew.route(row('p@lid'), { kind: 'text', text: 'Olá', deliveryGuard: { pluginId: 'p', unitId: 's', input: {} } });
+    expect(await crew.route(row('p@lid'), { kind: 'text', text: 'Olá' })).toBeUndefined();
+    const route = await crew.route(row('p@lid'), { unitId: 's', kind: 'text', text: 'Olá', deliveryGuard: { pluginId: 'p', unitId: 's', input: {} } });
     expect(route).toEqual({ kind: 'worker', workerBindingId: TB1.bindingId, outboxId: 'handoff-1' });
     expect(upserts[0]).toMatchObject({ where: { dedupeKey: 'plugin:p:s:p@lid:crew' }, create: { runtimeBindingId: TB1.bindingId, chatId: 'p@lid',
       payloadJson: { kind: 'text', text: 'Olá', crewReservation: { bindingId: TB1.bindingId, employerBindingId: GIZ.bindingId } } } });
@@ -85,14 +87,14 @@ describe('CrewPrivateDelivery', () => {
     expect(Object.keys(store.snapshot(TB1.accountId)?.unanswered ?? {})).toEqual(['p@lid']);
     expect(wakeWorker).toHaveBeenCalledWith(TB1.bindingId, 'handoff-1');
     // Nobody can take a new person now: the message stays with the employer and waits.
-    await expect(crew.route(row('q@lid'), { kind: 'text', text: 'Olá' })).resolves.toBeUndefined();
+    await expect(crew.route(row('q@lid'), { unitId: 's', kind: 'text', text: 'Olá' })).resolves.toBeUndefined();
   });
 
   it('keeps a newcomer a newcomer on the worker', async () => {
     const { crew, store } = setup();
     await store.update(GIZ.accountId, (state) => ({ state: markPrivateNewcomer(state, 'n@lid', NOW, policy), result: undefined }));
     await reservePrivateSend({ store, accountId: GIZ.accountId, chatId: 'old@lid', isContact: false, now: EARLIER, policy, newcomer: true });
-    await expect(crew.route(row('n@lid'), { kind: 'text', text: 'Bem-vindo' })).resolves.toMatchObject({ kind: 'worker' });
+    await expect(crew.route(row('n@lid'), { unitId: 's', kind: 'text', text: 'Bem-vindo' })).resolves.toMatchObject({ kind: 'worker' });
     expect(store.snapshot(TB1.accountId)?.newcomers).toHaveProperty('n@lid');
     expect(Object.keys(store.snapshot(TB1.accountId)?.unanswered ?? {})).toEqual(['n@lid']);
   });
@@ -101,7 +103,7 @@ describe('CrewPrivateDelivery', () => {
     const { crew, store, upserts } = setup();
     // The worker already wrote to p@lid, who hasn't replied; the employer has room for a new person.
     await reservePrivateSend({ store, accountId: TB1.accountId, chatId: 'p@lid', isContact: false, now: EARLIER, policy });
-    await expect(crew.route(row('p@lid'), { kind: 'text', text: 'Olá de novo' })).resolves.toMatchObject({kind:'worker',workerBindingId: TB1.bindingId});
+    await expect(crew.route(row('p@lid'), { unitId: 's', kind: 'text', text: 'Olá de novo' })).resolves.toMatchObject({kind:'worker',workerBindingId: TB1.bindingId});
     expect(upserts).toHaveLength(1);
     expect(store.snapshot(GIZ.accountId)?.unanswered ?? {}).toEqual({});
   });
@@ -110,7 +112,7 @@ describe('CrewPrivateDelivery', () => {
     for (const options of [{ duties: ['standby'] }, { workerState: 'DISCONNECTED' }]) {
       const { crew, store, upserts } = setup(options);
       await reservePrivateSend({ store, accountId: GIZ.accountId, chatId: 'earlier@lid', isContact: false, now: EARLIER, policy });
-      await expect(crew.route(row('p@lid'), { kind: 'text', text: 'Olá' })).resolves.toBeUndefined();
+      await expect(crew.route(row('p@lid'), { unitId: 's', kind: 'text', text: 'Olá' })).resolves.toBeUndefined();
       expect(upserts).toEqual([]);
     }
   });
