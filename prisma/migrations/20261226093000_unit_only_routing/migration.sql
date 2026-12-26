@@ -7,8 +7,8 @@ LOCK TABLE "ChatProfile", "PrivateChatProfile", "CrewProfileRule", "BotAssignmen
 -- Never discard an active assignment that is not represented by the same unit and bot.
 DO $$
 BEGIN
-  IF EXISTS (SELECT FROM "CrewProfileRule") THEN
-    RAISE EXCEPTION 'Reconcile crew rules with unit responsibility before upgrading';
+  IF EXISTS (SELECT FROM "CrewProfileRule") OR EXISTS (SELECT FROM "BotAssignmentOverride") THEN
+    RAISE EXCEPTION 'Reconcile crew rules and overrides with unit responsibility before upgrading';
   END IF;
   IF EXISTS (
     SELECT FROM "ChatProfile" p JOIN "GroupRegistry" g ON g.id=p."groupId"
