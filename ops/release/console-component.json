@@ -43,7 +43,6 @@
       "src/platform/operatorConsole/actionDefinitions.ts",
       "src/platform/operatorConsole/envFile.ts",
       "src/platform/operatorConsole/controlCatalog/**",
-      "src/platform/operatorConsole/scopeTransferConsole.ts",
       "src/platform/config/runtimeConfig.ts",
       "src/platform/config/configModel.ts",
       "src/platform/jobs/queue.ts",
