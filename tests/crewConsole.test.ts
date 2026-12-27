@@ -5,10 +5,10 @@ import { PrivateContextResolver } from '../src/platform/governance/units/private
 const crews = { version: 1, crews: [{ id: 'crew-1', employerBindingId: 'mag', createdAt: '', createdBy: 'op', distribution: 'crewOrder',
   chatDistribution: { 'g5@g.us': 'synergetic' },
   workers: [{ bindingId: 'giz', duties: ['standby'], addedAt: '', addedBy: 'op' }] }] };
-const link = (botProfileId: string, name: string, directlyAttached: boolean) => ({ botProfileId, directlyAttached, botProfile: { name } });
+const link = (botProfileId: string, name: string, directlyAttached: boolean) => ({ botProfileId, origin: directlyAttached ? 'ROOT' : 'GOVERNOR_DERIVED', botProfile: { name } });
 const group = (runtimeBindingId: string, chatId: string, displayName: string, links: ReturnType<typeof link>[], standsAside = false,
   enrollmentStatus = 'ENROLLED', whatsAppDeparture: string | null = null) =>
-  ({ runtimeBindingId, chatId, displayName, enrollmentStatus, standsAside, whatsAppDeparture, chatProfiles: links });
+  ({ runtimeBindingId, chatId, displayName, enrollmentStatus, standsAside, whatsAppDeparture, coverage: links });
 const groups = [
   group('mag', 'root@g.us', 'Walking club', [link('walk', 'Walking club', true)]),
   group('mag', 'g2@g.us', 'Group 2', [link('walk', 'Walking club', false)]),
@@ -61,8 +61,8 @@ function fakeDb() {
     unitChat: { findMany: vi.fn(async () => unitChats) },
     unit: { findUnique: vi.fn(async () => ({ ...walking, chats: unitChats.filter((row) => row.unit.id === 'u-walk').map(({ chatId, origin }) => ({ chatId, origin })) })) },
     identityAccessRecord: { findMany: vi.fn(async () => members) },
-    privateChatProfile: { findMany: vi.fn(async () => [
-      { runtimeBindingId: 'mag', identityId: 'ana', botProfileId: 'help' },
+    personalAccess: { findMany: vi.fn(async () => [
+      { runtimeBindingId: 'mag', identityId: 'ana', botProfileId: 'help', botProfile: { ownership: { unitId: 'help-unit', unit: { name: 'Helpdesk' } } } },
       { runtimeBindingId: 'giz', identityId: 'rui', botProfileId: null }
     ]) },
     privateContextChoice: { findMany: vi.fn(async () => [{ identityId: 'ana' }]) },
@@ -182,10 +182,10 @@ describe('private contexts for the console', () => {
     ];
     const units = [{ id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club' }, { id: 'u-book', kind: 'GROUP', name: 'Book club' }];
     const profiles = [{ id: 'walk', name: 'Walking club' }, { id: 'g5', name: 'Group 5' }, { id: 'book', name: 'Book club' }, { id: 'help', name: 'Helpdesk' }];
-    const privateRows = [{ botProfileId: 'help' }];
+    const privateRows = [{ unitId: 'help-unit', botProfileId: 'help', botProfile: { ownership: { unitId: 'help-unit', unit: { name: 'Helpdesk' } } } }];
     const memberships = [{ group: { chatId: 'g5@g.us', displayName: 'Group 5' } }, { group: { chatId: 'book@g.us', displayName: 'Book club' } }];
     const db = {
-      privateChatProfile: { findMany: vi.fn(async () => privateRows) },
+      personalAccess: { findMany: vi.fn(async () => privateRows) },
       identityAccessRecord: { findMany: vi.fn(async () => memberships) },
       unit: { findMany: vi.fn(async () => units) },
       botProfile: { findMany: vi.fn(async () => profiles) }

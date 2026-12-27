@@ -20,7 +20,7 @@ export async function commandDiscoveryRevision(
     ), facts AS (
       SELECT 'profile' category, to_jsonb(s) value FROM profiles s
       UNION ALL SELECT 'group', to_jsonb(g) FROM groups g
-      UNION ALL SELECT 'edge', to_jsonb(x) FROM "ChatProfile" x JOIN profiles s ON s.id = x."botProfileId"
+      UNION ALL SELECT 'edge', to_jsonb(x) FROM "UnitCoverage" x JOIN profiles s ON s.id = x."botProfileId"
       UNION ALL SELECT 'community', jsonb_build_array(x."groupId", x."linkedParentChatId", x."isCommunity", x."isCommunityAnnounce", x."isHidden")
         FROM "GroupCommunityMetadata" x JOIN groups g ON g.id = x."groupId"
       UNION ALL SELECT 'inherit', jsonb_build_array(x."rootGroupId", x."pluginId", x.enabled)

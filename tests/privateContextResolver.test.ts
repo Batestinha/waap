@@ -4,7 +4,6 @@ import {
   PRIVATE_CONTEXT_CHOICE_TTL_MS,
   PrivateContextResolver,
   decidePrivateContext,
-  directUnitId,
   type PrivateContext
 } from '../src/platform/governance/units/privateContextResolver';
 import type { UnitResolver } from '../src/platform/governance/units/unitResolver';
@@ -26,8 +25,8 @@ function setup(input: Fixture) {
   let now = 1_000_000;
   const choices = new Map<string, { unitId: string | null; botProfileId: string; expiresAt: Date }>();
   const db = {
-    privateChatProfile: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) =>
-      ((where.runtimeBindingId === 'mag' ? input.employer?.privateProfiles : input.privateProfiles) ?? []).map((botProfileId) => ({ botProfileId }))) },
+    personalAccess: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) =>
+      ((where.runtimeBindingId === 'mag' ? input.employer?.privateProfiles : input.privateProfiles) ?? []).map((botProfileId) => ({ botProfileId, unitId: botProfileId ? 'unit-help' : null }))) },
     identityAccessRecord: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: string } }) =>
       (where.runtimeBindingId === 'mag' ? input.employer?.memberOf ?? [] : input.memberOf).map((group) => ({ group }))) },
     unit: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => input.units.filter((unit) => where.id.in.includes(unit.id))) },
@@ -89,7 +88,7 @@ describe('private contexts', () => {
       { key: 'COMMUNITY:unit-walking:group5', source: 'COMMUNITY', unitId: 'unit-walking', botProfileId: 'group5', label: 'Walking club · Group 5' },
       { key: 'COMMUNITY:unit-walking:walking', source: 'COMMUNITY', unitId: 'unit-walking', botProfileId: 'walking', label: 'Walking club · Walking club' },
       { key: 'GROUP:unit-chess:chess', source: 'GROUP', unitId: 'unit-chess', botProfileId: 'chess', label: 'Chess night' },
-      { key: 'PRIVATE:helpdesk', source: 'PRIVATE', unitId: directUnitId('id-ana'), botProfileId: 'helpdesk', label: 'Help desk' }
+      { key: 'PRIVATE:helpdesk', source: 'PRIVATE', unitId: 'unit-help', botProfileId: 'helpdesk', label: 'Help desk' }
     ]);
   });
 
@@ -140,11 +139,11 @@ describe('choosing a private context', () => {
     expect(choices.has('id-ana:p')).toBe(false);
   });
 
-  it('remembers a private-only profile without a unit', async () => {
+  it('remembers the chosen personal unit', async () => {
     const { resolver, choices } = setup(walkingClub);
-    const own = context('PRIVATE:helpdesk', directUnitId('id-ana'), 'helpdesk', 'PRIVATE');
+    const own = context('PRIVATE:helpdesk', 'unit-help', 'helpdesk', 'PRIVATE');
     await resolver.remember({ identityId: 'id-ana', context: own });
-    expect(choices.get('id-ana:')).toEqual(expect.objectContaining({ unitId: null, botProfileId: 'helpdesk' }));
+    expect(choices.get('id-ana:')).toEqual(expect.objectContaining({ unitId: 'unit-help', botProfileId: 'helpdesk' }));
     expect(await decidePrivateContext({ resolver, identityId: 'id-ana', enabling: [context('a', 'unit-a', 'p-a'), own] }))
       .toEqual({ kind: 'one', context: own });
   });

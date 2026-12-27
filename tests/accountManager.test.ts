@@ -63,7 +63,7 @@ function knownAccountInventoryDb(input: { runtimeBindingId: string; groupWid: st
     participantsSyncedAt: null,
     participantSyncStatus: null,
     participantSyncError: null,
-    chatProfiles: [{ botProfile: { id: 'scope-1', name: 'Scope One' } }]
+    coverage: [{ unit: { id: 'scope-1', name: 'Scope One' } }]
   };
   const identities = [
     { id: 'identity-group', wid: input.groupWid, displayName: 'Actual Group', firstSeenAt: now, lastSeenAt: now },

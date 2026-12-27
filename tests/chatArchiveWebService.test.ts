@@ -31,7 +31,7 @@ function harness(
     waIdentity: { findUnique: vi.fn(async () => ({ id: 'identity', wid: '111@c.us', aliases: [{ wid: 'own@lid' }] })) },
     unit: { findMany: vi.fn(async (_args?: unknown) => [{ id: 'scope', name: 'Community', chats: [{ chatId: 'serving@g.us' }] }] as Array<Record<string, unknown>>) },
     waChatArchiveUnitLink: { findMany: vi.fn(async (_input: unknown) => access.windows ?? [{ chatId: 'retired@g.us', validFrom: null, validUntil: new Date('2026-09-01T00:00:00Z') }]) },
-    groupRegistry: { findFirst: vi.fn(async () => null as { chatId: string } | null), findMany: vi.fn(async (args: { select?: { chatProfiles?: unknown } }) => args.select?.chatProfiles ? [{ chatId: 'serving@g.us', chatProfiles: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }] : access.groups ?? []) },
+    groupRegistry: { findFirst: vi.fn(async () => null as { chatId: string } | null), findMany: vi.fn(async (args: { select?: { coverage?: unknown } }) => args.select?.coverage ? [{ chatId: 'serving@g.us', coverage: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }] : access.groups ?? []) },
     waChat: { findMany: vi.fn(async (_input: unknown) => [] as Array<Record<string, unknown>>), findFirst: vi.fn(async (_input: unknown) => ({ id: 'retired', chatId: 'retired@g.us', context: 'GROUP', displayName: 'Old chat', group: null }) as Record<string, unknown> | null) },
     waMessageSearchDocument: { findFirst: vi.fn(async (_input: unknown) => null as Record<string, unknown> | null), findMany: vi.fn(async (_input: unknown) => []), count: vi.fn(async (_input: unknown) => 0), groupBy: vi.fn(async () => []) },
     sensitiveMessageSuppression: { findMany: vi.fn(async () => []) },
@@ -681,7 +681,7 @@ describe('archive web service authorization', () => {
       issuer: actor.issuer, subject: actor.subject,
       OR: [{ accountId: actor.topomareUserId }, { topomareUserId: actor.topomareUserId }],
       revokedAt: null, verifiedAt: expect.any(Object) }) }));
-    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['scope'] }, whatsAppAccountId: 'account', kind: { not: 'BOT' } } }));
+    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['scope'] }, kind: { not: 'BOT' } } }));
     expect(db.groupRegistry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ runtimeBindingId: 'runtime', standsAside: false, enrollmentStatus: 'ENROLLED' }) }));
   });
   it('rejects stale persisted membership when the current participant snapshot removes the actor', async () => {

@@ -231,7 +231,7 @@ describe('IdentityAccessService', () => {
           is: {
             runtimeBindingId: 'runtime-1',
             enrollmentStatus: EnrollmentStatus.ENROLLED,
-            chatProfiles: {
+            coverage: {
               some: {}
             }
           }
@@ -249,7 +249,7 @@ describe('IdentityAccessService', () => {
           id: 'group-1',
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       unitChat: { findUnique: vi.fn(async () => null) },
@@ -300,7 +300,7 @@ describe('IdentityAccessService', () => {
           id: 'group-1',
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
-          chatProfiles: [{ botProfileId: 'profile-own-id' }]
+          coverage: [{ unitId: 'unit-1', botProfileId: 'profile-own-id' }]
         }))
       },
       unitChat: { findUnique: vi.fn(async () => ({ unitId: 'unit-1' })) },
@@ -325,7 +325,7 @@ describe('IdentityAccessService', () => {
           id: 'group-1',
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
-          chatProfiles: [{ botProfileId: 'profile-own-id' }]
+          coverage: []
         }))
       },
       unitChat: { findUnique: vi.fn(async () => null) },
@@ -402,7 +402,7 @@ function currentMembershipDb(records: Array<{
     enrollmentStatus: EnrollmentStatus.ENROLLED,
     managementMode: ManagementMode.MANAGE,
     communityMetadata: null,
-    chatProfiles: [{ botProfileId: 'scope-1' }]
+    coverage: [{ unitId: 'scope-1' }]
   };
   return identityTransactionDb({
     records,
@@ -445,7 +445,7 @@ function currentMembershipDb(records: Array<{
     groupRegistry: {
       findUnique: vi.fn(async () => group)
     },
-    chatProfile: {
+    unitCoverage: {
       findMany: vi.fn(async () => [])
     }
   });

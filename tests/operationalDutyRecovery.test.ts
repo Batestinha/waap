@@ -100,7 +100,6 @@ describe('operational group recovery', () => {
       async (account, _lane, calls, at) => ({ startAt: at, doneAt: at + (account === 'account' ? 10000 : 1000) * (calls - 1), queued: 0 }),
       undefined, assist);
     const [route] = (await assignments.routes(chatId))!;
-    route!.managed = true;
     route!.candidates[0]!.profileId = 'profile';
     route!.candidates.push({ ...route!.candidates[0]!, bindingId: observedBinding, accountId: 'peer', preferred: false });
     const input = { kind: 'job' as const, jobId: 'job', queuedAt: +now, pluginId, assistance: { transferable: true, calls: 5 } };
@@ -173,7 +172,7 @@ function setup() {
   let mode = true;
   const group = { id: 'group', runtimeBindingId: servingBinding, standsAside: false, managementMode: 'MANAGE',
     communityMetadata: null,
-    capabilitySnapshots: [{ canApproveMembers: true, botIsMember: true, botIsAdmin: true, canSend: true }], chatProfiles: [{ botProfileId: 'profile', directlyAttached: true }] };
+    capabilitySnapshots: [{ canApproveMembers: true, botIsMember: true, botIsAdmin: true, canSend: true }], coverage: [{ botProfileId: 'profile', directlyAttached: true }] };
   const db = {
     $transaction: vi.fn(async (fn: (tx: PrismaClient) => unknown) => fn(db as unknown as PrismaClient)),
     $executeRaw: vi.fn(), $queryRaw: vi.fn(async () => [assignment]),
@@ -182,8 +181,10 @@ function setup() {
         : { crews: [{ id: 'crew', employerBindingId: observedBinding,
           ...(delegate ? { sharedData: { since: now.toISOString(), by: 'operator', admissionReceipt: 'cutover', admissions: { unit: [servingBinding] } } } : {}), workers: [{ bindingId: servingBinding, duties: [] }] }] }
     })) },
-    groupRegistry: { findMany: vi.fn(async () => [{ ...group, binding: { whatsAppAccountId: 'account', desiredRunning: ready,
+    groupRegistry: { findMany: vi.fn(async () => [{ ...group, binding: { whatsAppAccountId: 'account', desiredRunning: ready, account: { retiredAt: null, restrictions: [] },
       whatsAppSession: { state: ready ? 'READY' : 'DISCONNECTED' } } }]), findFirst: vi.fn(async () => group) },
+    bot: { findMany: async () => [{ id: 'b', account: { runtimeBinding: { id: servingBinding } } }] },
+    unitAuthority: { findUnique: async () => ({ unitId: 'unit', crewId: 'crew', defaultProfileId: 'profile', specialists: [] }) },
     unitChat: { findUnique: vi.fn(async () => ({ unitId: 'unit' })) },
     dismantledChat: { findUnique: vi.fn(async () => null) },
     operationalAssignment: { findMany: vi.fn(async () => [assignment]) },

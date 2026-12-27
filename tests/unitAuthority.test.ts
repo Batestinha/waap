@@ -12,26 +12,17 @@ import { pluginCrewCollection } from '../src/platform/pluginRuntime/runtime/plug
 import { changeAccount } from '../src/platform/bots/botService';
 import { describe, it, expect } from 'vitest';
 import { PrismaClient } from '@prisma/client';
-import { migrateUnits, reviewUnit } from '../src/platform/governance/units/migration';
+import { activate } from '../src/platform/governance/units/activation';
 import { publicContacts } from '../src/platform/governance/units/publicContacts';
 import { changeUnit, unitDirectory, repairCoverage } from '../src/platform/operatorConsole/unitDirectory';
 import { CrewWorkArbiter } from '../src/platform/governance/crews/crewWork';
 import { UnitResolver } from '../src/platform/governance/units/unitResolver';
 import { parseCrewDocument, readCrews, CrewRegistry } from '../src/platform/governance/crews/crewRegistry';
-import { joinPreview } from '../src/platform/governance/crews/profileRules';
-
-const link = { botId: 'a', profileId: 'main', root: true };
-it('requires a root and unambiguous responsibility', () => {
-  expect(reviewUnit([{ ...link, root: false }], [])).toHaveProperty('issue');
-  expect(reviewUnit([link], [{ id: 'x', bots: ['a'] }, { id: 'y', bots: ['a'] }])).toHaveProperty('issue');
-  expect(reviewUnit([link, { ...link, profileId: 'old', root: false }], [])).toMatchObject({
-    primary: 'main', copies: [{ inactive: false }, { id: 'old', inactive: true }]
-  });
-});
+import { joinPreview } from '../src/platform/governance/crews/unitJoin';
 
 const url = process.env.WAAP_UNIT_FIXTURE_URL;
 describe.skipIf(!url)('empty, disposable unit authority database', () => {
-  it('migrates once, isolates units, routes one responder, checks concurrent writes and crew changes', async () => {
+  it('isolates units, routes one responder, checks concurrent writes and crew changes', async () => {
     if (!url || !/^\/waap_unit_fixture_[a-z0-9_]+$/.test(new URL(url).pathname)) throw Error('Use an empty fixture database.');
     const db = new PrismaClient({ datasourceUrl: url });
     try {
@@ -55,10 +46,9 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
         await db.unit.create({ data: { id, rootChatId, name: id, kind: 'COMMUNITY',
           chats: { create: chats.map(chatId => ({ chatId, origin: 'ROOT' })) } } });
         for (const runtimeBindingId of ['a','b','c']) for (const chatId of chats) {
-          const serves = id === 'one' ? runtimeBindingId !== 'c' : runtimeBindingId === 'c';
           await db.groupRegistry.create({ data: { chatId, displayName: chatId, runtimeBindingId, enrollmentStatus: 'ENROLLED',
             capabilitySnapshots: { create: { botIsMember: true, canSend: true } },
-            ...(serves && { chatProfiles: { create: { botProfileId: chatId === rootChatId ? 'main' : 'old' } } }) } });
+          } });
         }
       }
       const chatIds = Array.from({ length: 6 }, (_, index) => 'reviewed-' + index + '@g.us');
@@ -66,29 +56,29 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
         chats: { create: chatIds.map((chatId, i) => ({ chatId, origin: i === 0 ? 'ROOT' : 'GOVERNOR_ADOPTED' })) } } });
       for (const chatId of chatIds) await db.groupRegistry.create({ data: { chatId, displayName: chatId, runtimeBindingId: 'b', enrollmentStatus: 'ENROLLED' } });
       await db.groupRegistry.create({ data: { chatId: chatIds[1]!, displayName: 'Subgroup', runtimeBindingId: 'a', enrollmentStatus: 'ENROLLED',
-        chatProfiles: { create: { botProfileId: 'old' } } } });
-      const review = { unassigned: ['review'], roots: { reviewed: 'old' }, crews: { reviewed: 'first' }, backupReceipt: 'fixture' };
+      } });
       await db.unit.create({ data: { id: 'review', name: 'Missing root', kind: 'COMMUNITY' } });
-      expect((await migrateUnits(db)).plans).toHaveLength(4);
-      await expect(migrateUnits(db, true)).rejects.toThrow('Review unresolved');
-      await expect(migrateUnits(db, true, { roots: { review: 'unknown' } })).rejects.toThrow('existing subgroup');
-      await expect(migrateUnits(db, true, { ...review, chatCounts: { reviewed: 5 } })).rejects.toThrow('chat count changed');
-      expect(await db.unitAuthority.count()).toBe(0);
+      expect(await new UnitResolver(db,'a').profileForChat('one@g.us')).toBeNull();
+      const assign = (id: string, crewId: string, primary: string) => db.$transaction(tx =>
+        activate(tx, id, { crewId }, { primary, copies: ['main','old'].map(id => ({ id, inactive: id !== primary, specialists: [] })) }));
       await db.pluginCrewItem.create({ data: { key: 'conflict', sourceBindingId: 'b', pluginId: 'schedule', sourceUnitId: 'reviewed', crewId: 'second', value: {} } });
-      await expect(migrateUnits(db, true, review)).rejects.toThrow('conflicting plugin');
+      await expect(assign('reviewed', 'first', 'old')).rejects.toThrow('conflicting plugin');
       expect(await db.unitAuthority.count()).toBe(0);
       expect(await db.unitProfile.count()).toBe(0);
-      expect(await db.botSetting.count({ where: { key: { startsWith: 'unit-authority.recovery.' } } })).toBe(0);
       await db.pluginCrewItem.deleteMany({ where: { key: 'conflict' } });
-      await migrateUnits(db, true, review);
-      await migrateUnits(db, true, review);
-      expect(await db.botSetting.count({ where: { key: { startsWith: 'unit-authority.recovery.' } } })).toBe(1);
+      for (const id of ['a','b','c']) {
+        const unit = await db.unit.create({ data: { name: id, ownerBotId: id, kind: 'BOT', whatsAppAccountId: id } });
+        await db.$transaction(tx => activate(tx, unit.id, { soloBotId: id }));
+      }
+      await assign('one','first','main');
+      await assign('two','second','main');
+      await assign('reviewed','first','old');
       const directory = await unitDirectory(db);
       expect(directory.managed).toHaveLength(6);
       expect(directory.managed.some(u => u.id === 'review')).toBe(false);
       const reviewed = directory.managed.find(u => u.id === 'reviewed')!;
       expect(reviewed.owner.crewId).toBe('first');
-      expect(reviewed.profiles).toMatchObject([{ importedFrom: 'old', retired: false }]);
+      expect(reviewed.profiles.filter(p => !p.retired)).toMatchObject([{ importedFrom: 'old', retired: false }]);
       for (const chatId of chatIds)
         expect(await new UnitResolver(db,'b').profileForChat(chatId)).toBe(reviewed.owner.defaultProfileId);
       const one = directory.managed.find(u => u.id === 'one')!;
@@ -116,13 +106,13 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       await edit({ action: 'appearance', unitId: reviewed.id, revision: renamed.owner.revision, name: renamed.name, avatar: null });
       expect((await unitDirectory(db)).managed.find(u => u.id === reviewed.id)?.avatar).toBeUndefined();
       const self = directory.managed.find(u => u.kind === 'BOT' && u.owner.soloBotId === 'a')!;
-      expect(await db.botRoute.count({ where: { surface: 'self' } })).toBe(0);
+      expect(await db.botUnitSurface.count({ where: { surface: 'self' } })).toBe(0);
       await edit({ action: 'selfChat', unitId: self.id, revision: 1, enabled: true });
-      expect(await db.botRoute.findFirst({ where: { botId: 'a', surface: 'self' } })).toMatchObject({
+      expect(await db.botUnitSurface.findFirst({ where: { botId: 'a', surface: 'self' } })).toMatchObject({
         profileId: self.owner.defaultProfileId, ordinarySelfPlugins: []
       });
       await edit({ action: 'selfChat', unitId: self.id, revision: 2, enabled: false });
-      expect(await db.botRoute.count({ where: { surface: 'self' } })).toBe(0);
+      expect(await db.botUnitSurface.count({ where: { surface: 'self' } })).toBe(0);
       const target = await db.waIdentity.create({ data: { wid: 'target@c.us' } });
       await db.whatsAppAccount.update({ where: { id: 'b' }, data: { wid: target.wid, identityId: target.id } });
       let added = 0;
@@ -230,10 +220,10 @@ describe.skipIf(!url)('empty, disposable unit authority database', () => {
       await expect(db.crewMembership.delete({ where: { crewId_botId: { crewId: 'first', botId: 'b' } } }))
         .rejects.toMatchObject({ code: 'P2003' });
       await db.unitSpecialist.delete({ where: { unitId_botId: { unitId: 'one', botId: 'b' } } });
-      const attached = () => db.chatProfile.findFirstOrThrow({ where: { group: { runtimeBindingId: 'b', chatId: 'one@g.us' } } });
+      const attached = () => db.unitCoverage.findFirstOrThrow({ where: { group: { runtimeBindingId: 'b', chatId: 'one@g.us' } } });
       const link = await attached();
       expect(link.botProfileId).toBe(one.owner.defaultProfileId);
-      await db.chatProfile.update({ where: { id: link.id }, data: { botProfileId: specialist.id } });
+      await expect(db.$executeRaw`UPDATE "UnitCoverage" SET "botProfileId"=${specialist.id} WHERE id=${link.id}`).rejects.toThrow();
       expect((await attached()).botProfileId).toBe(one.owner.defaultProfileId);
       await expect(db.whatsAppSession.delete({ where: { id: 'a' } })).rejects.toMatchObject({ code: 'P2003' });
       await expect(db.runtimeBinding.delete({ where: { id: 'a' } })).rejects.toMatchObject({ code: 'P2003' });

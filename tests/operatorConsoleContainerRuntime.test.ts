@@ -3243,6 +3243,9 @@ function fakeDb(seed: {
     state,
     permission: { upsert: vi.fn(async ({ create }: { create: { action: string; description: string } }) => create) },
     unit: { findFirst: vi.fn(async () => null) },
+    unitAuthority: { findUnique: async ({ where }: { where: { unitId: string } }) =>
+      ({ soloBotId: 'bot', defaultProfileId: where.unitId.slice(5), specialists: [] }) },
+    bot: { findUnique: async () => null, findMany: async () => [{ id: 'bot', account: { runtimeBinding: { id: 'docker-local' } } }] },
     unitProfile: { findUnique: async ({ where }: { where: { profileId: string } }) => ({ unitId: 'unit-' + where.profileId }) },
     unitChat: {
       findMany: async ({ where }: { where: { unitId: string } }) =>
@@ -3617,12 +3620,15 @@ function fakeDb(seed: {
         OR?: Array<{ ownership?: unknown; OR?: Array<{ whatsAppAccountId?: string; kind?: { not: string } }> }> }; select?: unknown }) =>
         state.scopes.find(scope => scope.id === where.id
           && (!where.whatsAppAccountId || scope.whatsAppAccountId === where.whatsAppAccountId)
-          && (!where.OR || where.OR.some(branch => branch.ownership === null && branch.OR?.some(clause => clause.kind
-            ? scope.kind !== clause.kind.not : scope.whatsAppAccountId === clause.whatsAppAccountId)))) ?? null,
+          && (!where.OR || where.OR.some(branch => !!branch.ownership && scope.kind !== 'GLOBAL'))) ?? null,
       findUnique: async (input: { where: { id: string }; select?: unknown }) =>
         state.scopes.find((scope) => scope.id === input.where.id) ?? null
     },
-    chatProfile: {
+    unitCoverage: {
+      findFirst: async ({ where }: { where: { group: { chatId: string } } }) => {
+        const profile = state.groups.find(g => g.chatId === where.group.chatId)?.unitIds[0];
+        return profile ? { botProfileId: profile, unitId: 'unit-' + profile } : null;
+      },
       findMany: async (input: {
         where: {
           botProfileId?: string;
@@ -3672,7 +3678,7 @@ function fakeDb(seed: {
         );
         return group ? groupRecord(group, {
           select: input.select,
-          includeScopes: Boolean(input.include?.chatProfiles || input.select?.chatProfiles),
+          includeScopes: Boolean(input.include?.coverage || input.select?.coverage),
           includeCoverageGrants: Boolean(input.include?.topologyCoverageGrants)
         }) : null;
       }
@@ -3810,7 +3816,7 @@ function matchesGroupWhere(group: ReturnType<typeof fakeDb>['state']['groups'][n
     if (communityMetadata.is.isCommunity !== undefined && group.communityMetadata.isCommunity !== communityMetadata.is.isCommunity) return false;
     if (communityMetadata.is.isCommunityAnnounce !== undefined && group.communityMetadata.isCommunityAnnounce !== communityMetadata.is.isCommunityAnnounce) return false;
   }
-  const scopes = where.chatProfiles as {
+  const scopes = where.coverage as {
     some?: { botProfileId?: string | { in: string[] }; directlyAttached?: boolean };
   } | undefined;
   if (scopes?.some?.botProfileId) {
@@ -3839,7 +3845,7 @@ function groupRecord(
     managementMode: group.managementMode,
     communityMetadata: group.communityMetadata ?? null,
     topologyCoverageGrants: group.coverageGrant ? [{ id: `grant:${group.id}`, ...group.coverageGrant }] : [],
-    chatProfiles: group.unitIds.map((unitId) => ({
+    coverage: group.unitIds.map((unitId) => ({
       id: `${unitId}:${group.id}`,
       botProfileId: unitId,
       directlyAttached: true,
@@ -3847,7 +3853,7 @@ function groupRecord(
     }))
   };
   if (!options.includeScopes) {
-    record.chatProfiles = [];
+    record.coverage = [];
   }
   if (!options.includeCoverageGrants) {
     record.topologyCoverageGrants = [];

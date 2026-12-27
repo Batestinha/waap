@@ -3,7 +3,7 @@ import { createChatArchiveGroupUrlResolver } from '../src/platform/chatArchive/c
 
 function harness(chat: { id: string; groupId: string | null } | null = { id: 'archive-chat', groupId: 'group' }, scope: { id: string } | null = { id: 'workspace' }) {
   const db = { waChat: { findFirst: vi.fn(async () => chat) }, unit: { findMany: vi.fn(async (args: { select: { chats: { where: { chatId: string } } } }) => scope ? [{ ...scope, name: 'Unit', chats: [args.select.chats.where] }] : []) },
-    groupRegistry: { findMany: vi.fn(async (args: { where: { chatId: { in: string[] } } }) => args.where.chatId.in.map(chatId => ({ chatId, chatProfiles: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }))) } };
+    groupRegistry: { findMany: vi.fn(async (args: { where: { chatId: { in: string[] } } }) => args.where.chatId.in.map(chatId => ({ chatId, coverage: [{ botProfile: { pluginInstances: [{ id: 'enabled' }] } }] }))) } };
   const resolve = createChatArchiveGroupUrlResolver({ db: db as never,
     runtimeBindingId: 'runtime', whatsAppAccountId: 'account', publicUrl: 'https://archive.example.test', allowedUnitIds: ['workspace'], scopePluginId: () => 'official.chat-archive' });
   return { db, resolve };
@@ -16,7 +16,7 @@ describe('group archive links', () => {
     expect(db.waChat.findFirst).toHaveBeenCalledWith(expect.objectContaining({
       where: { runtimeBindingId: 'runtime', chatId: 'source@g.us', context: 'GROUP' }
     }));
-    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['workspace'] }, whatsAppAccountId: 'account', kind: { not: 'BOT' } } }));
+    expect(db.unit.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['workspace'] }, kind: { not: 'BOT' } } }));
   });
   it('does not invent a link for missing chats, unlinked groups or unavailable workspaces', async () => {
     expect(await harness(null).resolve('missing@g.us')).toBeUndefined();

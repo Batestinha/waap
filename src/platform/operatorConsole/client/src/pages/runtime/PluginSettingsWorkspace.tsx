@@ -1,4 +1,4 @@
-import { useBotLibrary } from './CrewRuleEditor';
+import { useBotLibrary } from './botLibrary';
 import { PageChrome } from '../../components/PageSearch';
 import { PageViewSelector } from '../../components/PageViewSelector';
 import { ProfilePicker } from '../../components/ProfilePicker';

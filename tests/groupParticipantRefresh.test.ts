@@ -194,7 +194,7 @@ describe('managed group participant refresh', () => {
 
   it('binds live alias resolution and does not alter membership if any identity fails to resolve', async () => {
     const db = { groupRegistry: { findUnique: vi.fn(async () => ({
-      id: 'group', chatId: 'group@g.us', enrollmentStatus: 'ENROLLED', chatProfiles: [{ botProfileId: 'scope' }]
+      id: 'group', chatId: 'group@g.us', enrollmentStatus: 'ENROLLED', coverage: [{ botProfileId: 'scope' }]
     })) }, unitChat: { findUnique: vi.fn(async () => ({ unitId: 'scope' })) }, unit: { findMany: vi.fn(async () => []) },
     identityAccessRecord: { create: vi.fn(), updateMany: vi.fn() } };
     const access = new IdentityAccessService(db as never, 'account', 'binding');

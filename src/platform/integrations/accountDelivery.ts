@@ -52,7 +52,7 @@ export function accountPolicy(input: {
       botAccess(db, input.accountId, owner),
       db.pluginInstallation.findFirst({where:{pluginId:owner, status:'INSTALLED', removedAt:null,
         installedPath:selected.packageDir, checksumSha256:pin, trustLevel:{ in:['OFFICIAL','VERIFIED'] }},select:{id:true}}),
-      identityId ? db.privateChatProfile.findFirst({where:{runtimeBindingId:input.bindingId,
+      identityId ? db.personalAccess.findFirst({where:{runtimeBindingId:input.bindingId,
         identityId,botProfileId:null},select:{identityId:true}}) : null,
       input.units(),
       identityId && ['link','resolve','registration'].includes(purpose) ? input.eligible(identityId) : []

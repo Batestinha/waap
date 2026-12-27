@@ -1,3 +1,4 @@
+import { activeUnit, serving } from '../governance/units/authority';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { IdentityAddressService } from '../identity/identityAddressService';
@@ -21,18 +22,20 @@ export function historySetting({ unitId, botIdentityId }: PersonalityKey, accoun
 }
 
 export async function personalitySources(db: Prisma.TransactionClient, unitId: string, binding: string) {
-  const chats = await db.unitChat.findMany({ where: { unitId: unitId }, select: { chatId: true } });
-  const links = await db.chatProfile.findMany({
-    distinct: ['groupId'],
-    where: { group: { chatId: { in: chats.map(c => c.chatId) }, runtimeBindingId: binding, enrollmentStatus: { in: ['ENROLLED', 'LEFT'] } } },
-    select: { group: { select: { chatId: true, displayName: true, enrollmentStatus: true,
-      communityMetadata: { select: { isCommunity: true } } } } }
+  const pool = await serving(db, unitId);
+  if (!pool || !activeUnit(pool.owner) || !pool.members.some(m => m.bindingId === binding)) return [];
+  const chats = await db.unitChat.findMany({ where: { unitId }, select: { chatId: true } });
+  // A retired group can supply history but cannot dispatch new work.
+  const groups = await db.groupRegistry.findMany({
+    where: { chatId: { in: chats.map(c => c.chatId) }, runtimeBindingId: binding, standsAside: false,
+      OR: [{ enrollmentStatus: 'LEFT' }, { coverage: { some: { unitId } } }] },
+    select: { chatId: true, displayName: true, enrollmentStatus: true, communityMetadata: { select: { isCommunity: true } } }
   });
   const parents = await db.groupCommunityMetadata.findMany({ where: {
-    linkedParentChatId: { in: links.map(({ group }) => group.chatId) }, group: { runtimeBindingId: binding }
+    linkedParentChatId: { in: groups.map(group => group.chatId) }, group: { runtimeBindingId: binding }
   }, select: { linkedParentChatId: true } });
   const roots = new Set(parents.map(parent => parent.linkedParentChatId));
-  return links.map(({ group }) => group).filter(group => group.chatId.endsWith('@g.us') &&
+  return groups.filter(group => group.chatId.endsWith('@g.us') &&
     !group.communityMetadata?.isCommunity && !roots.has(group.chatId))
     .map(group => ({ id: group.chatId, label: group.displayName || group.chatId, retired: group.enrollmentStatus === 'LEFT' }))
     .sort((a, b) => Number(a.retired) - Number(b.retired) || a.label.localeCompare(b.label));

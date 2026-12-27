@@ -2,8 +2,7 @@ import { saveRoster } from './crewStore';
 import { projectUnit } from '../units/authority';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { reconcileDepartures, reconcileJoins } from './profileRules';
-import { parseStartingDefault, type CrewStartingDefault } from './crewStartingDefault';
+import { reconcileJoins } from './unitJoin';
 import { readCrewRoleServing } from './crewRoleServing';
 import { crewRoleDrainKey, parseCrewRoleDrain, readCrewRoleStates, type CrewRoleDrain, type CrewRoleMemberState } from './crewRoleState';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -11,10 +10,8 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 /**
  * Worker bots (user 11-30): an employer bot account with worker accounts that help it.
  *
- * Phase 1 is the crew record and the standby duty: a standby worker sends nothing, and the host shows how
- * ready it is to take the employer's place (running, member and admin of the employer's managed groups,
- * no config drift). Promotion reuses the scope account transfer (#186, "Move a community"); spreading
- * private messages across the crew is phase 2. CrewRoster resolves the current sender of each bot.
+ * A crew serves the units assigned to it. Its employer coordinates duties.
+ * Changing the employer keeps unit ownership and specialist settings intact.
  */
 export const CREWS_SETTING_KEY = 'runtime.crews.v1';
 
@@ -38,8 +35,6 @@ export interface Crew {
   workers: CrewWorker[];
   createdAt: string;
   createdBy: string;
-  /** Legacy snapshot retained for migration review. New joins use CrewProfileRule. */
-  startingDefault?: CrewStartingDefault | undefined;
   /** Bot Profiles v2: when the crew's plugin data moved to its shared folder (crewPluginData.ts). */
   sharedData?: { since: string; by: string; admissionReceipt?: string; admissions?: Record<string, string[]> } | undefined;
 }
@@ -50,7 +45,7 @@ export interface CrewDocument {
 }
 
 type Db = Pick<PrismaClient, 'crewRoster' | 'botSetting' | 'runtimeBinding' | 'groupRegistry' | 'identityAccessRecord' | 'botProfile' | 'outboxMessage' | 'auditLog'
-  | 'pluginRuntimeActivation' | 'unit' | 'chatProfile' | 'privateChatProfile' | '$transaction'>;
+  | 'pluginRuntimeActivation' | 'unit' | 'unitCoverage' | 'personalAccess' | '$transaction'>;
 
 /** A crew role name as the deployment and the crew relay know it (login-codes). */
 const CREW_ROLE_NAME = /^[a-z][a-z0-9-]{0,40}$/;
@@ -147,7 +142,6 @@ export function parseCrewDocument(value: unknown): CrewDocument {
         employerBindingId: c.employerBindingId,
         createdAt: String(c.createdAt ?? ''),
         createdBy: String(c.createdBy ?? ''),
-        ...(parseStartingDefault(c.startingDefault) ? { startingDefault: parseStartingDefault(c.startingDefault)! } : {}),
         ...(c.sharedData && typeof c.sharedData.since === 'string'
           ? { sharedData: { since: c.sharedData.since, by: String(c.sharedData.by ?? ''),
             ...(typeof c.sharedData.admissionReceipt === 'string' ? { admissionReceipt: c.sharedData.admissionReceipt } : {}),
@@ -226,9 +220,9 @@ export class CrewRegistry {
     const at = this.now().getTime();
     const crews = await Promise.all(document.crews.map(async (crew) => {
       const workerIds = crew.workers.map((worker) => worker.bindingId);
-      const [communities, workerScopes, activity, expired] = await Promise.all([
-        this.ownedUnits(crew.employerBindingId),
-        Promise.all(workerIds.map(async (id) => [id, (await this.ownedUnits(id)).length] as const)),
+      const [communities, activity, expired] = await Promise.all([
+        this.db.unit.findMany({ where: { authority: { crewId: crew.id }, kind: 'COMMUNITY' },
+          select: { id: true, name: true, kind: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] }),
         workerIds.length ? this.db.outboxMessage.groupBy({
           by: ['runtimeBindingId', 'status'],
           where: { runtimeBindingId: { in: workerIds }, dedupeKey: { endsWith: ':crew' }, createdAt: { gte: since } },
@@ -236,7 +230,6 @@ export class CrewRegistry {
         }) : Promise.resolve([]),
         this.db.auditLog.count({ where: { action: 'outbox.private_message_expired', createdAt: { gte: since } } })
       ]);
-      const ownedByWorker = new Map(workerScopes);
       const counts = (id: string, status: string) =>
         (activity as Array<{ runtimeBindingId: string; status: string; _count: { _all: number } }>)
           .filter((row) => row.runtimeBindingId === id && row.status === status).reduce((sum, row) => sum + row._count._all, 0);
@@ -254,7 +247,6 @@ export class CrewRegistry {
         workers: await Promise.all(crew.workers.map(async (worker) => ({
           ...worker,
           binding: byId.get(worker.bindingId) ?? null,
-          ownsCommunities: ownedByWorker.get(worker.bindingId) ?? 0,
           readiness: await this.readiness(crew.employerBindingId, worker.bindingId)
         })))
       };
@@ -264,14 +256,6 @@ export class CrewRegistry {
       available: bindings.filter((binding) => !crewRolesOf(document, binding.id).length),
       duties: CREW_DUTIES
     };
-  }
-
-  /** A transfer moves responsibility for a unit with member chats. Profiles can serve many units. */
-  async ownedUnits(bindingId: string): Promise<Array<{ id: string; name: string; kind: string }>> {
-    const binding = await this.db.runtimeBinding.findUnique({ where: { id: bindingId }, select: { whatsAppAccountId: true } });
-    if (!binding) return [];
-    return this.db.unit.findMany({ where: { whatsAppAccountId: binding.whatsAppAccountId, kind: { not: 'BOT' }, chats: { some: {} } },
-      select: { id: true, name: true, kind: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] });
   }
 
   async create(input: { employerBindingId: string; actor: string; name?: string | undefined }) {
@@ -374,20 +358,10 @@ export class CrewRegistry {
     return result;
   }
 
-  /**
-   * After a worker took over the employer's communities ("Move a community"), it becomes the employer and the
-   * old employer becomes a standby worker. Refused while the old employer still owns a community.
-   */
   async swapEmployer(input: { crewId: string; workerBindingId: string; reason: string; actor: string }) {
-    const document = await readCrews(this.db);
-    const crew = this.requireCrew(document, input.crewId);
-    this.requireWorker(crew, input.workerBindingId);
-    const owned = await this.ownedUnits(crew.employerBindingId);
-    if (owned.length) {
-      throw new CrewError(`Move the employer's communities to the worker first: ${owned.map((scope) => scope.name).join(', ')}.`);
-    }
     return this.change('runtime.crew.employer_changed', input.actor, (current) => {
       const target = this.requireCrew(current, input.crewId);
+      this.requireWorker(target, input.workerBindingId);
       const previous = target.employerBindingId;
       target.workers = target.workers.filter((worker) => worker.bindingId !== input.workerBindingId);
       target.workers.push({ bindingId: previous, duties: ['standby'], addedAt: this.now().toISOString(), addedBy: input.actor });
@@ -415,7 +389,7 @@ export class CrewRegistry {
       this.db.runtimeBinding.findUnique({ where: { id: workerBindingId },
         select: { desiredRunning: true, lastReadyAt: true, account: { select: { identityId: true } } } }),
       this.db.groupRegistry.findMany({
-        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', chatProfiles: { some: {} } },
+        where: { runtimeBindingId: employerBindingId, enrollmentStatus: 'ENROLLED', coverage: { some: {} } },
         select: { id: true, chatId: true, displayName: true, participantsSyncedAt: true }
       }),
       this.db.groupRegistry.findMany({
@@ -473,7 +447,6 @@ export class CrewRegistry {
       const before = structuredClone(document);
       const outcome = mutate(document);
       // Remove inherited records while the previous operational route is still authoritative.
-      if (tx.crewProfileRule) await reconcileDepartures(tx, before, document, actor);
       // Join rules see the new roster and the previously reviewed unit revisions.
       await saveRoster(tx, document, () => reconcileJoins(tx, before, document, actor, expected));
       if (join?.specialties && Object.keys(join.specialties).length) {

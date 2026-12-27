@@ -3,12 +3,11 @@ import { blockingRestriction } from '../../transport/accountRestrictions';
 import { Prisma, type OperationalAssignment, type OperationalWork, type PrismaClient } from '@prisma/client';
 import type { PaceOutlookReader } from '../../transport/paceOutlook';
 import { withUnitClockContext } from '../scopes/unitClockContext';
-import { CREWS_SETTING_KEY, crewRolesOf, crewRoleOf, readCrews, type CrewDocument } from './crewRegistry';
+import { CREWS_SETTING_KEY, crewRolesOf, readCrews, type CrewDocument } from './crewRegistry';
 import { crewMembers, rankCrewBots, CREW_CLAIM_STEP_MS } from './crewWork';
 import { operationalRecoverySchema, type OperationalRecovery } from './operationalWorkRecovery';
 
 type Db = AuthorityReader & Pick<PrismaClient, '$transaction' | 'crewRoster' | 'botSetting' | 'groupRegistry' | 'unitChat' | 'dismantledChat' | 'operationalAssignment' | 'operationalWork' | 'pluginInstance'>;
-type Source = { bindingId: string; profileId: string; directlyAttached: boolean };
 const LEASE_MS = 30_000;
 const RECOVERY_MS = 30 * 60_000;
 const RECOVERY_BATCH = 24;
@@ -18,14 +17,6 @@ export function assignmentMembers(assignment: Pick<OperationalAssignment, 'route
   if (assignment.routeKind === 'solo') return [assignment.routeId];
   const crew = document.crews.find(row => row.id === assignment.routeId);
   return crew ? crewMembers(crew) : [];
-}
-
-export function initialAssignmentRoute(sources: Source[], document: CrewDocument) {
-  const ranked = sources.map(source => ({ ...source, crew: crewRoleOf(document, source.bindingId)?.crew.id }))
-    .sort((a, b) => Number(b.directlyAttached) - Number(a.directlyAttached) || Number(Boolean(b.crew)) - Number(Boolean(a.crew))
-      || (a.crew ?? '').localeCompare(b.crew ?? '') || a.bindingId.localeCompare(b.bindingId));
-  const first = ranked[0]!;
-  return first.crew ? { routeKind: 'crew', routeId: first.crew } : { routeKind: 'solo', routeId: first.bindingId };
 }
 
 // A delegation names both unit and binding. A crew role alone grants no approvals.
@@ -39,7 +30,6 @@ function delegated(document: CrewDocument, assignment: OperationalAssignment, un
 
 export interface OperationalRoute {
   assignment: OperationalAssignment;
-  managed?: boolean;
   observedAt: number;
   starts?: Promise<Map<string, number>>;
   admission?: boolean;
@@ -78,7 +68,7 @@ export class OperationalAssignments {
           binding: { select: { whatsAppAccountId: true, desiredRunning: true, account: { select: { retiredAt: true, restrictions: true } }, whatsAppSession: { select: { state: true } } } },
           communityMetadata: { select: { isCommunity: true } },
           capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true, botIsAdmin: true, canSend: true, canApproveMembers: true } },
-          chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true, directlyAttached: true } } } }),
+          coverage: { take: 1, select: { botProfileId: true } } } }),
       this.db.unitChat.findUnique({ where: { chatId }, select: { unitId: true } }),
       this.db.dismantledChat.findUnique({ where: { chatId }, select: { chatId: true } }),
       readCrews(this.db), this.db.operationalAssignment.findMany({ where: { targetId: chatId, targetKind: { in: ['community', 'group'] } } })
@@ -86,22 +76,18 @@ export class OperationalAssignments {
     const self = groups.find(group => group.runtimeBindingId === this.actorId);
     if (!self || self.standsAside || dismantled) return [];
     const targetKind = groups.some(group => group.communityMetadata?.isCommunity) ? 'community' : 'group';
-    const sources = groups.flatMap(group => {
-      const choice = group.chatProfiles[0];
-      return !group.standsAside && choice ? [{ bindingId: group.runtimeBindingId, profileId: choice.botProfileId, directlyAttached: choice.directlyAttached }] : [];
-    });
     const pool = await chatPool(this.db, chatId);
     const own = pool?.members.find(m => m.bindingId === this.actorId);
-    if (pool && !own) return [];
-    const newProfiles = (pool ? [pool.owner.defaultProfileId] : [...new Set(sources.map(source => source.profileId))]).filter(id => !assignments.some(row => row.profileId === id));
-    for (const profileId of newProfiles) {
-      const create = { targetKind, targetId: chatId, profileId, ...(pool ? { routeKind: pool.owner.crewId ? 'crew' : 'solo', routeId: pool.owner.crewId ?? this.actorId }
-        : initialAssignmentRoute(sources.filter(source => source.profileId === profileId), document)) };
+    if (!unit || !pool || !own || self.coverage[0]?.botProfileId !== own.profileId) return [];
+    const profileId = pool.owner.defaultProfileId;
+    if (!assignments.some(row => row.profileId === profileId)) {
+      const create = { targetKind, targetId: chatId, profileId, routeKind: pool.owner.crewId ? 'crew' : 'solo',
+        routeId: pool.owner.crewId ?? this.actorId };
       assignments.push(await this.db.operationalAssignment.upsert({ where: { targetKind_targetId_profileId: { targetKind, targetId: chatId, profileId } }, create, update: {} }));
     }
     const observedAt = Date.now();
     return assignments.flatMap(assignment => {
-      if (!assignment.active || pool && (assignment.profileId !== pool.owner.defaultProfileId ||
+      if (!assignment.active || (assignment.profileId !== pool.owner.defaultProfileId ||
         assignment.routeId !== (pool.owner.crewId ?? this.actorId))) return [];
       const members = assignmentMembers(assignment, document);
       if (!members.includes(this.actorId)) return [];
@@ -109,22 +95,22 @@ export class OperationalAssignments {
         if (!members.includes(group.runtimeBindingId) || group.standsAside || !group.binding.desiredRunning || group.binding.whatsAppSession.state !== 'READY') return [];
         const cap = group.capabilitySnapshots[0];
         const member = pool?.members.find(m => m.bindingId === group.runtimeBindingId);
-        if (pool && (!member || group.binding.account.retiredAt || blockingRestriction(group.binding.account.restrictions)
-          || group.chatProfiles[0]?.botProfileId !== member.profileId)) return [];
-        const preferred = member ? member.specialist : group.chatProfiles[0]?.botProfileId === assignment.profileId;
+        if ((!member || group.binding.account.retiredAt || blockingRestriction(group.binding.account.restrictions)
+          || group.coverage[0]?.botProfileId !== member.profileId)) return [];
+        const preferred = member.specialist;
         const verified = Boolean(cap?.botIsMember && cap.canSend && (group.managementMode !== 'MANAGE' || cap.botIsAdmin));
-        if (pool && !verified || cap?.botIsMember === false || cap?.canSend === false || (!preferred || assignment.routeKind === 'crew') && !verified) return [];
-        return [{ ...(member && { profileId: member.profileId }), bindingId: group.runtimeBindingId, accountId: group.binding.whatsAppAccountId, preferred, verified,
-          approver: Boolean((preferred || pool) && verified && cap?.botIsAdmin && cap.canApproveMembers &&
+        if (!verified) return [];
+        return [{ profileId: member.profileId, bindingId: group.runtimeBindingId, accountId: group.binding.whatsAppAccountId, preferred, verified,
+          approver: Boolean(cap?.botIsAdmin && cap.canApproveMembers &&
             (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, group.runtimeBindingId, this.receipt(unit?.unitId)))) }];
       });
-      return [{ assignment, managed: !!pool, observedAt, candidates, unitId: unit?.unitId ?? assignment.profileId, botProfileId: own?.profileId ?? assignment.profileId,
+      return [{ assignment, observedAt, candidates, unitId: unit?.unitId, botProfileId: own.profileId,
         groupId: self.id, groupWid: chatId, managementMode: self.managementMode }];
     });
   }
 
   /** Revalidate membership and revision under the same locks used when changing either. */
-  private async current(tx: Prisma.TransactionClient, route: OperationalRoute, ready: boolean, requireVerified = false) {
+  private async current(tx: Prisma.TransactionClient, route: OperationalRoute, ready: boolean) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${CREWS_SETTING_KEY}))`;
     const [assignment] = await tx.$queryRaw<OperationalAssignment[]>`SELECT * FROM "OperationalAssignment" WHERE id = ${route.assignment.id} FOR SHARE`;
     const document = await readCrews(tx);
@@ -135,22 +121,20 @@ export class OperationalAssignments {
         enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
         ...(ready ? { binding: { desiredRunning: true, whatsAppSession: { state: 'READY' } } } : {}) },
         select: { managementMode: true,
-          chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } },
+          coverage: { take: 1, select: { botProfileId: true } },
           capabilitySnapshots: { take: 1, orderBy: { checkedAt: 'desc' }, select: { botIsMember: true, canSend: true, botIsAdmin: true, canApproveMembers: true } } } }),
       tx.unitChat.findUnique({ where: { chatId: route.groupWid }, select: { unitId: true } }),
       tx.dismantledChat.findUnique({ where: { chatId: route.groupWid }, select: { chatId: true } })
     ]);
-    if (!group || dismantled || group.managementMode !== route.managementMode || (unit?.unitId ?? assignment.profileId) !== route.unitId) return false;
-    if (route.managed && group.chatProfiles[0]?.botProfileId !== route.botProfileId) return false;
+    if (!group || dismantled || group.managementMode !== route.managementMode || (unit?.unitId) !== route.unitId) return false;
+    if (group.coverage[0]?.botProfileId !== route.botProfileId) return false;
     const caps = group.capabilitySnapshots[0];
     // A managed assignment may record an unmet duty. Execution still requires verified membership.
-    if (!ready) return !!route.managed || caps?.botIsMember !== false;
-    const preferred = group.chatProfiles[0]?.botProfileId === assignment.profileId;
-    if (route.admission) return Boolean((preferred || route.managed) &&
+    if (!ready) return true;
+    if (route.admission) return Boolean(
       (group.managementMode === 'MANAGE' || delegated(document, assignment, unit?.unitId, this.actorId, this.receipt(unit?.unitId))) && caps?.botIsMember &&
       caps.botIsAdmin && caps.canSend && caps.canApproveMembers);
-    if (requireVerified || !preferred || assignment.routeKind === 'crew') return Boolean(caps?.botIsMember && caps.canSend && (group.managementMode !== 'MANAGE' || caps.botIsAdmin));
-    return caps?.botIsMember !== false && caps?.canSend !== false;
+    return Boolean(caps?.botIsMember && caps.canSend && (group.managementMode !== 'MANAGE' || caps.botIsAdmin));
 
   }
 
@@ -181,7 +165,7 @@ export class OperationalAssignments {
     if (input) await this.remember(route, workKey, input);
     const now = route.observedAt;
     if (input?.kind === 'participant' && input.event.action === 'membership_request') route.admission = true;
-    const enabled = route.managed && input?.pluginId ? new Set((await this.db.pluginInstance.findMany({
+    const enabled = input?.pluginId ? new Set((await this.db.pluginInstance.findMany({
       where: { pluginId: input.pluginId, enabled: true, botProfileId: { in: route.candidates.flatMap(c => c.profileId ?? []) } },
       select: { botProfileId: true }
     })).map(p => p.botProfileId)) : null;
@@ -189,7 +173,7 @@ export class OperationalAssignments {
       (input?.kind !== 'job' || input.assistance?.transferable || candidate.bindingId === this.actorId) && (!enabled || enabled.has(candidate.profileId!)) && (!recovering || candidate.verified) && (!route.admission || candidate.approver));
     const declined = (reason: OperationalClaimReason) => ({ lease: null, reason, candidates: candidates.length });
     const ask = () => {
-      if (route.managed && input && !options.owner && route.assignment.routeKind === 'crew')
+      if (input && !options.owner && route.assignment.routeKind === 'crew')
         this.assistance?.(route, workKey);
     };
     if (!candidates.length) { ask(); return declined('no_eligible_responder'); }
@@ -203,13 +187,13 @@ export class OperationalAssignments {
       this.outlook ? await this.outlook(member.accountId, 'groupMessage', 1, now).then(result => result.startAt, () => Infinity) : now] as const)).then(entries => new Map(entries));
     const starts = await route.starts;
     const members = candidates.map(member => member.bindingId);
-    // Within one claim step, a bot whose own chat profile is the route's goes first.
+    // Prefer a specialist within one claim step.
     const preferred = new Set(candidates.filter(member => member.preferred && (starts.get(member.bindingId) ?? Infinity) <= now + CREW_CLAIM_STEP_MS).map(member => member.bindingId));
     const ranked = owned ? [this.actorId] : rankCrewBots({ members, eligible: new Set(members), workKey, startAt: starts, preferred, now });
     // A multi-call step can finish sooner on a peer even when both accounts can start now.
     // Keep the first-call forecast for the execution guard below.
     const calls = input?.kind === 'job' && input.assistance?.transferable ? input.assistance.calls ?? 1 : 1;
-    const finishes = calls > 1 && this.outlook && !owned && route.managed && this.assistance && candidates.length > 1
+    const finishes = calls > 1 && this.outlook && !owned && this.assistance && candidates.length > 1
       ? new Map(await Promise.all(candidates.map(async member => [member.bindingId,
         await this.outlook!(member.accountId, 'groupMessage', calls, now).then(result => result.doneAt, () => Infinity)] as const)))
       : starts;
@@ -222,13 +206,13 @@ export class OperationalAssignments {
     // A transferable job was queued once. Let the faster account recover its immutable input after dispatch returns.
     if (rank > 0 && input?.kind === 'job' && input.assistance?.transferable && !owned &&
       Number.isFinite(finishes.get(this.actorId)) &&
-      (finishes.get(ranked[0]!) ?? Infinity) + CREW_CLAIM_STEP_MS < finishes.get(this.actorId)! && this.assistance && route.managed)
+      (finishes.get(ranked[0]!) ?? Infinity) + CREW_CLAIM_STEP_MS < finishes.get(this.actorId)! && this.assistance)
       return declined('other_responder');
     if (rank < 0 || !Number.isFinite(start) || (input || recovering) && start > now + 30_000) return declined('out_of_pace');
     const wait = now + rank * CREW_CLAIM_STEP_MS - Date.now();
     if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
     return this.db.$transaction(async tx => {
-      if (!await this.current(tx, route, true, recovering)) return declined('revalidation_failed');
+      if (!await this.current(tx, route, true)) return declined('revalidation_failed');
       const assignmentId = route.assignment.id;
       const revision = route.assignment.revision;
       const at = new Date();
@@ -252,13 +236,13 @@ export class OperationalAssignments {
   }
 
   async stillAuthorized(route: OperationalRoute): Promise<boolean> {
-    return this.db.$transaction(tx => this.current(tx, route, true, true));
+    return this.db.$transaction(tx => this.current(tx, route, true));
   }
 
   async begin(route: OperationalRoute, lease: Fence, recovering = false): Promise<boolean> {
     if (lease.assignmentId !== route.assignment.id || lease.revision !== route.assignment.revision) return false;
     return this.db.$transaction(async tx => {
-      if (!await this.current(tx, route, true, recovering)) return false;
+      if (!await this.current(tx, route, true)) return false;
       const now = new Date();
       const row = await tx.operationalWork.updateMany({ where: { id: lease.id, fence: lease.fence, actorId: this.actorId,
         revision: lease.revision, state: 'LEASED', leaseUntil: { gt: now }, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
@@ -271,7 +255,7 @@ export class OperationalAssignments {
   async command(chatId: string, pluginId: string | undefined, workKey: string, run: (unitId: string) => Promise<void>, input?: OperationalRecovery): Promise<boolean> {
     const routes = await this.routes(chatId);
     if (routes === null) return false;
-    const managed = routes.find(r => r.managed);
+    const managed = routes[0];
     if (managed) {
       if (pluginId) {
         const enabled = await this.db.pluginInstance.findMany({ where: { pluginId, enabled: true,
@@ -281,16 +265,7 @@ export class OperationalAssignments {
       await this.execute(managed, workKey, () => run(managed.unitId), input);
       return true;
     }
-    const all = await this.db.operationalAssignment.findMany({ where: { targetKind: { in: ['group', 'community'] }, targetId: chatId, active: true },
-      orderBy: { id: 'asc' }, select: { id: true, profileId: true } });
-    if (!all.length) return false;
-    const enabled = pluginId ? await this.db.pluginInstance.findMany({ where: { pluginId, enabled: true, botProfileId: { in: all.map(row => row.profileId) } },
-      select: { botProfileId: true } }) : null;
-    const selected = all.find(row => !enabled || enabled.some(instance => instance.botProfileId === row.profileId));
-    if (!selected) return false;
-    const route = routes.find(row => row.assignment.id === selected.id);
-    if (!route) return true;
-    await this.execute(route, workKey, () => run(route.unitId), input);
+    // No unit can claim this command. Suppress uncoordinated dispatch.
     return true;
   }
 

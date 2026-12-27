@@ -1850,6 +1850,7 @@ async function main(): Promise<void> {
     databaseRegistryFactory: databaseRegistryFor,
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    getGroupMetadataSnapshot: groupWid => transport.getGroupMetadataSnapshot(groupWid, { requiredProviderId: 'whatsmeow' }),
     getGroupParticipants: pluginGroupParticipants,
     getGroupMembershipRequests: (groupWid) => {
       if (!transport.getGroupMembershipRequests) {
@@ -2550,9 +2551,9 @@ async function main(): Promise<void> {
     try {
       const group = await prisma.groupRegistry.findUnique({
         where: { runtimeBindingId_chatId: { runtimeBindingId: config.RUNTIME_BINDING_ID, chatId: event.chatId } },
-        select: { enrollmentStatus: true, chatProfiles: { take: 1, select: { id: true } } }
+        select: { enrollmentStatus: true, coverage: { take: 1, select: { id: true } } }
       });
-      if (group?.enrollmentStatus !== 'ENROLLED' || !group.chatProfiles.length) return;
+      if (group?.enrollmentStatus !== 'ENROLLED' || !group.coverage.length) return;
       for (const wid of event.affectedWids) {
         const address = await identityAddresses.resolve(wid).catch(() => undefined);
         if (!address?.deliveryChatId || (currentBotIdentityId && address.identityId === currentBotIdentityId)) continue;
@@ -3868,7 +3869,11 @@ async function main(): Promise<void> {
               if (!profileId || prior.actorId !== actorAddress.identityId) return;
               const notice = async () => {
                 if (actorMessage.context !== 'private') return;
-                const { locale } = await i18n.resolveLocale({ message: actorMessage, actor });
+                const session = prior.sessionId ? await prisma.flowSession.findFirst({
+                  where: { id: prior.sessionId, runtimeBindingId: config.RUNTIME_BINDING_ID, identityId: actorAddress.identityId },
+                  select: { unitId: true }
+                }) : null;
+                const { locale } = await i18n.resolveIdentityLocale(actorAddress.identityId, session?.unitId ?? undefined);
                 const suggestion = prior.namespace && ['edit', 'status'].map(name => '/' + prior.namespace + ' ' + name)
                   .find(text => router.listCommands().some(c => '/' + c.namespace + ' ' + c.subcommand === text));
                 const text = locale.startsWith('pt')
@@ -3878,7 +3883,12 @@ async function main(): Promise<void> {
               };
               const command = parseCommand(actorMessage.body);
               if (prior.sessionId && prior.route === 'consumed') {
-                if (command || !await flowEngine.correctAnswer(actorMessage, { actor }, prior)) return notice();
+                const correction = !command && await flowEngine.correctAnswer(actorMessage, { actor }, prior);
+                if (!correction) return notice();
+                if (correction !== true) {
+                  await transport.sendText(actorMessage.chatId, correction.reply);
+                  return;
+                }
                 tracked.sessionId = prior.sessionId;
                 tracked.replaced = true;
                 return;
@@ -4333,7 +4343,6 @@ const runtimeActionSchemas = {
   groupCreate: z.object({
     title: z.string().trim().min(1),
     participantWids: z.array(z.string().trim().min(1)).default([]),
-    unitId: z.string().trim().min(1).optional(),
     autoSendInviteV4: z.boolean().optional()
   }).strict(),
   communityChildCreate: z.object({
@@ -4342,7 +4351,6 @@ const runtimeActionSchemas = {
     participantWids: z.array(z.string().trim().min(1)).default([]),
     parentCommunityChatId: runtimeGroupChatIdSchema,
     visibility: z.enum(['visible', 'hidden']).optional(),
-    unitId: z.string().trim().min(1).optional()
   }).strict(),
   communityCreate: z.object({
     title: z.string().trim().min(1),
@@ -4378,10 +4386,6 @@ const runtimeActionSchemas = {
     chatId: runtimeGroupChatIdSchema,
     value: z.unknown().optional()
   }).strict(),
-  groupScopeLink: z.object({
-    unitId: z.string().trim().min(1),
-    chatId: runtimeGroupChatIdSchema
-  }),
   groupCommunityInherit: z.object({
     chatId: runtimeGroupChatIdSchema,
     enabled: z.boolean()
@@ -4805,9 +4809,7 @@ function createRuntimeAdminActions(input: {
               : {})
           });
           await input.groups.syncGroupCommunityMetadata(created.chatId, input.transport, created.title);
-          const group = parsed.unitId
-            ? (await input.groups.attach(parsed.unitId, created.chatId, created.title), await input.groups.getGroupStatus(created.chatId))
-            : await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
+          const group = await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
           const participantCount = await input.groups.syncCurrentGroupMembers(created.chatId, input.transport).catch(() => undefined);
           return { created, group, participantCount };
         }
@@ -4822,22 +4824,14 @@ function createRuntimeAdminActions(input: {
             parentCommunityWid: parsed.parentCommunityChatId,
             hidden: parsed.visibility === 'hidden',
             checkpointStandalone: async (candidate) => {
-              if (parsed.unitId) {
-                await input.groups.attach(parsed.unitId, candidate.chatId, candidate.title);
-              } else {
-                await input.groups.registerManagedGroup(
-                  candidate.chatId,
-                  OPERATOR_CONSOLE_ACTOR_WID,
-                  candidate.title
-                );
-              }
+              await input.groups.registerManagedGroup(candidate.chatId, OPERATOR_CONSOLE_ACTOR_WID, candidate.title);
             }
           });
           const group = await input.groups.registerLinkedCommunityChild({
             childChatId: created.chatId,
             parentCommunityChatId: parsed.parentCommunityChatId,
             displayName: created.title,
-            ...(parsed.unitId ? { unitId: parsed.unitId } : { enroll: true }),
+            enroll: true,
             metadataSource: 'runtime.community.child.create',
             transport: input.transport
           });
@@ -4855,15 +4849,6 @@ function createRuntimeAdminActions(input: {
             : null;
           const group = await input.groups.registerManagedGroup(created.chatId, OPERATOR_CONSOLE_ACTOR_WID, created.title);
           return { created, group, announcementMetadata };
-        }
-        case 'group.attach': {
-          const parsed = runtimeActionSchemas.groupScopeLink.parse(body);
-          await input.groups.attach(parsed.unitId, parsed.chatId);
-          const [communityMetadata, participantCount] = await Promise.all([
-            input.groups.syncGroupCommunityMetadata(parsed.chatId, input.transport),
-            input.groups.syncCurrentGroupMembers(parsed.chatId, input.transport)
-          ]);
-          return { unitId: parsed.unitId, chatId: parsed.chatId, attached: true, communityMetadata, participantCount };
         }
         case 'group.health':
           return { text: await input.groups.health(runtimeActionSchemas.groupChat.parse(body).chatId, input.transport) };

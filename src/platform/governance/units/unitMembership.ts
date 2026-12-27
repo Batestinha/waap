@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { UnitChatOrigin, UnitKind, type PrismaClient } from '@prisma/client';
 
-type Db = Pick<PrismaClient, 'unit' | 'unitChat' | 'chatProfile' | 'groupRegistry'> & Partial<Pick<PrismaClient, 'dismantledChat'>>;
+type Db = Pick<PrismaClient, 'unit' | 'unitChat' | 'groupRegistry'> & Partial<Pick<PrismaClient, 'dismantledChat'>>;
 
 /** A chat's own group unit id (the same as the database trigger gives it), so its data comes back when it leaves a community. */
 export function ownGroupUnitId(chatId: string): string {
@@ -66,8 +66,9 @@ export async function leaveCommunityUnit(db: Db, input: { rootChatId: string; ch
     return { kind: 'unchanged', unitId: current?.unitId ?? null };
   }
   await db.unitChat.delete({ where: { chatId: input.childChatId } });
-  const acted = await db.chatProfile.findFirst({ where: { group: { chatId: input.childChatId } }, select: { id: true } });
-  if (!acted) return { kind: 'left', unitId: root.unitId, toUnitId: null };
+  const enrolled = await db.groupRegistry.findFirst({ where: { chatId: input.childChatId,
+    enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null }, select: { id: true } });
+  if (!enrolled) return { kind: 'left', unitId: root.unitId, toUnitId: null };
   const own = ownGroupUnitId(input.childChatId);
   const group = await db.groupRegistry.findFirst({ where: { chatId: input.childChatId }, select: { displayName: true, binding: { select: { whatsAppAccountId: true } } } });
   await db.unit.upsert({

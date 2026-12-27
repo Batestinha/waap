@@ -230,7 +230,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -1016,7 +1016,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: []
+          coverage: []
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -1037,7 +1037,7 @@ describe('ChatArchiveService', () => {
           displayName: 'Launch Group',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: []
+          coverage: []
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -1058,7 +1058,7 @@ describe('ChatArchiveService', () => {
       chatId: 'group@g.us',
       enrollmentStatus: EnrollmentStatus.ENROLLED,
       communityMetadata: null,
-      chatProfiles: [{ botProfileId: 'scope-1' }]
+      coverage: [{ unitId: 'scope-1' }]
     }));
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: { findUnique: groupRegistryFindUnique },
@@ -1180,7 +1180,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -1243,7 +1243,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -1284,7 +1284,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -1355,7 +1355,7 @@ describe('ChatArchiveService', () => {
     });
   });
 
-  it('attributes captured messages only to the attached profile', async () => {
+  it('attributes captured messages only to the serving unit', async () => {
     const tx = transactionHarness();
     const service = new ChatArchiveService({ topomareMfaWhatsappReceipt: { findMany: vi.fn(async () => []) }, sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: {
@@ -1364,7 +1364,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-child' }]
+          coverage: [{ unitId: 'scope-child' }]
         }))
       },
       botProfile: {
@@ -1397,7 +1397,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -1446,7 +1446,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -2295,7 +2295,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -2357,7 +2357,7 @@ describe('ChatArchiveService', () => {
       sensitiveMessageSuppression: { findUnique: vi.fn(async () => null), findMany: vi.fn(async () => []) },
       groupRegistry: { findUnique: vi.fn(async () => ({
         id: 'group-1', chatId, enrollmentStatus: EnrollmentStatus.ENROLLED,
-        communityMetadata: null, chatProfiles: [{ botProfileId: 'profile-1' }]
+        communityMetadata: null, coverage: [{ unitId: 'profile-1' }]
       })) },
       $transaction: vi.fn(async callback => callback(tx))
     } as never, 'test-bot');
@@ -2382,7 +2382,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))
@@ -2435,7 +2435,7 @@ describe('ChatArchiveService', () => {
           chatId: 'group@g.us',
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           communityMetadata: null,
-          chatProfiles: [{ botProfileId: 'scope-1' }]
+          coverage: [{ unitId: 'scope-1' }]
         }))
       },
       $transaction: vi.fn(async (callback) => callback(tx))

@@ -139,23 +139,9 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     }
   }),
   action({
-    id: 'chat.profile.select', title: 'Choose a chat profile', domain: 'groups',
-    description: 'Assign an existing profile, follow an inherited profile, or make and assign a named copy of the settings.',
-    commands: [], mutation: 'durable', permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
-    inputSchema: { type: 'object', properties: { bindingId: { type: 'string', required: true }, chatId: { type: 'string', required: true },
-      expectedProfileId: { type: 'string' }, profileId: { type: 'string' }, copyName: { type: 'string' } } }
-  }),
-  action({
-    id: 'operational.route.move', title: 'Change the serving crew or solo bot', domain: 'groups',
-    description: 'Move a duty and its pending work to another crew or solo bot.',
-    commands: [], mutation: 'durable', permission: 'bot.runtime.manage', runtime: 'operator-console', status: 'implemented',
-    inputSchema: { type: 'object', properties: { assignmentId: { type: 'string', required: true },
-      revision: { type: 'number', required: true }, routeKind: { type: 'string', required: true }, routeId: { type: 'string', required: true } } }
-  }),
-  action({
     id: 'chat.crew.stand-aside',
     title: 'A bot stops or resumes acting in a group',
-    description: "Bot Profiles: the bot stays in the group but does nothing there (no plugins, no commands); its profile choice is kept for when it resumes.",
+    description: "Pause or resume the bot in this chat without changing unit responsibility.",
     domain: 'groups',
     commands: [],
     mutation: 'durable',
@@ -344,7 +330,7 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
   action({
     id: 'crew.employer.swap',
     title: 'Make a worker the employer',
-    description: "After a worker took over the employer's communities (Move a community), make it the employer; the old employer becomes a standby worker.",
+    description: "Make the worker the employer and put the former employer on standby. The crew keeps its units.",
     domain: 'accounts',
     commands: [],
     mutation: 'durable',
@@ -405,85 +391,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     confirmation: { required: true }
   }),
 
-  action({
-    id: 'scope.transfer.overview',
-    title: 'Plan moving a community',
-    description: "Read a community's current bot, the bots it can move to, the plan for a chosen bot, queued jobs and past moves with their steps.",
-    domain: 'scopes',
-    commands: [],
-    mutation: 'none',
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        unitId: { type: 'string', min: 1, required: true },
-        toBindingId: { type: 'string' }
-      }
-    }
-  }),
-  action({
-    id: 'scope.transfer.apply',
-    title: 'Move community to another bot',
-    description: 'Move the community to another bot account, keeping its ID, settings and links. Refused unless the reviewed plan is unchanged and has no blockers.',
-    domain: 'scopes',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        unitId: { type: 'string', min: 1, required: true },
-        toBindingId: { type: 'string', min: 1, required: true },
-        fingerprint: { type: 'string', min: 1, required: true },
-        reason: { type: 'string', min: 1, required: true },
-        confirm: { type: 'boolean', required: true }
-      }
-    },
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'scope.transfer.jobs.move',
-    title: 'Move queued jobs',
-    description: "Move the community's queued plugin jobs from the old bot to the new one, keeping their timing; chosen job types are dropped instead.",
-    domain: 'scopes',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        transferId: { type: 'string', min: 1, required: true },
-        drop: { type: 'array', items: { type: 'string' } },
-        confirm: { type: 'boolean', required: true }
-      }
-    },
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'scope.transfer.rollback',
-    title: 'Undo a community move',
-    description: 'Move the community back to its previous bot from the move receipt.',
-    domain: 'scopes',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        transferId: { type: 'string', min: 1, required: true },
-        reason: { type: 'string', min: 1, required: true },
-        confirm: { type: 'boolean', required: true }
-      }
-    },
-    confirmation: { required: true }
-  }),
 
   action({
     id: 'group.list',
@@ -524,42 +431,6 @@ export const OPERATOR_CONSOLE_ACTIONS: OperatorConsoleActionDescriptor[] = [
     mutation: 'cache',
     runtime: 'bot',
     status: 'implemented'
-  }),
-  action({
-    id: 'group.newScope',
-    title: 'Create Bot Profile',
-    description: 'Create a named Bot Profile.',
-    domain: 'groups',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'group.attach',
-    title: 'Add group to a Bot Profile',
-    description: 'Link a group to a Bot Profile and sync its WhatsApp details.',
-    domain: 'groups',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'bot',
-    status: 'implemented',
-    confirmation: { required: true }
-  }),
-  action({
-    id: 'group.detach',
-    title: 'Remove group from its Bot Profile',
-    description: 'Remove a direct Bot Profile link from a group.',
-    domain: 'groups',
-    commands: [],
-    mutation: 'durable',
-    dangerous: true,
-    runtime: 'operator-console',
-    status: 'implemented',
-    confirmation: { required: true }
   }),
   action({
     id: 'group.health',

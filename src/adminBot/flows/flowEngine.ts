@@ -2272,7 +2272,7 @@ export class FlowEngine {
     };
   }
 
-  async correctAnswer(message: NormalizedMessage, context: FlowLookupContext, prior: LiveInput): Promise<boolean> {
+  async correctAnswer(message: NormalizedMessage, context: FlowLookupContext, prior: LiveInput): Promise<AnswerCorrection> {
     const session = await this.findLatestActiveSession(message, context);
     if (!session || session.id !== prior.sessionId || session.expiresAt <= new Date()
       || (this.privateContinuationAccess && !await this.privateContinuationAccess(session.id, message.chatId, session.identityId))) return false;
@@ -2541,11 +2541,11 @@ export class FlowEngine {
     ) {
       return false;
     }
-    return this.applyBackNavigation(session, definition, state, {
+    return await this.applyBackNavigation(session, definition, state, {
       kind: 'locked',
       flowPromptId: lock.flowPromptId,
       deliveryKey
-    }, transport);
+    }, transport) === true;
   }
 
   private async advanceFlowFromPromptLock(
@@ -3069,7 +3069,7 @@ export class FlowEngine {
     expectedState: FlowState,
     source: BackNavigationSource,
     transport: TransportAdapter = this.transport
-  ): Promise<boolean> {
+  ): Promise<AnswerCorrection> {
     const navigationStack = expectedState.navigationStack;
     let index = (navigationStack?.length ?? 0) - 1;
     while (navigationStack?.[index]?.automatic) index--;
@@ -3136,6 +3136,13 @@ export class FlowEngine {
         body = values.map(option => options.filter(o => !o.control).indexOf(option!) + 1).join(',');
       }
       const result = await resolveFlowStepInputForEngine(definition, rewoundState, body, source.message);
+      // A rejected edit must leave the saved answer and its edit token intact. Don't send
+      // offers that depend on state changes we haven't committed, or replies to stale prompts.
+      if (result.status === 'error' && result.reply && source.message.context === 'private'
+        && isDeepStrictEqual(result.state.data, rewoundState.data)
+        && await this.activeSessionStateIsCurrent(session.id, expectedState)) {
+        return { reply: result.reply };
+      }
       // A correction may change the next question. It must never submit a terminal step.
       if (result.status !== 'continue') return false;
       const updated = result.state.navigationStack?.[index];
@@ -4312,6 +4319,8 @@ export class FlowEngine {
       || registrations.every((registration) => registration.options.recoverLocked === true);
   }
 }
+
+type AnswerCorrection = boolean | { reply: string };
 
 type BackNavigationSource =
   | { kind: 'edit'; index: number; message: NormalizedMessage }

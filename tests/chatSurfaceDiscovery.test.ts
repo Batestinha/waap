@@ -5,7 +5,7 @@ import { chatComposerDraftResultSchema } from '../packages/plugin-sdk/src/operat
 
 const runtime = { runtimeBindingId: 'bot', whatsAppAccountId: 'account' };
 const group = { enrollmentStatus: 'ENROLLED', standsAside: false, displayName: 'Hiking',
-  chatProfiles: [{ botProfileId: 'sub-profile' }], capabilitySnapshots: [{ botIsMember: true }] };
+  coverage: [{ botProfileId: 'sub-profile' }], capabilitySnapshots: [{ botIsMember: true }] };
 
 function fixture() {
   const installation = { pluginId: 'vendor.events', status: 'INSTALLED', trustLevel: 'VERIFIED', packageManifestJson: {

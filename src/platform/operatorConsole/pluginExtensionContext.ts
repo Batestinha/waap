@@ -32,10 +32,10 @@ export async function profileExtensionChats(db: Pick<Db, 'groupRegistry' | 'unit
   const match = { contains: filter.query ?? '', mode: 'insensitive' as const };
   const rows = await db.groupRegistry.findMany({ where: { runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
     ...(filter.chatId ? { chatId: filter.chatId } : filter.query ? { OR: [{ chatId: match }, { displayName: match }] } : {}),
-    chatProfiles: { some: { botProfileId: profileId } } }, select: { chatId: true, displayName: true,
-    communityMetadata: { select: { isCommunity: true } }, chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }],
+    coverage: { some: { botProfileId: profileId } } }, select: { chatId: true, displayName: true,
+    communityMetadata: { select: { isCommunity: true } }, coverage: {
       take: 1, select: { botProfileId: true } } }, orderBy: [{ displayName: 'asc' }, { chatId: 'asc' }] });
-  const serving = rows.filter(row => row.chatProfiles[0]?.botProfileId === profileId);
+  const serving = rows.filter(row => row.coverage[0]?.botProfileId === profileId);
   if (!serving.length) return [];
   const units = await db.unitChat.findMany({ where: { chatId: { in: serving.map(row => row.chatId) } }, select: { chatId: true, unitId: true } });
   const domains = new Map(units.map(unit => [unit.chatId, unit.unitId]));

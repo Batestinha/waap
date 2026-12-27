@@ -56,7 +56,7 @@ export class PrivateFlowContinuations {
   private async audience(db: Tx, session: Session) {
     if (!session.unitId || !session.ownerPluginId) return;
     const authority = await db.unitAuthority?.findUnique({ where: { unitId: session.unitId } });
-    if (authority && (!authority.crewId || !activeUnit(authority))) return;
+    if (!authority?.crewId || !activeUnit(authority)) return;
     const role = crewRoleOf(await readCrews(db), session.runtimeBindingId, authority?.crewId ?? undefined);
     if (!role) return;
     const members = crewMembers(role.crew);
@@ -65,18 +65,18 @@ export class PrivateFlowContinuations {
     const covered = new Set(units.map(row => row.chatId));
     const groups = await db.groupRegistry.findMany({
       where: { runtimeBindingId: { in: members }, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
-        ...(origin ? { chatId: origin } : { OR: [{ chatProfiles: { some: { botProfileId: session.unitId } } }, { chatId: { in: [...covered] } }] }) },
+        ...(origin ? { chatId: origin } : { chatId: { in: [...covered] } }) },
       select: { runtimeBindingId: true, chatId: true, managementMode: true,
         communityMetadata: { select: { isCommunity: true } },
         accessRecords: { where: { identityId: session.identityId, active: true, sourceKind: { in: ['MANAGED_GROUP_MEMBER', 'MANAGED_GROUP_ADMIN'] } },
           select: { runtimeBindingId: true } },
-        chatProfiles: { orderBy: [{ directlyAttached: 'desc' }, { id: 'asc' }], take: 1, select: { botProfileId: true } },
+        coverage: { take: 1, select: { botProfileId: true } },
         capabilitySnapshots: { orderBy: { checkedAt: 'desc' }, take: 1, select: { botIsMember: true, botIsAdmin: true, canSend: true } } }
     });
     const sources = groups.filter(row => row.runtimeBindingId === session.runtimeBindingId
       && row.accessRecords.some(access => access.runtimeBindingId === row.runtimeBindingId)
-      && row.capabilitySnapshots[0]?.botIsMember !== false && row.chatProfiles[0]
-      && (covered.has(row.chatId) || row.chatProfiles[0].botProfileId === session.unitId));
+      && row.capabilitySnapshots[0]?.botIsMember !== false && row.coverage[0]
+      && covered.has(row.chatId));
     if (!sources.length) return;
     const targetIds = sources.map(row => row.chatId);
     const [duties, dismantled] = await Promise.all([
@@ -85,20 +85,19 @@ export class PrivateFlowContinuations {
       db.dismantledChat.findMany({ where: { chatId: { in: targetIds } }, select: { chatId: true } })
     ]);
     const enabled = await db.pluginInstance.findMany({ where: { enabled: true, pluginId: session.ownerPluginId,
-      botProfileId: { in: authority ? groups.flatMap(row => row.chatProfiles.map(p => p.botProfileId)) : duties.map(row => row.profileId) } }, select: { botProfileId: true } });
+      botProfileId: { in: groups.flatMap(row => row.coverage.map(p => p.botProfileId)) } }, select: { botProfileId: true } });
     const targets = duties.filter(duty => !dismantled.some(row => row.chatId === duty.targetId)
-      && (!authority || duty.profileId === authority.defaultProfileId)
+      && duty.profileId === authority.defaultProfileId
       && sources.some(source => source.chatId === duty.targetId
-        && (authority || source.chatProfiles[0]!.botProfileId === duty.profileId)
-        && enabled.some(row => row.botProfileId === source.chatProfiles[0]!.botProfileId)
+        && enabled.some(row => row.botProfileId === source.coverage[0]!.botProfileId)
         && duty.targetKind === (groups.some(group => group.chatId === source.chatId && group.communityMetadata?.isCommunity) ? 'community' : 'group')));
     if (!targets.length) return;
     const eligible = new Set(groups.filter(group => {
       const cap = group.capabilitySnapshots[0];
       return group.accessRecords.some(access => access.runtimeBindingId === group.runtimeBindingId) && cap?.botIsMember && cap.canSend
         && (group.managementMode !== 'MANAGE' || cap.botIsAdmin)
-        && enabled.some(row => row.botProfileId === group.chatProfiles[0]?.botProfileId)
-        && targets.some(duty => duty.targetId === group.chatId && (authority || duty.profileId === group.chatProfiles[0]?.botProfileId));
+        && enabled.some(row => row.botProfileId === group.coverage[0]?.botProfileId)
+        && targets.some(duty => duty.targetId === group.chatId);
     }).map(group => group.runtimeBindingId));
 
     const aliases = await savedPrivateChatIds(db, session.identityId);

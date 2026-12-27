@@ -51,8 +51,10 @@ database('unit bookkeeping triggers with PostgreSQL', () => {
       expect(await tx.unit.findUnique({ where: { id: profile.id } })).toBeNull();
 
       const group = await tx.groupRegistry.create({ data: { runtimeBindingId: id, chatId, displayName: 'Chess night', enrollmentStatus: 'ENROLLED' } });
-      await tx.chatProfile.create({ data: { botProfileId: profile.id, groupId: group.id } });
-      await tx.chatProfile.create({ data: { botProfileId: other.id, groupId: group.id } });
+      expect(await tx.unitCoverage.count({ where: { groupId: group.id } })).toBe(0);
+      await tx.unit.create({ data: { id: unitId, rootChatId: chatId, name: group.displayName, kind: 'GROUP',
+        whatsAppAccountId: id, chats: { create: { chatId, origin: 'DIRECT' } } } });
+      expect(await tx.unitCoverage.count({ where: { groupId: group.id } })).toBe(0);
       expect(await tx.unit.findMany({ where: { whatsAppAccountId: id }, select: { id: true, kind: true, name: true, rootChatId: true } }))
         .toEqual([{ id: unitId, kind: 'GROUP', name: 'Chess night', rootChatId: chatId }]);
       expect(await tx.unitChat.findMany({ where: { chatId }, select: { unitId: true, origin: true } })).toEqual([{ unitId, origin: 'DIRECT' }]);

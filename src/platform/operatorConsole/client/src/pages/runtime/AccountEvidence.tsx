@@ -2,7 +2,7 @@ import { useFeedback } from "#ui";
 import { Alert, Button, ConfirmAction, Space } from '#ui';
 import { errorMessage } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
-import { postBot, useBotLibrary } from './CrewRuleEditor';
+import { postBot, useBotLibrary } from './botLibrary';
 import { activeNotices, noticeText } from './BotDirectoryPage';
 
 export function AccountEvidence(props: { accountId?: string; refreshKey: number; onChanged: () => void }) {

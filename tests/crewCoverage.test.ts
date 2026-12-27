@@ -1,16 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { crewChatOverview, setChatStandsAside } from '../src/platform/governance/units/crewChatProfiles';
+import { crewChatOverview, setChatStandsAside } from '../src/platform/governance/units/crewCoverage';
 
 const crews = { version: 1, crews: [{ id: 'crew-1', employerBindingId: 'mag', createdAt: '', createdBy: 'op', distribution: 'synergetic',
   chatDistribution: {}, workers: [{ bindingId: 'giz', duties: ['standby'], addedAt: '', addedBy: 'op' }, { bindingId: 'zed', duties: ['standby'], addedAt: '', addedBy: 'op' }] }] };
 
 function fakeDb(input: { crews?: unknown; v2?: boolean }) {
   const groups = [
-    { runtimeBindingId: 'mag', enrollmentStatus: 'ENROLLED', standsAside: false, chatProfiles: [
-      { botProfileId: 'walk', directlyAttached: false, inheritedFromCommunityGroupId: 'root-mag', botProfile: { name: 'Walking club' } }] },
-    { runtimeBindingId: 'giz', enrollmentStatus: 'ENROLLED', standsAside: false, chatProfiles: [
-      { botProfileId: 'walk', directlyAttached: false, inheritedFromCommunityGroupId: 'root-giz', botProfile: { name: 'Walking club' } },
-      { botProfileId: 'quiet', directlyAttached: true, inheritedFromCommunityGroupId: null, botProfile: { name: 'Quiet' } }] }
+    { runtimeBindingId: 'mag', enrollmentStatus: 'ENROLLED', standsAside: false, coverage: [
+      { botProfileId: 'walk', origin: 'GOVERNOR_DERIVED', botProfile: { name: 'Walking club' } }] },
+    { runtimeBindingId: 'giz', enrollmentStatus: 'ENROLLED', standsAside: false, coverage: [
+      { botProfileId: 'quiet', origin: 'DIRECT', botProfile: { name: 'Quiet' } }] }
   ];
   return {
     crewRoster: { findUnique: async () => ({ valueJson: input.crews }) },
@@ -66,7 +65,7 @@ describe('crew view of a group', () => {
     const db = fakeDb({ crews });
     expect(await setChatStandsAside(db as never, { bindingId: 'giz', chatId: 'g1@g.us', standsAside: true, actor: 'op' })).toEqual({ standsAside: true });
     expect(db.groupRegistry.update).toHaveBeenCalledWith({ where: { id: 'g-giz' }, data: { standsAside: true } });
-    expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: 'chat.profile.stood_aside' }) }));
+    expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: 'unit.coverage.stood_aside' }) }));
     await expect(setChatStandsAside(db as never, { bindingId: 'zed', chatId: 'g1@g.us', standsAside: true, actor: 'op' })).rejects.toThrow('not in this group');
   });
 });

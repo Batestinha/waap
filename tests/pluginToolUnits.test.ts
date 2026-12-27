@@ -4,7 +4,7 @@ import { profileExtensionChats } from '../src/platform/operatorConsole/pluginExt
 describe('tool targets for a shared profile', () => {
   it('returns the unit for each serving chat and omits unassigned and shadowed chats', async () => {
     const groups = ['first','second','unassigned','shadowed'].map(chatId => ({ chatId, displayName: chatId,
-      communityMetadata: { isCommunity: chatId === 'second' }, chatProfiles: [{ botProfileId: chatId === 'shadowed' ? 'different' : 'shared' }] }));
+      communityMetadata: { isCommunity: chatId === 'second' }, coverage: [{ botProfileId: chatId === 'shadowed' ? 'different' : 'shared' }] }));
     const db = { groupRegistry: { findMany: vi.fn().mockResolvedValue(groups) }, unitChat: { findMany: vi.fn().mockResolvedValue([
       { chatId: 'first', unitId: 'unit-a' }, { chatId: 'second', unitId: 'unit-b' }
     ]) } };

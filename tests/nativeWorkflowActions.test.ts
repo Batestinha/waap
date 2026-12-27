@@ -125,8 +125,11 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       await db.botProfile.create({
         data: { id: unitId, kind: 'GROUP_BUNDLE', whatsAppAccountId: binding, name: unitId }
       });
-      // A plugin's scope id is its unit's (flow sessions reference Unit since 12-14); the account's deletion removes it.
-      await db.unit.create({ data: { id: unitId, kind: 'GROUP', name: unitId, whatsAppAccountId: binding } });
+      await db.bot.create({ data: { id: binding, name: binding, whatsAppAccountId: binding } });
+      await db.unit.create({ data: { id: unitId, kind: 'COMMUNITY', name: unitId, rootChatId: chat,
+        chats: { create: [{ chatId: chat, origin: 'ROOT' }, { chatId: child, origin: 'GOVERNOR_DERIVED' }] } } });
+      await db.unitProfile.create({ data: { unitId, profileId: unitId } });
+      await db.unitAuthority.create({ data: { unitId, soloBotId: binding, defaultProfileId: unitId } });
       for (const [id, address] of [
         [binding, chat],
         [binding + '-child', child]
@@ -137,8 +140,7 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
             runtimeBindingId: binding,
             chatId: address,
             displayName: 'Fixture ' + id,
-            enrollmentStatus: 'ENROLLED',
-            chatProfiles: { create: { botProfileId: unitId } }
+            enrollmentStatus: 'ENROLLED'
           }
         });
       await db.waIdentity.create({
@@ -152,6 +154,8 @@ describe.skipIf(!process.env.WABP_NATIVE_TEST_DATABASE_URL)(
       await db.jobRecord.deleteMany({
         where: { type: 'whatsapp.native.intent.v1', payloadJson: { path: ['binding'], equals: binding } }
       });
+      await db.unitAuthority.delete({ where: { unitId } });
+      await db.bot.delete({ where: { id: binding } });
       await db.whatsAppAccount.delete({ where: { id: binding } });
       await db.waIdentity.delete({ where: { id: actor } });
       await db.$disconnect();

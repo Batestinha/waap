@@ -416,7 +416,7 @@ export class AccountManager {
       return this.db.waIdentity.findMany({
         where: { accessRecords: { some: { runtimeBindingId: this.runtimeBindingId, active: true,
           sourceKind: plane === 'group_admin' ? KnownAccessSourceKind.MANAGED_GROUP_ADMIN : { in: MANAGED_GROUP_SOURCES },
-          group: { is: { enrollmentStatus: EnrollmentStatus.ENROLLED, ...(unitId ? { chatProfiles: { some: { botProfileId: unitId } } } : {}) } }
+          group: { is: { enrollmentStatus: EnrollmentStatus.ENROLLED, ...(unitId ? { coverage: { some: { unitId } } } : {}) } }
         } } },
         select: { wid: true, displayName: true }
       });
@@ -457,9 +457,9 @@ export class AccountManager {
         include: {
           group: {
             include: {
-              chatProfiles: {
+              coverage: {
                 include: {
-                  botProfile: { select: { id: true, name: true } }
+                  unit: { select: { id: true, name: true } }
                 }
               }
             }
@@ -472,10 +472,10 @@ export class AccountManager {
       if (!record.group) {
         continue;
       }
-      for (const link of record.group.chatProfiles) {
-        rows.set(JSON.stringify([link.botProfile.id, record.group.id]), {
-          unitId: link.botProfile.id,
-          scopeName: link.botProfile.name,
+      for (const link of record.group.coverage) {
+        rows.set(JSON.stringify([link.unit.id, record.group.id]), {
+          unitId: link.unit.id,
+          scopeName: link.unit.name,
           groupId: record.group.id,
           groupWid: record.group.chatId,
           groupDisplayName: record.group.displayName,

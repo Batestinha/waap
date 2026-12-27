@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { Play, Square } from '../../components/ActionSymbols';
 import { api, errorMessage, withQueryParams } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
-import { option, postBot, surfaceNames, type Account, type Directory } from './CrewRuleEditor';
+import { option, postBot, surfaceNames, type Account, type Directory } from './botLibrary';
 
 export function activeNotices(account?: Account) {
   return account?.restrictions.filter(r => r.active && (!r.endsAt || +new Date(r.endsAt) > Date.now())) ?? [];
@@ -86,17 +86,21 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
             value={replacement || undefined} onChange={setReplacement} disabled={busy}
             options={data.accounts.filter(a => a.ready && !data.bots.some(b => b.whatsAppAccountId === a.id)).map(option)} />
           {target && <ConfirmAction confirm={{ onPress: () => change({ action: 'account', botId: bot.id, revision: bot.revision, accountId: target.id, confirm: true }) }} title={'Use ' + target.name + ' for ' + bot.name + '?'}
-            detail="The previous account will be retired. Restore it in Accounts & Devices to use it again. Crew rules will apply to eligible chats on the new account.">
+            detail="The previous account will be retired. Restore it in Accounts & Devices to use it again. Unit responsibility stays with the bot.">
             <Button disabled={busy}>Replace account</Button>
           </ConfirmAction>}
         </SettingRow>
     </Section>
-      {Object.entries(surfaceNames).filter(([surface]) => surface !== 'public_pm').map(([surface, label]) => {
+      {Object.entries(surfaceNames).map(([surface, label]) => {
         const route = bot.routes.find(r => r.surface === surface);
         const use = data.profiles.find(p => p.id === route?.profileId);
         const assign = (profileId: string | null, ordinarySelfPlugins: string[] = []) =>
-          change({ action: 'route', botId: bot.id, profileId, surface, ordinarySelfPlugins });
+          change({ action: 'selfChat', botId: bot.id, profileId, ordinarySelfPlugins });
         return <Section key={surface} title={label}>
+          {surface === 'self' && <SettingRow label="Enable self-chat for this bot unit">
+            <Switch checked={!!route} disabled={busy || !bot.routes.some(r => r.surface === 'bot')}
+              onChange={value => assign(value ? bot.routes.find(r => r.surface === 'bot')!.profileId : null)} />
+          </SettingRow>}
           {use && <Link to={withQueryParams(profilesPath, { profileId: use.id })}>Open bot unit · {use.name}</Link>}
           {use && route && data.plugins.filter(p => p.environments.some(env => surface === 'bot' ? ['console','integration','background'].includes(env)
             : env === (surface === 'self' ? 'self' : 'private'))).map(({ name, pluginId, environments }) => {

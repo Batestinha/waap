@@ -124,10 +124,10 @@ export function createPluginCommunityOperations(
       where: {
         runtimeBindingId,
         topologyCoverageGrants: { some: { enabled: true } },
-        chatProfiles: {
+        coverage: {
           some: {
-            botProfileId: unitId,
-            directlyAttached: true
+            unitId,
+            origin: 'ROOT'
           }
         }
       },
@@ -153,14 +153,7 @@ export function createPluginCommunityOperations(
     const unitId = requireExactValue(input.unitId, 'unitId');
     // Bot Profiles v2: the scope is a unit, whichever bot set it up; a community unit's community is its root chat.
     const unit = await deps.db.unit.findFirst({ where: { id: unitId, ...usableUnitWhere(deps.whatsAppAccountId) }, select: { id: true, kind: true, rootChatId: true } });
-    const scope = unit !== undefined ? unit : await deps.db.botProfile.findFirst({
-      where: {
-        id: unitId,
-        whatsAppAccountId: deps.whatsAppAccountId
-      },
-      select: { id: true }
-    });
-    if (!scope) {
+    if (!unit) {
       throw new Error(`Scope ${unitId} does not belong to this WhatsApp account.`);
     }
 
@@ -189,10 +182,10 @@ export function createPluginCommunityOperations(
           enrollmentStatus: EnrollmentStatus.ENROLLED,
           topologyCoverageGrants: { some: { enabled: true } },
           ...(unit?.kind === UnitKind.COMMUNITY && unit.rootChatId ? { chatId: unit.rootChatId } : {
-            chatProfiles: {
+            coverage: {
               some: {
-                botProfileId: unitId,
-                directlyAttached: true
+                unitId,
+                origin: 'ROOT'
               }
             }
           })
@@ -406,7 +399,7 @@ export function createPluginCommunityOperations(
           communityLinkConfirmed: false,
           linkedChildRegistered: false
         },
-        () => deps.groups.attach(input.unitId, created.chatId, created.title)
+        () => deps.groups.registerCandidate(input.unitId, created.chatId, created.title)
       );
       return { created };
     },
@@ -548,11 +541,11 @@ export function createPluginCommunityOperations(
 
     async registerManagedGroup(input) {
       await deps.groups.syncGroupCommunityMetadata(input.chatId, deps.transport, input.displayName);
-      await deps.groups.attach(input.unitId, input.chatId, input.displayName);
+      await deps.groups.enrollUnitChat(input.unitId, input.chatId, input.displayName);
     },
 
     async detachManagedGroup(input) {
-      await deps.groups.detach(input.unitId, input.chatId);
+      if (!await deps.groups.standAsideInUnit(input.unitId, input.chatId)) throw new Error('The bot does not serve this unit chat.');
       await deps.groups.markLeft(input.chatId);
     },
 
@@ -716,7 +709,7 @@ async function completeManagedCommunitySubgroup(
   await runStage('register_standalone', () => createPostCreateSubgroupStage(
     'register_standalone',
     provisioning,
-    () => deps.groups.attach(input.unitId, created.chatId, created.title)
+    () => deps.groups.registerCandidate(input.unitId, created.chatId, created.title)
   ));
   provisioning = {
     ...provisioning,
@@ -857,7 +850,7 @@ async function checkpointIncompleteCommunitySubgroupCandidate(
   await createPostCreateSubgroupStage(
     'register_standalone',
     provisioning,
-    () => deps.groups.attach(input.unitId, created.chatId, created.title)
+    () => deps.groups.registerCandidate(input.unitId, created.chatId, created.title)
   );
   provisioning = {
     ...provisioning,

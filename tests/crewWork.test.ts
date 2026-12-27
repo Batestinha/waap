@@ -13,12 +13,15 @@ interface Acting { bindingId: string; accountId: string; plugins: string[] }
 function setup(input: { acting: Acting[]; v2?: boolean; document?: unknown; outlook?: Record<string, number> }) {
   const claims = new Map<string, string>();
   const db = {
+    unitChat: { findUnique: async () => ({ unitId: 'g' }) },
+    unitAuthority: { findUnique: async () => ({ unitId: 'g', crewId: 'crew-1', defaultProfileId: 'p', specialists: [] }) },
+    bot: { findMany: async () => input.acting.map(({ bindingId: id }) => ({ id, account: { runtimeBinding: { id } } })) },
     crewRoster: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
       where.key === CREWS_SETTING_KEY ? { valueJson: input.document ?? crewDocument() } : null) },
     groupRegistry: { findMany: vi.fn(async ({ where }: { where: { runtimeBindingId: { in: string[] } } }) => input.acting
       .filter((row) => where.runtimeBindingId.in.includes(row.bindingId))
-      .map((row) => ({ runtimeBindingId: row.bindingId, binding: { whatsAppAccountId: row.accountId },
-        chatProfiles: [{ botProfile: { pluginInstances: row.plugins.map((pluginId) => ({ pluginId })) } }] }))) },
+      .map((row) => ({ runtimeBindingId: row.bindingId, binding: { whatsAppAccountId: row.accountId, account: { restrictions: [], retiredAt: null } }, capabilitySnapshots: [{ botIsMember: true, canSend: true }],
+        coverage: [{ botProfileId: 'p', botProfile: { pluginInstances: row.plugins.map((pluginId) => ({ pluginId })) } }] }))) },
     crewWorkClaim: {
       createMany: vi.fn(async ({ data }: { data: Array<{ crewId: string; workKey: string; runtimeBindingId: string }> }) => {
         const key = `${data[0]!.crewId}:${data[0]!.workKey}`;
@@ -70,10 +73,10 @@ describe('crew work distribution (synergetic, the only policy)', () => {
     expect(crewMessageWorkKey('command', { chatId: 'g@g.us', id: 'plain-id' })).toBe('command:g@g.us:plain-id');
   });
 
-  it('leaves a bot acting alone or outside a crew in control', async () => {
+  it('claims unit work even when only one bot acts', async () => {
     expect(await setup({ acting: both(), v2: false }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('mine');
-    expect(await setup({ acting: both(), document: { version: 1, crews: [] } }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('solo');
-    expect(await setup({ acting: [both()[0]!] }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('solo');
+    expect(await setup({ acting: both(), document: { version: 1, crews: [] } }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('mine');
+    expect(await setup({ acting: [both()[0]!] }).arbiter('mag').decide({ chatId: 'g', workKey: 'w' })).toBe('mine');
   });
 
   it('with equal pace the bot ranked first claims at once and the other, after its turn, leaves it', async () => {
@@ -84,7 +87,7 @@ describe('crew work distribution (synergetic, the only policy)', () => {
     expect(sleep).not.toHaveBeenCalled();
     expect(await arbiter(second).decide({ chatId: 'g', workKey: 'w', pluginId: 'events' })).toBe('theirs');
     expect(sleep).toHaveBeenCalledWith(4_000);
-    expect(claims.get('crew-1:w')).toBe(first);
+    expect(claims.get('unit:g:w')).toBe(first);
   });
 
   it('lets the next bot take the work when the first one never claims it', async () => {
@@ -96,9 +99,9 @@ describe('crew work distribution (synergetic, the only policy)', () => {
     const acting: Acting[] = [{ bindingId: 'mag', accountId: 'acc-mag', plugins: ['events'] }, { bindingId: 'giz', accountId: 'acc-giz', plugins: ['news'] }];
     const { arbiter } = setup({ acting });
     expect(await arbiter('mag').decideMany({ chatId: 'g', items: [{ workKey: 'a', pluginId: 'events' }, { workKey: 'b', pluginId: 'news' }] }))
-      .toEqual(['solo', 'theirs']);
+      .toEqual(['mine', 'theirs']);
     expect(await arbiter('giz').decideMany({ chatId: 'g', items: [{ workKey: 'a', pluginId: 'events' }, { workKey: 'b', pluginId: 'news' }] }))
-      .toEqual(['theirs', 'solo']);
+      .toEqual(['theirs', 'mine']);
   });
 
   it('the bot that can start soonest goes first, even the employer\'s worker', async () => {
@@ -114,7 +117,7 @@ describe('crew work distribution (synergetic, the only policy)', () => {
     expect(await arbiter('giz').decide({ chatId: 'g', workKey: 'q', ownerBindingId: 'mag' })).toBe('theirs');
     expect(await arbiter('mag').decide({ chatId: 'g', workKey: 'q', ownerBindingId: 'mag' })).toBe('mine');
     expect(sleep).not.toHaveBeenCalled();
-    expect(claims.get('crew-1:q')).toBe('mag');
+    expect(claims.get('unit:g:q')).toBe('mag');
     // An owner that cannot take it (not acting here) leaves the work to be shared as usual.
     const alone = setup({ acting: [both()[1]!, { bindingId: 'third', accountId: 'acc-3', plugins: ['events'] }],
       document: crewDocument({ workers: [{ bindingId: 'giz', duties: [], addedAt: '', addedBy: 'op' }, { bindingId: 'third', duties: [], addedAt: '', addedBy: 'op' }] }) });
@@ -158,7 +161,7 @@ describe('legacy crew distribution properties', () => {
     expect(crew).not.toHaveProperty('distribution');
     expect(crew).not.toHaveProperty('chatDistribution');
     expect(crew).toEqual(expect.objectContaining({ id: 'crew-1', employerBindingId: 'mag', sharedData }));
-    expect(crew.startingDefault).toEqual(expect.objectContaining({ chats: [{ chatId: 'g@g.us', botProfileId: 'p1' }] }));
+    expect(crew).not.toHaveProperty('startingDefault');
     expect(crew.workers).toEqual([expect.objectContaining({ bindingId: 'giz', duties: ['standby', 'privateMessages'] })]);
   });
 });

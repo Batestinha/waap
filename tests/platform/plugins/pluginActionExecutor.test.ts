@@ -1500,7 +1500,7 @@ describe('PluginActionExecutor', () => {
       }
     });
 
-    expect(groups.attach).toHaveBeenCalledWith(
+    expect(groups.registerCandidate).toHaveBeenCalledWith(
       'scope-1',
       'mock-created-community-subgroup-1@g.us',
       'Candidate Crew'
@@ -1512,7 +1512,7 @@ describe('PluginActionExecutor', () => {
       [],
       { mutationPolicy: 'verify_only' }
     );
-    expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
+    expect(groups.registerCandidate.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
     expect(groups.registerLinkedCommunityChild).not.toHaveBeenCalled();
     expect(transport.sentMessages).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'addParticipant' })
@@ -1578,7 +1578,7 @@ describe('PluginActionExecutor', () => {
       }
     });
 
-    expect(groups.attach.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
+    expect(groups.registerCandidate.mock.invocationCallOrder[0]).toBeLessThan(link.mock.invocationCallOrder[0]!);
     const firstAttendeeResolutionIndex = resolveStableIdentity.mock.calls.findIndex(
       ([reference]) => ['unresolved@lid', 'failed@lid', 'added@lid'].includes(reference)
     );
@@ -2408,7 +2408,7 @@ function executorFor(input: {
 
 function groupsMock() {
   return {
-    attach: vi.fn(async () => undefined),
+    registerCandidate: vi.fn(async () => undefined),
     setGroupSubject: vi.fn(async () => undefined),
     registerLinkedCommunityChild: vi.fn(async () => ({
       id: 'child-group',

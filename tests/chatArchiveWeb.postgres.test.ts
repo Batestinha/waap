@@ -34,6 +34,8 @@ database('archive scope and read isolation with PostgreSQL', () => {
       await db.topomareMfaWhatsappReceipt.deleteMany({ where: { whatsAppAccountId: id } });
       await db.topomareMfaWhatsappRateWindow.deleteMany({ where: { whatsAppAccountId: id } });
       await db.waMessage.deleteMany({ where: { runtimeBindingId: id } });
+      await db.unitAuthority.deleteMany({ where: { solo: { whatsAppAccountId: id } } });
+      await db.bot.deleteMany({ where: { whatsAppAccountId: id } });
       await db.whatsAppAccount.delete({ where: { id } });
     }
     await db.$disconnect();
@@ -50,14 +52,16 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const archiveChatId = `${id}-archive@g.us`;
     const scope = await db.unit.create({ data: { id: profile.id, whatsAppAccountId: id, kind: 'COMMUNITY', name: profile.name,
       rootChatId: memberChatId, chats: { create: [{ chatId: memberChatId, origin: 'ROOT' }, { chatId: archiveChatId, origin: 'GOVERNOR_DERIVED' }] } } });
+    const bot = await db.bot.create({ data: { name: id, whatsAppAccountId: id } });
+    await db.unitProfile.create({ data: { unitId: scope.id, profileId: profile.id } });
+    await db.unitAuthority.create({ data: { unitId: scope.id, soloBotId: bot.id, defaultProfileId: profile.id } });
     // The member reader checks freshness against the wall clock.
     const memberGroup = await db.groupRegistry.create({ data: {
       runtimeBindingId: id, chatId: memberChatId, displayName: 'Current membership', enrollmentStatus: 'ENROLLED',
-      participantSyncStatus: 'success', participantsSyncedAt: new Date(),
-      chatProfiles: { create: { botProfileId: profile.id } }
+      participantSyncStatus: 'success', participantsSyncedAt: new Date()
     } });
     const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: id, identityId: identity.id, plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: memberGroup.id, active: true } });
-    const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: archiveChatId, displayName: 'History', enrollmentStatus: 'ENROLLED', chatProfiles: { create: { botProfileId: profile.id } } } });
+    const group = await db.groupRegistry.create({ data: { runtimeBindingId: id, chatId: archiveChatId, displayName: 'History', enrollmentStatus: 'ENROLLED' } });
     await db.groupCommunityMetadata.create({ data: {
       groupId: group.id, isHidden: false, visibilityObservedAt: new Date(),
       metadataSource: 'whatsmeow.GetGroupInfo', metadataKeysJson: ['isHidden']
@@ -94,7 +98,7 @@ database('archive scope and read isolation with PostgreSQL', () => {
       const stored = await db.waMessage.create({ data: { runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, waMsgId, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', ...(input.reply ? { reply: { create: { targetWaMsgId: input.reply, targetBodyText: 'UNAUTHORIZED QUOTE SNAPSHOT' } } } : {}) } });
       return db.waMessageSearchDocument.create({ data: { waMessageId: stored.id, runtimeBindingId: id, chatId: input.chatId ?? chat.chatId, authorWid: identity.wid, fromMe: input.fromMe ?? false, timestamp: input.timestamp ?? past, messageType: 'chat', bodyText: input.text, searchText: input.text, bodyLength: input.text.length } });
     }
-    return { id, actor, identity, scope, membership, group, chat, buffers, archive, service, createService, request, message };
+    return { id, bot, actor, identity, scope, membership, group, chat, buffers, archive, service, createService, request, message };
   }
 
   it('shows a hidden album quote only on its first visible linked item', async () => {
@@ -638,12 +642,12 @@ database('archive scope and read isolation with PostgreSQL', () => {
     const peer = await fixture();
     const stranger = await fixture();
     const viewerChatId = `${owner.id}@lid`;
-    const peerProfile = await db.botProfile.create({ data: {
-      whatsAppAccountId: peer.id, kind: 'GROUP_BUNDLE', name: 'Shared settings'
-    } });
+    const crewId = owner.id;
+    await db.crewIdentity.create({ data: { id: crewId, createdBy: 'test', createdAt: '', position: 0,
+      members: { create: [owner.bot, peer.bot].map(({ id }, position) => ({ botId: id, position, addedAt: '', addedBy: 'test' })) } } });
+    await db.unitAuthority.update({ where: { unitId: owner.scope.id }, data: { soloBotId: null, crewId } });
     const shared = await db.groupRegistry.create({ data: { runtimeBindingId: peer.id,
-      chatId: owner.group.chatId, displayName: 'Shared group', enrollmentStatus: 'ENROLLED',
-      chatProfiles: { create: { botProfileId: peerProfile.id } }
+      chatId: owner.group.chatId, displayName: 'Shared group', enrollmentStatus: 'ENROLLED'
     } });
     const membership = await db.identityAccessRecord.create({ data: { runtimeBindingId: peer.id, identityId: owner.identity.id,
       plane: 'GROUP_MEMBER', sourceKind: 'MANAGED_GROUP_MEMBER', groupId: shared.id, active: true } });
@@ -670,6 +674,12 @@ database('archive scope and read isolation with PostgreSQL', () => {
     await expect(owner.service.read(requestFor('messages', unrelated))).rejects.toMatchObject({ statusCode: 404 });
     await db.identityAccessRecord.update({ where: { id: membership.id }, data: { active: false } });
     await expect(owner.service.read(requestFor('messages', second))).rejects.toMatchObject({ statusCode: 404 });
+
+    await db.unitAuthority.update({ where: { unitId: owner.scope.id }, data: { soloBotId: owner.bot.id, crewId: null } });
+    await db.$transaction([
+      db.crewMembership.deleteMany({ where: { crewId } }),
+      db.crewIdentity.delete({ where: { id: crewId } }),
+    ]);
 
     function requestFor(op: string, chatId?: string) {
       return { schemaVersion: 1, actor: owner.actor, op, selection, ...(chatId ? { chatId } : {}) };

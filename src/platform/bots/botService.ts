@@ -4,7 +4,6 @@ import { lstat, readdir } from 'node:fs/promises';
 import { pluginDatabaseDirectory } from '../pluginRuntime/runtime/pluginDatabase';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
-import { reconcileSenderChats } from '../governance/crews/profileRules';
 import { queuePresentation, readPresentation } from './presentationSync';
 import { CREWS_SETTING_KEY } from '../governance/crews/crewRegistry';
 
@@ -12,8 +11,8 @@ const name = z.string().trim().min(1).max(100);
 export const presentation = z.object({
   name, avatar: z.string().max(512000).regex(/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/).nullable().optional()
 }).strict();
-export const routeInput = z.object({
-  botId: z.string().min(1), surface: z.enum(['bot', 'self', 'public_pm']),
+export const selfChatInput = z.object({
+  botId: z.string().min(1),
   profileId: z.string().min(1).nullable(), ordinarySelfPlugins: z.array(z.string().min(1)).default([])
 }).strict();
 
@@ -81,24 +80,21 @@ export async function restoreAccount(db: PrismaClient, accountId: string, actor:
   }, { isolationLevel: 'Serializable' });
 }
 
-export async function setBotRoute(db: PrismaClient, input: z.input<typeof routeInput>) {
-  const { botId, surface, profileId, ordinarySelfPlugins } = routeInput.parse(input);
-  if (surface !== 'self' && ordinarySelfPlugins.length) throw new Error('Only self-chat supports ordinary message opt-in.');
-  const key = { botId, surface };
+export async function setSelfChat(db: PrismaClient, input: z.input<typeof selfChatInput>) {
+  const { botId, profileId, ordinarySelfPlugins } = selfChatInput.parse(input);
+
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CREWS_SETTING_KEY}))`;
     const owner = await tx.unitAuthority.findFirst({ where: { unit: { kind: 'BOT', ownerBotId: botId } } });
-    if (surface === 'public_pm' || (owner && (surface !== 'self' || owner.defaultProfileId !== profileId)))
+    if (!owner || (profileId && owner.defaultProfileId !== profileId))
       throw new Error('Change the default in the owning unit.');
     await tx.bot.update({ where: { id: botId }, data: { revision: { increment: 1 } } });
-    const override = { ...key, targetId: '' };
-    await tx.botAssignmentOverride.upsert({ where: { botId_surface_targetId: override }, create: override, update: {} });
-    if (!profileId) return tx.botRoute.deleteMany({ where: key });
+    if (!profileId) return tx.unitAuthority.update({ where: { unitId: owner.unitId }, data: { selfChatEnabled: false, ordinarySelfPlugins: [], revision: { increment: 1 } } });
     const profile = await tx.botProfile.findFirstOrThrow({ where: { id: profileId, kind: { not: 'GLOBAL' } },
       select: { pluginInstances: { where: { enabled: true }, select: { pluginId: true } } } });
     if (ordinarySelfPlugins.some(id => !profile.pluginInstances.some(p => p.pluginId === id))) throw new Error('Enable this plugin in the profile first.');
-    const settings = { profileId, inheritedCrewId: null, ordinarySelfPlugins: [...new Set(ordinarySelfPlugins)] };
-    return tx.botRoute.upsert({ where: { botId_surface: key }, create: { ...key, ...settings }, update: settings });
+    return tx.unitAuthority.update({ where: { unitId: owner.unitId },
+      data: { selfChatEnabled: true, ordinarySelfPlugins: [...new Set(ordinarySelfPlugins)], revision: { increment: 1 } } });
   });
 }
 
@@ -187,18 +183,12 @@ export async function changeAccount(db: PrismaClient, input: {
     if (await tx.botPluginRecord.count({ where: { botId: bot.id, pluginId: { in: ['$prompt', '$private'] },
       updatedAt: { gt: new Date(Date.now() - 30 * 60 * 1000) } } }))
       throw new Error('Wait for pending personal prompts to finish before changing senders.');
-    let inCrew = false;
     if (source) {
       for (const id of [source.whatsAppAccountId, target.id]) await requireReconciledFiles(input.pluginDatabaseDir, id);
-      // Existing community transfer does membership, archive lineage and host-role checks.
-      if (await tx.unit.count({ where: { authority: null, whatsAppAccountId: source.whatsAppAccountId, kind: { in: ['GROUP','COMMUNITY'] }, chats: { some: {} } } }))
-        throw new Error('Complete the checked community and plugin data transfers first.');
-      if (await tx.privateChatProfile.count({ where: { runtimeBindingId: next.id } }))
-        throw new Error('Reconcile existing private assignments on the replacement first.');
-      inCrew = !!await tx.crewMembership.count({ where: { botId: bot.id } });
-      if (inCrew) await reconcileSenderChats(tx, source.id, input.actor, true);
+      if (await tx.privateExclusion.count({ where: { runtimeBindingId: next.id } }))
+        throw new Error('Reconcile existing private exclusions on the replacement first.');
       await tx.privateContextChoice.deleteMany({ where: { runtimeBindingId: { in: ids } } });
-      await tx.privateChatProfile.updateMany({ where: { runtimeBindingId: source.id }, data: { runtimeBindingId: next.id } });
+      await tx.privateExclusion.updateMany({ where: { runtimeBindingId: source.id }, data: { runtimeBindingId: next.id } });
       await tx.operationalAssignment.updateMany({ where: { routeKind: 'solo', routeId: source.id, active: true },
         data: { routeId: next.id, revision: { increment: 1 } } });
     }
@@ -209,7 +199,6 @@ export async function changeAccount(db: PrismaClient, input: {
     } });
     const previousPresentation = await readPresentation(tx, source.whatsAppAccountId, bot.id);
     await queuePresentation(tx, target.id, bot.id, { name: true, picture: bot.avatar !== null || previousPresentation?.managesPicture === true });
-    if (inCrew) await reconcileSenderChats(tx, next.id, input.actor, false);
     const crewsForBot = await tx.crewMembership.findMany({ where: { botId: bot.id } });
     for (const row of await tx.unitAuthority.findMany({ where: partyFilter(bot.id, crewsForBot.map(m => m.crewId)) }))
       await projectUnit(tx, row.unitId, false);

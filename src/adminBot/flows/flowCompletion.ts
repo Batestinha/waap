@@ -58,7 +58,7 @@ export class FlowCompletionService {
           where: {
             runtimeBindingId: binding,
             chatId: groupWid,
-            chatProfiles: { some: { botProfileId: session.unitId } }
+            coverage: { some: { unitId: session.unitId } }
           },
           select: { id: true }
         }));

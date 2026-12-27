@@ -5,8 +5,8 @@ const crews = { version: 1, crews: [{ id: 'crew-1', employerBindingId: 'mag', cr
 
 const chatOverview = vi.fn();
 const personOverview = vi.fn();
-vi.mock('../src/platform/governance/units/crewChatProfiles', () => ({ crewChatOverview: (...args: unknown[]) => chatOverview(...args) }));
-vi.mock('../src/platform/governance/units/crewPersonProfiles', () => ({ crewPersonOverview: (...args: unknown[]) => personOverview(...args) }));
+vi.mock('../src/platform/governance/units/crewCoverage', () => ({ crewChatOverview: (...args: unknown[]) => chatOverview(...args) }));
+vi.mock('../src/platform/governance/units/privateAccess', () => ({ crewPersonOverview: (...args: unknown[]) => personOverview(...args) }));
 vi.mock('../src/platform/identity/identityAddressService', () => ({ IdentityAddressService: class {
   async privateArchiveChatIds(id: string) { return id === 'ana' ? ['351910000001@s.whatsapp.net', '1234@lid'] : []; }
   async findByWid(wid: string) { return wid === '351910000001@s.whatsapp.net' ? { id: 'ana', wid } : null; }
@@ -38,7 +38,7 @@ function db(overrides: Record<string, unknown> = {}) {
     unitChat: { findUnique: vi.fn(async () => ({ origin: 'GOVERNOR_DERIVED', unit: { id: 'u-walk', kind: 'COMMUNITY', name: 'Walking club', rootChatId: 'root@g.us' } })) },
     dismantledChat: { findMany: vi.fn(async () => []) },
     waChat: { findMany: vi.fn(async () => [{ runtimeBindingId: 'giz' }]) },
-    privateChatProfile: { findMany: vi.fn(async () => [{ runtimeBindingId: 'mag' }]) },
+    personalAccess: { findMany: vi.fn(async () => [{ runtimeBindingId: 'mag' }]) },
     ...overrides
   } as never;
 }

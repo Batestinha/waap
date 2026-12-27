@@ -36,7 +36,7 @@ describe('group inspection commands', () => {
       displayName: 'Deleted Group',
       enrollmentStatus: EnrollmentStatus.ENROLLED,
       managementMode: ManagementMode.MANAGE,
-      chatProfiles: [{ botProfileId: 'scope-1' }]
+      coverage: [{ unitId: 'scope-1' }]
     };
     const db = {
       groupRegistry: {
@@ -89,199 +89,13 @@ describe('group inspection commands', () => {
     expect(db.groupRegistry.delete).toHaveBeenCalledWith({ where: { id: 'group-1' } });
   });
 
-  it('disables community inheritance by removing inherited-only links and preserving direct links', async () => {
-    const observedAt = new Date('2026-06-10T04:00:00.000Z');
-    const actorIdentity = persistedIdentity('actor-1', 'admin@c.us', observedAt);
-    const updateMany = vi.fn(async () => ({ count: 1 }));
-    const deleteMany = vi.fn(async () => ({ count: 2 }));
-    const db = {
-      $executeRaw: vi.fn(async () => 1),
-      waIdentity: {
-        findUnique: vi.fn(async ({ where }: { where: { id?: string; wid?: string } }) =>
-          where.id === actorIdentity.id || where.wid === actorIdentity.wid ? actorIdentity : null
-        ),
-        findFirst: vi.fn(async () => null),
-        create: vi.fn(),
-        update: vi.fn(async () => actorIdentity)
-      },
-      waIdentityAlias: {
-        findUnique: vi.fn(async ({ where }: { where: { wid: string } }) =>
-          where.wid === actorIdentity.wid
-            ? { id: 'actor-alias-1', identityId: actorIdentity.id, wid: actorIdentity.wid }
-            : null
-        ),
-        findFirst: vi.fn(async () => null),
-        upsert: vi.fn(async () => ({})),
-        create: vi.fn(async () => ({})),
-        update: vi.fn(async () => ({}))
-      },
-      groupRegistry: {
-        findUnique: vi.fn(async () => ({
-          id: 'community-group',
-          chatId: GROUP_CHAT_ID,
-          displayName: 'Ops Community'
-        }))
-      },
-      chatProfile: {
-        updateMany,
-        deleteMany,
-        findMany: vi.fn(async () => [])
-      }
-    };
-    Object.assign(db, {
-      $transaction: vi.fn(async (operation: (tx: typeof db) => Promise<unknown>) => operation(db))
-    });
-    const changePolicy = vi.fn(async () => ({ enabled: false, authorized: false, pluginId: 'vendor.coverage', updatedAt: observedAt }));
-    const manager = new GroupManager(db as never, { record: vi.fn(async () => undefined) } as never, 'test-bot', 'test-bot', {
-      topologyCoverage: { decide: vi.fn(), readPolicy: vi.fn(), changePolicy }
-    });
-
-    await expect(manager.setCommunityInheritanceEnabled(GROUP_CHAT_ID, false, 'admin@c.us')).resolves.toMatchObject({
-      kind: 'updated',
-      policy: {
-        enabled: false,
-        inheritedScopes: []
-      }
-    });
-
-    expect(changePolicy).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, actorIdentityId: actorIdentity.id }));
-    expect(updateMany).toHaveBeenCalledWith({
-      where: {
-        inheritedFromCommunityGroupId: 'community-group',
-        directlyAttached: true
-      },
-      data: {
-        inheritedFromCommunityGroupId: null,
-        derivedByPluginId: null,
-        derivedAt: null
-      }
-    });
-    expect(deleteMany).toHaveBeenCalledWith({
-      where: {
-        inheritedFromCommunityGroupId: 'community-group',
-        directlyAttached: false
-      }
-    });
-  });
-
-  it('promotes inherited coverage to direct and removes only the direct source when detached', async () => {
-    const upsert = vi.fn(async () => ({}));
-    const update = vi.fn(async () => ({}));
-    const remove = vi.fn(async () => ({}));
-    const db = {
-      botProfile: {
-        findFirst: vi.fn(async () => ({ id: 'scope-community' }))
-      },
-      groupRegistry: {
-        upsert: vi.fn(async () => ({
-          id: 'child-group',
-          chatId: GROUP_CHAT_ID,
-          topologyCoverageGrants: []
-        })),
-        findUnique: vi.fn(async () => ({
-          id: 'child-group',
-          chatId: GROUP_CHAT_ID,
-          topologyCoverageGrants: []
-        }))
-      },
-      chatProfile: {
-        upsert,
-        findFirst: vi.fn(async () => ({
-          id: 'scope-link',
-          directlyAttached: true,
-          inheritedFromCommunityGroupId: 'community-group'
-        })),
-        update,
-        delete: remove
-      }
-    };
-    const manager = new GroupManager(db as never, undefined, 'test-bot', 'test-bot');
-
-    await manager.attach('scope-community', GROUP_CHAT_ID);
-    await expect(manager.detach('scope-community', GROUP_CHAT_ID)).resolves.toBe(1);
-
-    expect(upsert).toHaveBeenCalledWith({
-      where: { botProfileId_groupId: { botProfileId: 'scope-community', groupId: 'child-group' } },
-      create: { botProfileId: 'scope-community', groupId: 'child-group', directlyAttached: true },
-      update: { directlyAttached: true }
-    });
-    expect(update).toHaveBeenCalledWith({
-      where: { id: 'scope-link' },
-      data: { directlyAttached: false }
-    });
-    expect(remove).not.toHaveBeenCalled();
-  });
-
-  it('removes inherited-only child coverage when a scope is detached from its community', async () => {
-    const communityChatId = '120363111111111111@g.us';
-    const observedAt = new Date('2026-06-10T04:00:00.000Z');
-    const remove = vi.fn(async () => ({}));
-    const db = {
-      groupRegistry: {
-        findUnique: vi.fn(async ({ where }: {
-          where: {
-            id?: string;
-            runtimeBindingId_chatId?: { chatId: string };
-          };
-        }) => {
-          if (where.id === 'child-group') {
-            return {
-              id: 'child-group',
-              chatId: GROUP_CHAT_ID,
-              displayName: 'Child Group',
-              enrollmentStatus: EnrollmentStatus.ENROLLED,
-              managementMode: ManagementMode.MANAGE
-            };
-          }
-          if (where.runtimeBindingId_chatId?.chatId === communityChatId) {
-            return {
-              id: 'community-group',
-              chatId: communityChatId,
-              displayName: 'Ops Community',
-              enrollmentStatus: EnrollmentStatus.ENROLLED,
-              managementMode: ManagementMode.MANAGE,
-              topologyCoverageGrants: [{ id: 'grant-1' }],
-              scopes: []
-            };
-          }
-          return null;
-        }),
-        findMany: vi.fn(async () => [{
-          id: 'child-group',
-          chatId: GROUP_CHAT_ID,
-          communityMetadata: {
-            linkedParentChatId: communityChatId,
-            isCommunity: false,
-            isCommunityAnnounce: false,
-            metadataSource: 'chat.groupMetadata',
-            observedAt
-          }
-        }])
-      },
-      chatProfile: {
-        findFirst: vi.fn(async () => ({
-          id: 'community-scope-link',
-          directlyAttached: true,
-          inheritedFromCommunityGroupId: null
-        })),
-        findMany: vi.fn(async () => [{
-          id: 'child-scope-link',
-          botProfileId: 'scope-community',
-          directlyAttached: false,
-          inheritedFromCommunityGroupId: 'community-group'
-        }]),
-        delete: remove,
-        update: vi.fn(async () => ({}))
-      }
-    };
-    const audit = { record: vi.fn(async () => undefined) };
-    const manager = new GroupManager(db as never, audit as never, 'test-bot', 'test-bot', { topologyCoverage: inheritingCoverage() });
-
-    await expect(manager.detach('scope-community', communityChatId)).resolves.toBe(1);
-
-    expect(remove).toHaveBeenNthCalledWith(1, { where: { id: 'community-scope-link' } });
-    expect(remove).toHaveBeenNthCalledWith(2, { where: { id: 'child-scope-link' } });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'group.community.inheritance_withdrawn' }));
+  it('refuses to assign a different unit through a chat enrollment', async () => {
+    const tx = { $executeRaw: vi.fn(), unitAuthority: { findUnique: async () => null },
+      unitChat: { findUnique: async () => ({ unitId: 'other' }) }, groupRegistry: { update: vi.fn() } };
+    const db = { $transaction: (fn: (value: typeof tx) => unknown) => fn(tx) };
+    await expect(new GroupManager(db as never, undefined, 'test-bot', 'test-bot').enrollUnitChat('unit', 'child@g.us'))
+      .rejects.toThrow('management unit');
+    expect(tx.groupRegistry.update).not.toHaveBeenCalled();
   });
 
   it('resolves persisted list filters and sorts groups deterministically', async () => {
@@ -290,7 +104,7 @@ describe('group inspection commands', () => {
       groupRecord({ displayName: 'Alpha Group', chatId: '120363000000000001@g.us', enrollmentStatus: EnrollmentStatus.DISCOVERED })
     ]);
     const db = {
-      botProfile: {
+      unit: {
         findFirst: vi.fn(async ({ where }: { where: { id: string; whatsAppAccountId?: string } }) =>
           where.id === 'scope-1' ? { id: 'scope-1' } : null
         ),
@@ -323,7 +137,7 @@ describe('group inspection commands', () => {
 
     await manager.listGroups('scope-1');
     expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { runtimeBindingId: 'test-bot', chatProfiles: { some: { botProfileId: 'scope-1' } } }
+      where: { runtimeBindingId: 'test-bot', coverage: { some: { unitId: 'scope-1' } } }
     }));
 
     await expect(manager.listGroups('missing')).resolves.toEqual({
@@ -709,7 +523,7 @@ describe('group inspection commands', () => {
           };
         })
       },
-      chatProfile: {
+      unitCoverage: {
         findUnique: vi.fn(async () => null),
         upsert: vi.fn(async () => ({}))
       },
@@ -923,7 +737,7 @@ describe('group inspection commands', () => {
           };
         })
       },
-      chatProfile: {
+      unitCoverage: {
         findUnique: vi.fn(async () => null),
         upsert: vi.fn(async () => ({}))
       },
@@ -993,7 +807,7 @@ describe('group inspection commands', () => {
     expect(upsertedMetadata).toHaveLength(2);
   });
 
-  it('auto-enrolls discovered child groups under enabled community inheritance', async () => {
+  it('does not enroll a discovered child without a serving community unit', async () => {
     const communityChatId = '120363111111111111@g.us';
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
@@ -1026,7 +840,7 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              chatProfiles: [{
+              coverage: [{
                 botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
@@ -1044,7 +858,7 @@ describe('group inspection commands', () => {
           observedAt: new Date('2026-06-10T04:00:00.000Z')
         }))
       },
-      chatProfile: {
+      unitCoverage: {
         findMany: vi.fn(async () => []),
         upsert: vi.fn(async () => ({}))
       }
@@ -1070,51 +884,8 @@ describe('group inspection commands', () => {
 
     await manager.discover(transport);
 
-    expect(db.groupRegistry.update).toHaveBeenCalledWith({
-      where: { id: 'child-group' },
-      data: {
-        enrollmentStatus: EnrollmentStatus.ENROLLED
-      }
-    });
-    expect(db.chatProfile.upsert).toHaveBeenCalledWith({
-      where: { botProfileId_groupId: { botProfileId: 'scope-community', groupId: 'child-group' } },
-      create: {
-        botProfileId: 'scope-community',
-        groupId: 'child-group',
-        directlyAttached: false,
-        inheritedFromCommunityGroupId: 'community-group',
-        derivedByPluginId: COVERAGE_PLUGIN,
-        derivedAt: expect.any(Date)
-      },
-      update: { inheritedFromCommunityGroupId: 'community-group', derivedByPluginId: COVERAGE_PLUGIN }
-    });
-    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({
-      unitId: 'scope-community',
-      groupId: 'child-group',
-      action: 'group.community.auto_enrolled',
-      targetJson: expect.objectContaining({
-        chatId: GROUP_CHAT_ID,
-        communityChatId,
-        communityUnitId: 'scope-community',
-        previousStatus: EnrollmentStatus.DISCOVERED,
-        newStatus: EnrollmentStatus.ENROLLED,
-        mode: ManagementMode.MANAGE
-      })
-    }));
-    expect(onGroupUnitCovered).toHaveBeenCalledWith(expect.objectContaining({
-      unitId: 'scope-community',
-      groupId: 'child-group',
-      groupWid: GROUP_CHAT_ID,
-      groupDisplayName: 'Child Group',
-      managementMode: ManagementMode.MANAGE,
-      source: 'community-inheritance',
-      communityGroupWid: communityChatId,
-      linkedParentChatId: communityChatId,
-      previousEnrollmentStatus: EnrollmentStatus.DISCOVERED,
-      newEnrollmentStatus: EnrollmentStatus.ENROLLED,
-      previousManagementMode: ManagementMode.OBSERVE,
-      newManagementMode: ManagementMode.MANAGE
-    }));
+    expect(db.groupRegistry.update).not.toHaveBeenCalled();
+    expect(onGroupUnitCovered).not.toHaveBeenCalled();
   });
 
   it('keeps an enrolled child’s settings when coverage is enabled', async () => {
@@ -1177,7 +948,7 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              chatProfiles: [{
+              coverage: [{
                 botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
@@ -1186,7 +957,7 @@ describe('group inspection commands', () => {
         }),
         update: vi.fn(async () => ({}))
       },
-      chatProfile: {
+      unitCoverage: {
         findMany: vi.fn(async ({ where }: { where: { groupId?: string } }) =>
           where.groupId === 'community-group'
             ? [{ botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE } }]
@@ -1371,7 +1142,7 @@ describe('group inspection commands', () => {
     expect(db.groupRegistry.update).not.toHaveBeenCalled();
   });
 
-  it('discovers and auto-enrolls community children from the parent transport query', async () => {
+  it('discovers children from the parent transport without granting unit membership', async () => {
     const communityChatId = '120363111111111111@g.us';
     const audit = { record: vi.fn(async () => undefined) };
     const db = {
@@ -1400,7 +1171,7 @@ describe('group inspection commands', () => {
               displayName: 'Ops Community',
               enrollmentStatus: EnrollmentStatus.ENROLLED,
               managementMode: ManagementMode.MANAGE,
-              chatProfiles: [{
+              coverage: [{
                 botProfile: { id: 'scope-community', name: 'Ops', kind: BotProfileKind.GROUP_BUNDLE, memberCollection: true }
               }]
             };
@@ -1418,7 +1189,7 @@ describe('group inspection commands', () => {
           observedAt: new Date('2026-06-10T04:00:00.000Z')
         }))
       },
-      chatProfile: {
+      unitCoverage: {
         findMany: vi.fn(async () => []),
         upsert: vi.fn(async () => ({}))
       }
@@ -1443,12 +1214,7 @@ describe('group inspection commands', () => {
         rawJson: expect.objectContaining({ participantCount: 4 })
       })
     }));
-    expect(db.groupRegistry.update).toHaveBeenCalledWith({
-      where: { id: 'child-from-parent' },
-      data: {
-        enrollmentStatus: EnrollmentStatus.ENROLLED
-      }
-    });
+    expect(db.groupRegistry.update).not.toHaveBeenCalled();
   });
 });
 
@@ -1492,8 +1258,9 @@ function groupRecord(input: {
     managementMode: ManagementMode.OBSERVE,
     createdAt: new Date('2026-06-10T00:00:00.000Z'),
     updatedAt: new Date('2026-06-10T01:00:00.000Z'),
-    chatProfiles: [
+    coverage: [
       {
+        origin: 'ROOT',
         botProfile: {
           id: 'scope-1',
           name: 'Ops',

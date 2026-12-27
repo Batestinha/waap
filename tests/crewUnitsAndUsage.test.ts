@@ -4,12 +4,12 @@ import { profileUsage } from '../src/platform/governance/units/profileUsage';
 
 const crews = { version: 1, crews: [{ id: 'crew-1', employerBindingId: 'mag', createdAt: '', createdBy: 'op',
   workers: [{ bindingId: 'giz', duties: ['standby'], addedAt: '', addedBy: 'op' }] }] };
-const link = (botProfileId: string, name: string, directlyAttached: boolean) => ({ botProfileId, directlyAttached, botProfile: { name } });
+const link = (botProfileId: string, name: string, directlyAttached: boolean) => ({ botProfileId, origin: directlyAttached ? 'ROOT' : 'GOVERNOR_DERIVED', botProfile: { name } });
 const groups = [
-  { runtimeBindingId: 'mag', chatId: 'root@g.us', displayName: 'Walking club', standsAside: false, chatProfiles: [link('walk', 'Walking club', true)] },
-  { runtimeBindingId: 'mag', chatId: 'g1@g.us', displayName: 'Walkers 1', standsAside: false, chatProfiles: [link('walk', 'Walking club', false)] },
-  { runtimeBindingId: 'giz', chatId: 'g1@g.us', displayName: 'Walkers 1', standsAside: true, chatProfiles: [link('quiet', 'Quiet', true)] },
-  { runtimeBindingId: 'mag', chatId: 'chess@g.us', displayName: 'Chess', standsAside: false, chatProfiles: [link('chess', 'Chess', true)] }
+  { runtimeBindingId: 'mag', chatId: 'root@g.us', displayName: 'Walking club', standsAside: false, coverage: [link('walk', 'Walking club', true)] },
+  { runtimeBindingId: 'mag', chatId: 'g1@g.us', displayName: 'Walkers 1', standsAside: false, coverage: [link('walk', 'Walking club', false)] },
+  { runtimeBindingId: 'giz', chatId: 'g1@g.us', displayName: 'Walkers 1', standsAside: true, coverage: [link('quiet', 'Quiet', true)] },
+  { runtimeBindingId: 'mag', chatId: 'chess@g.us', displayName: 'Chess', standsAside: false, coverage: [link('chess', 'Chess', true)] }
 ];
 
 describe('crew units', () => {
@@ -41,10 +41,10 @@ describe('crew units', () => {
 describe('profile usage', () => {
   it('shows every bot that uses a profile, its groups and its private-only people', async () => {
     const db = {
-      chatProfile: { findMany: vi.fn(async () => [
-        { directlyAttached: false, inheritedFromCommunityGroupId: 'root', group: { runtimeBindingId: 'mag', chatId: 'g1@g.us', displayName: 'Walkers 1', enrollmentStatus: 'ENROLLED', standsAside: false } },
-        { directlyAttached: true, inheritedFromCommunityGroupId: null, group: { runtimeBindingId: 'giz', chatId: 'g1@g.us', displayName: 'Walkers 1', enrollmentStatus: 'ENROLLED', standsAside: true } }]) },
-      privateChatProfile: { groupBy: vi.fn(async () => [{ runtimeBindingId: 'giz', _count: { _all: 3 } }]) },
+      unitCoverage: { findMany: vi.fn(async () => [
+        { origin: 'GOVERNOR_DERIVED', group: { runtimeBindingId: 'mag', chatId: 'g1@g.us', displayName: 'Walkers 1', enrollmentStatus: 'ENROLLED', standsAside: false } },
+        { origin: 'DIRECT', group: { runtimeBindingId: 'giz', chatId: 'g1@g.us', displayName: 'Walkers 1', enrollmentStatus: 'ENROLLED', standsAside: true } }]) },
+      personalAccess: { groupBy: vi.fn(async () => [{ runtimeBindingId: 'giz', _count: { _all: 3 } }]) },
       runtimeBinding: { findMany: vi.fn(async () => [{ id: 'mag', displayName: null, account: { displayName: 'MAG' } }, { id: 'giz', displayName: 'GIZ', account: null }]) }
     };
     expect(await profileUsage(db as never, 'walk')).toEqual({ botProfileId: 'walk', bots: [

@@ -218,7 +218,7 @@ function ContextualExtensionPage(props: RoutedPageProps): ReactElement {
   </Space>;
 }
 
-type WorkUnit = import('../runtime/CrewRuleEditor').Directory['units']['managed'][number];
+type WorkUnit = import('../runtime/botLibrary').Directory['units']['managed'][number];
 type WorkItem = { key: string; label: string; source: string; href: string };
 
 export function UnitWork(props: RoutedPageProps & { unit: WorkUnit }) {

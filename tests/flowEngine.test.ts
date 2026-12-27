@@ -89,6 +89,33 @@ describe('flow step resolution', () => {
     expect(await liveInput.run(edited, () => f.engine.correctAnswer(message('2'), {}, next))).toBe(false);
   });
 
+  it('returns the localized validation error for an edit and keeps the original available for another edit', async () => {
+    const f = createChoiceFlowEngineFixture();
+    const reply = 'Não consegui interpretar a data.';
+    const flow: FlowDefinition = { ...definition, initialStepId: 'date', steps: {
+      ...definition.steps, date: { id: 'date', kind: 'text', prompt: 'Que dia?', nextStepId: 'menu',
+        resolveInput: ({ input, state }) => {
+          if (input === 'Quarta às 13h00') return { status: 'use-value', value: input };
+          if (input === '13h00') return { status: 'error', reply: 'Confirmar?',
+            state: { ...state, data: { ...state.data, pending: input } } };
+          return { status: 'error', reply };
+        } }
+    } };
+    await f.engine.startFlow({ definition: flow, message: message('/start') });
+    const first: LiveInput = { id: '1', token: 'first', route: 'consumed', actorId: f.session.identityId };
+    await liveInput.run(first, () => f.engine.handleFlowInput(message('???'), '???'));
+    const before = structuredClone(f.session.stateJson);
+    const correct = (text: string, previous: LiveInput) => liveInput.run({ ...first, token: text, previous },
+      () => f.engine.correctAnswer(message(text), {}, previous));
+    expect(await correct('Quarta às 25h00', first)).toEqual({ reply });
+    expect(await correct('13h00', first)).toBe(false);
+    expect(f.session.stateJson).toEqual(before);
+    expect(await correct('Quarta às 13h00', first)).toBe(true);
+    expect(f.session.stateJson.data.date).toBe('Quarta às 13h00');
+    expect(f.session.stateJson.currentStepId).toBe('menu');
+    expect(await correct('???', first)).toBe(false);
+  });
+
   it('replaces a typed choice while confirmation is pending without confirming it', async () => {
     const f = createChoiceFlowEngineFixture();
     await f.engine.startFlow({ definition, message: message('/start') });

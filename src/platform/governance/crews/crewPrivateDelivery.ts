@@ -75,8 +75,8 @@ export class CrewPrivateDelivery {
     const scope = guard?.unitId ?? payload.unitId;
     const authority = typeof scope === 'string' && this.options.db.unitAuthority
       ? await this.options.db.unitAuthority.findUnique({ where: { unitId: scope } }) : null;
-    if (authority && (!authority.crewId || !activeUnit(authority))) return undefined;
-    const workers = await this.shareWorkers(authority?.crewId ?? undefined);
+    if (!authority?.crewId || !activeUnit(authority)) return undefined;
+    const workers = await this.shareWorkers(authority.crewId);
     if (!workers.length) return undefined;
     const now = this.now();
     const employer = this.options.employer;
