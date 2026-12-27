@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client';
-import { serving } from '../units/authority';
+import { activeUnit, serving } from '../units/authority';
 import { ownGroupUnitId } from '../units/unitMembership';
 import type { TopologyCoverageProvider } from './topologyCoverage';
 
@@ -20,14 +20,15 @@ export async function crewChildCandidate(db: Prisma.TransactionClient, request: 
   if (!child || child.communityMetadata?.isCommunity || child.chatId === request.rootChatId) return;
   const current = await db.unitChat.findUnique({ where: { chatId: child.chatId },
     select: { unitId: true, origin: true, unit: { select: { kind: true, authority: { select: { unitId: true } } } } } });
-  // Only the automatic, unassigned single-group unit may be replaced.
-  if (!current || current.origin !== 'DIRECT' || current.unitId !== ownGroupUnitId(child.chatId)
-    || current.unit.kind !== 'GROUP' || current.unit.authority) return;
+  // New registry entries start without a UnitChat. If a link already exists, only
+  // the legacy unassigned single-group unit may be replaced by the Governor.
+  if (current && (current.origin !== 'DIRECT' || current.unitId !== ownGroupUnitId(child.chatId)
+    || current.unit.kind !== 'GROUP' || current.unit.authority)) return;
   const root = await db.unitChat.findUnique({ where: { chatId: request.rootChatId },
     select: { origin: true, unit: { select: { id: true, kind: true, rootChatId: true, name: true } } } });
   if (root?.origin !== 'ROOT' || root.unit.kind !== 'COMMUNITY' || root.unit.rootChatId !== request.rootChatId) return;
   const pool = await serving(db, root.unit.id);
-  if (!pool?.owner.crewId || !pool.members.some(m => m.bindingId === child.runtimeBindingId)) return;
+  if (!pool?.owner.crewId || !activeUnit(pool.owner) || !pool.members.some(m => m.bindingId === child.runtimeBindingId)) return;
   const managers = await db.groupRegistry.findMany({
     where: { chatId: request.rootChatId, enrollmentStatus: 'ENROLLED', standsAside: false, whatsAppDeparture: null,
       managementMode: 'MANAGE', topologyCoverageGrants: { some: { enabled: true } },

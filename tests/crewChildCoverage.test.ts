@@ -13,8 +13,8 @@ function setup() {
   const parent = { origin: 'ROOT', unit: { id: 'community', name: 'Community', kind: 'COMMUNITY', rootChatId: root.chatId } };
   const db = {
     groupRegistry: { findFirst: vi.fn(async () => child), findMany: vi.fn(async () => [root]), findUnique: vi.fn(async () => child), updateMany: vi.fn(async () => ({ count: 1 })) },
-    unitChat: { findUnique: vi.fn(async ({ where }) => where.chatId === child.chatId ? current : parent) },
-    unitAuthority: { findUnique: vi.fn(async () => ({ crewId: 'crew', defaultProfileId: 'shared-profile', specialists: [], revision: 1 })) },
+    unitChat: { findUnique: vi.fn(async ({ where }) => where.chatId === child.chatId ? current as typeof current | null : parent) },
+    unitAuthority: { findUnique: vi.fn(async () => ({ crewId: 'crew', state: 'ACTIVE', defaultProfileId: 'shared-profile', specialists: [], revision: 1 })) },
     bot: { findMany: vi.fn(async () => ['creator', 'manager'].map(id => ({ id, account: { runtimeBinding: { id } } }))) },
     groupCapabilitySnapshot: { findFirst: vi.fn(async () => null), create: vi.fn() }
   };
@@ -36,6 +36,29 @@ describe('community subgroup created by a different serving bot', () => {
     expect(f.db.groupRegistry.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       standsAside: false, whatsAppDeparture: null, communityMetadata: { linkedParentChatId: request.rootChatId, metadataSource: 'whatsmeow.GetGroupInfo' }
     }) }));
+  });
+  it('hands a newly enrolled, unassigned chat to the manager before the first join request', async () => {
+    const f = setup();
+    f.db.unitChat.findUnique.mockResolvedValueOnce(null);
+    const handoff = vi.fn(async () => {
+      f.db.unitChat.findUnique.mockResolvedValueOnce(null);
+      expect(await f.govern('manager')).toMatchObject({ pluginId: 'governor' });
+      f.current.unitId = 'community';
+    });
+    const groups = new GroupManager(f.db as never, {} as never, 'ac', 'creator', { requestChildCoverage: handoff });
+    await groups.prepareMembershipRequest(f.child.chatId, {
+      getGroupCapabilities: async () => ({ botIsMember: true, botIsAdmin: true, canApproveMembers: true })
+    } as never);
+    expect(handoff).toHaveBeenCalledWith('manager', request);
+    expect(f.decide).toHaveBeenCalledOnce();
+  });
+  it('never assigns an unowned child to a paused community', async () => {
+    const f = setup();
+    f.db.unitChat.findUnique.mockResolvedValueOnce(null);
+    const owner = await f.db.unitAuthority.findUnique();
+    f.db.unitAuthority.findUnique.mockResolvedValueOnce({ ...owner, state: 'PAUSED' });
+    expect(await f.govern('manager')).toBeUndefined();
+    expect(f.decide).not.toHaveBeenCalled();
   });
   it('rejects an unrelated creator, independent assignment, ambiguous manager or refused policy', async () => {
     const f = setup();
