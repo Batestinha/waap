@@ -3868,7 +3868,11 @@ async function main(): Promise<void> {
               if (!profileId || prior.actorId !== actorAddress.identityId) return;
               const notice = async () => {
                 if (actorMessage.context !== 'private') return;
-                const { locale } = await i18n.resolveLocale({ message: actorMessage, actor });
+                const session = prior.sessionId ? await prisma.flowSession.findFirst({
+                  where: { id: prior.sessionId, runtimeBindingId: config.RUNTIME_BINDING_ID, identityId: actorAddress.identityId },
+                  select: { unitId: true }
+                }) : null;
+                const { locale } = await i18n.resolveIdentityLocale(actorAddress.identityId, session?.unitId ?? undefined);
                 const suggestion = prior.namespace && ['edit', 'status'].map(name => '/' + prior.namespace + ' ' + name)
                   .find(text => router.listCommands().some(c => '/' + c.namespace + ' ' + c.subcommand === text));
                 const text = locale.startsWith('pt')
@@ -3878,7 +3882,12 @@ async function main(): Promise<void> {
               };
               const command = parseCommand(actorMessage.body);
               if (prior.sessionId && prior.route === 'consumed') {
-                if (command || !await flowEngine.correctAnswer(actorMessage, { actor }, prior)) return notice();
+                const correction = !command && await flowEngine.correctAnswer(actorMessage, { actor }, prior);
+                if (!correction) return notice();
+                if (correction !== true) {
+                  await transport.sendText(actorMessage.chatId, correction.reply);
+                  return;
+                }
                 tracked.sessionId = prior.sessionId;
                 tracked.replaced = true;
                 return;
