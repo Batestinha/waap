@@ -221,6 +221,7 @@ export interface PluginEventDispatcherDeps {
   databaseRegistryFactory?: ((plugin: BotPlugin) => PluginDatabaseRegistry | undefined) | undefined;
   services?: PluginServiceRegistryProvider | undefined;
   botCapabilitiesFor?: ((groupWid: string) => Promise<GroupCapabilities | undefined>) | undefined;
+  getGroupMetadataSnapshot?: NonNullable<PluginRuntimeContext['getGroupMetadataSnapshot']> | undefined;
   getGroupParticipants?: NonNullable<PluginRuntimeContext['getGroupParticipants']> | undefined;
   getGroupMembershipRequests?: NonNullable<PluginRuntimeContext['getGroupMembershipRequests']> | undefined;
   getUserProfileNames?: NonNullable<PluginRuntimeContext['getUserProfileNames']> | undefined;
@@ -1719,6 +1720,9 @@ export class PluginEventDispatcher {
           (await this.settings.resolveConfig(candidatePluginId, unitId, actorIdentityId)).config
       },
       ...(this.deps.botCapabilitiesFor ? { botCapabilitiesFor: this.deps.botCapabilitiesFor } : {}),
+      ...(plugin.manifest.kind === 'managed_group' && this.deps.getGroupMetadataSnapshot
+        ? { getGroupMetadataSnapshot: this.deps.getGroupMetadataSnapshot }
+        : {}),
       ...(this.deps.getGroupParticipants ? { getGroupParticipants: this.deps.getGroupParticipants } : {}),
       ...(this.deps.getGroupMembershipRequests ? { getGroupMembershipRequests: this.deps.getGroupMembershipRequests } : {}),
       ...(this.deps.getUserProfileNames ? { getUserProfileNames: this.deps.getUserProfileNames } : {}),

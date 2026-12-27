@@ -81,6 +81,21 @@ describe('PluginEventDispatcher', () => {
     expect(findUnique).toHaveBeenCalledTimes(2);
   });
 
+  it('provides fresh group metadata to managed group jobs only when supported', async () => {
+    const owner = 'fixture.events';
+    const fixture = plugin(owner, [], {});
+    const base = { plugins: [fixture], manager: managerMock({ enabled: { [owner]: true } }), actionExecutor: actionExecutorMock() };
+    const snapshot = { chatId: 'trip@g.us', source: 'whatsmeow.GetGroupInfo', raw: { description: 'Meeting point' } };
+    const getGroupMetadataSnapshot = vi.fn().mockResolvedValue(snapshot);
+    const dispatcher = dispatcherFor({ ...base, getGroupMetadataSnapshot });
+    await expect(dispatcher.runtimeContextForPlugin(owner).getGroupMetadataSnapshot?.(snapshot.chatId)).resolves.toBe(snapshot);
+    expect(getGroupMetadataSnapshot).toHaveBeenCalledWith(snapshot.chatId);
+    expect(dispatcherFor(base).runtimeContextForPlugin(owner).getGroupMetadataSnapshot).toBeUndefined();
+    const other = { ...fixture, manifest: { ...fixture.manifest, kind: 'bot' as const } };
+    expect(dispatcherFor({ ...base, plugins: [other], getGroupMetadataSnapshot })
+      .runtimeContextForPlugin(owner).getGroupMetadataSnapshot).toBeUndefined();
+  });
+
   it('gives hook and job contexts the operator’s bots, and leaves the method out where the host has none', async () => {
     const bots = [{ identityId: 'identity-a', wids: ['111@s.whatsapp.net', '9001@lid'], current: true, running: true }];
     const base = { plugins: [plugin('fixture.bots', [], {})], manager: managerMock({ enabled: { 'fixture.bots': true } }), actionExecutor: actionExecutorMock() };
@@ -1658,6 +1673,7 @@ function dispatcherFor(input: {
   releasePollSendReceipt?: ReturnType<typeof vi.fn> | undefined;
   deleteMessage?: ReturnType<typeof vi.fn> | undefined;
   messageAttachmentStore?: MessageAttachmentStore | undefined;
+  getGroupMetadataSnapshot?: ConstructorParameters<typeof PluginEventDispatcher>[0]['getGroupMetadataSnapshot'];
   getOperatorBots?: PluginGetOperatorBots | undefined;
   arrivalRequests?: ArrivalRequests | undefined;
   scopeResolver?: ReturnType<typeof scopeResolverMock> | undefined;
@@ -1694,6 +1710,7 @@ function dispatcherFor(input: {
       return identityAddressResolution(wid);
     },
     getCurrentBotWid: vi.fn().mockResolvedValue('bot@c.us'),
+    getGroupMetadataSnapshot: input.getGroupMetadataSnapshot,
     getOperatorBots: input.getOperatorBots,
     getAuthoritativeGroupParticipantSnapshot: vi.fn().mockResolvedValue({
       participants: [],

@@ -1850,6 +1850,7 @@ async function main(): Promise<void> {
     databaseRegistryFactory: databaseRegistryFor,
     services: pluginServiceRegistry,
     botCapabilitiesFor: (groupWid) => transport.getGroupCapabilities(groupWid),
+    getGroupMetadataSnapshot: groupWid => transport.getGroupMetadataSnapshot(groupWid, { requiredProviderId: 'whatsmeow' }),
     getGroupParticipants: pluginGroupParticipants,
     getGroupMembershipRequests: (groupWid) => {
       if (!transport.getGroupMembershipRequests) {

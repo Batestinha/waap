@@ -28,6 +28,7 @@ import type {
   CommunityGroupSuggestionRejectionResult,
   CreatedGroup,
   GroupCapabilities,
+  GroupMetadataSnapshot,
   GroupParticipant,
   GroupParticipantSnapshot,
   NormalizedMessage,
@@ -145,6 +146,7 @@ export interface PluginRuntimeContext {
   setConfig?(unitId: string, config: Record<string, unknown>): Promise<void>;
   catalog?: PluginRuntimeCatalog | undefined;
   botCapabilitiesFor?(groupWid: string): Promise<PluginGroupCapabilities | undefined>;
+  getGroupMetadataSnapshot?(groupWid: string): Promise<GroupMetadataSnapshot>;
   getGroupParticipants?(groupWid: string): Promise<GroupParticipant[]>;
   getGroupMembershipRequests?(groupWid: string): Promise<import('../../../../packages/plugin-sdk/src/transport').GroupMembershipRequest[]>;
   getIdentityProfilePicture?: ((identityId: string) => Promise<import('../../transport/transportTypes').ProfilePictureResult>) | undefined;
