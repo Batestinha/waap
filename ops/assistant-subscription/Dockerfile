@@ -8,7 +8,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends bubblewrap bsdutils ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && install -d -o node -g node -m 0700 /data \
-  && npm install -g @openai/codex@0.179.0 @anthropic-ai/claude-code@2.1.353
+  && npm install -g @openai/codex@0.180.0 @anthropic-ai/claude-code@2.1.358
 COPY server.mjs /app/server.mjs
 USER node
 ENV HOME=/tmp NODE_ENV=production DISABLE_AUTOUPDATER=1
