@@ -5,28 +5,24 @@ import type { TopomareRegistrationUnit } from './service';
 export async function configuredRegistrationUnits(input: {
   installationId?: string | undefined;
   pluginLoaded: boolean;
-  listProfiles(): Promise<Array<{ profileId: string; kind: string; name: string }>>;
-  actingChats: UnitResolver['actingChats'];
+  registrationChats(): ReturnType<UnitResolver['registrationChats']>;
   resolveConfig(profileId: string): Promise<unknown>;
 }): Promise<TopomareRegistrationUnit[]> {
   if (!input.installationId || !input.pluginLoaded) return [];
-  const profiles = new Map((await input.listProfiles())
-    .filter(profile => profile.kind !== 'GLOBAL').map(profile => [profile.profileId, profile]));
-  const chats = (await input.actingChats()).sort((a, b) => Number(b.isUnitRoot) - Number(a.isUnitRoot));
+  const chats = (await input.registrationChats()).sort((a, b) => Number(b.isUnitRoot) - Number(a.isUnitRoot));
   const checkedProfiles = new Map<string, boolean>();
   const units = new Map<string, TopomareRegistrationUnit>();
   for (const chat of chats) {
-    const profile = profiles.get(chat.botProfileId);
-    if (!profile || !chat.unitId || units.has(chat.unitId)) continue;
-    if (!checkedProfiles.has(profile.profileId)) {
-      const config = await input.resolveConfig(profile.profileId) as Record<string, unknown> | null;
-      checkedProfiles.set(profile.profileId, config?.enabled === true && config.websiteAccountAccess === true);
+    if (!chat.unitId || units.has(chat.unitId)) continue;
+    if (!checkedProfiles.has(chat.botProfileId)) {
+      const config = await input.resolveConfig(chat.botProfileId) as Record<string, unknown> | null;
+      checkedProfiles.set(chat.botProfileId, config?.enabled === true && config.websiteAccountAccess === true);
     }
-    if (checkedProfiles.get(profile.profileId)) {
+    if (checkedProfiles.get(chat.botProfileId)) {
       units.set(chat.unitId, {
         installationId: input.installationId,
         unitId: chat.unitId,
-        label: chat.unitName ?? profile.name
+        label: chat.unitName
       });
     }
   }
