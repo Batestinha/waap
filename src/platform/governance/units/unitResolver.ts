@@ -1,7 +1,7 @@
 import { activeUnit, serving, type AuthorityReader } from './authority';
 import { resolveRuntimeBindingId } from '../../tenancy/accountTenant';
 import { currentUnitClockContext } from '../scopes/unitClockContext';
-import { type PrismaClient } from '@prisma/client';
+import { type Prisma, type PrismaClient } from '@prisma/client';
 
 type ResolverDb = AuthorityReader & Pick<PrismaClient, 'groupRegistry' | 'unitChat' | 'unit' | 'unitCoverage'>;
 
@@ -40,7 +40,20 @@ export class UnitResolver {
   }
 
   async actingChats(runtimeBindingId: string = this.runtimeBindingId) {
-    const rows = await this.db.unitCoverage.findMany({ where: { group: { runtimeBindingId } },
+    return this.loadActingChats({ group: { runtimeBindingId } });
+  }
+
+  /** Registration only uses active group coverage. A private profile alone cannot add a unit. */
+  async registrationChats(pluginId: string) {
+    if (!pluginId || !this.runtimeBindingId) return [];
+    return this.loadActingChats({
+      group: { runtimeBindingId: this.runtimeBindingId, enrollmentStatus: 'ENROLLED', standsAside: false },
+      botProfile: { kind: { not: 'GLOBAL' }, pluginInstances: { some: { pluginId, enabled: true } } }
+    });
+  }
+
+  private async loadActingChats(where: Prisma.UnitCoverageWhereInput) {
+    const rows = await this.db.unitCoverage.findMany({ where,
       select: { unitId: true, botProfileId: true, rootChatId: true, unit: { select: { name: true } },
         group: { select: { chatId: true } } }, orderBy: { group: { chatId: 'asc' } } });
     return rows.map(({ unitId, botProfileId, rootChatId, unit, group }) => ({
