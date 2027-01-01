@@ -133,7 +133,7 @@
   "schemaVersion": 1,
   "sourceHashes": {
     "package-lock.json": "dda5771b41b44fadf52fa69d3b8c2f0c2dcfc9d3a52d0c5d72aa8fc51811efa0",
-    "package.json": "32dce7b93c3c145c4aa1d8d7b1eb1a81832d9c6f8c269ee7606685be6a7d02cf",
+    "package.json": "2fdede096dfd0c482a63d4036b6a5dbd893830cf7a2b949eb8b61dd56063091a",
     "packages/plugin-sdk/package-lock.json": "5fae049ad984d500411a1974cfe2a94f5f777c8cc361b2914c6bf9d5f42a5d9d",
     "packages/plugin-sdk/package.json": "423765ed8e97c133104163b8545fb2932bb96c0917caf4b2993d662860ebb2e1",
     "src/platform/transport/whatsmeow/go.mod": "df804a409ef3bb24495e97570541d76f870315c8f57e70ce01928ded310932ff",
