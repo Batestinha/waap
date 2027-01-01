@@ -4307,7 +4307,7 @@ button.conversation-preview-message {
 .plugin-section-bar > button, .message-search-row > button { min-inline-size: 40px; min-block-size: 40px; }
 .settings-jump { position: sticky; inset-block-start: 0; background: var(--console-bg); z-index: 2; padding-block: 4px; }
 .plugin-config-rows [id^="control-"] { scroll-margin-block-start: 68px; }
-.plugin-config-rows [id^="control-"]:focus { outline: 2px solid var(--console-accent); outline-offset: 2px; }
+.plugin-config-rows [id^="control-"]:focus-visible { outline: 2px solid var(--console-accent); outline-offset: 2px; }
 @media (max-width: 760px) {
   .plugin-config-page > .m-page, .plugin-config-editor { gap: 8px !important; }
   .plugin-section-bar > button, .message-search-row > button { min-inline-size: 44px; min-block-size: 44px; }
