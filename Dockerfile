@@ -140,7 +140,8 @@ COPY --from=whatsmeow-daemon /out/wabp-lifecycle-broker /usr/local/bin/wabp-life
 COPY --from=whatsmeow-daemon /out/wabp-crew-relay /usr/local/bin/wabp-crew-relay
 COPY --from=whatsmeow-daemon /out/compatibility/ /usr/local/lib/wabp-compatibility/
 
-RUN npm run prisma:generate \
+RUN node scripts/console-component.cjs contract --root /app \
+  && npm run prisma:generate \
   && npm run contracts:verify \
   && npm run plugin-sdk:build \
   && NODE_OPTIONS=--max-old-space-size=1024 npm run operator-console:build \

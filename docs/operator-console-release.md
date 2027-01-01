@@ -16,7 +16,7 @@ unchanged:
 | `plugins` | The plugin SDK, the module loader, the plugin runtime and the console's plugin services. |
 
 `ops/release/console-component.json` lists the files behind each contract. It also lists what the console
-owns, and the shared files: console files the bots load too.
+owns and which console files the bots load too. When moving or deleting a file, update its contract entry in the same commit. The core Dockerfile runs `node scripts/console-component.cjs contract --root /app` before compilation so an incomplete image cannot become the base for console releases.
 
 ## Shared appearance release
 
