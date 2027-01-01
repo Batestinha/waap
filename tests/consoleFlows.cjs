@@ -248,6 +248,11 @@ async function run(browser,width,lang){
     if(/^(index.html|(?:assets\/index-[\w-]+|main)\.(js|css)|assets\/[\w-]+\.ttf|manifest.json|icons\/[\w.-]+)$/.test(f)&&fs.existsSync(dir+'/'+f))
       return req.respond({contentType:({'html':'text/html','js':'text/javascript','css':'text/css','svg':'image/svg+xml','ttf':'font/ttf'})[f.split('.').pop()],body:fs.readFileSync(dir+'/'+f)});
     let payload=fixtures[key];
+    if (f === 'api/v1/operator-console/units' && (process.env.SWITCHER || process.env.PAGE_COMMANDS || process.env.LAYOUT_AUDIT)) {
+      const units = bots.map((bot, i) => ({ id: 'group-' + i, name: bot.label + ' club', kind: 'GROUP',
+        owner: bot.label, bindings:[bot.runtimeBindingId], crewId:bot.runtimeBindingId, unread:0 }));
+      payload = { selected:url.searchParams.get('selected') || units[0].id, units, matches:[], elsewhere:0 };
+    }
     let status=200;
     if(process.env.LAYOUT_AUDIT && f==='api/v1/dovecote/inventory') payload={numbers:[
       {id:'sample1',number:'+10000000001',label:'Service line',accountId:null,onCard:true,lifecycle:'active'}
@@ -391,7 +396,8 @@ async function run(browser,width,lang){
   };
   if (process.env.PAGE_COMMANDS) {
     for (const [route, label] of [
-      ['/installation/language-packs?runtimeBindingId=b0', 'Create a language pack'],
+      ['/crews', 'Create Bot…'],
+      ['/fleet/crews', 'Create Crew…'],
       ['/whatsapp-accounts-providers', 'Connect account'],
       [installedPluginsPath + '?view=sources', 'Add plugin source'],
       ['/chats?inbox=list', 'New chat'],
@@ -399,7 +405,7 @@ async function run(browser,width,lang){
     ]) {
       await go(route);
       await checkPageAction(label);
-      if (label === 'New chat') await checkPageAction('Sync chats and contacts');
+      if (label === 'New chat') assert(await page.$('.workspace-scope .operator-context-switcher'));
       if (label === 'Attention options') await checkPageAction('Refresh');
       if (shots) await page.screenshot({path: shots + '/commands-' + label.replaceAll(' ', '-') + '-' + width + '.png'});
       if (label !== 'Attention options') {
@@ -431,7 +437,7 @@ async function run(browser,width,lang){
     const previous=await page.$eval('#pool-10whatsapp1',el=>el.innerText);
     assert(previous.includes('Moved to WhatsApp Business') && !previous.includes('Birch'));
     assert.equal(await page.$('#pool-10whatsapp1 button'),null);
-    assert(await page.$('#pool-10business1 button'));
+    assert(await page.$('#pool-10business1 a[href*="account=a1"]'));
     await checkPageAction('Connect account');
     await checkPageAction('Refresh status');
     assert(await page.$eval(windowHeader, h => !h.querySelector('[role=tablist], [role=radiogroup], [role=combobox]')));
@@ -463,10 +469,12 @@ async function run(browser,width,lang){
     await change('Overview');
     await go(poolPath+'?slot=0whatsapp1');
     assert(await page.$('#pool-0whatsapp1 .selected'));
-    await page.focus('#pool-0whatsapp1 button');
+    await page.focus('#pool-0whatsapp1 a');
     await page.keyboard.press('Enter');
     await wait();
-    assert.equal(new URL(page.url()).searchParams.get('tab'),'primary');
+    assert.equal(new URL(page.url()).searchParams.get('tab'),'overview');
+    assert.equal(new URL(page.url()).searchParams.get('account'),'a0');
+    await page.click('.account-connections a[href*="tab=primary"]');
     const sections='.account-settings-workspace .m-panel-tabs';
     await page.waitForSelector(sections+' [role=radio][aria-checked=true]',{visible:true,timeout:4000});
     await snapshot('account-panels');
@@ -518,7 +526,7 @@ async function run(browser,width,lang){
     return;
   }
   if (process.env.SWITCHER) {
-    // Two independent crews make the context switcher available. One crew is a static label.
+    // Two independent units and remote bots exercise both switchers.
     for(const bot of bots) delete bot.crew;
     fixtures.status = {...fixtures.status,state:'stopped',settings:{overlayEnabled:true,defaultMode:'view_only'}};
     fixtures.appearance.desktop.theme='dark';
@@ -549,7 +557,7 @@ async function run(browser,width,lang){
       assert(Math.abs(bounds[0]-bounds[1])<=1 && bounds[2] && bounds[3],JSON.stringify(bounds));
     }
     await click(trigger);
-    await snap('crews');
+    await snap('units');
     assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),2);
     await page.type(picker+' input','Birch');
     assert.equal(await page.$$(picker+' .context-choice').then(rows=>rows.length),1);
@@ -584,16 +592,17 @@ async function run(browser,width,lang){
     assert.match(await page.$eval(launch,el=>el.innerText),/Birch/, 'Remote remembers the selected crew');
     if (!phone) {
       await go('/operations/work');
-      assert.match(await page.$eval(trigger,el=>el.getAttribute('aria-label')),/Switch Bot/);
+      assert.match(await page.$eval(trigger,el=>el.getAttribute('aria-label')),/Switch Management Unit/);
       await click(trigger);
-      await snap('account');
+      await snap('management-unit');
+      const remoteBefore = await page.$eval(launch, el=>el.innerText);
       await page.type(picker+' input','missing');
-      assert.match(await page.$eval(picker,el=>el.innerText),/Nothing matches/);
+      assert.match(await page.$eval(picker,el=>el.innerText),/No matching units/);
       await closePicker();
       await click(trigger);
       await click('.context-choice:last-child');
       assert.match(await page.$eval(trigger,el=>el.innerText),/Birch/);
-      assert.match(await page.$eval(launch,el=>el.innerText),/Birch/);
+      assert.equal(await page.$eval(launch,el=>el.innerText),remoteBefore,'Choosing a unit keeps the remote bot');
     }
     assert.deepEqual(errors,[]);
     await browserContext.close();
@@ -609,6 +618,13 @@ async function run(browser,width,lang){
         '/whatsapp-accounts-providers', '/ai-routing', '/scopes', installedPluginsPath]) {
         await go(path);
         await page.evaluate(() => document.fonts.ready);
+        if (width < 992) {
+          assert.equal(await page.$('#operator-sidebar'), null);
+          const bottom = await page.$eval('.operator-phone-app-bar', el => el.getBoundingClientRect().bottom);
+          if (previous !== undefined) assert.equal(bottom, previous, path + ' moved the phone header');
+          previous = bottom;
+          continue;
+        }
         const [sidebar, main] = await page.evaluate(() =>
           ['#operator-sidebar', '[data-workspace-area=main]'].map(parent =>
             document.querySelector(parent + ' > [data-ui=adwaita-headerbar]').getBoundingClientRect().bottom));
@@ -676,7 +692,7 @@ async function run(browser,width,lang){
     await click('.plugin-get-actions button');
     await see(dialog);
     await snap('install');
-    assert.match(await page.$eval(dialog, node => node.innerText), /restart affected bots/);
+    assert.match(await page.$eval(dialog, node => node.innerText), /Affected bots may restart/);
     await escape();
     assert.equal(await page.$(dialog), null);
     await click('.plugin-product summary');
@@ -1010,7 +1026,7 @@ async function run(browser,width,lang){
       return page.evaluate(()=>document.body.innerText);
     };
     await go('/bots/units');
-    assert.match(await screen('managed'),/1 profile · Complete/);
+    assert.match(await screen('managed'),/1 profile · Covered/);
     await page.click('[aria-label="Filters"]');
     await page.waitForSelector('[aria-label="Serving bot"]',{visible:true});
     await screen('filters');
@@ -1022,7 +1038,10 @@ async function run(browser,width,lang){
     await clickText('Assign…');
     assert.match(await screen('assign-one'),/Assign Meetup · 0@g.us/);
     await cancel();
-    await page.click('[aria-label="Create Personal Unit…"]');
+    await page.click('[aria-label="Create management unit"]');
+    await page.click('[aria-label="New unit type"]');
+    await page.waitForSelector('[role=option]',{visible:true});
+    await page.locator('[role=option] ::-p-text(Personal)').click();
     await page.waitForSelector('input[aria-label="Verified identity ID"]',{visible:true});
     await screen('personal');
     await cancel();
@@ -1042,10 +1061,13 @@ async function run(browser,width,lang){
     await go('/crews');
     assert.match(await screen('by-bot'),/1 legacy voice awaits migration review/);
     assert.equal(await page.$eval('.roster-identities .pref-error',e=>e.textContent), 'Stopped');
-    await clickText('By Crew');
-    await page.click('.roster-crew summary');
+    await go('/fleet/crews');
+    await page.waitForSelector('.roster-crew a',{visible:true});
+    await page.click('.roster-crew a');
+    await page.waitForSelector('a[href*="unitId=riverside"]',{visible:true});
     assert.match(await screen('by-crew'),/Riverside club/);
-    await clickText('Create Bot…');
+    await go('/crews');
+    await page.click('[data-primary-action]');
     await page.waitForSelector('input[aria-label="Bot name"]',{visible:true});
     await screen('new-bot');
     await cancel();
@@ -1095,7 +1117,7 @@ async function run(browser,width,lang){
     assert.match(health,/Also Happening Now[\s\S]*Workflows are stalled/);
     assert.doesNotMatch(health,/Bot runtime is stopped|2 of 2 connected/);
     assert.match(health,/Incomplete status · 1 reported · 0 running/);
-    await labelsFit(['Queues']);
+    await labelsFit(['Attention','History']);
     if (phone) assert(await page.$eval('.diagnostics-list .m-row:has(.m-row-trailing)',row=>{
       const text=row.querySelector('.m-row-subtitle').getBoundingClientRect();
       return text.width>200 && text.bottom<=row.querySelector('.m-row-trailing').getBoundingClientRect().top;
@@ -1147,7 +1169,7 @@ async function run(browser,width,lang){
     // The old page opens the Replies tab of the profile, inside its unit.
     assert.equal(new URL(page.url()).searchParams.get('scopeTab'),'replies');
     assert.equal(await page.$('[role=tabpanel] [role=tablist]'),null);
-    assert.equal(await page.$eval('.profile-sections [role=combobox][aria-label="Profile section"]',el=>el.innerText.trim()),'Replies');
+    assert.equal(await page.$eval('.profile-sections [role=tab][aria-selected=true], .profile-sections [role=combobox][aria-label="Profile section"]',el=>el.innerText.trim()),'Replies');
     await page.$eval('.profile-reply-preview strong',el=>el.scrollIntoView({block:'center'}));
     assert(await page.$eval('.profile-reply-preview strong',el=>{
       const r=el.getBoundingClientRect();
@@ -1169,16 +1191,16 @@ async function run(browser,width,lang){
     await visible('.account-number-choice');
     assert(await page.$eval('.account-number-choice',el=>el.closest('.m-section').getBoundingClientRect().top-
       document.querySelector('.account-directory').getBoundingClientRect().bottom>=16));
-    await go('/installation/language-packs?runtimeBindingId=b0');
-    await shot('languages');
-    await visible('.language-page [role=switch]');
-    assert(await page.$eval('.language-page [role=switch]',el=>{
-      const title=el.closest('.m-row').querySelector('.m-row-heading').getBoundingClientRect();
-      const sw=el.getBoundingClientRect();
-      return sw.left>=title.right-1 && sw.top<title.bottom;
-    }));
+    await go('/crews?botId=b0');
+    await visible('[data-ui=fleet-map]');
+    await shot('bot-map');
+    assert.equal(await page.$$eval('.fleet-node', nodes => nodes.length), 3);
+    await page.click('[data-ui=fleet-map] a[href*="account=a0"]');
+    await visible('.account-connections');
+    assert.equal(new URL(page.url()).searchParams.get('account'), 'a0');
+    await shot('account-map');
     await go('/chats?inbox=list');
-    await checkPageAction('Sync chats and contacts');
+    await checkPageAction('New chat');
     assert.deepEqual(errors,[]);
     await browserContext.close();
     return;
