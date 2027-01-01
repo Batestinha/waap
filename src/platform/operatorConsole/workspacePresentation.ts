@@ -4,16 +4,15 @@ const workspaces = {
   // USER 12-18: the default order. Operators rearrange it for themselves; their order is kept per account (workspaceOrder.ts).
   operations: { id: 'operations', label: 'Operations', icon: 'activity', order: 10 },
   whatsapp: { id: 'whatsapp', label: 'Management Units', icon: 'units', order: 20 },
-  bots: { id: 'bots', label: 'Bots', icon: 'bot', order: 30 },
+  fleet: { id: 'fleet', label: 'Fleet', icon: 'bot', order: 30 },
   nativeUi: { id: 'native-ui', label: 'WhatsApp Remote', icon: 'whatsapp', order: 50 },
   plugins: { id: 'plugins', label: 'Plugins', icon: 'plugins', order: 60 },
-  accounts: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts', icon: 'devices', order: 40 },
   ai: { id: 'ai', label: 'AI', icon: 'ai-routing', order: 70 }
 } satisfies Record<string, OperatorConsoleNavGroup>;
 
 const pages: Record<string, { workspace: keyof typeof workspaces; label: string; order: number; home?: boolean }> = {
-  'whatsapp-accounts-providers': { workspace: 'accounts', label: 'Accounts', order: 1 },
-  'container-runtime': { workspace: 'accounts', label: 'Runtime', order: 2 },
+  'whatsapp-accounts-providers': { workspace: 'fleet', label: 'Accounts', order: 3 },
+  'container-runtime': { workspace: 'fleet', label: 'Runtime', order: 2 },
   'whatsapp-web': { workspace: 'nativeUi', label: 'WhatsApp Remote', order: 3, home: false },
   'crew-chats': { workspace: 'whatsapp', label: 'Chat details', order: 9 },
   'chat-archive': { workspace: 'whatsapp', label: 'Chats', order: 10 },
@@ -23,13 +22,13 @@ const pages: Record<string, { workspace: keyof typeof workspaces; label: string;
   'plugin-catalog': { workspace: 'plugins', label: 'Store', order: 20 },
   'installed-plugins': { workspace: 'plugins', label: 'Installed', order: 30 },
   'ai-routing': { workspace: 'ai', label: 'AI', order: 31.5 },
-  'platform-messages': { workspace: 'accounts', label: 'Bot defaults', order: 32 },
+  'platform-messages': { workspace: 'fleet', label: 'Bot defaults', order: 32 },
   scopes: { workspace: 'whatsapp', label: 'Manage', order: 24 },
-  crews: { workspace: 'bots', label: 'Roster', order: 1 },
+  crews: { workspace: 'fleet', label: 'Bots', order: 1 },
   'operator-history': { workspace: 'operations', label: 'History', order: 41 },
   'operator-notifications': { workspace: 'operations', label: 'Attention', order: 40, home: true },
-  'primary-device': { workspace: 'accounts', label: 'Device Pool', order: 41.5 },
-  dovecote: { workspace: 'accounts', label: 'Numbers', order: 41.6 }
+  'primary-device': { workspace: 'fleet', label: 'Devices', order: 4 },
+  dovecote: { workspace: 'fleet', label: 'Numbers', order: 5 }
 };
 
 /** Runtime is a tab of each account; its old page redirects there. */
@@ -48,7 +47,8 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
       order: presentation.order, defaultPage: presentation.home ?? false,
       ...(page.id === 'operator-notifications' ? { title: 'Attention', description: 'Unresolved problems and the next action for each, with the health of the bots, their connections, the database and plugins.' } : {}),
       ...(['crew-chats', 'units', 'access-permissions', 'scopes', 'groups'].includes(page.id) ? { contextPicker: 'unit' as const } : {}),
-      ...(page.id === 'crews' ? { title: 'Bots', description: 'Crew membership, availability and profile coverage.' } : {}),
+      ...(page.id === 'crews' ? { title: 'Bots', description: 'Bot identities, runtime and responsibilities.',
+        rendererOptions: { ...page.rendererOptions, directory: 'bots' } } : {}),
       ...(page.id === 'dovecote' ? { title: 'Numbers' } : {}),
       ...(page.id === 'dovecote' && page.navHidden ? { navParentId: 'whatsapp-accounts-providers' } : {}),
       ...(['crew-chats','units','access-permissions','groups','container-runtime'].includes(page.id) ? { navHidden: true } : {}),
@@ -60,7 +60,7 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
         { path: '/bots/units' }, { path: '/operations/work', search: '?tab=work' },{ path: '/settings/bot-profiles' }, ...(page.routeAliases ?? []), { path: page.path }, { path: '/settings/shared-settings' },
         // A profile's replies are a tab of its editor; their old pages open it there.
         { path: '/bots/profile-replies', search: '?scopeTab=replies' }, { path: '/runtime/messages', search: '?scopeTab=replies' }], description: 'Manage responsibility, profiles, coverage and contact policies.' } : {}),
-      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'Accounts & Devices', navLabel: 'Accounts',
+      ...(page.id === 'whatsapp-accounts-providers' ? { title: 'WhatsApp Accounts', navLabel: 'Accounts',
         description: 'WhatsApp numbers, their primary devices and linked devices.', navHidden: false, runtimeContext: 'hidden',
         accountNavigation: { label: 'Accounts', connectLabel: 'Connect account', settingsLabel: 'Account details', icon: 'qr-code', tabs: [
           { id: 'telephony', label: 'Telephony', icon: 'whatsapp' },
@@ -75,6 +75,11 @@ export function workspacePresentation(module: OperatorConsoleModuleManifest): Op
           conversationPanels: [{ id: 'chat', label: 'Chat', targets: ['personal', 'group', 'community'] }, { id: 'settings', label: 'Settings', targets: ['personal', 'group', 'community'] }] } } : {}),
     } satisfies OperatorConsolePageDescriptor;
   });
+  // Both directories share the roster's permission and actions. Its historical URL remains the bot entry point.
+  const roster = presented.find(page => page.id === 'crews');
+  if (roster) presented.push({ ...roster, id: 'fleet-crews', title: 'Crews', navLabel: 'Crews', order: 2,
+    path: '/fleet/crews', routeAliases: [], description: 'Members, duties, handovers and unit coverage.',
+    rendererOptions: { ...roster.rendererOptions, directory: 'crews' } });
   const archive=presented.find(page => page.id === 'chat-archive');
   for (const page of presented) if(page.id === 'access-permissions') {
     page.renderer='crewChats'; page.title='People'; page.description='Contacts and private conversations in the selected management unit.'; page.rendererOptions={directory:'people'};

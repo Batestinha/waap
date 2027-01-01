@@ -7,6 +7,11 @@ const bots = { id: 'bots', label: 'Bots', order: 20 };
 const pages = [platform, bots, chats, platform];
 
 describe('workspace order', () => {
+  it('uses the earliest saved position of the merged fleet workspaces', () => {
+    const fleet = { id: 'fleet', label: 'Fleet', order: 30 };
+    expect(orderedWorkspaces([chats, fleet], ['accounts', 'whatsapp', 'bots'])).toEqual([fleet, chats]);
+    expect(orderedWorkspaces([chats, fleet], ['whatsapp', 'bots', 'accounts'])).toEqual([chats, fleet]);
+  });
   it('uses the manifest order once per workspace on first use and reset', () => {
     for (const empty of [null, [], 'invalid', {}, [false, 0]]) {
       expect(orderedWorkspaces(pages, empty)).toEqual([chats, bots, platform]);

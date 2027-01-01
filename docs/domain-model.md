@@ -35,11 +35,15 @@ the roster shows the failure and offers a retry.
 
 ## Bots and units in the console
 
-**Bots → Roster** shows each bot once in **By bot**, or under each crew
-it belongs to in **By crew**. Crew duties such as standby and private
-delivery are independent of a bot's role in any particular unit.
+**Fleet → Bots** shows each bot once. **Crews** shows each crew and its
+members, including bots that serve more than one crew. Standby and private
+delivery duties are independent of a bot's role in any particular unit.
+**Accounts** shows senders, including spares. **Devices** shows the shared
+primary device, Android users and app slots. **Numbers** manages telephony.
+Follow the connection map to inspect a bot's assigned account or primary
+registration. Stopping a bot does not release the account.
 
-**Bots → Units** lists managed and unassigned communities and groups.
+**Management Units → Manage** lists managed and unassigned communities and groups.
 Create [Service, Shared and Personal units](unit-authority.md#independent-units) explicitly. Each bot has a dedicated unit for
 background tasks and optional self-chat commands. Ordinary notes require
 separate plugin consent.

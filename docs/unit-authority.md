@@ -34,7 +34,7 @@ readers on the contracted database.
 
 ## Independent units
 
-From **Bots → Management Units**, choose **Create management unit**. Give the
+From **Management Units → Manage**, choose **Create management unit**. Give the
 unit a name and assign a crew or one bot. A **Service** represents a public
 or private offering. A **Shared** unit represents a team, organisation or
 project. Both can work without a WhatsApp group and start as private drafts.

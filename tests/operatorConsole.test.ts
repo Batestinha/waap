@@ -290,8 +290,10 @@ describe('operator console', () => {
     expect(operationsTabs.find(page => page.id === 'work-queues')).toBeUndefined();
     expect(operationsTabs.map(page => page.navLabel)).toEqual(['Attention', 'History']);
     const withDevices = new OperatorConsoleModuleRegistry(createDefaultOperatorConsoleModules({ primaryDevice: true, dovecote: true })).manifest(config)
-      .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden);
-    expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Device Pool' });
+      .modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'fleet' && !page.navHidden);
+    expect(withDevices.sort((a,b) => a.order - b.order).map(page => page.navLabel)).toEqual(['Bots','Crews','Accounts','Devices','Numbers']);
+    expect(withDevices.find(page => page.id === 'fleet-crews')).toMatchObject({ renderer: 'crews', permission: 'bot.runtime.manage', path: '/fleet/crews' });
+    expect(withDevices.find(page => page.id === 'primary-device')).toMatchObject({ renderer: 'primaryDevice', navLabel: 'Devices' });
     expect(withDevices.find(page => page.id === 'dovecote')).toMatchObject({ renderer: 'dovecote', navLabel: 'Numbers' });
     expect(withDevices.find(page => page.id === 'dovecote')?.navParentId).toBeUndefined();
     expect(manifest.modules.flatMap((module) => module.pages).map((page) => page.id)).toEqual([
@@ -308,6 +310,7 @@ describe('operator console', () => {
       'crew-chats',
       'units',
       'crews',
+      'fleet-crews',
       'groups',
       'access-permissions',
       'plugin-catalog',
@@ -326,8 +329,8 @@ describe('operator console', () => {
         { id: 'settings', label: 'Settings', targets: ['personal', 'group', 'community'] }
       ] }
     });
-    expect(settingsPages.filter(page => page.workspace?.id === 'bots' && !page.navHidden).map(page => page.navLabel).sort())
-      .toEqual(['Roster']);
+    expect(settingsPages.filter(page => page.workspace?.id === 'fleet' && !page.navHidden).map(page => page.navLabel).sort())
+      .toEqual(['Accounts', 'Bots', 'Crews']);
     const routes = settingsPages.flatMap(page => [page.path, ...(page.routeAliases ?? []).map(alias => alias.path)]);
     for (const removed of [
       '/accounts/pacing', '/platform/pacing', '/accounts/message-formats', '/platform/message-formats',
@@ -399,7 +402,7 @@ describe('operator console', () => {
       .sort((a, b) => a.order - b.order);
     expect(workspaces.find((group) => group.id === 'whatsapp')?.icon).toBe('units');
     expect([...new Set(workspaces.map(group => group.label))]).toEqual([
-      'Operations', 'Management Units', 'Bots', 'Accounts & Devices', 'WhatsApp Remote', 'Plugins', 'AI'
+      'Operations', 'Management Units', 'Fleet', 'WhatsApp Remote', 'Plugins', 'AI'
     ]);
     expect(settingsPages.filter(page => page.navParentId).map(page => [page.id, page.navParentId])).toEqual([
       ['dovecote', 'whatsapp-accounts-providers']
@@ -422,19 +425,19 @@ describe('operator console', () => {
       expect.objectContaining({ id: 'official.community-permanent-member-tag.applyScope' })
     ]));
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'whatsapp-accounts-providers')).toMatchObject({
-      title: 'Accounts & Devices',
+      title: 'WhatsApp Accounts',
       navHidden: false,
       accountNavigation: { label: 'Accounts', connectLabel: 'Connect account' },
       apiPath: '/api/v1/accounts',
       renderer: 'whatsAppAccountsProviders',
       rendererOptions: { mode: 'sessions' },
       path: '/platform/whatsapp-accounts-providers',
-      workspace: {label:'Accounts & Devices'},
+      workspace: {label:'Fleet'},
       defaultPage:false,
       refreshIntervalMs: 5000
     });
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'crews')).toMatchObject({
-      title: 'Bots', navLabel: 'Roster', workspace: { id: 'bots' }, path: '/bot/crews',
+      title: 'Bots', navLabel: 'Bots', workspace: { id: 'fleet' }, path: '/bot/crews',
       apiPath: '/api/v1/bots', permission: 'bot.runtime.manage', runtimeContext: 'hidden',
       routeAliases: [{ path: '/bots/settings' }]
     });
@@ -445,7 +448,7 @@ describe('operator console', () => {
     expect(manifest.modules.flatMap((module) => module.pages).find((page) => page.id === 'units')).toMatchObject({
       renderer: 'units', workspace: { id: 'whatsapp' }, path: '/crew/communities'
     });
-    expect(manifest.modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'accounts' && !page.navHidden)
+    expect(manifest.modules.flatMap(module => module.pages).filter(page => page.workspace?.id === 'fleet' && !page.navHidden)
       .map(page => page.id)).toContain('whatsapp-accounts-providers');
     const pageIds = manifest.modules.flatMap(module => module.pages.map(page => page.id));
     expect(pageIds).not.toContain('group-control-traffic');
@@ -3063,7 +3066,7 @@ describe('operator console', () => {
     const pages = manifest.modules.flatMap(module => module.pages);
     const accountPage = pages.find(page => page.accountNavigation)!;
     expect(accountPage).toMatchObject({
-      workspace: { id: 'accounts', label: 'Accounts & Devices', mobileLabel: 'Accounts' },
+      workspace: { id: 'fleet', label: 'Fleet' },
       accountNavigation: { label: 'Accounts' },
     });
     expect(routeForPage(accountPage)).toBe('/platform/whatsapp-accounts-providers');
