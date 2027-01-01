@@ -2,12 +2,12 @@ import { useFeedback } from "#ui";
 import { Alert, Button, ConfirmAction, Space } from '#ui';
 import { errorMessage } from '../../api/client';
 import { Section, SettingRow } from '../../components/modern';
-import { postBot, useBotLibrary } from './botLibrary';
+import { postBot, type Directory } from './botLibrary';
 import { activeNotices, noticeText } from './BotDirectoryPage';
 
-export function AccountEvidence(props: { accountId?: string; refreshKey: number; onChanged: () => void }) {
+export function AccountEvidence(props: { accountId?: string; data: Directory | undefined; onChanged: () => void }) {
   const { toast } = useFeedback();
-  const { data, reload } = useBotLibrary(props.refreshKey);
+  const { data } = props;
   if (!data) return null;
   if (!props.accountId) {
     const retired = data.accounts.filter(a => a.retiredAt);
@@ -18,7 +18,7 @@ export function AccountEvidence(props: { accountId?: string; refreshKey: number;
         <ConfirmAction confirm={{ onPress: async () => {
           try {
             await postBot({ action: 'restore', accountId: account.id, confirm: true });
-            props.onChanged(); reload();
+            props.onChanged();
           } catch (e) { toast.error(errorMessage(e)); }
         } }} title={'Restore ' + account.name + ' as an unassigned account?'}><Button>Restore</Button></ConfirmAction>
       </SettingRow>)}

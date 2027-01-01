@@ -8,7 +8,7 @@ import { useFeedback } from "#ui";
 import { HeaderSlot, useHeaderSlot } from '../../layout/HeaderSlots';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Popover, ConfirmationDialog, Checkbox, Empty, Input, ConfirmAction, ComboBox, Space, LoadingIndicator, Switch } from '#ui';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ListFilter } from '../../components/ActionSymbols';
 import { Plus, RefreshCw } from "#ui/icons";
 import type { RoutedPageProps } from '../../app/routes';
@@ -46,10 +46,14 @@ const assistancePolicies = [
 export function UnitLinks({ data, path, botId, crewId, coverage, joinCrew }: {
   data: Directory; path: string; botId?: string; crewId?: string; coverage?: boolean; joinCrew?: (id: string) => void
 }) {
+  const location = useLocation();
+  const back = new URLSearchParams(location.search);
+  back.delete('returnTo');
+  const returnTo = location.pathname + (back.size ? '?' + back : '');
   const relevant = data.units.managed.filter(u => crewId ? u.owner.crewId === crewId : u.members.some(m => m.botId === botId));
   return <Section boxed title={coverage ? 'Coverage' : 'Management Units'}>
     {relevant.map(u => <div key={u.id}>
-      <EntityRow to={withQueryParams(path, { unitId: u.id, tab: coverage ? 'coverage' : 'overview' })}
+      <EntityRow to={withQueryParams(path, { unitId: u.id, returnTo, tab: coverage ? 'coverage' : 'overview' })}
         title={u.name} subtitle={[...new Set([types[u.kind], u.responsible, coverageSummary([u])])].join(' · ')} />
       {u.members.filter(m => !botId || m.botId === botId).map(m => <details className="pref-expander" key={m.botId}>
         <summary>{m.name} · {m.specialist ? 'Specialist' : 'Generalist'} · {u.profiles.find(p => p.id === m.profileId)?.name} · {readiness(m)}</summary>
@@ -317,6 +321,10 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
     go(next);
     if (!embedded) setParams({ ...Object.fromEntries([...params].filter(([key]) => ['owners', 'runtimeBindingId', 'account'].includes(key))), unitId: u.id, tab: next, ...(editLanguage && { scopeTab: 'language' }), ...(next === 'profiles' && { profileId: id ?? selected }) }, { preventScrollReset: true });
   };
+  const destinations = page.manifest.modules.flatMap(m => m.pages);
+  const roster = destinations.find(p => p.id === 'crews');
+  const crews = destinations.find(p => p.id === 'fleet-crews');
+  const returnTo = withQueryParams(page.page?.path ?? '/units/manage', { unitId: u.id });
   const overview = <>
     <Section title="Appearance" description="Shown in WAAP. WhatsApp names and pictures stay unchanged.">
       <EntryRow label="Unit name"><Input key={u.name} defaultValue={u.name} aria-label="Unit name" maxLength={100}
@@ -340,7 +348,8 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
         </SettingRow>;
       })}
     </Section>
-    <Section title="Responsibility" description={u.responsible}>
+    <Section title="Responsibility" description={u.responsible}
+      actions={crews && owner.crewId && <Link to={withQueryParams(crews.path, { crewId: owner.crewId, returnTo })}>View crew</Link>}>
       {u.kind !== 'BOT' && <Space wrap>
         <ComboBox aria-label="New responsible party" placeholder="Hand over to…" value={target || undefined} searchable searchField="label"
           onChange={handover} options={parties(data).filter(o => o.value !== (owner.crewId ? 'crew:' + owner.crewId : 'solo:' + owner.soloBotId))} />
@@ -351,7 +360,7 @@ function UnitEditor({ page, data, reload, unit: u, initial, requested, embedded 
       </Space>}
     </Section>
     <Section title="Serving bots" description={'Default profile · ' + active.find(p => p.id === owner.defaultProfileId)?.name}>
-      {u.members.map(m => <SettingRow key={m.botId} label={m.name} help={u.responsible + ' · ' + readiness(m)}>
+      {u.members.map(m => <SettingRow key={m.botId} label={roster ? <Link to={withQueryParams(roster.path, { botId: m.botId, returnTo })}>{m.name}</Link> : m.name} help={u.responsible + ' · ' + readiness(m)}>
         <ComboBox aria-label={'Role for ' + m.name} value={m.profileId} disabled={busy} options={active.map(p => ({
           label: (p.id === owner.defaultProfileId ? 'Generalist · ' : 'Specialist · ') + p.name, value: p.id
         }))} onChange={id => change('role', { botId: m.botId, profileId: id === owner.defaultProfileId ? null : id })} />

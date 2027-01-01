@@ -3082,7 +3082,7 @@ describe('operator console', () => {
         manifest: { ...manifest, remote: { enabled, mode: 'private' } },
         pages, activePageId: accountPage.id,
       }));
-      expect(title).toMatch(/<h1[^>]*>Accounts &amp; Devices<\/h1>/);
+      expect(title).toMatch(/<h1[^>]*>WhatsApp Accounts<\/h1>/);
       expect(title).not.toMatch(/remote|private/i);
     }
   });

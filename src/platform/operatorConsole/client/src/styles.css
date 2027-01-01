@@ -4691,3 +4691,46 @@ button.conversation-preview-message {
 }
 .operator-identity-label, .context-static { gap:6px; max-width:100%; min-width:0; }
 .operator-identity-label > span:last-child { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+
+/* The map follows the width of the detail pane, including next to a pinned directory. */
+.fleet-directory > [data-list-pane] { min-inline-size: 0; }
+.fleet-map {
+  container: fleet-map / inline-size;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px;
+  background: var(--console-surface);
+  border-radius: var(--console-r-12);
+  border: 1px solid var(--console-border);
+}
+.fleet-map > svg { align-self: center; flex: none; }
+.fleet-node {
+  display: flex;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 14px 6px;
+  color: inherit;
+  border-radius: var(--console-r-10);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.fleet-node[aria-current] { background: var(--console-accent-soft); color: var(--console-on-accent-soft); }
+a.fleet-node:hover { background: var(--console-hover); }
+a.fleet-node:focus-visible { outline: 2px solid var(--console-accent); }
+.fleet-node > svg { color: var(--console-accent); flex: none; }
+.fleet-copy { display: grid; justify-items: center; gap: 4px; max-inline-size: 100%; }
+.fleet-copy > span:first-child { font-size: .875rem; }
+.fleet-copy .m-status { white-space: normal; }
+.m-section:has(.fleet-map) { container: fleet-section / inline-size; }
+@container fleet-section (width < 32rem) {
+  .fleet-map { flex-direction: column; gap: 2px; padding: 6px; }
+  .fleet-map > svg { display: none; }
+  .fleet-node { flex: auto; flex-direction: row; justify-content: start; text-align: start; gap: 16px; padding: 10px 12px; }
+  .fleet-copy { justify-items: start; gap: 2px; }
+}

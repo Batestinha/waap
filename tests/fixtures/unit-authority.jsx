@@ -17,7 +17,7 @@ const pages = [
 ];
 const path = location.pathname;
 createRoot(document.getElementById('root')).render(<BrowserRouter><Application>
-  {path === '/bots' ? <CrewsPage {...page} /> : path === '/chat' ?
+  {['/bots', '/crews'].includes(path) ? <CrewsPage {...page} page={{id:'crews', rendererOptions:{directory:path.slice(1)}}} /> : path === '/chat' ?
     <WhatsAppInfoPane pages={pages} title="Group" refresh={() => {}} technical="" /> :
     <UnitWorkspace page={page} {...(path === '/edit' && { chatId: 'chat', initial: 'overview' })} />}
 </Application></BrowserRouter>);

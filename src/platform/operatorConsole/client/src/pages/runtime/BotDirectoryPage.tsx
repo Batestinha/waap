@@ -1,6 +1,6 @@
 import { accountPictureLimit } from '../../components/encodeProfilePicture';
 import { PicturePicker } from '../../components/PicturePicker';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Alert, Button, Input, ConfirmAction, ComboBox, Space, Switch } from '#ui';
 import { Link } from 'react-router-dom';
 import { Play, Square } from '../../components/ActionSymbols';
@@ -30,8 +30,8 @@ export function availability(account?: Account) {
   return [paused && connection === 'Running' ? 'Connected' : connection, ...notices.map(noticeText)].join(' · ');
 }
 
-export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: {
-  data: Directory; bot: Directory['bots'][number]; onChanged: () => void; profilesPath: string; accountPath: string
+export function BotDetails({ data, bot, onChanged, profilesPath, children }: {
+  data: Directory; bot: Directory['bots'][number]; onChanged: () => void; profilesPath: string; children: ReactNode
 }) {
   const [replacement, setReplacement] = useState('');
   const [error, setError] = useState('');
@@ -65,11 +65,13 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
     {notice && <span role="status">{notice}</span>}
     <Section title={bot.name} description={availability(account)}>
       <Space wrap>
-        <Link to={withQueryParams(accountPath, { account: bot.whatsAppAccountId, runtimeBindingId: account?.bindingId, tab: 'overview' })}>Accounts &amp; Devices</Link>
         {account?.envFile && <ConfirmAction confirm={{ onPress: lifecycle }} title={(account.running ? 'Stop ' : 'Start ') + bot.name + '?'}>
           <Button disabled={busy} icon={account.running ? <Square size={15} /> : <Play size={15} />}>{account.running ? 'Stop' : 'Start'}</Button>
         </ConfirmAction>}
       </Space>
+    </Section>
+    {children}
+    <Section title="Bot Identity" boxed>
         {bot.syncStatus === 'pending' && <Alert tone="info" title="WhatsApp profile update pending" />}
         {bot.syncStatus === 'failed' && <Alert tone="warning" title="WhatsApp profile update failed"
           action={<Button disabled={busy} onClick={() => void change(edit)}>Retry</Button>} />}
@@ -81,12 +83,14 @@ export function BotDetails({ data, bot, onChanged, profilesPath, accountPath }: 
           <PicturePicker key={bot.id} disabled={busy} maxBase64={accountPictureLimit}
             onApply={({ url }) => void change({ ...edit, avatar: url })} />
         </SettingRow>
+    </Section>
+    <Section title="Replace Account" boxed>
         <SettingRow label={account?.name ?? 'Account unavailable'} help="Stop both senders and transfer any managed communities first. The bot’s name and picture will carry over when the new account connects.">
           <ComboBox aria-label="Replacement account" placeholder="Choose a linked account" className="full-width" searchable searchField="label"
             value={replacement || undefined} onChange={setReplacement} disabled={busy}
             options={data.accounts.filter(a => a.ready && !data.bots.some(b => b.whatsAppAccountId === a.id)).map(option)} />
           {target && <ConfirmAction confirm={{ onPress: () => change({ action: 'account', botId: bot.id, revision: bot.revision, accountId: target.id, confirm: true }) }} title={'Use ' + target.name + ' for ' + bot.name + '?'}
-            detail="The previous account will be retired. Restore it in Accounts & Devices to use it again. Unit responsibility stays with the bot.">
+            detail="The previous account will be retired. Restore it in Fleet’s Accounts directory to use it again. Unit responsibility stays with the bot.">
             <Button disabled={busy}>Replace account</Button>
           </ConfirmAction>}
         </SettingRow>

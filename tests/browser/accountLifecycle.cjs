@@ -44,9 +44,10 @@ const start = async () => {
     args:['--disable-dev-shm-usage','--disable-background-networking','--disable-extensions','--no-sandbox'] });
   const errors = [];
   try {
-    for (const width of [1440, 390]) {
+    for (const width of (process.env.WIDTHS || '1440,390').split(',').map(Number)) {
       const page = await browser.newPage();
       page.setDefaultTimeout(7500);
+      if (process.env.LANG_TEST) await page.setExtraHTTPHeaders({'Accept-Language':process.env.LANG_TEST});
       await page.setViewport({width,height:900});
       const sectionLink = width < 992 ? '[data-ui=workspace-mobile-bar] a' : '.operator-adwaita-sidebar-pages a';
       const requests = [];
@@ -90,10 +91,10 @@ const start = async () => {
         }};
         if(path === '/api/v1/bots') {
           const accounts = [bot.runtimeBindingId,'fixture-worker','fixture-solo'].map((id, i) => ({
-            id, bindingId: id, name: [bot.label, 'Birch', 'Cedar'][i], restrictions: [],
+            id: i ? id : account.whatsAppAccountId, bindingId: id, name: [bot.label, 'Birch', 'Cedar'][i], restrictions: [],
             linked: i !== 1, running: i === 0, desiredRunning: i !== 2, state: i === 1 ? 'UNLINKED' : 'READY'
           }));
-          return { bots: accounts.map(a => ({ id: a.id, name: a.name, whatsAppAccountId: a.id, routes: [] })),
+          return { bots: accounts.map(a => ({ id: 'bot-' + a.bindingId, name: a.name, whatsAppAccountId: a.id, routes: [] })),
             accounts, profiles: [], units: { managed: [], unassigned: [], crews: [] } };
         }
         if(path === '/api/v1/operator-console/units') {
@@ -201,11 +202,12 @@ const start = async () => {
           await page.close();
           continue;
         }
+        if (!process.env.FLEET_ONLY) {
         await go(accountPath);
         await wait(directoryLink, 'Bot Online');
         assert.equal(await page.$eval('[data-workspace-shell]', el => el.dataset.workspaceShell), 'adwaita');
         assert.equal(await page.$(connectionLink), null);
-        const navLabels = ['Accounts', 'Device Pool', 'Numbers'];
+        const navLabels = ['Bots', 'Crews', 'Accounts', 'Devices', 'Numbers'];
         assert.deepEqual(await page.$$eval(sectionLink, links => links.map(link => link.textContent)), navLabels);
         assert(!requests.some(r=>r.path.includes('/whatsapp-web/viewers')||r.path.includes('/whatsapp-sessions/')||r.path.includes('workspace-link')||r.method!=='GET'));
         await openAccount();
@@ -254,12 +256,14 @@ const start = async () => {
         await wait(connectionLink, 'Inventory unavailable');
         assert(await page.$eval('.account-connections',el=>el.scrollWidth<=el.clientWidth+1));
 
-        await click(sectionLink, 'Device pool');
+        await click(sectionLink, 'Devices');
         await wait('.primary-device-user', 'Owner');
         await wait('.primary-device-app', 'Placement unknown');
         assert.equal(await page.$$eval('.primary-device-app .m-row', rows => rows.length), 1);
         assert.equal(await page.$('.primary-device-page table'), null);
         await click('.primary-device-app .m-row-main', 'Giz.ela');
+        await wait(connectionLink, 'Primary device');
+        await click(connectionLink, 'Primary device');
         await wait('body', 'Show in Device Pool');
         assert.equal(new URL(page.url()).searchParams.get('account'), account.whatsAppAccountId);
 
@@ -303,15 +307,28 @@ const start = async () => {
         assert.match(await page.$eval('.member-list .m-row-subtitle', el => el.textContent), /Admin/);
         assert.equal(await page.$('.member-list button.m-row-main'), null);
 
+        }
+        phoneUnavailable=false;
         await go('/bot/crews');
         await wait('.roster-identities', 'Cedar');
-        await click('button', 'By Crew');
-        await click('.roster-crew button', 'Giz.ela + Birch');
+        await click('.roster-identities a', 'Giz.ela');
+        await wait('[data-ui=fleet-map]', 'Registered');
+        assert.equal(new URL(page.url()).searchParams.get('botId'), 'bot-fixture-binding');
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
+        if (process.env.FLEET_SHOTS) await page.screenshot({path:process.env.FLEET_SHOTS + '/bots-' + width + '.png'});
+        await click('[data-ui=fleet-map] a', phone);
+        await wait(connectionLink, 'Registered');
+        assert.equal(new URL(page.url()).searchParams.get('account'), account.whatsAppAccountId);
+        await click('[data-ui=fleet-map] a', 'Android user');
+        await wait('.primary-device-user','Owner');
+        assert.equal(new URL(page.url()).searchParams.get('slot'),slot.key);
+        await click(sectionLink, 'Crews');
+        await click('.roster-crew a', 'Giz.ela + Birch');
         await click('button', 'Members');
         await wait('.roster-identities', 'Link required');
         assert.match(await page.$eval('.roster-identities', el => el.textContent), /Giz\.ela.*Employer/);
         assert.equal(await page.$$eval('.roster-identities [aria-label^="Remove "]', buttons => buttons.length), 2);
-        console.log(`Adwaita at ${width}px: accounts, inventories, chat details, group members and Roster passed`);
+        console.log(`Adwaita at ${width}px: ${process.env.FLEET_ONLY ? 'Fleet' : 'accounts, inventories, chat details, group members and Fleet'} passed`);
       } catch(err) { console.error('Fixture at',new URL(page.url()).pathname, JSON.stringify((await page.$eval('body',e=>e.innerText)).slice(0,1600)),errors,requests.map(r=>r.method+' '+r.path).slice(-20)); throw err; }
       await page.close();
     }

@@ -1,3 +1,5 @@
+import { accountTitle, FleetConnections, inventoryPath, registrationFor } from '../runtime/FleetConnections';
+import type { Directory } from '../runtime/botLibrary';
 import { useHeaderSlot } from '../../layout/HeaderSlots';
 import { PageSearch } from '../../components/PageSearch';
 import { PageActions } from '../../components/PageActions';
@@ -10,7 +12,6 @@ import { accountNavigationParams } from '../../app/accountSelection';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
 import { withQueryParams } from '../../api/client';
-import { AccountAvatar } from '../../components/AccountAvatar';
 import { EmptyState, EntityRow, RowIcon, Section, formatWhen, type Tone } from '../../components/modern';
 import { ForecastMessage, type Forecast } from '../primaryDevice/PlacementForecast';
 import { appName, slotState, type SlotView } from '../primaryDevice/primaryDeviceModel';
@@ -59,8 +60,7 @@ function phoneStage(id: string | null, inventory: PhoneInventory | null, failed:
   if (failed) return { label: 'Inventory unavailable', tone: 'warning' };
   if (!inventory) return { label: 'Loading…', tone: 'neutral' };
   if (!inventory.available) return { label: 'External device', tone: 'neutral' };
-  const slots = inventory.slots?.filter(slot => id && slot.account?.whatsAppAccountId === id) ?? [];
-  const slot = slots.find(item => item.state === 'registered') ?? slots[0];
+  const slot = id && registrationFor(inventory, id);
   if (!slot) return { label: 'No registration recorded', tone: 'neutral' };
   const state = slotState(slot.state);
   return { label: slot.state === 'registered' ? 'Registered' : state.text, tone: state.tone,
@@ -79,6 +79,8 @@ function AccountDirectoryItem(props: {
   account: WhatsAppAccountGroup;
   path: string;
   inventory: PhoneInventory | null;
+  assignedBot?: string | undefined;
+  spare: boolean;
   activeTab?: DeviceTab | undefined;
   linkedDevice?: LinkedDevice | undefined;
   selected?: boolean | undefined;
@@ -95,14 +97,14 @@ function AccountDirectoryItem(props: {
   const bot = botLinkStage(account);
   const primary = props.inventory && phoneStage(account.whatsAppAccountId, props.inventory, false);
   const viewer = viewerLinkStage(account);
-  const number = account.whatsAppAccountFormattedPhoneNumber ?? account.whatsAppAccountPhoneNumber;
-  const phone = number !== account.displayLabel ? number : null;
+  const title = accountTitle(account);
+  const label = title === account.displayLabel ? null : account.displayLabel;
   return <EntityRow
     linkRef={link} selected={props.selected}
     to={lifecycleDestination(path, account, props.activeTab, props.linkedDevice)}
-    title={account.displayLabel}
-    leading={<AccountAvatar name={account.displayLabel} src={account.profilePictureUrl} size={36} />}
-    subtitle={[phone, 'Bot ' + bot.label, primary && 'Primary ' + primary.label,
+    title={title}
+    leading={<RowIcon><Phone size={19} /></RowIcon>}
+    subtitle={[label, props.spare && 'Unassigned', props.assignedBot && props.assignedBot !== label && 'Assigned to ' + props.assignedBot, 'Bot ' + bot.label, primary && 'Primary ' + primary.label,
       primary && viewer.tone !== 'neutral' && 'Web ' + viewer.label].filter(Boolean).join(' · ')}
     tone={bot.tone === 'warning' || bot.tone === 'critical' ? bot.tone : undefined}
     trailing={<ChevronRight size={16} aria-hidden="true" />}
@@ -131,9 +133,9 @@ function AccountConnections(props: {
   )}</div>;
 }
 
-export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost'> & {
+export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshKey' | 'onAuthLost' | 'manifest'> & {
+  directory: Directory | undefined;
   accounts: WhatsAppAccountGroup[]; activeTab?: DeviceTab | undefined; linkedDevice?: LinkedDevice | undefined;
-  groups?: { value: string; label: string; accounts: WhatsAppAccountGroup[] }[] | undefined;
   named?: boolean; compact?: boolean | undefined; selectedId?: string | undefined; connect?: string | null;
   onConnect?: (number: string) => ReactNode; onCloseConnect?: () => void;
 }) {
@@ -142,24 +144,27 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
   // Keep the search command with the list when the detail pane replaces it.
   const split = useMediaQuery('(min-width: 840px)');
   const numbers = useOptionalPageData<NumberInventory>(props.compact ? null : '/api/v1/dovecote/inventory', refreshKey, onAuthLost);
-  const phone = useOptionalPageData<PhoneInventory>(props.compact ? null : '/api/v1/primary-device/inventory', refreshKey, onAuthLost);
+  const phone = useOptionalPageData<PhoneInventory>(props.compact ? null : inventoryPath, refreshKey, onAuthLost);
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
   const term = query.trim().toLowerCase();
-  const visible = props.accounts.filter(account => [account.displayLabel, account.id, account.whatsAppAccountPhoneNumber, account.whatsAppAccountFormattedPhoneNumber]
+  const bots = new Map(props.directory?.bots.map(b => [b.whatsAppAccountId, b]));
+  const visible = props.accounts.filter(account => [bots.get(account.id)?.name, bots.get(account.id)?.id, account.displayLabel, account.id, account.whatsAppAccountPhoneNumber, account.whatsAppAccountFormattedPhoneNumber]
     .some(text => text?.toLowerCase().includes(term)));
   const available = (numbers.data?.numbers ?? []).filter(number => number.accountId === null && number.number && number.lifecycle === 'active' && number.onCard);
   const chosen = available.find(number => number.id === props.connect);
   const pool = !props.named && !phone.error && phone.data?.available ? phone.data : null;
   const selected = props.named ? props.accounts[0] : undefined;
   const directoryRows = (accounts: WhatsAppAccountGroup[]) => accounts.map(account =>
-    <AccountDirectoryItem inventory={pool} key={account.id} account={account} path={page.path} activeTab={props.activeTab} linkedDevice={props.linkedDevice} selected={props.selectedId === account.id} />);
+    <AccountDirectoryItem assignedBot={bots.get(account.id)?.name} spare={!!props.directory && !!account.whatsAppAccountId && !bots.has(account.id)} inventory={pool} key={account.id} account={account} path={page.path} activeTab={props.activeTab} linkedDevice={props.linkedDevice} selected={props.selectedId === account.id} />);
   return <div className="m-page">
     {!props.named && (!props.compact || desktop) && <PageActions primary={{ id: 'connect-account', label: 'Connect account', icon: <Plus size={18} />,
       run: () => navigate(withQueryParams(page.path, { connect: 'external' })) }} />}
 
     {phone.data?.preview?.activity?.kind === 'step' && <Alert tone="info" withIcon
       title={phone.data.preview.activity.text} action={<Link to="/operations/primary-device">View Progress</Link>} />}
+    {selected?.whatsAppAccountId && <FleetConnections focus="account" accountId={selected.whatsAppAccountId}
+      manifest={props.manifest} data={props.directory} inventory={phone.data} failed={!!phone.error} />}
     <Section flush title={props.named ? 'Connections' : desktop ? undefined : 'Accounts'}>
       {!props.named && (!props.compact || split) && (props.accounts.length > 1 || query) ? <PageSearch label="Search accounts" query={query} onQuery={setQuery} /> : null}
       {numbers.error ? <Alert tone="warning" title="Number inventory unavailable" detail={numbers.error} action={<Button onClick={numbers.reload}>Retry</Button>} /> : null}
@@ -167,12 +172,7 @@ export function AccountLifecycle(props: Pick<RoutedPageProps, 'page' | 'refreshK
       {selected ? <AccountConnections account={selected} path={page.path} numbers={numbers.data} phone={phone.data}
         numbersFailed={Boolean(numbers.error)} phoneFailed={Boolean(phone.error)} />
         : !visible.length ? <EmptyState title={query ? 'No matching accounts' : 'No accounts connected'} />
-        : props.groups ? props.groups.map(group => {
-          const rows = group.accounts.filter(a => visible.includes(a));
-          return rows.length ? <Section key={group.value} title={group.label} className="account-directory-group" flush>
-            <WorkspaceCollection className="m-list account-directory">{directoryRows(rows)}</WorkspaceCollection>
-          </Section> : null;
-        }) : <WorkspaceCollection className="m-list account-directory">{directoryRows(visible)}</WorkspaceCollection>}
+        : <WorkspaceCollection className="m-list account-directory">{directoryRows(visible)}</WorkspaceCollection>}
     </Section>
     {pool && pool.preview?.activity?.kind !== 'step' && <Section flush title="Device Pool" actions={<Link to="/operations/primary-device">View Pool</Link>}>
       {pool.preview ? <ForecastMessage forecast={pool.preview} /> : <BodyText type="secondary">Placement unavailable</BodyText>}

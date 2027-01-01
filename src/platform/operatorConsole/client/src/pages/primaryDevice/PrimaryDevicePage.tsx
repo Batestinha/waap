@@ -9,7 +9,7 @@ import { ForecastMessage, poolForecast } from './PlacementForecast';
 import { ExitsSection } from './ExitsSection';
 import { ArrowRight, Globe, Lock, ScanLine, Smartphone, Unplug } from "../../components/ActionSymbols";
 import { ChevronRight, Plus } from "#ui/icons";
-import { api, errorMessage } from '../../api/client';
+import { api, errorMessage, withQueryParams } from '../../api/client';
 import { useAccountContext } from '../../app/AccountContext';
 import { useOptionalPageData } from '../../app/hooks';
 import type { RoutedPageProps } from '../../app/routes';
@@ -230,10 +230,11 @@ function SlotRow(props: { slot: SlotView; selected: boolean }): ReactElement {
   }
   const account = slot.account;
   const group = account ? context.accounts.find(candidate => candidate.whatsAppAccountId === account.whatsAppAccountId)
-    ?? context.accounts.find(candidate => candidate.whatsAppSessionId === account.whatsAppSessionId) : undefined;
-  const title = account?.displayName ?? slot.profileName ?? slot.phoneNumber ?? 'Unknown account';
+    : undefined;
+  const label = account?.displayName ?? slot.profileName;
+  const title = slot.phoneNumber || label || 'Unknown account';
   const subtitle = [
-    slot.phoneNumber !== title ? slot.phoneNumber : null,
+    label !== title ? label : null,
     slot.state !== 'registered' ? state.text : null,
     !account ? 'Not an account of this console' : null
   ].filter(Boolean).join(' · ');
@@ -242,7 +243,10 @@ function SlotRow(props: { slot: SlotView; selected: boolean }): ReactElement {
     title={title}
     subtitle={subtitle}
     tone={state.tone} selected={props.selected}
-    onClick={group ? () => context.selectAccount(group, true, { tab: 'primary' }) : undefined}
+    to={group && context.settingsPage && group.whatsAppAccountId ? withQueryParams(context.settingsPage.path, {
+      account: group.whatsAppAccountId, tab: 'overview',
+      returnTo: withQueryParams(window.location.pathname, { slot: slot.key })
+    }) : undefined}
     trailing={group ? <ChevronRight size={16} aria-hidden="true" /> : null}
   />;
 }
