@@ -48,7 +48,7 @@ if (out)
 
         const workspaceLinks = '#operator-sidebar .workspace-navigation a';
         const workspaceLabels = () => page.$$eval(workspaceLinks, links => links.map(link => link.textContent.trim()));
-        const defaultOrder = ['Operations', 'Management Units', 'Accounts & Devices', 'WhatsApp Remote'];
+        const defaultOrder = ['Operations', 'Management Units', 'Fleet', 'WhatsApp Remote'];
         const expectOrder = labels => page.waitForFunction((selector, expected) =>
             JSON.stringify([...document.querySelectorAll(selector)].map(link => link.textContent.trim())) === JSON.stringify(expected),
         { timeout: 5000 }, workspaceLinks, labels).catch(async () => {
@@ -118,7 +118,7 @@ if (out)
                 assert.equal(await page.$('.workspace-drag-handle'), null);
                 await openNavigationPreferences();
                 const unitsGrip = '[aria-label="Drag Management Units"]';
-                const neighbourGrip = '[aria-label="Drag Accounts & Devices"]';
+                const neighbourGrip = '[aria-label="Drag Fleet"]';
                 const from = await page.$eval(unitsGrip, button => button.getBoundingClientRect().toJSON());
                 const to = await page.$eval(neighbourGrip, button => button.getBoundingClientRect().toJSON());
                 const neighbourTop = await page.$eval(neighbourGrip, button => button.closest('li').getBoundingClientRect().top);
@@ -136,7 +136,7 @@ if (out)
                 { timeout: 5000 }, neighbourGrip, neighbourTop);
                 await page.mouse.up();
                 await closeNavigationPreferences();
-                const reordered = ['Operations', 'Accounts & Devices', 'Management Units', 'WhatsApp Remote'];
+                const reordered = ['Operations', 'Fleet', 'Management Units', 'WhatsApp Remote'];
                 await expectOrder(reordered);
                 assert.equal(page.url(), startUrl, 'dragging a handle does not open the workspace');
                 await page.reload({ waitUntil: 'networkidle0' });
